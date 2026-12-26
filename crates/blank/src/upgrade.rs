@@ -292,12 +292,14 @@ impl Render for UpgradeView {
                     cell(second_w, 62.0, false, true)
                         .flex_col()
                         .items_start()
+                        .justify_center()
                         .child(heading("Free", money(0), colors)),
                 )
                 .child(
                     cell(third_w, 62.0, false, true)
                         .flex_col()
                         .items_start()
+                        .justify_center()
                         .pl(px(pad_left))
                         .child(heading(
                             "Cloud",
