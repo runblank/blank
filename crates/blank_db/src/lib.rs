@@ -4,10 +4,11 @@ use rand::RngExt;
 use rand::distr::Alphanumeric;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use sqlx::{AssertSqlSafe, ConnectOptions, PgPool};
+use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::runtime::Runtime;
 
@@ -23,6 +24,7 @@ mod looks;
 mod migrations;
 mod org_schema;
 mod owner;
+mod people;
 
 mod pages;
 mod views;
@@ -101,7 +103,32 @@ pub struct Database {
 
 /// One login's pool, shared by every handle for that login while they live.
 struct PersonLease {
+    inner: Arc<Inner>,
+    person: String,
     pool: PgPool,
+}
+
+/// The pool a login's handles share and the handle-lifetime marker that keeps it.
+struct PersonSlot {
+    lease: Weak<PersonLease>,
+}
+
+impl Drop for PersonLease {
+    fn drop(&mut self) {
+        {
+            let mut people = self.inner.people.lock().unwrap();
+            if let Some(slot) = people.get(&self.person)
+                && std::ptr::eq(slot.lease.as_ptr(), self as *const PersonLease)
+            {
+                people.remove(&self.person);
+            }
+        }
+        let pool = self.pool.clone();
+        self.inner
+            .runtime()
+            .handle()
+            .spawn(async move { pool.close().await });
+    }
 }
 
 struct Inner {
@@ -109,12 +136,17 @@ struct Inner {
     postgresql: Mutex<Option<PostgreSQL>>,
     core: PgPool,
     admin: PgPool,
+    port: u16,
     /// The time zone every session uses.
     time_zone: String,
     /// Held while anything is written to the org side, so one change is applied at a time.
     org_writes: tokio::sync::Mutex<()>,
     /// Held while the server runs, so no other program opens the same folder.
     folder_lock: Mutex<Option<std::fs::File>>,
+    /// Open logins' pools, looked up when a handle asks for the same person again.
+    people: Mutex<HashMap<String, PersonSlot>>,
+    /// Held while a person's pool is being made, so two handles never race for a password.
+    opens: tokio::sync::Mutex<()>,
 }
 
 impl Database {
@@ -202,19 +234,32 @@ impl Database {
                 .context("apply Blank's own SQL files")?;
             let org =
                 connect_role(port, &person, &person_password, &time_zone, IDLE_TIMEOUT).await?;
-            Ok::<_, anyhow::Error>((postgresql, core, admin, org, person, time_zone))
+            Ok::<_, anyhow::Error>((postgresql, core, admin, org, person, time_zone, port))
         })?;
-        let (postgresql, core, admin, org, person, time_zone) = started;
+        let (postgresql, core, admin, org, person, time_zone, port) = started;
         let inner = Arc::new(Inner {
             runtime: Some(runtime),
             postgresql: Mutex::new(Some(postgresql)),
             core,
             admin,
+            port,
             time_zone,
             org_writes: tokio::sync::Mutex::new(()),
             folder_lock: Mutex::new(Some(folder_lock)),
+            people: Mutex::new(HashMap::new()),
+            opens: tokio::sync::Mutex::new(()),
         });
-        let lease = Arc::new(PersonLease { pool: org });
+        let lease = Arc::new(PersonLease {
+            inner: inner.clone(),
+            person: person.clone(),
+            pool: org,
+        });
+        inner.people.lock().unwrap().insert(
+            person.clone(),
+            PersonSlot {
+                lease: Arc::downgrade(&lease),
+            },
+        );
         Ok(Database {
             inner,
             person,
@@ -318,9 +363,15 @@ impl Inner {
             drop(self.folder_lock.lock().unwrap().take());
             return Ok(());
         }
+        let people = self.people.lock().unwrap().drain().collect::<Vec<_>>();
         self.runtime().block_on(async move {
             self.core.close().await;
             self.admin.close().await;
+            for (_, slot) in people {
+                if let Some(lease) = slot.lease.upgrade() {
+                    lease.pool.close().await;
+                }
+            }
             if postgresql.status() == Status::Started {
                 postgresql
                     .stop()
