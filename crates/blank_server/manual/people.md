@@ -11,8 +11,9 @@ else to keep in step.
 - `admin` is the first person and the workspace's admin. They are a member of `org`, the
   group that owns the workspace, so they see and do everything and pass every rule. A
   change to the structure that they approve runs in the workspace's name, as `org`.
-- Everyone else is a login you make. A new person sees nothing until you give them
-  something.
+- Everyone else has a login of their own. A new person sees nothing until you give them
+  something. How people are added, and what to do when somebody leaves, is at the end of
+  this page.
 - Teams, departments, roles and projects are groups: roles without a login. A person is
   in a group when the group is granted to them.
 - `ai` is the group of people who may ask you for things. Blank shows the bar at the
@@ -44,28 +45,6 @@ SELECT person, asked_at, said, answer, state FROM blank.conversations()
 
 `answer` is your last message for that request, and is empty while it runs or when it did
 not complete. Only the admin may read it; for anyone else Postgres refuses.
-
-## Adding a person
-
-Adding someone is a change to the structure. Up makes the login and puts it in its
-groups. Down drops it again:
-
-```sql
--- up
-CREATE ROLE priya LOGIN;
-COMMENT ON ROLE priya IS 'Priya Shah';
-GRANT sales, ai TO priya;
--- down
-DROP ROLE priya;
-```
-
-- The login is the person's first name in lower case: letters, digits and `_`, such as
-  `priya` or `priya_s`. The comment is their full name, the way Blank shows it.
-- Make no password. Blank makes one when the person opens the workspace.
-- Someone who stops on a set day: `CREATE ROLE fay LOGIN VALID UNTIL '2027-03-31'`.
-- A group is made the same way without `LOGIN`: `CREATE ROLE sales`.
-- Before the down script drops a login or a group, it takes back what was granted to it
-  by name and drops the rules made for it alone. Group memberships go with the login.
 
 ## Managers
 
@@ -197,24 +176,13 @@ herself. She does not see what sales sees.
   with a table that says which customer each login belongs to, and rules that read it:
   `USING (customer_id IN (SELECT customer_id FROM org.customer_logins WHERE login =
   current_user))`. Give them no other group, and never `ai` unless the admin asks.
-- Someone who checks the books sees every row and changes nothing:
+- Someone who checks the books sees every row and changes nothing. Once they have a login:
 
   ```sql
-  CREATE ROLE zoe LOGIN BYPASSRLS;
+  ALTER ROLE zoe BYPASSRLS;
   GRANT SELECT ON ALL TABLES IN SCHEMA org TO zoe;
   ALTER DEFAULT PRIVILEGES FOR ROLE org IN SCHEMA org GRANT SELECT ON TABLES TO zoe;
   ```
-
-## Someone who leaves
-
-Never drop a person who has worked here: their name stays on their rows and in the
-history. In one change:
-
-- `ALTER ROLE ravi NOLOGIN`, and end what they still have open with `SELECT
-  pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'ravi'`.
-- Put the people under them under their own manager, so nobody loses sight of their team:
-  `GRANT priya TO meera WITH INHERIT FALSE, SET FALSE`.
-- Hand their open records to whoever takes over, with row changes in `rows`.
 
 ## Try it as each person
 

@@ -313,7 +313,7 @@ pub(crate) async fn call(
     turn: Option<i64>,
 ) -> Said {
     match name {
-        "guide" => guide(given),
+        "guide" => guide(given, shared.on_machine()),
         "workspace" => workspace(db, given).await,
         "read" => read(db, given).await,
         "today" => today(db, given).await,
@@ -464,7 +464,7 @@ fn guide_takes() -> Value {
 }
 
 /// Gives the manual: where it begins, or one of its topics.
-fn guide(given: Value) -> Said {
+fn guide(given: Value, on_machine: bool) -> Said {
     let asked: GuideAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -473,7 +473,7 @@ fn guide(given: Value) -> Said {
     if about.is_empty() {
         return Said::yes(manual::start());
     }
-    match manual::topic(about) {
+    match manual::topic(about, on_machine) {
         Some(text) => Said::yes(text),
         None => Said::no(format!(
             "The guide has no topic named {about}. Its topics are {}.",

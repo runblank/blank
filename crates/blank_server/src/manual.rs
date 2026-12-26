@@ -7,6 +7,17 @@ const START: &str = include_str!("../manual/start.md");
 /// What an AI is told before its first request: who it works for and how to work in Blank.
 const BRIEFING: &str = include_str!("../manual/briefing.md");
 
+/// The page about people: the same wherever Blank runs, then what is different there.
+const PEOPLE_HERE: &str = concat!(
+    include_str!("../manual/people.md"),
+    "\n",
+    include_str!("../manual/people_here.md")
+);
+const PEOPLE_CLOUD: &str = concat!(
+    include_str!("../manual/people.md"),
+    "\n",
+    include_str!("../manual/people_cloud.md")
+);
 /// The manual's topics, by name.
 const TOPICS: [(&str, &str); 12] = [
     ("lists", include_str!("../manual/lists.md")),
@@ -34,7 +45,14 @@ pub(crate) fn briefing() -> &'static str {
 }
 
 /// One topic of the manual. `None` when it has no topic with this name.
-pub(crate) fn topic(name: &str) -> Option<&'static str> {
+pub(crate) fn topic(name: &str, on_machine: bool) -> Option<&'static str> {
+    if name.eq_ignore_ascii_case("people") {
+        return Some(if on_machine {
+            PEOPLE_CLOUD
+        } else {
+            PEOPLE_HERE
+        });
+    }
     TOPICS
         .iter()
         .find(|(topic, _)| topic.eq_ignore_ascii_case(name))
