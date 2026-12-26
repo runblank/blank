@@ -89,6 +89,12 @@ pub(crate) async fn answer(
             ));
         }
     }
+    if shared.is_moving() && changes_business(method) {
+        return Err(Failure::new(
+            code::FAILED,
+            "Your business is moving to Cloud. Try again in a moment.".to_string(),
+        ));
+    }
     match method {
         name if name == call::Team::NAME => {
             reply::<call::Team, _, _>(params, |asked: blank_protocol::TeamAsk| async move {
@@ -686,11 +692,43 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::CarryOn::NAME => {
+            if shared.on_machine() {
+                return Err(Failure::new(
+                    code::UNKNOWN_METHOD,
+                    format!("There is no call named {method}."),
+                ));
+            }
+            reply::<call::CarryOn, _, _>(params, |_: Nothing| async move {
+                crate::packing::carry_on(shared).await?;
+                Ok(Nothing {})
+            })
+            .await
+        }
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,
             format!("There is no call named {method}."),
         )),
     }
+}
+
+/// Whether `method` would change something in the business.
+fn changes_business(method: &str) -> bool {
+    [
+        call::Approve::NAME,
+        call::Undo::NAME,
+        call::Withdraw::NAME,
+        call::Change::NAME,
+        call::UndoChange::NAME,
+        call::Act::NAME,
+        call::Arrange::NAME,
+        call::Say::NAME,
+        call::Stop::NAME,
+        call::SetAi::NAME,
+        call::Team::NAME,
+        call::SetBackupHour::NAME,
+    ]
+    .contains(&method)
 }
 
 /// The copy job a machine runs. The app's own server has none and does not know these calls.

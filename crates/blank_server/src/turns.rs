@@ -341,7 +341,7 @@ pub(crate) async fn work(
     loop {
         // Everything that waits is run before the worker rests.
         while let Some(root) = shared.database() {
-            match root.claim_turn(most_running).await {
+            match shared.claim_for_turn(&root, most_running).await {
                 Ok(Some(next)) => {
                     let turn = next.turn.id;
                     let (stop, told_to_stop) = mpsc::unbounded_channel();

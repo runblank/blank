@@ -1,11 +1,11 @@
 //! Packing a business to move it to Cloud, and checking whether it holds anything yet.
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, sync::Arc};
 
 use blank_db::Database;
 use blank_protocol::{Failure, HoldsState, code};
 
-use crate::shared::Shared;
+use crate::shared::{Nudge, Shared};
 
 /// Whether anything of the business is in the workspace yet.
 pub(crate) async fn workspace_holds(state_dir: &Path, db: &Database) -> anyhow::Result<bool> {
@@ -52,6 +52,23 @@ pub(crate) async fn holds(shared: &Shared, db: &Database) -> Result<HoldsState, 
         holds,
         time_zone: db.time_zone().to_string(),
     })
+}
+
+/// Lets the business work again and removes the copy file a pack made.
+pub(crate) async fn carry_on(shared: &Arc<Shared>) -> Result<(), Failure> {
+    let _packing = shared.packing_lock().await;
+    shared.stop_moving();
+    if let Some(state_dir) = shared.folder() {
+        match fs::remove_file(state_dir.join("moving.blank")) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(reason = %format!("{error}"), "the moving copy file could not be removed");
+            }
+        }
+    }
+    shared.nudge(Nudge::Work);
+    Ok(())
 }
 
 /// The failure that says the workspace is not open.

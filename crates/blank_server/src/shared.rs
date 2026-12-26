@@ -198,6 +198,12 @@ pub(crate) struct Shared {
     file_turns: Mutex<HashMap<i64, Arc<FileTurn>>>,
     /// How a machine lets people in, when this server runs as one.
     machine: Option<Machine>,
+    /// Whether the business is being packed to move to Cloud.
+    moving: AtomicBool,
+    /// Held while the worker claims a request, so a pack stops it at once.
+    moving_gate: tokio::sync::Mutex<()>,
+    /// Held by a pack or a carry on, so two never race.
+    packing: tokio::sync::Mutex<()>,
 }
 
 impl Shared {
@@ -256,6 +262,9 @@ impl Shared {
             tool_passes: Mutex::new(Vec::new()),
             file_turns: Mutex::new(HashMap::new()),
             machine: None,
+            moving: AtomicBool::new(false),
+            moving_gate: tokio::sync::Mutex::new(()),
+            packing: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -272,6 +281,35 @@ impl Shared {
     /// The workspace's folder, when it is known.
     pub(crate) fn folder(&self) -> Option<&Path> {
         self.folder.as_deref()
+    }
+
+    /// Whether the business is being packed to move to Cloud.
+    pub(crate) fn is_moving(&self) -> bool {
+        self.moving.load(Ordering::SeqCst)
+    }
+
+    /// Lets the business work again after a pack was given up.
+    pub(crate) fn stop_moving(&self) {
+        self.moving.store(false, Ordering::SeqCst);
+    }
+
+    /// Takes the next request for the AI while fewer than `most` run, unless the business
+    /// is moving.
+    pub(crate) async fn claim_for_turn(
+        &self,
+        db: &Database,
+        most: usize,
+    ) -> anyhow::Result<Option<blank_db::TurnWork>> {
+        let _gate = self.moving_gate.lock().await;
+        if self.is_moving() {
+            return Ok(None);
+        }
+        db.claim_turn(most).await
+    }
+
+    /// Waits to pack or carry on, so two never race.
+    pub(crate) async fn packing_lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.packing.lock().await
     }
 
     /// Checks a pass at `now`, in seconds since 1970, against the machine's keys.
