@@ -842,8 +842,12 @@ pub(crate) fn rollback_local(state_dir: &Path, meta: &Meta) -> anyhow::Result<()
 /// the workspace folder is missing, ending the move failed so no later start switches.
 pub(crate) fn restore_old(state_dir: &Path) -> anyhow::Result<()> {
     let dir = moving_dir_of(state_dir);
-    if !dir.join("old").exists() || state_dir.join("data").exists() {
+    let old = dir.join("old");
+    if !old.exists() || state_dir.join("data").exists() {
         return Ok(());
+    }
+    if state_dir.exists() {
+        crate::local_copy::take_over_app_files(state_dir, &old);
     }
     let mut meta =
         load_meta(&dir)?.ok_or_else(|| anyhow::anyhow!("the moved workspace has no state"))?;

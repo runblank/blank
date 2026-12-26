@@ -381,14 +381,14 @@ fn begin_local(
     wish: Option<&str>,
 ) -> LocalOpen {
     if reset_private_dir(state_dir, dir).is_err() {
-        return LocalOpen::Failed("failed");
+        return failed_local(state_dir, "failed");
     }
     let copy = dir.join("copy");
     let (bytes, sha256) = match copy_private(source, &copy) {
         Ok(measured) => measured,
         Err(code) => {
             let _ = fs::remove_dir_all(dir);
-            return LocalOpen::Failed(code);
+            return failed_local(state_dir, code);
         }
     };
     let (sub, email, name) = kept_account(state_dir);
@@ -408,7 +408,7 @@ fn begin_local(
     };
     if moving_in::save_meta(dir, &meta).is_err() {
         let _ = fs::remove_dir_all(dir);
-        return LocalOpen::Failed("failed");
+        return failed_local(state_dir, "failed");
     }
     restore_local(state_dir, install_dir, dir, meta)
 }
@@ -495,9 +495,7 @@ fn old_workspace_holds(state_dir: &Path, install_dir: &Path) -> bool {
 
 /// Answers a failed opening after putting an old workspace back when it is needed.
 fn failed_local(state_dir: &Path, code: &'static str) -> LocalOpen {
-    if !state_dir.exists()
-        && let Err(error) = moving_in::restore_old(state_dir)
-    {
+    if let Err(error) = moving_in::restore_old(state_dir) {
         tracing::error!(reason = %format!("{error:#}"), "the old workspace could not be put back");
         return LocalOpen::Broken(format!(
             "the old workspace could not be put back: {error:#}"
@@ -528,7 +526,7 @@ pub(crate) fn local_prepare(
                     return LocalOpen::Open;
                 }
                 if !rescue_old(state_dir) {
-                    return LocalOpen::Failed("failed");
+                    return failed_local(state_dir, "failed");
                 }
                 let _ = fs::remove_dir_all(&dir);
             }
@@ -538,13 +536,13 @@ pub(crate) fn local_prepare(
                     && copy.and_then(Path::to_str) == meta.source.as_deref();
                 if copy.is_some_and(Path::is_file) && !same_wish {
                     if !rescue_old(state_dir) {
-                        return LocalOpen::Failed("failed");
+                        return failed_local(state_dir, "failed");
                     }
                     let _ = fs::remove_dir_all(&dir);
                 } else {
                     let code = problem_code(meta.error.as_deref().unwrap_or("failed"));
                     if !rescue_old(state_dir) {
-                        return LocalOpen::Failed("failed");
+                        return failed_local(state_dir, "failed");
                     }
                     moving_in::cleanup_unused(&dir);
                     return failed_local(state_dir, code);
@@ -569,7 +567,7 @@ pub(crate) fn local_prepare(
     {
         let code = problem_code(meta.error.as_deref().unwrap_or("failed"));
         if !rescue_old(state_dir) {
-            return LocalOpen::Failed("failed");
+            return failed_local(state_dir, "failed");
         }
         moving_in::cleanup_unused(&dir);
         return failed_local(state_dir, code);
@@ -583,10 +581,10 @@ pub(crate) fn local_prepare(
         }
         if !path.is_file() {
             if !rescue_old(state_dir) {
-                return LocalOpen::Failed("failed");
+                return failed_local(state_dir, "failed");
             }
             let _ = fs::remove_dir_all(&dir);
-            return LocalOpen::Failed("damaged");
+            return failed_local(state_dir, "damaged");
         }
         return begin_local(state_dir, install_dir, &dir, path, wish);
     }
