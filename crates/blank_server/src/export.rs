@@ -103,4 +103,14 @@ impl Exports {
             let _ = fs::remove_file(kept.path);
         }
     }
+
+    /// Where the kept export is, while there is one.
+    pub(crate) fn kept_path(&self) -> Option<PathBuf> {
+        self.0
+            .kept
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|kept| kept.path.clone())
+    }
 }

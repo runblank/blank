@@ -141,3 +141,78 @@ pub(crate) fn random_name(prefix: &str) -> String {
 
 /// How often the job checks whether it was told to stop while it waits for work.
 pub(crate) const IDLE_WAIT: Duration = Duration::from_secs(1);
+
+impl Backups {
+    /// Makes the job's folder empty and keeps the work one machine can ask for.
+    pub(crate) fn start(
+        shared: Arc<Shared>,
+        service: Option<crate::machine::Service>,
+        state_dir: PathBuf,
+        workspace: String,
+    ) -> anyhow::Result<Backups> {
+        fs::create_dir_all(&state_dir)?;
+        let copies_dir = state_dir.join("copies");
+        empty_dir(&copies_dir)?;
+        let store = service.map(|service| Store::new(service.address, service.secret_file));
+        let inner = Arc::new(Inner {
+            shared,
+            state_dir,
+            copies_dir,
+            store,
+            workspace,
+            stop: Stop::new(),
+            queue: Mutex::new(Queue::default()),
+            wake: Notify::new(),
+            newest: Mutex::new(NewestState::Unknown),
+            exports: Exports::default(),
+            copy_stop: Mutex::new(None),
+        });
+        Ok(Backups { inner })
+    }
+
+    /// The store the machine sends copies to, when it has one.
+    pub(crate) fn store(&self) -> Option<&Store> {
+        self.inner.store.as_ref()
+    }
+
+    /// What is known of the newest copy in the store.
+    pub(crate) fn newest_state(&self) -> NewestState {
+        self.inner.newest.lock().unwrap().clone()
+    }
+
+    /// Keeps what is known of the newest copy in the store.
+    pub(crate) fn set_newest(&self, newest: NewestState) {
+        *self.inner.newest.lock().unwrap() = newest;
+    }
+
+    /// When the newest copy in the store was made, when that is known.
+    pub(crate) fn last_made_at(&self) -> Option<String> {
+        match self.newest_state() {
+            NewestState::Known(Some(copy)) => Some(copy.made_at),
+            NewestState::Unknown | NewestState::Known(None) => None,
+        }
+    }
+
+    /// The exports the server keeps for the owner to download.
+    pub(crate) fn exports(&self) -> &Exports {
+        &self.inner.exports
+    }
+
+    /// Removes every copy file in the job's folder except the kept export.
+    pub(crate) fn cleanup_copies(&self) {
+        let keep = self.inner.exports.kept_path();
+        if let Ok(entries) = fs::read_dir(&self.inner.copies_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if Some(&path) == keep.as_ref() {
+                    continue;
+                }
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    let _ = fs::remove_dir_all(path);
+                } else {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+    }
+}
