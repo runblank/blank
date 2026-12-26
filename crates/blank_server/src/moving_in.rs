@@ -58,6 +58,12 @@ pub(crate) struct Meta {
     pub error: Option<String>,
 }
 
+/// One unpacking still under way.
+struct Restoring {
+    id: String,
+    stop: CopyStop,
+}
+
 /// The folder beside the workspace where one move is kept.
 pub(crate) struct Moving {
     pub(crate) shared: Arc<Shared>,
@@ -66,6 +72,9 @@ pub(crate) struct Moving {
     pub(crate) moving_dir: PathBuf,
     pub(crate) control: Mutex<()>,
     pub(crate) upload: tokio::sync::Mutex<()>,
+    start_gate: tokio::sync::Mutex<()>,
+    restoring: Mutex<Option<Restoring>>,
+    restore_done: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
 }
 
 /// The folder beside `state_dir` where a move is kept.
@@ -105,6 +114,9 @@ impl Moving {
             install_dir,
             control: Mutex::new(()),
             upload: tokio::sync::Mutex::new(()),
+            start_gate: tokio::sync::Mutex::new(()),
+            restoring: Mutex::new(None),
+            restore_done: Mutex::new(None),
         }
     }
 
@@ -286,6 +298,7 @@ async fn open(
     if let Err(response) = owner(&shared, &headers, asked.protocol).await {
         return response;
     }
+    let _start = moving.start_gate.lock().await;
     let phase = {
         let _control = moving.lock();
         match moving.load() {
@@ -335,8 +348,27 @@ async fn open(
         }
         meta
     };
+    let stop = CopyStop::new();
+    let (done, finished) = tokio::sync::oneshot::channel();
+    {
+        *moving.restoring.lock().unwrap() = Some(Restoring {
+            id: meta.id.clone(),
+            stop: stop.clone(),
+        });
+        *moving.restore_done.lock().unwrap() = Some(finished);
+    }
     let task_moving = moving.clone();
-    tokio::task::spawn_blocking(move || run_restore(task_moving, meta));
+    let done_id = meta.id.clone();
+    tokio::task::spawn_blocking(move || {
+        run_restore(task_moving.clone(), meta, stop);
+        {
+            let mut slot = task_moving.restoring.lock().unwrap();
+            if slot.as_ref().is_some_and(|job| job.id == done_id) {
+                *slot = None;
+            }
+        }
+        let _ = done.send(());
+    });
     accepted()
 }
 
@@ -350,7 +382,7 @@ fn accepted() -> Response {
 }
 
 /// Unpacks a move's copy into the prepared workspace and checks it came back whole.
-fn run_restore(moving: Arc<Moving>, meta: Meta) {
+fn run_restore(moving: Arc<Moving>, meta: Meta, stop: CopyStop) {
     if let Err(code) = check_copy(&moving, &meta) {
         fail_move(&moving, &meta.id, code);
         return;
@@ -362,7 +394,6 @@ fn run_restore(moving: Arc<Moving>, meta: Meta) {
         fail_move(&moving, &meta.id, "full");
         return;
     }
-    let stop = CopyStop::new();
     let low = Arc::new(AtomicBool::new(false));
     let done = Arc::new(AtomicBool::new(false));
     let monitor = {
@@ -789,6 +820,7 @@ async fn start(
     if !valid_sha(&ask.sha256) {
         return error(StatusCode::BAD_REQUEST, "bad_request");
     }
+    let _start = moving.start_gate.lock().await;
     if let Some(meta) = moving.load().ok().flatten()
         && meta.bytes == ask.bytes
         && meta.sha256.eq_ignore_ascii_case(&ask.sha256)
@@ -818,45 +850,66 @@ async fn start(
         Ok(false) => {}
         Err(response) => return response,
     }
-    let _control = moving.lock();
-    if let Some(mut meta) = moving.load().ok().flatten()
-        && meta.bytes == ask.bytes
-        && meta.sha256.eq_ignore_ascii_case(&ask.sha256)
+    let mut stopping = false;
+    let mut done = None;
     {
-        if meta.phase == "open" {
+        let _control = moving.lock();
+        if let Some(mut meta) = moving.load().ok().flatten()
+            && meta.bytes == ask.bytes
+            && meta.sha256.eq_ignore_ascii_case(&ask.sha256)
+        {
+            if meta.phase == "open" {
+                return json_ok(json!({
+                    "move": meta.id,
+                    "have": meta.bytes,
+                    "part_bytes": PART_BYTES,
+                }));
+            }
+            if meta.phase == "failed" {
+                if !has_room(&moving.state_dir, ask.bytes) {
+                    return error(StatusCode::INSUFFICIENT_STORAGE, "full");
+                }
+                if moving.reset_dir().is_err()
+                    || write_private(&moving.moving_dir.join("copy"), &[]).is_err()
+                {
+                    return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+                }
+                meta.phase = "arriving".to_string();
+                meta.error = None;
+                if moving.save(&meta).is_err() {
+                    return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+                }
+                return json_ok(json!({
+                    "move": meta.id,
+                    "have": 0,
+                    "part_bytes": PART_BYTES,
+                }));
+            }
+            let have = copy_length(&moving.moving_dir.join("copy"));
             return json_ok(json!({
                 "move": meta.id,
-                "have": meta.bytes,
+                "have": have,
                 "part_bytes": PART_BYTES,
             }));
         }
-        if meta.phase == "failed" {
-            if !has_room(&moving.state_dir, ask.bytes) {
-                return error(StatusCode::INSUFFICIENT_STORAGE, "full");
-            }
-            if moving.reset_dir().is_err()
-                || write_private(&moving.moving_dir.join("copy"), &[]).is_err()
-            {
-                return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
-            }
-            meta.phase = "arriving".to_string();
-            meta.error = None;
-            if moving.save(&meta).is_err() {
-                return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
-            }
-            return json_ok(json!({
-                "move": meta.id,
-                "have": 0,
-                "part_bytes": PART_BYTES,
-            }));
+        if let Some(job) = moving.restoring.lock().unwrap().as_ref() {
+            job.stop.stop();
+            stopping = true;
+            done = moving.restore_done.lock().unwrap().take();
         }
-        let have = copy_length(&moving.moving_dir.join("copy"));
-        return json_ok(json!({
-            "move": meta.id,
-            "have": have,
-            "part_bytes": PART_BYTES,
-        }));
     }
+    if stopping {
+        let Some(done) = done else {
+            return error(StatusCode::SERVICE_UNAVAILABLE, "opening");
+        };
+        if tokio::time::timeout(Duration::from_secs(30), done)
+            .await
+            .is_err()
+        {
+            return error(StatusCode::SERVICE_UNAVAILABLE, "opening");
+        }
+    }
+    let _control = moving.lock();
     if !has_room(&moving.state_dir, ask.bytes) {
         return error(StatusCode::INSUFFICIENT_STORAGE, "full");
     }
