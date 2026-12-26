@@ -2384,7 +2384,8 @@ async fn file_tools(given: Value, shared: &Shared, turn: Option<i64>) -> Said {
             .iter()
             .map(|folder| folder.display().to_string())
             .collect();
-        Ok::<_, FileError>(json!({ "folders": folders, "tools": tools }))
+        let fresh = state.fresh().map(|folder| folder.display().to_string());
+        Ok::<_, FileError>(json!({ "folders": folders, "new": fresh, "tools": tools }))
     })
     .await;
     match listing {

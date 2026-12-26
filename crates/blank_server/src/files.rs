@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use blank_editors::tools::{ToolAnswer, ToolClient, ToolError};
 use blank_editors::{FetchOutcome, FileKind};
 use blank_protocol::ContextItem;
+use rand::{RngExt, distr::Alphanumeric};
 use serde_json::Value;
 
 /// The folder inside a workspace that holds its files.
@@ -29,6 +30,8 @@ pub(crate) enum FileError {
 /// The folders one request may use, its editor programs and whether it was told to stop.
 pub(crate) struct FileTurn {
     folders: Vec<PathBuf>,
+    /// The folder of this request where new files and copies belong.
+    fresh: Option<PathBuf>,
     stop: AtomicBool,
     starting: Mutex<()>,
     editors: Mutex<HashMap<FileKind, Arc<ToolClient>>>,
@@ -46,10 +49,17 @@ impl FileTurn {
     /// dropped and logged.
     pub(crate) fn new(workspace: Option<&Path>, context: &str, turn: i64) -> FileTurn {
         let mut folders = Vec::new();
+        let mut fresh = None;
         if let Some(workspace) = workspace {
             let files = workspace.join(FILES_FOLDER);
             match fs::create_dir_all(&files) {
-                Ok(()) => folders.push(files),
+                Ok(()) => {
+                    folders.push(files.clone());
+                    fresh = new_folder(&files, turn);
+                    if let Some(folder) = &fresh {
+                        folders.push(folder.clone());
+                    }
+                }
                 Err(error) => {
                     tracing::warn!(turn, %error, "could not make the workspace's files folder");
                 }
@@ -87,6 +97,7 @@ impl FileTurn {
         }
         FileTurn {
             folders,
+            fresh,
             stop: AtomicBool::new(false),
             starting: Mutex::new(()),
             editors: Mutex::new(HashMap::new()),
@@ -96,6 +107,11 @@ impl FileTurn {
     /// The folders the editor programs of this request may use.
     pub(crate) fn folders(&self) -> &[PathBuf] {
         &self.folders
+    }
+
+    /// The folder of this request where new files and copies belong.
+    pub(crate) fn fresh(&self) -> Option<&Path> {
+        self.fresh.as_deref()
     }
 
     /// Lists the tools of the editor for `kind`, starting it when this request first needs it.
@@ -167,7 +183,8 @@ impl FileTurn {
         lock(&self.editors).get(&kind).cloned()
     }
 
-    /// Ends the request's editors, whatever it was doing.
+    /// Ends the request's editors, whatever it was doing, and removes its folder when
+    /// nothing was written in it.
     pub(crate) fn end(&self) {
         self.stop.store(true, Ordering::SeqCst);
         let editors: Vec<Arc<ToolClient>> = {
@@ -177,7 +194,38 @@ impl FileTurn {
         for client in editors {
             client.end();
         }
+        if let Some(fresh) = &self.fresh
+            && let Err(error) = fs::remove_dir(fresh)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::debug!(%error, path = %fresh.display(), "a request's folder was left in place");
+        }
     }
+}
+
+/// A new folder of twelve random letters and digits for one request's files.
+fn new_folder(files: &Path, turn: i64) -> Option<PathBuf> {
+    for _ in 0..8 {
+        let name: String = rand::rng()
+            .sample_iter(&Alphanumeric)
+            .take(12)
+            .map(char::from)
+            .collect();
+        let folder = files.join(name);
+        match fs::create_dir(&folder) {
+            Ok(()) => return Some(folder),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                tracing::warn!(turn, %error, "could not make a folder for a request's new files");
+                return None;
+            }
+        }
+    }
+    tracing::warn!(
+        turn,
+        "could not find a free folder for a request's new files"
+    );
+    None
 }
 
 fn error_of(error: ToolError) -> FileError {
