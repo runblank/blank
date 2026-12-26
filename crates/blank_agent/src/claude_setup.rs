@@ -1,8 +1,9 @@
 //! Setting up Claude Code: running Anthropic's own installer and Claude Code's own sign-in.
 
 use std::{
-    io::Read,
-    os::unix::process::CommandExt,
+    fs::OpenOptions,
+    io::{Read, Write},
+    os::unix::{fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -121,11 +122,30 @@ pub(crate) fn run_page(
     if stop.stopped() {
         return SetupEnd::Stopped;
     }
+    let helper = folder.join("browser");
+    let partial = folder.join("url.part");
+    let link_file = folder.join("url");
+    let script = format!(
+        "#!/bin/sh\numask 077\nprintf '%s\\n' \"$@\" > '{}'\nmv '{}' '{}'\n",
+        shell_quote(&partial),
+        shell_quote(&partial),
+        shell_quote(&link_file)
+    );
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(&helper)
+        .and_then(|mut file| file.write_all(script.as_bytes()));
+    if written.is_err() {
+        return SetupEnd::NotStarted;
+    }
     let mut command = Command::new(program);
     command.args(args).current_dir(folder);
     for name in crate::claude::STRIPPED {
         command.env_remove(name);
     }
+    command.env("BROWSER", &helper);
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -151,6 +171,14 @@ pub(crate) fn run_page(
         if stop.stopped() {
             end_group(&mut child, group);
             return SetupEnd::Stopped;
+        }
+        if let Ok(bytes) = std::fs::read(&link_file)
+            && bytes.len() <= 64 * 1024
+        {
+            let text = String::from_utf8_lossy(&bytes);
+            for line in text.lines() {
+                handback.note_line(line);
+            }
         }
         handback.maybe_publish();
         match child.try_wait() {
@@ -371,4 +399,9 @@ fn kill_group(group: i32, signal: &str) -> Option<bool> {
         .status()
         .ok()
         .map(|status| status.success())
+}
+
+/// Quotes `path` as one shell argument.
+fn shell_quote(path: &Path) -> String {
+    path.to_string_lossy().replace('\'', "'\"'\"''")
 }
