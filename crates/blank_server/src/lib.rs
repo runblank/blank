@@ -6,6 +6,7 @@
 mod backup;
 mod boot;
 mod calls;
+mod commands;
 mod door;
 #[allow(dead_code)]
 mod export;
@@ -151,6 +152,11 @@ fn run() -> anyhow::Result<()> {
     }
     shared.close();
     served
+}
+
+/// Asks a running machine's server for a copy and waits until it is in the store.
+pub fn copy_command(settings_path: &Path) -> anyhow::Result<()> {
+    commands::copy(settings_path)
 }
 
 /// Runs the server as a machine, from a settings file, until the system asks it to stop.

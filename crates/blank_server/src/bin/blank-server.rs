@@ -19,8 +19,17 @@ fn main() -> ExitCode {
                 }
             }
         }
+        (Some(command), Some(path), None) if command == "copy" => {
+            match blank_server::copy_command(Path::new(&path)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error:#}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         _ => {
-            eprintln!("usage: blank-server run <settings file>");
+            eprintln!("usage: blank-server run|copy|restore <settings file>");
             ExitCode::FAILURE
         }
     }
