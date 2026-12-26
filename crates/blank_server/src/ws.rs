@@ -19,6 +19,7 @@ use tokio::sync::{broadcast::error::RecvError, mpsc};
 use crate::{
     calls,
     pass::{Claims, Role},
+    person::Person,
     shared::{self, Caller, Shared},
 };
 
@@ -53,9 +54,25 @@ pub(crate) async fn upgrade(
         if asked.protocol != Some(PROTOCOL_VERSION) {
             return speaks_another().into_response();
         }
-        shared.machine_signed_in(&visitor.claims);
-        let _db = visitor.db;
-        return upgrade.on_upgrade(move |socket| talk(socket, shared, Some(visitor.claims)));
+        let claims = visitor.claims;
+        let person = match visitor.db {
+            Some(db) => {
+                let login = db.person().to_string();
+                let account = shared::standing_of_claims(&claims);
+                match shared.person_for(&login, Some(account), Some(db)).await {
+                    Ok(person) => Some(person),
+                    Err(error) => {
+                        tracing::warn!(reason = %format!("{error:#}"), "a person's part could not be made");
+                        return StatusCode::FORBIDDEN.into_response();
+                    }
+                }
+            }
+            None => {
+                shared.machine_signed_in(&claims);
+                None
+            }
+        };
+        return upgrade.on_upgrade(move |socket| talk(socket, shared, Some(claims), person));
     }
     if !shown.is_some_and(|shown| shared.lets_in(shown)) {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -63,7 +80,8 @@ pub(crate) async fn upgrade(
     if asked.protocol != Some(PROTOCOL_VERSION) {
         return speaks_another().into_response();
     }
-    upgrade.on_upgrade(move |socket| talk(socket, shared, None))
+    let person = Some(shared.local.clone());
+    upgrade.on_upgrade(move |socket| talk(socket, shared, None, person))
 }
 
 /// The refusal for an app that speaks another version of the protocol.
@@ -79,20 +97,24 @@ struct Line {
 }
 
 /// Account, calls and notices for one line.
-async fn talk(mut socket: WebSocket, shared: Arc<Shared>, claims: Option<Claims>) {
+async fn talk(
+    mut socket: WebSocket,
+    shared: Arc<Shared>,
+    claims: Option<Claims>,
+    person: Option<Arc<Person>>,
+) {
     let caller = Caller {
-        person: if shared.on_machine() {
-            None
-        } else {
-            Some(shared.local.clone())
-        },
+        person: person.clone(),
         claims: claims.clone(),
     };
     let mut line = claims.map(|claims| Line {
         sub: claims.sub,
         exp: claims.exp,
     });
-    let mut notices = shared.notices();
+    let mut notices = match &person {
+        Some(person) => person.notices(),
+        None => shared.notices(),
+    };
     // Calls are worked on side by side. Each answer comes back here to be sent.
     let (answers, mut answered) = mpsc::unbounded_channel::<Frame>();
     let close = loop {

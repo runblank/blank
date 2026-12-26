@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use anyhow::Context;
 use blank_agent::{Handback, LookStop, SetupEnd, offers};
 use blank_core::{
     AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep, SignInPage, Turn,
@@ -187,6 +188,8 @@ pub(crate) struct Shared {
     pub(crate) local: Arc<Person>,
     /// On a machine, the parts of people who have a line or a request under way.
     people: Mutex<HashMap<String, Weak<Person>>>,
+    /// Held while a person's part is looked for or made, so two lines share one part.
+    person_lock: tokio::sync::Mutex<()>,
     /// Where the worker that runs the turns is told of work.
     nudges: mpsc::UnboundedSender<Nudge>,
     /// The passes to Blank's tools: one for each session with an AI.
@@ -246,6 +249,7 @@ impl Shared {
             sign_in: SignIn::new(sign_in, folder),
             local: Arc::new(Person::new("admin", true)),
             people: Mutex::new(HashMap::new()),
+            person_lock: tokio::sync::Mutex::new(()),
             nudges,
             tool_passes: Mutex::new(Vec::new()),
             file_turns: Mutex::new(HashMap::new()),
@@ -1458,6 +1462,58 @@ impl Shared {
             .filter_map(Weak::upgrade)
             .filter(|person| !person.revoked())
             .collect()
+    }
+
+    /// The part of the person with this login, made when there is none yet. On a machine
+    /// `db` can be the handle that already works as them, and `account` what their pass
+    /// says. While the workspace is not open there is no part.
+    pub(crate) async fn person_for(
+        &self,
+        login: &str,
+        account: Option<AccountStanding>,
+        db: Option<Database>,
+    ) -> anyhow::Result<Arc<Person>> {
+        if !self.on_machine() {
+            return Ok(self.local.clone());
+        }
+        let _one = self.person_lock.lock().await;
+        if let Some(person) = self
+            .people
+            .lock()
+            .unwrap()
+            .get(login)
+            .and_then(Weak::upgrade)
+            .filter(|person| !person.revoked())
+        {
+            if let Some(account) = account
+                && person.set_account(account)
+            {
+                self.tell_person(&person);
+            }
+            return Ok(person);
+        }
+        let root = self.database().context("the workspace is not open")?;
+        let db = match db {
+            Some(db) => db,
+            None => root.open_person(login).await?,
+        };
+        let standings = root.standings(&[login.to_string()]).await?;
+        let standing = standings.first().context("the login is not in Postgres")?;
+        anyhow::ensure!(standing.can_login, "{login} may not log in");
+        let turns = db.turns(KEPT_TURNS).await?;
+        let person = Arc::new(Person::new(login, login == "admin"));
+        person.set_database(db);
+        person.set_flags(standing.ai_allowed, standing.admin);
+        person.replace_turns(turns);
+        person.set_account(account.unwrap_or(AccountStanding::SignedIn {
+            email: None,
+            name: None,
+        }));
+        self.people
+            .lock()
+            .unwrap()
+            .insert(login.to_string(), Arc::downgrade(&person));
+        Ok(person)
     }
 
     /// Asks Postgres again, for everybody with a part together, whether they may still log
