@@ -12,7 +12,8 @@ use blank_core::{AiStanding, AiState};
 
 use crate::{LookStop, SCRIPTED_FRESH};
 
-pub(crate) mod codex;
+pub mod codex;
+pub mod page;
 
 /// Starts `command` without any console window showing on Windows.
 #[cfg(target_os = "windows")]

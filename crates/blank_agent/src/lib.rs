@@ -24,6 +24,7 @@ mod setup;
 mod windows;
 
 pub use session::{Ending, Event, How, Session, Start, Tools, TurnInput};
+pub use setup::page::links_in_line;
 pub use setup::{Offers, SetupEnd, install_until, offers, sign_in_until};
 
 /// The name of the stand-in for an AI. It follows a script and reaches no real AI.
