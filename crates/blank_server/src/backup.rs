@@ -372,4 +372,60 @@ impl Backups {
             }
         }
     }
+
+    /// Queues a copy someone asked for and gives the answer when it is in the store.
+    pub(crate) fn enqueue_copy(&self) -> oneshot::Receiver<Result<(), String>> {
+        let (sender, receiver) = oneshot::channel();
+        self.inner.queue.lock().unwrap().push_copy(sender);
+        self.inner.wake.notify_one();
+        receiver
+    }
+
+    /// Queues an export and gives the answer when the copy file is ready.
+    pub(crate) fn enqueue_export(&self) -> oneshot::Receiver<Result<ExportReady, String>> {
+        let (sender, receiver) = oneshot::channel();
+        self.inner.queue.lock().unwrap().push_export(sender);
+        self.inner.wake.notify_one();
+        receiver
+    }
+
+    /// Queues a scheduled copy, unless one already waits or runs.
+    pub(crate) fn enqueue_scheduled(&self) -> Option<oneshot::Receiver<Result<CopyInfo, String>>> {
+        let mut queue = self.inner.queue.lock().unwrap();
+        if queue.running_scheduled
+            || queue
+                .pending
+                .iter()
+                .any(|pending| matches!(pending, Pending::Scheduled(_)))
+        {
+            return None;
+        }
+        let (sender, receiver) = oneshot::channel();
+        queue.push_scheduled(sender);
+        drop(queue);
+        self.inner.wake.notify_one();
+        Some(receiver)
+    }
+
+    /// Asks for a copy now and waits until it is in the store.
+    pub(crate) async fn request_copy(&self) -> Result<(), String> {
+        let receiver = self.enqueue_copy();
+        receiver
+            .await
+            .unwrap_or_else(|_| Err("the copy job stopped".to_string()))
+    }
+
+    /// Asks for an export now and waits until its file is ready.
+    pub(crate) async fn request_export(&self) -> Result<ExportReady, String> {
+        room_for_export(&self.inner.state_dir)?;
+        let receiver = self.enqueue_export();
+        receiver
+            .await
+            .unwrap_or_else(|_| Err("the copy job stopped".to_string()))
+    }
+
+    /// Wakes the job because the hour or what is known of the store changed.
+    pub(crate) fn wake_job(&self) {
+        self.inner.wake.notify_one();
+    }
 }
