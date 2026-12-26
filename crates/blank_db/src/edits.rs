@@ -407,6 +407,80 @@ impl Database {
         })
     }
 
+    /// Whether this person may change `column` of the row named by `table` and `key`: the
+    /// update is tried with the person's own rights and taken back at once. False when
+    /// there is no such row or no right.
+    pub fn can_change_column(
+        &self,
+        table: &str,
+        key: Json,
+        column: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let db = self.clone();
+        let table = table.to_string();
+        let column = column.to_string();
+        self.run(async move {
+            let mut conn = db.org().acquire().await.context("take an org connection")?;
+            let outcome: anyhow::Result<bool> = async {
+                let key_columns = table_key_columns(&mut conn, &table).await?;
+                let key_object = match &key {
+                    Json::Object(key) => key,
+                    _ => return Ok(false),
+                };
+                if key_columns.is_empty()
+                    || key_object.len() != key_columns.len()
+                    || key_columns
+                        .iter()
+                        .any(|column| !key_object.contains_key(column))
+                    || key_object
+                        .values()
+                        .any(|value| matches!(value, Json::Null | Json::Array(_) | Json::Object(_)))
+                {
+                    return Ok(false);
+                }
+                let table_quote = quote_ident(&table);
+                let column_quote = quote_ident(&column);
+                let key_tuple = key_columns
+                    .iter()
+                    .map(|column| format!("t.{}", quote_ident(column)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let key_select = key_columns
+                    .iter()
+                    .map(|column| quote_ident(column))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let sql = format!(
+                    "UPDATE org.{table_quote} AS t SET {column_quote} = t.{column_quote} \
+                      WHERE ({key_tuple}) = (SELECT {key_select} \
+                         FROM jsonb_populate_record(NULL::org.{table_quote}, $1::jsonb))"
+                );
+                let mut tx = sqlx::Connection::begin(&mut *conn)
+                    .await
+                    .context("begin the update check")?;
+                sqlx::query("SET LOCAL statement_timeout = '10s'")
+                    .execute(&mut *tx)
+                    .await
+                    .context("set the update check's timeout")?;
+                let updated: Result<u64, sqlx::Error> = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(key.to_string())
+                    .execute(&mut *tx)
+                    .await
+                    .map(|done| done.rows_affected());
+                let result = match updated {
+                    Ok(count) => Ok(count > 0),
+                    Err(sqlx::Error::Database(_)) => Ok(false),
+                    Err(error) => Err(error).context("check whether the column may be changed"),
+                };
+                tx.rollback().await.context("take the update check back")?;
+                result
+            }
+            .await;
+            crate::close_quietly(conn).await;
+            outcome
+        })
+    }
+
     /// Offers the rows a link column a person edits can point at, by label, filtered by
     /// `search` without regard to capitals. At most `limit` rows and never more than 50.
     pub fn options(
