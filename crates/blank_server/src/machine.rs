@@ -130,7 +130,7 @@ pub fn read(path: &Path) -> anyhow::Result<Settings> {
     let service = match raw.service {
         None => None,
         Some(service) => {
-            if !is_service_address(&service.address) {
+            if !blank_account::allowed(&service.address) {
                 bail!("the field `service.address` is not a valid address");
             }
             File::open(&service.secret_file)
@@ -162,12 +162,6 @@ fn is_workspace(id: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
     })
-}
-
-fn is_service_address(address: &str) -> bool {
-    address.starts_with("https://")
-        || address.starts_with("http://127.0.0.1")
-        || address.starts_with("http://localhost")
 }
 
 /// What a running machine checks passes with.
@@ -236,7 +230,12 @@ pub(crate) async fn serve(
     nudged: mpsc::UnboundedReceiver<Nudge>,
     listen: SocketAddr,
     folder: Option<PathBuf>,
+    service: Option<Service>,
+    state_dir: PathBuf,
+    workspace: String,
 ) -> anyhow::Result<()> {
+    let backups = crate::backup::Backups::start(shared.clone(), service, state_dir, workspace)?;
+    shared.set_backups(backups.clone());
     let public = tokio::net::TcpListener::bind(listen)
         .await
         .with_context(|| format!("listen on {listen}"))?;
@@ -247,6 +246,7 @@ pub(crate) async fn serve(
     let open = Router::new()
         .route("/up", get(up))
         .route(WS_PATH, any(ws::upgrade))
+        .route("/export", get(crate::export::answer))
         .merge(crate::files_web::routes(folder.clone()))
         .with_state(shared.clone());
     let tools_router = Router::new()
@@ -258,12 +258,14 @@ pub(crate) async fn serve(
     tokio::spawn(turns::work(shared.clone(), nudged, tools_url, folder));
     let public = axum::serve(public, open).into_future();
     let tools = axum::serve(tools, tools_router).into_future();
-    tokio::select! {
+    let served = tokio::select! {
         served = public => served.context("serve the public door"),
         served = tools => served.context("serve the AI's tools"),
         _ = boot::stopped() => {
             tracing::info!("the machine was told to stop");
             Ok(())
         }
-    }
+    };
+    backups.shutdown().await;
+    served
 }

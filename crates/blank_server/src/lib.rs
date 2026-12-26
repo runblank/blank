@@ -178,7 +178,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
         folder.clone(),
         true,
     );
-    shared.run_as_machine(settings.passes, settings.workspace);
+    shared.run_as_machine(settings.passes, settings.workspace.clone());
     let shared = Arc::new(shared);
     let looking = {
         let shared = shared.clone();
@@ -208,6 +208,9 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
         nudged,
         settings.listen,
         folder,
+        settings.service.clone(),
+        settings.state_dir.clone(),
+        settings.workspace.clone(),
     ));
     shared.stop_looking();
     shared.stop_set_up();
