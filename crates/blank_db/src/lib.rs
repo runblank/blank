@@ -233,6 +233,7 @@ impl Database {
             own_sql::apply(&core)
                 .await
                 .context("apply Blank's own SQL files")?;
+            people::open_blank_functions(&admin).await?;
             let org =
                 connect_role(port, &person, &person_password, &time_zone, IDLE_TIMEOUT).await?;
             Ok::<_, anyhow::Error>((postgresql, core, admin, org, person, time_zone, port))
