@@ -1,6 +1,6 @@
 //! Where this computer opens its business: here, on this computer, or on Cloud.
 
-use std::path::Path;
+use std::{io::Write, path::Path};
 
 use blank_client::Role;
 use blank_core::parse_json;
@@ -66,4 +66,86 @@ fn parse_home(text: &str) -> Option<Home> {
         id: id.to_string(),
         role,
     })))
+}
+
+/// Keeps in `folder` that this computer opens Cloud, in `workspace`, or with nobody signed in
+/// when `workspace` is `None`. The file is written whole, privately, beside its place and
+/// then moved into place.
+pub fn remember(folder: &Path, workspace: Option<&CloudWorkspace>) -> std::io::Result<()> {
+    let written = match workspace {
+        Some(workspace) => {
+            let role = match workspace.role {
+                Role::Admin => "admin",
+                Role::Member => "member",
+            };
+            format!(
+                "{{\"workspace\":{{\"id\":{},\"role\":\"{role}\"}}}}",
+                json_string(&workspace.id)
+            )
+        }
+        None => "{\"workspace\":null}".to_string(),
+    };
+    write_whole(&folder.join(CLOUD_FILE), written.as_bytes())
+}
+
+/// Removes `cloud.json` from `folder`, so this computer opens its own workspace again.
+pub fn forget(folder: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(folder.join(CLOUD_FILE)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// `text` quoted as a JSON string.
+fn json_string(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '\t' => quoted.push_str("\\t"),
+            control if control < ' ' => {
+                quoted.push_str(&format!("\\u{:04x}", u32::from(control)));
+            }
+            other => quoted.push(other),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// Writes `bytes` to `path` whole, through a private file beside it and a rename.
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(CLOUD_FILE);
+    std::fs::create_dir_all(folder)?;
+    let temp = folder.join(format!(".{name}.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&temp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = (|| {
+        let mut file = options.open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&temp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
 }
