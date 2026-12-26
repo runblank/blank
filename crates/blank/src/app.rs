@@ -2109,7 +2109,7 @@ impl BlankWindow {
     /// Closes Settings and shows what was under it. Does nothing while Settings is closed.
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
         if let Some(store) = &self.store {
-            store.update(cx, |store, cx| store.fail_payment_wait(cx));
+            store.update(cx, |store, cx| store.cancel_payment_wait(cx));
         }
         self.upgrade = None;
         if self.settings.take().is_some() {
@@ -2148,7 +2148,7 @@ impl BlankWindow {
     /// Closes the upgrade page and shows Settings again. Does nothing when it is closed.
     pub fn close_upgrade(&mut self, cx: &mut Context<Self>) {
         if let Some(store) = &self.store {
-            store.update(cx, |store, cx| store.fail_payment_wait(cx));
+            store.update(cx, |store, cx| store.cancel_payment_wait(cx));
         }
         if self.upgrade.take().is_some() {
             cx.notify();

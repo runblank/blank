@@ -129,7 +129,7 @@ impl MoveProgress {
 enum PaymentPoll {
     /// The upgrade page waits for the payment in the browser.
     Waiting { started: Instant },
-    /// The person cancelled the wait, so a payment may still arrive.
+    /// The person cancelled the wait or closed the page, so a payment may still arrive.
     AfterCancel { started: Instant },
 }
 
@@ -398,8 +398,8 @@ impl Store {
         self.schedule_payment_poll(cx);
     }
 
-    /// Stops asking every few seconds because the person cancelled, and asks once a minute
-    /// for a while in case the payment arrives after all.
+    /// Stops asking every few seconds because the person cancelled or closed the page, and
+    /// asks once a minute for a while in case the payment arrives after all.
     pub fn cancel_payment_wait(&mut self, cx: &mut Context<Self>) {
         if matches!(self.moving_up.payment, Some(PaymentPoll::Waiting { .. })) {
             self.moving_up.payment = Some(PaymentPoll::AfterCancel {
