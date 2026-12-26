@@ -2,12 +2,14 @@
 
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Seek, SeekFrom, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::PathBuf,
+    pin::Pin,
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    task::{Context, Poll},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -15,6 +17,7 @@ use std::{
 use std::os::unix::fs::OpenOptionsExt as _;
 
 use blank_account::allowed;
+use futures_util::Stream;
 use reqwest::{
     Method as HttpMethod,
     header::{
@@ -1482,6 +1485,67 @@ async fn fetch_plain_async(url: reqwest::Url, request: Fetch) -> Result<Fetched,
             Try::Break => {
                 after_break(&mut download, &stop, before).await?;
                 continue 'tries;
+            }
+        }
+    }
+}
+
+/// When the last piece of a send was taken and whether all of them were.
+pub struct SendTaken {
+    last: Instant,
+    finished: bool,
+}
+
+/// The pieces of a file, or a stretch of one, read only as the client takes them.
+pub struct SendStream {
+    file: File,
+    remaining: u64,
+    done: u64,
+    total: u64,
+    stop: Stop,
+    reporter: Arc<Mutex<Reporter>>,
+    taken: Arc<Mutex<SendTaken>>,
+    local: Arc<Mutex<Option<WebError>>>,
+}
+
+impl Stream for SendStream {
+    type Item = io::Result<Vec<u8>>;
+
+    fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        if this.stop.is_stopped() {
+            return Poll::Ready(Some(Err(io::Error::other("stopped"))));
+        }
+        if this.remaining == 0 {
+            return Poll::Ready(None);
+        }
+        let want = this.remaining.min(64 * 1024) as usize;
+        let mut piece = vec![0u8; want];
+        match this.file.read(&mut piece) {
+            Ok(0) => {
+                *lock(&this.local) = Some(WebError::WriteFailed);
+                Poll::Ready(Some(Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "the file ended early",
+                ))))
+            }
+            Ok(count) => {
+                piece.truncate(count);
+                this.remaining -= count as u64;
+                this.done += count as u64;
+                {
+                    let mut taken = lock(&this.taken);
+                    taken.last = Instant::now();
+                    if this.remaining == 0 {
+                        taken.finished = true;
+                    }
+                }
+                lock(&this.reporter).step(this.done, this.total);
+                Poll::Ready(Some(Ok(piece)))
+            }
+            Err(error) => {
+                *lock(&this.local) = Some(map_io(error));
+                Poll::Ready(Some(Err(io::Error::other("the file could not be read"))))
             }
         }
     }
