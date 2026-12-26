@@ -32,7 +32,7 @@ use crate::{
     },
     attention,
     bar::{Bar, BarEvent},
-    cloud::{CloudNotice, CloudOpening},
+    cloud::{CloudNotice, CloudOpening, EndedReason},
     ended::{EndedEvent, EndedView},
     file_view::{FileEvent, FilePreview, FileView},
     first_run::{
@@ -599,6 +599,30 @@ impl BlankWindow {
     /// this.
     pub fn set_cloud_opening(&mut self, opening: CloudOpening, cx: &mut Context<Self>) {
         self.cloud_opening_preview = Some(opening);
+        cx.notify();
+    }
+
+    /// Puts the ended page on a window without a store. The picture tool uses this.
+    pub fn set_ended_preview(
+        &mut self,
+        reason: EndedReason,
+        update: crate::update::UpdateStatus,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = &self.ended {
+            view.update(cx, |view, cx| {
+                view.show(reason, cx);
+                view.set_update(update, cx);
+            });
+        } else {
+            let view = cx.new(|cx| EndedView::new(reason, cx));
+            view.update(cx, |view, cx| view.set_update(update, cx));
+            let events = cx.subscribe(&view, |this, _, event: &EndedEvent, cx| {
+                this.ended_event(event, cx);
+            });
+            self.ended = Some(view);
+            self._ended_events = Some(events);
+        }
         cx.notify();
     }
 
