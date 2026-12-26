@@ -252,6 +252,7 @@ async fn run(
 ) {
     let TurnWork {
         mut turn,
+        person: _person,
         agent,
         session: named,
         said,

@@ -28,6 +28,7 @@ type WorkDbRow = (
     String,
     String,
     Option<String>,
+    String,
 );
 
 /// The workspace database's own now: the date and time on the clock its sessions show times
@@ -70,6 +71,8 @@ pub struct NewTurn {
 #[derive(Clone, PartialEq, Eq)]
 pub struct TurnWork {
     pub turn: Turn,
+    /// The login of the person whose request it is.
+    pub person: String,
     /// The AI the turn's thread runs on.
     pub agent: String,
     /// The AI's own name for the conversation, if it has given one.
@@ -232,7 +235,7 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             let row: Option<WorkDbRow> = sqlx::query_as(
-                "UPDATE blank_core.turns t SET status = 'running', started_at = now() FROM blank_core.threads th WHERE th.id = t.thread_id AND t.id = (SELECT id FROM blank_core.turns WHERE status = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING t.id, t.thread_id, t.status, t.activity, t.summary, t.failure, t.error, t.said, t.context::text, th.agent, th.session",
+                "UPDATE blank_core.turns t SET status = 'running', started_at = now() FROM blank_core.threads th WHERE th.id = t.thread_id AND t.id = (SELECT id FROM blank_core.turns WHERE status = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING t.id, t.thread_id, t.status, t.activity, t.summary, t.failure, t.error, t.said, t.context::text, th.agent, th.session, th.person",
             )
             .fetch_optional(db.core())
             .await
@@ -240,10 +243,23 @@ impl Database {
             let Some(row) = row else {
                 return Ok(None);
             };
-            let (id, thread, status, activity, summary, failure, error, said, context, agent, session) =
-                row;
+            let (
+                id,
+                thread,
+                status,
+                activity,
+                summary,
+                failure,
+                error,
+                said,
+                context,
+                agent,
+                session,
+                person,
+            ) = row;
             Ok(Some(TurnWork {
                 turn: turn((id, thread, status, activity, summary, failure, error))?,
+                person,
                 agent,
                 session,
                 said,
