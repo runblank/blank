@@ -1081,13 +1081,23 @@ async fn step_copying_data(
 ) -> Result<StepEnd, MovingFailure> {
     let packed = ensure_packed(this, cx, serial).await?;
     let machine = machine_for(this, cx, serial).ok_or(MovingFailure::Other)?;
-    let (mut id, mut have, mut part_bytes) =
+    let started = Instant::now();
+    let (mut id, mut have, mut part_bytes) = loop {
         match ask_move_in(&machine, packed.bytes, &packed.sha256).await {
-            MoveAnswer::Ready(id, have, part_bytes) => (id, have, part_bytes.max(1)),
+            MoveAnswer::Ready(id, have, part_bytes) => break (id, have, part_bytes.max(1)),
             MoveAnswer::NotEmpty => return Ok(StepEnd::NotEmpty),
             MoveAnswer::Full => return Err(MovingFailure::Full),
-            _ => return Err(MovingFailure::Other),
-        };
+            MoveAnswer::Retry => {
+                if started.elapsed() >= COPY_STALL {
+                    return Err(MovingFailure::Internet);
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+            }
+            MoveAnswer::Have(_) | MoveAnswer::Other => return Err(MovingFailure::Other),
+        }
+    };
     this.update(cx, |store, cx| {
         if let Some(progress) = &mut store.moving_up.progress {
             progress.move_id = Some(id.clone());
@@ -1174,13 +1184,23 @@ async fn step_copying_files(
 ) -> Result<StepEnd, MovingFailure> {
     let packed = ensure_packed(this, cx, serial).await?;
     let machine = machine_for(this, cx, serial).ok_or(MovingFailure::Other)?;
-    let (mut id, mut have, mut part_bytes) =
+    let started = Instant::now();
+    let (mut id, mut have, mut part_bytes) = loop {
         match ask_move_in(&machine, packed.bytes, &packed.sha256).await {
-            MoveAnswer::Ready(id, have, part_bytes) => (id, have, part_bytes.max(1)),
+            MoveAnswer::Ready(id, have, part_bytes) => break (id, have, part_bytes.max(1)),
             MoveAnswer::NotEmpty => return Ok(StepEnd::NotEmpty),
             MoveAnswer::Full => return Err(MovingFailure::Full),
-            _ => return Err(MovingFailure::Other),
-        };
+            MoveAnswer::Retry => {
+                if started.elapsed() >= COPY_STALL {
+                    return Err(MovingFailure::Internet);
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+            }
+            MoveAnswer::Have(_) | MoveAnswer::Other => return Err(MovingFailure::Other),
+        }
+    };
     let done = Arc::new(AtomicU64::new(have));
     let sending = Arc::new(AtomicBool::new(true));
     let watched = packed.clone();
