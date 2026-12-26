@@ -39,7 +39,7 @@ use crate::{
     list::{ListEvent, ListNotice, ListView, page_count},
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
     page::{PageEvent, PageView},
-    plan::Prices,
+    plan::{Prices, UpgradeState},
     settings::{
         AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsValues, SettingsView,
         SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
@@ -50,6 +50,7 @@ use crate::{
     today::{Today, TodayEvent},
     tour::{Tour, TourCard, TourEvent, first_run_cards},
     update::{self, UpdateEvent, UpdatePhase, UpdateState, UpdateStatus},
+    upgrade::{UpgradeEvent, UpgradeView},
 };
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1440.0;
@@ -91,6 +92,13 @@ struct OpenSheet {
 /// Settings the window has open.
 struct ShownSettings {
     view: Entity<SettingsView>,
+    _events: Subscription,
+}
+
+/// The upgrade page the window has open over Settings.
+struct ShownUpgrade {
+    view: Entity<UpgradeView>,
+    state: UpgradeState,
     _events: Subscription,
 }
 
@@ -180,6 +188,8 @@ pub struct BlankWindow {
     sheets: Vec<OpenSheet>,
     /// Settings, when it is open over what the window shows.
     settings: Option<ShownSettings>,
+    /// The upgrade page, when it is open over Settings.
+    upgrade: Option<ShownUpgrade>,
     /// The prices for Cloud, once the service has given them.
     prices: Option<Prices>,
     /// The file shown in the editor view, when one is.
@@ -365,6 +375,7 @@ impl BlankWindow {
             list_notices: None,
             sheets: Vec::new(),
             settings: None,
+            upgrade: None,
             prices: None,
             file: None,
             waiting_file: None,
@@ -781,6 +792,7 @@ impl BlankWindow {
             return;
         };
         self.settings = None;
+        self.upgrade = None;
         self.close_file(cx);
         if self.sign_in.read(cx).screen() != &screen {
             self.sign_in.update(cx, |view, cx| view.show(screen, cx));
@@ -1302,8 +1314,52 @@ impl BlankWindow {
 
     /// Closes Settings and shows what was under it. Does nothing while Settings is closed.
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.upgrade = None;
         if self.settings.take().is_some() {
             cx.notify();
+        }
+    }
+
+    /// Opens the upgrade page over Settings from the known prices. Does nothing when prices
+    /// are not known, the upgrade is not offered or Settings is not open.
+    pub fn open_upgrade(&mut self, cx: &mut Context<Self>) {
+        if self.upgrade.is_some() || self.settings.is_none() {
+            return;
+        }
+        let Some(prices) = self.prices.filter(|prices| prices.open) else {
+            return;
+        };
+        let view = cx.new(|cx| UpgradeView::new(prices, cx));
+        let events = cx.subscribe(&view, |this, _, event: &UpgradeEvent, cx| {
+            this.upgrade_event(event, cx);
+        });
+        self.upgrade = Some(ShownUpgrade {
+            view,
+            state: UpgradeState::new(prices),
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    /// Closes the upgrade page and shows Settings again. Does nothing when it is closed.
+    pub fn close_upgrade(&mut self, cx: &mut Context<Self>) {
+        if self.upgrade.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Takes what the upgrade page says was clicked.
+    fn upgrade_event(&mut self, event: &UpgradeEvent, cx: &mut Context<Self>) {
+        match event {
+            UpgradeEvent::Back => self.close_upgrade(cx),
+            UpgradeEvent::Changed(state)
+            | UpgradeEvent::Continue(state)
+            | UpgradeEvent::Cancel(state) => {
+                if let Some(open) = &mut self.upgrade {
+                    open.state = *state;
+                }
+                cx.notify();
+            }
         }
     }
 
@@ -1581,7 +1637,7 @@ impl BlankWindow {
     fn settings_event(&mut self, event: &SettingsEvent, cx: &mut Context<Self>) {
         match event {
             SettingsEvent::Back => self.close_settings(cx),
-            SettingsEvent::Upgrade => {}
+            SettingsEvent::Upgrade => self.open_upgrade(cx),
             SettingsEvent::CheckForUpdates => self.check_for_updates(cx),
             SettingsEvent::Restart => self.restart_into_update(cx),
             SettingsEvent::CheckAgain => {
@@ -2227,6 +2283,7 @@ impl BlankWindow {
     /// Opens Today, one of the pages or one of the lists.
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.settings = None;
+        self.upgrade = None;
         self.close_file(cx);
         self.sheets.clear();
         self.list
@@ -3057,6 +3114,8 @@ impl BlankWindow {
         }
         if self.bar.read(cx).is_done() {
             self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
+        } else if self.upgrade.is_some() {
+            self.close_upgrade(cx);
         } else if self.settings.is_some() {
             self.close_settings(cx);
         } else if !self.sheets.is_empty() {
@@ -3084,6 +3143,9 @@ impl BlankWindow {
         }
         if self.tour.is_some() {
             cx.stop_propagation();
+            return;
+        }
+        if self.upgrade.is_some() {
             return;
         }
         let keystroke = &event.keystroke;
@@ -3785,6 +3847,8 @@ impl Render for BlankWindow {
         }
         let settings = self.settings.as_ref().map(|open| open.view.clone());
         let settings_open = settings.is_some();
+        let upgrade = self.upgrade.as_ref().map(|open| open.view.clone());
+        let upgrade_open = upgrade.is_some();
         let file = self.file.as_ref().map(|open| open.view.clone());
         let file_open = file.is_some();
         let pane_sheet = match (&place, self.sheets.last()) {
@@ -3811,7 +3875,10 @@ impl Render for BlankWindow {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .when_some(settings, |this, view| this.child(view))
+                            .when_some(upgrade, |this, view| this.child(view))
+                            .when(!upgrade_open, |this| {
+                                this.when_some(settings, |this, view| this.child(view))
+                            })
                             .when(!settings_open, |this| {
                                 this.when_some(file, |this, view| this.child(view))
                             })
