@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     machine,
-    store::{Stop, allowed_address},
+    store::{CopyInfo, Stop, Store, StoreError, again, allowed_address, pause},
 };
 
 /// Asks the running server for a copy and waits until it is in the store.
@@ -279,4 +279,68 @@ async fn download_copy(
         }
     }
     Err(DownloadError::BadCopy)
+}
+
+/// How many bytes are free on the disk at `path`.
+fn free_bytes(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let stat = rustix::fs::statvfs(path).ok()?;
+        Some(stat.f_bavail.saturating_mul(stat.f_frsize))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Asks the service for the copies, trying a few times when it does not answer.
+async fn list_retrying(store: &Store, stop: &Stop) -> anyhow::Result<Vec<CopyInfo>> {
+    let mut last = StoreError::Unreachable;
+    for attempt in 0..4u32 {
+        match store.list(stop).await {
+            Ok(copies) => return Ok(copies),
+            Err(StoreError::Stopped) => bail!("the restore was stopped"),
+            Err(error @ StoreError::TimedOut) => bail!("{error}"),
+            Err(error) => {
+                last = error;
+                if attempt < 3 && again(error) {
+                    pause(stop, Duration::from_millis(200 << (attempt + 1)))
+                        .await
+                        .map_err(|error| anyhow::anyhow!("{error}"))?;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    bail!("{last}")
+}
+
+/// Asks where to download one copy, trying a few times when the service does not answer.
+async fn link_retrying(
+    store: &Store,
+    stop: &Stop,
+    copy: &str,
+) -> anyhow::Result<crate::store::DownloadLink> {
+    let mut last = StoreError::Unreachable;
+    for attempt in 0..4u32 {
+        match store.download_link(stop, copy).await {
+            Ok(link) => return Ok(link),
+            Err(StoreError::Stopped) => bail!("the restore was stopped"),
+            Err(error @ StoreError::TimedOut) => bail!("{error}"),
+            Err(error) => {
+                last = error;
+                if attempt < 3 && again(error) {
+                    pause(stop, Duration::from_millis(200 << (attempt + 1)))
+                        .await
+                        .map_err(|error| anyhow::anyhow!("{error}"))?;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    bail!("{last}")
 }
