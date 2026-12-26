@@ -14152,6 +14152,7 @@ mod macos {
         ]
         .into_iter()
         .chain(cloud_scenes())
+        .chain(c11_scenes())
         .chain(c5_scenes())
         .collect()
     }
@@ -19548,6 +19549,141 @@ mod macos {
         }
 
         Ok(())
+    }
+
+    /// The moment the Cloud settings pictures are taken at.
+    fn c11_now() -> i64 {
+        blank::cloud_time::parse_time("2026-12-26T10:00:00Z").unwrap()
+    }
+
+    /// One person with a seat in the Cloud settings pictures.
+    fn c11_person(
+        id: &str,
+        email: &str,
+        name: Option<&str>,
+        state: blank_client::PersonState,
+    ) -> blank_client::Person {
+        blank_client::Person {
+            id: id.to_string(),
+            email: email.to_string(),
+            name: name.map(str::to_string),
+            state,
+        }
+    }
+
+    /// The ordinary Cloud business the pictures show: three seats, two used.
+    fn c11_snapshot() -> blank::settings_cloud::CloudSettingsView {
+        blank::settings_cloud::CloudSettingsView {
+            on_cloud: true,
+            is_owner: true,
+            plan: Some(blank_client::Plan {
+                seats: 3,
+                next_seats: None,
+                used: 2,
+                month: 7300,
+                currency: "usd".to_string(),
+                next_payment: Some("2026-01-26T10:00:00Z".to_string()),
+                ends: false,
+            }),
+            plan_failed: false,
+            people: Some(blank_client::People {
+                seats: 3,
+                people: vec![
+                    c11_person(
+                        "p_1",
+                        "alex@example.com",
+                        Some("Alex Morgan"),
+                        blank_client::PersonState::Owner,
+                    ),
+                    c11_person(
+                        "p_2",
+                        "sam@example.com",
+                        Some("Sam Carter"),
+                        blank_client::PersonState::Here,
+                    ),
+                ],
+            }),
+            prices: Some(blank::plan::Prices {
+                open: true,
+                base: 4900,
+                seat: 1200,
+                included: 1,
+            }),
+            backups: Some(blank_protocol::BackupsState {
+                hour: None,
+                last: Some("2026-12-26T02:00:00Z".to_string()),
+            }),
+            time_zone: Some("UTC".to_string()),
+            export: blank::settings_cloud::ExportState::Idle,
+            outcome: None,
+            invite_busy: false,
+        }
+    }
+
+    /// A window with Settings open on Cloud in `snapshot`, using the stand-in `standing`.
+    fn c11_window(
+        window: &mut Window,
+        cx: &mut App,
+        snapshot: blank::settings_cloud::CloudSettingsView,
+        standing: AiStanding,
+    ) -> (Entity<BlankWindow>, Entity<SettingsView>) {
+        let view = blank_window_standing(standing.clone(), window, cx);
+        open_window_settings(&view, &standing, cx);
+        let settings = view.read(cx).settings().cloned().expect("Settings is open");
+        let mut values = settings.read(cx).values().clone();
+        values.account = Some(AccountDetails {
+            email: Some("alex@example.com".to_string()),
+            name: Some("Alex Morgan".to_string()),
+        });
+        let now = c11_now();
+        settings.update(cx, |settings, cx| {
+            settings.show(values, cx);
+            settings.preview_cloud(snapshot, now, cx);
+        });
+        (view, settings)
+    }
+
+    fn c11_cloud_settings(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_window(window, cx, c11_snapshot(), claude_ready())
+            .0
+            .into()
+    }
+
+    fn c11_cloud_backup_auto(window: &mut Window, cx: &mut App) -> AnyView {
+        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        settings.update(cx, |settings, cx| settings.preview_backup_form(None, cx));
+        view.into()
+    }
+
+    fn c11_cloud_backup_own(window: &mut Window, cx: &mut App) -> AnyView {
+        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        settings.update(cx, |settings, cx| {
+            settings.preview_backup_form(Some(22), cx);
+        });
+        view.into()
+    }
+
+    fn c11_scenes() -> Vec<Scene> {
+        vec![
+            Scene {
+                name: "window-cloud-settings",
+                size: (1440.0, 900.0),
+                build: c11_cloud_settings,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-backup-automatic",
+                size: (1440.0, 900.0),
+                build: c11_cloud_backup_auto,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-backup-own-time",
+                size: (1440.0, 900.0),
+                build: c11_cloud_backup_own,
+                hover: None,
+            },
+        ]
     }
 }
 
