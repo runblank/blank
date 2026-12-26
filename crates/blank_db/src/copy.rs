@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -1154,6 +1154,81 @@ impl Drop for RestoreServer {
             let _ = self.stop_now();
         }
     }
+}
+
+fn write_private(path: &Path, bytes: &[u8], what: &str) -> Result<(), CopyError> {
+    let mut file = create_private(path).map_err(|_| CopyError::Failed(format!("create {what}")))?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| CopyError::Failed(format!("write {what}: {error}")))
+}
+
+fn without_postgres_role(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len());
+    for line in raw.split_inclusive(|&byte| byte == b'\n') {
+        if line.trim_ascii_end() != b"CREATE ROLE postgres;" {
+            out.extend_from_slice(line);
+        }
+    }
+    out
+}
+
+/// Brings the roles and database of an unpacked copy into a workspace folder.
+pub fn restore_database(
+    workspace: &Path,
+    install_dir: &Path,
+    stop: &CopyStop,
+    mut progress: impl FnMut(CopyProgress),
+) -> Result<(), CopyError> {
+    progress(CopyProgress::Records);
+    check_stop(stop)?;
+    let password = crate::random_password();
+    let password_path = workspace.join("superuser.pwd");
+    write_private(&password_path, password.as_bytes(), "superuser.pwd")?;
+    let bin = pg_bin_dir(install_dir)?;
+    let (server, port) = RestoreServer::start(install_dir, workspace)?;
+    let roles = fs::read(workspace.join(".copy").join("roles.sql"))
+        .map_err(|error| CopyError::Failed(format!("read the copy's roles: {error}")))?;
+    let run_path = workspace.join(".copy").join("roles-run.sql");
+    write_private(&run_path, &without_postgres_role(&roles), "roles-run.sql")?;
+    let mut args = pg_args(
+        port,
+        &["-d", "postgres", "-X", "-q", "-v", "ON_ERROR_STOP=1"],
+    );
+    args.push("-f".into());
+    args.push(run_path.into_os_string());
+    capture(bin.join("psql"), args, &password, "load the roles")?;
+    let args = pg_args(
+        port,
+        &[
+            "-d",
+            "postgres",
+            "-X",
+            "-q",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            "CREATE DATABASE blank OWNER blank_core",
+        ],
+    );
+    capture(
+        bin.join("psql"),
+        args,
+        &password,
+        "create the blank database",
+    )?;
+    let dump = workspace.join(".copy").join("workspace.dump");
+    let mut args = pg_args(port, &["-d", "blank", "--exit-on-error"]);
+    args.push(dump.into_os_string());
+    capture(
+        bin.join("pg_restore"),
+        args,
+        &password,
+        "restore the database",
+    )?;
+    check_stop(stop)?;
+    server.stop()?;
+    Ok(())
 }
 
 #[cfg(test)]
