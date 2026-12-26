@@ -1,7 +1,7 @@
 //! The commands a person runs beside a machine: `copy` and `restore`.
 
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -21,8 +21,15 @@ pub(crate) fn copy(settings_path: &Path) -> anyhow::Result<()> {
     if settings.service.is_none() {
         bail!("there is no copy store on this machine");
     }
-    let socket = settings.state_dir.join(crate::backup::COPY_SOCKET);
-    let mut stream = std::os::unix::net::UnixStream::connect(&socket)
+    ask_for_copy(&settings.state_dir.join(crate::backup::COPY_SOCKET))
+}
+
+/// Asks the server listening at `socket` for a copy.
+#[cfg(unix)]
+fn ask_for_copy(socket: &Path) -> anyhow::Result<()> {
+    use std::io::{BufRead, BufReader};
+
+    let mut stream = std::os::unix::net::UnixStream::connect(socket)
         .with_context(|| "the Blank server is not running")?;
     stream
         .write_all(b"copy\n")
@@ -46,6 +53,12 @@ pub(crate) fn copy(settings_path: &Path) -> anyhow::Result<()> {
             .unwrap_or("the copy could not be made");
         bail!("{why}");
     }
+}
+
+/// A machine is a Linux computer: no server listens for this anywhere else.
+#[cfg(not(unix))]
+fn ask_for_copy(_socket: &Path) -> anyhow::Result<()> {
+    bail!("only a Linux machine makes copies");
 }
 
 /// How much room is kept free on the disk after a restore.
