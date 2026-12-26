@@ -428,6 +428,85 @@ impl Database {
         })
     }
 
+    /// Takes a person off: their login can no longer log in, their open connections end and
+    /// the time they left is kept. Their rows, their name in the history and their
+    /// conversations stay. The owner, `admin`, cannot be taken off.
+    pub fn take_off(
+        &self,
+        login: &str,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let login = login.to_string();
+        let db = self.clone();
+        self.run(async move {
+            if login == "admin" {
+                anyhow::bail!("admin cannot be taken off");
+            }
+            let mut tx = db
+                .inner
+                .admin
+                .begin()
+                .await
+                .context("begin taking the person off")?;
+            let left: Option<bool> = sqlx::query_scalar(
+                "SELECT left_at IS NOT NULL FROM blank_core.people \
+                  WHERE login = $1 FOR UPDATE",
+            )
+            .bind(&login)
+            .fetch_optional(&mut *tx)
+            .await
+            .context("look for the person")?;
+            let Some(left) = left else {
+                anyhow::bail!("There is no person called {login} in this workspace.");
+            };
+            if !left {
+                sqlx::query("UPDATE blank_core.people SET left_at = now() WHERE login = $1")
+                    .bind(&login)
+                    .execute(&mut *tx)
+                    .await
+                    .context("keep when the person left")?;
+                let exists: bool =
+                    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)")
+                        .bind(&login)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .context("look for the login")?;
+                if exists {
+                    sqlx::query("SET LOCAL ROLE org")
+                        .execute(&mut *tx)
+                        .await
+                        .context("switch to org to close the login")?;
+                    sqlx::query(AssertSqlSafe(format!(
+                        "ALTER ROLE {} NOLOGIN",
+                        quote_identifier(&login)
+                    )))
+                    .execute(&mut *tx)
+                    .await
+                    .context("close the person's login")?;
+                    sqlx::query("RESET ROLE")
+                        .execute(&mut *tx)
+                        .await
+                        .context("switch back from org")?;
+                    sqlx::query(
+                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+                          WHERE usename = $1 AND pid <> pg_backend_pid()",
+                    )
+                    .bind(&login)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .context("end the person's open connections")?;
+                }
+            }
+            tx.commit().await.context("commit taking the person off")?;
+            let slot = db.inner.people.lock().unwrap().remove(&login);
+            if let Some(slot) = slot
+                && let Some(lease) = slot.lease.upgrade()
+            {
+                lease.pool.close().await;
+            }
+            Ok(())
+        })
+    }
+
     /// Opens a handle for `person`, another login in the same running workspace. It shares
     /// Blank's own records, the time zone and the lock for writes with every other handle;
     /// its connections belong to `person`. Asking again while a handle for them lives shares
