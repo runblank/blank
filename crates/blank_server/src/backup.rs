@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use blank_db::CopyStop;
+use blank_db::{CopyError, CopyManifest, CopyStop, Database};
 use blank_protocol::ExportReady;
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{Notify, oneshot};
@@ -141,6 +141,82 @@ pub(crate) fn random_name(prefix: &str) -> String {
 
 /// How often the job checks whether it was told to stop while it waits for work.
 pub(crate) const IDLE_WAIT: Duration = Duration::from_secs(1);
+
+/// How much room is kept free on the disk when an export starts.
+const FREE_ROOM: u64 = 2 * 1024 * 1024 * 1024;
+
+/// The words an export fails with when the disk has no room for it.
+pub(crate) const NO_ROOM: &str = "There is not enough room on the server for a copy.";
+
+/// What went wrong in plain words, without naming a table, a file or a path.
+pub(crate) fn plain_copy_error(error: &CopyError) -> &'static str {
+    match error {
+        CopyError::FileChanged => "a file changed while the copy was made",
+        CopyError::Stopped => "the copy was stopped",
+        CopyError::NewerFormat { .. } | CopyError::NewerBlank { .. } => {
+            "this Blank could not read the copy"
+        }
+        CopyError::BadCopy(_) => "the copy was not whole",
+        CopyError::UnsafeEntry(_) => "the copy held something unsafe",
+        CopyError::TooLarge { .. } => "the copy was too large",
+        CopyError::NotEmpty(_) => "the workspace folder was not empty",
+        CopyError::Mismatch(_) => "the copy did not match what it should hold",
+        CopyError::Failed(_) => "a part of the copy failed",
+    }
+}
+
+/// Waits until the workspace is open and gives its database.
+async fn open_database(inner: &Arc<Inner>) -> Result<Database, String> {
+    loop {
+        if inner.stop.is_stopped() {
+            return Err("the server is stopping".to_string());
+        }
+        if let Some(db) = inner.shared.database() {
+            return Ok(db);
+        }
+        if inner.shared.up_phase() == "failed" {
+            return Err("the workspace could not be opened".to_string());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Makes a copy at `target`, trying again up to three times when a file changes while it
+/// is made.
+async fn make_copy_file(inner: &Arc<Inner>, target: &Path) -> Result<(CopyManifest, u64), String> {
+    let db = open_database(inner).await?;
+    let mut changed = 0u32;
+    loop {
+        if inner.stop.is_stopped() {
+            return Err("the server is stopping".to_string());
+        }
+        let copy_stop = CopyStop::new();
+        *inner.copy_stop.lock().unwrap() = Some(copy_stop.clone());
+        if inner.stop.is_stopped() {
+            copy_stop.stop();
+        }
+        let path = target.to_path_buf();
+        let copy_db = db.clone();
+        let stop = copy_stop.clone();
+        let made =
+            tokio::task::spawn_blocking(move || copy_db.make_copy(&path, &stop, |_| {})).await;
+        *inner.copy_stop.lock().unwrap() = None;
+        match made {
+            Ok(Ok(manifest)) => {
+                let bytes = fs::metadata(target)
+                    .map_err(|_| "the copy file could not be read".to_string())?
+                    .len();
+                return Ok((manifest, bytes));
+            }
+            Ok(Err(CopyError::FileChanged)) if changed < 3 => {
+                changed += 1;
+                let _ = fs::remove_file(target);
+            }
+            Ok(Err(error)) => return Err(plain_copy_error(&error).to_string()),
+            Err(_) => return Err("the copy thread stopped".to_string()),
+        }
+    }
+}
 
 impl Backups {
     /// Makes the job's folder empty and keeps the work one machine can ask for.
