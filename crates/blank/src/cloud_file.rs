@@ -14,6 +14,7 @@ use std::{
 use blank_client::web::{Machine, Method, SendFile, Stop, Timeouts, WebError};
 use blank_core::file_field::file_parts;
 use blank_core::{Json, JsonMap, SheetRef, parse_json};
+use sha2::{Digest as _, Sha256};
 use std::time::Instant;
 
 /// The folder under the computer's state folder that holds Cloud copies.
@@ -1073,4 +1074,22 @@ pub async fn upload_new(source: PathBuf, name: String) -> Result<String, WebErro
         .and_then(Json::as_str)
         .map(str::to_string)
         .ok_or(WebError::Other)
+}
+
+/// SHA-256 of a file's bytes, read in pieces so a big file is never held in memory.
+pub fn file_digest(path: &Path) -> Option<[u8; 32]> {
+    use std::io::Read;
+    let mut file = fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&hasher.finalize());
+    Some(out)
 }
