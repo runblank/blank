@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use blank_client::Plan;
+use blank_client::{People, Plan};
 use blank_protocol::BackupsState;
 
 use crate::cloud_time::{clock_text, date_text, day_number, hour_text, local_time, parse_time};
@@ -241,4 +241,55 @@ impl fmt::Debug for CloudOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "CloudOutcome({}, {:?})", self.seq, self.kind)
     }
+}
+
+/// What is known about a business on Cloud, passed to the Settings view.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloudSettingsView {
+    /// Whether the business is on Cloud.
+    pub on_cloud: bool,
+    /// Whether this person is the owner.
+    pub is_owner: bool,
+    /// The plan, when it is known.
+    pub plan: Option<Plan>,
+    /// Whether the last read of the plan failed while nothing was known.
+    pub plan_failed: bool,
+    /// The people with a seat, when they are known.
+    pub people: Option<People>,
+    /// The service's prices, for seat changes and invites.
+    pub prices: Option<crate::plan::Prices>,
+    /// The machine's backup setting and newest copy, when known.
+    pub backups: Option<BackupsState>,
+    /// The machine's time zone, when known.
+    pub time_zone: Option<String>,
+    /// Where export stands.
+    pub export: ExportState,
+    /// The last finished action.
+    pub outcome: Option<CloudOutcome>,
+}
+
+/// What a control in the Cloud part of Settings asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloudAction {
+    /// Read the plan and people again.
+    TryAgainPlan,
+    /// Open the billing page.
+    Billing,
+    /// Save the plan with this many seats.
+    ChangeSeats(u32),
+    /// Save the backup hour, or `None` for automatic.
+    SaveBackupHour(Option<u8>),
+    /// Make a fresh copy and save it in Downloads.
+    StartExport,
+    /// Stop the export under way.
+    CancelExport,
+    /// Invite this email address.
+    Invite(String),
+    /// Take a person or invitation off.
+    RemovePerson {
+        /// The person's id with the service.
+        id: String,
+        /// Whether they were still only invited.
+        invited: bool,
+    },
 }
