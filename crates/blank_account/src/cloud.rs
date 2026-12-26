@@ -480,6 +480,86 @@ impl Cloud {
         .await
     }
 
+    /// Changes the plan to `seats` seats and answers the new plan.
+    pub async fn seats(&self, access: &str, seats: u64) -> Result<Plan, CallError> {
+        #[derive(Serialize)]
+        struct Ask {
+            seats: u64,
+        }
+        let response = self
+            .builder(reqwest::Method::POST, "/v1/seats", Some(access))?
+            .json(&Ask { seats })
+            .send()
+            .await
+            .map_err(|_| CallError::Unreachable)?;
+        read_call(response).await
+    }
+
+    /// Changes the plan to `seats` seats, renewing the kept account's access token once on 401.
+    pub async fn seats_kept(
+        &self,
+        kept: &KeptAccount,
+        service: &Service,
+        seats: u64,
+    ) -> Result<Plan, CallError> {
+        kept_answer(kept, service, |access| async move {
+            self.seats(&access, seats).await
+        })
+        .await
+    }
+
+    /// Asks for the page with the card, the bills and the cancel button.
+    pub async fn billing(&self, access: &str) -> Result<Billing, CallError> {
+        let response = self
+            .builder(reqwest::Method::POST, "/v1/billing", Some(access))?
+            .send()
+            .await
+            .map_err(|_| CallError::Unreachable)?;
+        let mut answer: Billing = read_call(response).await?;
+        answer.url = https_address(answer.url)?;
+        Ok(answer)
+    }
+
+    /// Asks for the billing page, renewing the kept account's access token once on 401.
+    pub async fn billing_kept(
+        &self,
+        kept: &KeptAccount,
+        service: &Service,
+    ) -> Result<Billing, CallError> {
+        kept_answer(kept, service, |access| async move {
+            self.billing(&access).await
+        })
+        .await
+    }
+
+    /// Asks for the newest copy of the whole business.
+    pub async fn copy(&self, access: &str) -> Result<CopyFile, CallError> {
+        let response = self
+            .builder(reqwest::Method::POST, "/v1/copy", Some(access))?
+            .send()
+            .await
+            .map_err(|_| CallError::Unreachable)?;
+        let answer: CopyFile = read_call(response).await?;
+        if !allowed(&answer.url) {
+            return Err(CallError::Other);
+        }
+        Ok(answer)
+    }
+
+    /// Asks for the newest copy, renewing the kept account's access token once on 401.
+    pub async fn copy_kept(
+        &self,
+        kept: &KeptAccount,
+        service: &Service,
+    ) -> Result<CopyFile, CallError> {
+        kept_answer(
+            kept,
+            service,
+            |access| async move { self.copy(&access).await },
+        )
+        .await
+    }
+
     /// The address of `path` on the service, when the service may be spoken to there.
     fn url(&self, path: &str) -> Result<String, CloudError> {
         let address = format!("{}{}", self.address.trim_end_matches('/'), path);
