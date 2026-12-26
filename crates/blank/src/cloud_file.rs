@@ -628,7 +628,7 @@ pub fn changed_generation() -> u64 {
 
 /// Marks the working copy as having changes the machine does not have yet. Answers false
 /// when Cloud is not set up for this copy.
-pub fn mark_unsent(file: &CloudFile) -> bool {
+pub fn mark_unsent(file: &CloudFile, version: Option<String>) -> bool {
     let mut state = lock();
     let Some(active) = &state.active else {
         return false;
@@ -637,6 +637,7 @@ pub fn mark_unsent(file: &CloudFile) -> bool {
         return false;
     }
     let mut meta = read_meta(&file.data);
+    meta.version = version;
     meta.unsent = true;
     meta.opened = now_secs();
     meta.at = Some(file.at.clone());

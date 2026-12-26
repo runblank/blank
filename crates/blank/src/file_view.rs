@@ -182,6 +182,8 @@ struct CloudState {
     seen_changed: u64,
     last_quiet: Option<Instant>,
     quiet_running: bool,
+    editor_version: Option<String>,
+    reload_to: Option<String>,
 }
 
 /// What checking the file before opening it found.
@@ -294,6 +296,8 @@ impl FileView {
             seen_changed: cloud_file::changed_generation(),
             last_quiet: None,
             quiet_running: false,
+            editor_version: None,
+            reload_to: None,
         });
         view
     }
@@ -346,6 +350,26 @@ impl FileView {
         self.save = SaveStatus::Dirty;
         self.send_input(ToEditor::Save);
         cx.notify();
+    }
+
+    /// Notes that the editor has read the copy at the Cloud version it was given.
+    fn editor_finished_reading(&mut self) {
+        if let Some(cloud) = &mut self.cloud {
+            cloud.editor_version = cloud.reload_to.take().or_else(|| cloud.version.clone());
+        }
+    }
+
+    /// Sends the editor "read the file again", remembering the version it will read.
+    fn reload_from_cloud(&mut self) {
+        if let Some(cloud) = &mut self.cloud {
+            cloud.reload_to = cloud.version.clone();
+        }
+        self.reloading = self.send_input(ToEditor::Reload);
+        if !self.reloading
+            && let Some(cloud) = &mut self.cloud
+        {
+            cloud.reload_to = None;
+        }
     }
 
     /// Whether the open Cloud file has changes the machine does not have yet.
@@ -587,6 +611,11 @@ impl FileView {
                 if let Some(result) = status.result {
                     match result {
                         cloud_file::UploadResult::Done { version } => {
+                            if self.reloading {
+                                cloud.reload_to = Some(version.clone());
+                            } else {
+                                cloud.editor_version = Some(version.clone());
+                            }
                             cloud.version = Some(version);
                             cloud.unsent = false;
                             cloud.save_waiting = false;
@@ -733,7 +762,7 @@ impl FileView {
                 self.read_only = !may_change;
                 if changed && matches!(self.state, FileState::Open) {
                     self.save = SaveStatus::Clean;
-                    self.reloading = self.send_input(ToEditor::Reload);
+                    self.reload_from_cloud();
                 }
                 cx.notify();
             }
@@ -1257,7 +1286,11 @@ impl FileView {
         if self.seen_file == Some(current) {
             self.reloading = false;
         } else if matches!(self.state, FileState::Starting | FileState::Open) {
-            self.reloading = self.send_input(ToEditor::Reload);
+            if self.cloud.is_some() {
+                self.reload_from_cloud();
+            } else {
+                self.reloading = self.send_input(ToEditor::Reload);
+            }
         } else {
             self.reloading = false;
         }
@@ -1303,14 +1336,31 @@ impl FileView {
                 self.image = Some(picture);
                 self.pending_take = Some(number);
                 self.state = FileState::Open;
-                if self.reloading {
+                let reloading = self.reloading;
+                if reloading {
                     self.reloading = false;
                     self.remember_file();
+                }
+                if reloading
+                    || self
+                        .cloud
+                        .as_ref()
+                        .is_some_and(|c| c.editor_version.is_none())
+                {
+                    self.editor_finished_reading();
                 }
                 cx.notify();
             }
             Event::Message(ToBlank::Opened) => {
                 self.remember_file();
+                if self.reloading
+                    || self
+                        .cloud
+                        .as_ref()
+                        .is_some_and(|cloud| cloud.editor_version.is_none())
+                {
+                    self.editor_finished_reading();
+                }
                 cx.notify();
             }
             Event::Message(ToBlank::OpenFailed { message }) => {
@@ -1354,7 +1404,11 @@ impl FileView {
                 self.save = SaveStatus::Saved;
                 self.remember_file();
                 if let Some(file) = self.cloud.as_ref().and_then(|cloud| cloud.file.clone()) {
-                    if cloud_file::mark_unsent(&file) {
+                    let version = self
+                        .cloud
+                        .as_ref()
+                        .and_then(|cloud| cloud.editor_version.clone());
+                    if cloud_file::mark_unsent(&file, version) {
                         cloud_file::start_sending(&file);
                         if let Some(cloud) = &mut self.cloud {
                             cloud.unsent = true;
