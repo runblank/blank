@@ -310,3 +310,114 @@ pub(crate) struct DownloadLink {
     /// The SHA-256 it should have, in hex.
     pub sha256: String,
 }
+
+/// An upload the service has begun.
+struct NewUpload {
+    copy: String,
+    part_bytes: u64,
+    parts: Vec<String>,
+}
+
+impl Store {
+    /// Begins an upload of a copy of `bytes` bytes.
+    async fn new_copy(&self, stop: &Stop, info: &UploadInfo) -> Result<NewUpload, StoreError> {
+        #[derive(Deserialize)]
+        struct Begun {
+            copy: String,
+            part_bytes: u64,
+            parts: Vec<String>,
+        }
+        let secret = self.secret()?;
+        let url = self.url("/v1/machine/copies")?;
+        let response = self
+            .send(
+                stop,
+                self.http
+                    .post(url)
+                    .bearer_auth(secret)
+                    .json(&serde_json::json!({
+                        "bytes": info.bytes,
+                        "sha256": info.sha256,
+                        "made_at": info.made_at,
+                    })),
+            )
+            .await?;
+        if !response.status().is_success() {
+            return Err(StoreError::Refused);
+        }
+        let bytes = self.body(stop, response).await?;
+        let begun: Begun = serde_json::from_slice(&bytes).map_err(|_| StoreError::BadAnswer)?;
+        let expected = if begun.part_bytes == 0 {
+            return Err(StoreError::BadAnswer);
+        } else {
+            info.bytes.div_ceil(begun.part_bytes) as usize
+        };
+        if !valid_id(&begun.copy)
+            || begun.parts.len() != expected
+            || begun.parts.iter().any(|url| !allowed_address(url))
+        {
+            return Err(StoreError::BadAnswer);
+        }
+        Ok(NewUpload {
+            copy: begun.copy,
+            part_bytes: begun.part_bytes,
+            parts: begun.parts,
+        })
+    }
+
+    /// Sends one part to its store address and answers the ETag it gave.
+    async fn put_part(&self, stop: &Stop, url: &str, bytes: Vec<u8>) -> Result<String, StoreError> {
+        if !allowed_address(url) {
+            return Err(StoreError::UploadGone);
+        }
+        let length = bytes.len();
+        let response = self
+            .send(
+                stop,
+                self.http
+                    .put(url)
+                    .header(reqwest::header::CONTENT_LENGTH, length)
+                    .body(bytes),
+            )
+            .await?;
+        let status = response.status().as_u16();
+        if matches!(status, 403 | 404 | 410) {
+            return Err(StoreError::UploadGone);
+        }
+        if !response.status().is_success() {
+            return Err(StoreError::PartFailed);
+        }
+        response
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string)
+            .ok_or(StoreError::PartFailed)
+    }
+
+    /// Says every part of an upload is in the store.
+    async fn mark_done(&self, stop: &Stop, copy: &str, etags: &[String]) -> Result<(), StoreError> {
+        if !valid_id(copy) {
+            return Err(StoreError::UploadGone);
+        }
+        let secret = self.secret()?;
+        let url = self.url(&format!("/v1/machine/copies/{copy}/done"))?;
+        let response = self
+            .send(
+                stop,
+                self.http
+                    .post(url)
+                    .bearer_auth(secret)
+                    .json(&serde_json::json!({ "etags": etags })),
+            )
+            .await?;
+        let status = response.status().as_u16();
+        if response.status().is_success() {
+            Ok(())
+        } else if matches!(status, 404 | 422) {
+            Err(StoreError::UploadGone)
+        } else {
+            Err(StoreError::Refused)
+        }
+    }
+}
