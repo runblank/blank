@@ -268,6 +268,8 @@ pub struct CloudSettingsView {
     pub export: ExportState,
     /// The last finished action.
     pub outcome: Option<CloudOutcome>,
+    /// Whether an invitation is on its way now.
+    pub invite_busy: bool,
 }
 
 /// What a control in the Cloud part of Settings asks for.
@@ -313,6 +315,7 @@ pub struct CloudStore {
     pub(crate) team_in_flight: bool,
     pub(crate) team_after_epoch: u64,
     pub(crate) team_next: Option<Vec<String>>,
+    pub(crate) invite_busy: bool,
 }
 
 impl Store {
@@ -337,6 +340,7 @@ impl Store {
             time_zone: cloud.time_zone.clone(),
             export: cloud.export.clone(),
             outcome: cloud.outcome.clone(),
+            invite_busy: cloud.invite_busy,
         }
     }
 
@@ -652,7 +656,7 @@ impl Store {
 
     /// Invites `email`, buying one more seat first when every seat is taken.
     pub fn cloud_invite(&mut self, email: String, cx: &mut Context<Self>) {
-        if !self.cloud_owner() {
+        if !self.cloud_owner() || self.cloud_settings.invite_busy {
             return;
         }
         let trimmed = email.trim().to_string();
@@ -661,22 +665,12 @@ impl Store {
             cx.notify();
             return;
         }
-        let normalized = trimmed.to_ascii_lowercase();
-        if let Some(people) = &self.cloud_settings.people
-            && people
-                .people
-                .iter()
-                .any(|person| person.email.trim().to_ascii_lowercase() == normalized)
-        {
-            self.cloud_record(CloudOutcomeKind::InviteDuplicate);
-            cx.notify();
-            return;
-        }
         let Some((cloud, kept, service)) = self.cloud_parts() else {
             self.cloud_record(CloudOutcomeKind::InviteFailed);
             cx.notify();
             return;
         };
+        self.cloud_settings.invite_busy = true;
         let seats = self
             .cloud_settings
             .people
@@ -708,6 +702,7 @@ impl Store {
         cx.spawn(async move |this, cx| {
             let (bought, invited) = asked.await;
             this.update(cx, |store, cx| {
+                store.cloud_settings.invite_busy = false;
                 if !store.cloud_owner() {
                     return;
                 }
