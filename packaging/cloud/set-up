@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Put a Blank machine into the state its package and request describe.
+set -euo pipefail
+umask 077
+
+fail() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
+say() {
+  printf '%s\n' "$*"
+}
+
+[ "$(id -u)" = 0 ] || fail "The set-up must run as root."
+[ "$(uname -s)" = Linux ] || fail "The set-up must run on Linux."
+[ "$(uname -m)" = x86_64 ] || fail "The set-up must run on x86_64."
+room="$(df -Pk / | awk 'NR == 2 { print $4 }')"
+case "$room" in
+  '' | *[!0-9]*) fail "Could not check the room on the disk." ;;
+esac
+[ "$room" -ge 1048576 ] || fail "There is not enough room on the disk."
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -f "$here/bin/blank-server" ] || fail "The package has no Blank server program."
+[ -f "$here/VERSION" ] || fail "The package has no version file."
+version="$(tr -d '\r\n' < "$here/VERSION")"
+[[ $version =~ ^[0-9A-Za-z][0-9A-Za-z.+_-]*$ ]] || fail "The package has no right version."
+pg_version=17.12.0
+for name in postgres initdb pg_ctl; do
+  [ -f "$here/postgres/$pg_version/bin/$name" ] || fail "The package has no Postgres programs."
+done
+[ -d "$here/postgres/$pg_version/lib" ] || fail "The package has no Postgres programs."
+[ -d "$here/postgres/$pg_version/share" ] || fail "The package has no Postgres programs."
+
+input="$(cat)"
+[ -n "$input" ] || fail "The input is not valid JSON."
+values="$(printf '%s' "$input" | python3 - <<'PY'
+import base64
+import json
+import re
+import sys
+
+
+def stop(message):
+    sys.stderr.write(message + "\n")
+    raise SystemExit(1)
+
+
+raw = sys.stdin.buffer.read()
+try:
+    data = json.loads(raw.decode("utf-8"))
+except Exception:
+    stop("The input is not valid JSON.")
+if not isinstance(data, dict):
+    stop("The input is not a JSON object.")
+expected = {"settings", "secret", "time_zone", "restore"}
+if set(data.keys()) != expected:
+    if expected - set(data.keys()):
+        stop("The input is missing a field.")
+    stop("The input has an unknown field.")
+settings = data["settings"]
+if not isinstance(settings, dict):
+    stop("The settings are not a JSON object.")
+secret = data["secret"]
+if type(secret) is not str or not secret:
+    stop("The secret is not valid.")
+if any(c in secret for c in "\r\n\0") or any(ord(c) < 32 or ord(c) == 127 for c in secret):
+    stop("The secret is not valid.")
+time_zone = data["time_zone"]
+if type(time_zone) is not str or not time_zone or len(time_zone) > 64:
+    stop("The time zone is not valid.")
+if not re.match(r"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$", time_zone):
+    stop("The time zone is not valid.")
+restore = data["restore"]
+if type(restore) is not bool:
+    stop("The restore field is not true or false.")
+
+
+def safe_path(value, field):
+    if type(value) is not str or not value or len(value) > 512:
+        stop("The " + field + " field is not valid.")
+    if not re.match(r"^/[A-Za-z0-9._/-]+$", value):
+        stop("The " + field + " field is not valid.")
+    parts = value.split("/")[1:]
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        stop("The " + field + " field is not valid.")
+    if value in ("/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64",
+                 "/opt", "/proc", "/root", "/run", "/sbin", "/srv", "/sys",
+                 "/tmp", "/usr", "/var"):
+        stop("The " + field + " field is not valid.")
+    return value
+
+
+state_dir = safe_path(settings.get("state_dir"), "state_dir")
+install_dir = safe_path(settings.get("install_dir"), "install_dir")
+if state_dir == install_dir:
+    stop("The state_dir and install_dir fields are the same.")
+listen = settings.get("listen")
+if type(listen) is not str or "\n" in listen or "\r" in listen:
+    stop("The listen field is not valid.")
+host, sep, port_text = listen.rpartition(":")
+if not sep or not host or not re.match(r"^[0-9A-Za-z.:\[\]-]+$", host):
+    stop("The listen field is not valid.")
+if not port_text.isdigit() or not 1 <= int(port_text) <= 65535:
+    stop("The listen field is not valid.")
+
+
+def encode(value):
+    return base64.b64encode(value.encode("utf-8")).decode("ascii")
+
+
+print(encode(json.dumps(settings, ensure_ascii=False, indent=2) + "\n"))
+print(encode(secret))
+print(encode(time_zone))
+print(encode("true" if restore else "false"))
+print(encode(port_text))
+print(encode(state_dir))
+print(encode(install_dir))
+PY
+)"
+{
+  IFS= read -r settings_b64
+  IFS= read -r secret_b64
+  IFS= read -r time_zone_b64
+  IFS= read -r restore_b64
+  IFS= read -r port_b64
+  IFS= read -r state_dir_b64
+  IFS= read -r install_dir_b64
+} <<< "$values"
+
+decode() {
+  printf '%s' "$1" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))'
+}
+
+settings_json="$(decode "$settings_b64")"
+secret="$(decode "$secret_b64")"
+time_zone="$(decode "$time_zone_b64")"
+restore="$(decode "$restore_b64")"
+port="$(decode "$port_b64")"
+state_dir="$(decode "$state_dir_b64")"
+install_dir="$(decode "$install_dir_b64")"
