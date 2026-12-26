@@ -13,6 +13,7 @@ mod files_web;
 pub mod machine;
 mod manual;
 mod mcp;
+mod moving_in;
 mod packing;
 pub mod pass;
 mod person;
@@ -182,15 +183,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
     });
     let folder = Some(absolute(&settings.state_dir));
     let (nudges, nudged) = mpsc::unbounded_channel();
-    let mut shared = Shared::new(
-        String::new(),
-        None,
-        None,
-        nudges,
-        None,
-        folder.clone(),
-        true,
-    );
+    let mut shared = Shared::new(String::new(), None, None, nudges, None, folder, true);
     shared.run_as_machine(settings.passes, settings.workspace.clone());
     let shared = Arc::new(shared);
     let looking = {
@@ -220,9 +213,9 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
         shared.clone(),
         nudged,
         settings.listen,
-        folder,
         settings.service.clone(),
         settings.state_dir.clone(),
+        settings.install_dir.clone(),
         settings.workspace.clone(),
     ));
     shared.stop_looking();

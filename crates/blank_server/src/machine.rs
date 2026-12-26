@@ -229,13 +229,24 @@ pub(crate) async fn serve(
     shared: Arc<Shared>,
     nudged: mpsc::UnboundedReceiver<Nudge>,
     listen: SocketAddr,
-    folder: Option<PathBuf>,
     service: Option<Service>,
     state_dir: PathBuf,
+    install_dir: PathBuf,
     workspace: String,
 ) -> anyhow::Result<()> {
-    let backups = crate::backup::Backups::start(shared.clone(), service, state_dir, workspace)?;
+    let folder = Some(std::path::absolute(&state_dir).unwrap_or_else(|_| state_dir.clone()));
+    let backups = crate::backup::Backups::start(
+        shared.clone(),
+        service,
+        state_dir.clone(),
+        workspace.clone(),
+    )?;
     shared.set_backups(backups.clone());
+    let moving = Arc::new(crate::moving_in::Moving::new(
+        shared.clone(),
+        state_dir,
+        install_dir,
+    ));
     let public = tokio::net::TcpListener::bind(listen)
         .await
         .with_context(|| format!("listen on {listen}"))?;
@@ -247,6 +258,7 @@ pub(crate) async fn serve(
         .route("/up", get(up))
         .route(WS_PATH, any(ws::upgrade))
         .route("/export", get(crate::export::answer))
+        .merge(crate::moving_in::routes(moving))
         .merge(crate::files_web::routes(folder.clone()))
         .with_state(shared.clone());
     let tools_router = Router::new()
