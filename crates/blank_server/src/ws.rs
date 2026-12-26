@@ -258,7 +258,10 @@ fn renew(text: &str, shared: &Shared, line: &mut Line) -> Option<Frame> {
         return Some(refused());
     };
     let current = line.claims.as_ref()?;
-    if next.sub != current.sub || next.role != current.role {
+    if next.sub != current.sub || next.role != current.role || next.iat < current.iat {
+        return Some(refused());
+    }
+    if line.person.as_ref().is_some_and(|person| person.revoked()) {
         return Some(refused());
     }
     line.claims = Some(next.clone());
