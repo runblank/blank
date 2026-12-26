@@ -90,19 +90,25 @@ impl DbConfig {
     }
 }
 
-/// A running local PostgreSQL server and the two ways into it. Cheap to clone.
+/// A running local PostgreSQL server and the ways into it. Cheap to clone.
 #[derive(Clone)]
 pub struct Database {
     inner: Arc<Inner>,
+    /// The login this handle works as.
+    person: String,
+    lease: Arc<PersonLease>,
+}
+
+/// One login's pool, shared by every handle for that login while they live.
+struct PersonLease {
+    pool: PgPool,
 }
 
 struct Inner {
     runtime: Option<Runtime>,
     postgresql: Mutex<Option<PostgreSQL>>,
     core: PgPool,
-    org: PgPool,
-    /// The login the workspace is open as.
-    person: String,
+    admin: PgPool,
     /// The time zone every session uses.
     time_zone: String,
     /// Held while anything is written to the org side, so one change is applied at a time.
@@ -188,28 +194,31 @@ impl Database {
             let port = postgresql.settings().port;
             let core =
                 connect_role(port, "blank_core", &core_password, &time_zone, IDLE_TIMEOUT).await?;
-            let org =
-                connect_role(port, &person, &person_password, &time_zone, IDLE_TIMEOUT).await?;
+            let admin = connect_superuser(port, "blank", &superuser_password).await?;
             tracing::info!(time_zone = %time_zone, "Sessions use the computer's time zone");
             tracing::info!(person = %person, "Connected the blank_core and person pools");
             own_sql::apply(&core)
                 .await
                 .context("apply Blank's own SQL files")?;
-            Ok::<_, anyhow::Error>((postgresql, core, org, person, time_zone))
+            let org =
+                connect_role(port, &person, &person_password, &time_zone, IDLE_TIMEOUT).await?;
+            Ok::<_, anyhow::Error>((postgresql, core, admin, org, person, time_zone))
         })?;
-        let (postgresql, core, org, person, time_zone) = started;
-
+        let (postgresql, core, admin, org, person, time_zone) = started;
+        let inner = Arc::new(Inner {
+            runtime: Some(runtime),
+            postgresql: Mutex::new(Some(postgresql)),
+            core,
+            admin,
+            time_zone,
+            org_writes: tokio::sync::Mutex::new(()),
+            folder_lock: Mutex::new(Some(folder_lock)),
+        });
+        let lease = Arc::new(PersonLease { pool: org });
         Ok(Database {
-            inner: Arc::new(Inner {
-                runtime: Some(runtime),
-                postgresql: Mutex::new(Some(postgresql)),
-                core,
-                org,
-                person,
-                time_zone,
-                org_writes: tokio::sync::Mutex::new(()),
-                folder_lock: Mutex::new(Some(folder_lock)),
-            }),
+            inner,
+            person,
+            lease,
         })
     }
 
@@ -220,12 +229,12 @@ impl Database {
 
     /// Pool connected as the person using Blank: the only way SQL written by an AI is ever run.
     pub fn org(&self) -> &PgPool {
-        &self.inner.org
+        &self.lease.pool
     }
 
     /// The login the workspace is open as.
     pub fn person(&self) -> &str {
-        &self.inner.person
+        &self.person
     }
 
     /// Whether the person using Blank may ask the AI: whether their login is in the group
@@ -276,7 +285,9 @@ impl Database {
         self.inner.runtime().block_on(future)
     }
 
-    /// Closes the pools and stops the server. Also attempted when the last clone is dropped.
+    /// Closes every person's connections and stops the server, for every handle of this
+    /// workspace. Stopping from a second person's handle does the same as from the first.
+    /// Also attempted when the last clone is dropped.
     pub fn stop(&self) -> anyhow::Result<()> {
         self.inner.stop()
     }
@@ -309,7 +320,7 @@ impl Inner {
         }
         self.runtime().block_on(async move {
             self.core.close().await;
-            self.org.close().await;
+            self.admin.close().await;
             if postgresql.status() == Status::Started {
                 postgresql
                     .stop()
