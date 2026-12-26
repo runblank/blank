@@ -98,6 +98,15 @@ pub(crate) fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Makes sure `folder` is there for a session to start in. The AI user's own folder was made
+/// when the server started, and the server's login may not enter its home to make it again.
+pub(crate) fn ensure_folder(folder: &Path) -> std::io::Result<()> {
+    if ai_folder().is_some_and(|own| own == folder) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(folder)
+}
+
 /// Tells the server's log plainly that the machine is not set up right and which login
 /// failed.
 fn complain(user: &str, why: &str) {
@@ -242,15 +251,21 @@ fn program_path(home: &Path, program: &Path) -> String {
     for place in ["/usr/local/bin", "/usr/bin", "/bin"] {
         folders.push(PathBuf::from(place));
     }
-    folders
-        .iter()
-        .map(|folder| folder.to_string_lossy())
-        .collect::<Vec<_>>()
-        .join(":")
+    let mut path = Vec::new();
+    for folder in folders {
+        let text = folder.to_string_lossy().into_owned();
+        if !path.contains(&text) {
+            path.push(text);
+        }
+    }
+    path.join(":")
 }
 
 fn env_or(name: &str, fallback: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| fallback.to_string())
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| fallback.to_string())
 }
 
 impl Running {

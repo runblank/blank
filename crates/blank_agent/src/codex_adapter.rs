@@ -137,7 +137,7 @@ async fn start_program(
         return Err(failed_closed(TurnFailure::NotInstalled, NOT_INSTALLED));
     };
     if let Some(folder) = &start.folder
-        && std::fs::create_dir_all(folder).is_err()
+        && crate::programs::ensure_folder(folder).is_err()
     {
         return Err(failed_closed(TurnFailure::Agent, NOT_STARTED));
     }

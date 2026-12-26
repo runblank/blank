@@ -571,7 +571,7 @@ impl Adapter {
             return StartResult::Failed(failed_closed(TurnFailure::NotInstalled, NOT_INSTALLED));
         };
         if let Some(folder) = &self.start.folder
-            && std::fs::create_dir_all(folder).is_err()
+            && crate::programs::ensure_folder(folder).is_err()
         {
             return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED));
         }
