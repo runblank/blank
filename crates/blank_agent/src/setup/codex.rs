@@ -10,7 +10,7 @@ use std::{
 use blank_core::{AiStanding, AiState};
 
 #[cfg(unix)]
-use crate::claude_setup::{INSTALL_WAIT, SIGN_IN_WAIT, new_run_folder, run};
+use crate::claude_setup::{INSTALL_WAIT, SIGN_IN_WAIT, new_run_folder, run, run_page};
 use crate::{LookStop, SetupEnd};
 
 /// What a person calls Codex.
@@ -302,6 +302,33 @@ pub(crate) fn sign_in(given: Option<&Path>, stop: &LookStop) -> SetupEnd {
         return SetupEnd::NotStarted;
     };
     let ended = run(&path, &["login"], Some(&folder), SIGN_IN_WAIT, stop, true);
+    let _ = std::fs::remove_dir_all(&folder);
+    ended
+}
+
+/// Starts Codex's own sign-in for a person whose browser is on another computer, and
+/// reads the page its program prints into `handback`. Removes its folder when the run is
+/// over however it ended. Blocks.
+#[cfg(unix)]
+pub(crate) fn sign_in_with_page(
+    given: Option<&Path>,
+    stop: &LookStop,
+    handback: &crate::setup::page::Handback,
+) -> SetupEnd {
+    if stop.stopped() {
+        handback.finish();
+        return SetupEnd::Stopped;
+    }
+    let Some(path) = super::codex_program(given) else {
+        handback.finish();
+        return SetupEnd::NotStarted;
+    };
+    let Some(folder) = new_run_folder("codex-sign-in") else {
+        handback.finish();
+        return SetupEnd::NotStarted;
+    };
+    let ended = run_page(&path, &["login"], &folder, SIGN_IN_WAIT, stop, handback);
+    handback.finish();
     let _ = std::fs::remove_dir_all(&folder);
     ended
 }

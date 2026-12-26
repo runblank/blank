@@ -180,6 +180,32 @@ pub fn sign_in_until(agent: &str, program: Option<&Path>, stop: &LookStop) -> Se
     }
 }
 
+/// Starts the AI's own sign-in for a person whose browser is on another computer, filling
+/// `handback` with the page the AI's program opens and carrying what the browser brings
+/// back to it. Blocks, so it is not for a runtime's own threads.
+pub fn sign_in_until_with_page(
+    agent: &str,
+    program: Option<&Path>,
+    stop: &LookStop,
+    handback: &page::Handback,
+) -> SetupEnd {
+    if stop.stopped() {
+        return SetupEnd::Stopped;
+    }
+    if let Some(index) = fresh_index(agent) {
+        let ended = fresh_sign_in(index, stop);
+        handback.finish();
+        return ended;
+    }
+    match agent {
+        #[cfg(unix)]
+        crate::CLAUDE => crate::claude_setup::sign_in_with_page(program, stop, handback),
+        #[cfg(unix)]
+        crate::CODEX => codex::sign_in_with_page(program, stop, handback),
+        _ => SetupEnd::NotStarted,
+    }
+}
+
 /// Installs Claude Code with its maker's own installer.
 #[cfg(unix)]
 fn claude_install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
