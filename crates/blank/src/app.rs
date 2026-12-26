@@ -2583,6 +2583,14 @@ impl BlankWindow {
     /// Takes what the store says about the request this window sent for the AI.
     fn store_event(&mut self, event: &StoreEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            StoreEvent::FilesInDownloads { count } => {
+                let words = if *count == 1 {
+                    "1 file could not be saved to Cloud. It is in Downloads.".to_string()
+                } else {
+                    format!("{count} files could not be saved to Cloud. They are in Downloads.")
+                };
+                self.show_toast(words, ToastTone::Bad, None, cx);
+            }
             StoreEvent::Refused { request, reason } => {
                 if self.request.as_deref() != Some(request.as_str()) {
                     return;

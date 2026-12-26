@@ -82,6 +82,8 @@ pub enum StoreEvent {
         /// The id the window knows the request by.
         request: String,
     },
+    /// This many Cloud changes were put into Downloads when Cloud was left.
+    FilesInDownloads { count: usize },
 }
 
 /// Where opening the workspace stands.
@@ -359,6 +361,7 @@ impl Store {
         };
         self.cloud.workspace = Some(workspace);
         self.cloud.kept = Some(kept);
+        self.sync_cloud_files();
         self.phase = Phase::Opening;
         self.start_line(cx);
     }
@@ -386,6 +389,35 @@ impl Store {
             .sign_in
             .clone()
             .unwrap_or_else(blank_client::blank_sign_in)
+    }
+
+    /// Tells the Cloud file copies where their machine is, or that Cloud is not in use.
+    fn sync_cloud_files(&self) {
+        let Some(folder) = &self.folder else {
+            return;
+        };
+        if let (Some(workspace), Some(kept)) = (&self.cloud.workspace, self.cloud.kept.clone()) {
+            let config = self.sign_in_service();
+            let passes = blank_client::CloudPasses::new(
+                workspace.id.clone(),
+                kept,
+                Service::new(config.issuer, config.client),
+                self.cloud.service.clone(),
+            );
+            let machine = blank_client::web::Machine::new(passes);
+            crate::cloud_file::configure(folder, &workspace.id, machine);
+        } else {
+            crate::cloud_file::clear();
+        }
+    }
+
+    /// Puts unsent Cloud changes in Downloads and removes the copies. Answers how many
+    /// changes went into Downloads.
+    fn leave_cloud_files(&mut self) -> usize {
+        self.folder
+            .as_ref()
+            .map(|folder| crate::cloud_file::leave_all(&crate::cloud_file::root(folder)))
+            .unwrap_or(0)
     }
 
     fn start_line(&mut self, cx: &mut Context<Self>) {
@@ -492,6 +524,7 @@ impl Store {
                 self.link = Some(connection.clone());
                 self.hear(connection, notices, false, cx);
                 self.cloud_line_opened(cx);
+                crate::cloud_file::retry_now();
                 cx.notify();
             }
             Update::Lost => {
@@ -549,6 +582,11 @@ impl Store {
 
     /// Takes the line ending for a reason that waiting does not heal.
     fn line_over(&mut self, reason: Reason, cx: &mut Context<Self>) {
+        let saved = if matches!(reason, Reason::OtherVersion) {
+            0
+        } else {
+            self.leave_cloud_files()
+        };
         let line = self.cloud.line.take();
         self.cloud.line_updates = None;
         self.cloud.line_notes = None;
@@ -596,6 +634,9 @@ impl Store {
                     _ => EndedReason::NoSeat,
                 });
             }
+        }
+        if saved > 0 {
+            cx.emit(StoreEvent::FilesInDownloads { count: saved });
         }
         cx.notify();
     }
@@ -674,6 +715,7 @@ impl Store {
             None => AccountStanding::SignedOut { failed: None },
         };
         self.cloud.kept = Some(kept);
+        self.sync_cloud_files();
         self.forget_workspace();
         self.fresh = false;
         self.cloud.prices = None;
@@ -689,6 +731,7 @@ impl Store {
         if self.cloud.switching {
             return;
         }
+        let saved = self.leave_cloud_files();
         self.cloud.switching = true;
         let line = self.cloud.line.take();
         self.cloud.line_updates = None;
@@ -713,6 +756,9 @@ impl Store {
         self.sign_in_problem = None;
         self.sign_in_muted = false;
         self.phase = Phase::Opening;
+        if saved > 0 {
+            cx.emit(StoreEvent::FilesInDownloads { count: saved });
+        }
         cx.notify();
         self.ask_prices(cx);
         let folder = self.folder.clone();
@@ -1230,7 +1276,10 @@ impl Store {
         match notice {
             Notice::Status(status) => self.status(*status, cx),
             // While a decision of this store's own is carried out, `read` waits for it.
-            Notice::Changed => self.read(cx),
+            Notice::Changed => {
+                crate::cloud_file::note_changed();
+                self.read(cx)
+            }
             Notice::Picture(asked) => self.draw_picture(*asked, cx),
         }
     }
@@ -2031,6 +2080,7 @@ impl Store {
     /// service can be reached, forgets the account, keeps `cloud.json` saying nobody is
     /// signed in, closes the line and shows the sign-in screen at once.
     fn cloud_sign_out(&mut self, cx: &mut Context<Self>) {
+        let saved = self.leave_cloud_files();
         let kept = self.cloud.kept.take();
         let refresh = kept.as_ref().and_then(KeptAccount::refresh_token);
         let config = self.sign_in_service();
@@ -2063,6 +2113,9 @@ impl Store {
         self.sign_in_problem = None;
         self.sign_in_muted = false;
         self.give_up_sign_in();
+        if saved > 0 {
+            cx.emit(StoreEvent::FilesInDownloads { count: saved });
+        }
         cx.notify();
         if let Some(refresh) = refresh {
             cx.background_spawn(async move {
@@ -3007,6 +3060,7 @@ impl Store {
     /// for a few more when the server is still starting: it is waited for, so that it is not
     /// left running.
     pub fn close(&mut self) {
+        crate::cloud_file::finish_for_quit(Duration::from_secs(5));
         self.cloud.line_epoch += 1;
         self.cloud.line_updates = None;
         self.cloud.line_notes = None;
