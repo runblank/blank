@@ -31,6 +31,8 @@ use crate::{
     },
     attention,
     bar::{Bar, BarEvent},
+    cloud::{CloudNotice, CloudOpening},
+    ended::{EndedEvent, EndedView},
     file_view::{FileEvent, FilePreview, FileView},
     first_run::{
         BuildFoot, ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT,
@@ -281,6 +283,14 @@ pub struct BlankWindow {
     next_restart_wait: u64,
     /// Counts changes of the business the window shows, so state from an earlier one goes.
     world: u64,
+    /// The page shown when the Cloud workspace ended, when one is shown.
+    ended: Option<Entity<EndedView>>,
+    /// Tells what the ended page's buttons say.
+    _ended_events: Option<Subscription>,
+    /// A notice the picture tool puts on the top bar without a store.
+    cloud_notice_preview: Option<CloudNotice>,
+    /// An opening screen the picture tool puts in place of Today without a store.
+    cloud_opening_preview: Option<CloudOpening>,
 }
 
 impl BlankWindow {
@@ -432,6 +442,10 @@ impl BlankWindow {
             pending_restart: None,
             next_restart_wait: 0,
             world: 0,
+            ended: None,
+            _ended_events: None,
+            cloud_notice_preview: None,
+            cloud_opening_preview: None,
         }
     }
 
@@ -519,6 +533,67 @@ impl BlankWindow {
         self.refresh_sign_in(cx);
     }
 
+    /// Shows the ended page when the Cloud workspace ended, and keeps its update words
+    /// current.
+    fn refresh_ended(&mut self, cx: &mut Context<Self>) {
+        let reason = self.store.as_ref().and_then(|store| store.read(cx).ended());
+        let Some(reason) = reason else {
+            if self.ended.take().is_some() {
+                self._ended_events = None;
+                cx.notify();
+            }
+            return;
+        };
+        let update = self.update_status(cx);
+        if let Some(view) = &self.ended {
+            view.update(cx, |view, cx| {
+                view.show(reason, cx);
+                view.set_update(update, cx);
+            });
+        } else {
+            let view = cx.new(|cx| EndedView::new(reason, cx));
+            view.update(cx, |view, cx| view.set_update(update, cx));
+            let events = cx.subscribe(&view, |this, _, event: &EndedEvent, cx| {
+                this.ended_event(event, cx);
+            });
+            self.ended = Some(view);
+            self._ended_events = Some(events);
+            cx.notify();
+        }
+    }
+
+    /// Takes what the ended page says was clicked.
+    fn ended_event(&mut self, event: &EndedEvent, cx: &mut Context<Self>) {
+        match event {
+            EndedEvent::UseOnThisComputer => {
+                if let Some(store) = self.store.clone() {
+                    store.update(cx, |store, cx| store.use_on_this_computer(cx));
+                }
+            }
+            EndedEvent::SignInAnother => {
+                if let Some(store) = self.store.clone() {
+                    store.update(cx, |store, cx| store.sign_out(cx));
+                }
+            }
+            EndedEvent::CheckForUpdates => self.check_for_updates(cx),
+            EndedEvent::Restart => self.restart_into_update(cx),
+            EndedEvent::Extra => {}
+        }
+    }
+
+    /// Puts `notice` on the top bar of a window without a store. The picture tool uses this.
+    pub fn set_cloud_notice(&mut self, notice: CloudNotice, cx: &mut Context<Self>) {
+        self.cloud_notice_preview = Some(notice);
+        cx.notify();
+    }
+
+    /// Puts `opening` in place of Today on a window without a store. The picture tool uses
+    /// this.
+    pub fn set_cloud_opening(&mut self, opening: CloudOpening, cx: &mut Context<Self>) {
+        self.cloud_opening_preview = Some(opening);
+        cx.notify();
+    }
+
     /// A window on the app's workspace.
     pub fn with_store(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self::new(Workspace::default(), Vec::new(), window, cx);
@@ -540,11 +615,13 @@ impl BlankWindow {
                 this.load_page(cx);
                 this.refresh_sign_in(cx);
                 this.refresh_first_run(window, cx);
+                this.refresh_ended(cx);
                 cx.notify();
             }));
         this.store = Some(store.clone());
         this.refresh_sign_in(cx);
         this.refresh_first_run(window, cx);
+        this.refresh_ended(cx);
         this._store_events =
             Some(
                 cx.subscribe_in(&store, window, |this, _, event: &StoreEvent, window, cx| {
@@ -579,6 +656,7 @@ impl BlankWindow {
     fn attach_updates(&mut self, updates: Entity<UpdateState>, cx: &mut Context<Self>) {
         let observation = cx.observe(&updates, |this, _, cx| {
             this.refresh_settings(cx);
+            this.refresh_ended(cx);
             cx.notify();
         });
         let events = cx.subscribe(&updates, |this, _, event: &UpdateEvent, cx| {
@@ -3927,6 +4005,12 @@ impl Render for BlankWindow {
         let mut root = self.root(cx);
         if self.sign_in_screen(cx).is_some() {
             return root.child(self.sign_in.clone()).into_any_element();
+        }
+        if let Some(ended) = &self.ended {
+            return root
+                .child(TopBar::new().brand())
+                .child(ended.clone())
+                .into_any_element();
         }
         let place = self.current_place();
         let active_list = match &place {
