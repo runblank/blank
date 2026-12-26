@@ -10,11 +10,12 @@ use std::{
 };
 
 use blank_client::{
-    CloudError, CloudPasses, Line, Role, Service, Update, Waits, WorkspaceState,
+    CloudError, CloudPasses, Line, PersonState, Role, Service, Update, Waits, Workspace,
+    WorkspaceState,
     web::{Ask, Machine, Method, SendFile, WebError},
 };
 use blank_core::{Json, JsonMap};
-use blank_protocol::{Nothing, call};
+use blank_protocol::{Nothing, TeamAsk, call};
 use blank_ui::ToastTone;
 use gpui::{AppContext as _, AsyncApp, Context, Entity, EntityId, Task, WeakEntity, Window};
 
@@ -652,7 +653,7 @@ async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
             MovingStep::CopyingData => step_copying_data(&this, cx, serial).await,
             MovingStep::CopyingFiles => step_copying_files(&this, cx, serial).await,
             MovingStep::Checking => step_checking(&this, cx, serial).await,
-            _ => return,
+            MovingStep::Opening => step_opening(&this, cx, serial).await,
         };
         match result {
             Ok(StepEnd::NotEmpty) => {
@@ -1325,4 +1326,138 @@ async fn step_checking(
         }
         cx.background_executor().timer(Duration::from_secs(1)).await;
     }
+}
+
+impl Store {
+    /// Ends the move `serial` with `success` and leaves the moving screen to the windows.
+    pub(crate) fn finish_move(&mut self, serial: u64, success: bool, cx: &mut Context<Self>) {
+        if self
+            .moving_up
+            .run
+            .as_ref()
+            .is_none_or(|run| run.serial != serial)
+        {
+            return;
+        }
+        self.moving_up.run = None;
+        self.moving_up.prepare = None;
+        self.moving_up.progress = None;
+        self.moving_up.finished = Some(MoveFinished { serial, success });
+        cx.notify();
+    }
+}
+
+async fn step_opening(
+    this: &WeakEntity<Store>,
+    cx: &mut AsyncApp,
+    serial: u64,
+) -> Result<StepEnd, MovingFailure> {
+    let (workspace, copy_path) = this
+        .update(cx, |store, _| {
+            let run = store.moving_up.run.as_ref()?;
+            if run.serial != serial {
+                return None;
+            }
+            let path = store
+                .moving_up
+                .progress
+                .as_ref()?
+                .packed
+                .as_ref()?
+                .path
+                .clone();
+            Some((run.workspace.clone(), path))
+        })
+        .ok()
+        .flatten()
+        .ok_or(MovingFailure::Other)?;
+    let _ = std::fs::remove_file(&copy_path);
+    this.update(cx, |store, cx| {
+        store.go_to_cloud(
+            Workspace {
+                id: workspace.id.clone(),
+                state: WorkspaceState::Ready,
+                role: Role::Admin,
+            },
+            cx,
+        );
+    })
+    .ok();
+    let deadline = Instant::now() + SERVER_WAIT;
+    loop {
+        let open = this
+            .update(cx, |store, _| {
+                store.is_on_cloud() && store.cloud.line_ever_open && store.link.is_some()
+            })
+            .unwrap_or(false);
+        if open {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(MovingFailure::Slow);
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(100))
+            .await;
+    }
+    let connection = this
+        .update(cx, |store, _| store.link.clone())
+        .ok()
+        .flatten();
+    let (config, kept, cloud) = this
+        .update(cx, |store, _| {
+            (
+                store.sign_in_service(),
+                store.load_kept(),
+                store.cloud.service.clone(),
+            )
+        })
+        .map_err(|_| MovingFailure::Other)?;
+    let mut emails = Vec::new();
+    for attempt in 0..3 {
+        let config = config.clone();
+        let kept = kept.clone();
+        let cloud = cloud.clone();
+        if let Ok(people) = cx
+            .background_spawn(async move {
+                let service = Service::new(config.issuer, config.client);
+                blank_client::block_on(async move { cloud.people_kept(&kept, &service).await })
+            })
+            .await
+        {
+            emails = people
+                .people
+                .into_iter()
+                .filter(|person| !matches!(person.state, PersonState::Owner))
+                .map(|person| person.email)
+                .collect();
+            break;
+        }
+        if attempt < 2 {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+        }
+    }
+    if let Some(connection) = connection {
+        for attempt in 0..3 {
+            if connection
+                .call::<call::Team>(TeamAsk {
+                    emails: emails.clone(),
+                })
+                .await
+                .is_ok()
+            {
+                break;
+            }
+            if attempt < 2 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+            }
+        }
+    }
+    this.update(cx, |store, cx| store.finish_move(serial, true, cx))
+        .ok();
+    Ok(StepEnd::Next(MovingStep::Opening))
 }
