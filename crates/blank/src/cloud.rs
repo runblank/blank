@@ -149,3 +149,76 @@ fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
     written
 }
+
+/// Why a business on Cloud ended for good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndedReason {
+    /// The account no longer has a seat in this workspace.
+    NoSeat,
+    /// The workspace is closed, and this account is a teammate.
+    ClosedTeammate,
+    /// The workspace is closed, and this account is its owner.
+    ClosedOwner,
+    /// The machine speaks a newer version of Blank.
+    OtherVersion,
+}
+
+/// What the top bar says while the line to a Cloud machine is down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloudNotice {
+    /// The line has been down for a few seconds.
+    Reconnecting,
+    /// The line has been down long enough to say that Blank keeps trying.
+    NoConnection,
+}
+
+/// What a window shows while its Cloud workspace was never open yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloudOpening {
+    /// The line has not opened for eight seconds and the service has not said the machine is
+    /// still starting.
+    Unreachable,
+    /// The service says the machine is still starting.
+    Starting,
+}
+
+/// What the passes a line asks for tell the store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PassNote {
+    /// The service says the machine is still starting.
+    Starting,
+    /// The service gave another answer.
+    Other,
+}
+
+/// Passes that also tell a listener what the Cloud service answered.
+pub struct NoticedPasses {
+    /// The passes the line opens with.
+    inner: blank_client::CloudPasses,
+    /// Tells the listener each change.
+    notes: std::sync::mpsc::Sender<PassNote>,
+}
+
+impl NoticedPasses {
+    /// Gives passes from `inner` and sends each note to `notes`.
+    pub fn new(inner: blank_client::CloudPasses, notes: std::sync::mpsc::Sender<PassNote>) -> Self {
+        Self { inner, notes }
+    }
+}
+
+impl blank_client::Passes for NoticedPasses {
+    fn next(
+        &mut self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = blank_client::PassAnswer> + Send + '_>>
+    {
+        Box::pin(async move {
+            let answer = self.inner.next().await;
+            let note = match answer {
+                blank_client::PassAnswer::Starting { .. } => PassNote::Starting,
+                _ => PassNote::Other,
+            };
+            self.notes.send(note).ok();
+            answer
+        })
+    }
+}
