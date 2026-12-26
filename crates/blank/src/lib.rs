@@ -117,3 +117,4 @@ pub fn run(opening: Option<PathBuf>) {
 }
 
 pub mod cloud;
+pub mod ended;
