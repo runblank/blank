@@ -1,8 +1,13 @@
+use crate::Database;
+use flate2::Compression;
 use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use rand::RngExt;
+use rand::distr::Alphanumeric;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::File;
+use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -277,6 +282,136 @@ fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
             }
             Some(pa.len().cmp(&pb.len()))
         }
+    }
+}
+
+type TarWriter = tar::Builder<GzEncoder<File>>;
+
+fn check_stop(stop: &CopyStop) -> Result<(), CopyError> {
+    if stop.is_stopped() {
+        Err(CopyError::Stopped)
+    } else {
+        Ok(())
+    }
+}
+
+fn temp_beside(path: &Path, tag: &str) -> Result<PathBuf, CopyError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| CopyError::Failed("the file needs a name".to_string()))?;
+    let suffix: String = rand::rng()
+        .sample_iter(&Alphanumeric)
+        .take(12)
+        .map(char::from)
+        .collect();
+    Ok(parent.join(format!(".{name}.{tag}-{suffix}")))
+}
+
+fn create_private(path: &Path) -> Result<File, CopyError> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(path)
+        .map_err(|error| CopyError::Failed(format!("create a temporary file: {error}")))
+}
+
+struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn append_bytes(writer: &mut TarWriter, name: &str, data: &[u8]) -> Result<(), CopyError> {
+    let mut header = tar::Header::new_gnu();
+    header.set_size(data.len() as u64);
+    header.set_mode(0o644);
+    header.set_mtime(0);
+    header.set_entry_type(tar::EntryType::Regular);
+    writer
+        .append_data(&mut header, name, data)
+        .map_err(|error| CopyError::Failed(format!("write {name} into the copy: {error}")))
+}
+
+fn finish_copy(mut writer: TarWriter, temp: &Path, dest: &Path) -> Result<(), CopyError> {
+    writer
+        .finish()
+        .map_err(|error| CopyError::Failed(format!("finish the copy archive: {error}")))?;
+    let file = writer
+        .into_inner()
+        .map_err(|error| CopyError::Failed(format!("finish the copy archive: {error}")))?
+        .finish()
+        .map_err(|error| CopyError::Failed(format!("finish the compressed copy: {error}")))?;
+    file.sync_all()
+        .map_err(|error| CopyError::Failed(format!("flush the copy: {error}")))?;
+    fs::rename(temp, dest)
+        .map_err(|error| CopyError::Failed(format!("put the copy in its place: {error}")))?;
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty())
+        && let Ok(dir) = File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+impl Database {
+    /// Writes a copy of this open workspace to `path`.
+    pub fn make_copy(
+        &self,
+        path: &Path,
+        stop: &CopyStop,
+        mut progress: impl FnMut(CopyProgress),
+    ) -> Result<CopyManifest, CopyError> {
+        check_stop(stop)?;
+        progress(CopyProgress::Records);
+        let temp = temp_beside(path, "copy")?;
+        let _cleanup = RemoveOnDrop(temp.clone());
+        let file = create_private(&temp)?;
+        let mut writer = tar::Builder::new(GzEncoder::new(file, Compression::default()));
+        let manifest = self.block_on(async {
+            let _guard = self.inner.org_writes.lock().await;
+            let mut tx = self
+                .core()
+                .begin_with("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                .await
+                .map_err(|error| CopyError::Failed(format!("begin a snapshot: {error}")))?;
+            let _snapshot: String = sqlx::query_scalar("SELECT pg_export_snapshot()")
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|error| CopyError::Failed(format!("take a snapshot: {error}")))?;
+            let (made_at, postgres): (String, String) = sqlx::query_as(
+                "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                 current_setting('server_version')",
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|error| CopyError::Failed(format!("read the time and version: {error}")))?;
+            Ok::<_, CopyError>(CopyManifest {
+                format: COPY_FORMAT,
+                made_by: env!("CARGO_PKG_VERSION").to_string(),
+                made_at,
+                time_zone: self.time_zone().to_string(),
+                postgres,
+                tables: BTreeMap::new(),
+                files: CopyFiles { count: 0, bytes: 0 },
+            })
+        })?;
+        let bytes = serde_json::to_vec(&manifest)
+            .map_err(|error| CopyError::Failed(format!("write the manifest: {error}")))?;
+        append_bytes(&mut writer, "manifest.json", &bytes)?;
+        finish_copy(writer, &temp, path)?;
+        Ok(manifest)
     }
 }
 
