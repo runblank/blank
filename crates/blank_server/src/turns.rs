@@ -228,19 +228,32 @@ pub(crate) async fn work(
     let mut sessions: HashMap<i64, Kept> = HashMap::new();
     loop {
         // Everything that waits is run before the worker rests.
-        while let Some(db) = shared.database() {
-            match db.claim_turn().await {
+        while let Some(root) = shared.database() {
+            match root.claim_turn().await {
                 Ok(Some(next)) => {
-                    run(
-                        &shared,
-                        &db,
-                        &mut sessions,
-                        &mut nudges,
-                        &tools_url,
-                        folder.as_deref(),
-                        next,
-                    )
-                    .await
+                    let login = next.person.clone();
+                    let ready = shared
+                        .person_for(&login, None, None)
+                        .await
+                        .ok()
+                        .filter(|person| {
+                            person.database().is_some() && person.ai_allowed() && !person.revoked()
+                        });
+                    match ready {
+                        Some(person) => {
+                            run(
+                                &shared,
+                                &person,
+                                &mut sessions,
+                                &mut nudges,
+                                &tools_url,
+                                folder.as_deref(),
+                                next,
+                            )
+                            .await
+                        }
+                        None => stopped_before(&shared, &root, &login, next.turn).await,
+                    }
                 }
                 Ok(None) => break,
                 Err(error) => {
@@ -259,16 +272,40 @@ pub(crate) async fn work(
     }
 }
 
+async fn stopped_before(shared: &Arc<Shared>, db: &Database, login: &str, mut turn: Turn) {
+    let end = TurnEnd {
+        state: TurnState::Stopped,
+        summary: None,
+        failure: None,
+        error: None,
+    };
+    turn.state = TurnState::Stopped;
+    let ended = db.end_turn(turn.id, end).await;
+    let kept = ended.ok().flatten().unwrap_or(turn);
+    let person = shared
+        .live_people()
+        .into_iter()
+        .find(|person| person.login() == login);
+    if let Some(person) = person {
+        person.keep(kept);
+        shared.tell_person(&person);
+    }
+    shared.tell(Notice::Changed);
+}
 /// Runs one turn on its conversation's AI, and keeps how it went.
 async fn run(
     shared: &Arc<Shared>,
-    db: &Database,
+    person: &Arc<Person>,
     sessions: &mut HashMap<i64, Kept>,
     nudges: &mut mpsc::UnboundedReceiver<Nudge>,
     tools_url: &str,
     workspace_folder: Option<&Path>,
     next: TurnWork,
 ) {
+    let Some(db) = person.database() else {
+        return;
+    };
+    let db = &db;
     let TurnWork {
         mut turn,
         person: _person,
@@ -284,9 +321,9 @@ async fn run(
     turn.started = Some(started);
     let thread = turn.thread;
     tracing::info!(turn = turn.id, thread, %agent, "a turn begins");
-    shared.keep(turn.clone());
-    let watch = shared.begin_silence(turn.id);
-    shared.tell_status();
+    person.keep(turn.clone());
+    let watch = person.begin_silence(turn.id);
+    shared.tell_person(person);
     shared.begin_file_turn(turn.id, &context);
     let _file_turn = FileTurnEnd {
         shared,
@@ -332,7 +369,14 @@ async fn run(
     });
     let Some(mut session) = opened else {
         let error = format!("This copy of Blank cannot run the AI named {agent}.");
-        end(shared, db, turn, failed(TurnFailure::Agent, Some(error))).await;
+        end(
+            shared,
+            db,
+            person,
+            turn,
+            failed(TurnFailure::Agent, Some(error)),
+        )
+        .await;
         return;
     };
     let view = match view::write(db, &context, turn.id).await {
@@ -340,7 +384,14 @@ async fn run(
         Err(error) => {
             let reason = format!("{error:#}");
             tracing::error!(turn = turn.id, %reason, "the workspace could not be read for the request");
-            end(shared, db, turn, failed(TurnFailure::Agent, Some(reason))).await;
+            end(
+                shared,
+                db,
+                person,
+                turn,
+                failed(TurnFailure::Agent, Some(reason)),
+            )
+            .await;
             return;
         }
     };
@@ -349,7 +400,16 @@ async fn run(
         context,
         view,
     }) {
-        follow(shared, db, &mut session, nudges, &watch, turn.id, thread).await
+        follow(
+            shared,
+            person,
+            &mut session,
+            nudges,
+            &watch,
+            turn.id,
+            thread,
+        )
+        .await
     } else {
         // The session went away before it could be handed the request.
         None
@@ -365,7 +425,7 @@ async fn run(
     // The turn is over, and so is the session's use of the tools.
     pass.turn(None);
     let reusable = ending.as_ref().is_some_and(|ending| ending.reusable);
-    end(shared, db, turn, turn_end(ending)).await;
+    end(shared, db, person, turn, turn_end(ending)).await;
     if reusable {
         keep_session(sessions, thread, session, pass, choice, agent);
     }
@@ -397,18 +457,19 @@ fn agent_folder(workspace: Option<&Path>, agent: &str) -> Option<PathBuf> {
 /// how the turn ended.
 async fn follow(
     shared: &Shared,
-    db: &Database,
+    person: &Person,
     session: &mut Session,
     nudges: &mut mpsc::UnboundedReceiver<Nudge>,
     watch: &Notify,
     id: i64,
     thread: i64,
 ) -> Option<Ending> {
+    let db = &person.database()?;
     // Once a stop was asked for: when the AI must have stopped by.
     let mut stop_by: Option<Instant> = None;
     loop {
         let quiet = async {
-            match shared.silence_deadline(id) {
+            match person.silence_deadline(id) {
                 Some(at) => tokio::time::sleep_until(at.into()).await,
                 None => std::future::pending::<()>().await,
             }
@@ -416,13 +477,13 @@ async fn follow(
         tokio::select! {
             event = session.next() => {
                 let event = event?;
-                shared.sign_of_life(id);
-                if let Some(ending) = heard(shared, db, id, thread, event).await {
+                person.sign_of_life(shared, id);
+                if let Some(ending) = heard(shared, db, person, id, thread, event).await {
                     return Some(ending);
                 }
             }
             _ = watch.notified() => {}
-            _ = quiet => shared.judge_quiet(id),
+            _ = quiet => person.judge_quiet(shared, id),
             nudge = nudges.recv(), if stop_by.is_none() => match nudge {
                 Some(Nudge::Stop(turn)) if turn == id => {
                     tracing::info!(turn = id, "a turn that runs is told to stop");
@@ -453,6 +514,7 @@ async fn follow(
 async fn heard(
     shared: &Shared,
     db: &Database,
+    person: &Person,
     id: i64,
     thread: i64,
     event: Event,
@@ -462,8 +524,8 @@ async fn heard(
             let activity = clip(activity, MOST_ACTIVITY);
             match db.set_turn_activity(id, Some(activity)).await {
                 Ok(Some(turn)) => {
-                    shared.keep(turn);
-                    shared.tell_status();
+                    person.keep(turn);
+                    shared.tell_person(person);
                 }
                 // The turn does not run any more. There is nothing to tell.
                 Ok(None) => {}
@@ -485,8 +547,8 @@ async fn heard(
 }
 
 /// Ends a turn: keeps how it went, and tells the app.
-async fn end(shared: &Shared, db: &Database, turn: Turn, how: TurnEnd) {
-    shared.end_silence(turn.id);
+async fn end(shared: &Shared, db: &Database, person: &Person, turn: Turn, how: TurnEnd) {
+    person.end_silence(turn.id);
     // The AI's words are not logged, only how the turn ended.
     tracing::info!(
         turn = turn.id,
@@ -515,9 +577,10 @@ async fn end(shared: &Shared, db: &Database, turn: Turn, how: TurnEnd) {
             told
         }
     };
-    shared.keep(kept);
-    shared.tell_status();
+    person.keep(kept);
+    shared.tell_person(person);
     // The AI may have changed what the workspace holds.
+    shared.recheck_people().await;
     shared.tell(Notice::Changed);
 }
 

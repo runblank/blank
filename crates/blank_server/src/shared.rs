@@ -1446,19 +1446,6 @@ impl Shared {
         self.local.keep(turn);
     }
 
-    /// Begins watching the silence of the turn with this id as it starts to run. Gives what
-    /// wakes the watcher when a sign of life comes.
-    pub(crate) fn begin_silence(&self, turn: i64) -> Arc<Notify> {
-        self.local.begin_silence(turn)
-    }
-    /// Stops watching the silence of the turn with this id once it is over.
-    pub(crate) fn end_silence(&self, turn: i64) {
-        self.local.end_silence(turn);
-    }
-    /// Notes a sign of life from the turn's AI.
-    pub(crate) fn sign_of_life(&self, turn: i64) {
-        self.local.sign_of_life(self, turn);
-    }
     /// Notes that a call to one of Blank's tools from the turn's session began.
     pub(crate) fn tool_call_begins(&self, turn: i64) {
         self.local.tool_call_begins(self, turn);
@@ -1466,16 +1453,6 @@ impl Shared {
     /// Notes that a call to one of Blank's tools from the turn's session ended.
     pub(crate) fn tool_call_ends(&self, turn: i64) {
         self.local.tool_call_ends(self, turn);
-    }
-    /// When the running turn with this id is next to be judged quiet, or `None` while it is
-    /// already quiet, has a call to Blank's tools open, or is not running.
-    pub(crate) fn silence_deadline(&self, turn: i64) -> Option<Instant> {
-        self.local.silence_deadline(turn)
-    }
-    /// Makes the turn with this id quiet if no sign of life came for a while, and tells the
-    /// app.
-    pub(crate) fn judge_quiet(&self, turn: i64) {
-        self.local.judge_quiet(self, turn);
     }
     /// Sets the plan of the turn with this id, keeping the tick of a step whose name was
     /// done before, and tells the app.
