@@ -247,6 +247,11 @@ impl Memory {
     }
 }
 
+/// Whether a flag is false, so that it is left off the wire.
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// One labelled value on a sheet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SheetField {
@@ -257,6 +262,9 @@ pub struct SheetField {
     /// How a person may edit the field by hand, when the sheet declares it.
     #[serde(default)]
     pub edit: Option<FieldSpec>,
+    /// Whether the machine found no file at the stored value.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub missing: bool,
 }
 
 /// What a group of a sheet says about adding a row to it by hand.
@@ -353,6 +361,7 @@ impl Sheet {
                         value,
                         opens: SheetRef::from_object(item),
                         edit,
+                        missing: false,
                     })
                 })
                 .collect(),
@@ -501,6 +510,7 @@ mod tests {
                         value: "$8,400".to_string(),
                         opens: None,
                         edit: None,
+                        missing: false,
                     },
                     SheetField {
                         label: "Job".to_string(),
@@ -510,6 +520,7 @@ mod tests {
                             key: "5".to_string(),
                         }),
                         edit: None,
+                        missing: false,
                     },
                 ],
                 groups: vec![
@@ -583,6 +594,7 @@ mod tests {
                         required: false,
                         choices: Vec::new(),
                     }),
+                    missing: false,
                 },
                 SheetField {
                     label: "Notes".to_string(),
@@ -594,6 +606,7 @@ mod tests {
                         required: false,
                         choices: Vec::new(),
                     }),
+                    missing: false,
                 },
             ]
         );

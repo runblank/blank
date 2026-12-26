@@ -635,6 +635,7 @@ mod macos {
             value: value.to_string(),
             opens: None,
             edit: None,
+            missing: false,
         };
         let mut sheet = sample_sheet();
         sheet.title = "Crestline Roof".to_string();
@@ -704,6 +705,7 @@ mod macos {
             value: value.to_string(),
             opens: None,
             edit: None,
+            missing: false,
         };
         let row = |name: &str, detail: &str, amount: &str, kind: &str, key: &str| SheetRow {
             name: name.to_string(),
@@ -796,6 +798,7 @@ mod macos {
             value: value.to_string(),
             opens,
             edit: None,
+            missing: false,
         };
         Sheet {
             title: "December retainer".to_string(),
@@ -8827,6 +8830,7 @@ mod macos {
             value: value.to_string(),
             opens,
             edit,
+            missing: false,
         }
     }
 
@@ -10372,6 +10376,7 @@ mod macos {
             value: value.to_string(),
             opens: None,
             edit: None,
+            missing: false,
         }
     }
 
