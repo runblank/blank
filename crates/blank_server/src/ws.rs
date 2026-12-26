@@ -14,7 +14,7 @@ use blank_protocol::{
     Failure, Frame, Message, Method, Notice, PROTOCOL_VERSION, Renew, call, code,
 };
 use serde::Deserialize;
-use tokio::sync::{broadcast::error::RecvError, mpsc};
+use tokio::sync::{Notify, Semaphore, broadcast::error::RecvError, mpsc};
 
 use crate::{
     calls,
@@ -30,6 +30,15 @@ pub(crate) struct Asked {
     protocol: Option<u32>,
 }
 
+/// The most bytes one message from the app may have.
+const MOST_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// The most calls one line may have being worked out at once.
+const MOST_IN_FLIGHT: usize = 64;
+
+/// How many answers may wait to be sent to the app.
+const ANSWER_ROOM: usize = 64;
+
 /// Lets the app in when it shows the secret and speaks this version of the protocol.
 pub(crate) async fn upgrade(
     State(shared): State<Arc<Shared>>,
@@ -42,6 +51,11 @@ pub(crate) async fn upgrade(
     if headers.contains_key(header::ORIGIN) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let upgrade = upgrade
+        .max_message_size(MOST_MESSAGE_BYTES)
+        .max_frame_size(MOST_MESSAGE_BYTES)
+        .read_buffer_size(16 * 1024)
+        .write_buffer_size(16 * 1024);
     let shown = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -106,14 +120,17 @@ async fn talk(
     let mut line = Line { claims, person };
     let mut notices = line.person.as_ref().map(|person| person.notices());
     let mut waking = shared.workspace_watch();
-    let (answers, mut answered) = mpsc::unbounded_channel::<Frame>();
+    let (answers, mut answered) = mpsc::channel::<Frame>(ANSWER_ROOM);
+    let in_flight = Arc::new(Semaphore::new(MOST_IN_FLIGHT));
+    let freed = Arc::new(Notify::new());
     let close = loop {
         let exp = line.claims.as_ref().map(|claims| claims.exp);
         let person = line.person.clone();
         let waiting = line.person.is_none() && line.claims.is_some();
         let ready_now = waiting && shared.database().is_some();
+        let room = in_flight.available_permits() > 0;
         let frames = tokio::select! {
-            heard = socket.recv() => match heard {
+            heard = socket.recv(), if room => match heard {
                 Some(Ok(WsMessage::Text(text))) => {
                     if let Some(frame) = renew(text.as_str(), &shared, &mut line) {
                         vec![frame]
@@ -122,13 +139,23 @@ async fn talk(
                             person: line.person.clone(),
                             claims: line.claims.clone(),
                         };
-                        hear(text.as_str(), &shared, caller, &answers);
-                        continue;
+                        match hear(
+                            text.as_str(),
+                            &shared,
+                            caller,
+                            &answers,
+                            &in_flight,
+                            &freed,
+                        ) {
+                            Some(frame) => vec![frame],
+                            None => continue,
+                        }
                     }
                 }
                 Some(Ok(WsMessage::Close(_))) | Some(Err(_)) | None => break None,
                 Some(Ok(_)) => continue,
             },
+            _ = freed.notified(), if !room => vec![],
             Some(frame) = answered.recv() => vec![frame],
             notice = async { notices.as_mut().unwrap().recv().await }, if notices.is_some() => match notice {
                 Ok(notice) => vec![Frame::notice(&notice)],
@@ -242,17 +269,32 @@ fn renew(text: &str, shared: &Shared, line: &mut Line) -> Option<Frame> {
     }
     Some(Frame::answer(id, Ok(serde_json::json!({}))))
 }
-fn hear(text: &str, shared: &Arc<Shared>, caller: Caller, answers: &mpsc::UnboundedSender<Frame>) {
+fn hear(
+    text: &str,
+    shared: &Arc<Shared>,
+    caller: Caller,
+    answers: &mpsc::Sender<Frame>,
+    in_flight: &Arc<Semaphore>,
+    freed: &Arc<Notify>,
+) -> Option<Frame> {
     let call = Frame::from_text(text).ok().and_then(Frame::into_message);
     let Some(Message::Call { id, method, params }) = call else {
         tracing::warn!("the app sent something that is not a call");
-        return;
+        return None;
+    };
+    let Ok(permit) = in_flight.clone().try_acquire_owned() else {
+        tracing::warn!("a call arrived with no room on its line");
+        return None;
     };
     let shared = shared.clone();
     let answers = answers.clone();
+    let freed = freed.clone();
     tokio::spawn(async move {
         let result = calls::answer(&shared, caller, &method, params).await;
+        drop(permit);
+        freed.notify_one();
         // The app may have left while this was worked out.
-        let _ = answers.send(Frame::answer(id, result));
+        let _ = answers.send(Frame::answer(id, result)).await;
     });
+    None
 }
