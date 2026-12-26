@@ -88,6 +88,7 @@ pub fn run(opening: Option<PathBuf>) {
             .unwrap_or(ThemeMode::Light);
         Theme::init(cx, look);
         bind_default_keys(cx);
+        upgrade::bind_cloud_keys(cx);
         blank_ui::bind_text_input_keys(cx);
         blank_ui::bind_control_keys(cx);
         blank_ui::bind_field_keys(cx);

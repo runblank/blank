@@ -3,11 +3,24 @@
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{BackLink, Button, TextStyles, icons, sizes};
 use gpui::{
-    Context, Div, EventEmitter, FocusHandle, FontWeight, Hsla, IntoElement, Render, ScrollHandle,
-    Stateful, Window, div, prelude::*, px, svg,
+    App, Context, Div, EventEmitter, FocusHandle, FontWeight, Hsla, IntoElement, KeyBinding,
+    Render, ScrollHandle, Stateful, Window, div, prelude::*, px, svg,
 };
 
+use crate::actions::{FormActivate, MoveDown, MoveUp};
 use crate::plan::{MAX_SEATS, PaymentState, Prices, UpgradeState, money};
+
+/// Registers the upgrade page's key bindings under `CloudSeats` and `CloudControl`.
+pub fn bind_cloud_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("enter", FormActivate, Some("CloudControl")),
+        KeyBinding::new("space", FormActivate, Some("CloudControl")),
+        KeyBinding::new("enter", FormActivate, Some("CloudSeats")),
+        KeyBinding::new("space", FormActivate, Some("CloudSeats")),
+        KeyBinding::new("up", MoveUp, Some("CloudSeats")),
+        KeyBinding::new("down", MoveDown, Some("CloudSeats")),
+    ]);
+}
 
 /// The line around a control that holds the keyboard, or none when it does not.
 fn ring(focused: bool, colors: ThemeColors) -> Hsla {
@@ -131,16 +144,20 @@ impl UpgradeView {
                 .track_focus(handle)
                 .cursor_pointer()
                 .hover(move |style| style.bg(colors.btn_over))
-                .on_click(cx.listener(move |this, _, _, cx| this.change_seats(delta, cx)))
-                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                    let delta = match event.keystroke.key.as_str() {
-                        "up" => 1,
-                        "down" => -1,
-                        _ => return,
-                    };
+                .key_context("CloudSeats")
+                .on_action(cx.listener(move |this, _: &FormActivate, _, cx| {
                     cx.stop_propagation();
                     this.change_seats(delta, cx);
-                }));
+                }))
+                .on_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                    cx.stop_propagation();
+                    this.change_seats(1, cx);
+                }))
+                .on_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                    cx.stop_propagation();
+                    this.change_seats(-1, cx);
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.change_seats(delta, cx)));
         }
         button.child(
             svg()
@@ -155,6 +172,36 @@ impl UpgradeView {
 impl Render for UpgradeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let seats = self.state.seats;
+        let fewest = self.state.prices.fewest_seats();
+        let mut visible = vec![&self.back];
+        if self.state.payment == PaymentState::Waiting {
+            visible.push(&self.cancel);
+        } else {
+            if seats > fewest {
+                visible.push(&self.less);
+            }
+            if seats < MAX_SEATS {
+                visible.push(&self.more);
+            }
+            visible.push(&self.pay);
+        }
+        let visible_focused = visible.iter().any(|handle| handle.is_focused(window));
+        let own_focused = [&self.back, &self.less, &self.more, &self.pay, &self.cancel]
+            .iter()
+            .any(|handle| handle.is_focused(window));
+        if own_focused && !visible_focused {
+            let target = if self.state.payment == PaymentState::Waiting {
+                self.cancel.clone()
+            } else if self.less.is_focused(window) && seats < MAX_SEATS {
+                self.more.clone()
+            } else if self.more.is_focused(window) && seats > fewest {
+                self.less.clone()
+            } else {
+                self.pay.clone()
+            };
+            window.focus(&target, cx);
+        }
         let viewport = f32::from(window.viewport_size().width);
         let narrow = viewport < 760.0;
         let side = if narrow { 16.0 } else { 26.0 };
@@ -208,6 +255,11 @@ impl Render for UpgradeView {
             .rounded(px(sizes::CORNER_SMALL))
             .border_1()
             .border_color(ring(self.back.is_focused(window), colors))
+            .key_context("CloudControl")
+            .on_action(cx.listener(|_, _: &FormActivate, _, cx| {
+                cx.stop_propagation();
+                cx.emit(UpgradeEvent::Back);
+            }))
             .cursor_pointer()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(UpgradeEvent::Back)))
             .child(BackLink::new("upgrade-back-link", "Settings"));
@@ -350,6 +402,11 @@ impl Render for UpgradeView {
                     .rounded(px(sizes::CORNER_CONTROL))
                     .border_1()
                     .border_color(ring(self.pay.is_focused(window), colors))
+                    .key_context("CloudControl")
+                    .on_action(cx.listener(|this, _: &FormActivate, _, cx| {
+                        cx.stop_propagation();
+                        this.continue_payment(cx);
+                    }))
                     .on_click(cx.listener(|this, _, _, cx| this.continue_payment(cx)))
                     .child(Button::new("upgrade-pay", "Continue to payment")),
             )
@@ -405,6 +462,11 @@ impl Render for UpgradeView {
                             .rounded(px(sizes::CORNER_CONTROL))
                             .border_1()
                             .border_color(ring(self.cancel.is_focused(window), colors))
+                            .key_context("CloudControl")
+                            .on_action(cx.listener(|this, _: &FormActivate, _, cx| {
+                                cx.stop_propagation();
+                                this.cancel_payment(cx);
+                            }))
                             .on_click(cx.listener(|this, _, _, cx| this.cancel_payment(cx)))
                             .child(Button::new("upgrade-cancel", "Cancel").quiet()),
                     );
