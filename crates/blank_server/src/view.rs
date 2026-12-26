@@ -324,6 +324,7 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Re
                     look,
                 }
             }
+            ContextItem::RowFile { .. } => continue,
         });
     }
     if incomplete {

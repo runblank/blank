@@ -281,6 +281,13 @@ pub enum ContextItem {
         #[serde(default)]
         opens: Option<SheetRef>,
     },
+    /// The person had a file open that belongs to a row.
+    RowFile {
+        /// The sheet whose row shows the file.
+        at: SheetRef,
+        /// The stored value of the row's file field.
+        value: String,
+    },
 }
 
 /// Asks the server to begin signing in. It has no `Debug`, so that the address is not
