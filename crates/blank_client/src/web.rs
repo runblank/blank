@@ -1214,3 +1214,65 @@ impl Drop for Download {
         }
     }
 }
+
+/// Waits after a break, unless the fetch is stopped or has gone too long without a new
+/// byte.
+pub async fn after_break(
+    download: &mut Download,
+    stop: &Stop,
+    before: u64,
+) -> Result<(), WebError> {
+    if download.best > before {
+        download.failed = 0;
+    }
+    let wait = backoff_wait(&download.waits, download.failed);
+    download.failed = download.failed.saturating_add(1);
+    let left = download.stall.saturating_sub(download.last_gain.elapsed());
+    if left.is_zero() {
+        return Err(WebError::NoConnection);
+    }
+    tokio::select! {
+        _ = wait_stopped(stop) => Err(WebError::Stopped),
+        _ = tokio::time::sleep(wait.min(left)) => Ok(()),
+    }
+}
+
+/// Waits as many seconds as a machine that is opening says, capped by the stall.
+pub async fn wait_starting(
+    download: &mut Download,
+    stop: &Stop,
+    retry_after: u64,
+) -> Result<(), WebError> {
+    let left = download.stall.saturating_sub(download.last_gain.elapsed());
+    if left.is_zero() {
+        return Err(WebError::NoConnection);
+    }
+    let wait = Duration::from_secs(retry_after);
+    let wait = if wait.is_zero() {
+        Duration::from_millis(100)
+    } else {
+        wait
+    };
+    tokio::select! {
+        _ = wait_stopped(stop) => Err(WebError::Stopped),
+        _ = tokio::time::sleep(wait.min(left)) => Ok(()),
+    }
+}
+
+/// Makes a fetch wait and try again for a reason that heals, once a byte has come.
+pub async fn recover_fetch(
+    download: &mut Download,
+    stop: &Stop,
+    before: u64,
+    error: WebError,
+) -> Result<(), WebError> {
+    match error {
+        WebError::Stopped => Err(WebError::Stopped),
+        WebError::Over(reason) => Err(WebError::Over(reason)),
+        WebError::Starting { retry_after } if download.received => {
+            wait_starting(download, stop, retry_after).await
+        }
+        WebError::NoConnection if download.received => after_break(download, stop, before).await,
+        other => Err(other),
+    }
+}
