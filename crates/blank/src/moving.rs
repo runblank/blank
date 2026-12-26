@@ -128,3 +128,27 @@ pub(crate) fn moving_fraction(step: usize, files: u64, total: u64) -> f32 {
     };
     ((step as f32 + within) / 6.0).clamp(0.0, 1.0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::moving_fraction;
+
+    fn close(actual: f32, expected: f32) {
+        assert!(
+            (actual - expected).abs() < 0.000_01,
+            "{actual} != {expected}"
+        );
+    }
+
+    #[test]
+    fn the_bar_follows_done_steps_and_files() {
+        close(moving_fraction(0, 0, 0), 0.0);
+        close(moving_fraction(1, 0, 0), 1.0 / 6.0);
+        close(moving_fraction(3, 0, 380), 3.0 / 6.0);
+        close(moving_fraction(3, 214, 380), (3.0 + 214.0 / 380.0) / 6.0);
+        close(moving_fraction(3, 500, 380), 4.0 / 6.0);
+        close(moving_fraction(4, 214, 380), 4.0 / 6.0);
+        close(moving_fraction(6, 0, 0), 1.0);
+        close(moving_fraction(9, 0, 0), 1.0);
+    }
+}
