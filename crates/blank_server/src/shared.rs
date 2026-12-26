@@ -276,11 +276,7 @@ impl Shared {
 
     /// Says that the person with `claims` is signed in.
     pub(crate) fn machine_signed_in(&self, claims: &Claims) {
-        let standing = AccountStanding::SignedIn {
-            email: Some(claims.email.clone()),
-            name: claims.name.clone(),
-        };
-        if self.sign_in.set_standing(standing) {
+        if self.local.set_account(standing_of_claims(claims)) {
             self.tell_status();
         }
     }
@@ -800,14 +796,19 @@ impl Shared {
         self.local.ai_allowed()
     }
 
-    /// Where the server stands.
-    pub(crate) fn status(&self) -> Status {
+    /// Where the server stands for one person, or for a line that waits for the workspace
+    /// to open with `claims`.
+    pub(crate) fn status_for(&self, person: Option<&Person>, claims: Option<&Claims>) -> Status {
         let (workspace, ai_allowed, admin) = match &*self.workspace.read().unwrap() {
-            Workspace::Opening => (WorkspacePhase::Opening, true, true),
+            Workspace::Opening => (
+                WorkspacePhase::Opening,
+                person.is_none_or(Person::ai_allowed),
+                person.is_none_or(Person::admin),
+            ),
             Workspace::Open { .. } => (
                 WorkspacePhase::Open,
-                self.local.ai_allowed(),
-                self.local.admin(),
+                person.is_none_or(Person::ai_allowed),
+                person.is_none_or(Person::admin),
             ),
             Workspace::Failed(reason) => (
                 WorkspacePhase::Failed {
@@ -827,6 +828,10 @@ impl Shared {
         let agent = self.agent();
         let offered = offers(&agent);
         let view = self.ais();
+        let owner = person
+            .map(Person::is_owner)
+            .or_else(|| claims.map(|claims| claims.role == crate::pass::Role::Admin))
+            .unwrap_or(!self.on_machine());
         let (step, failed, page) = {
             let setup = self.setup.lock().unwrap();
             if setup
@@ -836,7 +841,7 @@ impl Shared {
             {
                 let page = if setup.step == Some(SetupStep::SigningIn)
                     && self.page_on_another_computer
-                    && self.local.is_owner()
+                    && owner
                 {
                     setup.page.clone()
                 } else {
@@ -847,9 +852,16 @@ impl Shared {
                 (None, None, None)
             }
         };
+        let account = match person {
+            Some(person) if self.on_machine() => person.stored_account(),
+            Some(_) => self.sign_in.standing(),
+            None => claims
+                .map(standing_of_claims)
+                .unwrap_or(AccountStanding::NotAsked),
+        };
         Status {
             workspace,
-            turns: self.local.turns(),
+            turns: person.map(Person::turns).unwrap_or_default(),
             ai: self.standing_of(&agent),
             ais: view.ais,
             chosen: Some(view.chosen),
@@ -863,8 +875,13 @@ impl Shared {
             },
             ai_allowed,
             admin,
-            account: Box::new(self.sign_in.standing()),
+            account: Box::new(account),
         }
+    }
+
+    /// Where the server stands for the one person of its own computer.
+    pub(crate) fn status(&self) -> Status {
+        self.status_for(Some(&self.local), None)
     }
 
     /// Sets the AI up when Blank knows what is needed and can do it, and answers at once
@@ -1552,6 +1569,14 @@ fn write_chosen(folder: &Path, adapter: &str) -> std::io::Result<()> {
     let _ = std::fs::remove_file(&temp);
     std::fs::write(&temp, &bytes)?;
     std::fs::rename(&temp, &path)
+}
+
+/// How signing in stands for the person a pass names.
+pub(crate) fn standing_of_claims(claims: &Claims) -> AccountStanding {
+    AccountStanding::SignedIn {
+        email: Some(claims.email.clone()),
+        name: claims.name.clone(),
+    }
 }
 
 /// The failure when the AI's sign-in did not take what was handed back.

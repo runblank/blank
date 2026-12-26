@@ -6,7 +6,9 @@ use crate::shared::{
 use crate::tried::TriedChanges;
 use blank_core::{Turn, TurnPreview, TurnState};
 use blank_db::Database;
-use blank_protocol::{LookAt, LookContent, LookSize, Notice, PictureAnswer, PictureAsked};
+use blank_protocol::{
+    AccountStanding, LookAt, LookContent, LookSize, Notice, PictureAnswer, PictureAsked,
+};
 use std::{
     collections::HashMap,
     sync::{
@@ -33,6 +35,8 @@ pub(crate) struct Person {
     ai_allowed: AtomicBool,
     /// Whether this person is the workspace's admin.
     admin: AtomicBool,
+    /// How signing in as this person stands.
+    account: Mutex<AccountStanding>,
     /// What is said to this person's windows.
     notices: broadcast::Sender<Notice>,
     /// The pictures the server waits for one of their windows to draw, by request id.
@@ -56,6 +60,7 @@ impl Person {
             owner,
             ai_allowed: AtomicBool::new(true),
             admin: AtomicBool::new(true),
+            account: Mutex::new(AccountStanding::NotAsked),
             notices,
             pictures: Mutex::new(HashMap::new()),
             next_picture: AtomicU64::new(1),
@@ -71,6 +76,17 @@ impl Person {
     /// The database handle that works as this person, once it is open.
     pub(crate) fn database(&self) -> Option<Database> {
         self.db.read().unwrap().clone()
+    }
+    /// How signing in as this person stands.
+    pub(crate) fn stored_account(&self) -> AccountStanding {
+        self.account.lock().unwrap().clone()
+    }
+    /// Keeps how signing in as this person stands, and says whether it changed.
+    pub(crate) fn set_account(&self, account: AccountStanding) -> bool {
+        let mut known = self.account.lock().unwrap();
+        let changed = *known != account;
+        *known = account;
+        changed
     }
     /// Keeps `db` as the handle that works as this person.
     pub(crate) fn set_database(&self, db: Database) {
