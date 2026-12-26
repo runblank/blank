@@ -14759,6 +14759,34 @@ mod macos {
         c17d_ended_problem(blank::restore::CopyProblem::NoCopy, window, cx)
     }
 
+    fn c17d_data(state: blank::restore::DataState, window: &mut Window, cx: &mut App) -> AnyView {
+        let standing = claude_ready();
+        let view = cloud_window_settings(&standing, window, cx);
+        let settings = view.read(cx).settings().cloned();
+        if let Some(settings) = settings {
+            settings.update(cx, |settings, cx| settings.show_data(Some(state), cx));
+        }
+        view.into()
+    }
+
+    fn c17d_data_idle(window: &mut Window, cx: &mut App) -> AnyView {
+        c17d_data(blank::restore::DataState::Idle, window, cx)
+    }
+
+    fn c17d_data_asking(window: &mut Window, cx: &mut App) -> AnyView {
+        c17d_data(
+            blank::restore::DataState::Asking {
+                file: "Blank 2026-12-26.blank".to_string(),
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn c17d_data_opening(window: &mut Window, cx: &mut App) -> AnyView {
+        c17d_data(blank::restore::DataState::Opening, window, cx)
+    }
+
     fn c17d_scenes() -> Vec<Scene> {
         let full = (1440.0, 900.0);
         vec![
@@ -14820,6 +14848,30 @@ mod macos {
                 name: "window-cloud-copy-no-copy",
                 size: full,
                 build: c17d_ended_no_copy,
+                hover: None,
+            },
+            Scene {
+                name: "window-settings-your-data",
+                size: full,
+                build: c17d_data_idle,
+                hover: None,
+            },
+            Scene {
+                name: "window-settings-your-data-question",
+                size: full,
+                build: c17d_data_asking,
+                hover: None,
+            },
+            Scene {
+                name: "window-settings-your-data-opening",
+                size: full,
+                build: c17d_data_opening,
+                hover: None,
+            },
+            Scene {
+                name: "window-settings-your-data-small",
+                size: (640.0, 420.0),
+                build: c17d_data_idle,
                 hover: None,
             },
         ]
