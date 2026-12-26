@@ -123,3 +123,149 @@ pub fn links_in_line(line: &str, agent: &str) -> Vec<String> {
     }
     links
 }
+use blank_core::SignInPage;
+use std::sync::{Arc, Mutex};
+/// The port the sign-in page at `link` comes back to, or `None` when it ends by showing
+/// a code to paste.
+fn back_port(link: &str) -> Option<u16> {
+    let query = link.split_once('?')?.1;
+    let query = query.split('#').next().unwrap_or(query);
+    let redirect = query_value(query, "redirect_uri")?;
+    if !redirect.get(..7)?.eq_ignore_ascii_case("http://") {
+        return None;
+    }
+    let rest = &redirect[7..];
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let (host, port_text) = if let Some(after) = authority.strip_prefix('[') {
+        let close = after.find(']')? + 2;
+        (&authority[..close], authority[close..].strip_prefix(':')?)
+    } else {
+        authority.split_once(':')?
+    };
+    if !(host.eq_ignore_ascii_case("localhost") || matches!(host, "127.0.0.1" | "[::1]"))
+        || port_text.is_empty()
+        || !port_text.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    port_text.parse::<u16>().ok().filter(|port| *port != 0)
+}
+/// The percent-decoded value of one query parameter. `None` when it is not there.
+fn query_value(query: &str, name: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (percent_decode(key) == name).then(|| percent_decode(value))
+    })
+}
+/// Percent-decodes one part of a query string.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = (bytes[at] == b'%')
+            .then(|| bytes.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        if let Some(byte) = hex {
+            out.push(byte);
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+/// What was found of one sign-in and the page it shows the app.
+struct Run {
+    page: Option<SignInPage>,
+    back_link: Option<String>,
+    back_port: Option<u16>,
+    code_link: Option<String>,
+    waiting: bool,
+}
+struct Inner {
+    agent: String,
+    run: Mutex<Run>,
+    changed: Box<dyn Fn(Option<SignInPage>) + Send + Sync>,
+}
+/// One sign-in's page, and the way what the browser brings back reaches its program.
+#[derive(Clone)]
+pub struct Handback {
+    inner: Arc<Inner>,
+}
+impl Handback {
+    /// A handback for the AI named `agent` that calls `changed` when its page appears or
+    /// goes.
+    pub fn new(
+        agent: impl Into<String>,
+        changed: impl Fn(Option<SignInPage>) + Send + Sync + 'static,
+    ) -> Handback {
+        Handback {
+            inner: Arc::new(Inner {
+                agent: agent.into(),
+                run: Mutex::new(Run {
+                    page: None,
+                    back_link: None,
+                    back_port: None,
+                    code_link: None,
+                    waiting: true,
+                }),
+                changed: Box::new(changed),
+            }),
+        }
+    }
+    /// Reads one line of what the program printed for links.
+    pub fn note_line(&self, line: &str) {
+        let page = {
+            let mut run = self.inner.run.lock().unwrap();
+            if !run.waiting || run.page.is_some() {
+                return;
+            }
+            for link in links_in_line(line, &self.inner.agent) {
+                if let Some(port) = back_port(&link) {
+                    if run.back_link.is_none() {
+                        run.back_link = Some(link);
+                        run.back_port = Some(port);
+                    }
+                } else if run.code_link.is_none() {
+                    run.code_link = Some(link);
+                }
+            }
+            let (Some(open), Some(port), Some(typed)) =
+                (&run.back_link, run.back_port, &run.code_link)
+            else {
+                return;
+            };
+            let page = SignInPage {
+                open: open.clone(),
+                back: Some(port),
+                typed: Some(typed.clone()),
+            };
+            run.page = Some(page.clone());
+            page
+        };
+        (self.inner.changed)(Some(page));
+    }
+    /// Ends the wait and tells that the page is gone.
+    pub fn finish(&self) {
+        let had = {
+            let mut run = self.inner.run.lock().unwrap();
+            let had = run.page.take().is_some();
+            run.waiting = false;
+            run.back_link = None;
+            run.back_port = None;
+            run.code_link = None;
+            had
+        };
+        if had {
+            (self.inner.changed)(None);
+        }
+    }
+}
