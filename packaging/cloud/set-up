@@ -445,7 +445,8 @@ if [ "$restore" = "true" ]; then
       active=0
     fi
     say "Restoring the newest copy."
-    if ! sudo -n -H -u blank -- /opt/blank/current/bin/blank-server restore /etc/blank/server.json; then
+    if ! sudo -n -H -u blank -- env TZ="$time_zone" LANG=C.UTF-8 \
+      /opt/blank/current/bin/blank-server restore /etc/blank/server.json; then
       say "The newest copy could not be restored; the service was not started."
       exit 1
     fi
