@@ -1,9 +1,10 @@
 //! The page shown in place of the whole window when a business on Cloud has ended.
 
+use blank_ui::Button;
 use gpui::{Context, EventEmitter, FocusHandle, Focusable};
 
 use crate::cloud::EndedReason;
-use crate::update::UpdateStatus;
+use crate::update::{UpdatePhase, UpdateStatus};
 
 /// What the ended page tells the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,5 +80,57 @@ impl EndedView {
     pub fn set_extra(&mut self, extra: Option<EndedExtra>, cx: &mut Context<Self>) {
         self.extra = extra;
         cx.notify();
+    }
+
+    /// One button that tells the window what was clicked.
+    pub fn button(
+        id: &'static str,
+        label: &'static str,
+        plain: bool,
+        event: EndedEvent,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let button = Button::new(id, label);
+        let button = if plain { button.plain() } else { button };
+        button.on_click(cx.listener(move |_, _, _, cx| cx.emit(event)))
+    }
+
+    /// The words for how updating stands, and the button that goes with them.
+    pub fn update_words(&self) -> (Option<String>, Option<(&'static str, &'static str)>) {
+        match &self.update.phase {
+            UpdatePhase::NotInstalled => (None, None),
+            UpdatePhase::NotWritable => (
+                Some(if cfg!(target_os = "macos") {
+                    "Move Blank to the Applications folder to get updates.".to_string()
+                } else {
+                    "Move Blank to a folder you can write to, to get updates.".to_string()
+                }),
+                None,
+            ),
+            UpdatePhase::Idle => (None, Some(("ended-check-updates", "Check for updates"))),
+            UpdatePhase::Checking => (Some("Checking for updates…".to_string()), None),
+            UpdatePhase::UpToDate => (
+                Some("Blank is up to date.".to_string()),
+                Some(("ended-check-updates", "Check for updates")),
+            ),
+            UpdatePhase::Downloading { version } => {
+                (Some(format!("Downloading Blank {version}…")), None)
+            }
+            UpdatePhase::Ready { version } => (
+                Some(format!("Blank {version} is ready.")),
+                Some(("ended-restart", "Restart")),
+            ),
+            UpdatePhase::CheckUnreachable => (
+                Some(
+                    "Blank could not check for updates. Check your internet connection and try again."
+                        .to_string(),
+                ),
+                Some(("ended-check-updates", "Check for updates")),
+            ),
+            UpdatePhase::CheckFailed => (
+                Some("Blank could not check for updates. Try again later.".to_string()),
+                Some(("ended-check-updates", "Check for updates")),
+            ),
+        }
     }
 }
