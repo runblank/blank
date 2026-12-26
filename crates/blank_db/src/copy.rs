@@ -7,7 +7,7 @@ use rand::distr::Alphanumeric;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, PgConnection};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -852,6 +852,8 @@ pub fn unpack_copy(
         let mut phase = 0u8;
         let mut used = 0u64;
         let mut done = 0u64;
+        let mut extracted = BTreeMap::new();
+        let mut listed: Option<CopyFileList> = None;
         {
             let mut entries = archive
                 .entries()
@@ -915,12 +917,20 @@ pub fn unpack_copy(
                                 ))
                             })?;
                         }
-                        let copied = save_entry(&mut entry, &dest, &format!("files/{rel}"))?;
+                        let mut out = create_private(&dest)
+                            .map_err(|_| CopyError::Failed(format!("create files/{rel}")))?;
+                        let mut reader = HashingReader {
+                            inner: &mut entry,
+                            hasher: Sha256::new(),
+                        };
+                        let copied = io::copy(&mut reader, &mut out)
+                            .map_err(|error| bad(format!("files/{rel} is cut: {error}")))?;
                         if copied != size {
                             return Err(CopyError::Mismatch(format!(
                                 "files/{rel} has the wrong size"
                             )));
                         }
+                        extracted.insert(rel, (size, hex(&reader.hasher.finalize())));
                         done += 1;
                         progress(CopyProgress::Files { done, total });
                     }
@@ -929,6 +939,7 @@ pub fn unpack_copy(
                             return Err(bad("files.json is out of place"));
                         }
                         save_entry(&mut entry, &meta.join("files.json"), "files.json")?;
+                        listed = Some(read_file_list(&meta.join("files.json"))?);
                         phase = 4;
                     }
                 }
@@ -937,6 +948,11 @@ pub fn unpack_copy(
         if phase != 4 {
             return Err(bad("the copy ends before files.json"));
         }
+        check_files(
+            &manifest,
+            listed.unwrap_or(CopyFileList { files: Vec::new() }),
+            &extracted,
+        )?;
         let mut decoder = archive.into_inner();
         let mut tail = Vec::new();
         decoder
@@ -951,6 +967,69 @@ pub fn unpack_copy(
         let _ = fs::remove_dir_all(folder);
     }
     result.map(|()| manifest)
+}
+
+fn read_file_list(path: &Path) -> Result<CopyFileList, CopyError> {
+    let bytes =
+        fs::read(path).map_err(|error| CopyError::Failed(format!("read files.json: {error}")))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| bad(format!("files.json is not readable: {error}")))
+}
+
+fn check_files(
+    manifest: &CopyManifest,
+    list: CopyFileList,
+    extracted: &BTreeMap<String, (u64, String)>,
+) -> Result<(), CopyError> {
+    if list.files.len() as u64 != manifest.files.count {
+        return Err(CopyError::Mismatch(format!(
+            "the manifest says {} files and files.json lists {}",
+            manifest.files.count,
+            list.files.len()
+        )));
+    }
+    let mut listed = HashSet::new();
+    let mut bytes = 0u64;
+    for item in &list.files {
+        match parse_entry_name(&format!("files/{}", item.path)) {
+            Ok(CopyEntry::File(path)) if path == item.path => {}
+            _ => return Err(CopyError::UnsafeEntry(format!("files/{}", item.path))),
+        }
+        if !listed.insert(item.path.as_str()) {
+            return Err(CopyError::Mismatch(format!(
+                "files.json lists {} twice",
+                item.path
+            )));
+        }
+        bytes = bytes
+            .checked_add(item.bytes)
+            .ok_or_else(|| CopyError::Mismatch("the file sizes are too large".to_string()))?;
+        let Some((size, sha)) = extracted.get(&item.path) else {
+            return Err(CopyError::Mismatch(format!(
+                "file {} is missing",
+                item.path
+            )));
+        };
+        if size != &item.bytes || sha != &item.sha256 {
+            return Err(CopyError::Mismatch(format!(
+                "file {} does not match its size and hash",
+                item.path
+            )));
+        }
+    }
+    if let Some(extra) = extracted
+        .keys()
+        .find(|path| !listed.contains(path.as_str()))
+    {
+        return Err(CopyError::Mismatch(format!("file {extra} is extra")));
+    }
+    if bytes != manifest.files.bytes {
+        return Err(CopyError::Mismatch(format!(
+            "the manifest says {} file bytes, files.json says {bytes}",
+            manifest.files.bytes
+        )));
+    }
+    Ok(())
 }
 
 fn save_entry<R: Read>(data: &mut R, dest: &Path, what: &str) -> Result<u64, CopyError> {
