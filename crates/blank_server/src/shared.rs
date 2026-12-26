@@ -11,10 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use blank_agent::{LookStop, SetupEnd, offers};
+use blank_agent::{Handback, LookStop, SetupEnd, offers};
 use blank_core::{
-    AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep, Turn, TurnPreview,
-    TurnState,
+    AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep, SignInPage, Turn,
+    TurnPreview, TurnState,
 };
 use blank_db::{Account, Database, OwnerClaim};
 use blank_protocol::{
@@ -135,6 +135,10 @@ struct Setup {
     step: Option<SetupStep>,
     /// What the last set-up did not get through.
     failed: Option<FailedSetup>,
+    /// The page the AI's sign-in waits at, when it opens on another computer.
+    page: Option<SignInPage>,
+    /// Carries what the browser brings back to the AI's sign-in program while one waits.
+    handback: Option<Handback>,
     /// Tells the set-up that is under way to give up.
     stop: LookStop,
     /// Tells when the thread of the set-up that is under way has ended.
@@ -165,6 +169,8 @@ pub(crate) struct Shared {
     picked: AtomicBool,
     /// The workspace's folder, where the chosen AI is kept.
     folder: Option<PathBuf>,
+    /// Whether the AI's sign-in page opens on another computer.
+    page_on_another_computer: bool,
     workspace: RwLock<Workspace>,
     /// The day the app was last told, as Today's title says it. `None` until it asked.
     day: Mutex<Option<String>>,
@@ -213,6 +219,7 @@ impl Shared {
         nudges: mpsc::UnboundedSender<Nudge>,
         sign_in: Option<SignInService>,
         folder: Option<PathBuf>,
+        page_on_another_computer: bool,
     ) -> Shared {
         let (offered, chosen, picked) = match agent {
             Some(agent) => (vec![agent.clone()], agent, false),
@@ -242,6 +249,7 @@ impl Shared {
             chosen: Mutex::new(chosen),
             picked: AtomicBool::new(picked),
             folder: folder.clone(),
+            page_on_another_computer,
             workspace: RwLock::new(Workspace::Opening),
             day: Mutex::new(None),
             turns: Mutex::new(Vec::new()),
@@ -873,16 +881,22 @@ impl Shared {
         let agent = self.agent();
         let offered = offers(&agent);
         let view = self.ais();
-        let (step, failed) = {
+        let (step, failed, page) = {
             let setup = self.setup.lock().unwrap();
             if setup
                 .agent
                 .as_deref()
                 .is_none_or(|for_agent| for_agent == agent)
             {
-                (setup.step, setup.failed)
+                let page =
+                    if setup.step == Some(SetupStep::SigningIn) && self.page_on_another_computer {
+                        setup.page.clone()
+                    } else {
+                        None
+                    };
+                (setup.step, setup.failed, page)
             } else {
-                (None, None)
+                (None, None, None)
             }
         };
         Status {
@@ -897,7 +911,7 @@ impl Shared {
                 can_sign_in: offered.sign_in,
                 step,
                 failed,
-                page: None,
+                page,
             },
             ai_allowed,
             admin,
@@ -937,6 +951,8 @@ impl Shared {
         setup.agent = Some(agent.clone());
         setup.step = step;
         setup.failed = None;
+        setup.page = None;
+        setup.handback = None;
         setup.stop = stop.clone();
         setup.done = Some(Arc::clone(&done));
         drop(setup);
@@ -1156,6 +1172,8 @@ impl Shared {
             let mut setup = self.setup.lock().unwrap();
             setup.step = None;
             setup.failed = failed;
+            setup.page = None;
+            setup.handback = None;
             setup.underway = false;
         }
         self.tell_status();
@@ -1759,6 +1777,7 @@ mod tests {
             nudges,
             None,
             None,
+            false,
         );
         let first = shared.open_tools_for(blank_agent::SCRIPTED);
         let second = shared.open_tools_for(blank_agent::SCRIPTED);
@@ -1792,6 +1811,7 @@ mod tests {
             nudges,
             None,
             None,
+            false,
         );
         let failed = FailedSetup {
             step: SetupStep::SigningIn,

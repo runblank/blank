@@ -86,6 +86,7 @@ fn run() -> anyhow::Result<()> {
         nudges,
         boot.sign_in.clone(),
         folder.clone(),
+        false,
     ));
     let app_gone = boot::watch_for_the_end()?;
 
@@ -157,7 +158,15 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
     });
     let folder = Some(absolute(&settings.state_dir));
     let (nudges, nudged) = mpsc::unbounded_channel();
-    let mut shared = Shared::new(String::new(), None, None, nudges, None, folder.clone());
+    let mut shared = Shared::new(
+        String::new(),
+        None,
+        None,
+        nudges,
+        None,
+        folder.clone(),
+        true,
+    );
     shared.run_as_machine(settings.passes, settings.workspace);
     let shared = Arc::new(shared);
     let looking = {
