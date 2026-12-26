@@ -40,8 +40,8 @@ use crate::{
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
     page::{PageEvent, PageView},
     settings::{
-        AccountDetails, AiDetails, SettingsEvent, SettingsValues, SettingsView, SetupFailure,
-        SetupFailureReason, SetupStep, failure_line, state_line,
+        AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsValues, SettingsView,
+        SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
     },
     sheet::{SheetEvent, SheetView},
     sign_in::{SignInEvent, SignInScreen, SignInView},
@@ -1203,6 +1203,17 @@ impl BlankWindow {
         let values = self.settings_values(cx);
         if let Some(open) = &self.settings {
             open.view.update(cx, |view, cx| view.show(values, cx));
+            if let Some(store) = &self.store {
+                let store = store.read(cx);
+                let code_box = CodeBox {
+                    needed: store.ai_code_needed(),
+                    sending: store.ai_code_sending(),
+                    sent: store.ai_code_sent(),
+                    port_taken: store.ai_page_blocked(),
+                };
+                open.view
+                    .update(cx, |view, cx| view.show_code_box(code_box, cx));
+            }
         }
         let needs_settings = self
             .settings
@@ -1278,6 +1289,7 @@ impl BlankWindow {
             view,
             _events: events,
         });
+        self.refresh_settings(cx);
         self.load_settings(cx);
         cx.notify();
     }

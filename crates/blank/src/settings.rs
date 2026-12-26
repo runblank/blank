@@ -430,6 +430,20 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Shows what the box under the AI's row shows for the AI's sign-in page.
+    pub fn show_code_box(&mut self, code_box: CodeBox, cx: &mut Context<Self>) {
+        if self.code_box == code_box {
+            return;
+        }
+        if !code_box.needed
+            && let Some(input) = &self.code_input
+        {
+            input.update(cx, |input, cx| input.clear(cx));
+        }
+        self.code_box = code_box;
+        cx.notify();
+    }
+
     /// Puts `text` in the code field, for a picture.
     pub fn set_code_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.ensure_code_input(window, cx);
@@ -491,7 +505,7 @@ impl SettingsView {
     }
 
     /// The `Code` row under the AI's row: its label, field and `Continue` button.
-    pub fn code_box_row(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn code_box_row(&self, cx: &mut Context<Self>) -> Option<Div> {
         let input = self.code_input.as_ref()?.clone();
         let colors = cx.theme().colors;
         let field = div()
@@ -519,7 +533,7 @@ impl SettingsView {
     }
 
     /// The `Try again` button shown when the sign-in page's port is taken.
-    pub fn retry_button(&self, cx: &mut Context<Self>) -> Button {
+    fn retry_button(&self, cx: &mut Context<Self>) -> Button {
         Button::new("settings-code-try-again", "Try again")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RetryPage)))
     }
@@ -1321,21 +1335,29 @@ impl SettingsView {
                 Some(self.help("This can take a few minutes.", None, None, cx)),
                 Some(self.cancel(cx)),
             ),
-            Some(SetupStep::SigningIn) => (
-                RowMark::Working,
-                known_version,
-                "Waiting for you to sign in.".to_string(),
-                colors.ink,
-                Some(self.help(
-                    &format!(
+            Some(SetupStep::SigningIn) => {
+                let sentence = if self.code_box.needed {
+                    format!(
+                        "Your browser has opened the sign-in page for {name}. Sign in there, then paste the code it shows."
+                    )
+                } else if self.code_box.port_taken {
+                    "Another sign-in is open on this computer. Close it, then try again."
+                        .to_string()
+                } else {
+                    format!(
                         "Your browser has opened the sign-in page for {name}. Sign in there, then come back to this window."
-                    ),
-                    None,
-                    Some("Blank never sees your password."),
-                    cx,
-                )),
-                Some(self.cancel(cx)),
-            ),
+                    )
+                };
+                let note = (!self.code_box.port_taken).then_some("Blank never sees your password.");
+                (
+                    RowMark::Working,
+                    known_version,
+                    "Waiting for you to sign in.".to_string(),
+                    colors.ink,
+                    Some(self.help(&sentence, None, note, cx)),
+                    Some(self.cancel(cx)),
+                )
+            }
             None => match ai.state {
                 AiState::Ready => (
                     RowMark::Still(MarkKind::Check),
@@ -1548,6 +1570,15 @@ impl SettingsView {
             );
         if let Some(help) = help {
             text = text.child(help);
+        }
+        if self.values.setup == Some(SetupStep::SigningIn) {
+            if self.code_box.needed {
+                if let Some(controls) = self.code_box_row(cx) {
+                    text = text.child(controls);
+                }
+            } else if self.code_box.port_taken {
+                text = text.child(div().mt(px(10.0)).child(self.retry_button(cx)));
+            }
         }
 
         let logo = ai_logo(self.in_use_adapter().unwrap_or_default(), px(22.0), colors);
@@ -1796,6 +1827,9 @@ impl Render for SettingsView {
                     .truncate()
                     .child("Settings"),
             );
+        if self.code_box.needed {
+            self.ensure_code_input(window, cx);
+        }
         let your_ai_heading = self.part_heading("Your AI", cx);
         let mut body = div()
             .id("settings-body")
