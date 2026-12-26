@@ -1,6 +1,7 @@
 //! Settings for a business on Cloud: its plan, its backups and export, and its people.
 
 use std::{
+    collections::HashMap,
     fmt,
     path::PathBuf,
     rc::Rc,
@@ -20,8 +21,8 @@ use gpui::{
 
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Button, PickChoice, PickList, PickListEvent, Segmented, SegmentedEvent, TextStyles,
-    WorkingRing, WorkingRingSize, icons,
+    Button, PickChoice, PickList, PickListEvent, RowMenu, RowMenuEvent, RowMenuItem, Segmented,
+    SegmentedEvent, TextStyles, WorkingRing, WorkingRingSize, icons,
 };
 
 use crate::actions::{FormActivate, MoveDown, MoveUp};
@@ -1094,6 +1095,13 @@ pub struct BackupForm {
     saving: bool,
 }
 
+/// The `…` menu on one person's row, with whether they were only invited.
+struct PersonMenu {
+    invited: bool,
+    menu: Entity<RowMenu>,
+    _events: Subscription,
+}
+
 /// The Settings view's state for the parts about a business on Cloud.
 pub struct CloudUi {
     snapshot: CloudSettingsView,
@@ -1119,6 +1127,8 @@ pub struct CloudUi {
     backup_save: FocusHandle,
     backup_cancel: FocusHandle,
     export_action: FocusHandle,
+    people_menus: HashMap<String, PersonMenu>,
+    remove_confirm: Option<String>,
 }
 
 impl CloudUi {
@@ -1172,12 +1182,90 @@ impl CloudUi {
             backup_save: cx.focus_handle().tab_stop(true),
             backup_cancel: cx.focus_handle().tab_stop(true),
             export_action: cx.focus_handle().tab_stop(true),
+            people_menus: HashMap::new(),
+            remove_confirm: None,
         }
     }
 
     /// Takes the toast a finished action asks for, when there is one.
     pub fn take_toast(&mut self) -> Option<String> {
         self.pending_toast.take()
+    }
+
+    /// Names the person whose removal waits for a yes on screen.
+    pub fn remove_confirm(&self) -> Option<&str> {
+        self.remove_confirm.as_deref()
+    }
+
+    /// The `…` menu for the person `id`, when they have one.
+    pub fn people_menu(&self, id: &str) -> Option<&Entity<RowMenu>> {
+        self.people_menus.get(id).map(|menu| &menu.menu)
+    }
+
+    /// Keeps one `…` menu for each person besides the owner, in the state they are now.
+    fn sync_people_menus(&mut self, cx: &mut Context<crate::settings::SettingsView>) {
+        let wanted: Vec<(String, bool)> = self
+            .snapshot
+            .people
+            .as_ref()
+            .map(|people| {
+                people
+                    .people
+                    .iter()
+                    .filter(|person| person.state != blank_client::PersonState::Owner)
+                    .map(|person| {
+                        (
+                            person.id.clone(),
+                            person.state == blank_client::PersonState::Invited,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.people_menus.retain(|id, menu| {
+            wanted
+                .iter()
+                .any(|(known, invited)| known == id && *invited == menu.invited)
+        });
+        for (id, invited) in wanted {
+            if self.people_menus.contains_key(&id) {
+                continue;
+            }
+            let items = if invited {
+                vec![RowMenuItem::new("Cancel invite")]
+            } else {
+                vec![RowMenuItem::new("Remove").dangerous()]
+            };
+            let menu = cx.new(|cx| RowMenu::new(items, cx));
+            let person_id = id.clone();
+            let events = cx.subscribe(
+                &menu,
+                move |this: &mut crate::settings::SettingsView, _, event: &RowMenuEvent, cx| {
+                    if !matches!(event, RowMenuEvent::Taken(0)) {
+                        return;
+                    }
+                    if invited {
+                        cx.emit(crate::settings::SettingsEvent::Cloud(
+                            CloudAction::RemovePerson {
+                                id: person_id.clone(),
+                                invited: true,
+                            },
+                        ));
+                    } else {
+                        this.cloud.remove_confirm = Some(person_id.clone());
+                        cx.notify();
+                    }
+                },
+            );
+            self.people_menus.insert(
+                id,
+                PersonMenu {
+                    invited,
+                    menu,
+                    _events: events,
+                },
+            );
+        }
     }
 
     /// The fewest seats the plan may have now.
@@ -1351,6 +1439,7 @@ impl CloudUi {
         cx: &mut Context<crate::settings::SettingsView>,
     ) {
         self.snapshot = snapshot;
+        self.sync_people_menus(cx);
         if let Some(outcome) = &self.snapshot.outcome {
             let kind = outcome.kind.clone();
             match self.seen_outcome {
