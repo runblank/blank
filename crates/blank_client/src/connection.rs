@@ -22,7 +22,11 @@ use tokio_tungstenite::{
     tungstenite::{
         Error as WsError, Message as WsMessage,
         client::IntoClientRequest,
-        http::{HeaderValue, StatusCode, header::AUTHORIZATION},
+        handshake::client::Request,
+        http::{
+            HeaderValue, StatusCode, Uri,
+            header::{AUTHORIZATION, COOKIE},
+        },
         protocol::WebSocketConfig,
     },
 };
@@ -34,10 +38,51 @@ const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const MOST_MESSAGE: usize = 32 << 20;
 
 /// The socket settings that let a 32 MB answer through in one message.
-fn socket_config() -> WebSocketConfig {
+pub(crate) fn socket_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(MOST_MESSAGE))
         .max_frame_size(Some(MOST_MESSAGE))
+}
+
+/// The WebSocket address for a machine's address. Only `https`, and plain `http` on
+/// `127.0.0.1`, are accepted.
+pub(crate) fn websocket_address(address: &str) -> Option<String> {
+    let uri: Uri = address.parse().ok()?;
+    let authority = uri.authority()?.as_str();
+    if authority.contains('@') {
+        return None;
+    }
+    let bare = matches!(
+        uri.path_and_query().map(|path| path.as_str()),
+        None | Some("/")
+    );
+    if !bare {
+        return None;
+    }
+    let path = ws_path_and_query();
+    match uri.scheme_str() {
+        Some("https") => Some(format!("wss://{authority}{path}")),
+        Some("http") if uri.host() == Some("127.0.0.1") && uri.port_u16().is_some() => {
+            Some(format!("ws://{authority}{path}"))
+        }
+        _ => None,
+    }
+}
+
+/// The request to open a connection to `address`, showing `pass` and `cookie` when there
+/// is one.
+pub(crate) fn request(address: &str, pass: &str, cookie: Option<&str>) -> anyhow::Result<Request> {
+    let mut request = address
+        .into_client_request()
+        .context("address the Blank server")?;
+    let bearer = HeaderValue::from_str(&format!("Bearer {pass}"))
+        .context("write the secret into the request")?;
+    request.headers_mut().insert(AUTHORIZATION, bearer);
+    if let Some(cookie) = cookie {
+        let value = HeaderValue::from_str(cookie).context("write the cookie into the request")?;
+        request.headers_mut().insert(COOKIE, value);
+    }
+    Ok(request)
 }
 
 /// What a call ends with when the connection closes before its answer arrives.
@@ -105,12 +150,9 @@ impl Connection {
     /// `secret`. Blocks until the server lets the app in or turns it away. Also gives what
     /// the server says unasked, which ends when the connection closes.
     pub fn open(port: u16, secret: &str) -> anyhow::Result<(Connection, Notices)> {
-        let mut request = format!("ws://127.0.0.1:{port}{}", ws_path_and_query())
-            .into_client_request()
+        let address = websocket_address(&format!("http://127.0.0.1:{port}"))
             .context("address the Blank server")?;
-        let bearer = HeaderValue::from_str(&format!("Bearer {secret}"))
-            .context("write the secret into the request")?;
-        request.headers_mut().insert(AUTHORIZATION, bearer);
+        let request = request(&address, secret, None)?;
 
         let Pipe {
             connection,
