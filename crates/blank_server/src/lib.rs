@@ -14,6 +14,8 @@ pub mod pass;
 mod person;
 mod shared;
 mod sign_in;
+#[allow(dead_code)]
+mod store;
 mod tools;
 mod tried;
 mod turns;
