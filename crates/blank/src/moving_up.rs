@@ -1,6 +1,9 @@
 //! Moving a business on this computer up to Cloud and what Cloud says afterwards.
 
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 use blank_client::{CloudError, CloudPasses, Line, Role, Service, Update, Waits, WorkspaceState};
 use blank_protocol::{Nothing, call};
@@ -18,6 +21,9 @@ const ME_EVERY: Duration = Duration::from_secs(3);
 
 /// How long a check of what a machine holds waits before asking again.
 const PROBE_EVERY: Duration = Duration::from_secs(4);
+
+/// How long the app waits for a machine to be ready to receive a business.
+const SERVER_WAIT: Duration = Duration::from_secs(15 * 60);
 
 /// A move of this computer's business to Cloud, as the windows see it.
 #[derive(Clone, Debug)]
@@ -62,8 +68,9 @@ pub struct MoveProgress {
     pub packed: Option<blank_protocol::Packed>,
     /// The move on the machine, once it began.
     pub move_id: Option<String>,
-    /// How many bytes one part of the copy is, and how many the machine has.
+    /// How many bytes one part of the copy is.
     pub part_bytes: u64,
+    /// How many bytes of the copy the machine has.
     pub have: u64,
     /// Whether the machine was asked to unpack what arrived.
     pub open_asked: bool,
@@ -483,12 +490,38 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Leaves the moving screen when the machine already holds a business.
+    pub(crate) fn abort_move_not_empty(&mut self, serial: u64, cx: &mut Context<Self>) {
+        if self
+            .moving_up
+            .run
+            .as_ref()
+            .is_none_or(|run| run.serial != serial)
+        {
+            return;
+        }
+        self.moving_up.held = Some(true);
+        self.moving_up.run = None;
+        self.moving_up.prepare = None;
+        self.moving_up.progress = None;
+        self.moving_up.finished = Some(MoveFinished {
+            serial,
+            success: false,
+        });
+        cx.notify();
+    }
+}
+
 /// Where a step of the move leaves the move.
 enum StepEnd {
     /// Go on to this step.
     Next(MovingStep),
+    /// The machine holds a business already.
+    NotEmpty,
 }
 
+/// Carries a move on from the step its screen shows, until it ends.
 async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
     loop {
         let step = match this.update(cx, |store, _| {
@@ -500,6 +533,7 @@ async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
         };
         let result = match step {
             MovingStep::CheckingPayment => step_checking_payment(&this, cx, serial).await,
+            MovingStep::StartingServer => step_starting_server(&this, cx, serial).await,
             _ => return,
         };
         match result {
@@ -523,6 +557,11 @@ async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
                     return;
                 }
             }
+            Ok(StepEnd::NotEmpty) => {
+                this.update(cx, |store, cx| store.abort_move_not_empty(serial, cx))
+                    .ok();
+                return;
+            }
             Err(failure) => {
                 this.update(cx, |store, cx| {
                     if let Some(run) = store
@@ -542,6 +581,7 @@ async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
     }
 }
 
+/// Checks that `me` names the workspace this move goes to.
 async fn step_checking_payment(
     this: &WeakEntity<Store>,
     cx: &mut AsyncApp,
@@ -584,4 +624,109 @@ async fn step_checking_payment(
         Err(CloudError::Unreachable) => Err(MovingFailure::Internet),
         Err(_) => Err(MovingFailure::Other),
     }
+}
+
+async fn step_starting_server(
+    this: &WeakEntity<Store>,
+    cx: &mut AsyncApp,
+    serial: u64,
+) -> Result<StepEnd, MovingFailure> {
+    let (config, kept, cloud, id) = this
+        .update(cx, |store, _| {
+            let run = store.moving_up.run.as_ref()?;
+            if run.serial != serial {
+                return None;
+            }
+            let config = store.sign_in_service();
+            Some((
+                config,
+                store.load_kept(),
+                store.cloud.service.clone(),
+                run.workspace.id.clone(),
+            ))
+        })
+        .ok()
+        .flatten()
+        .ok_or(MovingFailure::Other)?;
+    let deadline = Instant::now() + SERVER_WAIT;
+    loop {
+        let config = config.clone();
+        let kept = kept.clone();
+        let cloud = cloud.clone();
+        let id = id.clone();
+        let result = cx
+            .background_spawn(async move {
+                let service = Service::new(config.issuer, config.client);
+                blank_client::block_on(async move { cloud.pass_kept(&kept, &service, &id).await })
+            })
+            .await;
+        match result {
+            Ok(_) => break,
+            Err(CloudError::Starting { retry_after } | CloudError::SlowDown { retry_after }) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err(MovingFailure::Slow);
+                }
+                let wait = Duration::from_secs(retry_after.max(1)).min(deadline - now);
+                cx.background_executor().timer(wait).await;
+            }
+            Err(CloudError::Unreachable) => return Err(MovingFailure::Internet),
+            Err(_) => return Err(MovingFailure::Other),
+        }
+    }
+    let service = Service::new(config.issuer, config.client);
+    let passes = CloudPasses::new(id, kept, service, cloud);
+    let holds = open_and_holds(passes, deadline, cx).await?;
+    if holds {
+        Ok(StepEnd::NotEmpty)
+    } else {
+        Ok(StepEnd::Next(MovingStep::CopyingData))
+    }
+}
+
+async fn open_and_holds(
+    passes: CloudPasses,
+    deadline: Instant,
+    cx: &mut AsyncApp,
+) -> Result<bool, MovingFailure> {
+    let (line, mut updates) =
+        Line::start(passes, Waits::default()).map_err(|_| MovingFailure::Other)?;
+    let (said, heard) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("blank-holds".to_string())
+        .spawn(move || {
+            let outcome = blank_client::block_on(async move {
+                loop {
+                    match updates.recv().await {
+                        Some(Update::Open { connection, .. }) => {
+                            return match connection.call::<call::Holds>(Nothing {}).await {
+                                Ok(state) => Ok(state.holds),
+                                Err(_) => Err(MovingFailure::Other),
+                            };
+                        }
+                        Some(Update::Over(_)) | None => return Err(MovingFailure::Other),
+                        Some(Update::Trying { .. } | Update::Lost) => {}
+                    }
+                }
+            });
+            let _ = said.send(outcome);
+        })
+        .map_err(|_| MovingFailure::Other)?;
+    let outcome = loop {
+        match heard.try_recv() {
+            Ok(outcome) => break outcome,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                break Err(MovingFailure::Other);
+            }
+        }
+        if Instant::now() >= deadline {
+            break Err(MovingFailure::Slow);
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    };
+    drop(line);
+    outcome
 }
