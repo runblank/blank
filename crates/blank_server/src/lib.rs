@@ -2,6 +2,8 @@
 //! protocol. The app starts it as a process of its own, and stops it by closing its
 //! standard input.
 
+#[allow(dead_code)]
+mod backup;
 mod boot;
 mod calls;
 mod door;
