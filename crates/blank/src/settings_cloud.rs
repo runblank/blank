@@ -22,7 +22,7 @@ use gpui::{
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, PickChoice, PickList, PickListEvent, RowMenu, RowMenuEvent, RowMenuItem, Segmented,
-    SegmentedEvent, TextStyles, WorkingRing, WorkingRingSize, icons,
+    SegmentedEvent, TextInput, TextInputEvent, TextStyles, WorkingRing, WorkingRingSize, icons,
 };
 
 use crate::actions::{FormActivate, MoveDown, MoveUp};
@@ -1095,6 +1095,20 @@ pub struct BackupForm {
     saving: bool,
 }
 
+/// Why an invitation did not get through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InviteProblem {
+    BadEmail,
+    Duplicate,
+    Card,
+    Failed,
+}
+
+/// The open form for inviting a person.
+struct InviteForm {
+    saving: bool,
+}
+
 /// The `…` menu on one person's row, with whether they were only invited.
 struct PersonMenu {
     invited: bool,
@@ -1129,6 +1143,12 @@ pub struct CloudUi {
     export_action: FocusHandle,
     people_menus: HashMap<String, PersonMenu>,
     remove_confirm: Option<String>,
+    people_error: bool,
+    invite_button: FocusHandle,
+    invite_form: Option<InviteForm>,
+    invite_error: Option<InviteProblem>,
+    invite_email: Option<Entity<TextInput>>,
+    _invite_email_events: Option<Subscription>,
 }
 
 impl CloudUi {
@@ -1184,12 +1204,107 @@ impl CloudUi {
             export_action: cx.focus_handle().tab_stop(true),
             people_menus: HashMap::new(),
             remove_confirm: None,
+            people_error: false,
+            invite_button: cx.focus_handle().tab_stop(true),
+            invite_form: None,
+            invite_error: None,
+            invite_email: None,
+            _invite_email_events: None,
         }
     }
 
     /// Takes the toast a finished action asks for, when there is one.
     pub fn take_toast(&mut self) -> Option<String> {
         self.pending_toast.take()
+    }
+
+    /// Whether the last try to take a person off did not get through.
+    pub fn people_failed(&self) -> bool {
+        self.people_error
+    }
+
+    /// Makes the email field the first time the invite form opens.
+    fn ensure_email_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) -> Entity<TextInput> {
+        if let Some(input) = &self.invite_email {
+            return input.clone();
+        }
+        let input = cx.new(|cx| TextInput::new(window, cx));
+        let events = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut crate::settings::SettingsView, _, event: &TextInputEvent, _window, cx| {
+                match event {
+                    TextInputEvent::Changed => cx.notify(),
+                    TextInputEvent::Submitted(_) => this.cloud.submit_invite(cx),
+                }
+            },
+        );
+        input.read(cx).focus_handle(cx).tab_stop(true);
+        self.invite_email = Some(input.clone());
+        self._invite_email_events = Some(events);
+        input
+    }
+
+    /// Opens the invite form with an empty email field.
+    pub fn open_invite(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        self.invite_form = Some(InviteForm { saving: false });
+        self.invite_error = None;
+        let input = self.ensure_email_input(window, cx);
+        input.update(cx, |input, cx| input.clear(cx));
+        let handle = input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// Closes the invite form without sending it.
+    pub fn close_invite(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        self.invite_form = None;
+        self.invite_error = None;
+        let handle = self.invite_button.clone();
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// Sends the invitation for the address in the email field.
+    pub fn submit_invite(&mut self, cx: &mut Context<crate::settings::SettingsView>) {
+        let Some(form) = &self.invite_form else {
+            return;
+        };
+        if form.saving {
+            return;
+        }
+        let text = self
+            .invite_email
+            .as_ref()
+            .map(|input| input.read(cx).text().to_string())
+            .unwrap_or_default();
+        if let Some(form) = &mut self.invite_form {
+            form.saving = true;
+        }
+        cx.emit(crate::settings::SettingsEvent::Cloud(CloudAction::Invite(
+            text,
+        )));
+        cx.notify();
+    }
+
+    /// Shows a problem with the invite and lets the person try again.
+    fn invite_failed(&mut self, problem: InviteProblem) {
+        if let Some(form) = &mut self.invite_form {
+            form.saving = false;
+            self.invite_error = Some(problem);
+        }
     }
 
     /// Names the person whose removal waits for a yes on screen.
@@ -1492,7 +1607,26 @@ impl CloudUi {
             CloudOutcomeKind::ExportSaved => {
                 self.pending_toast = Some("Export saved in Downloads.".to_string());
             }
-            _ => {}
+            CloudOutcomeKind::InviteSent => {
+                self.invite_form = None;
+                self.invite_error = None;
+                self.pending_toast = Some("Invite sent.".to_string());
+            }
+            CloudOutcomeKind::InviteInvalidEmail => self.invite_failed(InviteProblem::BadEmail),
+            CloudOutcomeKind::InviteDuplicate => self.invite_failed(InviteProblem::Duplicate),
+            CloudOutcomeKind::InviteCard => self.invite_failed(InviteProblem::Card),
+            CloudOutcomeKind::InviteFailed => self.invite_failed(InviteProblem::Failed),
+            CloudOutcomeKind::InviteCancelled => {
+                self.remove_confirm = None;
+                self.people_error = false;
+                self.pending_toast = Some("Invite cancelled.".to_string());
+            }
+            CloudOutcomeKind::PersonRemoved(name) => {
+                self.remove_confirm = None;
+                self.people_error = false;
+                self.pending_toast = Some(format!("{name} was removed."));
+            }
+            CloudOutcomeKind::PersonRemoveFailed => self.people_error = true,
         }
     }
 
