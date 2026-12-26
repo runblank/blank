@@ -184,7 +184,12 @@ impl Render for EndedView {
                 cx,
             )
         };
-        let mut body = div().flex().flex_col().px(px(26.0)).pb(px(20.0));
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .px(px(26.0))
+            .pb(px(20.0));
         match self.reason {
             EndedReason::NoSeat | EndedReason::ClosedTeammate => {
                 body = body.child(

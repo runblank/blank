@@ -662,6 +662,7 @@ impl BlankWindow {
         let mut block = div()
             .flex()
             .flex_col()
+            .items_start()
             .pt(px(20.0))
             .px(px(26.0))
             .pb(px(22.0))
