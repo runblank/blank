@@ -36,7 +36,7 @@ pub use pages::{PageFound, PageRef, Pages};
 pub use types::{
     AccountStanding, AiChoice, AiPick, AiSettings, Ais, Ask, Asked, Cell, ContextItem, Decided,
     Decision, Halt, History, HistoryOf, Lists, Named, Nothing, Notice, RowsOf, Settings,
-    SheetFound, SignInCode, SignInFailure, SignInRedirect, SignInUrl, Status, TodayRows,
+    SheetFound, SignInCode, SignInFailure, SignInRedirect, SignInUrl, Status, TeamAsk, TodayRows,
     WorkspacePhase,
 };
 pub use types::{AiBack, AiCode};

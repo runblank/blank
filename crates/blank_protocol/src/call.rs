@@ -376,3 +376,12 @@ impl Method for AiCodeSubmit {
     type Params = crate::AiCode;
     type Answer = Nothing;
 }
+
+/// Says who works in the workspace besides the owner.
+pub struct Team;
+
+impl Method for Team {
+    const NAME: &'static str = "team";
+    type Params = crate::TeamAsk;
+    type Answer = Nothing;
+}

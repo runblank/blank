@@ -48,6 +48,8 @@ pub mod code {
     pub const NOT_OPEN: i64 = -32000;
     /// Nobody is signed in.
     pub const NOT_SIGNED_IN: i64 = -32001;
+    /// Only the owner can do this.
+    pub const NOT_YOURS: i64 = -32002;
 }
 
 /// One message on the wire.

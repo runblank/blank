@@ -309,6 +309,13 @@ pub struct SignInCode {
     pub state: String,
 }
 
+/// The people who work in the workspace besides the owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamAsk {
+    /// Their email addresses. The owner's own address is passed over.
+    pub emails: Vec<String>,
+}
+
 /// A request to the AI. It has no `Debug`, so that what a person typed is never printed by
 /// accident.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
