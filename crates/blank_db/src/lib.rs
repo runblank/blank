@@ -681,6 +681,10 @@ async fn prepare_roles_and_database(
         .execute(admin)
         .await
         .context("grant org to admin")?;
+    sqlx::query("GRANT org TO blank_core WITH INHERIT FALSE, SET TRUE")
+        .execute(admin)
+        .await
+        .context("let blank_core act as org")?;
 
     check_person_role(admin, person).await?;
     set_person_password(admin, person, person_password).await?;
