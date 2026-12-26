@@ -1550,3 +1550,52 @@ impl Stream for SendStream {
         }
     }
 }
+
+/// Waits for a send's answer while watching its pieces and the stop.
+pub async fn send_watching(
+    stop: &Stop,
+    local: &Mutex<Option<WebError>>,
+    taken: &Mutex<SendTaken>,
+    timeouts: Timeouts,
+    future: impl std::future::Future<Output = Result<reqwest::Response, reqwest::Error>>,
+) -> Result<reqwest::Response, WebError> {
+    tokio::pin!(future);
+    loop {
+        tokio::select! {
+            _ = wait_stopped(stop) => return Err(WebError::Stopped),
+            result = &mut future => {
+                return match result {
+                    Ok(response) => Ok(response),
+                    Err(_) => {
+                        if stop.is_stopped() {
+                            Err(WebError::Stopped)
+                        } else if let Some(error) = lock(local).take() {
+                            Err(error)
+                        } else {
+                            Err(WebError::NoConnection)
+                        }
+                    }
+                };
+            }
+            _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+        if stop.is_stopped() {
+            return Err(WebError::Stopped);
+        }
+        if let Some(error) = lock(local).take() {
+            return Err(error);
+        }
+        let (finished, last) = {
+            let taken = lock(taken);
+            (taken.finished, taken.last)
+        };
+        let limit = if finished {
+            timeouts.silent.saturating_mul(2)
+        } else {
+            timeouts.silent
+        };
+        if last.elapsed() >= limit {
+            return Err(WebError::NoConnection);
+        }
+    }
+}
