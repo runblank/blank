@@ -1258,8 +1258,8 @@ impl RestoreServer {
             .args(["-w", "-t", "60", "-o"])
             .arg(&options)
             .arg("start")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         let started = match run_program(started, Some(stop), "run pg_ctl") {
             Ok(output) => output,
             Err(error) => {
