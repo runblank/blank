@@ -311,7 +311,8 @@ pub struct CloudStore {
     pub(crate) refresh_epoch: u64,
     pub(crate) team_pending: bool,
     pub(crate) team_in_flight: bool,
-    pub(crate) team_emails: Option<Vec<String>>,
+    pub(crate) team_after_epoch: u64,
+    pub(crate) team_next: Option<Vec<String>>,
 }
 
 impl Store {
@@ -443,16 +444,15 @@ impl Store {
             }
             Err(_) => {}
         }
-        if let Ok(people) = people
-            && self.cloud_settings.people.as_ref() != Some(&people)
-        {
-            let had = self.cloud_settings.people.is_some();
-            self.cloud_settings.team_emails = Some(team_emails_of(&people));
-            self.cloud_settings.people = Some(people);
-            if had {
-                self.cloud_settings.team_pending = true;
+        if let Ok(people) = people {
+            if self.cloud_settings.people.as_ref() != Some(&people) {
+                self.cloud_settings.people = Some(people.clone());
+                changed = true;
             }
-            changed = true;
+            if self.cloud_settings.team_pending && epoch > self.cloud_settings.team_after_epoch {
+                self.cloud_settings.team_pending = false;
+                self.cloud_settings.team_next = Some(team_emails_of(&people));
+            }
         }
         if let Ok(prices) = prices {
             let to_u32 = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
@@ -470,52 +470,45 @@ impl Store {
         if changed {
             cx.notify();
         }
-        if self.cloud_settings.team_pending {
-            self.cloud_sync_team(cx);
-        }
+        self.cloud_sync_team(cx);
     }
 
-    /// The owner's line to the machine opened: tell the machine the whole team again and
-    /// read what Settings shows.
-    pub(crate) fn cloud_line_opened(&mut self, cx: &mut Context<Self>) {
+    /// Asks for a fresh list of people and then tells the machine who works here. Only an
+    /// answer to this request is sent, never a list kept from an earlier answer.
+    fn cloud_team_ask(&mut self, cx: &mut Context<Self>) {
         if !self.cloud_owner() {
             return;
         }
         self.cloud_settings.team_pending = true;
-        self.cloud_sync_team(cx);
+        self.cloud_settings.team_after_epoch = self.cloud_settings.refresh_epoch;
         self.cloud_refresh(cx);
     }
 
-    /// Tells the machine the whole list of people besides the owner. A list that does not
-    /// get through waits for the line to come back.
+    /// The owner's line to the machine opened: read the team afresh and tell the machine.
+    pub(crate) fn cloud_line_opened(&mut self, cx: &mut Context<Self>) {
+        self.cloud_team_ask(cx);
+    }
+
+    /// Tells the machine the newest fresh list of people besides the owner. A newer list
+    /// that comes while a call is on its way is sent right after it.
     fn cloud_sync_team(&mut self, cx: &mut Context<Self>) {
-        if !self.cloud_owner()
-            || !self.cloud_settings.team_pending
-            || self.cloud_settings.team_in_flight
-        {
+        if !self.cloud_owner() || self.cloud_settings.team_in_flight {
             return;
         }
-        let Some(emails) = self.cloud_settings.team_emails.clone() else {
+        let Some(emails) = self.cloud_settings.team_next.take() else {
             return;
         };
         let Some(link) = self.cloud_line() else {
             return;
         };
-        self.cloud_settings.team_pending = false;
         self.cloud_settings.team_in_flight = true;
         let asked = link.call::<call::Team>(blank_protocol::TeamAsk { emails });
         cx.spawn(async move |this, cx| {
             let result = asked.await;
             this.update(cx, |store, cx| {
                 store.cloud_settings.team_in_flight = false;
-                match result {
-                    Ok(_) => {
-                        if store.cloud_settings.team_pending {
-                            store.cloud_sync_team(cx);
-                        }
-                    }
-                    Err(_) => store.cloud_settings.team_pending = true,
-                }
+                let _ = result;
+                store.cloud_sync_team(cx);
                 cx.notify();
             })
             .ok();
@@ -745,11 +738,8 @@ impl Store {
                             if let Some(plan) = &mut store.cloud_settings.plan {
                                 plan.used = plan.used.saturating_add(1);
                             }
-                            store.cloud_settings.team_pending = true;
-                            store.cloud_settings.team_emails =
-                                store.cloud_settings.people.as_ref().map(team_emails_of);
                             store.cloud_record(CloudOutcomeKind::InviteSent);
-                            store.cloud_sync_team(cx);
+                            store.cloud_team_ask(cx);
                         }
                         changed = true;
                     }
@@ -814,11 +804,7 @@ impl Store {
                         } else {
                             store.cloud_record(CloudOutcomeKind::PersonRemoved(label));
                         }
-                        store.cloud_settings.team_pending = true;
-                        store.cloud_settings.team_emails =
-                            store.cloud_settings.people.as_ref().map(team_emails_of);
-                        store.cloud_refresh(cx);
-                        store.cloud_sync_team(cx);
+                        store.cloud_team_ask(cx);
                     }
                     Err(_) => store.cloud_record(CloudOutcomeKind::PersonRemoveFailed),
                 }
