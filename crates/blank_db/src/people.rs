@@ -5,7 +5,9 @@ use std::time::Duration;
 use anyhow::Context;
 use sqlx::AssertSqlSafe;
 
-use crate::{Database, IDLE_TIMEOUT, PersonLease, PersonSlot, quote_identifier, quote_literal};
+use crate::{
+    Account, Database, IDLE_TIMEOUT, PersonLease, PersonSlot, quote_identifier, quote_literal,
+};
 
 const LOGIN_LIMIT: usize = 40;
 fn clean_email(raw: &str) -> anyhow::Result<String> {
@@ -97,6 +99,26 @@ impl PersonState {
         }
     }
 }
+
+/// Why an account cannot come in to the workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComeInRefusal {
+    /// No person here has been invited with this account's email.
+    NotInvited,
+    /// The person this account belongs to has left.
+    Left,
+}
+
+impl std::fmt::Display for ComeInRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotInvited => f.write_str("not invited"),
+            Self::Left => f.write_str("left"),
+        }
+    }
+}
+
+impl std::error::Error for ComeInRefusal {}
 
 /// One person in the workspace's list: the owner or someone in blank_core.people.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -280,6 +302,129 @@ impl Database {
                 name: None,
                 state: PersonState::Invited,
             })
+        })
+    }
+
+    /// Lets an account come in to the workspace and answers the login it works as. It is
+    /// found by the account's id, else by an invited email with no account yet, which then
+    /// belongs to this account for good. The name is kept and, while the login's comment is
+    /// still its email, written there too. The owner's account answers `admin`.
+    pub fn come_in(
+        &self,
+        account: Account,
+    ) -> impl Future<Output = anyhow::Result<String>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let mut tx = db.inner.admin.begin().await.context("begin the sign-in")?;
+            let owner: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM blank_core.owner WHERE id AND account = $1)",
+            )
+            .bind(&account.id)
+            .fetch_one(&mut *tx)
+            .await
+            .context("look for the workspace owner")?;
+            if owner {
+                return Ok("admin".to_string());
+            }
+            let email = account
+                .email
+                .as_deref()
+                .map(|email| email.trim().to_lowercase())
+                .filter(|email| !email.is_empty());
+            let by_account: Option<(String, bool)> = sqlx::query_as(
+                "SELECT login, left_at IS NOT NULL \
+                   FROM blank_core.people WHERE account = $1 FOR UPDATE",
+            )
+            .bind(&account.id)
+            .fetch_optional(&mut *tx)
+            .await
+            .context("look for the account's person")?;
+            let login = match by_account {
+                Some((_, true)) => return Err(ComeInRefusal::Left.into()),
+                Some((login, false)) => login,
+                None => {
+                    let Some(email) = email.as_deref() else {
+                        return Err(ComeInRefusal::NotInvited.into());
+                    };
+                    let by_email: Option<(String, Option<String>, bool)> = sqlx::query_as(
+                        "SELECT login, account, left_at IS NOT NULL \
+                           FROM blank_core.people \
+                          WHERE email = $1 \
+                          ORDER BY (left_at IS NULL) DESC, left_at DESC NULLS LAST \
+                          LIMIT 1 FOR UPDATE",
+                    )
+                    .bind(email)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .context("look for an invited email")?;
+                    let Some((login, linked, left)) = by_email else {
+                        return Err(ComeInRefusal::NotInvited.into());
+                    };
+                    if left {
+                        return Err(ComeInRefusal::Left.into());
+                    }
+                    if linked.as_deref().is_some_and(|id| id != account.id) {
+                        return Err(ComeInRefusal::NotInvited.into());
+                    }
+                    if linked.is_none() {
+                        sqlx::query("UPDATE blank_core.people SET account = $2 WHERE login = $1")
+                            .bind(&login)
+                            .bind(&account.id)
+                            .execute(&mut *tx)
+                            .await
+                            .context("bind the account to the person")?;
+                    }
+                    login
+                }
+            };
+            let name = account
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty());
+            let (kept_name, stored_email): (Option<String>, String) = sqlx::query_as(
+                "UPDATE blank_core.people \
+                    SET name = coalesce($2, name), joined_at = coalesce(joined_at, now()) \
+                  WHERE login = $1 RETURNING name, email",
+            )
+            .bind(&login)
+            .bind(name)
+            .fetch_one(&mut *tx)
+            .await
+            .context("record the person coming in")?;
+            if let Some(name) = kept_name.as_deref().filter(|name| !name.is_empty()) {
+                let comment: Option<String> = sqlx::query_scalar(
+                    "SELECT shobj_description(r.oid, 'pg_authid') \
+                       FROM pg_roles r WHERE r.rolname = $1",
+                )
+                .bind(&login)
+                .fetch_optional(&mut *tx)
+                .await
+                .context("read the login's comment")?
+                .flatten();
+                if comment.as_deref() == Some(stored_email.as_str())
+                    && comment.as_deref() != Some(name)
+                {
+                    sqlx::query("SET LOCAL ROLE org")
+                        .execute(&mut *tx)
+                        .await
+                        .context("switch to org to name the login")?;
+                    sqlx::query(AssertSqlSafe(format!(
+                        "COMMENT ON ROLE {} IS {}",
+                        quote_identifier(&login),
+                        quote_literal(name)
+                    )))
+                    .execute(&mut *tx)
+                    .await
+                    .context("write the person's name on the login")?;
+                    sqlx::query("RESET ROLE")
+                        .execute(&mut *tx)
+                        .await
+                        .context("switch back from org")?;
+                }
+            }
+            tx.commit().await.context("commit the sign-in")?;
+            Ok(login)
         })
     }
 
