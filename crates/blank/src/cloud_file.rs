@@ -1049,3 +1049,27 @@ pub fn finish_fetch(file: &CloudFile, target: Option<&Path>, version: Option<&st
     next.unsent = false;
     write_meta(&file.data, &next).is_ok()
 }
+
+/// Sends `source` to the machine as a new file named `name`. Answers the stored value the
+/// row's file field is to hold.
+pub async fn upload_new(source: PathBuf, name: String) -> Result<String, WebError> {
+    let Some((_, _, machine)) = active_copy() else {
+        return Err(WebError::Other);
+    };
+    let length = fs::metadata(&source).map_err(|_| WebError::Other)?.len();
+    let request = SendFile::new(Method::Post, "/files", &source, 0, length)
+        .query("protocol", "1")
+        .query("name", &name)
+        .timeouts(Timeouts {
+            connect: Duration::from_secs(10),
+            silent: Duration::from_secs(60),
+        });
+    let answer = machine.send(request).await?;
+    answer
+        .json
+        .as_ref()
+        .and_then(|json| json.get("value"))
+        .and_then(Json::as_str)
+        .map(str::to_string)
+        .ok_or(WebError::Other)
+}

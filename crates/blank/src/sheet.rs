@@ -10,7 +10,7 @@ use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTROL, CORNER_SMALL};
 use blank_ui::{
     BackLink, DatePicker, DatePickerEvent, FieldSize, LongTextInput, LongTextInputEvent, Mark,
     MarkKind, NumberField, NumberFieldEvent, PickChoice, PickList, PickListEvent, TextInput,
-    TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone,
+    TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone, WorkingRing, WorkingRingSize,
 };
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, EventEmitter, ExternalPaths, FocusHandle,
@@ -297,6 +297,7 @@ struct FlagState {
 /// One editable file field as the sheet last read it.
 struct FileFieldState {
     adding: bool,
+    adding_name: Option<String>,
     /// The file named by the field's value is not in the files folder.
     missing: bool,
 }
@@ -543,6 +544,7 @@ impl SheetView {
                 .and_modify(|state| state.missing = missing)
                 .or_insert(FileFieldState {
                     adding: false,
+                    adding_name: None,
                     missing,
                 });
         }
@@ -2505,9 +2507,15 @@ impl SheetView {
                         },
                     );
                 }
+                let on_cloud = self
+                    .store
+                    .as_ref()
+                    .is_some_and(|store| store.read(cx).is_on_cloud());
                 if let Some(state) = self.files.get_mut(&change.index) {
                     state.adding = false;
-                    state.missing = !change.new_value.is_empty()
+                    state.adding_name = None;
+                    state.missing = !on_cloud
+                        && !change.new_value.is_empty()
                         && crate::file_field::is_missing(&change.new_value);
                 }
                 cx.emit(SheetEvent::Told {
@@ -2532,6 +2540,7 @@ impl SheetView {
     fn file_failed(&mut self, index: usize, words: &str, cx: &mut Context<Self>) {
         if let Some(state) = self.files.get_mut(&index) {
             state.adding = false;
+            state.adding_name = None;
         }
         cx.emit(SheetEvent::Told {
             words: words.to_string(),
@@ -2580,12 +2589,64 @@ impl SheetView {
                 at: self.origin.clone()?,
             })
         })();
+        let on_cloud = self
+            .store
+            .as_ref()
+            .is_some_and(|store| store.read(cx).is_on_cloud());
+        if on_cloud {
+            let Some(change) = change else {
+                return self.file_failed(index, "Blank could not add this file.", cx);
+            };
+            let Some(name) = source
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_string)
+            else {
+                if let Some(state) = self.files.get_mut(&index) {
+                    state.adding = false;
+                    state.adding_name = None;
+                }
+                self.field_errors.insert(
+                    index,
+                    "Blank can't store a file with this name. Rename it, then try again."
+                        .to_string(),
+                );
+                cx.notify();
+                return;
+            };
+            if let Some(state) = self.files.get_mut(&index) {
+                state.adding = true;
+                state.adding_name = Some(name.clone());
+            }
+            self.field_errors.remove(&index);
+            cx.notify();
+            let send_name = name.clone();
+            let upload = cx.background_spawn(async move {
+                crate::cloud_file::upload_new(source, send_name).await
+            });
+            cx.spawn(async move |this, cx| {
+                let result = upload.await;
+                this.update(cx, move |this, cx| match result {
+                    Ok(stored) => {
+                        let mut change = change;
+                        change.new_value = stored;
+                        this.save_file_value(change, cx);
+                    }
+                    Err(error) => this.cloud_add_failed(index, &error, cx),
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
         let (Some(mut change), Some(workspace)) = (change, crate::store::state_folder()) else {
             return self.file_failed(index, "Blank could not add this file.", cx);
         };
         if let Some(state) = self.files.get_mut(&index) {
             state.adding = true;
+            state.adding_name = None;
         }
+        self.field_errors.remove(&index);
         cx.notify();
         let copy =
             cx.background_spawn(
@@ -2603,6 +2664,31 @@ impl SheetView {
             .ok();
         })
         .detach();
+    }
+
+    /// Says under a file field why adding a file to Cloud failed.
+    fn cloud_add_failed(
+        &mut self,
+        index: usize,
+        error: &blank_client::web::WebError,
+        cx: &mut Context<Self>,
+    ) {
+        use blank_client::web::WebError;
+        let words = match error {
+            WebError::Full | WebError::Refused { status: 507, .. } => {
+                "There isn't enough room on the server for this file."
+            }
+            WebError::Refused { status: 422, .. } => {
+                "Blank can't store a file with this name. Rename it, then try again."
+            }
+            _ => "Blank could not add this file. Check your internet connection and try again.",
+        };
+        if let Some(state) = self.files.get_mut(&index) {
+            state.adding = false;
+            state.adding_name = None;
+        }
+        self.field_errors.insert(index, words.to_string());
+        cx.notify();
     }
 
     fn remove_file_field(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -2944,12 +3030,23 @@ impl SheetView {
                 );
             }
             if adding {
+                let adding_name = self
+                    .files
+                    .get(&index)
+                    .and_then(|state| state.adding_name.clone());
+                let words = match adding_name {
+                    Some(name) => format!("Adding {name}."),
+                    None => "Adding the file.".to_string(),
+                };
                 row = row.child(
                     div()
                         .flex_none()
-                        .text_meta()
-                        .text_color(colors.soft)
-                        .child("Adding the file."),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(WorkingRing::new(WorkingRingSize::Small))
+                        .child(div().text_meta().text_color(colors.soft).child(words)),
                 );
             } else if !has_file {
                 row = row.child(Self::file_word(
