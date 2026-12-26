@@ -1371,52 +1371,18 @@ impl Shared {
     pub(crate) fn end_silence(&self, turn: i64) {
         self.local.end_silence(turn);
     }
-    /// Notes a sign of life from the turn's AI: every event its session tells, and every
-    /// call to Blank's tools from its session when it begins and when it ends. The turn is
-    /// no longer quiet, and the app is told when it was.
+    /// Notes a sign of life from the turn's AI.
     pub(crate) fn sign_of_life(&self, turn: i64) {
-        self.note_life(turn, |_| {});
+        self.local.sign_of_life(self, turn);
     }
-
-    /// Notes that a call to one of Blank's tools from the turn's session began. While a call
-    /// is open the turn is not quiet.
+    /// Notes that a call to one of Blank's tools from the turn's session began.
     pub(crate) fn tool_call_begins(&self, turn: i64) {
-        self.note_life(turn, |signs| signs.open += 1);
+        self.local.tool_call_begins(self, turn);
     }
-
     /// Notes that a call to one of Blank's tools from the turn's session ended.
     pub(crate) fn tool_call_ends(&self, turn: i64) {
-        self.note_life(turn, |signs| signs.open = signs.open.saturating_sub(1));
+        self.local.tool_call_ends(self, turn);
     }
-
-    /// Notes a sign of life of the running turn with this id, with `change` to its open tool
-    /// calls, and wakes whoever watches its silence.
-    fn note_life(&self, turn: i64, change: impl FnOnce(&mut Signs)) {
-        let was_quiet = {
-            let mut turns = self.local.turns.lock().unwrap();
-            let Some(known) = turns.iter_mut().find(|known| known.id == turn) else {
-                return;
-            };
-            if known.state != TurnState::Running {
-                return;
-            }
-            let mut all = self.local.signs.lock().unwrap();
-            let Some(signs) = all.get_mut(&turn) else {
-                return;
-            };
-            change(signs);
-            signs.last = Instant::now();
-            signs.at = unix_secs();
-            let was_quiet = known.quiet.take().is_some();
-            signs.woken.notify_one();
-            was_quiet
-        };
-        if was_quiet {
-            tracing::info!(turn, "a turn's AI showed a sign of life");
-            self.tell_status();
-        }
-    }
-
     /// When the running turn with this id is next to be judged quiet, or `None` while it is
     /// already quiet, has a call to Blank's tools open, or is not running.
     pub(crate) fn silence_deadline(&self, turn: i64) -> Option<Instant> {

@@ -1,8 +1,8 @@
 //! One person's own part of what the server holds: their notices and the windows they
 //! have open.
-use crate::shared::{KEPT_TURNS, Signs, StepTicked, rank, unix_secs};
+use crate::shared::{KEPT_TURNS, Shared, Signs, StepTicked, rank, unix_secs};
 use crate::tried::TriedChanges;
-use blank_core::{Turn, TurnPreview};
+use blank_core::{Turn, TurnPreview, TurnState};
 use blank_db::Database;
 use blank_protocol::{LookAt, LookContent, LookSize, Notice, PictureAnswer, PictureAsked};
 use std::{
@@ -144,6 +144,50 @@ impl Person {
     /// Stops watching the silence of the turn with this id once it is over.
     pub(crate) fn end_silence(&self, turn: i64) {
         self.signs.lock().unwrap().remove(&turn);
+    }
+    /// Notes a sign of life from the turn's AI: every event its session tells, and every
+    /// call to Blank's tools from its session when it begins and when it ends. The turn is
+    /// no longer quiet, and the app is told when it was.
+    pub(crate) fn sign_of_life(&self, shared: &Shared, turn: i64) {
+        self.note_life(shared, turn, |_| {});
+    }
+    /// Notes that a call to one of Blank's tools from the turn's session began. While a call
+    /// is open the turn is not quiet.
+    pub(crate) fn tool_call_begins(&self, shared: &Shared, turn: i64) {
+        self.note_life(shared, turn, |signs| signs.open += 1);
+    }
+    /// Notes that a call to one of Blank's tools from the turn's session ended.
+    pub(crate) fn tool_call_ends(&self, shared: &Shared, turn: i64) {
+        self.note_life(shared, turn, |signs| {
+            signs.open = signs.open.saturating_sub(1)
+        });
+    }
+    /// Notes a sign of life of the running turn with this id, with `change` to its open tool
+    /// calls, and wakes whoever watches its silence.
+    fn note_life(&self, shared: &Shared, turn: i64, change: impl FnOnce(&mut Signs)) {
+        let was_quiet = {
+            let mut turns = self.turns.lock().unwrap();
+            let Some(known) = turns.iter_mut().find(|known| known.id == turn) else {
+                return;
+            };
+            if known.state != TurnState::Running {
+                return;
+            }
+            let mut all = self.signs.lock().unwrap();
+            let Some(signs) = all.get_mut(&turn) else {
+                return;
+            };
+            change(signs);
+            signs.last = Instant::now();
+            signs.at = unix_secs();
+            let was_quiet = known.quiet.take().is_some();
+            signs.woken.notify_one();
+            was_quiet
+        };
+        if was_quiet {
+            tracing::info!(turn, "a turn's AI showed a sign of life");
+            shared.tell_status();
+        }
     }
     /// Marks step `step`, counted from 1, of the plan of the turn with this id done. Says
     /// what it did.
