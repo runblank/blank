@@ -1,12 +1,29 @@
 //! The settings file a machine's server reads when it starts.
 
-use std::{collections::HashMap, fs::File, net::SocketAddr, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs::File,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
+use std::{future::IntoFuture, net::Ipv4Addr, sync::Arc};
 
 use anyhow::{Context, bail};
+use axum::{
+    Router,
+    routing::{any, post},
+};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use blank_protocol::WS_PATH;
 use serde::Deserialize;
+use tokio::sync::mpsc;
 
-use crate::pass::{self, Claims};
+use crate::{
+    boot, mcp,
+    pass::{self, Claims},
+    shared::{Nudge, Shared},
+    turns, watch_the_day, ws,
+};
 
 /// What a machine's server needs to start.
 #[derive(Clone, Debug)]
@@ -71,7 +88,7 @@ struct RawService {
 
 /// Reads and checks the settings file at `path`. The file's contents are never put in an
 /// error's words.
-pub fn read(path: &PathBuf) -> anyhow::Result<Settings> {
+pub fn read(path: &Path) -> anyhow::Result<Settings> {
     let text = std::fs::read_to_string(path).context("the settings file could not be read")?;
     let raw: RawSettings = serde_json::from_str(&text).context("the settings file is not right")?;
     let listen: SocketAddr = raw
@@ -148,14 +165,12 @@ fn is_service_address(address: &str) -> bool {
 }
 
 /// What a running machine checks passes with.
-#[allow(dead_code)]
 pub(crate) struct Machine {
     issuer: String,
     workspace: String,
     keys: HashMap<String, [u8; 32]>,
 }
 
-#[allow(dead_code)]
 impl Machine {
     pub(crate) fn new(passes: Passes, workspace: String) -> Machine {
         Machine {
@@ -167,5 +182,41 @@ impl Machine {
 
     pub(crate) fn check(&self, shown: &str, now: i64) -> Option<Claims> {
         pass::check(shown, &self.keys, &self.issuer, &self.workspace, now)
+    }
+}
+
+/// Serves the public door and, on loopback, the AI's tools, until the machine is told to stop.
+pub(crate) async fn serve(
+    shared: Arc<Shared>,
+    nudged: mpsc::UnboundedReceiver<Nudge>,
+    listen: SocketAddr,
+    folder: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    let public = tokio::net::TcpListener::bind(listen)
+        .await
+        .with_context(|| format!("listen on {listen}"))?;
+    let tools = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .context("listen on this computer")?;
+    let tools_port = tools.local_addr()?.port();
+    let open = Router::new()
+        .route(WS_PATH, any(ws::upgrade))
+        .with_state(shared.clone());
+    let tools_router = Router::new()
+        .route(mcp::PATH, post(mcp::answer))
+        .with_state(shared.clone());
+    tracing::info!(?listen, tools_port, "the Blank server is listening");
+    tokio::spawn(watch_the_day(shared.clone()));
+    let tools_url = format!("http://{}:{tools_port}{}", Ipv4Addr::LOCALHOST, mcp::PATH);
+    tokio::spawn(turns::work(shared.clone(), nudged, tools_url, folder));
+    let public = axum::serve(public, open).into_future();
+    let tools = axum::serve(tools, tools_router).into_future();
+    tokio::select! {
+        served = public => served.context("serve the public door"),
+        served = tools => served.context("serve the AI's tools"),
+        _ = boot::stopped() => {
+            tracing::info!("the machine was told to stop");
+            Ok(())
+        }
     }
 }

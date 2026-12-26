@@ -67,3 +67,26 @@ pub(crate) fn watch_for_the_end() -> anyhow::Result<oneshot::Receiver<()>> {
         .context("start the thread that watches for the app leaving")?;
     Ok(end)
 }
+
+/// Ends when the system asks the server to stop, with SIGTERM or SIGINT.
+#[cfg(unix)]
+pub(crate) async fn stopped() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (Ok(mut term), Ok(mut int)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        std::future::pending::<()>().await;
+        return;
+    };
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
+    }
+}
+
+/// Ends when the system asks the server to stop.
+#[cfg(not(unix))]
+pub(crate) async fn stopped() {
+    let _ = tokio::signal::ctrl_c().await;
+}

@@ -141,6 +141,68 @@ fn run() -> anyhow::Result<()> {
     served
 }
 
+/// Runs the server as a machine, from a settings file, until the system asks it to stop.
+pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("blank=info,warn"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+    let settings = machine::read(settings_path)?;
+    let config = Ok(DbConfig {
+        install_dir: settings.install_dir.clone(),
+        state_dir: settings.state_dir.clone(),
+        person: None,
+    });
+    let folder = Some(absolute(&settings.state_dir));
+    let (nudges, nudged) = mpsc::unbounded_channel();
+    let mut shared = Shared::new(String::new(), None, None, nudges, None, folder.clone());
+    shared.run_as_machine(settings.passes, settings.workspace);
+    let shared = Arc::new(shared);
+    let looking = {
+        let shared = shared.clone();
+        std::thread::Builder::new()
+            .name("blank-ai-look".to_string())
+            .spawn(move || shared.look())
+            .context("start the thread that looks at how the AI stands")?
+    };
+    let starting = {
+        let shared = shared.clone();
+        std::thread::Builder::new()
+            .name("blank-db-start".to_string())
+            .spawn(move || {
+                let started = config.and_then(open_workspace);
+                shared.opened(started)
+            })
+            .context("start the thread that opens the workspace")?
+    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("blank-server")
+        .enable_all()
+        .build()
+        .context("start the server's runtime")?;
+    let served = runtime.block_on(machine::serve(
+        shared.clone(),
+        nudged,
+        settings.listen,
+        folder,
+    ));
+    shared.stop_looking();
+    shared.stop_set_up();
+    shared.end_file_turns();
+    runtime.shutdown_timeout(WIND_DOWN);
+    if looking.join().is_err() {
+        tracing::error!("the thread that looks at how the AI stands broke down");
+    }
+    if starting.join().is_err() {
+        tracing::error!("the thread that opens the workspace broke down");
+    }
+    shared.close();
+    served
+}
+
 /// Starts the workspace's database and reads the work asked of the AI. What an earlier run
 /// left waiting or running is ended first, and is never run again. Blocks, and is not for
 /// the runtime's threads.
@@ -200,7 +262,7 @@ async fn serve(
 
 /// Tells the app when a new day has begun: at midnight, or when the computer wakes on a
 /// later day. The app then reads Today again, and is told the new day.
-async fn watch_the_day(shared: Arc<Shared>) {
+pub(crate) async fn watch_the_day(shared: Arc<Shared>) {
     loop {
         tokio::time::sleep(DAY_CHECK).await;
         let Some(db) = shared.database() else {
