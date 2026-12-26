@@ -1403,6 +1403,7 @@ impl Store {
                     tracing::info!("the workspace is open");
                     self.ready = true;
                     self.read(cx);
+                    self.cloud_items_ready(cx);
                 }
             }
             WorkspacePhase::Failed { reason } => {

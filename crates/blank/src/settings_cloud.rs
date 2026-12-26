@@ -509,6 +509,7 @@ impl Store {
             return;
         }
         self.cloud_settings.team_pending = true;
+        self.cloud_settings.team_next = None;
         self.cloud_settings.team_after_epoch = self.cloud_settings.refresh_epoch;
         self.cloud_refresh(cx);
     }
@@ -518,16 +519,23 @@ impl Store {
         self.cloud_team_ask(cx);
     }
 
+    /// The workspace is open now: tell the machine a team list that waited for it and read
+    /// the machine's backup settings.
+    pub(crate) fn cloud_items_ready(&mut self, cx: &mut Context<Self>) {
+        self.cloud_sync_team(cx);
+        self.cloud_refresh_machine(cx);
+    }
+
     /// Tells the machine the newest fresh list of people besides the owner. A newer list
     /// that comes while a call is on its way is sent right after it.
     fn cloud_sync_team(&mut self, cx: &mut Context<Self>) {
         if !self.cloud_owner() || self.cloud_settings.team_in_flight {
             return;
         }
-        let Some(emails) = self.cloud_settings.team_next.take() else {
+        let Some(link) = self.cloud_line() else {
             return;
         };
-        let Some(link) = self.cloud_line() else {
+        let Some(emails) = self.cloud_settings.team_next.take() else {
             return;
         };
         self.cloud_settings.team_in_flight = true;
