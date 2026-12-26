@@ -290,6 +290,14 @@ pub(crate) async fn answer(
                     .sheet(at.kind, at.key)
                     .await
                     .map_err(failed)?;
+                let sheet = if shared.on_machine() {
+                    sheet.map(|mut sheet| {
+                        crate::files_web::mark_missing_on_machine(&mut sheet);
+                        sheet
+                    })
+                } else {
+                    sheet
+                };
                 Ok(SheetFound { sheet })
             })
             .await

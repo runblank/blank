@@ -15,6 +15,7 @@ use axum::{
     routing::get,
 };
 use blank_core::FieldKind;
+use blank_core::Sheet;
 use blank_core::SheetRef;
 use blank_core::file_field::{self, FILES_FOLDER};
 use blank_db::Database;
@@ -36,6 +37,12 @@ const LEAST_FREE: u64 = 1024 * 1024 * 1024;
 const STILL: Duration = Duration::from_secs(60);
 /// The writers' lock for each file.
 static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+/// The machine's workspace folder, once the server has started.
+static FOLDER: OnceLock<Option<PathBuf>> = OnceLock::new();
+/// The machine's workspace folder, when this server runs as a machine.
+pub(crate) fn workspace_folder() -> Option<&'static Path> {
+    FOLDER.get().and_then(|folder| folder.as_deref())
+}
 fn file_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
     let locks = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut map = locks
@@ -58,6 +65,7 @@ pub(crate) fn routes(folder: Option<PathBuf>) -> Router<Arc<Shared>> {
     if let Some(folder) = &folder {
         clean_leftovers(folder);
     }
+    let _ = FOLDER.set(folder.clone());
     Router::new()
         .route(
             PATH,
@@ -71,6 +79,26 @@ fn clean_leftovers(workspace: &Path) {
         && let Err(error) = fs::remove_dir_all(&temp)
     {
         tracing::warn!(reason = %format!("{error}"), "a temp file from an earlier run could not be removed");
+    }
+}
+/// Marks each file field of a machine's sheet whose stored value names no file there.
+pub(crate) fn mark_missing_on_machine(sheet: &mut Sheet) {
+    let Some(workspace) = workspace_folder() else {
+        return;
+    };
+    let mut looked_up: HashMap<String, bool> = HashMap::new();
+    for field in &mut sheet.fields {
+        let is_file = field
+            .edit
+            .as_ref()
+            .is_some_and(|edit| edit.kind == FieldKind::File);
+        if !is_file || file_field::file_parts(&field.value).is_none() {
+            continue;
+        }
+        let exists = *looked_up
+            .entry(field.value.clone())
+            .or_insert_with(|| regular_file(workspace, &field.value).is_some());
+        field.missing = !exists;
     }
 }
 fn error(status: StatusCode, code: &str) -> Response {
