@@ -3,7 +3,7 @@
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, ChildStdout, Command, ExitStatus, Stdio},
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -73,6 +73,61 @@ pub(crate) fn home() -> Option<PathBuf> {
 /// failed.
 fn complain(user: &str, why: &str) {
     eprintln!("the machine is not set up right: the AI cannot be used as {user}: {why}");
+}
+
+/// A started program and the group it leads.
+pub(crate) struct Running {
+    child: Child,
+    exited: Option<ExitStatus>,
+}
+
+/// The pipes a program is started with.
+pub(crate) struct Pipes {
+    pub(crate) stdin: Stdio,
+    pub(crate) stdout: Stdio,
+    pub(crate) stderr: Stdio,
+}
+
+/// Starts `command`.
+pub(crate) fn start(mut command: Command, pipes: Pipes) -> std::io::Result<Running> {
+    command
+        .stdin(pipes.stdin)
+        .stdout(pipes.stdout)
+        .stderr(pipes.stderr);
+    Ok(Running {
+        child: command.spawn()?,
+        exited: None,
+    })
+}
+
+impl Running {
+    pub(crate) fn stdout(&mut self) -> Option<ChildStdout> {
+        self.child.stdout.take()
+    }
+
+    pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        if let Some(status) = self.exited {
+            return Ok(Some(status));
+        }
+        let status = self.child.try_wait()?;
+        if let Some(status) = status {
+            self.exited = Some(status);
+        }
+        Ok(status)
+    }
+
+    /// Ends the program and waits a little for it to be collected.
+    pub(crate) fn end(&mut self) {
+        if self.exited.is_some() {
+            return;
+        }
+        let _ = self.child.kill();
+        let deadline = Instant::now() + PROBE_WAIT;
+        while self.exited.is_none() && Instant::now() < deadline {
+            let _ = self.try_wait();
+            std::thread::sleep(PROBE_STEP);
+        }
+    }
 }
 
 /// A command that runs another program as `user` with no password and with that user's home.

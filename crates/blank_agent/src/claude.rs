@@ -289,17 +289,20 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
     for name in STRIPPED {
         command.env_remove(name);
     }
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
     crate::setup::hide_console(&mut command);
     #[cfg(windows)]
     crate::setup::add_program_folder(&mut command, path);
-    let mut child = command.spawn().ok()?;
-    let Some(mut stdout) = child.stdout.take() else {
-        crate::setup::end_program(&mut child);
-        let _ = child.wait();
+    let mut child = crate::programs::start(
+        command,
+        crate::programs::Pipes {
+            stdin: Stdio::null(),
+            stdout: Stdio::piped(),
+            stderr: Stdio::null(),
+        },
+    )
+    .ok()?;
+    let Some(mut stdout) = child.stdout() else {
+        child.end();
         return None;
     };
     let (said, heard) = std::sync::mpsc::channel::<Option<String>>();
@@ -328,8 +331,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
     loop {
         if stop.stopped() {
             if status.is_none() {
-                crate::setup::end_program(&mut child);
-                let _ = child.wait();
+                child.end();
             }
             // Leave the thread that reads the output to end by itself when the output
             // closes. Joining it could wait forever if the program left a child behind.
@@ -353,16 +355,14 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
                 Ok(Some(done)) => status = Some(done),
                 Ok(None) => {}
                 Err(_) => {
-                    crate::setup::end_program(&mut child);
-                    let _ = child.wait();
+                    child.end();
                     break;
                 }
             }
         }
         if over_limit {
             if status.is_none() {
-                crate::setup::end_program(&mut child);
-                let _ = child.wait();
+                child.end();
             }
             let _ = reader.join();
             return None;
@@ -376,8 +376,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         std::thread::sleep(LOOK_STEP);
     }
     if status.is_none() {
-        crate::setup::end_program(&mut child);
-        let _ = child.wait();
+        child.end();
     }
     if stop.stopped() {
         // Leave the thread that reads the output to end by itself when the output closes.
