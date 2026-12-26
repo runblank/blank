@@ -1,12 +1,13 @@
 //! Carrying files and small questions over HTTPS to a machine, or to the store.
 
 use std::{
+    fs, io,
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use blank_account::allowed;
@@ -762,4 +763,104 @@ impl Machine {
             return read_answer(response, &stop, request.timeouts.silent).await;
         }
     }
+}
+
+/// The least time between two progress reports.
+const PROGRESS_STEP: Duration = Duration::from_millis(100);
+
+/// A temporary file beside its place, removed on drop unless it was moved in.
+pub struct TempFile {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// What hears how far a file is, at most ten times a second and once at the end.
+pub struct Reporter {
+    report: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
+    last: Option<Instant>,
+    last_done: u64,
+    last_total: u64,
+    latest_done: u64,
+    latest_total: u64,
+    finished: bool,
+}
+
+impl Reporter {
+    fn new(report: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>) -> Reporter {
+        Reporter {
+            report,
+            last: None,
+            last_done: 0,
+            last_total: 0,
+            latest_done: 0,
+            latest_total: 0,
+            finished: false,
+        }
+    }
+
+    pub fn with_total(report: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>, total: u64) -> Reporter {
+        let mut reporter = Reporter::new(report);
+        reporter.latest_total = total;
+        reporter
+    }
+
+    pub fn step(&mut self, done: u64, total: u64) {
+        self.latest_done = done;
+        self.latest_total = total;
+        let Some(report) = &self.report else {
+            return;
+        };
+        let due = self.last.is_none_or(|last| last.elapsed() >= PROGRESS_STEP);
+        let changed = self.last.is_none() || done != self.last_done || total != self.last_total;
+        if due && changed {
+            report(done, total);
+            self.last = Some(Instant::now());
+            self.last_done = done;
+            self.last_total = total;
+        }
+    }
+
+    pub fn finish(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        if let Some(report) = &self.report {
+            let already = self.last.is_some()
+                && self.last_done == self.latest_done
+                && self.last_total == self.latest_total;
+            if !already {
+                report(self.latest_done, self.latest_total);
+            }
+        }
+    }
+}
+
+/// Maps a local disk error to the error the app has words for.
+pub fn map_io(error: io::Error) -> WebError {
+    if error.kind() == io::ErrorKind::StorageFull
+        || matches!(error.raw_os_error(), Some(28) | Some(69))
+    {
+        WebError::Full
+    } else {
+        WebError::WriteFailed
+    }
+}
+
+/// A whole number of bytes as lowercase hex.
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
 }
