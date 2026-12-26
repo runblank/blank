@@ -1,13 +1,13 @@
 //! The page shown in place of the whole window when a business on Cloud has ended.
 
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles};
+use blank_ui::{Button, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
     Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, Window, div, prelude::*, px,
 };
 
 use crate::cloud::EndedReason;
-use crate::restore::CopyDisplay;
+use crate::restore::{CopyDisplay, CopyProblem, downloading_words};
 use crate::update::{UpdatePhase, UpdateStatus};
 
 /// What the ended page tells the window.
@@ -230,13 +230,124 @@ impl Render for EndedView {
                 );
             }
             EndedReason::ClosedOwner => {
-                body = body.child(
+                let both = |cx: &mut Context<Self>| {
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(use_computer(cx)),
-                );
+                        .child(Self::button(
+                            "ended-open-computer",
+                            "Open it on this computer",
+                            false,
+                            EndedEvent::OpenOnComputer,
+                            cx,
+                        ))
+                        .child(Self::button(
+                            "ended-download-copy",
+                            "Download a copy",
+                            true,
+                            EndedEvent::DownloadCopy,
+                            cx,
+                        ))
+                };
+                match &self.copy {
+                    CopyDisplay::Idle => body = body.child(both(cx)),
+                    CopyDisplay::Loading { done, total } => {
+                        body = body.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(WorkingRing::new(WorkingRingSize::Small))
+                                .child(
+                                    div()
+                                        .text_body()
+                                        .text_color(colors.ink)
+                                        .child(downloading_words(*done, *total)),
+                                )
+                                .child(Self::button(
+                                    "ended-cancel-copy",
+                                    "Cancel",
+                                    true,
+                                    EndedEvent::CancelCopy,
+                                    cx,
+                                )),
+                        );
+                    }
+                    CopyDisplay::Opening => {
+                        body = body.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(WorkingRing::new(WorkingRingSize::Small))
+                                .child(
+                                    div()
+                                        .text_body()
+                                        .text_color(colors.ink)
+                                        .child("Opening it on this computer."),
+                                ),
+                        );
+                    }
+                    CopyDisplay::Saved => {
+                        body = body
+                            .child(
+                                div()
+                                    .text_body()
+                                    .text_color(colors.ink)
+                                    .child("Saved in Downloads."),
+                            )
+                            .child(div().mt(px(12.0)).child(both(cx)));
+                    }
+                    CopyDisplay::Problem(problem) => {
+                        body = body.child(
+                            div()
+                                .max_w(px(520.0))
+                                .text_body()
+                                .text_color(colors.ink)
+                                .child(problem.words()),
+                        );
+                        match problem {
+                            CopyProblem::Newer => {
+                                let (words, action) = self.update_words();
+                                if let Some(words) = words {
+                                    body = body.child(
+                                        div()
+                                            .mt(px(8.0))
+                                            .max_w(px(520.0))
+                                            .text_body()
+                                            .text_color(colors.soft)
+                                            .child(words),
+                                    );
+                                }
+                                if let Some((id, label)) = action {
+                                    let event = if id == "ended-restart" {
+                                        EndedEvent::Restart
+                                    } else {
+                                        EndedEvent::CheckForUpdates
+                                    };
+                                    let button = Self::button(id, label, false, event, cx)
+                                        .disabled(
+                                            event == EndedEvent::Restart && self.update.restarting,
+                                        );
+                                    body = body.child(div().mt(px(16.0)).child(button));
+                                }
+                            }
+                            CopyProblem::NoCopy => {
+                                body = body.child(div().mt(px(16.0)).child(Self::button(
+                                    "ended-use-computer",
+                                    "Use Blank on this computer",
+                                    true,
+                                    EndedEvent::UseOnThisComputer,
+                                    cx,
+                                )));
+                            }
+                            _ => {
+                                body = body.child(div().mt(px(16.0)).child(both(cx)));
+                            }
+                        }
+                    }
+                }
                 let mut extra = div()
                     .id("ended-extra")
                     .flex()
