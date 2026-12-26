@@ -44,7 +44,7 @@ dirs = "7"
 postgresql_embedded = "0.22"
 rand = "0.10"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "json"] }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 
 # Server and connection
 axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio", "ws"] }
