@@ -1355,6 +1355,7 @@ async fn step_checking(
         cx.notify();
     })
     .ok();
+    let mut reopened = 0u8;
     loop {
         let ask = Ask::get(&format!("/move-in/{id}")).query("protocol", "1");
         match machine.ask(ask).await {
@@ -1378,7 +1379,36 @@ async fn step_checking(
                             _ => Err(MovingFailure::Other),
                         };
                     }
-                    "arriving" | "unpacking" | "checking" => {}
+                    "arriving" => {
+                        if reopened >= 3 {
+                            return Err(MovingFailure::Other);
+                        }
+                        reopened += 1;
+                        cx.background_executor().timer(Duration::from_secs(3)).await;
+                        let open = Ask::post(&format!("/move-in/{id}/open")).query("protocol", "1");
+                        match machine.ask(open).await {
+                            Ok(_) => last_answer = Instant::now(),
+                            Err(WebError::Refused { status, code }) => {
+                                if let Some(answer) = refused_move(status, &code) {
+                                    return match answer {
+                                        MoveAnswer::NotEmpty => Ok(StepEnd::NotEmpty),
+                                        MoveAnswer::Full => Err(MovingFailure::Full),
+                                        _ => Err(MovingFailure::Other),
+                                    };
+                                }
+                                if !(status == 409 && code == "failed") {
+                                    return Err(MovingFailure::Other);
+                                }
+                            }
+                            Err(WebError::NoConnection | WebError::Starting { .. }) => {
+                                if last_answer.elapsed() >= RESTART_WAIT {
+                                    return Err(MovingFailure::Other);
+                                }
+                            }
+                            Err(_) => return Err(MovingFailure::Other),
+                        }
+                    }
+                    "unpacking" | "checking" => {}
                     _ => return Err(MovingFailure::Other),
                 }
             }
