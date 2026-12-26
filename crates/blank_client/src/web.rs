@@ -1599,3 +1599,115 @@ pub async fn send_watching(
         }
     }
 }
+
+impl Machine {
+    /// Sends a file, or a stretch of one, to the machine. It does not try again by itself
+    /// when the line breaks; the caller decides.
+    pub async fn send(&self, request: SendFile) -> Result<Answer, WebError> {
+        let stop = request.stop.clone();
+        let mut guard = StopGuard::new(stop);
+        let machine = self.clone();
+        let result = in_thread("blank-web", move || machine.send_here(request)).await;
+        guard.disarm();
+        result.unwrap_or(Err(WebError::Other))
+    }
+}
+
+impl Machine {
+    fn send_here(&self, request: SendFile) -> Result<Answer, WebError> {
+        let runtime = runtime()?;
+        let reporter = Arc::new(Mutex::new(Reporter::with_total(
+            request.progress.clone(),
+            request.length,
+        )));
+        let result = runtime.block_on(self.send_async(&request, reporter.clone()));
+        lock(&reporter).finish();
+        result
+    }
+
+    async fn send_async(
+        &self,
+        request: &SendFile,
+        reporter: Arc<Mutex<Reporter>>,
+    ) -> Result<Answer, WebError> {
+        let client = async_client(request.timeouts)?;
+        let stop = request.stop.clone();
+        let mut fresh = false;
+        let mut failed = String::new();
+        loop {
+            if stop.is_stopped() {
+                return Err(WebError::Stopped);
+            }
+            let place = if fresh {
+                tokio::select! {
+                    _ = wait_stopped(&stop) => return Err(WebError::Stopped),
+                    place = self.fresh_after(&failed) => place?,
+                }
+            } else {
+                tokio::select! {
+                    _ = wait_stopped(&stop) => return Err(WebError::Stopped),
+                    place = self.place() => place?,
+                }
+            };
+            let url = join_url(&place.address, &request.path, &request.query)?;
+            let mut file = File::open(&request.file).map_err(map_io)?;
+            let size = file.metadata().map_err(map_io)?.len();
+            let end = request
+                .from
+                .checked_add(request.length)
+                .ok_or(WebError::WriteFailed)?;
+            if end > size {
+                return Err(WebError::WriteFailed);
+            }
+            file.seek(SeekFrom::Start(request.from)).map_err(map_io)?;
+            let local = Arc::new(Mutex::new(None));
+            let taken = Arc::new(Mutex::new(SendTaken {
+                last: Instant::now(),
+                finished: request.length == 0,
+            }));
+            let stream = SendStream {
+                file,
+                remaining: request.length,
+                done: 0,
+                total: request.length,
+                stop: stop.clone(),
+                reporter: reporter.clone(),
+                taken: taken.clone(),
+                local: local.clone(),
+            };
+            let body = reqwest::Body::wrap_stream(stream);
+            let mut builder = client
+                .request(request.method.reqwest(), url)
+                .body(body)
+                .header(CONTENT_LENGTH, request.length.to_string());
+            builder = add_headers(builder, &request.headers, Some(&place));
+            let response =
+                send_watching(&stop, &local, &taken, request.timeouts, builder.send()).await?;
+            if response.status().as_u16() == 401 && !fresh {
+                failed = place.pass;
+                fresh = true;
+                continue;
+            }
+            let answer_wait = {
+                let taken = lock(&taken);
+                if taken.finished {
+                    Some(
+                        request
+                            .timeouts
+                            .silent
+                            .saturating_mul(2)
+                            .saturating_sub(taken.last.elapsed()),
+                    )
+                } else {
+                    None
+                }
+            };
+            let wait = match answer_wait {
+                Some(left) if left.is_zero() => Duration::from_millis(1),
+                Some(left) => left,
+                None => request.timeouts.silent,
+            };
+            return read_answer(response, &stop, wait).await;
+        }
+    }
+}
