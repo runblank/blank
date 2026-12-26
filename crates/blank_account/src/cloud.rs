@@ -1,0 +1,153 @@
+//! Talking to Blank's Cloud service over HTTPS, or plain HTTP to a stand-in here.
+
+use crate::service::{REQUEST_WAIT, allowed};
+use serde::{Deserialize, Serialize};
+
+/// The Cloud service's address when `BLANK_CLOUD_URL` names none.
+pub const CLOUD_ADDRESS: &str = "https://cloud.runblank.com";
+
+/// Why work with the Cloud service did not get through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloudError {
+    /// The service could not be reached.
+    Unreachable,
+    /// The access token is no good: sign in again.
+    SignInAgain,
+    /// There is no workspace for this account, or it is not in it.
+    NoWorkspace,
+    /// The subscription is over.
+    Closed,
+    /// The machine is not ready yet; wait this many seconds.
+    Starting { retry_after: u64 },
+    /// Asked too often; wait this many seconds.
+    SlowDown { retry_after: u64 },
+    /// Anything else, including an answer that does not have the promised shape.
+    Other,
+}
+
+/// What the prices are, in cents a month.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prices {
+    /// Whether the app offers an upgrade.
+    pub open: bool,
+    /// The currency of the amounts, such as `usd`.
+    pub currency: String,
+    /// The base price of a month.
+    pub base: u64,
+    /// The price of one more seat a month.
+    pub seat: u64,
+    /// How many seats are included in the base price.
+    pub included: u64,
+}
+
+impl Default for Cloud {
+    fn default() -> Cloud {
+        Cloud::new()
+    }
+}
+
+/// The client for Blank's Cloud service. Cheap to clone, and cheap to call again.
+#[derive(Clone)]
+pub struct Cloud {
+    address: String,
+    http: Option<reqwest::Client>,
+}
+
+impl Cloud {
+    /// A client for `BLANK_CLOUD_URL`, or the Cloud service when it names none.
+    pub fn new() -> Cloud {
+        let address = std::env::var("BLANK_CLOUD_URL")
+            .ok()
+            .filter(|address| !address.is_empty())
+            .unwrap_or_else(|| CLOUD_ADDRESS.to_string());
+        Cloud::at(address)
+    }
+
+    /// A client for the Cloud service at `address`.
+    pub fn at(address: impl Into<String>) -> Cloud {
+        let http = reqwest::Client::builder()
+            .timeout(REQUEST_WAIT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .ok();
+        Cloud {
+            address: address.into(),
+            http,
+        }
+    }
+    /// The prices the app shows.
+    pub async fn prices(&self) -> Result<Prices, CloudError> {
+        let address = self.url("/v1/prices")?;
+        let response = self
+            .http()?
+            .get(address)
+            .send()
+            .await
+            .map_err(|_| CloudError::Unreachable)?;
+        read(response).await
+    }
+
+    /// The address of `path` on the service, when the service may be spoken to there.
+    fn url(&self, path: &str) -> Result<String, CloudError> {
+        let address = format!("{}{}", self.address.trim_end_matches('/'), path);
+        if !allowed(&address) {
+            return Err(CloudError::Unreachable);
+        }
+        Ok(address)
+    }
+
+    /// The HTTP client, when it could be made.
+    fn http(&self) -> Result<&reqwest::Client, CloudError> {
+        self.http.as_ref().ok_or(CloudError::Unreachable)
+    }
+}
+
+/// Reads a JSON answer, turning a refusal into its error.
+async fn read<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<T, CloudError> {
+    let status = response.status().as_u16();
+    let retry_after = retry_after(&response);
+    if !(200..300).contains(&status) {
+        return Err(status_error(status, retry_after));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|_| CloudError::Unreachable)?;
+    serde_json::from_slice(&bytes).map_err(|_| CloudError::Other)
+}
+
+/// The Cloud error for this status and seconds to wait.
+fn status_error(status: u16, retry_after: Option<u64>) -> CloudError {
+    match status {
+        401 => CloudError::SignInAgain,
+        402 => CloudError::Closed,
+        404 => CloudError::NoWorkspace,
+        429 => retry_after.map_or(CloudError::Other, |retry_after| CloudError::SlowDown {
+            retry_after,
+        }),
+        503 => retry_after.map_or(CloudError::Other, |retry_after| CloudError::Starting {
+            retry_after,
+        }),
+        _ => CloudError::Other,
+    }
+}
+
+/// The seconds `Retry-After` names, when present and whole.
+fn retry_after(response: &reqwest::Response) -> Option<u64> {
+    response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(parse_seconds)
+}
+
+/// A non-negative whole number of seconds, as `Retry-After` says it.
+fn parse_seconds(text: &str) -> Option<u64> {
+    let text = text.trim();
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
