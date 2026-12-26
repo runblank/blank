@@ -279,6 +279,8 @@ pub struct BlankWindow {
     pending_restart: Option<u64>,
     /// The next number for a restart waiting for a save.
     next_restart_wait: u64,
+    /// Counts changes of the business the window shows, so state from an earlier one goes.
+    world: u64,
 }
 
 impl BlankWindow {
@@ -429,6 +431,7 @@ impl BlankWindow {
             restart_asked: false,
             pending_restart: None,
             next_restart_wait: 0,
+            world: 0,
         }
     }
 
@@ -450,13 +453,87 @@ impl BlankWindow {
             .update(cx, |today, cx| today.set_items(items, cx));
     }
 
+    /// Tells the window the Cloud prices the store knows, or takes them away when the
+    /// business is no longer on this computer.
+    fn sync_prices(&mut self, store: &Entity<Store>, cx: &mut Context<Self>) {
+        let prices = store.read(cx).prices();
+        match prices {
+            Some(prices) if self.prices != Some(prices) => self.set_prices(prices, cx),
+            None if self.prices.is_some() => {
+                self.prices = None;
+                self.upgrade = None;
+                self.refresh_settings(cx);
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    /// Forgets what the window showed of the business it left and shows Today again.
+    fn reset_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.place = Place::Today;
+        self.workspace = Workspace::default();
+        self.sheets.clear();
+        self.settings = None;
+        self.upgrade = None;
+        self.file = None;
+        self.file_work = None;
+        self.file_work_active = false;
+        self.pending_ask = None;
+        self.pending_completion = None;
+        self.completion_watch = None;
+        self.request = None;
+        self.request_words = None;
+        self.asking_before.clear();
+        self.list_load = None;
+        self.page_load = None;
+        self.page_reading = None;
+        self.page_reread = false;
+        self.chosen_scopes.clear();
+        self.chosen_finds.borrow_mut().clear();
+        self.list_matching.set(None);
+        self.list.update(cx, |list, cx| list.clear(cx));
+        self.page.update(cx, |page, cx| page.clear(cx));
+        self.today
+            .update(cx, |today, cx| today.set_items(Vec::new(), cx));
+        self.held.clear();
+        self.tour = None;
+        self._tour_events = None;
+        self.tour_approved = false;
+        self.first_run_preview = None;
+        self.shown_step = None;
+        if self.bar.read(cx).is_working() {
+            self.bar.update(cx, |bar, cx| bar.restore(window, cx));
+        }
+        if self.bar.read(cx).is_done() {
+            self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
+        }
+        self.bar.update(cx, |bar, cx| bar.set_text("", cx));
+        self.toasts = cx.new(ToastHolder::new);
+        self._toast_events = cx.subscribe(&self.toasts, |this, _, event: &ToastEvent, cx| {
+            this.toast_event(event, cx);
+        });
+        self.toast_actions.clear();
+        self.shown_tells.clear();
+        self.last_hand_change = None;
+        self.refresh_sign_in(cx);
+    }
+
     /// A window on the app's workspace.
     pub fn with_store(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self::new(Workspace::default(), Vec::new(), window, cx);
+        this.world = store.read(cx).world();
         this.copy_from(&store, cx);
+        this.sync_prices(&store, cx);
         this._store_subscription =
             Some(cx.observe_in(&store, window, |this, store, window, cx| {
+                let world = store.read(cx).world();
+                if this.world != world {
+                    this.world = world;
+                    this.reset_workspace(window, cx);
+                }
                 this.copy_from(&store, cx);
+                this.sync_prices(&store, cx);
                 this.refresh_settings(cx);
                 this.load_list(cx);
                 this.load_sheet(cx);
@@ -480,6 +557,7 @@ impl BlankWindow {
                     .detach();
                 if let Some(store) = this.store.clone() {
                     store.update(cx, |store, cx| {
+                        store.came_to_front(cx);
                         let look_again = store
                             .ai()
                             .is_some_and(|standing| standing.state != AiState::Ready);
