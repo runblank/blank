@@ -10,7 +10,8 @@ use std::{
 use anyhow::Context as _;
 use blank_client::{
     Catcher, CloudPasses, Connection, GiveUp, KEPT_FILE, KeptAccount, Line, LocalServer, Notices,
-    PageCatcher, Restarts, Service, Setup, SignInService, Update, Waits, open_in_browser,
+    PageCatcher, Reason, Restarts, Role, Service, Setup, SignInService, Update, Waits,
+    open_in_browser,
 };
 use blank_core::ListLook;
 use blank_core::ListQuery;
@@ -35,7 +36,7 @@ use blank_core::Page;
 use blank_protocol::{PageRef, Pages};
 use blank_theme::ActiveTheme;
 
-use crate::cloud::{self, CloudState, Home};
+use crate::cloud::{self, CloudState, EndedReason, Home};
 use crate::sign_in::{SignInProblem, SignInScreen};
 
 /// How many rows of a list a window reads at once.
@@ -53,6 +54,9 @@ const SERVER_GONE: &str = "Blank stopped working in the background. Quit Blank a
 
 /// What the bar says when there is no server to send a request to.
 pub(crate) const NOT_CONNECTED: &str = "Blank is not connected to its workspace.";
+
+/// What the bar says when a call needs the machine and the line to it is down.
+pub(crate) const RECONNECTING: &str = "Blank is reconnecting. Try again in a moment.";
 
 /// What the store tells a window about a request it sent for the AI.
 pub enum StoreEvent {
@@ -423,33 +427,90 @@ impl Store {
                 self.hear(connection, notices, false, cx);
                 cx.notify();
             }
-            Update::Lost => {
-                self.generation += 1;
-                self._hearing = None;
-                self.link = None;
-                self.ready = false;
-                if self.cloud.line_ever_open && self.cloud.line_down_since.is_none() {
-                    self.cloud.line_down_since = Some(Instant::now());
-                }
-                cx.notify();
-            }
-            Update::Over(_) => {
-                let line = self.cloud.line.take();
-                self.cloud.line_updates = None;
-                self.cloud.line_epoch += 1;
-                self.generation += 1;
-                self._hearing = None;
-                self.link = None;
-                self.ready = false;
-                if let Some(line) = line {
-                    cx.background_spawn(async move {
-                        drop(line);
-                    })
-                    .detach();
-                }
-                cx.notify();
+            Update::Lost => self.line_lost(cx),
+            Update::Over(reason) => self.line_over(reason, cx),
+        }
+    }
+
+    /// Takes the line breaking off. What the windows show stays, and a request that already
+    /// became a turn goes on being followed.
+    fn line_lost(&mut self, cx: &mut Context<Self>) {
+        self.generation += 1;
+        self._hearing = None;
+        self.link = None;
+        self.ready = false;
+        self.reading = None;
+        self.looking = None;
+        self.picking_ai = None;
+        self.setting_up = None;
+        self.stopping_set_up = None;
+        self.approving_all = None;
+        self.signing_out = None;
+        let following = std::mem::take(&mut self.following);
+        for follow in following {
+            if follow.turn.is_none() {
+                cx.emit(StoreEvent::Lost {
+                    request: follow.request,
+                });
+            } else {
+                self.following.push(follow);
             }
         }
+        if self.cloud.line_ever_open && self.cloud.line_down_since.is_none() {
+            self.cloud.line_down_since = Some(Instant::now());
+        }
+        cx.notify();
+    }
+
+    /// Takes the line ending for a reason that waiting does not heal.
+    fn line_over(&mut self, reason: Reason, cx: &mut Context<Self>) {
+        let line = self.cloud.line.take();
+        self.cloud.line_updates = None;
+        self.cloud.line_notes = None;
+        self.cloud.line_epoch += 1;
+        self.generation += 1;
+        self._hearing = None;
+        self.link = None;
+        self.ready = false;
+        self.cloud.line_starting = false;
+        self.cloud.line_trying_since = None;
+        self.cloud.line_down_since = None;
+        if let Some(line) = line {
+            cx.background_spawn(async move {
+                drop(line);
+            })
+            .detach();
+        }
+        match reason {
+            Reason::SignInAgain => {
+                if let Some(folder) = &self.folder
+                    && let Err(error) = cloud::remember(folder, None)
+                {
+                    tracing::warn!(reason = %error, "cloud.json could not be written");
+                }
+                self.cloud.home = Home::Cloud(None);
+                self.cloud.workspace = None;
+                self.cloud.kept = None;
+                self.account = AccountStanding::SignedOut { failed: None };
+                self.sign_in_problem = None;
+                self.sign_in_muted = false;
+                self.phase = Phase::Opening;
+            }
+            other => {
+                let owner = self
+                    .cloud
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|workspace| workspace.role == Role::Admin);
+                self.cloud.ended = Some(match other {
+                    Reason::Closed if owner => EndedReason::ClosedOwner,
+                    Reason::Closed => EndedReason::ClosedTeammate,
+                    Reason::OtherVersion => EndedReason::OtherVersion,
+                    _ => EndedReason::NoSeat,
+                });
+            }
+        }
+        cx.notify();
     }
 
     /// Starts the app's own server on this computer and connects to it.
@@ -680,10 +741,12 @@ impl Store {
             self.admin = admin;
             cx.notify();
         }
-        let account = *account;
-        if self.account != account {
-            self.account = account;
-            cx.notify();
+        if !self.is_on_cloud() {
+            let account = *account;
+            if self.account != account {
+                self.account = account;
+                cx.notify();
+            }
         }
         let signed_out = matches!(self.account, AccountStanding::SignedOut { .. });
         match workspace {
@@ -1752,7 +1815,11 @@ impl Store {
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
         let Some(link) = self.link.clone() else {
-            return Err(NOT_CONNECTED.to_string());
+            return Err(if self.is_on_cloud() {
+                RECONNECTING.to_string()
+            } else {
+                NOT_CONNECTED.to_string()
+            });
         };
         let agent = self
             .chosen_ai()
