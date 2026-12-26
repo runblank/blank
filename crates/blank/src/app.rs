@@ -38,7 +38,7 @@ use crate::{
     },
     list::{ListEvent, ListNotice, ListView, page_count},
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
-    moving::{MovingEvent, MovingState, MovingView},
+    moving::{MovingEvent, MovingFailure, MovingState, MovingStep, MovingView},
     page::{PageEvent, PageView},
     plan::{PaymentState, Prices, UpgradeState},
     settings::{
@@ -1458,16 +1458,51 @@ impl BlankWindow {
         }
     }
 
+    /// Moves the open moving screen to `step`.
+    pub fn set_moving_step(&mut self, step: MovingStep, cx: &mut Context<Self>) {
+        if let Some(open) = &self.moving {
+            let mut state = open.state.clone();
+            state.set_step(step);
+            self.show_moving_state(state, cx);
+        }
+    }
+
+    /// Shows how many files the open moving screen has copied.
+    pub fn set_moving_files(&mut self, copied: u64, total: u64, cx: &mut Context<Self>) {
+        if let Some(open) = &self.moving {
+            let mut state = open.state.clone();
+            state.set_files(copied, total);
+            self.show_moving_state(state, cx);
+        }
+    }
+
+    /// Stops the open moving screen at its current step with `reason`.
+    pub fn fail_moving(&mut self, reason: MovingFailure, cx: &mut Context<Self>) {
+        if let Some(open) = &self.moving {
+            let mut state = open.state.clone();
+            state.fail(reason);
+            self.show_moving_state(state, cx);
+        }
+    }
+
+    /// Shows `state` on the open moving screen and keeps it as the window's own.
+    fn show_moving_state(&mut self, state: MovingState, cx: &mut Context<Self>) {
+        if let Some(open) = &mut self.moving {
+            open.state = state.clone();
+            open.view.update(cx, |view, cx| view.show(state, cx));
+            cx.notify();
+        }
+    }
+
     /// Takes what the moving screen says was clicked.
     fn moving_event(&mut self, event: &MovingEvent, cx: &mut Context<Self>) {
         match event {
             MovingEvent::TryAgain => {
-                if let Some(open) = &mut self.moving {
-                    open.state.retry();
-                    let state = open.state.clone();
-                    open.view.update(cx, |view, cx| view.show(state, cx));
+                if let Some(open) = &self.moving {
+                    let mut state = open.state.clone();
+                    state.retry();
+                    self.show_moving_state(state, cx);
                 }
-                cx.notify();
             }
             MovingEvent::GoBack => self.close_moving(cx),
         }
