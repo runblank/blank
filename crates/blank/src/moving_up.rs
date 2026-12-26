@@ -107,6 +107,8 @@ pub struct MoveProgress {
     pub have: u64,
     /// Whether the machine was asked to unpack what arrived.
     pub open_asked: bool,
+    /// Whether this try already went back to copy the data after the machine lost the move.
+    pub redid_copy: bool,
 }
 
 impl MoveProgress {
@@ -118,6 +120,7 @@ impl MoveProgress {
             part_bytes: 0,
             have: 0,
             open_asked: false,
+            redid_copy: false,
         }
     }
 }
@@ -656,6 +659,9 @@ impl Store {
         }
         let serial = run.serial;
         run.state.retry();
+        if let Some(progress) = &mut self.moving_up.progress {
+            progress.redid_copy = false;
+        }
         self.moving_up.finished = None;
         self.moving_up.task = None;
         let task = cx.spawn(async move |this, cx| {
@@ -1346,8 +1352,29 @@ async fn step_checking(
                         _ => Err(MovingFailure::Other),
                     };
                 }
-                if status == 409 && code == "failed" {
-                    break;
+                if (status == 409 && (code == "failed" || code == "elsewhere"))
+                    || (status == 404 && code == "no_move")
+                {
+                    let redo = this
+                        .update(cx, |store, cx| {
+                            let Some(progress) = &mut store.moving_up.progress else {
+                                return false;
+                            };
+                            if progress.redid_copy {
+                                return false;
+                            }
+                            progress.redid_copy = true;
+                            progress.move_id = None;
+                            progress.part_bytes = 0;
+                            progress.have = 0;
+                            progress.open_asked = false;
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false);
+                    if redo {
+                        return Ok(StepEnd::Next(MovingStep::CopyingData));
+                    }
                 }
                 return Err(MovingFailure::Other);
             }
