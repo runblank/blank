@@ -115,3 +115,5 @@ pub fn run(opening: Option<PathBuf>) {
         cx.activate(true);
     });
 }
+
+pub mod cloud;
