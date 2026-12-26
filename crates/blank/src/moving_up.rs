@@ -471,6 +471,7 @@ impl Store {
                     role: workspace.role,
                 })
         });
+        let was_waiting = matches!(self.moving_up.payment, Some(PaymentPoll::Waiting { .. }));
         match paid {
             Some(workspace) => {
                 self.moving_up.payment = None;
@@ -488,6 +489,9 @@ impl Store {
                         .is_none_or(|at| at.elapsed() >= PROBE_AGAIN)
                 {
                     self.start_probe(workspace, cx);
+                }
+                if was_waiting && self.moving_up.run.is_none() {
+                    self.start_move(cx);
                 }
             }
             None => {
@@ -1524,4 +1528,66 @@ async fn step_opening(
     this.update(cx, |store, cx| store.finish_move(serial, true, cx))
         .ok();
     Ok(StepEnd::Next(MovingStep::Opening))
+}
+
+/// What asking for the payment page ended with.
+pub enum CheckoutResult {
+    /// The payment page was opened in the browser.
+    Opened,
+    /// This account already has a workspace that is not closed.
+    Already,
+    /// The payment page could not be had.
+    Failed,
+}
+
+/// Asks the Cloud service for the payment page for `seats`, with the time zone of this
+/// computer's workspace, and opens it in the person's browser.
+pub fn checkout(
+    store: Entity<Store>,
+    seats: u32,
+    cx: &mut Context<BlankWindow>,
+) -> Task<CheckoutResult> {
+    cx.spawn(async move |_this, cx| {
+        let Some((link, cloud, kept, service)) = store.read_with(cx, |store, _| {
+            let config = store.sign_in_service();
+            Some((
+                store.link.clone()?,
+                store.cloud.service.clone(),
+                store.load_kept(),
+                Service::new(config.issuer, config.client),
+            ))
+        }) else {
+            return CheckoutResult::Failed;
+        };
+        let Ok(holds) = link.call::<call::Holds>(Nothing {}).await else {
+            return CheckoutResult::Failed;
+        };
+        let result = cx
+            .background_spawn(async move {
+                blank_client::block_on(async move {
+                    cloud
+                        .checkout_kept(&kept, &service, u64::from(seats), &holds.time_zone)
+                        .await
+                })
+            })
+            .await;
+        match result {
+            Ok(checkout) => {
+                let url = checkout.url;
+                let opened = cx
+                    .background_spawn(async move { blank_client::open_in_browser(&url) })
+                    .await;
+                if opened.is_ok() {
+                    CheckoutResult::Opened
+                } else {
+                    CheckoutResult::Failed
+                }
+            }
+            Err(blank_client::CallError::Already) => {
+                store.update(cx, |store, cx| store.ask_me(cx));
+                CheckoutResult::Already
+            }
+            Err(_) => CheckoutResult::Failed,
+        }
+    })
 }

@@ -1622,6 +1622,9 @@ impl BlankWindow {
 
     /// Closes Settings and shows what was under it. Does nothing while Settings is closed.
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if let Some(store) = &self.store {
+            store.update(cx, |store, cx| store.fail_payment_wait(cx));
+        }
         self.upgrade = None;
         if self.settings.take().is_some() {
             cx.notify();
@@ -1658,6 +1661,9 @@ impl BlankWindow {
 
     /// Closes the upgrade page and shows Settings again. Does nothing when it is closed.
     pub fn close_upgrade(&mut self, cx: &mut Context<Self>) {
+        if let Some(store) = &self.store {
+            store.update(cx, |store, cx| store.fail_payment_wait(cx));
+        }
         if self.upgrade.take().is_some() {
             cx.notify();
         }
@@ -1840,12 +1846,43 @@ impl BlankWindow {
     fn upgrade_event(&mut self, event: &UpgradeEvent, cx: &mut Context<Self>) {
         match event {
             UpgradeEvent::Back => self.close_upgrade(cx),
-            UpgradeEvent::Changed(state)
-            | UpgradeEvent::Continue(state)
-            | UpgradeEvent::Cancel(state) => {
+            UpgradeEvent::Changed(state) => {
                 if let Some(open) = &mut self.upgrade {
                     open.state = *state;
                     self.upgrade_seats = Some(state.seats);
+                }
+                cx.notify();
+            }
+            UpgradeEvent::Continue(state) => {
+                if let Some(open) = &mut self.upgrade {
+                    open.state = *state;
+                    self.upgrade_seats = Some(state.seats);
+                }
+                if let Some(store) = &self.store {
+                    store.update(cx, |store, cx| store.begin_payment_wait(cx));
+                    let asked = crate::moving_up::checkout(store.clone(), state.seats, cx);
+                    cx.spawn(async move |this, cx| {
+                        if matches!(asked.await, crate::moving_up::CheckoutResult::Failed) {
+                            this.update(cx, |this, cx| {
+                                if let Some(store) = &this.store {
+                                    store.update(cx, |store, cx| store.fail_payment_wait(cx));
+                                }
+                                this.fail_upgrade_payment(cx);
+                            })
+                            .ok();
+                        }
+                    })
+                    .detach();
+                }
+                cx.notify();
+            }
+            UpgradeEvent::Cancel(state) => {
+                if let Some(open) = &mut self.upgrade {
+                    open.state = *state;
+                    self.upgrade_seats = Some(state.seats);
+                }
+                if let Some(store) = &self.store {
+                    store.update(cx, |store, cx| store.cancel_payment_wait(cx));
                 }
                 cx.notify();
             }
