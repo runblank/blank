@@ -179,6 +179,8 @@ struct PendingCopy {
 enum CopyPending {
     /// Ask whether the workspace holds anything and open or ask about `path`.
     CheckHolds { path: PathBuf, origin: CopyOrigin },
+    /// Open a copy downloaded from the ended page of a business on Cloud.
+    OpenEnded { path: PathBuf },
 }
 
 /// Root view for each `blank` application window.
@@ -678,6 +680,9 @@ impl BlankWindow {
         self.waiting_copy = None;
         self.copy_origin = None;
         self.settings_problem = None;
+        if let Some(temp) = self.copy_temp.take() {
+            let _ = std::fs::remove_file(temp);
+        }
         if let Some(view) = &self.ended {
             view.update(cx, |view, cx| view.set_copy(CopyDisplay::Idle, cx));
         }
@@ -689,6 +694,9 @@ impl BlankWindow {
     fn continue_copy_action(&mut self, action: CopyPending, cx: &mut Context<Self>) {
         match action {
             CopyPending::CheckHolds { path, origin } => self.check_copy_holds(path, origin, cx),
+            CopyPending::OpenEnded { path } => {
+                self.begin_open_copy(path, true, CopyOrigin::EndedOpen, cx)
+            }
         }
     }
 
@@ -861,7 +869,7 @@ impl BlankWindow {
     fn copy_download_finished(
         &mut self,
         id: u64,
-        _purpose: DownloadPurpose,
+        purpose: DownloadPurpose,
         result: Result<restore::SavedCopy, CopyProblem>,
         cx: &mut Context<Self>,
     ) {
@@ -870,12 +878,21 @@ impl BlankWindow {
         }
         self.copy_download = None;
         match result {
-            Ok(_) => {
-                if let Some(view) = &self.ended {
-                    view.update(cx, |view, cx| view.set_copy(CopyDisplay::Saved, cx));
+            Ok(saved) => match purpose {
+                DownloadPurpose::SaveToDownloads => {
+                    if let Some(view) = &self.ended {
+                        view.update(cx, |view, cx| view.set_copy(CopyDisplay::Saved, cx));
+                    }
+                    cx.notify();
                 }
-                cx.notify();
-            }
+                DownloadPurpose::OpenOnComputer => {
+                    self.copy_temp = Some(saved.path.clone());
+                    if let Some(view) = &self.ended {
+                        view.update(cx, |view, cx| view.set_copy(CopyDisplay::Opening, cx));
+                    }
+                    self.request_copy_action(CopyPending::OpenEnded { path: saved.path }, cx);
+                }
+            },
             Err(problem) => self.ended_download_problem(problem, cx),
         }
     }
@@ -940,7 +957,9 @@ impl BlankWindow {
             EndedEvent::CheckForUpdates => self.check_for_updates(cx),
             EndedEvent::Restart => self.restart_into_update(cx),
             EndedEvent::Extra => {}
-            EndedEvent::OpenOnComputer => {}
+            EndedEvent::OpenOnComputer => {
+                self.start_ended_download(DownloadPurpose::OpenOnComputer, cx);
+            }
             EndedEvent::DownloadCopy => {
                 self.start_ended_download(DownloadPurpose::SaveToDownloads, cx);
             }
@@ -2407,6 +2426,17 @@ impl BlankWindow {
                 }
                 if !is_file {
                     this.show_toast("Blank could not find this file.", ToastTone::Bad, None, cx);
+                } else if restore::is_copy_file(&path) {
+                    if this.is_on_cloud(cx) {
+                        this.show_toast(
+                            "This is a copy of a business. It opens in the free version of Blank.",
+                            ToastTone::Plain,
+                            None,
+                            cx,
+                        );
+                    } else {
+                        this.request_copy_chosen(path, CopyOrigin::Outside, cx);
+                    }
                 } else if blank_editor_wire::FileKind::from_path(&path).is_none() {
                     this.show_toast(
                         "Blank cannot open this kind of file yet.",
