@@ -89,7 +89,8 @@ impl Stop {
 pub enum WebError {
     /// The address could not be reached, or the line broke and did not come back.
     NoConnection,
-    /// The machine is still opening; wait this many seconds.
+    /// The machine is still opening, or nothing answers there right now; wait this many
+    /// seconds.
     Starting { retry_after: u64 },
     /// The line is over for a reason waiting does not heal.
     Over(Reason),
@@ -658,7 +659,8 @@ async fn read_answer(
     let retry_after = header_u64(response.headers(), RETRY_AFTER);
     let etag = header_text(response.headers(), ETAG);
     let allow = header_text(response.headers(), ALLOW);
-    if status == 503 {
+    // The host in front of a machine says 502 or 504 itself while its server starts anew.
+    if matches!(status, 502..=504) {
         return Err(WebError::Starting {
             retry_after: retry_after.unwrap_or(1),
         });
