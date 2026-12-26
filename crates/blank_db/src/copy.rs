@@ -2129,6 +2129,10 @@ async fn apply_role_actions(
     script: &RoleScript,
 ) -> Result<String, CopyError> {
     let pool = role_pool(port, "postgres", crate::SUPERUSER, password).await?;
+    sqlx::query("CREATE DATABASE blank")
+        .execute(&pool)
+        .await
+        .map_err(|_| role_bad())?;
     for action in &script.actions {
         let sql = match action {
             RoleAction::Sql(sql) => sql,
@@ -2170,7 +2174,7 @@ async fn apply_role_actions(
             .await
             .map_err(|_| role_bad())?;
     }
-    sqlx::query("CREATE DATABASE blank OWNER blank_restore")
+    sqlx::query("ALTER DATABASE blank OWNER TO blank_restore")
         .execute(&pool)
         .await
         .map_err(|_| role_bad())?;
