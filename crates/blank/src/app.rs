@@ -2353,6 +2353,7 @@ impl BlankWindow {
                     _ => {}
                 }
             }
+            SettingsEvent::OpenCopy | SettingsEvent::ConfirmCopy | SettingsEvent::CancelCopy => {}
             SettingsEvent::ChooseLook(mode) => {
                 let mode = *mode;
                 blank_theme::Theme::set_mode(cx, mode);

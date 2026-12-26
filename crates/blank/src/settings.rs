@@ -13,6 +13,7 @@ use gpui::{
 
 use crate::ai_logo::ai_logo;
 use crate::plan::{CloudPlan, Prices};
+use crate::restore::DataState;
 use crate::store::Store;
 use crate::update::{UpdatePhase, UpdateStatus};
 
@@ -97,6 +98,12 @@ pub enum SettingsEvent {
     MoveNow,
     /// `Open` was clicked for a workspace already on Cloud.
     OpenCloud,
+    /// `Open a copy` was clicked in `Your data`.
+    OpenCopy,
+    /// `Open` was clicked for the copy that waits.
+    ConfirmCopy,
+    /// `Cancel` was clicked for the copy that waits.
+    CancelCopy,
 }
 
 /// A small bordered label shown beside a name or version.
@@ -346,6 +353,8 @@ pub struct SettingsView {
     picking_name: Option<String>,
     /// The server's words when it refused the last pick.
     pick_failure: Option<String>,
+    /// What `Your data` shows while the business is on this computer.
+    data: Option<DataState>,
     /// The toasts this view shows, such as the one that says the AI changed.
     toasts: Entity<ToastHolder>,
     /// The parts of Settings about a business on Cloud.
@@ -431,6 +440,7 @@ impl SettingsView {
             picking_adapter: None,
             picking_name: None,
             pick_failure: None,
+            data: None,
             toasts,
             cloud: crate::settings_cloud::CloudUi::new(cx),
             next_toast: 0,
@@ -475,6 +485,14 @@ impl SettingsView {
         self.paid_cloud = paid;
         self.cloud_plan = plan;
         cx.notify();
+    }
+
+    /// Shows what the `Your data` part shows, or hides it with `None`.
+    pub fn show_data(&mut self, data: Option<DataState>, cx: &mut Context<Self>) {
+        if self.data != data {
+            self.data = data;
+            cx.notify();
+        }
     }
 
     /// Shows what the box under the AI's row shows for the AI's sign-in page.
@@ -1108,6 +1126,99 @@ impl SettingsView {
                         .child(words)
                         .child(div().flex_none().child(upgrade)),
                 ),
+        )
+    }
+
+    /// The `Your data` heading and row, while the business is on this computer.
+    fn data_section(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let data = self.data.as_ref()?;
+        let colors = cx.theme().colors;
+        let open_copy = Button::new("settings-open-copy", "Open a copy")
+            .plain()
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenCopy)));
+        let row = match data {
+            DataState::Idle => self
+                .choice_row_base(cx)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child("A copy you exported from Cloud opens here."),
+                )
+                .child(div().flex_none().child(open_copy)),
+            DataState::Asking { file } => self
+                .choice_row_base(cx)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .text_body()
+                        .text_color(colors.ink)
+                        .child(format!(
+                            "Open \"{file}\"? What is in Blank now is kept in a folder on this computer."
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            Button::new("settings-copy-confirm", "Open")
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(SettingsEvent::ConfirmCopy)
+                                })),
+                        )
+                        .child(
+                            Button::new("settings-copy-cancel", "Cancel")
+                                .plain()
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(SettingsEvent::CancelCopy)
+                                })),
+                        ),
+                ),
+            DataState::Opening => self.choice_row_base(cx).child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(WorkingRing::new(WorkingRingSize::Small))
+                    .child("Opening the copy."),
+            ),
+            DataState::Problem(problem) => {
+                let mut row = self.choice_row_base(cx).child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .text_body()
+                        .text_color(colors.ink)
+                        .child(problem.words()),
+                );
+                if matches!(problem, crate::restore::CopyProblem::Newer) {
+                    row = row.child(div().flex_none().child(self.check_for_updates_button(cx)));
+                } else {
+                    row = row.child(div().flex_none().child(open_copy));
+                }
+                row
+            }
+        };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .child(self.part_heading("Your data", cx))
+                .child(row),
         )
     }
 
@@ -2005,6 +2116,9 @@ impl Render for SettingsView {
             }
         } else if let Some(plan) = self.plan_section(cx) {
             body = body.child(plan);
+        }
+        if let Some(data) = self.data_section(cx) {
+            body = body.child(data);
         }
         body = body.child(your_ai_heading).children(self.offered_rows(cx));
         if self.shows_several()
