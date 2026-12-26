@@ -380,6 +380,11 @@ const FILES: &[(i32, &str, &str)] = &[
         "0091_list_calendar_days.sql",
         include_str!("../sql/0091_list_calendar_days.sql"),
     ),
+    (
+        92,
+        "0092_people.sql",
+        include_str!("../sql/0092_people.sql"),
+    ),
 ];
 
 /// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.
