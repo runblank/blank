@@ -55,6 +55,10 @@ impl MovingStep {
 pub enum MovingFailure {
     /// The internet could not be reached.
     Internet,
+    /// The new server was not ready in time.
+    Slow,
+    /// There was not enough room on the new server.
+    Full,
     /// Something else went wrong.
     Other,
 }
@@ -366,6 +370,12 @@ impl Render for MovingView {
             let line = match reason {
                 MovingFailure::Internet => {
                     "Check your internet connection, then try again."
+                }
+                MovingFailure::Slow => {
+                    "Your server is taking longer than usual to start. Try again in a few minutes."
+                }
+                MovingFailure::Full => {
+                    "Your files need more room than your server has. Write to support@runblank.com and we'll help."
                 }
                 MovingFailure::Other => {
                     "Try again. If it keeps happening, write to support@runblank.com."
