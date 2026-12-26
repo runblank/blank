@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use crate::cloud::EndedReason;
+use crate::restore::CopyDisplay;
 use crate::update::{UpdatePhase, UpdateStatus};
 
 /// What the ended page tells the window.
@@ -22,6 +23,12 @@ pub enum EndedEvent {
     Restart,
     /// The extra button left for the owner's page was clicked.
     Extra,
+    /// `Open it on this computer` was clicked.
+    OpenOnComputer,
+    /// `Download a copy` was clicked.
+    DownloadCopy,
+    /// `Cancel` under a download was clicked.
+    CancelCopy,
 }
 
 /// A line of words and a button another part of the app may put on the ended page.
@@ -38,6 +45,7 @@ pub struct EndedView {
     reason: EndedReason,
     update: UpdateStatus,
     extra: Option<EndedExtra>,
+    copy: CopyDisplay,
     focus_handle: FocusHandle,
 }
 
@@ -56,8 +64,22 @@ impl EndedView {
             reason,
             update: UpdateStatus::default(),
             extra: None,
+            copy: CopyDisplay::Idle,
             focus_handle: cx.focus_handle(),
         }
+    }
+
+    /// Shows how fetching or opening a copy on this computer stands.
+    pub fn set_copy(&mut self, copy: CopyDisplay, cx: &mut Context<Self>) {
+        if self.copy != copy {
+            self.copy = copy;
+            cx.notify();
+        }
+    }
+
+    /// How fetching or opening a copy on this computer stands.
+    pub fn copy_state(&self) -> &CopyDisplay {
+        &self.copy
     }
 
     /// Shows `reason` on the page.
@@ -152,7 +174,7 @@ impl Render for EndedView {
             ),
             EndedReason::ClosedOwner => (
                 "Your Cloud plan has ended.",
-                "Your data is kept for 90 days after the last day.",
+                "Your data is kept for 90 days after the last day. You can go on with it on this computer for free.",
             ),
             EndedReason::OtherVersion => (
                 "Update Blank to go on.",

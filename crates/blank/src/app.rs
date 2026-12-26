@@ -587,6 +587,7 @@ impl BlankWindow {
             EndedEvent::CheckForUpdates => self.check_for_updates(cx),
             EndedEvent::Restart => self.restart_into_update(cx),
             EndedEvent::Extra => {}
+            EndedEvent::OpenOnComputer | EndedEvent::DownloadCopy | EndedEvent::CancelCopy => {}
         }
     }
 
