@@ -1944,6 +1944,32 @@ impl BlankWindow {
         cx.notify();
     }
 
+    /// Shows the file `value` of the row `at` from Cloud in the window's editor view.
+    pub fn show_cloud_file(&mut self, at: &SheetRef, value: &str, cx: &mut Context<Self>) {
+        if self.file.as_ref().is_some_and(|open| {
+            let view = open.view.read(cx);
+            view.row_file()
+                .is_some_and(|(row, shown)| row == at && shown == value)
+        }) {
+            return;
+        }
+        tracing::info!("a Cloud row's file opened in the editor view");
+        let back = self.back_title(cx);
+        let view = cx.new(|cx| FileView::cloud(back, at, value, cx));
+        let events = cx.subscribe(&view, |this, _, event: &FileEvent, cx| {
+            this.file_event(event, cx);
+        });
+        self.file = Some(ShownFile {
+            view,
+            _events: events,
+        });
+        if self.file_work_active {
+            self.lock_shown_file(cx);
+        }
+        self.send_waiting_ask(cx);
+        cx.notify();
+    }
+
     /// Shows a new file at `path` in the window's file screen, which makes it as an empty file
     /// before opening it.
     pub(crate) fn show_new_file(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -3449,6 +3475,7 @@ impl BlankWindow {
             SheetEvent::Told { words, tone, undo } => this.told(words.clone(), *tone, *undo, cx),
             SheetEvent::OpenAddress { kind, value } => this.open_address(*kind, value, cx),
             SheetEvent::OpenFile { path } => this.open_file(path, cx),
+            SheetEvent::OpenRowFile { at, value } => this.show_cloud_file(at, value, cx),
         });
         self.sheets.push(OpenSheet {
             at,

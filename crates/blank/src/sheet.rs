@@ -44,6 +44,8 @@ pub enum SheetEvent {
     OpenAddress { kind: FieldKind, value: String },
     /// A file was asked to be opened.
     OpenFile { path: std::path::PathBuf },
+    /// A row's file on Cloud was asked to be opened.
+    OpenRowFile { at: SheetRef, value: String },
 }
 
 enum State {
@@ -525,9 +527,17 @@ impl SheetView {
                     .then_some(index)
             })
             .collect();
+        let on_cloud = self
+            .store
+            .as_ref()
+            .is_some_and(|store| store.read(cx).is_on_cloud());
         self.files.retain(|index, _| file_indices.contains(index));
         for &index in &file_indices {
-            let missing = crate::file_field::is_missing(&sheet.fields[index].value);
+            let missing = if on_cloud {
+                sheet.fields[index].missing
+            } else {
+                crate::file_field::is_missing(&sheet.fields[index].value)
+            };
             self.files
                 .entry(index)
                 .and_modify(|state| state.missing = missing)
@@ -2625,6 +2635,18 @@ impl SheetView {
         else {
             return;
         };
+        let on_cloud = self
+            .store
+            .as_ref()
+            .is_some_and(|store| store.read(cx).is_on_cloud());
+        if on_cloud {
+            if !value.is_empty()
+                && let Some(at) = self.origin.clone()
+            {
+                cx.emit(SheetEvent::OpenRowFile { at, value });
+            }
+            return;
+        }
         match crate::file_field::path_for(&value) {
             Some(path) if path.is_file() => cx.emit(SheetEvent::OpenFile { path }),
             _ if !value.is_empty() => {
