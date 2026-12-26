@@ -43,7 +43,7 @@ const SETUP_STOP_WAIT: Duration = Duration::from_secs(10);
 pub(crate) const KEPT_TURNS: u32 = 8;
 
 /// How long a running turn may go without a sign of life from its AI before it is quiet.
-const QUIET_AFTER: Duration = Duration::from_secs(180);
+pub(crate) const QUIET_AFTER: Duration = Duration::from_secs(180);
 
 /// What the server knows of a running turn's signs of life.
 pub(crate) struct Signs {
@@ -59,7 +59,7 @@ pub(crate) struct Signs {
 
 /// Whether a turn that last showed life at `last` is quiet at `now`, with `open` calls to
 /// Blank's tools open. While a call is open the turn is not quiet.
-fn is_quiet(last: Instant, now: Instant, open: usize) -> bool {
+pub(crate) fn is_quiet(last: Instant, now: Instant, open: usize) -> bool {
     open == 0 && now.saturating_duration_since(last) >= QUIET_AFTER
 }
 
@@ -1386,46 +1386,13 @@ impl Shared {
     /// When the running turn with this id is next to be judged quiet, or `None` while it is
     /// already quiet, has a call to Blank's tools open, or is not running.
     pub(crate) fn silence_deadline(&self, turn: i64) -> Option<Instant> {
-        let turns = self.local.turns.lock().unwrap();
-        let known = turns.iter().find(|known| known.id == turn)?;
-        if known.state != TurnState::Running || known.quiet.is_some() {
-            return None;
-        }
-        let signs = self.local.signs.lock().unwrap();
-        let signs = signs.get(&turn)?;
-        if signs.open > 0 {
-            None
-        } else {
-            Some(signs.last + QUIET_AFTER)
-        }
+        self.local.silence_deadline(turn)
     }
-
-    /// Makes the turn with this id quiet if 180 seconds have passed without a sign of life
-    /// and no call to Blank's tools is open, and tells the app.
+    /// Makes the turn with this id quiet if no sign of life came for a while, and tells the
+    /// app.
     pub(crate) fn judge_quiet(&self, turn: i64) {
-        let at = {
-            let mut turns = self.local.turns.lock().unwrap();
-            let Some(known) = turns.iter_mut().find(|known| known.id == turn) else {
-                return;
-            };
-            if known.state != TurnState::Running || known.quiet.is_some() {
-                return;
-            }
-            let all = self.local.signs.lock().unwrap();
-            let Some(signs) = all.get(&turn) else {
-                return;
-            };
-            if !is_quiet(signs.last, Instant::now(), signs.open) {
-                return;
-            }
-            let at = signs.at;
-            known.quiet = Some(at);
-            at
-        };
-        tracing::info!(turn, quiet = at, "a turn's AI has gone quiet");
-        self.tell_status();
+        self.local.judge_quiet(self, turn);
     }
-
     /// Sets the plan of the turn with this id, keeping the tick of a step whose name was
     /// done before, and tells the app.
     pub(crate) fn set_plan(&self, id: i64, names: Vec<String>) {

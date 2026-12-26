@@ -1,6 +1,8 @@
 //! One person's own part of what the server holds: their notices and the windows they
 //! have open.
-use crate::shared::{KEPT_TURNS, Shared, Signs, StepTicked, rank, unix_secs};
+use crate::shared::{
+    KEPT_TURNS, QUIET_AFTER, Shared, Signs, StepTicked, is_quiet, rank, unix_secs,
+};
 use crate::tried::TriedChanges;
 use blank_core::{Turn, TurnPreview, TurnState};
 use blank_db::Database;
@@ -188,6 +190,47 @@ impl Person {
             tracing::info!(turn, "a turn's AI showed a sign of life");
             shared.tell_status();
         }
+    }
+    /// When the running turn with this id is next to be judged quiet, or `None` while it is
+    /// already quiet, has a call to Blank's tools open, or is not running.
+    pub(crate) fn silence_deadline(&self, turn: i64) -> Option<Instant> {
+        let turns = self.turns.lock().unwrap();
+        let known = turns.iter().find(|known| known.id == turn)?;
+        if known.state != TurnState::Running || known.quiet.is_some() {
+            return None;
+        }
+        let signs = self.signs.lock().unwrap();
+        let signs = signs.get(&turn)?;
+        if signs.open > 0 {
+            None
+        } else {
+            Some(signs.last + QUIET_AFTER)
+        }
+    }
+    /// Makes the turn with this id quiet if no sign of life came for a while and no call to
+    /// Blank's tools is open, and tells the app.
+    pub(crate) fn judge_quiet(&self, shared: &Shared, turn: i64) {
+        let at = {
+            let mut turns = self.turns.lock().unwrap();
+            let Some(known) = turns.iter_mut().find(|known| known.id == turn) else {
+                return;
+            };
+            if known.state != TurnState::Running || known.quiet.is_some() {
+                return;
+            }
+            let all = self.signs.lock().unwrap();
+            let Some(signs) = all.get(&turn) else {
+                return;
+            };
+            if !is_quiet(signs.last, Instant::now(), signs.open) {
+                return;
+            }
+            let at = signs.at;
+            known.quiet = Some(at);
+            at
+        };
+        tracing::info!(turn, quiet = at, "a turn's AI has gone quiet");
+        shared.tell_status();
     }
     /// Marks step `step`, counted from 1, of the plan of the turn with this id done. Says
     /// what it did.
