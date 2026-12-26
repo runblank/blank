@@ -344,6 +344,8 @@ pub struct SettingsView {
     pick_failure: Option<String>,
     /// The toasts this view shows, such as the one that says the AI changed.
     toasts: Entity<ToastHolder>,
+    /// The parts of Settings about a business on Cloud.
+    pub(crate) cloud: crate::settings_cloud::CloudUi,
     /// The next id to give a toast.
     next_toast: u64,
     /// What the box under the AI's row shows for the AI's sign-in page.
@@ -422,6 +424,7 @@ impl SettingsView {
             picking_name: None,
             pick_failure: None,
             toasts,
+            cloud: crate::settings_cloud::CloudUi::new(cx),
             next_toast: 0,
             code_box: CodeBox::default(),
             code_input: None,
@@ -436,6 +439,15 @@ impl SettingsView {
         self.sync_model_control(cx);
         self.sync_effort_control(cx);
         cx.notify();
+    }
+
+    /// Shows what the store knows about the business on Cloud.
+    pub fn show_cloud(
+        &mut self,
+        snapshot: crate::settings_cloud::CloudSettingsView,
+        cx: &mut Context<Self>,
+    ) {
+        self.cloud.show_cloud(snapshot, cx);
     }
 
     /// Shows what the box under the AI's row shows for the AI's sign-in page.
@@ -1881,7 +1893,11 @@ impl Render for SettingsView {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
-        if let Some(plan) = self.plan_section(cx) {
+        if self.cloud.on_cloud() {
+            if self.cloud.is_owner() {
+                body = body.child(self.cloud.plan_section(window, cx));
+            }
+        } else if let Some(plan) = self.plan_section(cx) {
             body = body.child(plan);
         }
         body = body.child(your_ai_heading).children(self.offered_rows(cx));

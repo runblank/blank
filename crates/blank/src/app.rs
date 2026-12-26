@@ -742,8 +742,12 @@ impl BlankWindow {
                 cx.dismiss_system_notification(attention::NOTIFICATION_TAG)
                     .detach();
                 if let Some(store) = this.store.clone() {
+                    let settings_open = this.settings.is_some();
                     store.update(cx, |store, cx| {
                         store.came_to_front(cx);
+                        if settings_open {
+                            store.cloud_refresh(cx);
+                        }
                         let look_again = store
                             .ai()
                             .is_some_and(|standing| standing.state != AiState::Ready);
@@ -1498,8 +1502,15 @@ impl BlankWindow {
             return;
         }
         let values = self.settings_values(cx);
+        let cloud = self
+            .store
+            .as_ref()
+            .map(|store| store.read(cx).cloud_snapshot());
         if let Some(open) = &self.settings {
             open.view.update(cx, |view, cx| view.show(values, cx));
+            if let Some(cloud) = cloud {
+                open.view.update(cx, |view, cx| view.show_cloud(cloud, cx));
+            }
             if let Some(store) = &self.store {
                 let store = store.read(cx);
                 let code_box = CodeBox {
@@ -1576,6 +1587,7 @@ impl BlankWindow {
             store.update(cx, |store, cx| {
                 store.look_again(cx);
                 store.ask_prices(cx);
+                store.cloud_refresh(cx);
             });
         }
         let back = self.back_title(cx);
