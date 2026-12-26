@@ -167,6 +167,20 @@ pub enum CopyOrigin {
     Outside,
 }
 
+/// A copy action that waits for the open file to save before it goes on.
+struct PendingCopy {
+    /// What to do once the file is saved.
+    action: CopyPending,
+    /// The number that tells this waiting action from a later one.
+    wait: u64,
+}
+
+/// What goes on once the open file is saved before a copy opens.
+enum CopyPending {
+    /// Ask whether the workspace holds anything and open or ask about `path`.
+    CheckHolds { path: PathBuf, origin: CopyOrigin },
+}
+
 /// Root view for each `blank` application window.
 pub struct BlankWindow {
     workspace: Workspace,
@@ -310,6 +324,10 @@ pub struct BlankWindow {
     copy_download: Option<CopyDownload>,
     /// The next number to give a copy download.
     next_copy_download: u64,
+    /// Opening a copy waits for the open file to save before it goes on.
+    pending_copy: Option<PendingCopy>,
+    /// The next number to give a copy waiting for a save.
+    next_copy_wait: u64,
     /// Counts changes of the business the window shows, so state from an earlier one goes.
     world: u64,
     /// The page shown when the Cloud workspace ended, when one is shown.
@@ -480,6 +498,8 @@ impl BlankWindow {
             copy_temp: None,
             copy_download: None,
             next_copy_download: 0,
+            pending_copy: None,
+            next_copy_wait: 0,
             world: 0,
             ended: None,
             _ended_events: None,
@@ -607,11 +627,69 @@ impl BlankWindow {
 
     /// Starts opening a copy file that was chosen in Settings or came from outside.
     fn request_copy_chosen(&mut self, path: PathBuf, origin: CopyOrigin, cx: &mut Context<Self>) {
-        if self.copy_origin.is_some() {
+        if self.pending_copy.is_some() || self.copy_origin.is_some() {
             return;
         }
         self.settings_problem = None;
-        self.check_copy_holds(path, origin, cx);
+        self.request_copy_action(CopyPending::CheckHolds { path, origin }, cx);
+    }
+
+    /// Stops the AI's request, saves the open file when it has changes, and goes on with
+    /// `action`.
+    fn request_copy_action(&mut self, action: CopyPending, cx: &mut Context<Self>) {
+        self.stop_request(cx);
+        if let Some(store) = self.store.clone() {
+            store.update(cx, |store, cx| store.stop_all(cx));
+        }
+        let saving = self.file.as_ref().and_then(|open| {
+            let view = open.view.read(cx);
+            (view.is_open() && view.needs_save()).then(|| open.view.clone())
+        });
+        if let Some(view) = saving {
+            let wait = self.next_copy_wait;
+            self.next_copy_wait = self.next_copy_wait.wrapping_add(1);
+            self.pending_copy = Some(PendingCopy { action, wait });
+            view.update(cx, |view, cx| view.save_now(cx));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                this.update(cx, |this, cx| this.copy_save_timeout(wait, cx))
+                    .ok();
+            })
+            .detach();
+        } else {
+            self.continue_copy_action(action, cx);
+        }
+    }
+
+    /// Goes on with a copy action when the open file took too long to say it saved.
+    fn copy_save_timeout(&mut self, wait: u64, cx: &mut Context<Self>) {
+        if self
+            .pending_copy
+            .as_ref()
+            .is_some_and(|pending| pending.wait == wait)
+            && let Some(pending) = self.pending_copy.take()
+        {
+            self.continue_copy_action(pending.action, cx);
+        }
+    }
+
+    /// Gives up a copy action because the open file could not be saved.
+    fn copy_action_unsaved(&mut self, cx: &mut Context<Self>) {
+        self.waiting_copy = None;
+        self.copy_origin = None;
+        self.settings_problem = None;
+        if let Some(view) = &self.ended {
+            view.update(cx, |view, cx| view.set_copy(CopyDisplay::Idle, cx));
+        }
+        self.refresh_settings(cx);
+        self.show_toast("Blank could not save this file.", ToastTone::Bad, None, cx);
+    }
+
+    /// Goes on with a copy action once the open file is saved.
+    fn continue_copy_action(&mut self, action: CopyPending, cx: &mut Context<Self>) {
+        match action {
+            CopyPending::CheckHolds { path, origin } => self.check_copy_holds(path, origin, cx),
+        }
     }
 
     /// Asks whether the workspace holds anything, then opens `path` or asks about it.
@@ -2470,6 +2548,13 @@ impl BlankWindow {
                 }
                 self.restart_asked = false;
                 self.show_toast("Blank could not save this file.", ToastTone::Bad, None, cx);
+            }
+        }
+        if let Some(pending) = self.pending_copy.take() {
+            if saved {
+                self.continue_copy_action(pending.action, cx);
+            } else {
+                self.copy_action_unsaved(cx);
             }
         }
     }
