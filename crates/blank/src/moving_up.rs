@@ -643,6 +643,7 @@ async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
             MovingStep::CheckingPayment => step_checking_payment(&this, cx, serial).await,
             MovingStep::StartingServer => step_starting_server(&this, cx, serial).await,
             MovingStep::CopyingData => step_copying_data(&this, cx, serial).await,
+            MovingStep::CopyingFiles => step_copying_files(&this, cx, serial).await,
             _ => return,
         };
         match result {
@@ -1040,4 +1041,113 @@ async fn step_copying_data(
     } else {
         MovingStep::Checking
     }))
+}
+
+fn files_copied(packed: &blank_protocol::Packed, have: u64) -> u64 {
+    if packed.files == 0 {
+        return 0;
+    }
+    let stretch = packed.bytes.saturating_sub(packed.files_from);
+    if stretch == 0 {
+        return packed.files;
+    }
+    let done = have.saturating_sub(packed.files_from).min(stretch);
+    ((u128::from(done) * u128::from(packed.files)) / u128::from(stretch)) as u64
+}
+
+async fn step_copying_files(
+    this: &WeakEntity<Store>,
+    cx: &mut AsyncApp,
+    serial: u64,
+) -> Result<StepEnd, MovingFailure> {
+    let packed = ensure_packed(this, cx, serial).await?;
+    let machine = machine_for(this, cx, serial).ok_or(MovingFailure::Other)?;
+    let (mut id, mut have, mut part_bytes) =
+        match ask_move_in(&machine, packed.bytes, &packed.sha256).await {
+            MoveAnswer::Ready(id, have, part_bytes) => (id, have, part_bytes.max(1)),
+            MoveAnswer::NotEmpty => return Ok(StepEnd::NotEmpty),
+            MoveAnswer::Full => return Err(MovingFailure::Full),
+            _ => return Err(MovingFailure::Other),
+        };
+    let end = packed.bytes;
+    let mut last_gain = Instant::now();
+    let mut wait = Duration::from_millis(300);
+    let mut not_empty = false;
+    let outcome: Result<(), MovingFailure> = async {
+        while have < end {
+            this.update(cx, |store, cx| {
+                if let Some(run) = store.moving_up.run.as_mut().filter(|r| r.serial == serial) {
+                    run.state
+                        .set_files(files_copied(&packed, have), packed.files);
+                }
+                if let Some(progress) = &mut store.moving_up.progress {
+                    progress.move_id = Some(id.clone());
+                    progress.part_bytes = part_bytes;
+                    progress.have = have;
+                }
+                cx.notify();
+            })
+            .ok();
+            let length = part_bytes.min(end - have);
+            match send_part(&machine, &id, &packed.path, have, length).await {
+                MoveAnswer::Have(next) => {
+                    let next = next.min(end).max(have);
+                    if next > have {
+                        last_gain = Instant::now();
+                        wait = Duration::from_millis(300);
+                    }
+                    have = next;
+                }
+                MoveAnswer::NotEmpty => {
+                    not_empty = true;
+                    break;
+                }
+                MoveAnswer::Full => return Err(MovingFailure::Full),
+                MoveAnswer::Retry | MoveAnswer::Other | MoveAnswer::Ready(..) => {
+                    if last_gain.elapsed() >= COPY_STALL {
+                        return Err(MovingFailure::Internet);
+                    }
+                    cx.background_executor().timer(wait).await;
+                    wait = (wait * 2).min(Duration::from_secs(2));
+                    match ask_move_in(&machine, packed.bytes, &packed.sha256).await {
+                        MoveAnswer::Ready(now_id, now_have, now_part) => {
+                            id = now_id;
+                            part_bytes = now_part.max(1);
+                            if now_have > have {
+                                have = now_have.min(end);
+                                last_gain = Instant::now();
+                                wait = Duration::from_millis(300);
+                            }
+                        }
+                        MoveAnswer::NotEmpty => {
+                            not_empty = true;
+                            break;
+                        }
+                        MoveAnswer::Full => return Err(MovingFailure::Full),
+                        _ => {}
+                    }
+                    if last_gain.elapsed() >= COPY_STALL {
+                        return Err(MovingFailure::Internet);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    .await;
+    outcome?;
+    if not_empty {
+        return Ok(StepEnd::NotEmpty);
+    }
+    this.update(cx, |store, cx| {
+        if let Some(run) = store.moving_up.run.as_mut().filter(|r| r.serial == serial) {
+            run.state.set_files(packed.files, packed.files);
+        }
+        if let Some(progress) = &mut store.moving_up.progress {
+            progress.have = have;
+        }
+        cx.notify();
+    })
+    .ok();
+    Ok(StepEnd::Next(MovingStep::Checking))
 }
