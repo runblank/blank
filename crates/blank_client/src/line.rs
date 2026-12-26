@@ -6,11 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use anyhow::Context as _;
 use blank_protocol::{Method, Nothing};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::connect_async_with_config;
 
-use crate::connection::{self, Notices};
+use crate::connection::{self, KeepAlive, Notices};
 
 /// One place to open a line to, with the pass it shows. It has no `Debug`, so that the
 /// pass is never printed by accident.
@@ -151,6 +153,36 @@ pub struct Line {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+impl Line {
+    pub fn start<P: Passes>(passes: P, waits: Waits) -> anyhow::Result<(Line, Updates)> {
+        let (stop, stopped) = oneshot::channel();
+        let (updates, heard) = mpsc::unbounded_channel();
+        let thread = std::thread::Builder::new()
+            .name("blank-line".to_string())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        tracing::error!(%error, "the line's runtime could not start");
+                        return;
+                    }
+                };
+                runtime.block_on(run(passes, waits, updates, stopped));
+            })
+            .context("start the line's thread")?;
+        Ok((
+            Line {
+                stop: Some(stop),
+                thread: Some(thread),
+            },
+            heard,
+        ))
+    }
+}
+
 impl Drop for Line {
     fn drop(&mut self) {
         if let Some(stop) = self.stop.take() {
@@ -159,5 +191,120 @@ impl Drop for Line {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+async fn run<P: Passes>(
+    mut passes: P,
+    waits: Waits,
+    updates: mpsc::UnboundedSender<Update>,
+    mut stop: oneshot::Receiver<()>,
+) {
+    let start = Instant::now();
+    if updates.send(Update::Trying { since: start }).is_err() {
+        return;
+    }
+    let mut current: Option<Place> = None;
+    loop {
+        let place = match current.clone() {
+            Some(place) => place,
+            None => {
+                let answer = tokio::select! {
+                    _ = &mut stop => return,
+                    answer = passes.next() => answer,
+                };
+                match answer {
+                    PassAnswer::Place(place) => {
+                        current = Some(place.clone());
+                        place
+                    }
+                    PassAnswer::Unreachable => {
+                        if !wait_for(waits.backoff[0], &mut stop).await {
+                            return;
+                        }
+                        continue;
+                    }
+                    PassAnswer::Starting { seconds } => {
+                        if !wait_for(Duration::from_secs(seconds), &mut stop).await {
+                            return;
+                        }
+                        continue;
+                    }
+                    PassAnswer::Stop(reason) => {
+                        let _ = updates.send(Update::Over(reason));
+                        return;
+                    }
+                }
+            }
+        };
+
+        let built = connection::websocket_address(&place.address).and_then(|address| {
+            connection::request(&address, &place.pass, place.cookie.as_deref()).ok()
+        });
+        let Some(request) = built else {
+            if !wait_for(waits.backoff[0], &mut stop).await {
+                return;
+            }
+            continue;
+        };
+
+        let attempt = tokio::select! {
+            _ = &mut stop => return,
+            attempt = tokio::time::timeout(
+                waits.connect,
+                connect_async_with_config(request, Some(connection::socket_config()), false),
+            ) => attempt,
+        };
+        let socket = match attempt {
+            Ok(Ok((socket, _))) => socket,
+            _ => {
+                if !wait_for(waits.backoff[0], &mut stop).await {
+                    return;
+                }
+                continue;
+            }
+        };
+
+        let pipe = connection::pipe();
+        let (close, closed) = oneshot::channel();
+        let keep = KeepAlive {
+            ping_after: waits.ping_after,
+            dead_after: waits.dead_after,
+            look_every: waits.look_every,
+        };
+        let mut talker = tokio::spawn(connection::talk(
+            socket,
+            pipe.asked,
+            pipe.tell,
+            Some(closed),
+            Some(keep),
+        ));
+        if updates
+            .send(Update::Open {
+                connection: pipe.connection,
+                notices: pipe.notices,
+            })
+            .is_err()
+        {
+            drop(close);
+            return;
+        }
+        let _close = close;
+        tokio::select! {
+            _ = &mut stop => return,
+            _ = &mut talker => {}
+        }
+        let _ = updates.send(Update::Lost);
+        let _ = updates.send(Update::Trying {
+            since: Instant::now(),
+        });
+        return;
+    }
+}
+
+async fn wait_for(delay: Duration, stop: &mut oneshot::Receiver<()>) -> bool {
+    tokio::select! {
+        _ = &mut *stop => false,
+        _ = tokio::time::sleep(delay) => true,
     }
 }
