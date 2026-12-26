@@ -3,13 +3,26 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, Postgres, Transaction};
 
 use crate::{
     Account, Database, IDLE_TIMEOUT, PersonLease, PersonSlot, quote_identifier, quote_literal,
 };
 
 const LOGIN_LIMIT: usize = 40;
+
+/// The lock every change to the workspace's people takes, so two arrivals or two teams
+/// never race.
+const PEOPLE_LOCK: i64 = 0x0062_6c61_6e6b;
+
+/// How a good pass for a seat found the person it belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    /// The login the pass works as.
+    Here(String),
+    /// The pass was made before the person it names left.
+    Refused,
+}
 fn clean_email(raw: &str) -> anyhow::Result<String> {
     let email = raw.trim().to_lowercase();
     let mut parts = email.split('@');
@@ -141,6 +154,48 @@ fn person_from_row(row: PersonRow) -> anyhow::Result<Person> {
     })
 }
 
+/// Serializes every change to the workspace's people in one transaction.
+async fn lock_people(tx: &mut Transaction<'_, Postgres>) -> anyhow::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(PEOPLE_LOCK)
+        .execute(&mut **tx)
+        .await
+        .context("lock the workspace's people")?;
+    Ok(())
+}
+
+/// Makes a login with no password, its comment the email it was made for.
+async fn make_login(
+    tx: &mut Transaction<'_, Postgres>,
+    login: &str,
+    email: &str,
+) -> anyhow::Result<()> {
+    sqlx::query("SET LOCAL ROLE org")
+        .execute(&mut **tx)
+        .await
+        .context("switch to org to make the login")?;
+    sqlx::query(AssertSqlSafe(format!(
+        "CREATE ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION",
+        quote_identifier(login)
+    )))
+    .execute(&mut **tx)
+    .await
+    .context("make the login")?;
+    sqlx::query(AssertSqlSafe(format!(
+        "COMMENT ON ROLE {} IS {}",
+        quote_identifier(login),
+        quote_literal(email)
+    )))
+    .execute(&mut **tx)
+    .await
+    .context("write the login's comment")?;
+    sqlx::query("RESET ROLE")
+        .execute(&mut **tx)
+        .await
+        .context("switch back from org")?;
+    Ok(())
+}
+
 impl Database {
     /// The people of the workspace: the owner first, then the others in the order they
     /// were invited, each with their login, email, name and which kind of person they are.
@@ -188,6 +243,7 @@ impl Database {
                 .begin()
                 .await
                 .context("begin the invitation")?;
+            lock_people(&mut tx).await?;
             let owner_email: Option<String> =
                 sqlx::query_scalar("SELECT lower(email) FROM blank_core.owner WHERE id")
                     .fetch_optional(&mut *tx)
@@ -266,29 +322,7 @@ impl Database {
             .into_iter()
             .collect();
             let login = login_name(&email, &taken);
-            sqlx::query("SET LOCAL ROLE org")
-                .execute(&mut *tx)
-                .await
-                .context("switch to org to make the login")?;
-            sqlx::query(AssertSqlSafe(format!(
-                "CREATE ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION",
-                quote_identifier(&login)
-            )))
-            .execute(&mut *tx)
-            .await
-            .context("make the login")?;
-            sqlx::query(AssertSqlSafe(format!(
-                "COMMENT ON ROLE {} IS {}",
-                quote_identifier(&login),
-                quote_literal(&email)
-            )))
-            .execute(&mut *tx)
-            .await
-            .context("write the login's comment")?;
-            sqlx::query("RESET ROLE")
-                .execute(&mut *tx)
-                .await
-                .context("switch back from org")?;
+            make_login(&mut tx, &login, &email).await?;
             sqlx::query("INSERT INTO blank_core.people (login, email) VALUES ($1, $2)")
                 .bind(&login)
                 .bind(&email)
@@ -447,6 +481,7 @@ impl Database {
                 .begin()
                 .await
                 .context("begin taking the person off")?;
+            lock_people(&mut tx).await?;
             let left: Option<bool> = sqlx::query_scalar(
                 "SELECT left_at IS NOT NULL FROM blank_core.people \
                   WHERE login = $1 FOR UPDATE",
