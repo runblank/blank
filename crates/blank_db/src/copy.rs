@@ -1480,6 +1480,52 @@ fn write_private(path: &Path, bytes: &[u8], what: &str) -> Result<(), CopyError>
         .map_err(|error| CopyError::Failed(format!("write {what}: {error}")))
 }
 
+fn acl_list(archive: &[u8]) -> Result<String, CopyError> {
+    let text = std::str::from_utf8(archive).map_err(|_| role_bad())?;
+    let mut out = String::new();
+    for line in text.lines() {
+        let Some((_, rest)) = line.split_once("; ") else {
+            continue;
+        };
+        let mut parts = rest.splitn(3, ' ');
+        let _catalog = parts.next();
+        let _oid = parts.next();
+        let Some(desc) = parts.next() else {
+            continue;
+        };
+        if desc.starts_with("ACL ") || desc.starts_with("DEFAULT ACL ") {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    Ok(out)
+}
+
+fn acl_script(sql: &[u8]) -> Result<String, CopyError> {
+    let text = std::str::from_utf8(sql).map_err(|_| role_bad())?;
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("\\restrict ") || trimmed.starts_with("\\unrestrict ") {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("SET SESSION AUTHORIZATION ")
+            && let Some(name) = rest.trim_end().strip_suffix(';')
+        {
+            out.push_str("SET ROLE ");
+            out.push_str(name);
+            out.push_str(";\n");
+            continue;
+        }
+        if trimmed.trim_end() == "RESET SESSION AUTHORIZATION;" {
+            out.push_str("RESET ROLE;\n");
+            continue;
+        }
+        out.push_str(line);
+    }
+    Ok(out)
+}
+
 /// Brings the roles and database of an unpacked copy into a workspace folder.
 fn restore_database(
     workspace: &Path,
@@ -1509,7 +1555,7 @@ fn restore_database(
         port,
         &["-d", "blank", "--exit-on-error", "--no-acl"],
     );
-    args.push(dump.into_os_string());
+    args.push(dump.clone().into_os_string());
     capture(
         bin.join("pg_restore"),
         args,
@@ -1517,6 +1563,41 @@ fn restore_database(
         "restore the database",
         stop,
     )?;
+    let listed = capture(
+        bin.join("pg_restore"),
+        vec![OsString::from("-l"), dump.clone().into_os_string()],
+        &restore_password,
+        "list the rights",
+        stop,
+    )?;
+    let list = acl_list(&listed)?;
+    if !list.is_empty() {
+        let list_path = workspace.join(".copy").join("acl.list");
+        write_private(&list_path, list.as_bytes(), "acl.list")?;
+        let sql = capture(
+            bin.join("pg_restore"),
+            vec![
+                OsString::from("-L"),
+                list_path.into_os_string(),
+                OsString::from("-f"),
+                OsString::from("-"),
+                dump.into_os_string(),
+            ],
+            &restore_password,
+            "write the rights",
+            stop,
+        )?;
+        let sql = acl_script(&sql)?;
+        runtime.block_on(async {
+            let pool = role_pool(port, "blank", "blank_restore", &restore_password).await?;
+            sqlx::raw_sql(AssertSqlSafe(sql))
+                .execute(&pool)
+                .await
+                .map_err(|_| role_bad())?;
+            pool.close().await;
+            Ok::<_, CopyError>(())
+        })?;
+    }
     progress(CopyProgress::Checking);
     runtime.block_on(verify_restored(port, &restore_password, manifest, &roles))?;
     runtime.block_on(async {
