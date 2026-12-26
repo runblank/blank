@@ -88,4 +88,48 @@ impl Database {
             Ok(OwnerClaim::OtherOwner { email })
         })
     }
+
+    /// Makes `account` the owner of the workspace, whoever owned it before.
+    pub fn set_owner(
+        &self,
+        account: Account,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            sqlx::query(
+                "INSERT INTO blank_core.owner (id, account, email, name) \
+                 VALUES (true, $1, $2, $3) \
+                 ON CONFLICT (id) DO UPDATE \
+                 SET account = excluded.account, email = excluded.email, name = excluded.name",
+            )
+            .bind(&account.id)
+            .bind(&account.email)
+            .bind(&account.name)
+            .execute(db.core())
+            .await
+            .context("set the workspace owner")?;
+            Ok(())
+        })
+    }
+
+    /// Whether a change was ever approved in this workspace, or is approved now.
+    pub fn has_approved_change(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let found: bool = sqlx::query_scalar(
+                "SELECT EXISTS ( \
+                     SELECT 1 FROM blank_core.audit_log \
+                      WHERE action IN ('proposal.approved', 'migration.applied', 'change.applied') \
+                   ) OR EXISTS (SELECT 1 FROM blank_core.proposals WHERE status = 'approved') \
+                     OR EXISTS (SELECT 1 FROM blank_core.migrations WHERE status = 'applied') \
+                     OR EXISTS (SELECT 1 FROM blank_core.hand_changes WHERE applied)",
+            )
+            .fetch_one(db.core())
+            .await
+            .context("ask whether a change was ever approved")?;
+            Ok(found)
+        })
+    }
 }

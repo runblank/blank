@@ -528,3 +528,28 @@ mod tests {
         assert_eq!(serde_json::from_value::<AiSetup>(written).unwrap(), setup);
     }
 }
+
+/// Whether the workspace holds anything yet, and the time zone this server works in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldsState {
+    /// Whether there is anything here yet: an approved change, a table of the business or
+    /// a file.
+    pub holds: bool,
+    /// The time zone this server works in, as the tz database names it.
+    pub time_zone: String,
+}
+
+/// The copy file a pack made of the whole business.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Packed {
+    /// Where the copy file is kept.
+    pub path: String,
+    /// How many bytes the copy file is.
+    pub bytes: u64,
+    /// The SHA-256 of the copy file, in lower-case hex.
+    pub sha256: String,
+    /// How many files the copy holds.
+    pub files: u64,
+    /// How many bytes of the copy file come before the first file it holds.
+    pub files_from: u64,
+}

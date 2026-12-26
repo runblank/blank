@@ -413,3 +413,33 @@ impl Method for Export {
     type Params = Nothing;
     type Answer = crate::ExportReady;
 }
+
+/// Whether the workspace holds anything yet and which time zone this server works in. Only
+/// the owner may ask.
+pub struct Holds;
+
+impl Method for Holds {
+    const NAME: &'static str = "holds";
+    type Params = Nothing;
+    type Answer = crate::HoldsState;
+}
+
+/// Gets the whole business ready to be moved. Only on the app's own server, and only the
+/// owner may ask.
+pub struct PackUp;
+
+impl Method for PackUp {
+    const NAME: &'static str = "pack_up";
+    type Params = Nothing;
+    type Answer = crate::Packed;
+}
+
+/// Lets the business work again and removes the copy file a pack made. Only on the app's
+/// own server, and only the owner may ask.
+pub struct CarryOn;
+
+impl Method for CarryOn {
+    const NAME: &'static str = "carry_on";
+    type Params = Nothing;
+    type Answer = Nothing;
+}
