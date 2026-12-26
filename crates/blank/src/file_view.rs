@@ -589,10 +589,15 @@ impl FileView {
         let mut quiet = false;
         if let Some(cloud) = &mut self.cloud {
             let generation = cloud_file::changed_generation();
+            let busy = cloud
+                .file
+                .as_ref()
+                .is_some_and(|file| cloud_file::upload_status(&file.value).running);
             let clean = matches!(self.state, FileState::Open)
                 && !self.read_only
                 && !cloud.unsent
                 && !cloud.save_waiting
+                && !busy
                 && !cloud.quiet_running
                 && !matches!(self.save, SaveStatus::Dirty | SaveStatus::Failed)
                 && cloud
@@ -657,7 +662,8 @@ impl FileView {
             return;
         };
         let version = self.cloud.as_ref().and_then(|cloud| cloud.version.clone());
-        let mut fetch = Fetch::new(&file.data, Duration::from_secs(60))
+        let target = cloud_file::fetch_target(&file);
+        let mut fetch = Fetch::new(&target, Duration::from_secs(60))
             .path("/files")
             .query("protocol", "1")
             .query("sheet", &file.at.kind)
@@ -672,8 +678,8 @@ impl FileView {
         let machine = file.machine.clone();
         self.cloud_pull = Some(cx.spawn(async move |this, cx| {
             let result = machine.fetch(fetch).await;
-            let outcome = cloud_after_fetch(&machine, &file, result).await;
-            this.update(cx, |view, cx| view.cloud_pull_done(outcome, cx))
+            let outcome = cloud_fetch_outcome(&file, &target, result).await;
+            this.update(cx, |view, cx| view.cloud_pull_done(outcome, !force, cx))
                 .ok();
         }));
     }
@@ -681,16 +687,19 @@ impl FileView {
     /// Takes the result of fetching a newer version of the open Cloud file.
     fn cloud_pull_done(
         &mut self,
-        outcome: Result<(String, bool, bool), OpenFailure>,
+        outcome: Result<Option<(Option<String>, bool, bool)>, OpenFailure>,
+        quiet: bool,
         cx: &mut Context<Self>,
     ) {
         if let Some(cloud) = &mut self.cloud {
             cloud.quiet_running = false;
         }
         match outcome {
-            Ok((version, may_change, changed)) => {
+            Ok(Some((version, may_change, changed))) => {
                 if let Some(cloud) = &mut self.cloud {
-                    cloud.version = Some(version);
+                    if let Some(version) = version {
+                        cloud.version = Some(version);
+                    }
                     cloud.unsent = false;
                 }
                 self.read_only = !may_change;
@@ -700,11 +709,16 @@ impl FileView {
                 }
                 cx.notify();
             }
+            Ok(None) => {}
             Err(failure) => {
-                if failure == OpenFailure::NotFound || matches!(self.state, FileState::Open) {
+                if failure == OpenFailure::NotFound
+                    || (!quiet && matches!(self.state, FileState::Open))
+                {
                     self.state = FileState::CouldNotOpen(failure);
+                    cx.notify();
+                } else if quiet && let Some(cloud) = &mut self.cloud {
+                    cloud.seen_changed = cloud.seen_changed.saturating_sub(1);
                 }
-                cx.notify();
             }
         }
     }
@@ -1704,6 +1718,51 @@ impl Render for FileView {
                     .child(body)
                     .child(picture_canvas),
             )
+    }
+}
+
+/// Moves a fetched file into the copy's place under the lock and reads whether this person
+/// may change it from the same answer. Answers `None` when the copy was left alone.
+async fn cloud_fetch_outcome(
+    file: &CloudFile,
+    target: &Path,
+    result: Result<Fetched, WebError>,
+) -> Result<Option<(Option<String>, bool, bool)>, OpenFailure> {
+    let allows_put = |allow: Option<String>| {
+        allow.is_none_or(|allow| {
+            allow
+                .split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case("PUT"))
+        })
+    };
+    let version_of = |etag: Option<String>| {
+        let text = etag.unwrap_or_default();
+        let trimmed = text.trim().trim_matches('"');
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    };
+    match result {
+        Ok(Fetched::Saved { etag, allow, .. }) => {
+            let version = version_of(etag);
+            let may_change = allows_put(allow);
+            if !cloud_file::finish_fetch(file, Some(target), version.as_deref()) {
+                return Ok(None);
+            }
+            Ok(Some((version, may_change, true)))
+        }
+        Ok(Fetched::Unchanged { etag, allow }) => {
+            let version = version_of(etag);
+            let may_change = allows_put(allow);
+            if !cloud_file::finish_fetch(file, None, version.as_deref()) {
+                return Ok(None);
+            }
+            Ok(Some((version, may_change, false)))
+        }
+        Err(WebError::Refused { status: 404, .. }) => Err(OpenFailure::NotFound),
+        Err(_) => Err(OpenFailure::Failed),
     }
 }
 
