@@ -43,6 +43,9 @@ const KEPT_SESSIONS: usize = 2;
 /// How many sessions with an AI are open at once, running and kept together.
 const MOST_SESSIONS: usize = 4;
 
+/// How many requests run side by side on a machine.
+const MOST_RUNNING_ON_MACHINE: usize = 3;
+
 /// How much of the AI's last words, or of what went wrong, is kept with a turn, in
 /// characters.
 const MOST_KEPT_WORDS: usize = 2000;
@@ -335,7 +338,11 @@ pub(crate) async fn work(
     // The sessions open now, running and kept.
     let sessions = Arc::new(Mutex::new(Sessions::default()));
     let stops: Stops = Arc::new(Mutex::new(HashMap::new()));
-    let most_running = 1;
+    let most_running = if shared.on_machine() {
+        MOST_RUNNING_ON_MACHINE
+    } else {
+        1
+    };
     loop {
         // Everything that waits is run before the worker rests.
         while let Some(root) = shared.database() {
