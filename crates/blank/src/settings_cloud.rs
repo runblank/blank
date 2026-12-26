@@ -770,6 +770,64 @@ impl Store {
         })
         .detach();
     }
+    /// Takes the person `id` off, or cancels their pending invitation when `invited`.
+    pub fn cloud_remove_person(&mut self, id: String, invited: bool, cx: &mut Context<Self>) {
+        if !self.cloud_owner() {
+            return;
+        }
+        let label = self
+            .cloud_settings
+            .people
+            .as_ref()
+            .and_then(|people| people.people.iter().find(|person| person.id == id))
+            .map(
+                |person| match person.name.as_deref().filter(|name| !name.is_empty()) {
+                    Some(name) => name.to_string(),
+                    None => person.email.clone(),
+                },
+            )
+            .unwrap_or_default();
+        let Some((cloud, kept, service)) = self.cloud_parts() else {
+            self.cloud_record(CloudOutcomeKind::PersonRemoveFailed);
+            cx.notify();
+            return;
+        };
+        let removed_id = id.clone();
+        let asked = cx.background_spawn(async move {
+            blank_client::block_on(
+                async move { cloud.remove_person_kept(&kept, &service, &id).await },
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store, cx| {
+                if !store.cloud_owner() {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        if let Some(people) = &mut store.cloud_settings.people {
+                            people.people.retain(|person| person.id != removed_id);
+                        }
+                        if invited {
+                            store.cloud_record(CloudOutcomeKind::InviteCancelled);
+                        } else {
+                            store.cloud_record(CloudOutcomeKind::PersonRemoved(label));
+                        }
+                        store.cloud_settings.team_pending = true;
+                        store.cloud_settings.team_emails =
+                            store.cloud_settings.people.as_ref().map(team_emails_of);
+                        store.cloud_refresh(cx);
+                        store.cloud_sync_team(cx);
+                    }
+                    Err(_) => store.cloud_record(CloudOutcomeKind::PersonRemoveFailed),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
 }
 
 /// Whether `email` has the shape of an email address, before buying a seat for it.
