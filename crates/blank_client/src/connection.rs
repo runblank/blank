@@ -44,16 +44,39 @@ fn socket_config() -> WebSocketConfig {
 const CLOSED: &str = "The connection to the Blank server is closed.";
 
 /// What a call is answered with.
-type Answer = Result<Value, Failure>;
+pub(crate) type Answer = Result<Value, Failure>;
 
 /// What the server says unasked, in the order it says it. It ends when the connection closes.
 pub type Notices = mpsc::UnboundedReceiver<Notice>;
 
 /// A call on its way to the server.
-struct Asked {
-    id: u64,
-    frame: Frame,
-    answer: oneshot::Sender<Answer>,
+pub(crate) struct Asked {
+    pub(crate) id: u64,
+    pub(crate) frame: Frame,
+    pub(crate) answer: oneshot::Sender<Answer>,
+}
+
+/// The channels one connection speaks through, before it has a socket.
+pub(crate) struct Pipe {
+    pub(crate) connection: Connection,
+    pub(crate) asked: mpsc::UnboundedReceiver<Asked>,
+    pub(crate) tell: mpsc::UnboundedSender<Notice>,
+    pub(crate) notices: Notices,
+}
+
+/// Makes the channels of one connection, with no socket yet.
+pub(crate) fn pipe() -> Pipe {
+    let (calls, asked) = mpsc::unbounded_channel();
+    let (tell, notices) = mpsc::unbounded_channel();
+    Pipe {
+        connection: Connection {
+            calls,
+            next_id: Arc::new(AtomicU64::new(1)),
+        },
+        asked,
+        tell,
+        notices,
+    }
 }
 
 /// A connection to a Blank server. Cheap to clone. It closes when the last clone is
@@ -76,8 +99,12 @@ impl Connection {
             .context("write the secret into the request")?;
         request.headers_mut().insert(AUTHORIZATION, bearer);
 
-        let (calls, asked) = mpsc::unbounded_channel();
-        let (notices, heard) = mpsc::unbounded_channel();
+        let Pipe {
+            connection,
+            asked,
+            tell,
+            notices,
+        } = pipe();
         let (connected, connecting) = std::sync::mpsc::channel();
         // The connection lives on a thread of its own, so that the app needs no runtime.
         std::thread::Builder::new()
@@ -110,20 +137,14 @@ impl Connection {
                         }
                     };
                     connected.send(Ok(())).ok();
-                    talk(socket, asked, notices).await;
+                    talk(socket, asked, tell).await;
                 });
             })
             .context("start the connection's thread")?;
         connecting
             .recv_timeout(CONNECT_WAIT)
             .context("The Blank server did not answer in time.")??;
-        Ok((
-            Connection {
-                calls,
-                next_id: Arc::new(AtomicU64::new(1)),
-            },
-            heard,
-        ))
+        Ok((connection, notices))
     }
 
     /// Makes a call and gives its answer. The call is sent at once; the future, which can
@@ -149,21 +170,26 @@ impl Connection {
     }
 }
 
+/// The HTTP status the server answered with when it turned a connection away.
+pub(crate) fn status_of(error: &WsError) -> Option<StatusCode> {
+    match error {
+        WsError::Http(response) => Some(response.status()),
+        _ => None,
+    }
+}
+
 /// Says why the server did not let the app in.
 fn turned_away(error: WsError) -> anyhow::Error {
-    match error {
-        WsError::Http(response) if response.status() == StatusCode::UPGRADE_REQUIRED => {
+    match status_of(&error) {
+        Some(StatusCode::UPGRADE_REQUIRED) => {
             anyhow::anyhow!(
                 "This copy of Blank and its server speak different versions of the Blank protocol."
             )
         }
-        WsError::Http(response) => {
-            anyhow::anyhow!(
-                "The Blank server turned the app away ({}).",
-                response.status()
-            )
+        Some(status) => {
+            anyhow::anyhow!("The Blank server turned the app away ({status}).")
         }
-        error => anyhow::Error::new(error).context("connect to the Blank server"),
+        None => anyhow::Error::new(error).context("connect to the Blank server"),
     }
 }
 
