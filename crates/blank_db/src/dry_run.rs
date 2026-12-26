@@ -432,17 +432,20 @@ fn is_out_of_date(database: &(dyn sqlx::error::DatabaseError + 'static), technic
 pub(crate) async fn run_script(
     conn: &mut PgConnection,
     script: &str,
-) -> Result<ScriptOutcome, sqlx::Error> {
+) -> anyhow::Result<ScriptOutcome> {
     match sqlx::query("SELECT blank.run($1)")
         .bind(script)
         .execute(&mut *conn)
         .await
     {
-        Ok(_) => Ok(ScriptOutcome::Ran),
+        Ok(_) => {
+            sqlx::query(crate::ENSURE_VIEWS).execute(&mut *conn).await?;
+            Ok(ScriptOutcome::Ran)
+        }
         Err(sqlx::Error::Database(database)) => {
             Ok(ScriptOutcome::Refused(refusal_message(database.as_ref())))
         }
-        Err(error) => Err(error),
+        Err(error) => Err(error.into()),
     }
 }
 

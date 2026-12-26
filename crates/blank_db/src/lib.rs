@@ -62,6 +62,15 @@ pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 
 /// The newest PostgreSQL 17 release available from the server archive.
 const POSTGRESQL_VERSION: &str = "=17.12.0";
+/// Makes every view in the org schema run with the rights of whoever reads it.
+pub(crate) const ENSURE_VIEWS: &str = "DO $do$ DECLARE v record; BEGIN \
+    FOR v IN SELECT c.oid::regclass AS name FROM pg_catalog.pg_class c \
+      WHERE c.relnamespace = 'org'::regnamespace AND c.relkind = 'v' \
+        AND (c.reloptions IS NULL OR NOT (c.reloptions @> ARRAY['security_invoker=true'])) \
+        AND (pg_catalog.pg_has_role(current_user, c.relowner, 'USAGE') \
+             OR (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user)) \
+    LOOP EXECUTE format('ALTER VIEW %s SET (security_invoker = true)', v.name); \
+    END LOOP; END $do$";
 const SUPERUSER: &str = "postgres";
 /// The file that is locked while a workspace folder is open.
 const LOCK_FILE: &str = "blank.lock";
@@ -790,19 +799,11 @@ async fn prepare_schemas(admin: &PgPool, admin_made: bool) -> anyhow::Result<()>
         .await
         .context("put admin in the ai group")?;
 
-    if admin_made {
-        sqlx::query(
-            "DO $$ DECLARE v record; BEGIN \
-               FOR v IN SELECT c.relname FROM pg_catalog.pg_class c \
-                 WHERE c.relnamespace = 'org'::regnamespace AND c.relkind = 'v' \
-               LOOP \
-                 EXECUTE format('ALTER VIEW org.%I SET (security_invoker = true)', v.relname); \
-               END LOOP; \
-             END $$",
-        )
+    sqlx::query(ENSURE_VIEWS)
         .execute(admin)
         .await
         .context("make org views run with the reader's rights")?;
+    if admin_made {
         sqlx::query("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA org FROM PUBLIC")
             .execute(admin)
             .await
