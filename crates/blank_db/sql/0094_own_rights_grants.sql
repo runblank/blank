@@ -1,6 +1,5 @@
 -- Functions that run with Blank's own rights are opened by name, never to everyone
--- by accident. The people's own hand changes and proposals need four of them; the
--- workspace's own structure changes are only recorded for role org.
+-- by accident. The people's own hand changes and proposals need four of them.
 
 REVOKE ALL ON FUNCTION blank.migration_applied(bigint, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION blank.migration_undone(bigint, uuid) FROM PUBLIC;

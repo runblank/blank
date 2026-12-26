@@ -395,6 +395,11 @@ const FILES: &[(i32, &str, &str)] = &[
         "0094_own_rights_grants.sql",
         include_str!("../sql/0094_own_rights_grants.sql"),
     ),
+    (
+        95,
+        "0095_record_own_structure_changes.sql",
+        include_str!("../sql/0095_record_own_structure_changes.sql"),
+    ),
 ];
 
 /// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.
