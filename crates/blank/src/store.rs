@@ -9,18 +9,19 @@ use std::{
 
 use anyhow::Context as _;
 use blank_client::{
-    Catcher, Connection, GiveUp, LocalServer, Notices, Restarts, Setup, SignInService,
+    Catcher, Connection, GiveUp, LocalServer, Notices, PageCatcher, Restarts, Setup, SignInService,
     open_in_browser,
 };
 use blank_core::ListLook;
 use blank_core::ListQuery;
 use blank_core::{
     APP_ID, AiSetup, AiStanding, AiState, BoardPage, CalendarPage, ItemState, ListPage,
-    ListSummary, PageSummary, Sheet, SheetRef, TimelinePage, TodayItem, Turn, TurnState,
+    ListSummary, PageSummary, Sheet, SheetRef, SignInPage, TimelinePage, TodayItem, Turn,
+    TurnState,
 };
 use blank_core::{Json, Origin, RowRef};
 use blank_protocol::{
-    AccountStanding, AiPick, Ask, Asked, BoardColumnMore, BoardColumnShowing, BoardOf,
+    AccountStanding, AiBack, AiPick, Ask, Asked, BoardColumnMore, BoardColumnShowing, BoardOf,
     CalendarDayMore, CalendarDayShowing, CalendarOf, ContextItem, Decided, Decision, Failure, Halt,
     Lists, LookSize, Nothing, Notice, PictureAnswer, PictureAsked, RowsOf, SignInCode,
     SignInRedirect, Status, TimelineOf, TodayRows, WorkspacePhase, call, code,
@@ -172,6 +173,20 @@ pub struct Store {
     picked: bool,
     /// How setting the AI up stands, as the server last said.
     setup: AiSetup,
+    /// The sign-in page this app follows now, when it follows one.
+    followed_page: Option<SignInPage>,
+    /// Stops the catcher on the sign-in page's port when the page ends.
+    page_catcher: Option<GiveUp>,
+    /// The ask that waits for the browser and hands what came back to the server.
+    page_task: Option<Task<()>>,
+    /// Whether the AI's sign-in page waits for a pasted code.
+    code_needed: bool,
+    /// Whether a pasted code is on its way to the server.
+    code_sending: bool,
+    /// Whether a pasted code was sent for this page.
+    code_sent: bool,
+    /// Whether the sign-in page's port is taken and there is no other page to open.
+    page_blocked: bool,
     /// Whether the person using Blank may ask the AI, as the server last said. True until
     /// it says otherwise.
     ai_allowed: bool,
@@ -323,6 +338,13 @@ impl Store {
             chosen: None,
             picked: false,
             setup: AiSetup::default(),
+            followed_page: None,
+            page_catcher: None,
+            page_task: None,
+            code_needed: false,
+            code_sending: false,
+            code_sent: false,
+            page_blocked: false,
             ai_allowed: true,
             admin: true,
             account: AccountStanding::NotAsked,
@@ -1814,6 +1836,125 @@ impl Store {
     /// Whether the server is looking again at how the AI stands.
     pub fn is_looking(&self) -> bool {
         self.looking.is_some()
+    }
+
+    /// Whether the sign-in page of the AI's set-up waits for a pasted code.
+    pub fn ai_code_needed(&self) -> bool {
+        self.code_needed
+    }
+    /// Whether a pasted code is on its way to the server.
+    pub fn ai_code_sending(&self) -> bool {
+        self.code_sending
+    }
+    /// Whether a pasted code was sent for the sign-in page that waits.
+    pub fn ai_code_sent(&self) -> bool {
+        self.code_sent
+    }
+    /// Whether the sign-in page's port is taken and there is no other page to open.
+    pub fn ai_page_blocked(&self) -> bool {
+        self.page_blocked
+    }
+    /// Tries to listen on the sign-in page's port again.
+    pub fn retry_setup_page(&mut self, cx: &mut Context<Self>) {
+        if !self.page_blocked {
+            return;
+        }
+        let Some(page) = self.followed_page.clone() else {
+            return;
+        };
+        self.end_followed_page();
+        self.follow_page(page, cx);
+    }
+    /// Stops following the sign-in page, ends its catcher and hides the code box.
+    fn end_followed_page(&mut self) {
+        self.followed_page = None;
+        if let Some(give_up) = self.page_catcher.take() {
+            give_up.give_up();
+        }
+        self.page_task = None;
+        self.code_needed = false;
+        self.code_sending = false;
+        self.code_sent = false;
+        self.page_blocked = false;
+    }
+    /// Follows `page` the way a person's browser needs: listens on `back` first when there
+    /// is one, opens the page in the browser, and shows the code box when one is needed.
+    fn follow_page(&mut self, page: SignInPage, cx: &mut Context<Self>) {
+        self.followed_page = Some(page.clone());
+        self.code_needed = false;
+        self.code_sending = false;
+        self.code_sent = false;
+        self.page_blocked = false;
+        if let Some(port) = page.back {
+            match PageCatcher::start(port) {
+                Ok(catcher) => {
+                    let give_up = catcher.give_up();
+                    self.page_catcher = Some(give_up);
+                    let Some(link) = self.link.clone() else {
+                        return;
+                    };
+                    let open = page.open.clone();
+                    self.page_task = Some(cx.spawn(async move |_this, cx| {
+                        if cx
+                            .background_spawn(async move { open_in_browser(&open) })
+                            .await
+                            .is_err()
+                        {
+                            tracing::warn!("the AI's sign-in page could not be opened");
+                        }
+                        let (said, heard) = mpsc::channel();
+                        let spawned = std::thread::Builder::new()
+                            .name("blank-ai-sign-in".to_string())
+                            .spawn(move || {
+                                said.send(catcher.wait()).ok();
+                            });
+                        if spawned.is_err() {
+                            return;
+                        }
+                        let came = loop {
+                            match heard.try_recv() {
+                                Ok(came) => break came,
+                                Err(mpsc::TryRecvError::Empty) => {
+                                    cx.background_executor()
+                                        .timer(Duration::from_millis(20))
+                                        .await;
+                                }
+                                Err(mpsc::TryRecvError::Disconnected) => return,
+                            }
+                        };
+                        let Some(came) = came else {
+                            return;
+                        };
+                        let target = came.target().to_string();
+                        let result = link.call::<call::AiCameBack>(AiBack { target }).await;
+                        came.answer(result.is_ok());
+                    }));
+                }
+                Err(_) => {
+                    if let Some(typed) = page.typed.clone() {
+                        self.code_needed = true;
+                        cx.background_spawn(async move {
+                            if open_in_browser(&typed).is_err() {
+                                tracing::warn!("the AI's sign-in page could not be opened");
+                            }
+                        })
+                        .detach();
+                    } else {
+                        self.page_blocked = true;
+                    }
+                }
+            }
+        } else {
+            self.code_needed = true;
+            let open = page.open.clone();
+            cx.background_spawn(async move {
+                if open_in_browser(&open).is_err() {
+                    tracing::warn!("the AI's sign-in page could not be opened");
+                }
+            })
+            .detach();
+        }
+        cx.notify();
     }
 
     /// Whether the server was asked to set the AI up and has not answered yet.
