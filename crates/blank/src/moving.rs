@@ -1,5 +1,9 @@
 //! The moving screen shown while a business moves to Cloud.
 
+use blank_theme::ActiveTheme;
+use blank_ui::TextStyles;
+use gpui::{Context, IntoElement, Render, ScrollHandle, Window, div, prelude::*, px, relative};
+
 /// The six steps of a move, in the order they happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MovingStep {
@@ -127,6 +131,83 @@ pub(crate) fn moving_fraction(step: usize, files: u64, total: u64) -> f32 {
         0.0
     };
     ((step as f32 + within) / 6.0).clamp(0.0, 1.0)
+}
+
+/// The moving screen shown while a business moves to Cloud.
+pub struct MovingView {
+    state: MovingState,
+    scroll: ScrollHandle,
+}
+
+impl MovingView {
+    /// The screen at its first step.
+    pub fn new(_cx: &mut Context<Self>) -> Self {
+        Self {
+            state: MovingState::new(),
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    /// Shows `state`.
+    pub fn show(&mut self, state: MovingState, cx: &mut Context<Self>) {
+        self.state = state;
+        cx.notify();
+    }
+}
+
+impl Render for MovingView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let head = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .pt(px(36.0))
+            .px(px(26.0))
+            .pb(px(12.0))
+            .child(
+                div()
+                    .text_title()
+                    .text_color(colors.ink)
+                    .child("Moving to Cloud"),
+            )
+            .child(
+                div()
+                    .mt(px(4.0))
+                    .max_w(px(520.0))
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(
+                        "Keep Blank open until this is done. The copy on this computer stays as it is.",
+                    ),
+            );
+        let bar = div().flex_none().px(px(26.0)).pb(px(10.0)).child(
+            div()
+                .w_full()
+                .max_w(px(480.0))
+                .h(px(4.0))
+                .rounded(px(2.0))
+                .bg(colors.fill)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(self.state.bar))
+                        .rounded(px(2.0))
+                        .bg(colors.main),
+                ),
+        );
+        div()
+            .id("moving-body")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(head)
+            .child(bar)
+    }
 }
 
 #[cfg(test)]
