@@ -489,7 +489,7 @@ impl Store {
                 self.cloud.line_down_since = None;
                 self.link = Some(connection.clone());
                 self.hear(connection, notices, false, cx);
-                self.cloud_refresh(cx);
+                self.cloud_line_opened(cx);
                 cx.notify();
             }
             Update::Lost => {

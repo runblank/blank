@@ -308,6 +308,9 @@ pub struct CloudStore {
     pub(crate) export: ExportState,
     pub(crate) outcome: Option<CloudOutcome>,
     pub(crate) refresh_epoch: u64,
+    pub(crate) team_pending: bool,
+    pub(crate) team_in_flight: bool,
+    pub(crate) team_emails: Option<Vec<String>>,
 }
 
 impl Store {
@@ -442,7 +445,12 @@ impl Store {
         if let Ok(people) = people
             && self.cloud_settings.people.as_ref() != Some(&people)
         {
+            let had = self.cloud_settings.people.is_some();
+            self.cloud_settings.team_emails = Some(team_emails_of(&people));
             self.cloud_settings.people = Some(people);
+            if had {
+                self.cloud_settings.team_pending = true;
+            }
             changed = true;
         }
         if let Ok(prices) = prices {
@@ -461,5 +469,66 @@ impl Store {
         if changed {
             cx.notify();
         }
+        if self.cloud_settings.team_pending {
+            self.cloud_sync_team(cx);
+        }
     }
+
+    /// The owner's line to the machine opened: tell the machine the whole team again and
+    /// read what Settings shows.
+    pub(crate) fn cloud_line_opened(&mut self, cx: &mut Context<Self>) {
+        if !self.cloud_owner() {
+            return;
+        }
+        self.cloud_settings.team_pending = true;
+        self.cloud_sync_team(cx);
+        self.cloud_refresh(cx);
+    }
+
+    /// Tells the machine the whole list of people besides the owner. A list that does not
+    /// get through waits for the line to come back.
+    fn cloud_sync_team(&mut self, cx: &mut Context<Self>) {
+        if !self.cloud_owner()
+            || !self.cloud_settings.team_pending
+            || self.cloud_settings.team_in_flight
+        {
+            return;
+        }
+        let Some(emails) = self.cloud_settings.team_emails.clone() else {
+            return;
+        };
+        let Some(link) = self.cloud_line() else {
+            return;
+        };
+        self.cloud_settings.team_pending = false;
+        self.cloud_settings.team_in_flight = true;
+        let asked = link.call::<call::Team>(blank_protocol::TeamAsk { emails });
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store, cx| {
+                store.cloud_settings.team_in_flight = false;
+                match result {
+                    Ok(_) => {
+                        if store.cloud_settings.team_pending {
+                            store.cloud_sync_team(cx);
+                        }
+                    }
+                    Err(_) => store.cloud_settings.team_pending = true,
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+/// The email addresses of everybody with a seat except the owner.
+fn team_emails_of(people: &People) -> Vec<String> {
+    people
+        .people
+        .iter()
+        .filter(|person| person.state != blank_client::PersonState::Owner)
+        .map(|person| person.email.clone())
+        .collect()
 }
