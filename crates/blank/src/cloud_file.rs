@@ -14,6 +14,7 @@ use std::{
 use blank_client::web::Machine;
 use blank_core::file_field::file_parts;
 use blank_core::{Json, JsonMap, SheetRef, parse_json};
+use std::time::Instant;
 
 /// The folder under the computer's state folder that holds Cloud copies.
 const CLOUD_FILES: &str = "cloud-files";
@@ -377,12 +378,14 @@ struct Active {
 struct Global {
     active: Option<Active>,
     revisions: HashMap<String, u64>,
+    uploads: HashMap<String, Upload>,
 }
 
 static STATE: LazyLock<Mutex<Global>> = LazyLock::new(|| {
     Mutex::new(Global {
         active: None,
         revisions: HashMap::new(),
+        uploads: HashMap::new(),
     })
 });
 static CHANGED: AtomicU64 = AtomicU64::new(0);
@@ -544,4 +547,67 @@ pub fn mark_unsent(file: &CloudFile) -> bool {
 /// How many times the copy of `value` was marked as having changes to send.
 pub fn revision_of(value: &str) -> u64 {
     lock().revisions.get(value).copied().unwrap_or(0)
+}
+
+/// How sending a changed copy ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UploadResult {
+    /// The machine now has this version of the file.
+    Done { version: String },
+    /// Somebody else changed the file while this person had it open.
+    Changed,
+    /// This person may not change the file.
+    ReadOnly,
+    /// The row is gone or its file field no longer names this file.
+    NoFile,
+    /// The machine's disk has no room for the file.
+    Full,
+    /// The machine could not take the file for another reason.
+    Other,
+}
+
+/// How sending one file stands, for the view to poll.
+#[derive(Clone, Debug, Default)]
+pub struct UploadStatus {
+    /// Counts finished sends and failures.
+    pub seq: u64,
+    /// What the last finished send did.
+    pub result: Option<UploadResult>,
+    /// When the line first went down in this try.
+    pub offline_since: Option<Instant>,
+    /// Whether a send is under way.
+    pub running: bool,
+}
+
+/// One file's send.
+#[derive(Default)]
+struct Upload {
+    seq: u64,
+    result: Option<UploadResult>,
+    offline_since: Option<Instant>,
+    running: bool,
+}
+
+/// Records how one send ended.
+pub fn finish_upload(file: &CloudFile, result: UploadResult) {
+    let mut state = lock();
+    let upload = state.uploads.entry(file.value.clone()).or_default();
+    upload.seq = upload.seq.wrapping_add(1);
+    upload.result = Some(result);
+    upload.offline_since = None;
+    upload.running = false;
+}
+
+/// How sending `value` stands, when a send was started for it.
+pub fn upload_status(value: &str) -> UploadStatus {
+    let state = lock();
+    let Some(upload) = state.uploads.get(value) else {
+        return UploadStatus::default();
+    };
+    UploadStatus {
+        seq: upload.seq,
+        result: upload.result.clone(),
+        offline_since: upload.offline_since,
+        running: upload.running,
+    }
 }
