@@ -1,0 +1,101 @@
+//! Opening a copy of a business on a person's own computer, in place of what is here.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+/// The room kept free on the disk while a copy opens on a person's computer.
+pub const LOCAL_ROOM: u64 = 32 * 1024 * 1024;
+
+/// App files of the old workspace that stay where the app needs them after a copy opens.
+const KEPT_FILES: [&str; 3] = ["sign_in.json", "look", "blank.open"];
+
+/// The folder beside `state_dir` where the old workspace is kept when a copy opens.
+pub fn before_path(state_dir: &Path) -> PathBuf {
+    let parent = state_dir
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = state_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("workspace");
+    unique_path(parent.join(format!("{name} before {}", now_text())))
+}
+
+/// `path`, with a number added when another folder already has its name.
+pub fn unique_path(path: PathBuf) -> PathBuf {
+    if !path.exists() {
+        return path;
+    }
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("workspace");
+    let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut number = 2u32;
+    loop {
+        let candidate = parent.join(format!("{name} {number}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+        number += 1;
+    }
+}
+
+/// The date and time as the folder beside a workspace says it.
+pub fn now_text() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0);
+    let days = seconds.div_euclid(86_400);
+    let time = seconds.rem_euclid(86_400);
+    let (year, month, day) = civil_date(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}.{:02}.{:02}",
+        time / 3600,
+        (time % 3600) / 60,
+        time % 60
+    )
+}
+
+/// The year, month and day of a count of days since 1970.
+pub fn civil_date(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (year + i64::from(month <= 2), month, day)
+}
+
+/// Copies the app's own files of the old workspace into the new one where they are missing.
+pub fn ensure_app_files(dir: &Path, state_dir: &Path) {
+    for name in KEPT_FILES {
+        let from = dir.join("old").join(name);
+        let to = state_dir.join(name);
+        if from.is_file()
+            && !to.exists()
+            && let Err(error) = fs::copy(&from, &to)
+        {
+            tracing::warn!(%error, file = name, "an app file could not be kept across a copy");
+        }
+    }
+}
+
+/// The account kept in the old workspace, as the owner of the copy that opens here.
+pub fn kept_account(state_dir: &Path) -> (String, String, Option<String>) {
+    let Some(account) = blank_account::KeptAccount::load(state_dir.join(blank_account::KEPT_FILE))
+        .and_then(|kept| kept.account())
+    else {
+        return (String::new(), String::new(), None);
+    };
+    (account.id, account.email.unwrap_or_default(), account.name)
+}

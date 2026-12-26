@@ -11,6 +11,7 @@ mod export;
 mod files;
 mod files_web;
 mod limits;
+pub mod local_copy;
 pub mod machine;
 mod manual;
 mod mcp;
