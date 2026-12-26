@@ -124,12 +124,9 @@ pub(crate) fn rescue_old(state_dir: &Path) -> bool {
     if !old.exists() {
         return true;
     }
-    if !state_dir.exists() {
-        return match moving_in::rename_wait(&old, state_dir) {
-            Ok(()) => {
-                moving_in::sync_parent(state_dir);
-                true
-            }
+    if !state_dir.join("data").exists() {
+        return match moving_in::restore_old(state_dir) {
+            Ok(()) => !old.exists(),
             Err(error) => {
                 tracing::error!(%error, "the old workspace could not be put back");
                 false
