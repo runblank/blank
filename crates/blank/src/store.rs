@@ -1200,6 +1200,7 @@ impl Store {
             ai_allowed,
             admin,
             account,
+            copy_problem: _,
         } = status;
         if self.turns != turns {
             self.turns = turns;

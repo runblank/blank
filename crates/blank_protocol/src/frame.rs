@@ -254,6 +254,7 @@ mod tests {
             ai_allowed: true,
             admin: true,
             account: Box::new(AccountStanding::NotAsked),
+            copy_problem: None,
         }));
         let notice = Frame::notice(&failed);
         assert_eq!(
@@ -299,6 +300,7 @@ mod tests {
                 ai_allowed: true,
                 admin: true,
                 account: Box::new(AccountStanding::NotAsked),
+                copy_problem: None,
             })))
         );
 

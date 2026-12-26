@@ -71,6 +71,9 @@ pub struct Status {
     /// How signing in to Blank stands. Missing reads as not asked.
     #[serde(default)]
     pub account: Box<AccountStanding>,
+    /// Why opening a copy in place of the workspace did not work, when it did not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_problem: Option<String>,
 }
 
 /// Whether a person may ask the AI when a status does not say: true, as it always was.

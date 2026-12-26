@@ -210,6 +210,8 @@ pub(crate) struct Shared {
     stop_notify: Notify,
     /// Whether a backup is to be asked for once the moved-in business is open.
     backup_after_move: AtomicBool,
+    /// Why opening a copy in place of the workspace did not work, when it did not.
+    copy_problem: Mutex<Option<String>>,
 }
 
 impl Shared {
@@ -274,6 +276,7 @@ impl Shared {
             stop_requested: AtomicBool::new(false),
             stop_notify: Notify::new(),
             backup_after_move: AtomicBool::new(false),
+            copy_problem: Mutex::new(None),
         }
     }
 
@@ -983,6 +986,7 @@ impl Shared {
             ai_allowed,
             admin,
             account: Box::new(account),
+            copy_problem: self.copy_problem.lock().unwrap().clone(),
         }
     }
 
