@@ -1117,3 +1117,100 @@ impl Download {
         }
     }
 }
+
+/// How one reading of a body ended.
+pub enum Try {
+    Done,
+    Continue,
+    Break,
+}
+
+impl Download {
+    pub async fn take_body(
+        &mut self,
+        mut response: reqwest::Response,
+        bytes: u64,
+    ) -> Result<Try, WebError> {
+        let total = self.total.unwrap_or(bytes);
+        let mut got = 0u64;
+        loop {
+            if self.stop.is_stopped() {
+                return Err(WebError::Stopped);
+            }
+            if got == bytes {
+                break;
+            }
+            match wait_future(&self.stop, self.timeouts.silent, response.chunk()).await {
+                Step::Done(Ok(Some(chunk))) => {
+                    let remaining = bytes - got;
+                    if chunk.len() as u64 > remaining {
+                        return Err(WebError::WrongFile);
+                    }
+                    self.write_chunk(&chunk)?;
+                    got += chunk.len() as u64;
+                    if self.offset > self.best {
+                        self.best = self.offset;
+                        self.last_gain = Instant::now();
+                    }
+                    self.reporter.step(self.offset, total);
+                }
+                Step::Done(Ok(None)) => return Ok(Try::Break),
+                Step::Done(Err(_)) | Step::TimedOut => return Ok(Try::Break),
+                Step::Stopped => return Err(WebError::Stopped),
+            }
+        }
+        if got != bytes {
+            return Ok(Try::Break);
+        }
+        if let Some(total) = self.total
+            && self.offset >= total
+        {
+            if self.offset != total {
+                return Err(WebError::WrongFile);
+            }
+            self.finish()?;
+            return Ok(Try::Done);
+        }
+        Ok(Try::Continue)
+    }
+
+    pub fn finish(&mut self) -> Result<(), WebError> {
+        if let Some(mut file) = self.file.take() {
+            file.flush().map_err(map_io)?;
+        }
+        if let Some(expected) = &self.sha256 {
+            let digest = self
+                .hash
+                .take()
+                .map(|hash| hex(&hash.finalize()))
+                .unwrap_or_default();
+            if !digest.eq_ignore_ascii_case(expected.trim()) {
+                return Err(WebError::WrongFile);
+            }
+        }
+        let temp = self.temp.as_mut().ok_or(WebError::WriteFailed)?;
+        let moved = match fs::rename(&temp.path, &self.to) {
+            Ok(()) => Ok(()),
+            Err(first) => {
+                if self.to.exists() {
+                    let _ = fs::remove_file(&self.to);
+                    fs::rename(&temp.path, &self.to).map_err(|_| first)
+                } else {
+                    Err(first)
+                }
+            }
+        };
+        moved.map_err(map_io)?;
+        temp.armed = false;
+        self.reporter.finish();
+        Ok(())
+    }
+}
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        if self.temp.is_some() {
+            self.reporter.finish();
+        }
+    }
+}
