@@ -123,13 +123,30 @@ pub fn links_in_line(line: &str, agent: &str) -> Vec<String> {
     }
     links
 }
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
 use blank_core::SignInPage;
-use std::sync::{Arc, Mutex};
-/// The port the sign-in page at `link` comes back to, or `None` when it ends by showing
-/// a code to paste.
-fn back_port(link: &str) -> Option<u16> {
+
+/// How long to wait for the second kind of sign-in page once one was found.
+const SECOND_WAIT: Duration = Duration::from_secs(1);
+
+/// Where a sign-in page that comes back to this computer returns, with its state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Back {
+    port: u16,
+    path: String,
+    state: String,
+}
+
+/// Where the sign-in page at `link` comes back to, or `None` when it ends by showing a
+/// code to paste.
+fn back_redirect(link: &str) -> Option<Back> {
     let query = link.split_once('?')?.1;
     let query = query.split('#').next().unwrap_or(query);
+    let state = query_value(query, "state").unwrap_or_default();
     let redirect = query_value(query, "redirect_uri")?;
     if !redirect.get(..7)?.eq_ignore_ascii_case("http://") {
         return None;
@@ -152,7 +169,14 @@ fn back_port(link: &str) -> Option<u16> {
     {
         return None;
     }
-    port_text.parse::<u16>().ok().filter(|port| *port != 0)
+    let port = port_text.parse::<u16>().ok().filter(|port| *port != 0)?;
+    let tail = &rest[end..];
+    let path = &tail[..tail.find(['?', '#']).unwrap_or(tail.len())];
+    Some(Back {
+        port,
+        path: if path.is_empty() { "/" } else { path }.to_string(),
+        state,
+    })
 }
 /// The percent-decoded value of one query parameter. `None` when it is not there.
 fn query_value(query: &str, name: &str) -> Option<String> {
@@ -185,9 +209,10 @@ fn percent_decode(text: &str) -> String {
 /// What was found of one sign-in and the page it shows the app.
 struct Run {
     page: Option<SignInPage>,
+    back: Option<Back>,
     back_link: Option<String>,
-    back_port: Option<u16>,
     code_link: Option<String>,
+    wait_until: Option<Instant>,
     waiting: bool,
 }
 struct Inner {
@@ -212,9 +237,10 @@ impl Handback {
                 agent: agent.into(),
                 run: Mutex::new(Run {
                     page: None,
+                    back: None,
                     back_link: None,
-                    back_port: None,
                     code_link: None,
+                    wait_until: None,
                     waiting: true,
                 }),
                 changed: Box::new(changed),
@@ -223,30 +249,52 @@ impl Handback {
     }
     /// Reads one line of what the program printed for links.
     pub fn note_line(&self, line: &str) {
+        let mut run = self.inner.run.lock().unwrap();
+        if !run.waiting || run.page.is_some() {
+            return;
+        }
+        for link in links_in_line(line, &self.inner.agent) {
+            if let Some(back) = back_redirect(&link) {
+                if run.back_link.is_none() {
+                    run.back = Some(back);
+                    run.back_link = Some(link);
+                }
+            } else if run.code_link.is_none() {
+                run.code_link = Some(link);
+            }
+        }
+        if run.back_link.is_some() || run.code_link.is_some() {
+            run.wait_until
+                .get_or_insert_with(|| Instant::now() + SECOND_WAIT);
+        }
+    }
+    /// Publishes the page once both kinds are found, or once a second passed after the
+    /// first.
+    pub fn maybe_publish(&self) {
         let page = {
             let mut run = self.inner.run.lock().unwrap();
             if !run.waiting || run.page.is_some() {
                 return;
             }
-            for link in links_in_line(line, &self.inner.agent) {
-                if let Some(port) = back_port(&link) {
-                    if run.back_link.is_none() {
-                        run.back_link = Some(link);
-                        run.back_port = Some(port);
-                    }
-                } else if run.code_link.is_none() {
-                    run.code_link = Some(link);
-                }
-            }
-            let (Some(open), Some(port), Some(typed)) =
-                (&run.back_link, run.back_port, &run.code_link)
-            else {
+            let both = run.back_link.is_some() && run.code_link.is_some();
+            let expired = run.wait_until.is_some_and(|until| Instant::now() >= until);
+            if !both && !expired {
                 return;
-            };
-            let page = SignInPage {
-                open: open.clone(),
-                back: Some(port),
-                typed: Some(typed.clone()),
+            }
+            let page = if let (Some(open), Some(back)) = (run.back_link.clone(), run.back.clone()) {
+                SignInPage {
+                    open,
+                    back: Some(back.port),
+                    typed: run.code_link.clone(),
+                }
+            } else if let Some(open) = run.code_link.clone() {
+                SignInPage {
+                    open,
+                    back: None,
+                    typed: None,
+                }
+            } else {
+                return;
             };
             run.page = Some(page.clone());
             page
@@ -259,9 +307,10 @@ impl Handback {
             let mut run = self.inner.run.lock().unwrap();
             let had = run.page.take().is_some();
             run.waiting = false;
+            run.back = None;
             run.back_link = None;
-            run.back_port = None;
             run.code_link = None;
+            run.wait_until = None;
             had
         };
         if had {
