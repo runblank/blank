@@ -109,7 +109,6 @@ async fn talk(
     let (answers, mut answered) = mpsc::unbounded_channel::<Frame>();
     let close = loop {
         let exp = line.claims.as_ref().map(|claims| claims.exp);
-        let sub = line.claims.as_ref().map(|claims| claims.sub.clone());
         let person = line.person.clone();
         let waiting = line.person.is_none() && line.claims.is_some();
         let ready_now = waiting && shared.database().is_some();
@@ -170,7 +169,7 @@ async fn talk(
                     }
                 }
             }
-            code = line_ends(&shared, exp, sub, person) => break Some(code),
+            code = line_ends(exp, person) => break Some(code),
         };
         for frame in frames {
             if socket
@@ -190,19 +189,12 @@ async fn talk(
         let _ = socket.send(frame).await;
     }
 }
-async fn line_ends(
-    shared: &Shared,
-    exp: Option<i64>,
-    sub: Option<String>,
-    person: Option<Arc<Person>>,
-) -> u16 {
+async fn line_ends(exp: Option<i64>, person: Option<Arc<Person>>) -> u16 {
     let Some(exp) = exp else {
         return std::future::pending().await;
     };
     loop {
-        if person.as_ref().is_some_and(|person| person.revoked())
-            || sub.as_deref().is_some_and(|sub| shared.machine_denied(sub))
-        {
+        if person.as_ref().is_some_and(|person| person.revoked()) {
             return 4403;
         }
         if shared::unix_secs() as i64 >= exp {

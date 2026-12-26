@@ -360,13 +360,6 @@ impl Shared {
             .and_then(|machine| machine.check(shown, now))
     }
 
-    /// Whether a machine has already turned this account away.
-    pub(crate) fn machine_denied(&self, sub: &str) -> bool {
-        self.machine
-            .as_ref()
-            .is_some_and(|machine| machine.is_denied(sub))
-    }
-
     /// Keeps the copy job a machine runs.
     pub(crate) fn set_backups(&self, backups: Arc<crate::backup::Backups>) {
         if let Some(machine) = &self.machine {
@@ -874,38 +867,8 @@ impl Shared {
         };
         *self.workspace.write().unwrap() = workspace;
         self.wake_workspace();
-        self.claim_machine_on_open();
         self.claim_on_open();
         self.tell_status();
-    }
-
-    /// Claims the workspace for the accounts that arrived while it was opening. An account
-    /// the workspace does not belong to is turned away.
-    fn claim_machine_on_open(&self) {
-        let Some(machine) = &self.machine else {
-            return;
-        };
-        let Some(db) = self.database() else {
-            return;
-        };
-        for account in machine.take_pending() {
-            let sub = account.id.clone();
-            match db.block_on(db.claim_owner(account)) {
-                Ok(OwnerClaim::Claimed(_) | OwnerClaim::Updated(_)) => {}
-                Ok(OwnerClaim::OtherOwner { .. }) => {
-                    tracing::warn!(
-                        "a person was turned away because the workspace belongs to another account"
-                    );
-                    machine.deny(&sub);
-                }
-                Err(error) => {
-                    tracing::error!(
-                        reason = %format!("{error:#}"),
-                        "the workspace owner could not be claimed"
-                    );
-                }
-            }
-        }
     }
 
     /// Claims the workspace for the kept account once the workspace is open. Another owner
