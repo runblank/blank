@@ -702,20 +702,56 @@ impl BlankWindow {
 
     /// Asks whether the workspace holds anything, then opens `path` or asks about it.
     fn check_copy_holds(&mut self, path: PathBuf, origin: CopyOrigin, cx: &mut Context<Self>) {
-        let Some(asked) = self
-            .store
-            .as_ref()
-            .and_then(|store| store.read(cx).holds(cx))
-        else {
+        let Some(store) = self.store.clone() else {
             self.copy_holds_checked(path, origin, true, cx);
             return;
         };
-        cx.spawn(async move |this, cx| {
-            let holds = asked.await.unwrap_or(true);
-            this.update(cx, |this, cx| {
-                this.copy_holds_checked(path, origin, holds, cx)
+        if let Some(asked) = store.read(cx).holds(cx) {
+            cx.spawn(async move |this, cx| {
+                let holds = asked.await.unwrap_or(true);
+                this.update(cx, |this, cx| {
+                    this.copy_holds_checked(path, origin, holds, cx)
+                })
+                .ok();
             })
-            .ok();
+            .detach();
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let next = this.update(cx, |this, cx| {
+                    let Some(store) = this.store.clone() else {
+                        return Some(None);
+                    };
+                    let store = store.read(cx);
+                    if let Some(asked) = store.holds(cx) {
+                        return Some(Some(asked));
+                    }
+                    (!matches!(store.phase(), Phase::Opening | Phase::Restarting)).then_some(None)
+                });
+                match next {
+                    Ok(Some(Some(asked))) => {
+                        let holds = asked.await.unwrap_or(true);
+                        this.update(cx, |this, cx| {
+                            this.copy_holds_checked(path, origin, holds, cx)
+                        })
+                        .ok();
+                        return;
+                    }
+                    Ok(Some(None)) => {
+                        this.update(cx, |this, cx| {
+                            this.copy_holds_checked(path, origin, true, cx)
+                        })
+                        .ok();
+                        return;
+                    }
+                    Ok(None) => {}
+                    Err(_) => return,
+                }
+            }
         })
         .detach();
     }
