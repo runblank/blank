@@ -5,6 +5,7 @@ use flate2::write::GzEncoder;
 use rand::RngExt;
 use rand::distr::Alphanumeric;
 use serde::{Deserialize, Serialize};
+use sqlx::{AssertSqlSafe, PgConnection};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -365,6 +366,62 @@ fn finish_copy(mut writer: TarWriter, temp: &Path, dest: &Path) -> Result<(), Co
     Ok(())
 }
 
+async fn table_counts(conn: &mut PgConnection) -> Result<BTreeMap<String, i64>, CopyError> {
+    let tables: Vec<(String, String)> = sqlx::query_as(
+        "SELECT n.nspname, c.relname FROM pg_catalog.pg_class c \
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname IN ('org', 'blank_core') AND c.relkind IN ('r', 'p') \
+         ORDER BY n.nspname, c.relname",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|error| CopyError::Failed(format!("list the workspace's tables: {error}")))?;
+    let mut counts = BTreeMap::new();
+    for (schema, table) in tables {
+        let sql = format!(
+            "SELECT count(*) FROM {}.{}",
+            quote_name(&schema),
+            quote_name(&table)
+        );
+        let count: i64 = sqlx::query_scalar(AssertSqlSafe(sql))
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(|error| {
+                CopyError::Failed(format!("count the rows of {schema}.{table}: {error}"))
+            })?;
+        counts.insert(format!("{schema}.{table}"), count);
+    }
+    Ok(counts)
+}
+
+fn quote_name(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+async fn manifest_of(
+    db: &Database,
+    conn: &mut PgConnection,
+    tables: BTreeMap<String, i64>,
+    files: CopyFiles,
+) -> Result<CopyManifest, CopyError> {
+    let (made_at, postgres): (String, String) = sqlx::query_as(
+        "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+         current_setting('server_version')",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|error| CopyError::Failed(format!("read the time and version: {error}")))?;
+    Ok(CopyManifest {
+        format: COPY_FORMAT,
+        made_by: env!("CARGO_PKG_VERSION").to_string(),
+        made_at,
+        time_zone: db.time_zone().to_string(),
+        postgres,
+        tables,
+        files,
+    })
+}
+
 impl Database {
     /// Writes a copy of this open workspace to `path`.
     pub fn make_copy(
@@ -390,22 +447,8 @@ impl Database {
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(|error| CopyError::Failed(format!("take a snapshot: {error}")))?;
-            let (made_at, postgres): (String, String) = sqlx::query_as(
-                "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                 current_setting('server_version')",
-            )
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|error| CopyError::Failed(format!("read the time and version: {error}")))?;
-            Ok::<_, CopyError>(CopyManifest {
-                format: COPY_FORMAT,
-                made_by: env!("CARGO_PKG_VERSION").to_string(),
-                made_at,
-                time_zone: self.time_zone().to_string(),
-                postgres,
-                tables: BTreeMap::new(),
-                files: CopyFiles { count: 0, bytes: 0 },
-            })
+            let tables = table_counts(&mut tx).await?;
+            manifest_of(self, &mut tx, tables, CopyFiles { count: 0, bytes: 0 }).await
         })?;
         let bytes = serde_json::to_vec(&manifest)
             .map_err(|error| CopyError::Failed(format!("write the manifest: {error}")))?;
