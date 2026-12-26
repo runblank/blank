@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    io::Read,
+    io::{Read, Seek, SeekFrom},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -10,7 +10,8 @@ use std::{
 
 use axum::{
     body::{Body, Bytes},
-    http::{StatusCode, header},
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use blank_protocol::ExportReady;
@@ -18,7 +19,7 @@ use futures_util::stream;
 use rand::{RngExt, distr::Alphanumeric};
 use serde::Deserialize;
 
-use crate::shared;
+use crate::{door, pass::Role, shared};
 
 /// How long an export is kept.
 const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
@@ -205,4 +206,77 @@ fn pieces(
             Err(error) => Some((Err(error), (file, 0))),
         }
     })
+}
+
+/// Answers a download of the kept export, in whole or in one range.
+pub(crate) async fn answer(
+    State(shared): State<Arc<shared::Shared>>,
+    Query(asked): Query<Asked>,
+    headers: HeaderMap,
+) -> Response {
+    let visitor = match door::let_in(&shared, &headers).await {
+        Ok(visitor) => visitor,
+        Err(status) => return status.into_response(),
+    };
+    if visitor.claims.role != Role::Admin {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if asked.protocol != Some(blank_protocol::PROTOCOL_VERSION) {
+        return StatusCode::UPGRADE_REQUIRED.into_response();
+    }
+    let Some(backups) = shared.backups() else {
+        return no_export();
+    };
+    let Some(id) = asked.id else {
+        return no_export();
+    };
+    let Some((path, total)) = backups.exports().lookup(&id) else {
+        return no_export();
+    };
+    let (from, to, partial) = match parse_range(headers.get(header::RANGE), total) {
+        RangeAsk::Whole => {
+            if total == 0 {
+                let response = Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "application/octet-stream")
+                    .header(header::CONTENT_LENGTH, 0)
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .body(Body::empty());
+                return response
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+            }
+            (0, total - 1, false)
+        }
+        RangeAsk::From(from, to) => (from, to, true),
+        RangeAsk::Invalid => {
+            let response = Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+                .body(Body::empty());
+            return response.unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+    };
+    let Ok(mut file) = fs::File::open(&path) else {
+        return no_export();
+    };
+    if file.seek(SeekFrom::Start(from)).is_err() {
+        return no_export();
+    }
+    let length = to - from + 1;
+    let status = if partial {
+        StatusCode::PARTIAL_CONTENT
+    } else {
+        StatusCode::OK
+    };
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, length)
+        .header(header::ACCEPT_RANGES, "bytes");
+    if partial {
+        builder = builder.header(header::CONTENT_RANGE, format!("bytes {from}-{to}/{total}"));
+    }
+    builder
+        .body(Body::from_stream(pieces(file, length)))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
