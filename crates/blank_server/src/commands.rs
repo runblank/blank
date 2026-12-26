@@ -1,7 +1,5 @@
 //! The commands a person runs beside a machine: `copy` and `restore`.
 
-#![allow(dead_code)]
-
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -317,6 +315,84 @@ async fn list_retrying(store: &Store, stop: &Stop) -> anyhow::Result<Vec<CopyInf
         }
     }
     bail!("{last}")
+}
+
+/// Brings the newest whole copy back into a workspace folder that is empty or missing.
+pub(crate) fn restore(settings_path: &Path) -> anyhow::Result<()> {
+    let settings = machine::read(settings_path)?;
+    check_restore_destination(&settings.state_dir)?;
+    let Some(service) = settings.service.clone() else {
+        return Ok(());
+    };
+    let store = Store::new(service.address, service.secret_file);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .context("start the restore")?;
+    runtime.block_on(restore_work(&settings, &store))
+}
+
+/// Runs a restore until it ends or the command is told to stop.
+async fn restore_work(settings: &machine::Settings, store: &Store) -> anyhow::Result<()> {
+    let stop = Stop::new();
+    let copy_stop = CopyStop::new();
+    let watcher = {
+        let stop = stop.clone();
+        let copy_stop = copy_stop.clone();
+        tokio::spawn(async move {
+            stop.wait().await;
+            copy_stop.stop();
+        })
+    };
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .context("make the download client")?;
+    let work = restore_loop(settings, store, &stop, &copy_stop, &client);
+    tokio::pin!(work);
+    let result = tokio::select! {
+        result = &mut work => result,
+        _ = crate::boot::stopped() => {
+            stop.stop();
+            (&mut work).await
+        }
+    };
+    watcher.abort();
+    result
+}
+
+async fn restore_loop(
+    settings: &machine::Settings,
+    store: &Store,
+    stop: &Stop,
+    copy_stop: &CopyStop,
+    client: &reqwest::Client,
+) -> anyhow::Result<()> {
+    let copies = list_retrying(store, stop).await?;
+    if copies.is_empty() {
+        return Ok(());
+    }
+    let mut newest = true;
+    for copy in &copies {
+        if stop.is_stopped() {
+            bail!("the restore was stopped");
+        }
+        match restore_candidate(settings, store, &copy.copy, stop, copy_stop, client).await {
+            Ok(true) => return Ok(()),
+            Ok(false) => {
+                if newest {
+                    eprintln!("the newest copy is not whole; taking the one before it");
+                } else {
+                    eprintln!("a copy is not whole; taking the one before it");
+                }
+                newest = false;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    bail!("there is no whole copy to bring back");
 }
 
 /// Downloads and brings back one copy. `Ok(false)` when the copy itself is bad.

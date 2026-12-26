@@ -28,6 +28,15 @@ fn main() -> ExitCode {
                 }
             }
         }
+        (Some(command), Some(path), None) if command == "restore" => {
+            match blank_server::restore_command(Path::new(&path)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error:#}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         _ => {
             eprintln!("usage: blank-server run|copy|restore <settings file>");
             ExitCode::FAILURE

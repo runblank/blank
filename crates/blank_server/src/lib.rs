@@ -159,6 +159,11 @@ pub fn copy_command(settings_path: &Path) -> anyhow::Result<()> {
     commands::copy(settings_path)
 }
 
+/// Brings the newest whole copy back into an empty workspace folder.
+pub fn restore_command(settings_path: &Path) -> anyhow::Result<()> {
+    commands::restore(settings_path)
+}
+
 /// Runs the server as a machine, from a settings file, until the system asks it to stop.
 pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
     let filter =
