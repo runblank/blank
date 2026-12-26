@@ -63,7 +63,7 @@ pub(crate) async fn upgrade(
                     Ok(person) => Some(person),
                     Err(error) => {
                         tracing::warn!(reason = %format!("{error:#}"), "a person's part could not be made");
-                        return StatusCode::FORBIDDEN.into_response();
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
                 }
             }
@@ -152,10 +152,11 @@ async fn talk(
                 } else {
                     let visitor = match crate::door::seat(&shared, claims.clone()).await {
                         Ok(visitor) => visitor,
-                        Err(_) => break Some(4403),
+                        Err(status) if status == StatusCode::FORBIDDEN => break Some(4403),
+                        Err(_) => break None,
                     };
                     let Some(db) = visitor.db else {
-                        continue;
+                        break None;
                     };
                     let login = db.person().to_string();
                     let account = shared::standing_of_claims(&claims);
@@ -165,7 +166,7 @@ async fn talk(
                             line.person = Some(person.clone());
                             vec![status_frame(&shared, Some(&person), None)]
                         }
-                        Err(_) => break Some(4403),
+                        Err(_) => break None,
                     }
                 }
             }

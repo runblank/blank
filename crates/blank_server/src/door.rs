@@ -50,17 +50,11 @@ pub(crate) async fn seat(shared: &Shared, claims: Claims) -> Result<Visitor, Sta
             match root.arrive(account, claims.iat).await {
                 Ok(Arrival::Here(login)) => login,
                 Ok(Arrival::Refused) => return Err(StatusCode::FORBIDDEN),
-                Err(error) => {
-                    tracing::warn!(reason = %format!("{error:#}"), "a person could not come in");
-                    return Err(StatusCode::FORBIDDEN);
-                }
+                Err(error) => return Err(broken(error)),
             }
         }
     };
-    let db = root.open_person(&login).await.map_err(|error| {
-        tracing::warn!(reason = %format!("{error:#}"), "a person's login could not be opened");
-        StatusCode::FORBIDDEN
-    })?;
+    let db = root.open_person(&login).await.map_err(broken)?;
     Ok(Visitor {
         claims,
         db: Some(db),
