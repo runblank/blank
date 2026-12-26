@@ -14233,6 +14233,53 @@ mod macos {
         view.into()
     }
 
+    fn cloud_moving_window(window: &mut Window, cx: &mut App) -> Entity<BlankWindow> {
+        let standing = claude_ready();
+        let view = blank_window_standing(standing, window, cx);
+        view.update(cx, |view, cx| view.show_moving(cx));
+        view
+    }
+
+    fn cloud_moving_first(window: &mut Window, cx: &mut App) -> AnyView {
+        cloud_moving_window(window, cx).into()
+    }
+
+    fn cloud_moving_files(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cloud_moving_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.set_moving_step(blank::moving::MovingStep::CopyingFiles, cx);
+            view.set_moving_files(214, 380, cx);
+        });
+        view.into()
+    }
+
+    fn cloud_moving_last(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cloud_moving_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.set_moving_step(blank::moving::MovingStep::Opening, cx);
+        });
+        view.into()
+    }
+
+    fn cloud_moving_failed_internet(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cloud_moving_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.set_moving_step(blank::moving::MovingStep::CopyingFiles, cx);
+            view.set_moving_files(214, 380, cx);
+            view.fail_moving(blank::moving::MovingFailure::Internet, cx);
+        });
+        view.into()
+    }
+
+    fn cloud_moving_failed_other(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cloud_moving_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.set_moving_step(blank::moving::MovingStep::StartingServer, cx);
+            view.fail_moving(blank::moving::MovingFailure::Other, cx);
+        });
+        view.into()
+    }
+
     fn cloud_scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -14281,6 +14328,36 @@ mod macos {
                 name: "window-upgrade-small",
                 size: (640.0, 420.0),
                 build: cloud_upgrade_one,
+                hover: None,
+            },
+            Scene {
+                name: "window-moving-first",
+                size: (1440.0, 900.0),
+                build: cloud_moving_first,
+                hover: None,
+            },
+            Scene {
+                name: "window-moving-files",
+                size: (1440.0, 900.0),
+                build: cloud_moving_files,
+                hover: None,
+            },
+            Scene {
+                name: "window-moving-last",
+                size: (1440.0, 900.0),
+                build: cloud_moving_last,
+                hover: None,
+            },
+            Scene {
+                name: "window-moving-failed-internet",
+                size: (1440.0, 900.0),
+                build: cloud_moving_failed_internet,
+                hover: None,
+            },
+            Scene {
+                name: "window-moving-failed-other",
+                size: (1440.0, 900.0),
+                build: cloud_moving_failed_other,
                 hover: None,
             },
         ]
