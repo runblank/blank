@@ -5,6 +5,8 @@
 mod boot;
 mod calls;
 mod door;
+#[allow(dead_code)]
+mod export;
 mod files;
 mod files_web;
 pub mod machine;
