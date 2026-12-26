@@ -44,6 +44,8 @@ pub const KANBAN: &[u8] = include_bytes!("../assets/icons/kanban.svg");
 pub const LIST: &[u8] = include_bytes!("../assets/icons/list.svg");
 /// A ring with a gap, for something working.
 pub const LOADER_CIRCLE: &[u8] = include_bytes!("../assets/icons/loader-circle.svg");
+/// A minus.
+pub const MINUS: &[u8] = include_bytes!("../assets/icons/minus.svg");
 /// Two pause bars.
 pub const PAUSE: &[u8] = include_bytes!("../assets/icons/pause.svg");
 /// A plus.
@@ -120,6 +122,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "loader-circle",
         svg: LOADER_CIRCLE,
+    },
+    Icon {
+        name: "minus",
+        svg: MINUS,
     },
     Icon {
         name: "pause",
