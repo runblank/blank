@@ -23,7 +23,7 @@ use blank_protocol::{
     SignInCode, SignInService, SignInUrl, Status, WorkspacePhase, code,
 };
 use rand::{RngExt, distr::Alphanumeric};
-use tokio::sync::{Notify, broadcast, mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 
 use crate::{
     files::FileTurn, machine::Machine, pass::Claims, person::Person, sign_in::SignIn,
@@ -178,6 +178,8 @@ pub(crate) struct Shared {
     look_cond: Condvar,
     /// How many looks have finished, so that an ask that waits for one knows it is over.
     looks: watch::Sender<u64>,
+    /// Changes when the workspace opens, fails or closes, so waiting lines look again.
+    workspace_wake: watch::Sender<u64>,
     /// Tells a look at how the AI stands to give up when the server is told to stop.
     look_stop: LookStop,
     /// How setting the AI up stands.
@@ -231,6 +233,7 @@ impl Shared {
             }
         };
         let (looks, _) = watch::channel(0);
+        let (workspace_wake, _) = watch::channel(0);
         Shared {
             secret,
             offered,
@@ -244,6 +247,7 @@ impl Shared {
             looking: Mutex::new(false),
             look_cond: Condvar::new(),
             looks,
+            workspace_wake,
             look_stop: LookStop::new(),
             setup: Mutex::new(Setup::default()),
             sign_in: SignIn::new(sign_in, folder),
@@ -726,6 +730,7 @@ impl Shared {
             }
         };
         *self.workspace.write().unwrap() = workspace;
+        self.wake_workspace();
         self.claim_machine_on_open();
         self.claim_on_open();
         self.tell_status();
@@ -1660,15 +1665,21 @@ impl Shared {
         }
     }
 
-    /// What the server says from now on.
-    pub(crate) fn notices(&self) -> broadcast::Receiver<Notice> {
-        self.local.notices()
+    /// Watches for the workspace opening, failing or closing.
+    pub(crate) fn workspace_watch(&self) -> watch::Receiver<u64> {
+        self.workspace_wake.subscribe()
+    }
+
+    /// Wakes lines that wait for the workspace to open, fail or close.
+    fn wake_workspace(&self) {
+        self.workspace_wake.send_modify(|turn| *turn += 1);
     }
 
     /// Stops the database. Blocks for about a second, and is not for the runtime's threads.
     pub(crate) fn close(&self) {
         self.end_file_turns();
         let workspace = std::mem::replace(&mut *self.workspace.write().unwrap(), Workspace::Closed);
+        self.wake_workspace();
         if let Workspace::Open { db } = workspace {
             match db.stop() {
                 Ok(()) => tracing::info!("the workspace is closed"),

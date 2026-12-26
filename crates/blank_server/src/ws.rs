@@ -18,7 +18,7 @@ use tokio::sync::{broadcast::error::RecvError, mpsc};
 
 use crate::{
     calls,
-    pass::{Claims, Role},
+    pass::Claims,
     person::Person,
     shared::{self, Caller, Shared},
 };
@@ -90,69 +90,81 @@ fn speaks_another() -> (StatusCode, String) {
     (StatusCode::UPGRADE_REQUIRED, speaks)
 }
 
-/// A line open on a machine: the account it belongs to and when its pass ends.
 struct Line {
-    sub: String,
-    exp: i64,
+    claims: Option<Claims>,
+    person: Option<Arc<Person>>,
 }
-
-/// Account, calls and notices for one line.
+fn status_frame(shared: &Shared, person: Option<&Person>, claims: Option<&Claims>) -> Frame {
+    Frame::notice(&Notice::Status(Box::new(shared.status_for(person, claims))))
+}
 async fn talk(
     mut socket: WebSocket,
     shared: Arc<Shared>,
     claims: Option<Claims>,
     person: Option<Arc<Person>>,
 ) {
-    let caller = Caller {
-        person: person.clone(),
-        claims: claims.clone(),
-    };
-    let mut line = claims.map(|claims| Line {
-        sub: claims.sub,
-        exp: claims.exp,
-    });
-    let mut notices = match &person {
-        Some(person) => person.notices(),
-        None => shared.notices(),
-    };
-    // Calls are worked on side by side. Each answer comes back here to be sent.
+    let mut line = Line { claims, person };
+    let mut notices = line.person.as_ref().map(|person| person.notices());
+    let mut waking = shared.workspace_watch();
     let (answers, mut answered) = mpsc::unbounded_channel::<Frame>();
     let close = loop {
+        let exp = line.claims.as_ref().map(|claims| claims.exp);
+        let sub = line.claims.as_ref().map(|claims| claims.sub.clone());
+        let person = line.person.clone();
+        let waiting = line.person.is_none() && line.claims.is_some();
         let frames = tokio::select! {
             heard = socket.recv() => match heard {
                 Some(Ok(WsMessage::Text(text))) => {
-                    if let Some(frame) = line
-                        .as_mut()
-                        .and_then(|line| renew(text.as_str(), &shared, line))
-                    {
+                    if let Some(frame) = renew(text.as_str(), &shared, &mut line) {
                         vec![frame]
                     } else {
-                        hear(text.as_str(), &shared, caller.clone(), &answers);
+                        let caller = Caller {
+                            person: line.person.clone(),
+                            claims: line.claims.clone(),
+                        };
+                        hear(text.as_str(), &shared, caller, &answers);
                         continue;
                     }
                 }
                 Some(Ok(WsMessage::Close(_))) | Some(Err(_)) | None => break None,
-                // The socket answers pings itself, and the app sends nothing else.
                 Some(Ok(_)) => continue,
             },
             Some(frame) = answered.recv() => vec![frame],
-            notice = notices.recv() => match notice {
+            notice = async { notices.as_mut().unwrap().recv().await }, if notices.is_some() => match notice {
                 Ok(notice) => vec![Frame::notice(&notice)],
-                // The app fell behind and missed some. It is told where the server stands
-                // and to read everything again.
                 Err(RecvError::Lagged(_)) => vec![
-                    Frame::notice(&Notice::Status(Box::new(shared.status()))),
+                    status_frame(&shared, line.person.as_deref(), line.claims.as_ref()),
                     Frame::notice(&Notice::Changed),
                 ],
                 Err(RecvError::Closed) => break None,
             },
-            ending = line_ends(
-                shared.clone(),
-                line.as_ref().map(|line| (line.exp, line.sub.clone())),
-            ) => break Some(match ending {
-                Ending::Expired => 4401,
-                Ending::Refused => 4403,
-            }),
+            _ = waking.changed(), if waiting => {
+                let Some(claims) = line.claims.clone() else {
+                    continue;
+                };
+                if shared.database().is_none() {
+                    vec![status_frame(&shared, None, Some(&claims))]
+                } else {
+                    let visitor = match crate::door::seat(&shared, claims.clone()).await {
+                        Ok(visitor) => visitor,
+                        Err(_) => break Some(4403),
+                    };
+                    let Some(db) = visitor.db else {
+                        continue;
+                    };
+                    let login = db.person().to_string();
+                    let account = shared::standing_of_claims(&claims);
+                    match shared.person_for(&login, Some(account), Some(db)).await {
+                        Ok(person) => {
+                            notices = Some(person.notices());
+                            line.person = Some(person.clone());
+                            vec![status_frame(&shared, Some(&person), None)]
+                        }
+                        Err(_) => break Some(4403),
+                    }
+                }
+            }
+            code = line_ends(&shared, exp, sub, person) => break Some(code),
         };
         for frame in frames {
             if socket
@@ -172,32 +184,29 @@ async fn talk(
         let _ = socket.send(frame).await;
     }
 }
-
-/// Why a machine's line has to close.
-enum Ending {
-    Expired,
-    Refused,
-}
-
-/// Waits until a machine's line passes its end or its account is turned away. It judges by
-/// the wall clock, and looks again at least once a second.
-async fn line_ends(shared: Arc<Shared>, line: Option<(i64, String)>) -> Ending {
-    let Some((exp, sub)) = line else {
+async fn line_ends(
+    shared: &Shared,
+    exp: Option<i64>,
+    sub: Option<String>,
+    person: Option<Arc<Person>>,
+) -> u16 {
+    let Some(exp) = exp else {
         return std::future::pending().await;
     };
     loop {
-        if shared.machine_denied(&sub) {
-            return Ending::Refused;
+        if person.as_ref().is_some_and(|person| person.revoked())
+            || sub.as_deref().is_some_and(|sub| shared.machine_denied(sub))
+        {
+            return 4403;
         }
         if shared::unix_secs() as i64 >= exp {
-            return Ending::Expired;
+            return 4401;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
-
-/// Answers a renew call on a machine's line, or `None` when the text is another call.
 fn renew(text: &str, shared: &Shared, line: &mut Line) -> Option<Frame> {
+    line.claims.as_ref()?;
     let Message::Call { id, method, params } = Frame::from_text(text).ok()?.into_message()? else {
         return None;
     };
@@ -223,15 +232,18 @@ fn renew(text: &str, shared: &Shared, line: &mut Line) -> Option<Frame> {
     let Some(next) = shared.machine_pass(&asked.pass, now) else {
         return Some(refused());
     };
-    if next.sub != line.sub || next.role != Role::Admin {
+    let current = line.claims.as_ref()?;
+    if next.sub != current.sub || next.role != current.role {
         return Some(refused());
     }
-    line.exp = next.exp;
-    shared.machine_signed_in(&next);
+    line.claims = Some(next.clone());
+    if let Some(person) = &line.person
+        && person.set_account(shared::standing_of_claims(&next))
+    {
+        shared.tell_person(person);
+    }
     Some(Frame::answer(id, Ok(serde_json::json!({}))))
 }
-
-/// Works on one message from the app, and has the answer sent when it is a call.
 fn hear(text: &str, shared: &Arc<Shared>, caller: Caller, answers: &mpsc::UnboundedSender<Frame>) {
     let call = Frame::from_text(text).ok().and_then(Frame::into_message);
     let Some(Message::Call { id, method, params }) = call else {
