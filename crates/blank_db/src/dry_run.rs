@@ -1019,13 +1019,26 @@ async fn read_sequences(
     .context("read the sequences before the trial")
 }
 
-/// Puts the sequences of `org` back where they stood before a trial, since a sequence's
-/// number is not rolled back with the transaction that used it.
+/// Puts the sequences of `org` that a trial used back where they stood before it, since a
+/// sequence's number is not rolled back with the transaction that used it.
 async fn restore_sequences(
     conn: &mut PgConnection,
     sequences: &[(String, Option<i64>, i64)],
 ) -> anyhow::Result<()> {
+    let now: Vec<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT sequencename::text, last_value \
+           FROM pg_catalog.pg_sequences WHERE schemaname = 'org'",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .context("read where the sequences stand after the trial")?;
     for (name, last, start) in sequences {
+        let Some((_, current)) = now.iter().find(|(known, _)| known == name) else {
+            continue;
+        };
+        if current == last {
+            continue;
+        }
         let (value, called) = match last {
             Some(last) => (*last, true),
             None => (*start, false),
