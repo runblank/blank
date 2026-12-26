@@ -44,7 +44,7 @@ use crate::{
     moving::{MovingEvent, MovingFailure, MovingState, MovingStep, MovingView},
     page::{PageEvent, PageView},
     plan::{CloudPlan, PaymentState, Prices, UpgradeState},
-    restore::{CopyProblem, DataState},
+    restore::{CopyDisplay, CopyProblem, DataState},
     settings::{
         AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsValues, SettingsView,
         SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
@@ -302,6 +302,8 @@ pub struct BlankWindow {
     copy_origin: Option<CopyOrigin>,
     /// Why the last copy chosen in Settings could not be opened.
     settings_problem: Option<CopyProblem>,
+    /// A temporary copy downloaded for opening, removed when opening ends.
+    copy_temp: Option<PathBuf>,
     /// Counts changes of the business the window shows, so state from an earlier one goes.
     world: u64,
     /// The page shown when the Cloud workspace ended, when one is shown.
@@ -469,6 +471,7 @@ impl BlankWindow {
             waiting_copy: None,
             copy_origin: None,
             settings_problem: None,
+            copy_temp: None,
             world: 0,
             ended: None,
             _ended_events: None,
@@ -592,6 +595,50 @@ impl BlankWindow {
             self._ended_events = Some(events);
             cx.notify();
         }
+    }
+
+    /// Takes the end of opening a copy: shows the toast or the problem in the place it
+    /// came from, and removes the temporary copy when there was one.
+    fn copy_opened(&mut self, result: Result<(), CopyProblem>, cx: &mut Context<Self>) {
+        let Some(origin) = self.copy_origin.take() else {
+            return;
+        };
+        if let Some(temp) = self.copy_temp.take() {
+            let _ = std::fs::remove_file(temp);
+        }
+        match result {
+            Ok(()) => match origin {
+                CopyOrigin::EndedOpen => self.show_toast(
+                    "Your business is back on this computer.",
+                    ToastTone::Good,
+                    None,
+                    cx,
+                ),
+                CopyOrigin::SettingsOpen | CopyOrigin::Outside => {
+                    self.settings_problem = None;
+                    self.waiting_copy = None;
+                    self.close_settings(cx);
+                    self.show_toast("The copy is open.", ToastTone::Good, None, cx);
+                }
+            },
+            Err(problem) => match origin {
+                CopyOrigin::EndedOpen => {
+                    if let Some(view) = &self.ended {
+                        view.update(cx, |view, cx| {
+                            view.set_copy(CopyDisplay::Problem(problem), cx);
+                        });
+                    }
+                }
+                CopyOrigin::SettingsOpen | CopyOrigin::Outside => {
+                    self.settings_problem = Some(problem);
+                    if self.settings.is_none() {
+                        self.open_settings(cx);
+                    }
+                    self.refresh_settings(cx);
+                }
+            },
+        }
+        cx.notify();
     }
 
     /// Takes what the ended page says was clicked.
@@ -2712,7 +2759,7 @@ impl BlankWindow {
                 self.show_toast(words, ToastTone::Bad, None, cx);
             }
             StoreEvent::CopyOpened { result } => {
-                tracing::info!(ok = result.is_ok(), "opening a copy ended");
+                self.copy_opened(*result, cx);
             }
             StoreEvent::Refused { request, reason } => {
                 if self.request.as_deref() != Some(request.as_str()) {
