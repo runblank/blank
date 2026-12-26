@@ -702,6 +702,9 @@ impl SettingsView {
 
     /// Whether more than one AI is offered and shown.
     fn shows_several(&self) -> bool {
+        if self.cloud.on_cloud() && !self.cloud.is_owner() {
+            return false;
+        }
         self.values.connected && self.offered.len() > 1
     }
 
