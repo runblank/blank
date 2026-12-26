@@ -1081,13 +1081,13 @@ struct SeatsForm {
 
 /// Whether the backup hour is automatic or a time the owner picked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BackupChoice {
+pub enum BackupChoice {
     Automatic,
     Own,
 }
 
 /// The open form for picking when the machine backs up.
-struct BackupForm {
+pub struct BackupForm {
     choice: BackupChoice,
     hour: u8,
     saving: bool,
@@ -1115,6 +1115,8 @@ pub struct CloudUi {
     _backup_mode_events: Subscription,
     backup_hour_pick: Option<Entity<PickList>>,
     _backup_hour_events: Option<Subscription>,
+    backup_save: FocusHandle,
+    backup_cancel: FocusHandle,
 }
 
 impl CloudUi {
@@ -1165,6 +1167,8 @@ impl CloudUi {
             _backup_mode_events: backup_mode_events,
             backup_hour_pick: None,
             _backup_hour_events: None,
+            backup_save: cx.focus_handle().tab_stop(true),
+            backup_cancel: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -1516,6 +1520,95 @@ impl CloudUi {
             pick.update(cx, |pick, cx| pick.set_chosen(Some(key.into()), cx));
         }
         self.backup_hour_pick.clone()
+    }
+
+    /// The form that picks the backup time, in a band under the Backups row.
+    pub fn backups_band(
+        &mut self,
+        form: &BackupForm,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) -> Div {
+        let colors = cx.theme().colors;
+        let choice = form.choice;
+        let saving = form.saving;
+        let mut first = div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(self.backup_mode.clone());
+        match choice {
+            BackupChoice::Automatic => {
+                first = first.child(
+                    div()
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child("Blank backs up every night at 2:00 am."),
+                );
+            }
+            BackupChoice::Own => {
+                if let Some(pick) = self.ensure_hour_pick(window, cx) {
+                    first = first
+                        .child(div().flex_none().w(px(108.0)).child(pick))
+                        .child(
+                            div()
+                                .text_body()
+                                .text_color(colors.soft)
+                                .child("Blank backs up every day at this time."),
+                        );
+                }
+            }
+        }
+        let save = focus_button(
+            Button::new("cloud-backup-save", "Save")
+                .disabled(saving)
+                .working(saving),
+            "cloud-backup-save",
+            &self.backup_save,
+            !saving,
+            window,
+            cx,
+            |this, _, cx| this.cloud.save_backup(cx),
+        );
+        let cancel = focus_button(
+            Button::new("cloud-backup-cancel", "Cancel")
+                .quiet()
+                .disabled(saving),
+            "cloud-backup-cancel",
+            &self.backup_cancel,
+            !saving,
+            window,
+            cx,
+            |this, window, cx| this.cloud.close_backup(window, cx),
+        );
+        let mut buttons = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(10.0))
+            .gap_y(px(8.0))
+            .child(save)
+            .child(cancel);
+        if self.backup_error {
+            buttons = buttons.child(
+                div()
+                    .text_body()
+                    .text_color(colors.bad)
+                    .child("Blank could not save that. Try again."),
+            );
+        }
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .py(px(14.0))
+            .px(px(26.0))
+            .bg(colors.band)
+            .border_b_1()
+            .border_color(colors.line)
+            .child(first)
+            .child(buttons)
     }
 
     /// The `Plan` heading and row for an owner on Cloud.
