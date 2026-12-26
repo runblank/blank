@@ -184,6 +184,7 @@ struct CloudState {
     quiet_running: bool,
     editor_version: Option<String>,
     reload_to: Option<String>,
+    pending_reload: bool,
 }
 
 /// What checking the file before opening it found.
@@ -298,6 +299,7 @@ impl FileView {
             quiet_running: false,
             editor_version: None,
             reload_to: None,
+            pending_reload: false,
         });
         view
     }
@@ -356,6 +358,7 @@ impl FileView {
     fn editor_finished_reading(&mut self) {
         if let Some(cloud) = &mut self.cloud {
             cloud.editor_version = cloud.reload_to.take().or_else(|| cloud.version.clone());
+            cloud.pending_reload = false;
         }
     }
 
@@ -619,6 +622,7 @@ impl FileView {
                             cloud.version = Some(version);
                             cloud.unsent = false;
                             cloud.save_waiting = false;
+                            cloud.pending_reload = false;
                             finished = Some(true);
                         }
                         other => {
@@ -644,19 +648,34 @@ impl FileView {
             cx.notify();
         }
         let mut quiet = false;
+        let mut reload_pending = false;
         if let Some(cloud) = &mut self.cloud {
+            let idle = matches!(self.state, FileState::Open)
+                && !self.reloading
+                && !cloud.quiet_running
+                && !cloud.unsent
+                && !cloud.save_waiting
+                && !matches!(self.save, SaveStatus::Dirty | SaveStatus::Failed);
+            if idle
+                && cloud.pending_reload
+                && cloud
+                    .last_quiet
+                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
+            {
+                cloud.pending_reload = false;
+                reload_pending = true;
+            }
             let generation = cloud_file::changed_generation();
             let busy = cloud
                 .file
                 .as_ref()
                 .is_some_and(|file| cloud_file::upload_status(&file.value).running);
-            let clean = matches!(self.state, FileState::Open)
+            let clean = idle
+                && !reload_pending
                 && !self.read_only
-                && !cloud.unsent
-                && !cloud.save_waiting
                 && !busy
-                && !cloud.quiet_running
-                && !matches!(self.save, SaveStatus::Dirty | SaveStatus::Failed)
+                && cloud.editor_version == cloud.version
+                && !cloud.pending_reload
                 && cloud
                     .last_quiet
                     .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
@@ -677,6 +696,9 @@ impl FileView {
         }
         if let Some(result) = failed {
             self.cloud_upload_failed(result, cx);
+        }
+        if reload_pending {
+            self.reload_from_cloud();
         }
         if quiet {
             self.cloud_refetch(false, cx);
@@ -761,8 +783,17 @@ impl FileView {
                 }
                 self.read_only = !may_change;
                 if changed && matches!(self.state, FileState::Open) {
-                    self.save = SaveStatus::Clean;
-                    self.reload_from_cloud();
+                    let typing = matches!(self.save, SaveStatus::Dirty | SaveStatus::Failed)
+                        || self.cloud_unsent();
+                    if typing {
+                        if let Some(cloud) = &mut self.cloud {
+                            cloud.pending_reload = true;
+                            cloud.last_quiet = Some(Instant::now());
+                        }
+                    } else {
+                        self.save = SaveStatus::Clean;
+                        self.reload_from_cloud();
+                    }
                 }
                 cx.notify();
             }
