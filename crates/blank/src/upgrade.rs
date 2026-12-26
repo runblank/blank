@@ -231,27 +231,29 @@ impl Render for UpgradeView {
         let steps_enabled = self.state.payment != PaymentState::Waiting;
         let less_on = steps_enabled && self.state.seats > fewest;
         let more_on = steps_enabled && self.state.seats < MAX_SEATS;
-        let mut rows = div()
-            .flex()
-            .flex_none()
-            .child(cell(label_w, 62.0, true, true))
-            .child(
-                cell(second_w, 62.0, false, true)
-                    .flex_col()
-                    .items_start()
-                    .child(heading("Free", money(0), colors)),
-            )
-            .child(
-                cell(third_w, 62.0, false, true)
-                    .flex_col()
-                    .items_start()
-                    .pl(px(pad_left))
-                    .child(heading(
-                        "Cloud",
-                        format!("{} a month", money(prices.base)),
-                        colors,
-                    )),
-            );
+        let mut rows = div().flex().flex_col().flex_none().child(
+            div()
+                .flex()
+                .flex_none()
+                .child(cell(label_w, 62.0, true, true))
+                .child(
+                    cell(second_w, 62.0, false, true)
+                        .flex_col()
+                        .items_start()
+                        .child(heading("Free", money(0), colors)),
+                )
+                .child(
+                    cell(third_w, 62.0, false, true)
+                        .flex_col()
+                        .items_start()
+                        .pl(px(pad_left))
+                        .child(heading(
+                            "Cloud",
+                            format!("{} a month", money(prices.base)),
+                            colors,
+                        )),
+                ),
+        );
         let info = [
             ("People", "Just you", "Your whole team"),
             ("Runs on", "This computer", "Its own server, day and night"),
