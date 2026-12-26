@@ -206,7 +206,7 @@ pub struct Store {
     /// True until it says otherwise.
     admin: bool,
     /// How signing in to Blank stands, as the server last said. Missing reads as not asked.
-    account: AccountStanding,
+    pub(crate) account: AccountStanding,
     /// The attempt to sign in that is under way.
     sign_in_attempt: Option<SignInAttempt>,
     /// Why this store's own last attempt did not get through, when one did not.
@@ -248,9 +248,11 @@ pub struct Store {
     /// What the app's own server is started with, both at first and when it is started again.
     server_setup: Setup,
     /// Where this computer opens its business with Cloud and the answers it last got.
-    cloud: CloudState,
+    pub(crate) cloud: CloudState,
     /// What the Settings view knows about a business on Cloud.
     pub(crate) cloud_settings: crate::settings_cloud::CloudStore,
+    /// What the store knows about moving this business to Cloud.
+    pub(crate) moving_up: crate::moving_up::MovingUp,
     /// Counts changes of the business the windows show.
     world: u64,
     /// Watches for the server's child ending without having been asked to stop. Stops when
@@ -843,6 +845,7 @@ impl Store {
     /// Takes the Cloud service's answer about this account's workspace, when one came.
     fn me_answered(&mut self, result: Option<Me>, cx: &mut Context<Self>) {
         self.cloud.asking_me = false;
+        self.schedule_me_poll(cx);
         let Some(me) = result else {
             return;
         };
@@ -1041,6 +1044,7 @@ impl Store {
             server_setup: Setup::default(),
             cloud: CloudState::new(),
             cloud_settings: crate::settings_cloud::CloudStore::default(),
+            moving_up: crate::moving_up::MovingUp::new(),
             world: 0,
             _watching: None,
             _hearing: None,
