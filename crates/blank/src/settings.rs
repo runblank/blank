@@ -1577,7 +1577,7 @@ impl SettingsView {
                     text = text.child(controls);
                 }
             } else if self.code_box.port_taken {
-                text = text.child(div().mt(px(10.0)).child(self.retry_button(cx)));
+                text = text.child(div().self_start().mt(px(10.0)).child(self.retry_button(cx)));
             }
         }
 
