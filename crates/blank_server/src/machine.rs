@@ -1,10 +1,11 @@
 //! The settings file a machine's server reads when it starts.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     net::SocketAddr,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 use std::{future::IntoFuture, net::Ipv4Addr, sync::Arc};
 
@@ -17,6 +18,7 @@ use axum::{
     routing::{any, get, post},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use blank_db::Account;
 use blank_protocol::{PROTOCOL_VERSION, WS_PATH};
 use serde::Deserialize;
 use serde_json::json;
@@ -173,6 +175,8 @@ pub(crate) struct Machine {
     issuer: String,
     workspace: String,
     keys: HashMap<String, [u8; 32]>,
+    pending: Mutex<Vec<Account>>,
+    denied: Mutex<HashSet<String>>,
 }
 
 impl Machine {
@@ -181,7 +185,25 @@ impl Machine {
             issuer: passes.issuer,
             workspace,
             keys: passes.keys,
+            pending: Mutex::new(Vec::new()),
+            denied: Mutex::new(HashSet::new()),
         }
+    }
+
+    pub(crate) fn remember(&self, account: Account) {
+        self.pending.lock().unwrap().push(account);
+    }
+
+    pub(crate) fn take_pending(&self) -> Vec<Account> {
+        std::mem::take(&mut *self.pending.lock().unwrap())
+    }
+
+    pub(crate) fn deny(&self, sub: &str) {
+        self.denied.lock().unwrap().insert(sub.to_string());
+    }
+
+    pub(crate) fn is_denied(&self, sub: &str) -> bool {
+        self.denied.lock().unwrap().contains(sub)
     }
 
     pub(crate) fn check(&self, shown: &str, now: i64) -> Option<Claims> {

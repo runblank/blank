@@ -10,6 +10,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use blank_db::{Account, OwnerClaim};
 use blank_protocol::{Frame, Message, Notice, PROTOCOL_VERSION};
 use serde::Deserialize;
 use tokio::sync::{broadcast::error::RecvError, mpsc};
@@ -51,11 +52,38 @@ pub(crate) async fn upgrade(
         let Some(claims) = shared.machine_pass(shown, now) else {
             return StatusCode::UNAUTHORIZED.into_response();
         };
-        if claims.role != Role::Admin {
+        if claims.role != Role::Admin || shared.machine_denied(&claims.sub) {
             return StatusCode::FORBIDDEN.into_response();
+        }
+        let account = Account {
+            id: claims.sub.clone(),
+            email: Some(claims.email.clone()),
+            name: claims.name.clone(),
+        };
+        let open = shared.database();
+        if let Some(db) = &open {
+            match db.claim_owner(account.clone()).await {
+                Ok(OwnerClaim::Claimed(_) | OwnerClaim::Updated(_)) => {}
+                Ok(OwnerClaim::OtherOwner { .. }) => {
+                    tracing::warn!(
+                        "a person was turned away because the workspace belongs to another account"
+                    );
+                    return StatusCode::FORBIDDEN.into_response();
+                }
+                Err(error) => {
+                    tracing::error!(
+                        reason = %format!("{error:#}"),
+                        "the workspace owner could not be claimed"
+                    );
+                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
+            }
         }
         if asked.protocol != Some(PROTOCOL_VERSION) {
             return speaks_another().into_response();
+        }
+        if open.is_none() {
+            shared.machine_remember(account);
         }
         shared.machine_signed_in(&claims);
         return upgrade.on_upgrade(move |socket| talk(socket, shared, Some(claims)));
