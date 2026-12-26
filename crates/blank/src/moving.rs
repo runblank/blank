@@ -1,8 +1,11 @@
 //! The moving screen shown while a business moves to Cloud.
 
 use blank_theme::ActiveTheme;
-use blank_ui::{Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize};
-use gpui::{Context, IntoElement, Render, ScrollHandle, Window, div, prelude::*, px, relative};
+use blank_ui::{Button, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize, sizes};
+use gpui::{
+    Context, EventEmitter, FocusHandle, IntoElement, Render, ScrollHandle, Window, div, prelude::*,
+    px, relative,
+};
 
 /// The six steps of a move, in the order they happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,18 +172,33 @@ fn later_words(step: MovingStep) -> &'static str {
     }
 }
 
+/// What the moving screen tells the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MovingEvent {
+    /// `Try again` was clicked.
+    TryAgain,
+    /// `Go back` was clicked.
+    GoBack,
+}
+
 /// The moving screen shown while a business moves to Cloud.
 pub struct MovingView {
     state: MovingState,
     scroll: ScrollHandle,
+    try_again: FocusHandle,
+    go_back: FocusHandle,
 }
+
+impl EventEmitter<MovingEvent> for MovingView {}
 
 impl MovingView {
     /// The screen at its first step.
-    pub fn new(_cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             state: MovingState::new(),
             scroll: ScrollHandle::new(),
+            try_again: cx.focus_handle().tab_stop(true),
+            go_back: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -189,10 +207,17 @@ impl MovingView {
         self.state = state;
         cx.notify();
     }
+
+    /// Lets the failed step go on again.
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        self.state.retry();
+        cx.emit(MovingEvent::TryAgain);
+        cx.notify();
+    }
 }
 
 impl Render for MovingView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let head = div()
             .flex()
@@ -312,7 +337,81 @@ impl Render for MovingView {
             };
             steps = steps.child(row);
         }
-        div()
+        let failure = self.state.failure.map(|reason| {
+            let line = match reason {
+                MovingFailure::Internet => {
+                    "Check your internet connection, then try again."
+                }
+                MovingFailure::Other => {
+                    "Try again. If it keeps happening, write to support@runblank.com."
+                }
+            };
+            let try_focused = self.try_again.is_focused(window);
+            let back_focused = self.go_back.is_focused(window);
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w_full()
+                .max_w(px(480.0))
+                .px(px(26.0))
+                .pb(px(20.0))
+                .child(
+                    div()
+                        .text_body()
+                        .text_color(colors.ink)
+                        .child(
+                            "The move stopped. Your business is safe on this computer, and nothing was lost.",
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(px(4.0))
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child(line),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .mt(px(12.0))
+                        .child(
+                            div()
+                                .id("moving-try-again-focus")
+                                .track_focus(&self.try_again)
+                                .m(px(-1.0))
+                                .rounded(px(sizes::CORNER_CONTROL))
+                                .border_1()
+                                .border_color(if try_focused {
+                                    colors.focus
+                                } else {
+                                    gpui::transparent_black()
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| this.retry(cx)))
+                                .child(Button::new("moving-try-again", "Try again")),
+                        )
+                        .child(
+                            div()
+                                .id("moving-go-back-focus")
+                                .track_focus(&self.go_back)
+                                .m(px(-1.0))
+                                .rounded(px(sizes::CORNER_CONTROL))
+                                .border_1()
+                                .border_color(if back_focused {
+                                    colors.focus
+                                } else {
+                                    gpui::transparent_black()
+                                })
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(MovingEvent::GoBack)),
+                                )
+                                .child(Button::new("moving-go-back", "Go back").plain()),
+                        ),
+                )
+        });
+        let mut view = div()
             .id("moving-body")
             .flex()
             .flex_col()
@@ -322,7 +421,11 @@ impl Render for MovingView {
             .track_scroll(&self.scroll)
             .child(head)
             .child(bar)
-            .child(steps)
+            .child(steps);
+        if let Some(failure) = failure {
+            view = view.child(failure);
+        }
+        view
     }
 }
 
