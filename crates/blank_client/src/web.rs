@@ -12,7 +12,9 @@ use std::{
 use blank_account::allowed;
 use reqwest::{
     Method as HttpMethod,
-    header::{ALLOW, AUTHORIZATION, COOKIE, ETAG, HeaderMap, HeaderName, RETRY_AFTER},
+    header::{
+        ALLOW, AUTHORIZATION, CONTENT_TYPE, COOKIE, ETAG, HeaderMap, HeaderName, RETRY_AFTER,
+    },
 };
 use serde_json::Value;
 
@@ -699,5 +701,65 @@ pub async fn read_answer(
             status,
             code: code_of(json.as_ref()),
         })
+    }
+}
+
+impl Machine {
+    /// Asks the machine a small question.
+    pub async fn ask(&self, request: Ask) -> Result<Answer, WebError> {
+        let stop = request.stop.clone();
+        let mut guard = StopGuard::new(stop);
+        let machine = self.clone();
+        let result = in_thread("blank-web", move || machine.ask_here(request)).await;
+        guard.disarm();
+        result.unwrap_or(Err(WebError::Other))
+    }
+
+    fn ask_here(&self, request: Ask) -> Result<Answer, WebError> {
+        let runtime = runtime()?;
+        runtime.block_on(self.ask_async(request))
+    }
+}
+
+impl Machine {
+    async fn ask_async(&self, request: Ask) -> Result<Answer, WebError> {
+        let client = async_client(request.timeouts)?;
+        let stop = request.stop.clone();
+        let mut fresh = false;
+        let mut failed = String::new();
+        loop {
+            if stop.is_stopped() {
+                return Err(WebError::Stopped);
+            }
+            let place = if fresh {
+                tokio::select! {
+                    _ = wait_stopped(&stop) => return Err(WebError::Stopped),
+                    place = self.fresh_after(&failed) => place?,
+                }
+            } else {
+                tokio::select! {
+                    _ = wait_stopped(&stop) => return Err(WebError::Stopped),
+                    place = self.place() => place?,
+                }
+            };
+            let url = join_url(&place.address, &request.path, &request.query)?;
+            let mut builder = client.request(request.method.reqwest(), url);
+            builder = add_headers(builder, &request.headers, Some(&place));
+            if let Some(body) = &request.body {
+                let bytes = serde_json::to_vec(body).map_err(|_| WebError::Other)?;
+                builder = builder.header(CONTENT_TYPE, "application/json").body(bytes);
+            }
+            let response = match wait_future(&stop, request.timeouts.silent, builder.send()).await {
+                Step::Done(Ok(response)) => response,
+                Step::Done(Err(_)) | Step::TimedOut => return Err(WebError::NoConnection),
+                Step::Stopped => return Err(WebError::Stopped),
+            };
+            if response.status().as_u16() == 401 && !fresh {
+                fresh = true;
+                failed = place.pass;
+                continue;
+            }
+            return read_answer(response, &stop, request.timeouts.silent).await;
+        }
     }
 }
