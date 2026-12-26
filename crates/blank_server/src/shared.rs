@@ -283,6 +283,20 @@ impl Shared {
             .is_some_and(|machine| machine.is_denied(sub))
     }
 
+    /// Keeps the copy job a machine runs.
+    #[allow(dead_code)]
+    pub(crate) fn set_backups(&self, backups: Arc<crate::backup::Backups>) {
+        if let Some(machine) = &self.machine {
+            machine.set_backups(backups);
+        }
+    }
+
+    /// The copy job a machine runs, when this server is a machine.
+    #[allow(dead_code)]
+    pub(crate) fn backups(&self) -> Option<Arc<crate::backup::Backups>> {
+        self.machine.as_ref().and_then(|machine| machine.backups())
+    }
+
     /// Makes the workspace's people besides the owner be exactly `emails`, stops what
     /// those taken off asked the AI and tells everybody the workspace changed.
     pub(crate) async fn set_team(&self, emails: &[String]) -> Result<(), Failure> {

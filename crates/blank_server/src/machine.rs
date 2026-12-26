@@ -177,6 +177,7 @@ pub(crate) struct Machine {
     keys: HashMap<String, [u8; 32]>,
     pending: Mutex<Vec<Account>>,
     denied: Mutex<HashSet<String>>,
+    backups: Mutex<Option<Arc<crate::backup::Backups>>>,
 }
 
 impl Machine {
@@ -187,7 +188,18 @@ impl Machine {
             keys: passes.keys,
             pending: Mutex::new(Vec::new()),
             denied: Mutex::new(HashSet::new()),
+            backups: Mutex::new(None),
         }
+    }
+
+    /// Keeps the copy job this machine runs.
+    pub(crate) fn set_backups(&self, backups: Arc<crate::backup::Backups>) {
+        *self.backups.lock().unwrap() = Some(backups);
+    }
+
+    /// The copy job this machine runs.
+    pub(crate) fn backups(&self) -> Option<Arc<crate::backup::Backups>> {
+        self.backups.lock().unwrap().clone()
     }
 
     pub(crate) fn take_pending(&self) -> Vec<Account> {
