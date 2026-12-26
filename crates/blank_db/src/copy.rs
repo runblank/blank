@@ -1467,16 +1467,6 @@ fn write_private(path: &Path, bytes: &[u8], what: &str) -> Result<(), CopyError>
         .map_err(|error| CopyError::Failed(format!("write {what}: {error}")))
 }
 
-fn without_postgres_role(raw: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(raw.len());
-    for line in raw.split_inclusive(|&byte| byte == b'\n') {
-        if line.trim_ascii_end() != b"CREATE ROLE postgres;" {
-            out.extend_from_slice(line);
-        }
-    }
-    out
-}
-
 /// Brings the roles and database of an unpacked copy into a workspace folder.
 fn restore_database(
     workspace: &Path,
@@ -1494,8 +1484,9 @@ fn restore_database(
     let (server, port) = RestoreServer::start(install_dir, workspace, stop)?;
     let roles = fs::read(workspace.join(".copy").join("roles.sql"))
         .map_err(|error| CopyError::Failed(format!("read the copy's roles: {error}")))?;
+    let actions = role_actions(&roles)?;
     let run_path = workspace.join(".copy").join("roles-run.sql");
-    write_private(&run_path, &without_postgres_role(&roles), "roles-run.sql")?;
+    write_private(&run_path, actions.join("\n").as_bytes(), "roles-run.sql")?;
     let mut args = pg_args(
         port,
         &["-d", "postgres", "-X", "-q", "-v", "ON_ERROR_STOP=1"],
@@ -1681,6 +1672,12 @@ fn take_word(tokens: &[Tok], at: &mut usize, word: &str) -> Result<(), CopyError
     }
 }
 
+fn take_ident(tokens: &[Tok], at: &mut usize) -> Result<String, CopyError> {
+    let name = tokens.get(*at).and_then(Tok::ident).ok_or_else(role_bad)?;
+    *at += 1;
+    Ok(name)
+}
+
 fn take_string(tokens: &[Tok], at: &mut usize) -> Result<String, CopyError> {
     if let Some(Tok::Str(text)) = tokens.get(*at) {
         *at += 1;
@@ -1744,6 +1741,124 @@ fn check_role_attributes(statements: &[Vec<Tok>]) -> Result<(), CopyError> {
         }
     }
     Ok(())
+}
+
+fn role_actions(sql: &[u8]) -> Result<Vec<String>, CopyError> {
+    let text = std::str::from_utf8(sql).map_err(|_| role_bad())?;
+    let statements = sql_statements(text)?;
+    let mut roles = BTreeSet::new();
+    for tokens in &statements {
+        if let [create, role, name] = tokens.as_slice()
+            && create.keyword("CREATE")
+            && role.keyword("ROLE")
+            && let Some(name) = name.ident()
+            && name != "postgres"
+        {
+            check_role_name(&name)?;
+            if !roles.insert(name) {
+                return Err(role_bad());
+            }
+        }
+    }
+    let mut actions = Vec::new();
+    for tokens in &statements {
+        let first = tokens.first().ok_or_else(role_bad)?;
+        let mut at = 1;
+        if first.keyword("SET") {
+            let header = tokens.len() == 4
+                && matches!(&tokens[1], Tok::Word(word) if matches!(
+                    word.as_str(),
+                    "default_transaction_read_only"
+                        | "client_encoding"
+                        | "standard_conforming_strings"
+                ))
+                && matches!(tokens[2], Tok::Punct('='));
+            if !header {
+                return Err(role_bad());
+            }
+        } else if first.keyword("CREATE") {
+            take_word(tokens, &mut at, "ROLE")?;
+            let name = take_ident(tokens, &mut at)?;
+            if at != tokens.len() {
+                return Err(role_bad());
+            }
+            if name != "postgres" {
+                actions.push(format!("CREATE ROLE {};", crate::quote_identifier(&name)));
+            }
+        } else if first.keyword("ALTER") {
+            take_word(tokens, &mut at, "ROLE")?;
+            let name = take_ident(tokens, &mut at)?;
+            if name == "postgres" {
+                take_word(tokens, &mut at, "WITH")?;
+                role_attrs(tokens, &mut at, true)?;
+                continue;
+            }
+            check_role_name(&name)?;
+            if !roles.contains(&name) {
+                return Err(role_bad());
+            }
+            if tokens.get(at).is_some_and(|token| token.keyword("WITH")) {
+                at += 1;
+                let attrs = role_attrs(tokens, &mut at, false)?;
+                actions.push(format!(
+                    "ALTER ROLE {} WITH {attrs};",
+                    crate::quote_identifier(&name)
+                ));
+            } else {
+                return Err(role_bad());
+            }
+        } else if first.keyword("COMMENT") {
+            take_word(tokens, &mut at, "ON")?;
+            take_word(tokens, &mut at, "ROLE")?;
+            let name = take_ident(tokens, &mut at)?;
+            take_word(tokens, &mut at, "IS")?;
+            let text = take_string(tokens, &mut at)?;
+            check_role_name(&name)?;
+            if at != tokens.len() || !roles.contains(&name) {
+                return Err(role_bad());
+            }
+            actions.push(format!(
+                "COMMENT ON ROLE {} IS {};",
+                crate::quote_identifier(&name),
+                crate::quote_literal(&text)
+            ));
+        } else if first.keyword("GRANT") {
+            let grant = read_grant(tokens).map_err(|_| role_bad())?;
+            if grant.role == "pg_signal_backend" {
+                if grant.member != "org" {
+                    return Err(role_bad());
+                }
+            } else {
+                check_role_name(&grant.role)?;
+                if !roles.contains(&grant.role) {
+                    return Err(role_bad());
+                }
+            }
+            check_role_name(&grant.member)?;
+            if !roles.contains(&grant.member) {
+                return Err(role_bad());
+            }
+            if grant.grantor != "postgres" {
+                check_role_name(&grant.grantor)?;
+                if !roles.contains(&grant.grantor) {
+                    return Err(role_bad());
+                }
+            }
+            let flag = |yes: bool| if yes { "TRUE" } else { "FALSE" };
+            actions.push(format!(
+                "GRANT {} TO {} WITH ADMIN {}, INHERIT {}, SET {} GRANTED BY {};",
+                crate::quote_identifier(&grant.role),
+                crate::quote_identifier(&grant.member),
+                flag(grant.admin),
+                flag(grant.inherit),
+                flag(grant.set),
+                crate::quote_identifier(&grant.grantor)
+            ));
+        } else {
+            return Err(role_bad());
+        }
+    }
+    Ok(actions)
 }
 
 async fn verify_restored(
