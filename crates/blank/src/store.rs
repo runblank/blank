@@ -626,6 +626,7 @@ impl Store {
         if self.cloud.switching || self.is_on_cloud() {
             return;
         }
+        self.clear_paid();
         self.cloud.switching = true;
         let place = CloudWorkspace {
             id: workspace.id,
@@ -700,6 +701,7 @@ impl Store {
         self.cloud.home = Home::Local;
         self.cloud.workspace = None;
         self.cloud.kept = None;
+        self.clear_paid();
         self.cloud.ended = None;
         self.cloud.line_down_since = None;
         self.cloud.line_trying_since = None;
@@ -854,6 +856,7 @@ impl Store {
         }
         self.cloud.me_answer = Some(me);
         self.cloud.me_at = Some(Instant::now());
+        self.note_me(cx);
         self.consider_me(cx);
         cx.notify();
     }
@@ -875,13 +878,7 @@ impl Store {
         match workspace.role {
             Role::Member => self.go_to_cloud(workspace, cx),
             Role::Admin => {
-                if matches!(self.phase, Phase::Open)
-                    && self.lists.is_empty()
-                    && !self
-                        .today
-                        .iter()
-                        .any(|item| item.state == ItemState::Approved)
-                {
+                if matches!(self.phase, Phase::Open) && !self.has_local_business() {
                     self.go_to_cloud(workspace, cx);
                 }
             }
@@ -1201,6 +1198,7 @@ impl Store {
         if signed_out {
             self.cloud.me_answer = None;
             self.cloud.me_at = None;
+            self.clear_paid();
         } else if !self.is_on_cloud()
             && matches!(self.account, AccountStanding::SignedIn { .. })
             && self.cloud.me_at.is_none()
@@ -1833,6 +1831,7 @@ impl Store {
         }
         self.cloud.home = Home::Cloud(Some(place.clone()));
         self.cloud.workspace = Some(place);
+        self.clear_paid();
         self.phase = Phase::Opening;
         if workspace.state == WorkspaceState::Closed {
             self.cloud.ended = Some(EndedReason::ClosedOwner);

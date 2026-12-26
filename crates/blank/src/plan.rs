@@ -67,6 +67,15 @@ impl UpgradeState {
     }
 }
 
+/// What Cloud holds for a business whose owner already pays, once that is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloudPlan {
+    /// Cloud holds nothing yet.
+    NotMoved,
+    /// Cloud holds the business.
+    Moved,
+}
+
 /// `cents` written as money: whole dollars without cents, another amount with two.
 pub fn money(cents: u32) -> String {
     let dollars = cents / 100;
