@@ -1,5 +1,5 @@
-//! The rules for a value a file field stores: a folder of the file's own under the
-//! workspace's files folder and the file's name.
+//! The rules for a value a file field stores: the place of a file inside the workspace's
+//! files folder, most often a folder of its own and the file's name.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -7,13 +7,12 @@ use std::path::{Component, Path, PathBuf};
 pub const FILES_FOLDER: &str = "files";
 
 /// The parts of a stored file value that stay inside the files folder: not absolute, no
-/// `..`, no backslash, no empty part, no platform path prefix and at most a folder and a
-/// file name.
+/// `..`, no empty part and no platform path prefix.
 pub fn file_parts(value: &str) -> Option<Vec<&str>> {
     if value.is_empty()
         || value.contains('\0')
-        || value.contains('\\')
         || value.starts_with('/')
+        || value.starts_with('\\')
         || value.as_bytes().get(1) == Some(&b':')
     {
         return None;
@@ -29,9 +28,6 @@ pub fn file_parts(value: &str) -> Option<Vec<&str>> {
             _ => return None,
         }
         parts.push(part);
-        if parts.len() > 2 {
-            return None;
-        }
     }
     Some(parts)
 }
@@ -71,19 +67,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_value_stays_inside_the_files_folder_with_at_most_two_parts() {
-        assert_eq!(
-            file_parts("k3f9x2abq7wz/Quote.pdf").map(|parts| parts.len()),
-            Some(2)
-        );
-        assert!(file_parts("Quote.pdf").is_some());
-        assert!(file_parts("k3f9x2abq7wz/sub/Quote.pdf").is_none());
-        assert!(file_parts("../Quote.pdf").is_none());
-        assert!(file_parts("a\\b").is_none());
-        assert!(file_parts("/a").is_none());
-        assert!(file_parts("").is_none());
+    fn a_value_stays_inside_the_files_folder() {
+        for (value, count) in [
+            ("Quote.pdf", 1),
+            ("k3f9x2abq7wz/Quote.pdf", 2),
+            ("Quotes/2026/Quote.pdf", 3),
+        ] {
+            assert_eq!(file_parts(value).map(|parts| parts.len()), Some(count));
+        }
+        for value in [
+            "",
+            "/a",
+            "\\a",
+            "../Quote.pdf",
+            "a/../Quote.pdf",
+            "a//b",
+            "a/./b",
+        ] {
+            assert!(file_parts(value).is_none(), "{value}");
+        }
         assert!(has_private_folder("k3f9x2abq7wz/Quote.pdf"));
         assert!(!has_private_folder("Quote.pdf"));
         assert!(!has_private_folder("short/Quote.pdf"));
+        assert!(!has_private_folder("k3f9x2abq7wz/sub/Quote.pdf"));
     }
 }
