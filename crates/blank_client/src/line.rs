@@ -11,9 +11,12 @@ use blank_protocol::{Method, Nothing};
 use rand::RngExt;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
-use tokio_tungstenite::connect_async_with_config;
+use tokio_tungstenite::{
+    connect_async_with_config,
+    tungstenite::{Error as WsError, http::StatusCode},
+};
 
-use crate::connection::{self, KeepAlive, Notices};
+use crate::connection::{self, KeepAlive, Notices, status_of};
 
 /// One place to open a line to, with the pass it shows. It has no `Debug`, so that the
 /// pass is never printed by accident.
@@ -266,6 +269,7 @@ async fn run<P: Passes>(
             connection::request(&address, &place.pass, place.cookie.as_deref()).ok()
         });
         let Some(request) = built else {
+            current = None;
             if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
                 return;
             }
@@ -281,7 +285,26 @@ async fn run<P: Passes>(
         };
         let socket = match attempt {
             Ok(Ok((socket, _))) => socket,
-            _ => {
+            Ok(Err(error)) => match connect_failure(&error) {
+                Failed::Fresh => {
+                    current = None;
+                    if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
+                        return;
+                    }
+                    continue;
+                }
+                Failed::Unreachable => {
+                    if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
+                        return;
+                    }
+                    continue;
+                }
+                Failed::Over(reason) => {
+                    let _ = updates.send(Update::Over(reason));
+                    return;
+                }
+            },
+            Err(_) => {
                 if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
                     return;
                 }
@@ -352,6 +375,21 @@ async fn wait_for(
         _ = &mut *stop => false,
         _ = tries.recv() => true,
         _ = tokio::time::sleep(delay) => true,
+    }
+}
+
+enum Failed {
+    Fresh,
+    Unreachable,
+    Over(Reason),
+}
+
+fn connect_failure(error: &WsError) -> Failed {
+    match status_of(error) {
+        Some(StatusCode::UNAUTHORIZED) => Failed::Fresh,
+        Some(StatusCode::FORBIDDEN) => Failed::Over(Reason::NotLetIn),
+        Some(StatusCode::UPGRADE_REQUIRED) => Failed::Over(Reason::OtherVersion),
+        _ => Failed::Unreachable,
     }
 }
 
