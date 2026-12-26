@@ -30,6 +30,9 @@ use crate::{
 /// The most bytes one part may carry.
 pub(crate) const PART_BYTES: u64 = 8 * 1024 * 1024;
 
+/// The room kept free on the disk around a move.
+const ROOM: u64 = 2 * 1024 * 1024 * 1024;
+
 /// What a move is as this server keeps it between requests.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Meta {
@@ -160,6 +163,24 @@ fn sync_dir(path: &Path) {
     }
 }
 
+/// How many bytes are free on the disk at `path`.
+fn free_bytes(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let stat = rustix::fs::statvfs(path).ok()?;
+        Some(stat.f_bavail.saturating_mul(stat.f_frsize))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+fn has_room(state_dir: &Path, bytes: u64) -> bool {
+    free_bytes(state_dir).is_none_or(|free| free >= bytes.saturating_mul(2).saturating_add(ROOM))
+}
+
 fn fresh_id() -> String {
     rand::rng()
         .sample_iter(&Alphanumeric)
@@ -196,6 +217,40 @@ async fn start(
         Err(response) => return response,
     }
     let _control = moving.lock();
+    if let Some(mut meta) = moving.load().ok().flatten()
+        && meta.bytes == ask.bytes
+        && meta.sha256.eq_ignore_ascii_case(&ask.sha256)
+    {
+        if meta.phase == "failed" {
+            if !has_room(&moving.state_dir, ask.bytes) {
+                return error(StatusCode::INSUFFICIENT_STORAGE, "full");
+            }
+            if moving.reset_dir().is_err()
+                || write_private(&moving.moving_dir.join("copy"), &[]).is_err()
+            {
+                return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+            }
+            meta.phase = "arriving".to_string();
+            meta.error = None;
+            if moving.save(&meta).is_err() {
+                return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+            }
+            return json_ok(json!({
+                "move": meta.id,
+                "have": 0,
+                "part_bytes": PART_BYTES,
+            }));
+        }
+        let have = copy_length(&moving.moving_dir.join("copy"));
+        return json_ok(json!({
+            "move": meta.id,
+            "have": have,
+            "part_bytes": PART_BYTES,
+        }));
+    }
+    if !has_room(&moving.state_dir, ask.bytes) {
+        return error(StatusCode::INSUFFICIENT_STORAGE, "full");
+    }
     if moving.reset_dir().is_err() || write_private(&moving.moving_dir.join("copy"), &[]).is_err() {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
     }
