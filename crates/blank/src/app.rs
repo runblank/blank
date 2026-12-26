@@ -1070,6 +1070,20 @@ impl BlankWindow {
             .and_then(|store| store.read(cx).cloud_plan())
     }
 
+    /// Puts the ended page's copy state on a window without a store. The picture tool uses
+    /// this.
+    pub fn set_ended_copy_preview(&mut self, copy: CopyDisplay, cx: &mut Context<Self>) {
+        if let Some(view) = &self.ended {
+            view.update(cx, |view, cx| view.set_copy(copy, cx));
+            cx.notify();
+        }
+    }
+
+    /// The ended page, when one is shown in this window.
+    pub fn ended(&self) -> Option<&Entity<EndedView>> {
+        self.ended.as_ref()
+    }
+
     /// What the top bar says about the line to Cloud, when it says anything.
     fn cloud_notice(&self, cx: &App) -> Option<CloudNotice> {
         if let Some(notice) = self.cloud_notice_preview {
