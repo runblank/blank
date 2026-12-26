@@ -8,6 +8,8 @@ use std::{
     time::Duration,
 };
 
+use serde_json::Value;
+
 use crate::line::Reason;
 
 /// A method a small question, a send or a fetch asks with.
@@ -85,4 +87,91 @@ pub enum WebError {
     TooBig,
     /// Anything else, such as an answer that was not JSON.
     Other,
+}
+
+/// What a server answered to a small question or a send.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// The HTTP status.
+    pub status: u16,
+    /// The version of the thing the answer names, when it gave one.
+    pub etag: Option<String>,
+    /// The methods the server allows, when it said.
+    pub allow: Option<String>,
+    /// The JSON body, when there was one.
+    pub json: Option<Value>,
+}
+
+/// A small question to a machine: at most 1 MiB comes back.
+#[derive(Clone, Debug)]
+pub struct Ask {
+    /// The method to ask with.
+    pub method: Method,
+    /// The path on the machine, beginning with a slash.
+    pub path: String,
+    /// The query pairs, which the call percent-encodes.
+    pub query: Vec<(String, String)>,
+    /// Extra headers such as `If-Match`.
+    pub headers: Vec<(String, String)>,
+    /// A JSON body, when there is one.
+    pub body: Option<Value>,
+    /// How long connecting and waiting for a byte may take.
+    pub timeouts: Timeouts,
+    /// A way to stop the question.
+    pub stop: Stop,
+}
+
+impl Ask {
+    /// A question with `method` to `path` and nothing else.
+    pub fn new(method: Method, path: &str) -> Ask {
+        Ask {
+            method,
+            path: path.to_string(),
+            query: Vec::new(),
+            headers: Vec::new(),
+            body: None,
+            timeouts: Timeouts::default(),
+            stop: Stop::new(),
+        }
+    }
+
+    /// A GET question to `path`.
+    pub fn get(path: &str) -> Ask {
+        Ask::new(Method::Get, path)
+    }
+
+    /// A POST question to `path`.
+    pub fn post(path: &str) -> Ask {
+        Ask::new(Method::Post, path)
+    }
+
+    /// Adds one query pair, which the call percent-encodes.
+    pub fn query(mut self, name: &str, value: &str) -> Ask {
+        self.query.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    /// Adds one header such as `If-Match`.
+    pub fn header(mut self, name: &str, value: &str) -> Ask {
+        self.headers.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    /// Sets the JSON body.
+    pub fn json(mut self, body: Value) -> Ask {
+        self.body = Some(body);
+        self
+    }
+
+    /// Sets how long connecting and waiting for a byte may take.
+    pub fn timeouts(mut self, timeouts: Timeouts) -> Ask {
+        self.timeouts = timeouts;
+        self
+    }
+
+    /// Sets the handle that stops the question.
+    pub fn stop(mut self, stop: Stop) -> Ask {
+        self.stop = stop;
+        self
+    }
 }
