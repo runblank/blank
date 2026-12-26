@@ -3,9 +3,11 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize, sizes};
 use gpui::{
-    Context, EventEmitter, FocusHandle, IntoElement, Render, ScrollHandle, Window, div, prelude::*,
-    px, relative,
+    Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, ScrollHandle, Window, div,
+    prelude::*, px, relative,
 };
+
+use crate::actions::FormActivate;
 
 /// The six steps of a move, in the order they happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,11 +187,19 @@ pub enum MovingEvent {
 pub struct MovingView {
     state: MovingState,
     scroll: ScrollHandle,
+    focus_handle: FocusHandle,
+    focus_placed: bool,
     try_again: FocusHandle,
     go_back: FocusHandle,
 }
 
 impl EventEmitter<MovingEvent> for MovingView {}
+
+impl Focusable for MovingView {
+    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
 
 impl MovingView {
     /// The screen at its first step.
@@ -197,6 +207,8 @@ impl MovingView {
         Self {
             state: MovingState::new(),
             scroll: ScrollHandle::new(),
+            focus_handle: cx.focus_handle(),
+            focus_placed: false,
             try_again: cx.focus_handle().tab_stop(true),
             go_back: cx.focus_handle().tab_stop(true),
         }
@@ -218,6 +230,15 @@ impl MovingView {
 
 impl Render for MovingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.focus_placed {
+            self.focus_placed = true;
+            window.focus(&self.focus_handle, cx);
+        }
+        if self.state.failure.is_none()
+            && (self.try_again.is_focused(window) || self.go_back.is_focused(window))
+        {
+            window.focus(&self.focus_handle, cx);
+        }
         let colors = cx.theme().colors;
         let head = div()
             .flex()
@@ -389,6 +410,11 @@ impl Render for MovingView {
                                 } else {
                                     gpui::transparent_black()
                                 })
+                                .key_context("CloudControl")
+                                .on_action(cx.listener(|this, _: &FormActivate, _, cx| {
+                                    cx.stop_propagation();
+                                    this.retry(cx);
+                                }))
                                 .on_click(cx.listener(|this, _, _, cx| this.retry(cx)))
                                 .child(Button::new("moving-try-again", "Try again")),
                         )
@@ -404,6 +430,11 @@ impl Render for MovingView {
                                 } else {
                                     gpui::transparent_black()
                                 })
+                                .key_context("CloudControl")
+                                .on_action(cx.listener(|_, _: &FormActivate, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(MovingEvent::GoBack);
+                                }))
                                 .on_click(
                                     cx.listener(|_, _, _, cx| cx.emit(MovingEvent::GoBack)),
                                 )
@@ -413,6 +444,7 @@ impl Render for MovingView {
         });
         let mut view = div()
             .id("moving-body")
+            .track_focus(&self.focus_handle)
             .flex()
             .flex_col()
             .flex_1()
