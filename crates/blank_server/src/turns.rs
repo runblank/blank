@@ -298,9 +298,34 @@ pub(crate) async fn stop(
     Ok(Nothing {})
 }
 
-/// Runs the turns that wait, one at a time, for as long as the server runs. `tools_url` is
-/// where a session reaches Blank's tools, and `folder` is the workspace's folder, when it
-/// is known.
+/// Where each running turn is told to stop, by turn id.
+type Stops = Arc<Mutex<HashMap<i64, mpsc::UnboundedSender<()>>>>;
+
+/// A running turn's place in the table stops are sent to. Dropping it takes the place away.
+struct StopPlace {
+    stops: Stops,
+    turn: i64,
+}
+
+impl Drop for StopPlace {
+    fn drop(&mut self) {
+        self.stops.lock().unwrap().remove(&self.turn);
+    }
+}
+
+/// Tells the worker there may be another turn to take once this one ends.
+struct WorkAgain {
+    shared: Arc<Shared>,
+}
+
+impl Drop for WorkAgain {
+    fn drop(&mut self) {
+        self.shared.nudge(Nudge::Work);
+    }
+}
+
+/// Runs the turns that wait for as long as the server runs. `tools_url` is where a session
+/// reaches Blank's tools, and `folder` is the workspace's folder, when it is known.
 pub(crate) async fn work(
     shared: Arc<Shared>,
     mut nudges: mpsc::UnboundedReceiver<Nudge>,
@@ -309,34 +334,37 @@ pub(crate) async fn work(
 ) {
     // The sessions open now, running and kept.
     let sessions = Arc::new(Mutex::new(Sessions::default()));
+    let stops: Stops = Arc::new(Mutex::new(HashMap::new()));
+    let most_running = 1;
     loop {
         // Everything that waits is run before the worker rests.
         while let Some(root) = shared.database() {
-            match root.claim_turn(1).await {
+            match root.claim_turn(most_running).await {
                 Ok(Some(next)) => {
-                    let login = next.person.clone();
-                    let ready = shared
-                        .person_for(&login, None, None)
-                        .await
-                        .ok()
-                        .filter(|person| {
-                            person.database().is_some() && person.ai_allowed() && !person.revoked()
-                        });
-                    match ready {
-                        Some(person) => {
-                            run(
-                                &shared,
-                                &person,
-                                &sessions,
-                                &mut nudges,
-                                &tools_url,
-                                folder.as_deref(),
-                                next,
-                            )
-                            .await
-                        }
-                        None => stopped_before(&shared, &root, &login, next.turn).await,
-                    }
+                    let turn = next.turn.id;
+                    let (stop, told_to_stop) = mpsc::unbounded_channel();
+                    stops.lock().unwrap().insert(turn, stop);
+                    let shared = shared.clone();
+                    let sessions = sessions.clone();
+                    let stops = stops.clone();
+                    let tools_url = tools_url.clone();
+                    let folder = folder.clone();
+                    tokio::spawn(async move {
+                        let _place = StopPlace { stops, turn };
+                        let _again = WorkAgain {
+                            shared: shared.clone(),
+                        };
+                        start_turn(
+                            &shared,
+                            &root,
+                            &sessions,
+                            told_to_stop,
+                            &tools_url,
+                            folder.as_deref(),
+                            next,
+                        )
+                        .await;
+                    });
                 }
                 Ok(None) => break,
                 Err(error) => {
@@ -347,12 +375,45 @@ pub(crate) async fn work(
         }
         // It rests until it is told something, and wakes now and then to let go of the
         // sessions nobody came back to.
-        if let Ok(None) = tokio::time::timeout(IDLE_CLOSE, nudges.recv()).await {
-            // Nobody is left to tell it anything.
-            return;
+        match tokio::time::timeout(IDLE_CLOSE, nudges.recv()).await {
+            Ok(None) => {
+                // Nobody is left to tell it anything.
+                return;
+            }
+            Ok(Some(Nudge::Stop(turn))) => {
+                if let Some(stop) = stops.lock().unwrap().get(&turn) {
+                    let _ = stop.send(());
+                }
+            }
+            Ok(Some(Nudge::Work)) | Err(_) => {}
         }
         let expired = sessions.lock().unwrap().expire();
         drop(expired);
+    }
+}
+
+/// Looks up the person a claimed turn belongs to and runs it, or ends it when they are
+/// gone.
+async fn start_turn(
+    shared: &Arc<Shared>,
+    root: &Database,
+    sessions: &Arc<Mutex<Sessions>>,
+    stop: mpsc::UnboundedReceiver<()>,
+    tools_url: &str,
+    folder: Option<&Path>,
+    next: TurnWork,
+) {
+    let login = next.person.clone();
+    let ready = shared
+        .person_for(&login, None, None)
+        .await
+        .ok()
+        .filter(|person| person.database().is_some() && person.ai_allowed() && !person.revoked());
+    match ready {
+        Some(person) => {
+            run(shared, &person, sessions, stop, tools_url, folder, next).await;
+        }
+        None => stopped_before(shared, root, &login, next.turn).await,
     }
 }
 
@@ -381,7 +442,7 @@ async fn run(
     shared: &Arc<Shared>,
     person: &Arc<Person>,
     sessions: &Arc<Mutex<Sessions>>,
-    nudges: &mut mpsc::UnboundedReceiver<Nudge>,
+    mut stop: mpsc::UnboundedReceiver<()>,
     tools_url: &str,
     workspace_folder: Option<&Path>,
     next: TurnWork,
@@ -497,7 +558,7 @@ async fn run(
             shared,
             person,
             &mut session,
-            nudges,
+            &mut stop,
             &watch,
             turn.id,
             thread,
@@ -564,7 +625,7 @@ async fn follow(
     shared: &Shared,
     person: &Person,
     session: &mut Session,
-    nudges: &mut mpsc::UnboundedReceiver<Nudge>,
+    stop: &mut mpsc::UnboundedReceiver<()>,
     watch: &Notify,
     id: i64,
     thread: i64,
@@ -589,16 +650,13 @@ async fn follow(
             }
             _ = watch.notified() => {}
             _ = quiet => person.judge_quiet(shared, id),
-            nudge = nudges.recv(), if stop_by.is_none() => match nudge {
-                Some(Nudge::Stop(turn)) if turn == id => {
+            told = stop.recv(), if stop_by.is_none() => match told {
+                Some(()) => {
                     tracing::info!(turn = id, "a turn that runs is told to stop");
                     shared.end_file_turn(id);
                     session.interrupt();
                     stop_by = Some(Instant::now() + STOP_WAIT);
                 }
-                // Another turn waits, or the stop is for a turn that does not run. The
-                // worker looks for work again anyway once this turn is over.
-                Some(_) => {}
                 None => return None,
             },
             _ = tokio::time::sleep_until(stop_by.unwrap_or_else(Instant::now)), if stop_by.is_some() => {
