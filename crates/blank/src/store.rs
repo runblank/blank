@@ -735,6 +735,7 @@ impl Store {
 
     /// Forgets what the windows showed of the business they left.
     fn forget_workspace(&mut self) {
+        self.reset_cloud_state();
         self.reading = None;
         self.looking = None;
         self.picking_ai = None;

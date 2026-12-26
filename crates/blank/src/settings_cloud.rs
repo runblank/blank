@@ -994,6 +994,32 @@ impl Store {
         self.cloud_settings.export = ExportState::Failed(problem);
         cx.notify();
     }
+    /// Carries out a Cloud control's action.
+    pub fn cloud_action(&mut self, action: CloudAction, cx: &mut Context<Self>) {
+        match action {
+            CloudAction::TryAgainPlan => {
+                self.cloud_settings.plan_failed = false;
+                self.cloud_refresh(cx);
+            }
+            CloudAction::Billing => self.cloud_billing(cx),
+            CloudAction::ChangeSeats(seats) => self.cloud_set_seats(seats, cx),
+            CloudAction::SaveBackupHour(hour) => self.cloud_set_backup_hour(hour, cx),
+            CloudAction::StartExport => self.cloud_start_export(cx),
+            CloudAction::CancelExport => self.cloud_cancel_export(cx),
+            CloudAction::Invite(email) => self.cloud_invite(email, cx),
+            CloudAction::RemovePerson { id, invited } => {
+                self.cloud_remove_person(id, invited, cx);
+            }
+        }
+    }
+
+    /// Lets go of what Settings knew about a Cloud business that is no longer open.
+    pub(crate) fn reset_cloud_state(&mut self) {
+        if let Some(stop) = self.cloud_settings.export_stop.take() {
+            stop.stop();
+        }
+        self.cloud_settings = CloudStore::default();
+    }
 }
 
 /// Whether `email` has the shape of an email address, before buying a seat for it.
