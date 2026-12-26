@@ -336,7 +336,7 @@ impl Store {
         match self.cloud.home.clone() {
             Home::Local => self.begin_local(cx),
             Home::Cloud(None) => {
-                self.cloud.kept = Some(self.load_kept());
+                self.cloud.kept = Some(self.fresh_kept());
                 self.account = AccountStanding::SignedOut { failed: None };
             }
             Home::Cloud(Some(workspace)) => self.open_cloud(workspace, cx),
@@ -363,6 +363,14 @@ impl Store {
         match &self.folder {
             Some(folder) => KeptAccount::load(folder.join(KEPT_FILE))
                 .unwrap_or_else(|| KeptAccount::at(folder.join(KEPT_FILE))),
+            None => KeptAccount::in_memory(),
+        }
+    }
+
+    /// An empty account whose file is this workspace's `sign_in.json`, ready to be kept.
+    fn fresh_kept(&self) -> KeptAccount {
+        match &self.folder {
+            Some(folder) => KeptAccount::at(folder.join(KEPT_FILE)),
             None => KeptAccount::in_memory(),
         }
     }
@@ -532,7 +540,7 @@ impl Store {
                 }
                 self.cloud.home = Home::Cloud(None);
                 self.cloud.workspace = None;
-                self.cloud.kept = None;
+                self.cloud.kept = Some(self.fresh_kept());
                 self.account = AccountStanding::SignedOut { failed: None };
                 self.sign_in_problem = None;
                 self.sign_in_muted = false;
@@ -1795,9 +1803,8 @@ impl Store {
     /// Signs in with the Cloud account without any server of this computer. The attempt
     /// keeps the account in `sign_in.json` and asks the Cloud service where it belongs.
     fn sign_in_cloud(&mut self, cx: &mut Context<Self>) {
-        let Some(kept) = self.cloud.kept.clone() else {
-            return;
-        };
+        let kept = self.cloud.kept.clone().unwrap_or_else(|| self.fresh_kept());
+        self.cloud.kept = Some(kept.clone());
         let config = self.sign_in_service();
         let cloud = self.cloud.service.clone();
         self.sign_in_problem = None;
@@ -1997,6 +2004,15 @@ impl Store {
         self.cloud.line_starting = false;
         self.cloud.line_trying_since = None;
         self.cloud.line_down_since = None;
+        if let Some(kept) = &kept {
+            kept.forget();
+        }
+        if let Some(folder) = &self.folder
+            && let Err(error) = cloud::remember(folder, None)
+        {
+            tracing::warn!(reason = %error, "cloud.json could not be written");
+        }
+        self.cloud.kept = Some(self.fresh_kept());
         self.forget_workspace();
         self.phase = Phase::Opening;
         self.account = AccountStanding::SignedOut { failed: None };
@@ -2015,16 +2031,7 @@ impl Store {
             })
             .detach();
         }
-        let folder = self.folder.clone();
         let cleanup = cx.background_spawn(async move {
-            if let Some(kept) = kept {
-                kept.forget();
-            }
-            if let Some(folder) = folder
-                && let Err(error) = cloud::remember(&folder, None)
-            {
-                tracing::warn!(reason = %error, "cloud.json could not be written");
-            }
             drop(line);
         });
         self.signing_out = Some(cx.spawn(async move |this, cx| {
