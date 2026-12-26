@@ -220,6 +220,7 @@ async fn upload(
         return error(StatusCode::BAD_REQUEST, "bad_request");
     };
     let _upload = moving.upload.lock().await;
+    let _busy = crate::files_web::hold_file();
     let copy_path = moving.moving_dir.join("copy");
     {
         let _control = moving.lock();
@@ -383,6 +384,7 @@ fn accepted() -> Response {
 
 /// Unpacks a move's copy into the prepared workspace and checks it came back whole.
 fn run_restore(moving: Arc<Moving>, meta: Meta, stop: CopyStop) {
+    let _busy = crate::files_web::hold_file();
     if let Err(code) = check_copy(&moving, &meta) {
         fail_move(&moving, &meta.id, code);
         return;
