@@ -40,6 +40,7 @@ use crate::cloud::{
     self, CloudNotice, CloudOpening, CloudState, CloudWorkspace, EndedReason, Home, NoticedPasses,
     PassNote,
 };
+use crate::restore::CopyProblem;
 use crate::sign_in::{SignInProblem, SignInScreen};
 
 /// How many rows of a list a window reads at once.
@@ -84,6 +85,11 @@ pub enum StoreEvent {
     },
     /// This many Cloud changes were put into Downloads when Cloud was left.
     FilesInDownloads { count: usize },
+    /// Opening a copy of a business in place of the workspace ended, or why it did not.
+    CopyOpened {
+        /// `Ok` when the copy is open here now, or the problem that stopped it.
+        result: Result<(), CopyProblem>,
+    },
 }
 
 /// Where opening the workspace stands.
@@ -108,6 +114,12 @@ pub enum FirstRunStep {
     Build,
     /// Approve what the AI prepared.
     Ready,
+}
+
+/// A copy of a business being opened at the next start of the app's own server.
+struct OpeningCopy {
+    /// Whether the copy is opened from the ended page of a business on Cloud.
+    from_cloud: bool,
 }
 
 /// The app's own server once it runs, and the connection to it.
@@ -255,6 +267,8 @@ pub struct Store {
     pub(crate) cloud_settings: crate::settings_cloud::CloudStore,
     /// What the store knows about moving this business to Cloud.
     pub(crate) moving_up: crate::moving_up::MovingUp,
+    /// A copy of a business being opened at the next start of the server, when one is.
+    opening_copy: Option<OpeningCopy>,
     /// Counts changes of the business the windows show.
     world: u64,
     /// Watches for the server's child ending without having been asked to stop. Stops when
@@ -783,6 +797,105 @@ impl Store {
         .detach();
     }
 
+    /// Opens `path` in place of the workspace at the next start of the app's own server.
+    /// `from_cloud` is for a copy taken from the ended page of a business on Cloud.
+    pub fn open_copy(&mut self, path: PathBuf, from_cloud: bool, cx: &mut Context<Self>) {
+        if self.opening_copy.is_some() || self.cloud.switching {
+            return;
+        }
+        let id = new_request();
+        self.server_setup.open_copy = Some(path);
+        self.server_setup.open_copy_id = Some(id);
+        self.opening_copy = Some(OpeningCopy { from_cloud });
+        self.cloud.switching = true;
+        self.stop_all(cx);
+        let server = self.server.take();
+        let line = self.cloud.line.take();
+        self.cloud.line_updates = None;
+        self.cloud.line_notes = None;
+        self.cloud.line_epoch += 1;
+        self.starting = None;
+        self.generation += 1;
+        self._watching = None;
+        self._hearing = None;
+        self.link = None;
+        self.ready = false;
+        self.phase = Phase::Opening;
+        self.fresh = false;
+        self.forget_workspace();
+        let setup = self.server_setup.clone();
+        let folder = self.folder.clone();
+        let started = cx.background_spawn(async move {
+            if let Some(mut server) = server
+                && !server.stop()
+            {
+                tracing::error!("the Blank server did not stop by itself");
+            }
+            drop(line);
+            if from_cloud
+                && let Some(folder) = folder
+                && let Err(error) = cloud::forget(&folder)
+            {
+                tracing::warn!(reason = %error, "cloud.json could not be removed");
+            }
+            start_server(setup)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = started.await;
+            this.update(cx, |store, cx| {
+                store.cloud.switching = false;
+                if let Err(error) = &result {
+                    tracing::error!(reason = %format!("{error:#}"), "the Blank server could not be started");
+                    store.copy_finished(Err(CopyProblem::Damaged), cx);
+                }
+                store.started_result(result, cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Takes a copy that stopped opening: keeps `cloud.json` when it was from Cloud and
+    /// lets every window know why. On success this computer is where the business is.
+    fn copy_finished(&mut self, result: Result<(), CopyProblem>, cx: &mut Context<Self>) {
+        let Some(opening) = self.opening_copy.take() else {
+            return;
+        };
+        self.server_setup.open_copy = None;
+        self.server_setup.open_copy_id = None;
+        if let Some(server) = self.server.as_mut() {
+            server.forget_open_copy();
+        }
+        self.cloud.switching = false;
+        match &result {
+            Ok(()) => {
+                self.cloud.ended = None;
+                self.cloud.home = Home::Local;
+                self.cloud.workspace = None;
+                self.cloud.kept = None;
+                self.fresh = false;
+                if let Some(folder) = &self.folder
+                    && let Err(error) = cloud::forget(folder)
+                {
+                    tracing::warn!(reason = %error, "cloud.json could not be removed");
+                }
+                self.ask_prices(cx);
+            }
+            Err(_) => {
+                if opening.from_cloud
+                    && let (Some(folder), Some(workspace)) =
+                        (&self.folder, self.cloud.workspace.clone())
+                    && let Err(error) = cloud::remember(folder, Some(&workspace))
+                {
+                    tracing::warn!(reason = %error, "cloud.json could not be written");
+                }
+            }
+        }
+        cx.emit(StoreEvent::CopyOpened { result });
+        cx.notify();
+    }
+
     /// Forgets what the windows showed of the business they left.
     fn forget_workspace(&mut self) {
         self.reset_cloud_state();
@@ -1022,6 +1135,16 @@ impl Store {
         self.folder.as_deref()
     }
 
+    /// Whether the workspace holds anything yet. `None` while the workspace is not open.
+    pub fn holds(&self, cx: &App) -> Option<Task<anyhow::Result<bool>>> {
+        let link = self.open_link()?.clone();
+        Some(cx.background_spawn(async move {
+            link.call::<call::Holds>(Nothing {})
+                .await
+                .map(|state| state.holds)
+        }))
+    }
+
     /// Whether this computer opens its business on Cloud.
     pub fn is_on_cloud(&self) -> bool {
         matches!(self.cloud.home, crate::cloud::Home::Cloud(_)) || self.cloud.workspace.is_some()
@@ -1089,6 +1212,7 @@ impl Store {
             cloud: CloudState::new(),
             cloud_settings: crate::settings_cloud::CloudStore::default(),
             moving_up: crate::moving_up::MovingUp::new(),
+            opening_copy: None,
             world: 0,
             _watching: None,
             _hearing: None,
@@ -1200,7 +1324,7 @@ impl Store {
             ai_allowed,
             admin,
             account,
-            copy_problem: _,
+            copy_problem,
         } = status;
         if self.turns != turns {
             self.turns = turns;
@@ -1241,6 +1365,21 @@ impl Store {
                 self.account = account;
                 cx.notify();
             }
+        }
+        let finishing_copy = if self.opening_copy.is_some() {
+            match &workspace {
+                WorkspacePhase::Open => Some(match &copy_problem {
+                    Some(code) => Err(CopyProblem::from_code(code)),
+                    None => Ok(()),
+                }),
+                WorkspacePhase::Failed { .. } => Some(Err(CopyProblem::Damaged)),
+                WorkspacePhase::Opening => None,
+            }
+        } else {
+            None
+        };
+        if let Some(result) = finishing_copy {
+            self.copy_finished(result, cx);
         }
         let signed_out = matches!(self.account, AccountStanding::SignedOut { .. });
         if signed_out {
@@ -2619,6 +2758,24 @@ impl Store {
         follow.asked_to_stop = true;
         let turn = follow.turn;
         if let Some(turn) = turn {
+            self.send_stop(turn, cx);
+        }
+    }
+
+    /// Asks the server to stop every request a window is following.
+    pub fn stop_all(&mut self, cx: &mut Context<Self>) {
+        let turns: Vec<i64> = self
+            .following
+            .iter_mut()
+            .filter_map(|follow| {
+                if follow.asked_to_stop {
+                    return None;
+                }
+                follow.asked_to_stop = true;
+                follow.turn
+            })
+            .collect();
+        for turn in turns {
             self.send_stop(turn, cx);
         }
     }

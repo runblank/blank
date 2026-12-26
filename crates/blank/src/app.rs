@@ -2658,6 +2658,9 @@ impl BlankWindow {
                 };
                 self.show_toast(words, ToastTone::Bad, None, cx);
             }
+            StoreEvent::CopyOpened { result } => {
+                tracing::info!(ok = result.is_ok(), "opening a copy ended");
+            }
             StoreEvent::Refused { request, reason } => {
                 if self.request.as_deref() != Some(request.as_str()) {
                     return;
