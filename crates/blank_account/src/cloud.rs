@@ -28,6 +28,44 @@ pub enum CloudError {
     Other,
 }
 
+/// Why a call of the Cloud service about people, seats, bills or a copy did not get
+/// through. It mirrors [`CloudError`] and adds what those calls tell apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallError {
+    /// The service could not be reached.
+    Unreachable,
+    /// The access token is no good: sign in again.
+    SignInAgain,
+    /// There is no workspace for this account, or it is not in it.
+    NoWorkspace,
+    /// The subscription is over.
+    Closed,
+    /// The machine is not ready yet; wait this many seconds.
+    Starting { retry_after: u64 },
+    /// Asked too often; wait this many seconds.
+    SlowDown { retry_after: u64 },
+    /// Every seat is taken.
+    NoSeat,
+    /// The email address is not one Blank can invite.
+    BadEmail,
+    /// This account already has a workspace that is not closed.
+    Already,
+    /// The card was refused; nothing changed.
+    Card,
+    /// More seats are in use than were asked for.
+    SeatsInUse,
+    /// The owner has cancelled the plan.
+    Ends,
+    /// Nobody pays for this workspace through Polar.
+    NoSubscription,
+    /// There is no copy to fetch.
+    NoCopy,
+    /// Only the owner may do this.
+    NotYours,
+    /// Anything else, including an answer that does not have the promised shape.
+    Other,
+}
+
 /// What the prices are, in cents a month.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prices {
@@ -92,6 +130,94 @@ pub struct Pass {
     pub pass: String,
     /// When the pass ends, in seconds since 1970.
     pub ends: u64,
+}
+
+/// The people with a seat in a workspace and how many seats it has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct People {
+    /// How many seats the plan has.
+    pub seats: u64,
+    /// Everybody with a seat, the owner first.
+    pub people: Vec<Person>,
+}
+
+/// One person with a seat in a workspace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    /// The person's id with the service.
+    pub id: String,
+    /// The person's email address.
+    pub email: String,
+    /// The person's name, when known.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Where this person stands.
+    pub state: PersonState,
+}
+
+/// Where a person with a seat stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonState {
+    /// The owner of the business.
+    Owner,
+    /// Invited, and not here yet.
+    Invited,
+    /// Signed in and here.
+    Here,
+}
+
+/// What adding a person answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddedPerson {
+    /// The person who now has a seat, or already had one.
+    pub person: Person,
+}
+
+/// The page a person pays on to start a workspace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkout {
+    /// The page to open in the person's browser.
+    pub url: String,
+}
+
+/// What the plan is and when the next payment is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    /// How many seats the plan has now.
+    pub seats: u64,
+    /// How many seats begin with the next payment, when fewer than now.
+    #[serde(default)]
+    pub next_seats: Option<u64>,
+    /// How many seats the owner, everybody invited and everybody here use.
+    pub used: u64,
+    /// What the next payment is, in cents, before tax.
+    pub month: u64,
+    /// The currency of the amounts, such as `usd`.
+    pub currency: String,
+    /// When the next payment is due, when there is one.
+    #[serde(default)]
+    pub next_payment: Option<String>,
+    /// Whether the owner has cancelled, so Cloud ends on `next_payment`.
+    pub ends: bool,
+}
+
+/// The page with the card, the bills and the cancel button.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Billing {
+    /// The page to open in the person's browser.
+    pub url: String,
+}
+
+/// The newest copy of a whole business.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyFile {
+    /// Where to fetch the copy from, good for one hour. Never logged.
+    pub url: String,
+    /// How many bytes the copy is.
+    pub bytes: u64,
+    /// When the copy was made.
+    pub made_at: String,
 }
 
 impl std::fmt::Debug for Pass {

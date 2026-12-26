@@ -8,7 +8,8 @@ mod service;
 pub use kept::KEPT_FILE;
 
 pub use cloud::{
-    CLOUD_ADDRESS, Cloud, CloudError, Me, Pass, Prices, Role, Workspace, WorkspaceState,
+    AddedPerson, Billing, CLOUD_ADDRESS, CallError, Checkout, Cloud, CloudError, CopyFile, Me,
+    Pass, People, Person, PersonState, Plan, Prices, Role, Workspace, WorkspaceState,
 };
 pub use kept::{AccessError, KeptAccount};
 pub use service::allowed;

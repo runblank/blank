@@ -16,7 +16,8 @@ pub use sign_in::{CameBack, PageCatcher};
 pub mod cloud;
 
 pub use blank_account::{
-    AccessError, Account, Broken, Cloud, CloudError, KEPT_FILE, KeptAccount, Me, Pass, Prices,
-    Role, Service, Tokens, Workspace, WorkspaceState,
+    AccessError, Account, AddedPerson, Billing, Broken, CallError, Checkout, Cloud, CloudError,
+    CopyFile, KEPT_FILE, KeptAccount, Me, Pass, People, Person, PersonState, Plan, Prices, Role,
+    Service, Tokens, Workspace, WorkspaceState,
 };
 pub use cloud::{CloudPasses, block_on, wait_for_browser};
