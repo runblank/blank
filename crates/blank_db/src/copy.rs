@@ -400,11 +400,16 @@ fn flush_copy(writer: &mut TarWriter) -> Result<u64, CopyError> {
         .map_err(|error| CopyError::Failed(format!("measure the copy: {error}")))
 }
 
-async fn admin_pool(port: u16, database: &str, password: &str) -> Result<PgPool, CopyError> {
+async fn role_pool(
+    port: u16,
+    database: &str,
+    role: &str,
+    password: &str,
+) -> Result<PgPool, CopyError> {
     let options = PgConnectOptions::new_without_pgpass()
         .host("127.0.0.1")
         .port(port)
-        .username(crate::SUPERUSER)
+        .username(role)
         .password(password)
         .database(database)
         .ssl_mode(PgSslMode::Disable)
@@ -415,6 +420,10 @@ async fn admin_pool(port: u16, database: &str, password: &str) -> Result<PgPool,
         .connect_with(options)
         .await
         .map_err(|error| CopyError::Failed(format!("connect to the {database} database: {error}")))
+}
+
+async fn admin_pool(port: u16, database: &str, password: &str) -> Result<PgPool, CopyError> {
+    role_pool(port, database, crate::SUPERUSER, password).await
 }
 
 async fn table_counts(conn: &mut PgConnection) -> Result<BTreeMap<String, i64>, CopyError> {
@@ -845,14 +854,14 @@ fn pg_command(program: PathBuf, args: Vec<OsString>, password: &str) -> Command 
     command
 }
 
-fn pg_args(port: u16, extra: &[&str]) -> Vec<OsString> {
+fn pg_args_for(role: &str, port: u16, extra: &[&str]) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "-h",
         "127.0.0.1",
         "-p",
         &port.to_string(),
         "-U",
-        "postgres",
+        role,
         "--no-password",
     ]
     .into_iter()
@@ -860,6 +869,10 @@ fn pg_args(port: u16, extra: &[&str]) -> Vec<OsString> {
     .collect();
     args.extend(extra.iter().map(OsString::from));
     args
+}
+
+fn pg_args(port: u16, extra: &[&str]) -> Vec<OsString> {
+    pg_args_for("postgres", port, extra)
 }
 
 fn capture(
@@ -1484,24 +1497,45 @@ fn restore_database(
     let (server, port) = RestoreServer::start(install_dir, workspace, stop)?;
     let roles = fs::read(workspace.join(".copy").join("roles.sql"))
         .map_err(|error| CopyError::Failed(format!("read the copy's roles: {error}")))?;
-    let actions = role_actions(&roles)?;
+    let script = read_role_script(&roles)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| CopyError::Failed(format!("start the check runtime: {error}")))?;
-    runtime.block_on(apply_role_actions(port, &password, &actions))?;
+    let restore_password = runtime.block_on(apply_role_actions(port, &password, &script))?;
     let dump = workspace.join(".copy").join("workspace.dump");
-    let mut args = pg_args(port, &["-d", "blank", "--exit-on-error"]);
+    let mut args = pg_args_for(
+        "blank_restore",
+        port,
+        &["-d", "blank", "--exit-on-error", "--no-acl"],
+    );
     args.push(dump.into_os_string());
     capture(
         bin.join("pg_restore"),
         args,
-        &password,
+        &restore_password,
         "restore the database",
         stop,
     )?;
     progress(CopyProgress::Checking);
-    runtime.block_on(verify_restored(port, &password, manifest, &roles))?;
+    runtime.block_on(verify_restored(port, &restore_password, manifest, &roles))?;
+    runtime.block_on(async {
+        let pool = admin_pool(port, "blank", &password).await?;
+        sqlx::query("ALTER DATABASE blank OWNER TO blank_core")
+            .execute(&pool)
+            .await
+            .map_err(|_| role_bad())?;
+        sqlx::query("DROP OWNED BY blank_restore")
+            .execute(&pool)
+            .await
+            .map_err(|_| role_bad())?;
+        sqlx::query("DROP ROLE blank_restore")
+            .execute(&pool)
+            .await
+            .map_err(|_| role_bad())?;
+        pool.close().await;
+        Ok::<_, CopyError>(())
+    })?;
     check_stop(stop)?;
     server.stop()?;
     Ok(())
@@ -1715,6 +1749,11 @@ fn check_role_attributes(statements: &[Vec<Tok>]) -> Result<(), CopyError> {
     Ok(())
 }
 
+struct RoleScript {
+    roles: BTreeSet<String>,
+    actions: Vec<RoleAction>,
+}
+
 enum RoleAction {
     Sql(String),
     Setting { sql: String, name: String },
@@ -1729,7 +1768,7 @@ fn take_setting_name(tokens: &[Tok], at: &mut usize) -> Result<String, CopyError
     Ok(name)
 }
 
-fn role_actions(sql: &[u8]) -> Result<Vec<RoleAction>, CopyError> {
+fn read_role_script(sql: &[u8]) -> Result<RoleScript, CopyError> {
     let text = std::str::from_utf8(sql).map_err(|_| role_bad())?;
     let statements = sql_statements(text)?;
     let mut roles = BTreeSet::new();
@@ -1887,16 +1926,16 @@ fn role_actions(sql: &[u8]) -> Result<Vec<RoleAction>, CopyError> {
             return Err(role_bad());
         }
     }
-    Ok(actions)
+    Ok(RoleScript { roles, actions })
 }
 
 async fn apply_role_actions(
     port: u16,
     password: &str,
-    actions: &[RoleAction],
-) -> Result<(), CopyError> {
-    let pool = admin_pool(port, "postgres", password).await?;
-    for action in actions {
+    script: &RoleScript,
+) -> Result<String, CopyError> {
+    let pool = role_pool(port, "postgres", crate::SUPERUSER, password).await?;
+    for action in &script.actions {
         let sql = match action {
             RoleAction::Sql(sql) => sql,
             RoleAction::Setting { sql, name } => {
@@ -1918,12 +1957,31 @@ async fn apply_role_actions(
             .await
             .map_err(|_| role_bad())?;
     }
-    sqlx::query("CREATE DATABASE blank OWNER blank_core")
+    let restore_password = crate::random_password();
+    let create = format!(
+        "CREATE ROLE blank_restore LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS PASSWORD {}",
+        crate::quote_literal(&restore_password)
+    );
+    sqlx::query(AssertSqlSafe(create))
+        .execute(&pool)
+        .await
+        .map_err(|_| role_bad())?;
+    for role in &script.roles {
+        let grant = format!(
+            "GRANT {} TO blank_restore WITH INHERIT TRUE, SET TRUE",
+            crate::quote_identifier(role)
+        );
+        sqlx::query(AssertSqlSafe(grant))
+            .execute(&pool)
+            .await
+            .map_err(|_| role_bad())?;
+    }
+    sqlx::query("CREATE DATABASE blank OWNER blank_restore")
         .execute(&pool)
         .await
         .map_err(|_| role_bad())?;
     pool.close().await;
-    Ok(())
+    Ok(restore_password)
 }
 
 async fn verify_restored(
@@ -1932,7 +1990,7 @@ async fn verify_restored(
     manifest: &CopyManifest,
     roles: &[u8],
 ) -> Result<(), CopyError> {
-    let pool = admin_pool(port, "blank", password).await?;
+    let pool = role_pool(port, "blank", "blank_restore", password).await?;
     let mut conn = pool
         .acquire()
         .await
@@ -1944,13 +2002,15 @@ async fn verify_restored(
     let statements = sql_statements(text)?;
     check_role_attributes(&statements)?;
     let expected = parse_role_names(&statements)?;
-    let actual: BTreeSet<String> =
-        sqlx::query_scalar("SELECT rolname FROM pg_catalog.pg_roles WHERE oid >= 16384")
-            .fetch_all(&mut *conn)
-            .await
-            .map_err(|error| CopyError::Failed(format!("read the restored roles: {error}")))?
-            .into_iter()
-            .collect();
+    let actual: BTreeSet<String> = sqlx::query_scalar(
+        "SELECT rolname FROM pg_catalog.pg_roles \
+             WHERE oid >= 16384 AND rolname <> 'blank_restore'",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|error| CopyError::Failed(format!("read the restored roles: {error}")))?
+    .into_iter()
+    .collect();
     if let Some(missing) = expected.difference(&actual).next() {
         return Err(CopyError::Mismatch(format!("role {missing} is missing")));
     }
@@ -2057,7 +2117,7 @@ async fn check_memberships(
          JOIN pg_catalog.pg_roles r ON r.oid = am.roleid \
          JOIN pg_catalog.pg_roles m ON m.oid = am.member \
          JOIN pg_catalog.pg_roles g ON g.oid = am.grantor \
-         WHERE r.oid >= 16384 OR m.oid >= 16384",
+         WHERE (r.oid >= 16384 OR m.oid >= 16384) AND m.rolname <> 'blank_restore'",
     )
     .fetch_all(&mut *conn)
     .await
