@@ -18,6 +18,7 @@ use blank_db::Database;
 use blank_protocol::PROTOCOL_VERSION;
 use serde::Deserialize;
 use serde_json::json;
+use tokio::io::AsyncReadExt;
 
 use crate::{door::Visitor, pass::Role, shared::Shared};
 /// The path of the files' address.
@@ -32,7 +33,7 @@ struct Asked {
 /// The routes for the files of a business on a machine.
 pub(crate) fn routes(folder: Option<PathBuf>) -> Router<Arc<Shared>> {
     Router::new()
-        .route(PATH, get(get_file))
+        .route(PATH, get(get_file).head(head_file))
         .layer(Extension(folder))
 }
 fn error(status: StatusCode, code: &str) -> Response {
@@ -117,11 +118,63 @@ async fn locate(
     }
     regular_file(workspace, value)
 }
+/// The file's version, made from its change time and its size.
+fn version_of(meta: &fs::Metadata) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        format!(
+            "{:x}.{:x}-{:x}",
+            meta.ctime(),
+            meta.ctime_nsec(),
+            meta.len()
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        let changed = meta
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|since| since.as_nanos())
+            .unwrap_or_default();
+        format!("{changed:x}-{:x}", meta.len())
+    }
+}
+/// Whether `headers` says a cached copy of `etag` is still good.
+fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|shown| {
+            shown.split(',').any(|part| {
+                let part = part.trim();
+                part == "*" || part == etag || part.strip_prefix("W/") == Some(etag)
+            })
+        })
+}
+async fn head_file(
+    State(shared): State<Arc<Shared>>,
+    Extension(folder): Extension<Option<PathBuf>>,
+    Query(asked): Query<Asked>,
+    headers: HeaderMap,
+) -> Response {
+    read_file(shared, folder, asked, headers, true).await
+}
 async fn get_file(
     State(shared): State<Arc<Shared>>,
     Extension(folder): Extension<Option<PathBuf>>,
     Query(asked): Query<Asked>,
     headers: HeaderMap,
+) -> Response {
+    read_file(shared, folder, asked, headers, false).await
+}
+async fn read_file(
+    shared: Arc<Shared>,
+    folder: Option<PathBuf>,
+    asked: Asked,
+    headers: HeaderMap,
+    head: bool,
 ) -> Response {
     let (visitor, db, workspace) = match open(&shared, &headers, folder, asked.protocol).await {
         Ok(opened) => opened,
@@ -135,13 +188,44 @@ async fn get_file(
     let Some(path) = locate(&db, &workspace, &at, &value, admin).await else {
         return error(StatusCode::NOT_FOUND, "no_file");
     };
-    let Ok(bytes) = tokio::fs::read(&path).await else {
+    let Ok(meta) = fs::metadata(&path) else {
         return error(StatusCode::NOT_FOUND, "no_file");
     };
-    Response::builder()
+    let etag = format!("\"{}\"", version_of(&meta));
+    if if_none_match(&headers, &etag) {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, etag)
+            .body(Body::empty())
+            .unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "failed"));
+    }
+    let built = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/octet-stream")
-        .header(header::CONTENT_LENGTH, bytes.len().to_string())
-        .body(Body::from(bytes))
-        .unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "failed"))
+        .header(header::CONTENT_LENGTH, meta.len().to_string())
+        .header(header::ETAG, etag)
+        .body(Body::empty());
+    let mut response = match built {
+        Ok(response) => response,
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "failed"),
+    };
+    if head {
+        return response;
+    }
+    let Ok(file) = tokio::fs::File::open(&path).await else {
+        return error(StatusCode::NOT_FOUND, "no_file");
+    };
+    let stream = futures_util::stream::unfold(file, |mut file| async move {
+        let mut buf = vec![0u8; 64 * 1024];
+        match file.read(&mut buf).await {
+            Ok(0) => None,
+            Ok(n) => {
+                buf.truncate(n);
+                Some((Ok::<Vec<u8>, std::io::Error>(buf), file))
+            }
+            Err(error) => Some((Err(error), file)),
+        }
+    });
+    *response.body_mut() = Body::from_stream(stream);
+    response
 }
