@@ -1839,6 +1839,10 @@ impl Store {
         if self.signing_out.is_some() {
             return;
         }
+        if self.is_on_cloud() {
+            self.cloud_sign_out(cx);
+            return;
+        }
         let Some(link) = self.link.clone() else {
             return;
         };
@@ -1850,6 +1854,67 @@ impl Store {
                 .ok();
         }));
         cx.notify();
+    }
+
+    /// Signs out while the business is on Cloud: gives the refresh token back when the
+    /// service can be reached, forgets the account, keeps `cloud.json` saying nobody is
+    /// signed in, closes the line and shows the sign-in screen at once.
+    fn cloud_sign_out(&mut self, cx: &mut Context<Self>) {
+        let kept = self.cloud.kept.take();
+        let refresh = kept.as_ref().and_then(KeptAccount::refresh_token);
+        let config = self.sign_in_service();
+        let line = self.cloud.line.take();
+        self.cloud.line_updates = None;
+        self.cloud.line_notes = None;
+        self.cloud.line_epoch += 1;
+        self.generation += 1;
+        self._hearing = None;
+        self.link = None;
+        self.ready = false;
+        self.cloud.home = Home::Cloud(None);
+        self.cloud.workspace = None;
+        self.cloud.ended = None;
+        self.cloud.line_starting = false;
+        self.cloud.line_trying_since = None;
+        self.cloud.line_down_since = None;
+        self.forget_workspace();
+        self.phase = Phase::Opening;
+        self.account = AccountStanding::SignedOut { failed: None };
+        self.sign_in_problem = None;
+        self.sign_in_muted = false;
+        self.give_up_sign_in();
+        cx.notify();
+        if let Some(refresh) = refresh {
+            cx.background_spawn(async move {
+                blank_client::block_on(async move {
+                    let service = Service::new(config.issuer, config.client);
+                    if let Err(broken) = service.revoke(&refresh).await {
+                        tracing::info!(?broken, "the refresh token could not be revoked");
+                    }
+                });
+            })
+            .detach();
+        }
+        let folder = self.folder.clone();
+        let cleanup = cx.background_spawn(async move {
+            if let Some(kept) = kept {
+                kept.forget();
+            }
+            if let Some(folder) = folder
+                && let Err(error) = cloud::remember(&folder, None)
+            {
+                tracing::warn!(reason = %error, "cloud.json could not be written");
+            }
+            drop(line);
+        });
+        self.signing_out = Some(cx.spawn(async move |this, cx| {
+            cleanup.await;
+            this.update(cx, |store, cx| {
+                store.signing_out = None;
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Takes the server's answer to signing out.
