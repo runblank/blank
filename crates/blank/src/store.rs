@@ -9,8 +9,8 @@ use std::{
 
 use anyhow::Context as _;
 use blank_client::{
-    Catcher, Connection, GiveUp, LocalServer, Notices, PageCatcher, Restarts, Setup, SignInService,
-    open_in_browser,
+    Catcher, CloudPasses, Connection, GiveUp, KEPT_FILE, KeptAccount, Line, LocalServer, Notices,
+    PageCatcher, Restarts, Service, Setup, SignInService, Update, Waits, open_in_browser,
 };
 use blank_core::ListLook;
 use blank_core::ListQuery;
@@ -35,7 +35,7 @@ use blank_core::Page;
 use blank_protocol::{PageRef, Pages};
 use blank_theme::ActiveTheme;
 
-use crate::cloud::CloudState;
+use crate::cloud::{self, CloudState, Home};
 use crate::sign_in::{SignInProblem, SignInScreen};
 
 /// How many rows of a list a window reads at once.
@@ -297,6 +297,10 @@ impl Store {
     ) -> Entity<Store> {
         let fresh = workspace_is_new(state_dir.as_ref());
         let folder = state_dir.clone().or_else(state_folder);
+        let home = folder
+            .as_ref()
+            .map(|folder| cloud::read(folder))
+            .unwrap_or(Home::Local);
         let setup = Setup {
             state_dir,
             agent,
@@ -311,9 +315,141 @@ impl Store {
                 fresh,
                 ..Store::empty(Phase::Opening)
             };
-            store.begin_local(cx);
+            store.cloud.home = home;
+            store.begin(cx);
             store
         })
+    }
+
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        match self.cloud.home.clone() {
+            Home::Local => self.begin_local(cx),
+            Home::Cloud(None) => {
+                self.account = AccountStanding::SignedOut { failed: None };
+            }
+            Home::Cloud(Some(workspace)) => self.open_cloud(workspace, cx),
+        }
+    }
+
+    fn open_cloud(&mut self, workspace: crate::cloud::CloudWorkspace, cx: &mut Context<Self>) {
+        let kept = match &self.folder {
+            Some(folder) => KeptAccount::load(folder.join(KEPT_FILE))
+                .unwrap_or_else(|| KeptAccount::at(folder.join(KEPT_FILE))),
+            None => KeptAccount::in_memory(),
+        };
+        self.account = match kept.account() {
+            Some(account) => AccountStanding::SignedIn {
+                email: account.email,
+                name: account.name,
+            },
+            None => AccountStanding::SignedOut { failed: None },
+        };
+        self.cloud.workspace = Some(workspace);
+        self.cloud.kept = Some(kept);
+        self.phase = Phase::Opening;
+        self.start_line(cx);
+    }
+
+    fn sign_in_service(&self) -> SignInService {
+        self.server_setup
+            .sign_in
+            .clone()
+            .unwrap_or_else(blank_client::blank_sign_in)
+    }
+
+    fn start_line(&mut self, cx: &mut Context<Self>) {
+        let (Some(workspace), Some(kept)) = (self.cloud.workspace.clone(), self.cloud.kept.clone())
+        else {
+            return;
+        };
+        let config = self.sign_in_service();
+        let service = Service::new(config.issuer, config.client);
+        let passes = CloudPasses::new(
+            workspace.id.clone(),
+            kept,
+            service,
+            self.cloud.service.clone(),
+        );
+        self.cloud.line_epoch += 1;
+        let epoch = self.cloud.line_epoch;
+        self.cloud.line_ever_open = false;
+        self.cloud.line_starting = false;
+        self.cloud.line_down_since = None;
+        self.cloud.line_trying_since = Some(Instant::now());
+        match Line::start(passes, Waits::default()) {
+            Ok((line, mut updates)) => {
+                self.cloud.line = Some(line);
+                self.cloud.line_updates = Some(cx.spawn(async move |this, cx| {
+                    while let Some(update) = updates.recv().await {
+                        if this
+                            .update(cx, |store, cx| store.line_update(epoch, update, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }));
+            }
+            Err(error) => {
+                tracing::error!(reason = %format!("{error:#}"), "the line to the machine could not start");
+                self.cloud.line_trying_since = None;
+            }
+        }
+    }
+
+    fn line_update(&mut self, epoch: u64, update: Update, cx: &mut Context<Self>) {
+        if epoch != self.cloud.line_epoch {
+            return;
+        }
+        match update {
+            Update::Trying { .. } => {
+                if !self.cloud.line_ever_open && self.cloud.line_trying_since.is_none() {
+                    self.cloud.line_trying_since = Some(Instant::now());
+                }
+                if self.cloud.line_ever_open && self.cloud.line_down_since.is_none() {
+                    self.cloud.line_down_since = Some(Instant::now());
+                }
+                cx.notify();
+            }
+            Update::Open {
+                connection,
+                notices,
+            } => {
+                self.cloud.line_ever_open = true;
+                self.cloud.line_trying_since = None;
+                self.cloud.line_starting = false;
+                self.cloud.line_down_since = None;
+                self.link = Some(connection.clone());
+                self.hear(connection, notices, false, cx);
+                cx.notify();
+            }
+            Update::Lost => {
+                self.generation += 1;
+                self._hearing = None;
+                self.link = None;
+                self.ready = false;
+                if self.cloud.line_ever_open && self.cloud.line_down_since.is_none() {
+                    self.cloud.line_down_since = Some(Instant::now());
+                }
+                cx.notify();
+            }
+            Update::Over(_) => {
+                let line = self.cloud.line.take();
+                self.cloud.line_updates = None;
+                self.cloud.line_epoch += 1;
+                self.generation += 1;
+                self._hearing = None;
+                self.link = None;
+                self.ready = false;
+                if let Some(line) = line {
+                    cx.background_spawn(async move {
+                        drop(line);
+                    })
+                    .detach();
+                }
+                cx.notify();
+            }
+        }
     }
 
     /// Starts the app's own server on this computer and connects to it.
