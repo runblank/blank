@@ -132,6 +132,53 @@ pub(crate) fn empty_dir(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Lets the copy command reach the running server through its socket.
+#[cfg(unix)]
+fn start_copy_socket(backups: &Arc<Backups>) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = backups.inner.state_dir.join(COPY_SOCKET);
+    let _ = fs::remove_file(&path);
+    let listener = tokio::net::UnixListener::bind(&path)?;
+    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    let backups = backups.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = backups.inner.stop.wait() => break,
+                accepted = listener.accept() => match accepted {
+                    Ok((stream, _)) => {
+                        let backups = backups.clone();
+                        tokio::spawn(async move { answer_copy_command(stream, backups).await });
+                    }
+                    Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+                }
+            }
+        }
+        let _ = fs::remove_file(backups.inner.state_dir.join(COPY_SOCKET));
+    });
+    Ok(())
+}
+
+/// Answers one request on the copy socket. Nothing but `copy` is accepted.
+#[cfg(unix)]
+async fn answer_copy_command(stream: tokio::net::UnixStream, backups: Arc<Backups>) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (reading, mut writing) = stream.into_split();
+    let mut reader = BufReader::new(reading);
+    let mut line = String::new();
+    let read = tokio::time::timeout(Duration::from_secs(2), reader.read_line(&mut line)).await;
+    if !matches!(read, Ok(Ok(_))) || line.trim() != "copy" {
+        return;
+    }
+    let answer = match backups.request_copy().await {
+        Ok(()) => serde_json::json!({ "ok": true }),
+        Err(why) => serde_json::json!({ "ok": false, "error": why }),
+    }
+    .to_string();
+    let _ = writing.write_all(answer.as_bytes()).await;
+    let _ = writing.write_all(b"\n").await;
+}
+
 /// A fresh name for a copy file or an export.
 pub(crate) fn random_name(prefix: &str) -> String {
     let suffix: String = rand::rng()
@@ -334,6 +381,8 @@ impl Backups {
         if backups.inner.store.is_some() {
             let scheduled = backups.clone();
             tokio::spawn(async move { crate::schedule::work(scheduled).await });
+            #[cfg(unix)]
+            start_copy_socket(&backups)?;
         }
         Ok(backups)
     }
