@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex, RwLock,
+        Arc, Condvar, Mutex, RwLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
@@ -177,6 +177,8 @@ pub(crate) struct Shared {
     sign_in: SignIn,
     /// The one person of a server that is not a machine.
     local: Arc<Person>,
+    /// On a machine, the parts of people who have a line or a request under way.
+    people: Mutex<HashMap<String, Weak<Person>>>,
     /// Where the worker that runs the turns is told of work.
     nudges: mpsc::UnboundedSender<Nudge>,
     /// The passes to Blank's tools: one for each session with an AI.
@@ -235,6 +237,7 @@ impl Shared {
             setup: Mutex::new(Setup::default()),
             sign_in: SignIn::new(sign_in, folder),
             local: Arc::new(Person::new(true)),
+            people: Mutex::new(HashMap::new()),
             nudges,
             tool_passes: Mutex::new(Vec::new()),
             file_turns: Mutex::new(HashMap::new()),
@@ -1436,9 +1439,28 @@ impl Shared {
         }
         ticked
     }
-    /// Tells the app where the server stands now.
+    /// Tells one person's windows where the server stands for them.
+    pub(crate) fn tell_person(&self, person: &Person) {
+        person.tell(Notice::Status(Box::new(
+            self.status_for(Some(person), None),
+        )));
+    }
+
+    /// Tells every person's windows where the server stands now.
     pub(crate) fn tell_status(&self) {
-        self.tell(Notice::Status(Box::new(self.status())));
+        for person in self.live_people() {
+            self.tell_person(&person);
+        }
+    }
+
+    /// The parts of people who have a window open now.
+    pub(crate) fn live_people(&self) -> Vec<Arc<Person>> {
+        if !self.on_machine() {
+            return vec![self.local.clone()];
+        }
+        let mut people = self.people.lock().unwrap();
+        people.retain(|_, weak| weak.strong_count() > 0);
+        people.values().filter_map(Weak::upgrade).collect()
     }
 
     /// Tells the worker that runs the turns something. Once it is gone, nobody hears it.
@@ -1526,7 +1548,9 @@ impl Shared {
 
     /// Says something to every connection. With none, nobody hears it.
     pub(crate) fn tell(&self, notice: Notice) {
-        self.local.tell(notice);
+        for person in self.live_people() {
+            person.tell(notice.clone());
+        }
     }
 
     /// What the server says from now on.
