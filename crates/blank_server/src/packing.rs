@@ -1,15 +1,31 @@
 //! Packing a business to move it to Cloud, and checking whether it holds anything yet.
 
-use std::{fs, io::Read, path::Path, sync::Arc};
+use std::{
+    fs,
+    io::Read,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
+use blank_core::TurnState;
 use blank_db::{CopyError, CopyStop, Database};
 use blank_protocol::{Failure, HoldsState, Packed, code};
 use sha2::{Digest, Sha256};
 
 use crate::shared::{Nudge, Shared};
 
+/// How long a request that runs gets to end once a pack begins.
+const PACK_GRACE: Duration = Duration::from_secs(120);
+
+/// How long a request that runs gets to stop after it is told to.
+const STOP_GRACE: Duration = Duration::from_secs(30);
+
 /// The copy file a pack makes in the workspace's folder.
 const MOVING_FILE: &str = "moving.blank";
+
+/// How often a pack looks whether the running request has ended.
+const WATCH_STEP: Duration = Duration::from_millis(100);
 
 /// Whether anything of the business is in the workspace yet.
 pub(crate) async fn workspace_holds(state_dir: &Path, db: &Database) -> anyhow::Result<bool> {
@@ -64,6 +80,7 @@ pub(crate) async fn pack_up(shared: &Arc<Shared>, db: &Database) -> Result<Packe
     let state_dir = shared.folder().ok_or_else(not_open)?.to_path_buf();
     let _packing = shared.packing_lock().await;
     shared.start_moving().await;
+    wait_for_ai(shared, db).await?;
 
     let target = state_dir.join(MOVING_FILE);
     let copy_db = db.clone();
@@ -111,6 +128,47 @@ pub(crate) async fn carry_on(shared: &Arc<Shared>) -> Result<(), Failure> {
     }
     shared.nudge(Nudge::Work);
     Ok(())
+}
+
+/// Waits for the request that runs to end, stopping it as the Stop button does after two
+/// minutes.
+async fn wait_for_ai(shared: &Shared, db: &Database) -> Result<(), Failure> {
+    let deadline = Instant::now() + PACK_GRACE;
+    loop {
+        let Some(id) = running_turn(db).await? else {
+            return Ok(());
+        };
+        if Instant::now() >= deadline {
+            tracing::info!(
+                turn = id,
+                "a running request is told to stop so the business can move"
+            );
+            shared.nudge(Nudge::Stop(id));
+            let stop_by = Instant::now() + STOP_GRACE;
+            loop {
+                if running_turn(db).await?.is_none() {
+                    return Ok(());
+                }
+                if Instant::now() >= stop_by {
+                    return Err(Failure::new(
+                        code::FAILED,
+                        "The request under way could not be stopped.".to_string(),
+                    ));
+                }
+                tokio::time::sleep(WATCH_STEP).await;
+            }
+        }
+        tokio::time::sleep(WATCH_STEP).await;
+    }
+}
+
+/// The request that runs now, when one does.
+async fn running_turn(db: &Database) -> Result<Option<i64>, Failure> {
+    let turns = db.turns(0).await.map_err(failed)?;
+    Ok(turns
+        .iter()
+        .find(|turn| turn.state == TurnState::Running)
+        .map(|turn| turn.id))
 }
 
 /// The length and SHA-256 of a file, in lower-case hex.
