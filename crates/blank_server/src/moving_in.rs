@@ -810,6 +810,18 @@ pub(crate) fn rollback(state_dir: &Path, meta: &Meta) -> anyhow::Result<()> {
     rollback_dirs(state_dir, &dir, &mut current)
 }
 
+/// Puts an old workspace that is still waiting in the moving folder back into place when
+/// the workspace folder is missing, ending the move failed so no later start switches.
+pub(crate) fn restore_old(state_dir: &Path) -> anyhow::Result<()> {
+    let dir = moving_dir_of(state_dir);
+    if !dir.join("old").exists() || state_dir.exists() {
+        return Ok(());
+    }
+    let mut meta =
+        load_meta(&dir)?.ok_or_else(|| anyhow::anyhow!("the moved workspace has no state"))?;
+    rollback_dirs(state_dir, &dir, &mut meta)
+}
+
 /// Gives up on a move, removes what it unpacked and its copy, and says why it failed.
 fn fail_move(moving: &Moving, id: &str, code: &str) {
     let _control = moving.lock();

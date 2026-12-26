@@ -319,6 +319,7 @@ fn open_local_workspace(
             shared.set_copy_problem(Some(code.to_string()));
             open_workspace(config)
         }
+        crate::local_copy::LocalOpen::Broken(message) => Err(anyhow::anyhow!(message)),
         crate::local_copy::LocalOpen::Placed(meta) => {
             let moved = open_workspace(config).and_then(|(db, turns)| {
                 if meta.sub.is_empty() {

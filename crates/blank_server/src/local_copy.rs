@@ -256,6 +256,8 @@ pub(crate) enum LocalOpen {
     Placed(Box<Meta>),
     /// The copy could not be opened, with the code the app shows.
     Failed(&'static str),
+    /// Opening failed and the old workspace could not be put back; open nothing.
+    Broken(String),
 }
 
 /// Unpacks the copy beside the workspace and puts it in the workspace's place.
@@ -263,12 +265,12 @@ fn restore_local(state_dir: &Path, install_dir: &Path, dir: &Path, mut meta: Met
     let copy = dir.join("copy");
     if let Err(code) = moving_in::check_copy_file(&copy, &meta) {
         moving_in::fail_meta(dir, &mut meta, code);
-        return LocalOpen::Failed(code);
+        return failed_local(state_dir, code);
     }
     let free = moving_in::free_bytes(dir).unwrap_or(u64::MAX);
     if free <= LOCAL_ROOM {
         moving_in::fail_meta(dir, &mut meta, "full");
-        return LocalOpen::Failed("full");
+        return failed_local(state_dir, "full");
     }
     let stop = CopyStop::new();
     let low = Arc::new(AtomicBool::new(false));
@@ -313,12 +315,12 @@ fn restore_local(state_dir: &Path, install_dir: &Path, dir: &Path, mut meta: Met
             moving_in::error_code(&error)
         };
         moving_in::fail_meta(dir, &mut meta, code);
-        return LocalOpen::Failed(code);
+        return failed_local(state_dir, code);
     }
     meta.phase = "ready".to_string();
     meta.error = None;
     if moving_in::save_meta(dir, &meta).is_err() {
-        return LocalOpen::Failed("failed");
+        return failed_local(state_dir, "failed");
     }
     match moving_in::recover_local(state_dir) {
         Ok(Some(placed)) => {
@@ -332,11 +334,11 @@ fn restore_local(state_dir: &Path, install_dir: &Path, dir: &Path, mut meta: Met
                 .and_then(|current| current.error)
                 .map(|code| problem_code(&code))
                 .unwrap_or("failed");
-            LocalOpen::Failed(code)
+            failed_local(state_dir, code)
         }
         Err(error) => {
             tracing::error!(reason = %format!("{error:#}"), "a copy could not be put in place");
-            LocalOpen::Failed("failed")
+            failed_local(state_dir, "failed")
         }
     }
 }
@@ -462,6 +464,19 @@ fn old_workspace_holds(state_dir: &Path, install_dir: &Path) -> bool {
     }
 }
 
+/// Answers a failed opening after putting an old workspace back when it is needed.
+fn failed_local(state_dir: &Path, code: &'static str) -> LocalOpen {
+    if !state_dir.exists()
+        && let Err(error) = moving_in::restore_old(state_dir)
+    {
+        tracing::error!(reason = %format!("{error:#}"), "the old workspace could not be put back");
+        return LocalOpen::Broken(format!(
+            "the old workspace could not be put back: {error:#}"
+        ));
+    }
+    LocalOpen::Failed(code)
+}
+
 /// Gets a copy ready to open in place of `state_dir` on a person's computer, or continues
 /// one that an earlier start began, and gives the new workspace when it is in place.
 pub(crate) fn local_prepare(
@@ -503,7 +518,7 @@ pub(crate) fn local_prepare(
                         return LocalOpen::Failed("failed");
                     }
                     moving_in::cleanup_unused(&dir);
-                    return LocalOpen::Failed(code);
+                    return failed_local(state_dir, code);
                 }
             }
             _ => {}
@@ -517,7 +532,7 @@ pub(crate) fn local_prepare(
         Ok(None) => {}
         Err(error) => {
             tracing::error!(reason = %format!("{error:#}"), "a copy could not be put in place");
-            return LocalOpen::Failed("failed");
+            return failed_local(state_dir, "failed");
         }
     }
     if let Ok(Some(meta)) = moving_in::load_meta(&dir)
@@ -528,7 +543,7 @@ pub(crate) fn local_prepare(
             return LocalOpen::Failed("failed");
         }
         moving_in::cleanup_unused(&dir);
-        return LocalOpen::Failed(code);
+        return failed_local(state_dir, code);
     }
     if let Some(path) = copy {
         if let Ok(Some(meta)) = moving_in::load_meta(&dir)
