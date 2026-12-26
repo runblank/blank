@@ -211,14 +211,14 @@ mod tests {
 
     #[test]
     fn orders_versions_and_never_offers_the_same_one() {
-        let older = Version::parse("0.1.0-beta.1").unwrap();
-        let newer = Version::parse("0.1.0-beta.2").unwrap();
-        let release = Version::parse("0.1.0").unwrap();
-        assert!(!is_newer_than_current(&older));
+        let current = Version::parse(APP_VERSION).unwrap();
+        let mut newer = current.clone();
+        newer.minor += 1;
+        assert!(!is_newer_than_current(&current));
         assert!(is_newer_than_current(&newer));
-        assert!(is_newer_than_current(&release));
         assert!(!is_newer_than_current(&Version::parse("0.0.9").unwrap()));
-        assert!(older < newer && newer < release);
+        let order = ["0.1.0-beta.1", "0.1.0-beta.2", "0.1.0", "0.2.0-beta.1"];
+        assert!(order.map(|text| Version::parse(text).unwrap()).is_sorted());
     }
 
     #[test]
