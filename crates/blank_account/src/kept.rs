@@ -3,7 +3,7 @@
 use std::{
     io::Write,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -59,9 +59,15 @@ struct CachedAccess {
     fresh_until: Option<Instant>,
 }
 
-/// One account kept in a file, or in memory when it has no file. Share it behind an `Arc`;
-/// no `Debug`, so that its tokens and account details are never printed by accident.
+/// One account kept in a file, or in memory when it has no file. Cheap to clone; no
+/// `Debug`, so that its tokens and account details are never printed by accident.
+#[derive(Clone)]
 pub struct KeptAccount {
+    inner: Arc<Inner>,
+}
+
+/// What clones of a kept account share.
+struct Inner {
     /// The file it lives in, or `None` when it lives only in memory.
     path: Option<PathBuf>,
     /// The account it keeps now.
@@ -71,6 +77,19 @@ pub struct KeptAccount {
 }
 
 impl KeptAccount {
+    fn new(path: Option<PathBuf>, kept: Option<Kept>) -> KeptAccount {
+        KeptAccount {
+            inner: Arc::new(Inner {
+                path,
+                state: Mutex::new(State {
+                    kept,
+                    ..State::default()
+                }),
+                renewing: AsyncMutex::new(()),
+            }),
+        }
+    }
+
     /// Reads the kept account in `path`, or answers `None` when there is none that can be
     /// read.
     pub fn load(path: impl AsRef<Path>) -> Option<KeptAccount> {
@@ -85,14 +104,7 @@ impl KeptAccount {
         };
         match serde_json::from_str::<Kept>(&text) {
             Ok(kept) if !kept.refresh_token.is_empty() && !kept.id.is_empty() => {
-                Some(KeptAccount {
-                    path: Some(path),
-                    state: Mutex::new(State {
-                        kept: Some(kept),
-                        ..State::default()
-                    }),
-                    renewing: AsyncMutex::new(()),
-                })
+                Some(KeptAccount::new(Some(path), Some(kept)))
             }
             _ => {
                 tracing::warn!("the kept account file could not be read");
@@ -103,20 +115,12 @@ impl KeptAccount {
 
     /// An empty kept account that keeps its file at `path`.
     pub fn at(path: impl AsRef<Path>) -> KeptAccount {
-        KeptAccount {
-            path: Some(path.as_ref().to_path_buf()),
-            state: Mutex::new(State::default()),
-            renewing: AsyncMutex::new(()),
-        }
+        KeptAccount::new(Some(path.as_ref().to_path_buf()), None)
     }
 
     /// An empty kept account that lives only in memory and is written to no file.
     pub fn in_memory() -> KeptAccount {
-        KeptAccount {
-            path: None,
-            state: Mutex::new(State::default()),
-            renewing: AsyncMutex::new(()),
-        }
+        KeptAccount::new(None, None)
     }
 
     /// Keeps the account and its refresh token in memory and in its file, writing the file
@@ -128,11 +132,11 @@ impl KeptAccount {
             email: account.email,
             name: account.name,
         };
-        let written = match &self.path {
+        let written = match &self.inner.path {
             Some(path) => write_kept(path, &kept),
             None => Ok(()),
         };
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.inner.state.lock().unwrap();
         state.kept = Some(kept);
         state.access = None;
         state.generation += 1;
@@ -141,7 +145,8 @@ impl KeptAccount {
 
     /// The kept account, when there is one.
     pub fn account(&self) -> Option<Account> {
-        self.state
+        self.inner
+            .state
             .lock()
             .unwrap()
             .kept
@@ -155,7 +160,8 @@ impl KeptAccount {
 
     /// The kept account's refresh token, when there is one.
     pub fn refresh_token(&self) -> Option<String> {
-        self.state
+        self.inner
+            .state
             .lock()
             .unwrap()
             .kept
@@ -166,12 +172,12 @@ impl KeptAccount {
     /// Forgets the kept account and removes its file.
     pub fn forget(&self) {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.inner.state.lock().unwrap();
             state.kept = None;
             state.access = None;
             state.generation += 1;
         }
-        if let Some(path) = &self.path
+        if let Some(path) = &self.inner.path
             && let Err(error) = std::fs::remove_file(path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -182,10 +188,10 @@ impl KeptAccount {
     /// Hands out an access token for the kept account, renewing when it is no longer fresh.
     /// A new refresh token is written before the new access token is used.
     pub async fn access_token(&self, service: &Service) -> Result<String, AccessError> {
-        let seen = self.state.lock().unwrap().generation;
-        let _renewing = self.renewing.lock().await;
+        let seen = self.inner.state.lock().unwrap().generation;
+        let _renewing = self.inner.renewing.lock().await;
         {
-            let state = self.state.lock().unwrap();
+            let state = self.inner.state.lock().unwrap();
             if let Some(access) = &state.access
                 && (state.generation != seen
                     || access
@@ -196,6 +202,7 @@ impl KeptAccount {
             }
         }
         let refresh = self
+            .inner
             .state
             .lock()
             .unwrap()
@@ -207,7 +214,7 @@ impl KeptAccount {
         };
         match service.refresh(&refresh).await {
             Ok(renewal) => {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.inner.state.lock().unwrap();
                 let Some(kept) = state.kept.as_mut() else {
                     return Err(AccessError::SignInAgain);
                 };
@@ -216,7 +223,7 @@ impl KeptAccount {
                 }
                 if let Some(next) = renewal.refresh {
                     kept.refresh_token = next;
-                    if let Some(path) = &self.path
+                    if let Some(path) = &self.inner.path
                         && let Err(error) = write_kept(path, kept)
                     {
                         tracing::warn!(reason = %error, "the kept account could not be written");
