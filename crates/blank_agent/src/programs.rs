@@ -16,13 +16,13 @@ const PROBE_WAIT: Duration = Duration::from_secs(5);
 const PROBE_STEP: Duration = Duration::from_millis(10);
 
 /// How long a program's group gets to end after it is asked politely.
-const GROUP_PATIENCE: Duration = Duration::from_secs(3);
+const GROUP_PATIENCE: Duration = Duration::from_secs(2);
 
 /// How often a program's group is checked for having ended.
 const GROUP_STEP: Duration = Duration::from_millis(50);
 
 /// How long a killed program's group gets to disappear.
-const KILL_PATIENCE: Duration = Duration::from_secs(2);
+const KILL_PATIENCE: Duration = Duration::from_secs(1);
 
 /// How long after a failed try the AI user may be asked for again.
 const RETRY_WAIT: Duration = Duration::from_secs(30);
