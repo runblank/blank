@@ -2,14 +2,14 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use blank_client::{CloudPasses, Line, Role, Service, Update, Waits, WorkspaceState};
+use blank_client::{CloudError, CloudPasses, Line, Role, Service, Update, Waits, WorkspaceState};
 use blank_protocol::{Nothing, call};
 use blank_ui::ToastTone;
-use gpui::{Context, Entity, EntityId, Task, Window};
+use gpui::{AppContext as _, AsyncApp, Context, Entity, EntityId, Task, WeakEntity, Window};
 
 use crate::app::BlankWindow;
 use crate::cloud::CloudWorkspace;
-use crate::moving::MovingState;
+use crate::moving::{MovingFailure, MovingState, MovingStep};
 use crate::plan::CloudPlan;
 use crate::store::{Phase, Store};
 
@@ -53,6 +53,35 @@ struct Prepare {
     failed: bool,
 }
 
+/// Where a move of the business to Cloud has got to, kept across a try again.
+#[derive(Clone, Debug)]
+pub struct MoveProgress {
+    /// The Cloud workspace it moves to.
+    pub workspace: CloudWorkspace,
+    /// The copy of the business on this computer, once packed.
+    pub packed: Option<blank_protocol::Packed>,
+    /// The move on the machine, once it began.
+    pub move_id: Option<String>,
+    /// How many bytes one part of the copy is, and how many the machine has.
+    pub part_bytes: u64,
+    pub have: u64,
+    /// Whether the machine was asked to unpack what arrived.
+    pub open_asked: bool,
+}
+
+impl MoveProgress {
+    fn new(workspace: CloudWorkspace) -> MoveProgress {
+        MoveProgress {
+            workspace,
+            packed: None,
+            move_id: None,
+            part_bytes: 0,
+            have: 0,
+            open_asked: false,
+        }
+    }
+}
+
 /// What a store keeps about moving its business to Cloud and about the plan it pays for.
 pub struct MovingUp {
     /// The timer that asks the Cloud service what this account has, while one is set.
@@ -74,6 +103,8 @@ pub struct MovingUp {
     prepare: Option<Prepare>,
     /// Counts moves started, so news from an earlier one is ignored.
     serial: u64,
+    /// Where the move under way has got to.
+    progress: Option<MoveProgress>,
 }
 
 impl Default for MovingUp {
@@ -95,6 +126,7 @@ impl MovingUp {
             finished: None,
             prepare: None,
             serial: 0,
+            progress: None,
         }
     }
 }
@@ -185,6 +217,7 @@ impl Store {
             saving: HashSet::new(),
             failed: false,
         });
+        self.moving_up.progress = Some(MoveProgress::new(workspace.clone()));
         self.moving_up.run = Some(MoveRun {
             serial,
             workspace,
@@ -214,6 +247,7 @@ impl Store {
                         if prepare.failed {
                             store.moving_up.run = None;
                             store.moving_up.prepare = None;
+                            store.moving_up.progress = None;
                             cx.notify();
                             return true;
                         }
@@ -225,6 +259,10 @@ impl Store {
                             run.screen = true;
                         }
                         store.moving_up.prepare = None;
+                        cx.spawn(async move |this, cx| {
+                            drive_move(this, cx, serial).await;
+                        })
+                        .detach();
                         cx.notify();
                         true
                     })
@@ -442,5 +480,108 @@ impl Store {
             self.account,
             blank_protocol::AccountStanding::SignedIn { .. }
         )
+    }
+}
+
+/// Where a step of the move leaves the move.
+enum StepEnd {
+    /// Go on to this step.
+    Next(MovingStep),
+}
+
+async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
+    loop {
+        let step = match this.update(cx, |store, _| {
+            let run = store.moving_up.run.as_ref()?;
+            (run.serial == serial).then_some(run.state.step)
+        }) {
+            Ok(Some(step)) => step,
+            _ => return,
+        };
+        let result = match step {
+            MovingStep::CheckingPayment => step_checking_payment(&this, cx, serial).await,
+            _ => return,
+        };
+        match result {
+            Ok(StepEnd::Next(next)) => {
+                let moved = this
+                    .update(cx, |store, cx| {
+                        let Some(run) = store
+                            .moving_up
+                            .run
+                            .as_mut()
+                            .filter(|run| run.serial == serial)
+                        else {
+                            return false;
+                        };
+                        run.state.set_step(next);
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !moved {
+                    return;
+                }
+            }
+            Err(failure) => {
+                this.update(cx, |store, cx| {
+                    if let Some(run) = store
+                        .moving_up
+                        .run
+                        .as_mut()
+                        .filter(|run| run.serial == serial)
+                    {
+                        run.state.fail(failure);
+                        cx.notify();
+                    }
+                })
+                .ok();
+                return;
+            }
+        }
+    }
+}
+
+async fn step_checking_payment(
+    this: &WeakEntity<Store>,
+    cx: &mut AsyncApp,
+    serial: u64,
+) -> Result<StepEnd, MovingFailure> {
+    let (config, kept, cloud, id) = this
+        .update(cx, |store, _| {
+            let run = store.moving_up.run.as_ref()?;
+            if run.serial != serial {
+                return None;
+            }
+            let config = store.sign_in_service();
+            Some((
+                config,
+                store.load_kept(),
+                store.cloud.service.clone(),
+                run.workspace.id.clone(),
+            ))
+        })
+        .ok()
+        .flatten()
+        .ok_or(MovingFailure::Other)?;
+    let result = cx
+        .background_spawn(async move {
+            let service = Service::new(config.issuer, config.client);
+            blank_client::block_on(async move { cloud.me_kept(&kept, &service).await })
+        })
+        .await;
+    match result {
+        Ok(me) => match me.workspace {
+            Some(workspace)
+                if workspace.role == Role::Admin
+                    && workspace.state != WorkspaceState::Closed
+                    && workspace.id == id =>
+            {
+                Ok(StepEnd::Next(MovingStep::StartingServer))
+            }
+            _ => Err(MovingFailure::Other),
+        },
+        Err(CloudError::Unreachable) => Err(MovingFailure::Internet),
+        Err(_) => Err(MovingFailure::Other),
     }
 }
