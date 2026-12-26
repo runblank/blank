@@ -1300,6 +1300,77 @@ mod macos {
         blank_window_setup_keys(claude_not_signed_in(), setup, window, cx)
     }
 
+    /// Opens Settings on Claude Code waiting to sign in at a page on another computer,
+    /// with the code box in `code_box` and `code` typed in it when given.
+    fn blank_window_settings_ai_page(
+        code_box: blank::settings::CodeBox,
+        code: Option<&str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let standing = claude_not_signed_in();
+        let setup = AiSetup {
+            step: Some(CoreSetupStep::SigningIn),
+            page: Some(blank_core::SignInPage {
+                open: "https://claude.ai/oauth/authorize?code=true&state=preview".to_string(),
+                back: Some(54545),
+                typed: Some(
+                    "https://claude.ai/oauth/authorize?code=true&state=preview-code".to_string(),
+                ),
+            }),
+            ..setup_available()
+        };
+        let view = blank_window_standing(standing.clone(), window, cx);
+        view.update(cx, |view, cx| view.set_setup(setup, cx));
+        open_window_settings(&view, &standing, cx);
+        if let Some(settings) = view.read(cx).settings().cloned() {
+            settings.update(cx, |settings, cx| settings.show_code_box(code_box, cx));
+            if let Some(code) = code {
+                settings.update(cx, |settings, cx| {
+                    settings.set_code_text(code, window, cx);
+                });
+            }
+        }
+        view.focus_handle(cx).focus(window, cx);
+        view.into()
+    }
+
+    fn blank_window_settings_ai_code_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_settings_ai_page(
+            blank::settings::CodeBox {
+                needed: true,
+                ..Default::default()
+            },
+            None,
+            window,
+            cx,
+        )
+    }
+
+    fn blank_window_settings_ai_code_typed_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_settings_ai_page(
+            blank::settings::CodeBox {
+                needed: true,
+                ..Default::default()
+            },
+            Some("482913"),
+            window,
+            cx,
+        )
+    }
+
+    fn blank_window_settings_ai_code_blocked_keys(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_settings_ai_page(
+            blank::settings::CodeBox {
+                port_taken: true,
+                ..Default::default()
+            },
+            None,
+            window,
+            cx,
+        )
+    }
+
     fn blank_window_settings_over_sheet_keys(window: &mut Window, cx: &mut App) -> AnyView {
         let standing = claude_ready();
         let view = blank_window_standing(standing.clone(), window, cx);
@@ -14240,6 +14311,24 @@ mod macos {
                 name: "window-settings-sign-in-failed",
                 size: (1440.0, 900.0),
                 build: blank_window_settings_sign_in_failed_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-ai-code",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_ai_code_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-ai-code-typed",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_ai_code_typed_keys,
+                keys: "cmd-,",
+            },
+            KeyScene {
+                name: "window-settings-ai-code-blocked",
+                size: (1440.0, 900.0),
+                build: blank_window_settings_ai_code_blocked_keys,
                 keys: "cmd-,",
             },
             KeyScene {
