@@ -20,7 +20,8 @@ use gpui::{
 
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Button, PickChoice, PickList, PickListEvent, Segmented, SegmentedEvent, TextStyles, icons,
+    Button, PickChoice, PickList, PickListEvent, Segmented, SegmentedEvent, TextStyles,
+    WorkingRing, WorkingRingSize, icons,
 };
 
 use crate::actions::{FormActivate, MoveDown, MoveUp};
@@ -1117,6 +1118,7 @@ pub struct CloudUi {
     _backup_hour_events: Option<Subscription>,
     backup_save: FocusHandle,
     backup_cancel: FocusHandle,
+    export_action: FocusHandle,
 }
 
 impl CloudUi {
@@ -1169,6 +1171,7 @@ impl CloudUi {
             _backup_hour_events: None,
             backup_save: cx.focus_handle().tab_stop(true),
             backup_cancel: cx.focus_handle().tab_stop(true),
+            export_action: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -1397,6 +1400,9 @@ impl CloudUi {
                 }
                 self.backup_error = true;
             }
+            CloudOutcomeKind::ExportSaved => {
+                self.pending_toast = Some("Export saved in Downloads.".to_string());
+            }
             _ => {}
         }
     }
@@ -1611,6 +1617,86 @@ impl CloudUi {
             .child(buttons)
     }
 
+    /// The Export row: making a copy, fetching it, or what went wrong.
+    fn export_row(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) -> Div {
+        let colors = cx.theme().colors;
+        let working = matches!(
+            self.snapshot.export,
+            ExportState::Making | ExportState::Downloading { .. }
+        );
+        let words = match &self.snapshot.export {
+            ExportState::Idle => (
+                "Everything in one file. It opens in the free version.".to_string(),
+                colors.soft,
+            ),
+            ExportState::Making => ("Making the copy.".to_string(), colors.soft),
+            ExportState::Downloading { done, total } => (
+                format!(
+                    "Downloading: {} of {} MB.",
+                    done / 1_048_576,
+                    total / 1_048_576
+                ),
+                colors.soft,
+            ),
+            ExportState::Failed(ExportProblem::Connection) => (
+                "The export stopped. Check your internet connection, then try again.".to_string(),
+                colors.bad,
+            ),
+            ExportState::Failed(ExportProblem::ComputerFull) => (
+                "There isn't enough room on this computer.".to_string(),
+                colors.bad,
+            ),
+            ExportState::Failed(ExportProblem::ServerFull) => (
+                "There isn't enough room on your server for a copy.".to_string(),
+                colors.bad,
+            ),
+        };
+        let line = if working {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(WorkingRing::new(WorkingRingSize::Small))
+                .child(div().text_body().text_color(words.1).child(words.0))
+        } else {
+            div().text_body().text_color(words.1).child(words.0)
+        };
+        let words_box = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_strong().text_color(colors.ink).child("Export"))
+            .child(line);
+        let action = if working {
+            CloudAction::CancelExport
+        } else {
+            CloudAction::StartExport
+        };
+        let label = if working { "Cancel" } else { "Export" };
+        let button = if working {
+            Button::new("cloud-export-action", label).quiet()
+        } else {
+            Button::new("cloud-export-action", label).plain()
+        };
+        let button = focus_button(
+            button,
+            "cloud-export-action",
+            &self.export_action,
+            true,
+            window,
+            cx,
+            move |_, _, cx| {
+                cx.emit(crate::settings::SettingsEvent::Cloud(action.clone()));
+            },
+        );
+        row_base(cx).child(words_box).child(button)
+    }
+
     /// The `Your data` part for an owner on Cloud: Backups and its open form.
     pub fn your_data_section(
         &mut self,
@@ -1657,7 +1743,8 @@ impl CloudUi {
             };
             section = section.child(self.backups_band(&form, window, cx));
         }
-        section
+        let export = self.export_row(window, cx);
+        section.child(export)
     }
 
     /// The `Plan` heading and row for an owner on Cloud.
