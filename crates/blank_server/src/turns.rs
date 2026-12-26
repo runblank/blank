@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -39,6 +39,9 @@ const IDLE_CLOSE: Duration = Duration::from_secs(120);
 
 /// How many sessions are kept open at most.
 const KEPT_SESSIONS: usize = 2;
+
+/// How many sessions with an AI are open at once, running and kept together.
+const MOST_SESSIONS: usize = 4;
 
 /// How much of the AI's last words, or of what went wrong, is kept with a turn, in
 /// characters.
@@ -92,6 +95,78 @@ impl Pass {
 impl Drop for Pass {
     fn drop(&mut self) {
         self.shared.close_tools(&self.secret);
+    }
+}
+
+/// The sessions with AIs that are open now: those a running request holds and those kept
+/// for the next request of their conversation, by thread.
+#[derive(Default)]
+struct Sessions {
+    kept: HashMap<i64, Kept>,
+    running: usize,
+}
+
+impl Sessions {
+    /// The thread whose kept session has rested longest.
+    fn oldest(&self) -> Option<i64> {
+        self.kept
+            .iter()
+            .min_by_key(|(_, kept)| kept.since)
+            .map(|(thread, _)| *thread)
+    }
+
+    /// Lets go of the kept session that has rested longest, when there is one.
+    fn drop_oldest(&mut self, let_go: &mut Vec<Kept>) -> bool {
+        let Some(oldest) = self.oldest() else {
+            return false;
+        };
+        let_go.extend(self.kept.remove(&oldest));
+        true
+    }
+
+    /// Takes the session kept for `thread` when it is open and suits `agent` and `choice`,
+    /// or makes room for a new one. Gives the session taken, if any, and the ones to let
+    /// go of. Counts the session the request will hold.
+    fn take(&mut self, thread: i64, agent: &str, choice: &AiChoice) -> (Option<Kept>, Vec<Kept>) {
+        let mut let_go = Vec::new();
+        let mut taken = self.kept.remove(&thread);
+        if !taken.as_ref().is_some_and(|kept| {
+            kept.session.is_open() && kept.agent == agent && kept.choice == *choice
+        }) {
+            let_go.extend(taken.take());
+        }
+        if taken.is_some() {
+            self.running += 1;
+            return (taken, let_go);
+        }
+        while self.running + self.kept.len() >= MOST_SESSIONS && self.drop_oldest(&mut let_go) {}
+        self.running += 1;
+        (None, let_go)
+    }
+
+    /// Keeps `kept` for `thread` when its request is over, and gives back the sessions to
+    /// let go of. The session is no longer one a running request holds.
+    fn keep(&mut self, thread: i64, kept: Kept) -> Vec<Kept> {
+        self.running = self.running.saturating_sub(1);
+        self.kept.insert(thread, kept);
+        let mut let_go = Vec::new();
+        while (self.kept.len() > KEPT_SESSIONS || self.running + self.kept.len() > MOST_SESSIONS)
+            && self.drop_oldest(&mut let_go)
+        {}
+        let_go
+    }
+
+    /// Counts a session a request held as let go of without keeping it.
+    fn release(&mut self) {
+        self.running = self.running.saturating_sub(1);
+    }
+
+    /// Lets go of the sessions kept for longer than `IDLE_CLOSE`.
+    fn expire(&mut self) -> Vec<Kept> {
+        self.kept
+            .extract_if(|_, kept| kept.since.elapsed() >= IDLE_CLOSE)
+            .map(|(_, kept)| kept)
+            .collect()
     }
 }
 
@@ -232,8 +307,8 @@ pub(crate) async fn work(
     tools_url: String,
     folder: Option<PathBuf>,
 ) {
-    // The sessions that are kept open, by thread.
-    let mut sessions: HashMap<i64, Kept> = HashMap::new();
+    // The sessions open now, running and kept.
+    let sessions = Arc::new(Mutex::new(Sessions::default()));
     loop {
         // Everything that waits is run before the worker rests.
         while let Some(root) = shared.database() {
@@ -252,7 +327,7 @@ pub(crate) async fn work(
                             run(
                                 &shared,
                                 &person,
-                                &mut sessions,
+                                &sessions,
                                 &mut nudges,
                                 &tools_url,
                                 folder.as_deref(),
@@ -276,7 +351,8 @@ pub(crate) async fn work(
             // Nobody is left to tell it anything.
             return;
         }
-        sessions.retain(|_, kept| kept.since.elapsed() < IDLE_CLOSE);
+        let expired = sessions.lock().unwrap().expire();
+        drop(expired);
     }
 }
 
@@ -304,7 +380,7 @@ async fn stopped_before(shared: &Arc<Shared>, db: &Database, login: &str, mut tu
 async fn run(
     shared: &Arc<Shared>,
     person: &Arc<Person>,
-    sessions: &mut HashMap<i64, Kept>,
+    sessions: &Arc<Mutex<Sessions>>,
     nudges: &mut mpsc::UnboundedReceiver<Nudge>,
     tools_url: &str,
     workspace_folder: Option<&Path>,
@@ -351,10 +427,12 @@ async fn run(
     };
     // The conversation's session if it is still open, or else a new one. A session keeps
     // its pass to the tools for as long as it is kept.
-    let kept = sessions
-        .remove(&thread)
-        .filter(|kept| kept.session.is_open() && kept.choice == choice && kept.agent == agent);
-    let (kept, pass) = match kept {
+    let (taken, let_go) = {
+        let mut open = sessions.lock().unwrap();
+        open.take(thread, &agent, &choice)
+    };
+    drop(let_go);
+    let (kept, pass) = match taken {
         Some(Kept { session, pass, .. }) => (Some(session), pass),
         None => (None, Pass::open(shared, person.login(), &agent)),
     };
@@ -386,6 +464,8 @@ async fn run(
             failed(TurnFailure::Agent, Some(error)),
         )
         .await;
+        drop(pass);
+        sessions.lock().unwrap().release();
         return;
     };
     let view = match view::write(db, &context, turn.id, workspace_folder, shared.on_machine()).await
@@ -402,6 +482,9 @@ async fn run(
                 failed(TurnFailure::Agent, Some(reason)),
             )
             .await;
+            drop(session);
+            drop(pass);
+            sessions.lock().unwrap().release();
             return;
         }
     };
@@ -437,7 +520,19 @@ async fn run(
     let reusable = ending.as_ref().is_some_and(|ending| ending.reusable);
     end(shared, db, person, turn, turn_end(ending)).await;
     if reusable {
-        keep_session(sessions, thread, session, pass, choice, agent);
+        let kept = Kept {
+            session,
+            pass,
+            agent,
+            choice,
+            since: Instant::now(),
+        };
+        let let_go = sessions.lock().unwrap().keep(thread, kept);
+        drop(let_go);
+    } else {
+        drop(session);
+        drop(pass);
+        sessions.lock().unwrap().release();
     }
     if look_again {
         let shared = shared.clone();
@@ -641,36 +736,4 @@ fn clip(mut text: String, most: usize) -> String {
         text.truncate(at);
     }
     text
-}
-
-/// Keeps a session, with its pass to the tools and the AI choice it was opened with, for the
-/// next turn of its conversation. With too many, the one kept longest is let go of.
-fn keep_session(
-    sessions: &mut HashMap<i64, Kept>,
-    thread: i64,
-    session: Session,
-    pass: Pass,
-    choice: AiChoice,
-    agent: String,
-) {
-    sessions.insert(
-        thread,
-        Kept {
-            session,
-            pass,
-            agent,
-            choice,
-            since: Instant::now(),
-        },
-    );
-    while sessions.len() > KEPT_SESSIONS {
-        let oldest = sessions
-            .iter()
-            .min_by_key(|(_, kept)| kept.since)
-            .map(|(thread, _)| *thread);
-        let Some(oldest) = oldest else {
-            break;
-        };
-        sessions.remove(&oldest);
-    }
 }
