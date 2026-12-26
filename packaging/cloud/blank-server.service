@@ -1,0 +1,20 @@
+[Unit]
+Description=Blank server
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=blank
+Group=blank
+EnvironmentFile=/etc/blank/environment
+ExecStart=/opt/blank/current/bin/blank-server run /etc/blank/server.json
+Restart=always
+RestartSec=3
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
