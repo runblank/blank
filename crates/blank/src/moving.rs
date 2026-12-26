@@ -1,7 +1,7 @@
 //! The moving screen shown while a business moves to Cloud.
 
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{Mark, MarkKind, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{Context, IntoElement, Render, ScrollHandle, Window, div, prelude::*, px, relative};
 
 /// The six steps of a move, in the order they happen.
@@ -133,6 +133,42 @@ pub(crate) fn moving_fraction(step: usize, files: u64, total: u64) -> f32 {
     ((step as f32 + within) / 6.0).clamp(0.0, 1.0)
 }
 
+/// The words a step shows once it is done.
+fn done_words(step: MovingStep) -> &'static str {
+    match step {
+        MovingStep::CheckingPayment => "Payment received",
+        MovingStep::StartingServer => "Server ready",
+        MovingStep::CopyingData => "Lists, pages and rules copied",
+        MovingStep::CopyingFiles => "Files copied",
+        MovingStep::Checking => "Nothing is missing",
+        MovingStep::Opening => "",
+    }
+}
+
+/// The words a step shows while it is under way.
+fn now_words(step: MovingStep) -> &'static str {
+    match step {
+        MovingStep::CheckingPayment => "Checking your payment",
+        MovingStep::StartingServer => "Starting the server",
+        MovingStep::CopyingData => "Copying lists, pages and rules",
+        MovingStep::CopyingFiles => "Copying files",
+        MovingStep::Checking => "Checking that nothing is missing",
+        MovingStep::Opening => "Opening Blank on Cloud",
+    }
+}
+
+/// The words a step shows while it is still to come.
+fn later_words(step: MovingStep) -> &'static str {
+    match step {
+        MovingStep::CheckingPayment => "",
+        MovingStep::StartingServer => "Start the server",
+        MovingStep::CopyingData => "Copy lists, pages and rules",
+        MovingStep::CopyingFiles => "Copy files",
+        MovingStep::Checking => "Check that nothing is missing",
+        MovingStep::Opening => "Open Blank on Cloud",
+    }
+}
+
 /// The moving screen shown while a business moves to Cloud.
 pub struct MovingView {
     state: MovingState,
@@ -197,6 +233,85 @@ impl Render for MovingView {
                         .bg(colors.main),
                 ),
         );
+        let done = self.state.step.index();
+        let mut steps = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w_full()
+            .max_w(px(480.0))
+            .px(px(26.0))
+            .py(px(6.0));
+        for step in MovingStep::ALL {
+            let index = step.index();
+            let row = if index < done {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(10.0))
+                    .h(px(34.0))
+                    .child(Mark::new(MarkKind::Check).size(14.0))
+                    .child(
+                        div()
+                            .text_body()
+                            .text_color(colors.ink)
+                            .child(done_words(step)),
+                    )
+            } else if index == done {
+                let mark = div()
+                    .flex_none()
+                    .when(self.state.failure.is_some(), |this| {
+                        this.child(Mark::new(MarkKind::Fail).size(14.0))
+                    })
+                    .when(self.state.failure.is_none(), |this| {
+                        this.text_color(colors.main)
+                            .child(WorkingRing::new(WorkingRingSize::Small))
+                    });
+                let mut row = div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(10.0))
+                    .h(px(34.0))
+                    .child(mark)
+                    .child(
+                        div()
+                            .text_strong()
+                            .text_color(colors.ink)
+                            .child(now_words(step)),
+                    );
+                if step == MovingStep::CopyingFiles && self.state.total_files > 0 {
+                    row = row.child(div().text_body().text_color(colors.soft).child(format!(
+                        "{} of {}",
+                        self.state.files, self.state.total_files
+                    )));
+                }
+                row
+            } else {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(10.0))
+                    .h(px(34.0))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(14.0))
+                            .rounded(px(7.0))
+                            .border(px(1.5))
+                            .border_color(colors.mark),
+                    )
+                    .child(
+                        div()
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child(later_words(step)),
+                    )
+            };
+            steps = steps.child(row);
+        }
         div()
             .id("moving-body")
             .flex()
@@ -207,6 +322,7 @@ impl Render for MovingView {
             .track_scroll(&self.scroll)
             .child(head)
             .child(bar)
+            .child(steps)
     }
 }
 
