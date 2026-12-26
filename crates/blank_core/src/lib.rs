@@ -5,6 +5,7 @@
 
 mod ai;
 mod edit;
+pub mod file_field;
 mod find;
 mod history;
 mod list;

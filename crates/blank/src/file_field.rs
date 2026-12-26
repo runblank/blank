@@ -2,59 +2,14 @@
 
 use std::{
     fs, io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use anyhow::{Context as _, bail};
+use blank_core::file_field::file_parts;
 use rand::{RngExt, distr::Alphanumeric};
 
-/// The folder inside the workspace that holds the copies a file field names.
-pub const FILES_FOLDER: &str = "files";
-
-/// The parts of a stored file value that stay inside the files folder: not absolute, no
-/// `..`, no empty part and no platform path prefix.
-fn file_parts(value: &str) -> Option<Vec<&str>> {
-    if value.is_empty()
-        || value.contains('\0')
-        || value.starts_with('/')
-        || value.starts_with('\\')
-        || value.as_bytes().get(1) == Some(&b':')
-    {
-        return None;
-    }
-    let mut parts = Vec::new();
-    for part in value.split('/') {
-        if part.is_empty() || part == "." || part == ".." {
-            return None;
-        }
-        let mut components = Path::new(part).components();
-        match (components.next(), components.next()) {
-            (Some(Component::Normal(name)), None) if name.to_str() == Some(part) => {}
-            _ => return None,
-        }
-        parts.push(part);
-    }
-    Some(parts)
-}
-
-/// The file's own name from a stored value, or empty when the value would leave the files
-/// folder.
-pub fn file_name(value: &str) -> String {
-    file_parts(value)
-        .and_then(|parts| parts.last().map(|part| (*part).to_string()))
-        .unwrap_or_default()
-}
-
-/// The full path inside `workspace` that a stored value names, or `None` when the value
-/// would leave the files folder.
-pub fn path_in(workspace: &Path, value: &str) -> Option<PathBuf> {
-    let parts = file_parts(value)?;
-    let mut path = workspace.join(FILES_FOLDER);
-    for part in parts {
-        path.push(part);
-    }
-    Some(path)
-}
+pub use blank_core::file_field::{FILES_FOLDER, file_name, path_in};
 
 /// The full path in this window's workspace that a stored value names.
 pub fn path_for(value: &str) -> Option<PathBuf> {
