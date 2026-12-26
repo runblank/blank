@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use crate::moving_in::{self, Meta};
 
 /// The room kept free on the disk while a copy opens on a person's computer.
-const LOCAL_ROOM: u64 = 32 * 1024 * 1024;
+const LOCAL_ROOM: u64 = 512 * 1024 * 1024;
 
 /// App files of the old workspace that stay where the app needs them after a copy opens.
 const KEPT_FILES: [&str; 3] = ["sign_in.json", "look", "blank.open"];
@@ -364,7 +364,25 @@ fn old_workspace_holds(state_dir: &Path, install_dir: &Path) -> bool {
     };
     match Database::start(config) {
         Ok(db) => {
-            let holds = crate::packing::workspace_holds_blocking(state_dir, &db).unwrap_or(true);
+            let holds = crate::packing::workspace_holds_blocking(state_dir, &db).unwrap_or(true)
+                || db
+                    .block_on(db.lists())
+                    .map_or(true, |lists| !lists.is_empty())
+                || db
+                    .block_on(db.pages())
+                    .map_or(true, |pages| !pages.is_empty())
+                || db
+                    .block_on(db.proposals())
+                    .map_or(true, |proposals| !proposals.is_empty())
+                || db
+                    .block_on(db.turns(1))
+                    .map_or(true, |turns| !turns.is_empty())
+                || db
+                    .block_on(db.audit_log())
+                    .map_or(true, |log| !log.is_empty())
+                || db
+                    .block_on(db.facts())
+                    .map_or(true, |facts| !facts.is_empty());
             let _ = db.stop();
             holds
         }
