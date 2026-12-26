@@ -14,7 +14,8 @@ use blank_protocol::{AccountStanding, Changed, ContextItem};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, HeaderScope, StepState, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone, TopBar,
-    TopBarBounds, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, ui_font_features,
+    TopBarBounds, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing,
+    WorkingRingSize, ui_font_features,
 };
 use gpui::{
     App, Bounds, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight, Global,
@@ -592,6 +593,82 @@ impl BlankWindow {
     pub fn set_cloud_opening(&mut self, opening: CloudOpening, cx: &mut Context<Self>) {
         self.cloud_opening_preview = Some(opening);
         cx.notify();
+    }
+
+    /// What the top bar says about the line to Cloud, when it says anything.
+    fn cloud_notice(&self, cx: &App) -> Option<CloudNotice> {
+        if let Some(notice) = self.cloud_notice_preview {
+            return Some(notice);
+        }
+        self.store
+            .as_ref()
+            .and_then(|store| store.read(cx).cloud_notice())
+    }
+
+    /// What the window shows while its Cloud workspace was never open yet.
+    fn cloud_opening(&self, cx: &App) -> Option<CloudOpening> {
+        if let Some(opening) = self.cloud_opening_preview {
+            return Some(opening);
+        }
+        self.store
+            .as_ref()
+            .and_then(|store| store.read(cx).cloud_opening())
+    }
+
+    /// The text shown in place of Today while a Cloud workspace was never open yet.
+    fn cloud_opening_screen(&self, opening: CloudOpening, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let (title, line) = match opening {
+            CloudOpening::Unreachable => (
+                "Blank can't reach your server.",
+                "Check your internet connection. Blank keeps trying.",
+            ),
+            CloudOpening::Starting => (
+                "Your server is starting.",
+                "This takes a few minutes the first time.",
+            ),
+        };
+        let mut block = div()
+            .flex()
+            .flex_col()
+            .pt(px(20.0))
+            .px(px(26.0))
+            .pb(px(22.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.0))
+                    .text_color(colors.soft)
+                    .child(WorkingRing::new(WorkingRingSize::Small))
+                    .child(
+                        div()
+                            .text_plan()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colors.ink)
+                            .child(title),
+                    ),
+            )
+            .child(
+                div()
+                    .mt(px(2.0))
+                    .max_w(px(420.0))
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(line),
+            );
+        if opening == CloudOpening::Unreachable {
+            block = block.child(div().mt(px(14.0)).child(
+                Button::new("cloud-opening-try-now", "Try now").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        if let Some(store) = &this.store {
+                            store.update(cx, |store, _| store.try_line_now());
+                        }
+                    },
+                )),
+            ));
+        }
+        block
     }
 
     /// A window on the app's workspace.
@@ -4019,6 +4096,8 @@ impl Render for BlankWindow {
         };
         let active_page = matches!(&place, Place::Page(_));
         let title = self.place_title();
+        let cloud_opening = self.cloud_opening(cx);
+        let opening_screen = cloud_opening.map(|opening| self.cloud_opening_screen(opening, cx));
 
         let waiting = self.today.read(cx).waiting();
         let today_empty = self.today.read(cx).is_empty();
@@ -4085,7 +4164,32 @@ impl Render for BlankWindow {
                 top_bar = top_bar.mark(mark);
             }
             if self.settings.is_none() && self.file.is_none() {
-                if self.notice_needed(cx) {
+                if let Some(notice) = self.cloud_notice(cx) {
+                    match notice {
+                        CloudNotice::Reconnecting => {
+                            top_bar = top_bar.notice(TopBarNotice::new(
+                                "top-bar-cloud-reconnecting",
+                                "Reconnecting…",
+                            ));
+                        }
+                        CloudNotice::NoConnection => {
+                            let try_now = Button::new("top-bar-cloud-try-now", "Try now")
+                                .plain()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(store) = &this.store {
+                                        store.update(cx, |store, _| store.try_line_now());
+                                    }
+                                }));
+                            top_bar = top_bar.notice(
+                                TopBarNotice::new(
+                                    "top-bar-cloud-no-connection",
+                                    "No connection. Blank keeps trying.",
+                                )
+                                .button(try_now),
+                            );
+                        }
+                    }
+                } else if self.notice_needed(cx) {
                     top_bar = top_bar.notice(
                         TopBarNotice::new("top-bar-notice", "Connect your AI")
                             .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
@@ -4291,7 +4395,11 @@ impl Render for BlankWindow {
                                 this.when(!matches!(&place, Place::Today), |this| {
                                     this.child(header)
                                 })
-                                .when(active_list.is_none() && !active_page, |this| match &phase {
+                                .when(active_list.is_none() && !active_page, |this| {
+                                    if let Some(screen) = opening_screen {
+                                        return this.child(screen);
+                                    }
+                                    match &phase {
                                     Some(Phase::Opening | Phase::Restarting) => {
                                         let widths = [1.0_f32, 0.84, 0.92, 0.70];
                                         this.child(
@@ -4370,6 +4478,7 @@ impl Render for BlankWindow {
                                             ),
                                     ),
                                     _ => this.child(self.today.clone()),
+                                    }
                                 })
                                 .when(active_list.is_some(), |this| this.child(self.list.clone()))
                                 .when(active_page, |this| this.child(self.page.clone()))
