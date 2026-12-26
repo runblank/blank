@@ -831,7 +831,7 @@ impl BlankWindow {
             DownloadPurpose::OpenOnComputer => {
                 CopyTarget::Temporary(restore::temp_copy_path(folder.as_deref()))
             }
-            DownloadPurpose::SaveToDownloads => match restore::downloads_folder() {
+            DownloadPurpose::SaveToDownloads => match crate::cloud_file::downloads_folder() {
                 Some(folder) => CopyTarget::Downloads(folder),
                 None => {
                     self.ended_download_problem(CopyProblem::DownloadStopped, cx);

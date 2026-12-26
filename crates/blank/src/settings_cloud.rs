@@ -1050,10 +1050,7 @@ fn plausible_email(email: &str) -> bool {
 
 /// Where a copy made at `made_at` goes in Downloads, numbered when the name is taken.
 fn export_path(made_at: &str, time_zone: Option<&str>) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)?;
-    let folder = home.join("Downloads");
+    let folder = crate::cloud_file::downloads_folder()?;
     std::fs::create_dir_all(&folder).ok()?;
     let name = export_file_name(made_at, time_zone, |name| folder.join(name).exists());
     Some(folder.join(name))

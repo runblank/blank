@@ -12,6 +12,8 @@ use blank_client::{CallError, Cloud, KeptAccount, Service};
 use rand::RngExt;
 use rand::distr::Alphanumeric;
 
+use crate::settings_cloud::export_file_name;
+
 /// The file ending of a copy of a business.
 pub const COPY_EXT: &str = "blank";
 
@@ -103,47 +105,6 @@ pub fn downloading_words(done: u64, total: u64) -> String {
     format!("Downloading your data: {} of {} MB.", done / MB, total / MB)
 }
 
-/// The date of a copy from its `made_at`, as the saved file's name shows it.
-pub fn copy_date(made_at: &str) -> String {
-    let date = made_at.split(['T', ' ', 'Z']).next().unwrap_or("").trim();
-    let bytes = date.as_bytes();
-    let looks_like_date = bytes.len() >= 10
-        && bytes[..4].iter().all(u8::is_ascii_digit)
-        && bytes[4] == b'-'
-        && bytes[5..7].iter().all(u8::is_ascii_digit)
-        && bytes[7] == b'-'
-        && bytes[8..10].iter().all(u8::is_ascii_digit);
-    if looks_like_date {
-        date[..10].to_string()
-    } else {
-        "copy".to_string()
-    }
-}
-
-/// Where a copy downloaded from Cloud is saved: `Blank <date>.blank`, with a number
-/// after it when that name is taken.
-pub fn download_path(downloads: &Path, made_at: &str) -> PathBuf {
-    let date = copy_date(made_at);
-    let base = format!("Blank {date}");
-    let mut candidate = downloads.join(format!("{base}.{COPY_EXT}"));
-    let mut number = 2u32;
-    while candidate.exists() {
-        candidate = downloads.join(format!("{base} {number}.{COPY_EXT}"));
-        number += 1;
-    }
-    candidate
-}
-
-/// The person's Downloads folder.
-pub fn downloads_folder() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-    #[cfg(not(windows))]
-    let home = std::env::var_os("HOME");
-    home.filter(|value| !value.is_empty())
-        .map(|home| PathBuf::from(home).join("Downloads"))
-}
-
 /// Where a copy fetched from the service is saved.
 pub enum CopyTarget {
     /// A temporary file that the opening takes and removes.
@@ -183,7 +144,8 @@ pub async fn fetch_newest_copy(
                     CopyProblem::DownloadStopped
                 }
             })?;
-            download_path(&folder, &info.made_at)
+            let name = export_file_name(&info.made_at, None, |name| folder.join(name).exists());
+            folder.join(name)
         }
     };
     let total = info.bytes;
