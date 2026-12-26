@@ -57,9 +57,68 @@ pub fn copy_path(folder: &Path, value: &str) -> Option<PathBuf> {
     let parts = file_parts(value)?;
     let mut path = folder.to_path_buf();
     for part in parts {
-        path.push(part);
+        path.push(disk_name(part));
     }
     Some(path)
+}
+
+/// The name a part of a stored value takes on the disk. What Windows does not take is
+/// escaped the same way on every system, and no two different parts get the same name.
+pub fn disk_name(part: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = part.chars().collect();
+    let reserved = reserved_windows_name(part);
+    for (index, ch) in chars.iter().copied().enumerate() {
+        let trailing = matches!(ch, '.' | ' ')
+            && chars[index + 1..]
+                .iter()
+                .all(|next| matches!(*next, '.' | ' '));
+        let bad = matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\\' | '%')
+            || (ch as u32) < 0x20
+            || ch == '\u{7f}'
+            || trailing
+            || (index == 0 && reserved);
+        if bad {
+            let mut bytes = [0u8; 4];
+            for byte in ch.encode_utf8(&mut bytes).as_bytes() {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    if out.is_empty() {
+        return "%".to_string();
+    }
+    if out.len() > 240 {
+        let mut cut = 0;
+        for (index, ch) in out.char_indices() {
+            let next = index + ch.len_utf8();
+            if next > 190 {
+                break;
+            }
+            cut = next;
+        }
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in part.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        out.truncate(cut);
+        out.push_str(&format!("%T{hash:016x}"));
+    }
+    out
+}
+
+/// Whether `part` names a device Windows reserves.
+fn reserved_windows_name(part: &str) -> bool {
+    let trimmed = part.trim_end_matches([' ', '.']);
+    let base = trimmed.split('.').next().unwrap_or(trimmed);
+    let upper = base.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (upper.len() == 4
+            && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && matches!(upper.as_bytes()[3], b'1'..=b'9'))
 }
 
 /// The sidecar that stands beside the copy at `data`.
