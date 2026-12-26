@@ -222,8 +222,8 @@ ensure_dir /home/blank blank blank 0700
 ensure_dir /home/blank-ai blank-ai blank-ai 0700
 
 say "Installing Blank."
-ensure_dir /var/lib/blank 0755 root root
-ensure_dir /opt/blank 0755 root root
+ensure_dir /var/lib/blank root root 0755
+ensure_dir /opt/blank root root 0755
 for old in /opt/blank/.*.new.*; do
   [ -e "$old" ] && rm -rf "$old"
 done
@@ -269,7 +269,7 @@ for entry in $(ls -1dt /opt/blank/*/ 2>/dev/null); do
 done
 
 say "Installing the Postgres programs."
-ensure_dir "$install_dir" 0750 root blank
+ensure_dir "$install_dir" root blank 0750
 for old in "$install_dir/.$pg_version.new."*; do
   [ -e "$old" ] && rm -rf "$old"
 done
@@ -287,7 +287,7 @@ fi
 
 
 say "Writing the settings."
-ensure_dir /etc/blank 0750 root blank
+ensure_dir /etc/blank root blank 0750
 write_content /etc/blank/server.json 0640 root blank <<< "$settings_json"
 write_secret /etc/blank/machine-secret root blank
 write_content /etc/blank/environment 0644 root root <<ENV_TEXT
@@ -296,7 +296,7 @@ LANG=C.UTF-8
 ENV_TEXT
 
 say "Writing the sudo rule."
-ensure_dir /etc/sudoers.d 0750 root root
+ensure_dir /etc/sudoers.d root root 0750
 sudo_tmp=/etc/sudoers.d/.blank.tmp
 cat > "$sudo_tmp" <<SUDO_TEXT
 Defaults:blank !requiretty
@@ -345,7 +345,7 @@ UNIT_TEXT
 
 say "Writing the journal limit."
 journal_changed=0
-ensure_dir /etc/systemd/journald.conf.d 0755 root root
+ensure_dir /etc/systemd/journald.conf.d root root 0755
 write_content /etc/systemd/journald.conf.d/blank.conf 0644 root root <<JOURNAL_TEXT
 [Journal]
 SystemMaxUse=500M
