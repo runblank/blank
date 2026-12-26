@@ -387,17 +387,29 @@ async fn read_file(
     };
     let at = SheetRef { kind: sheet, key };
     let admin = visitor.claims.role == Role::Admin;
-    if locate(&db, &workspace, &at, &value, admin).await.is_none() {
+    let Some(found) = locate(&db, &workspace, &at, &value, admin).await else {
         return error(StatusCode::NOT_FOUND, "no_file");
-    }
+    };
     let Some((file, meta)) = open_regular(&workspace, &value) else {
         return error(StatusCode::NOT_FOUND, "no_file");
+    };
+    let allow = match db
+        .can_change_column(&found.table, found.key.clone(), &found.column)
+        .await
+    {
+        Ok(true) => "GET, HEAD, PUT",
+        Ok(false) => "GET, HEAD",
+        Err(failure) => {
+            tracing::error!(reason = %format!("{failure:#}"), "could not ask whether a file may be changed");
+            "GET, HEAD"
+        }
     };
     let etag = format!("\"{}\"", version_of(&meta));
     if if_none_match(&headers, &etag) {
         return Response::builder()
             .status(StatusCode::NOT_MODIFIED)
             .header(header::ETAG, etag)
+            .header(header::ALLOW, allow)
             .body(Body::empty())
             .unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "failed"));
     }
@@ -406,6 +418,7 @@ async fn read_file(
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::CONTENT_LENGTH, meta.len().to_string())
         .header(header::ETAG, etag)
+        .header(header::ALLOW, allow)
         .body(Body::empty());
     let mut response = match built {
         Ok(response) => response,
