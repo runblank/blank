@@ -422,9 +422,22 @@ pub fn configure(state_folder: &Path, workspace: &str, machine: Machine) {
         .ok();
     lock().active = Some(Active {
         workspace: workspace.to_string(),
-        folder: folder.to_path_buf(),
-        machine,
+        folder: folder.clone(),
+        machine: machine.clone(),
     });
+    let mut copies = Vec::new();
+    staged_copies(&folder, &mut copies);
+    for copy in copies {
+        let has_row = copy
+            .meta
+            .at
+            .as_ref()
+            .is_some_and(|at| !at.kind.is_empty() && !at.key.is_empty());
+        if copy.meta.unsent && has_row {
+            let file = file_from_path(workspace, &folder, &copy.data, machine.clone());
+            start_sending(&file);
+        }
+    }
 }
 
 /// Stops keeping copies for any workspace. The copies on disk stay.
@@ -601,6 +614,13 @@ pub fn finish_upload(file: &CloudFile, result: UploadResult) {
     upload.result = Some(result);
     upload.offline_since = None;
     upload.running = false;
+}
+
+/// Starts sending an opened copy that still has unsent changes.
+pub fn send_unsent(file: &CloudFile) {
+    if read_meta(&file.data).unsent {
+        let _ = start_sending(file);
+    }
 }
 
 /// How sending `value` stands, when a send was started for it.
