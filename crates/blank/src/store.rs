@@ -844,10 +844,6 @@ impl Store {
             let result = started.await;
             this.update(cx, |store, cx| {
                 store.cloud.switching = false;
-                if let Err(error) = &result {
-                    tracing::error!(reason = %format!("{error:#}"), "the Blank server could not be started");
-                    store.copy_finished(Err(CopyProblem::Damaged), cx);
-                }
                 store.started_result(result, cx);
             })
             .ok();
@@ -1252,6 +1248,9 @@ impl Store {
             Err(error) => {
                 let reason = format!("{error:#}");
                 tracing::error!(%reason, "the Blank server could not be started");
+                if self.opening_copy.is_some() {
+                    self.copy_finished(Err(CopyProblem::Damaged), cx);
+                }
                 self.phase = Phase::Failed(reason);
                 cx.notify();
             }
@@ -1510,6 +1509,9 @@ impl Store {
         if !self.restarts.allow(Instant::now()) {
             self.server = None;
             self.phase = Phase::Failed(SERVER_GONE.to_string());
+            if self.opening_copy.is_some() {
+                self.copy_finished(Err(CopyProblem::Damaged), cx);
+            }
             cx.notify();
             return;
         }
