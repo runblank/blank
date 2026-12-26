@@ -2,7 +2,7 @@
 
 use std::{
     ffi::OsString,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
@@ -41,6 +41,7 @@ struct AiUser {
     name: String,
     home: Option<PathBuf>,
     folder: Option<PathBuf>,
+    uid: Option<u32>,
     broken: AtomicBool,
 }
 
@@ -53,13 +54,14 @@ pub fn run_as(user: Option<&str>) {
         return;
     };
     let user = match ask_home(name) {
-        Ok((home, _)) => {
+        Ok((home, uid)) => {
             let folder = home.join("blank");
             match make_work_folder(name, &folder) {
                 Ok(()) => AiUser {
                     name: name.to_string(),
                     home: Some(home),
                     folder: Some(folder),
+                    uid: Some(uid),
                     broken: AtomicBool::new(false),
                 },
                 Err(why) => {
@@ -81,6 +83,7 @@ fn broken_user(name: &str) -> AiUser {
         name: name.to_string(),
         home: None,
         folder: None,
+        uid: None,
         broken: AtomicBool::new(true),
     }
 }
@@ -144,7 +147,7 @@ fn probe_home(places: &[&str]) -> Option<PathBuf> {
     script.push_str("exit 1");
     let mut command = sudo(&user.name);
     command.args(["/bin/sh", "-c", &script]);
-    let (success, text) = capture_as(&user.name, command, PROBE_WAIT).ok()?;
+    let (success, text) = capture_as(&user.name, command, None, PROBE_WAIT).ok()?;
     if !success {
         return None;
     }
@@ -472,7 +475,7 @@ fn ask_home(user: &str) -> Result<(PathBuf, u32), String> {
     let script = "printf '%s\\n' \"$HOME\" \"$(/usr/bin/id -u)\"";
     let mut command = sudo(user);
     command.args(["/bin/sh", "-c", script]);
-    let (success, text) = capture_as(user, command, PROBE_WAIT)
+    let (success, text) = capture_as(user, command, None, PROBE_WAIT)
         .map_err(|why| format!("sudo could not be run: {why}"))?;
     if !success {
         return Err("sudo refused or asked for a password".to_string());
@@ -499,7 +502,7 @@ fn make_work_folder(user: &str, folder: &Path) -> Result<(), String> {
     command
         .args(["/bin/mkdir", "-p", "-m", "700", "--"])
         .arg(folder);
-    let (success, _) = capture_as(user, command, PROBE_WAIT)
+    let (success, _) = capture_as(user, command, None, PROBE_WAIT)
         .map_err(|why| format!("sudo could not be run: {why}"))?;
     if success {
         Ok(())
@@ -513,10 +516,15 @@ fn make_work_folder(user: &str, folder: &Path) -> Result<(), String> {
 fn capture_as(
     user: &str,
     mut command: Command,
+    input: Option<&[u8]>,
     wait: Duration,
 ) -> Result<(bool, String), std::io::Error> {
     command
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(unix)]
@@ -529,6 +537,11 @@ fn capture_as(
     };
     #[cfg(not(unix))]
     let (mut child, group) = (command.spawn()?, None::<i32>);
+    if let Some(input) = input
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        let _ = stdin.write_all(input);
+    }
     let Some(mut stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
@@ -556,6 +569,49 @@ fn capture_as(
             }
         }
     }
+}
+
+/// Compares two secrets without stopping at the first byte that differs.
+pub(crate) fn same_secret(shown: &[u8], secret: &[u8]) -> bool {
+    shown.len() == secret.len()
+        && shown
+            .iter()
+            .zip(secret)
+            .fold(0u8, |differs, (a, b)| differs | (a ^ b))
+            == 0
+}
+/// Writes `content` into `path` as the AI user, readable and runnable only by that login,
+/// and says whether it ended up theirs.
+#[cfg(unix)]
+pub(crate) fn write_private(path: &Path, content: &[u8]) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some(user) = CONFIG.get().and_then(|config| config.user.as_ref()) else {
+        return false;
+    };
+    let Some(uid) = user.uid else {
+        return false;
+    };
+    if user.broken.load(Ordering::Acquire) {
+        return false;
+    }
+    let mut command = sudo(&user.name);
+    command
+        .args([
+            "/bin/sh",
+            "-c",
+            "umask 077; cat > \"$1\" && /bin/chmod 700 \"$1\"",
+            "sh",
+        ])
+        .arg(path);
+    let ok = matches!(
+        capture_as(&user.name, command, Some(content), PROBE_WAIT),
+        Ok((true, _))
+    ) && std::fs::metadata(path)
+        .is_ok_and(|meta| meta.uid() == uid && (meta.mode() & 0o777) == 0o700);
+    if !ok {
+        let _ = std::fs::remove_file(path);
+    }
+    ok
 }
 
 /// Stops a probe that took too long, first as this login and then as the AI user.

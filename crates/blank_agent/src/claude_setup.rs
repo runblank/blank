@@ -3,7 +3,7 @@
 use std::{
     fs::OpenOptions,
     io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -118,24 +118,56 @@ pub(crate) fn run_page(
     if stop.stopped() {
         return SetupEnd::Stopped;
     }
+    let machine = crate::programs::on_machine();
     let helper = folder.join("browser");
     let partial = folder.join("url.part");
     let link_file = folder.join("url");
-    let script = format!(
-        "#!/bin/sh\numask 077\nprintf '%s\\n' \"$@\" > {}\nmv {} {}\n",
-        shell_quote(&partial),
-        shell_quote(&partial),
-        shell_quote(&link_file)
-    );
-    let written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o700)
-        .open(&helper)
-        .and_then(|mut file| file.write_all(script.as_bytes()));
-    if written.is_err() {
-        return SetupEnd::NotStarted;
-    }
+    let page = folder.join("page");
+    let token = if machine {
+        let created = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&page)
+            .and_then(|_| {
+                std::fs::set_permissions(&page, std::fs::Permissions::from_mode(0o622))?;
+                std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o1713))
+            });
+        if created.is_err() {
+            return SetupEnd::NotStarted;
+        }
+        let token = format!(
+            "{:032x}{:032x}",
+            rand::random::<u128>(),
+            rand::random::<u128>()
+        );
+        let script = format!(
+            "#!/bin/sh\n{{\nprintf '%s\\n' \"$@\"\nprintf '%s\\n' '{}'\n}} > {}\n",
+            token,
+            shell_quote(&page)
+        );
+        if !crate::programs::write_private(&helper, script.as_bytes()) {
+            return SetupEnd::NotStarted;
+        }
+        token
+    } else {
+        let script = format!(
+            "#!/bin/sh\numask 077\nprintf '%s\\n' \"$@\" > {}\nmv {} {}\n",
+            shell_quote(&partial),
+            shell_quote(&partial),
+            shell_quote(&link_file)
+        );
+        let written = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o700)
+            .open(&helper)
+            .and_then(|mut file| file.write_all(script.as_bytes()));
+        if written.is_err() {
+            return SetupEnd::NotStarted;
+        }
+        String::new()
+    };
     let mut command = Command::new(program);
     command.args(args).current_dir(folder);
     for name in crate::claude::STRIPPED {
@@ -168,7 +200,21 @@ pub(crate) fn run_page(
             child.end();
             return SetupEnd::Stopped;
         }
-        if let Ok(bytes) = std::fs::read(&link_file)
+        if machine {
+            if let Ok(bytes) = std::fs::read(&page)
+                && bytes.len() <= 64 * 1024
+            {
+                let text = String::from_utf8_lossy(&bytes);
+                let lines: Vec<&str> = text.lines().collect();
+                if let Some((last, page_lines)) = lines.split_last()
+                    && crate::programs::same_secret(last.as_bytes(), token.as_bytes())
+                {
+                    for line in page_lines {
+                        handback.note_line(line);
+                    }
+                }
+            }
+        } else if let Ok(bytes) = std::fs::read(&link_file)
             && bytes.len() <= 64 * 1024
         {
             let text = String::from_utf8_lossy(&bytes);
@@ -179,6 +225,7 @@ pub(crate) fn run_page(
         handback.maybe_publish();
         match child.try_wait() {
             Ok(Some(status)) => {
+                child.end();
                 return if status.success() {
                     SetupEnd::Done
                 } else {
