@@ -390,22 +390,32 @@ pub(crate) fn opened_local(state_dir: &Path, meta: &Meta) -> anyhow::Result<()> 
     if current.id != meta.id {
         return Ok(());
     }
-    let old = dir.join("old");
-    if old.exists() {
-        if let Some(before) = current.before.clone() {
-            let dest = unique_path(PathBuf::from(before));
-            if let Some(parent) = dest.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            moving_in::rename_wait(&old, &dest)?;
-            moving_in::sync_parent(&dest);
-        } else {
-            moving_in::remove_path(&old);
-        }
-    }
     current.phase = "open".to_string();
     current.error = None;
     moving_in::save_meta(&dir, &current)?;
+    let old = dir.join("old");
+    if old.exists() {
+        let moved = if let Some(before) = current.before.clone() {
+            let dest = unique_path(PathBuf::from(before));
+            let prepared = match dest.parent() {
+                Some(parent) => fs::create_dir_all(parent).is_ok(),
+                None => true,
+            };
+            prepared
+                && moving_in::rename_wait(&old, &dest)
+                    .map(|()| {
+                        moving_in::sync_parent(&dest);
+                    })
+                    .is_ok()
+        } else {
+            moving_in::remove_path(&old);
+            !old.exists()
+        };
+        if !moved {
+            tracing::error!("the old workspace could not be put aside after the copy opened");
+            return Ok(());
+        }
+    }
     moving_in::cleanup_unused(&dir);
     Ok(())
 }
