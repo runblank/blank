@@ -1194,6 +1194,7 @@ fn without_postgres_role(raw: &[u8]) -> Vec<u8> {
 pub fn restore_database(
     workspace: &Path,
     install_dir: &Path,
+    manifest: &CopyManifest,
     stop: &CopyStop,
     mut progress: impl FnMut(CopyProgress),
 ) -> Result<(), CopyError> {
@@ -1243,8 +1244,49 @@ pub fn restore_database(
         &password,
         "restore the database",
     )?;
+    progress(CopyProgress::Checking);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| CopyError::Failed(format!("start the check runtime: {error}")))?;
+    runtime.block_on(verify_restored(port, &password, manifest))?;
     check_stop(stop)?;
     server.stop()?;
+    Ok(())
+}
+
+async fn verify_restored(
+    port: u16,
+    password: &str,
+    manifest: &CopyManifest,
+) -> Result<(), CopyError> {
+    let pool = admin_pool(port, "blank", password).await?;
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| CopyError::Failed(format!("take a check connection: {error}")))?;
+    let actual = table_counts(&mut conn).await?;
+    check_tables(&manifest.tables, &actual)
+}
+
+fn check_tables(
+    expected: &BTreeMap<String, i64>,
+    actual: &BTreeMap<String, i64>,
+) -> Result<(), CopyError> {
+    for (name, rows) in expected {
+        match actual.get(name) {
+            None => return Err(CopyError::Mismatch(format!("table {name} is missing"))),
+            Some(got) if got != rows => {
+                return Err(CopyError::Mismatch(format!(
+                    "table {name} has {got} rows, not {rows}"
+                )));
+            }
+            Some(_) => {}
+        }
+    }
+    if let Some(extra) = actual.keys().find(|name| !expected.contains_key(*name)) {
+        return Err(CopyError::Mismatch(format!("table {extra} is extra")));
+    }
     Ok(())
 }
 
@@ -1290,7 +1332,7 @@ pub fn restore_copy(
     let staging = temp_beside(workspace, "restore")?;
     let manifest = unpack_copy(copy_path, &staging, max_bytes, stop, &mut progress)?;
     let _cleanup = RemoveDirOnDrop(staging.clone());
-    restore_database(&staging, install_dir, stop, &mut progress)?;
+    restore_database(&staging, install_dir, &manifest, stop, &mut progress)?;
     check_stop(stop)?;
     fs::remove_dir_all(staging.join(".copy"))
         .map_err(|error| CopyError::Failed(format!("clean the building folder: {error}")))?;
