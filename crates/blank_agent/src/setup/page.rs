@@ -459,3 +459,60 @@ fn asks_listener(port: u16, target: &str) -> bool {
         .and_then(|status| status.parse::<u16>().ok());
     status.is_some_and(|status| (200..400).contains(&status))
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_is_read_through_colours_and_punctuation() {
+        let line = "\x1b[36mOpen https://claude.ai/oauth/authorize?code=true&state=s1\x1b[0m, then sign in.";
+        assert_eq!(
+            links_in_line(line, crate::CLAUDE),
+            vec!["https://claude.ai/oauth/authorize?code=true&state=s1".to_string()]
+        );
+        assert_eq!(
+            links_in_line("or (https://claude.com/cai/x?state=s2).", crate::CLAUDE),
+            vec!["https://claude.com/cai/x?state=s2".to_string()]
+        );
+        assert!(links_in_line("https://example.com/x", crate::CLAUDE).is_empty());
+        assert!(links_in_line("http://claude.ai/x", crate::CLAUDE).is_empty());
+        assert!(links_in_line("https://user@claude.ai/x", crate::CLAUDE).is_empty());
+        assert!(links_in_line("https://claude.ai/x", crate::CODEX).is_empty());
+        assert_eq!(
+            links_in_line("https://chatgpt.com/x", crate::CODEX).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_way_back_is_taken_only_on_the_links_path_and_state() {
+        assert!(takes_back_target(
+            "/callback?code=c&state=s1",
+            "/callback",
+            "s1"
+        ));
+        assert!(takes_back_target(
+            "/callback?state=s1&code=c",
+            "/callback",
+            "s1"
+        ));
+        assert!(!takes_back_target(
+            "/callback?code=c&state=s2",
+            "/callback",
+            "s1"
+        ));
+        assert!(!takes_back_target(
+            "/other?code=c&state=s1",
+            "/callback",
+            "s1"
+        ));
+        assert!(!takes_back_target(
+            "/callback?code=c&state=s1\r\n",
+            "/callback",
+            "s1"
+        ));
+        assert!(!takes_back_target("/callback?code=c", "/callback", "s1"));
+        let long = format!("/callback?state=s1&pad={}", "a".repeat(MOST_TARGET));
+        assert!(!takes_back_target(&long, "/callback", "s1"));
+    }
+}
