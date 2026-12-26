@@ -14,7 +14,8 @@ use blank_account::allowed;
 use reqwest::{
     Method as HttpMethod,
     header::{
-        ALLOW, AUTHORIZATION, CONTENT_TYPE, COOKIE, ETAG, HeaderMap, HeaderName, RETRY_AFTER,
+        ALLOW, AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, COOKIE, ETAG, HeaderMap,
+        HeaderName, RETRY_AFTER,
     },
 };
 use serde_json::Value;
@@ -863,4 +864,54 @@ pub fn hex(bytes: &[u8]) -> String {
         let _ = write!(text, "{byte:02x}");
     }
     text
+}
+
+/// Whether two answers describe the same whole file.
+pub fn same_file(
+    old_etag: Option<&str>,
+    new_etag: Option<&str>,
+    old_total: Option<u64>,
+    new_total: u64,
+) -> bool {
+    if let (Some(old), Some(new)) = (old_etag, new_etag)
+        && old != new
+    {
+        return false;
+    }
+    if let Some(old) = old_total
+        && old != new_total
+    {
+        return false;
+    }
+    true
+}
+
+/// The content length a response names.
+pub fn content_length(headers: &HeaderMap) -> Option<u64> {
+    header_u64(headers, CONTENT_LENGTH)
+}
+
+/// The start, last byte and whole length in `Content-Range`.
+pub fn content_range(headers: &HeaderMap) -> Option<(u64, u64, Option<u64>)> {
+    let text = header_text(headers, CONTENT_RANGE)?;
+    let rest = text.trim().strip_prefix("bytes ")?;
+    let (range, total) = rest.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let start: u64 = start.trim().parse().ok()?;
+    let end: u64 = end.trim().parse().ok()?;
+    let total = if total.trim() == "*" {
+        None
+    } else {
+        Some(total.trim().parse().ok()?)
+    };
+    Some((start, end, total))
+}
+
+/// How long to wait after `failed` tries in a row, as a line waits.
+pub fn backoff_wait(waits: &Waits, failed: usize) -> Duration {
+    use rand::RngExt as _;
+    let base = waits.backoff[failed.min(waits.backoff.len() - 1)];
+    let roll = rand::rng().random::<f64>();
+    let factor = (1.0 - waits.spread + roll * 2.0 * waits.spread).max(0.0);
+    base.mul_f64(factor)
 }
