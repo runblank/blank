@@ -9,9 +9,9 @@ use std::{
 
 use anyhow::Context as _;
 use blank_client::{
-    Catcher, CloudPasses, Connection, GiveUp, KEPT_FILE, KeptAccount, Line, LocalServer, Notices,
-    PageCatcher, Reason, Restarts, Role, Service, Setup, SignInService, Update, Waits, Workspace,
-    open_in_browser,
+    Catcher, CloudPasses, Connection, GiveUp, KEPT_FILE, KeptAccount, Line, LocalServer, Me,
+    Notices, PageCatcher, Reason, Restarts, Role, Service, Setup, SignInService, Update, Waits,
+    Workspace, WorkspaceState, open_in_browser,
 };
 use blank_core::ListLook;
 use blank_core::ListQuery;
@@ -323,6 +323,9 @@ impl Store {
             };
             store.cloud.home = home;
             store.begin(cx);
+            if !store.is_on_cloud() {
+                store.ask_prices(cx);
+            }
             store
         })
     }
@@ -633,6 +636,7 @@ impl Store {
         self.sign_in_muted = false;
         self.phase = Phase::Opening;
         cx.notify();
+        self.ask_prices(cx);
         let folder = self.folder.clone();
         let setup = self.server_setup.clone();
         let returned = cx.background_spawn(async move {
@@ -690,6 +694,120 @@ impl Store {
     /// Counts changes of the business the windows show.
     pub fn world(&self) -> u64 {
         self.world
+    }
+
+    /// Asks Blank's Cloud service for the prices of Cloud, in silence. Does nothing while a
+    /// request is under way or while the business is on Cloud.
+    pub fn ask_prices(&mut self, cx: &mut Context<Self>) {
+        if self.cloud.asking_prices || self.is_on_cloud() {
+            return;
+        }
+        self.cloud.asking_prices = true;
+        let cloud = self.cloud.service.clone();
+        let asked = cx.background_spawn(async move {
+            blank_client::block_on(async move { cloud.prices().await })
+        });
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store, cx| store.prices_answered(result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Takes the Cloud service's answer about prices. An error changes nothing.
+    fn prices_answered(
+        &mut self,
+        result: Result<blank_client::Prices, blank_client::CloudError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.cloud.asking_prices = false;
+        let Ok(prices) = result else {
+            return;
+        };
+        if self.is_on_cloud() {
+            return;
+        }
+        let to_u32 = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
+        self.cloud.prices = Some(crate::plan::Prices {
+            open: prices.open,
+            base: to_u32(prices.base),
+            seat: to_u32(prices.seat),
+            included: to_u32(prices.included),
+        });
+        cx.notify();
+    }
+
+    /// Asks the Cloud service what `me` says for the account the app's own server keeps,
+    /// in silence. Does nothing while a request is under way or while the business is on
+    /// Cloud.
+    pub fn ask_me(&mut self, cx: &mut Context<Self>) {
+        if self.cloud.asking_me
+            || self.is_on_cloud()
+            || !matches!(self.account, AccountStanding::SignedIn { .. })
+        {
+            return;
+        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        self.cloud.asking_me = true;
+        let cloud = self.cloud.service.clone();
+        let asked = cx.background_spawn(async move {
+            let token = link.call::<call::AccountToken>(Nothing {}).await.ok()?;
+            blank_client::block_on(async move { cloud.me(&token.access).await.ok() })
+        });
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store, cx| store.me_answered(result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Takes the Cloud service's answer about this account's workspace, when one came.
+    fn me_answered(&mut self, result: Option<Me>, cx: &mut Context<Self>) {
+        self.cloud.asking_me = false;
+        let Some(me) = result else {
+            return;
+        };
+        if self.is_on_cloud() {
+            return;
+        }
+        self.cloud.me_answer = Some(me);
+        self.cloud.me_at = Some(Instant::now());
+        self.consider_me(cx);
+        cx.notify();
+    }
+
+    /// Goes where the Cloud service says this account belongs, when it belongs on Cloud.
+    fn consider_me(&mut self, cx: &mut Context<Self>) {
+        if self.is_on_cloud() || self.cloud.switching {
+            return;
+        }
+        let Some(me) = self.cloud.me_answer.clone() else {
+            return;
+        };
+        let Some(workspace) = me.workspace else {
+            return;
+        };
+        if workspace.state == WorkspaceState::Closed {
+            return;
+        }
+        match workspace.role {
+            Role::Member => self.go_to_cloud(workspace, cx),
+            Role::Admin => {
+                if matches!(self.phase, Phase::Open)
+                    && self.lists.is_empty()
+                    && !self
+                        .today
+                        .iter()
+                        .any(|item| item.state == ItemState::Approved)
+                {
+                    self.go_to_cloud(workspace, cx);
+                }
+            }
+        }
     }
 
     /// The folder the workspace and `cloud.json` live in, when one is known.
@@ -915,6 +1033,15 @@ impl Store {
             }
         }
         let signed_out = matches!(self.account, AccountStanding::SignedOut { .. });
+        if signed_out {
+            self.cloud.me_answer = None;
+            self.cloud.me_at = None;
+        } else if !self.is_on_cloud()
+            && matches!(self.account, AccountStanding::SignedIn { .. })
+            && self.cloud.me_at.is_none()
+        {
+            self.ask_me(cx);
+        }
         match workspace {
             WorkspacePhase::Opening => {}
             WorkspacePhase::Open => {
@@ -1118,6 +1245,9 @@ impl Store {
                     }
                 };
                 self.phase = Phase::Open;
+                if self.cloud.me_answer.is_some() {
+                    self.consider_me(cx);
+                }
             }
             (Err(error), _) | (_, Err(error)) => {
                 let reason = format!("{error:#}");
