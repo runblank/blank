@@ -239,6 +239,8 @@ pub struct BlankWindow {
     prices: Option<Prices>,
     /// The number of seats last chosen in the upgrade page, kept while the window is open.
     upgrade_seats: Option<u32>,
+    /// The number of seats this person registered interest in, kept while the window is open.
+    interest: Option<u32>,
     /// The file shown in the editor view, when one is.
     file: Option<ShownFile>,
     /// A file handed to the window on the sign-in screen, shown once the person is signed in.
@@ -456,6 +458,7 @@ impl BlankWindow {
             moving: None,
             prices: None,
             upgrade_seats: None,
+            interest: None,
             file: None,
             waiting_file: None,
             waiting_new_file: None,
@@ -2130,6 +2133,9 @@ impl BlankWindow {
         if let Some(seats) = self.upgrade_seats {
             state.seats = prices.clamp_seats(seats);
         }
+        if !prices.open && self.interest == Some(state.seats) {
+            state.payment = PaymentState::Registered;
+        }
         let view = cx.new(|cx| UpgradeView::new(prices, cx));
         view.update(cx, |view, cx| view.show(state, cx));
         let events = cx.subscribe(&view, |this, _, event: &UpgradeEvent, cx| {
@@ -2233,8 +2239,17 @@ impl BlankWindow {
         }
     }
 
-    /// Shows whether the interest reached us, when the upgrade page still waits for that.
-    pub fn finish_upgrade_registering(&mut self, arrived: bool, cx: &mut Context<Self>) {
+    /// Shows whether the interest in `seats` seats reached us, when the upgrade page still
+    /// waits for that.
+    pub fn finish_upgrade_registering(
+        &mut self,
+        seats: u32,
+        arrived: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if arrived {
+            self.interest = Some(seats);
+        }
         if let Some(open) = &self.upgrade
             && open.state.payment == PaymentState::Registering
         {
@@ -2401,7 +2416,7 @@ impl BlankWindow {
                     cx.spawn(async move |this, cx| {
                         let arrived = told.await;
                         this.update(cx, |this, cx| {
-                            this.finish_upgrade_registering(arrived, cx);
+                            this.finish_upgrade_registering(seats, arrived, cx);
                         })
                         .ok();
                     })
