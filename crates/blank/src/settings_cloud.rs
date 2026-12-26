@@ -671,42 +671,49 @@ impl Store {
             return;
         };
         self.cloud_settings.invite_busy = true;
-        let seats = self
-            .cloud_settings
-            .people
-            .as_ref()
-            .map(|people| people.seats)
-            .or_else(|| self.cloud_settings.plan.as_ref().map(|plan| plan.seats))
-            .unwrap_or(0);
-        let used = self
-            .cloud_settings
-            .people
-            .as_ref()
-            .map(|people| people.people.len() as u64)
-            .or_else(|| self.cloud_settings.plan.as_ref().map(|plan| plan.used))
-            .unwrap_or(0);
-        let full = seats > 0 && used >= seats;
         let asked = cx.background_spawn(async move {
             blank_client::block_on(async move {
+                let fresh = match cloud.people_kept(&kept, &service).await {
+                    Ok(people) => people,
+                    Err(_) => return (None, None, CloudOutcomeKind::InviteFailed),
+                };
+                if fresh
+                    .people
+                    .iter()
+                    .any(|person| person.email.trim().eq_ignore_ascii_case(&trimmed))
+                {
+                    return (None, None, CloudOutcomeKind::InviteDuplicate);
+                }
                 let mut plan = None;
-                if full {
-                    match cloud.seats_kept(&kept, &service, seats + 1).await {
+                if fresh.people.len() as u64 >= fresh.seats {
+                    match cloud.seats_kept(&kept, &service, fresh.seats + 1).await {
                         Ok(bought) => plan = Some(bought),
-                        Err(error) => return (plan, Err(error)),
+                        Err(blank_client::CallError::Card) => {
+                            return (None, None, CloudOutcomeKind::InviteCard);
+                        }
+                        Err(_) => return (None, None, CloudOutcomeKind::InviteFailed),
                     }
                 }
-                let invited = cloud.add_person_kept(&kept, &service, &trimmed).await;
-                (plan, invited)
+                match cloud.add_person_kept(&kept, &service, &trimmed).await {
+                    Ok(added) => (plan, Some(added.person), CloudOutcomeKind::InviteSent),
+                    Err(blank_client::CallError::BadEmail) => {
+                        (plan, None, CloudOutcomeKind::InviteInvalidEmail)
+                    }
+                    Err(blank_client::CallError::Card) => {
+                        (plan, None, CloudOutcomeKind::InviteCard)
+                    }
+                    Err(_) => (plan, None, CloudOutcomeKind::InviteFailed),
+                }
             })
         });
         cx.spawn(async move |this, cx| {
-            let (bought, invited) = asked.await;
+            let (bought, added, kind) = asked.await;
             this.update(cx, |store, cx| {
                 store.cloud_settings.invite_busy = false;
                 if !store.cloud_owner() {
                     return;
                 }
-                let mut changed = false;
+                let bought_seat = bought.is_some();
                 if let Some(plan) = bought {
                     let plan_seats = plan.seats;
                     store.cloud_settings.plan = Some(plan);
@@ -714,39 +721,22 @@ impl Store {
                     if let Some(people) = &mut store.cloud_settings.people {
                         people.seats = plan_seats;
                     }
-                    changed = true;
                 }
-                match invited {
-                    Ok(added) => {
-                        let known = store.cloud_settings.people.as_ref().is_some_and(|people| {
-                            people
-                                .people
-                                .iter()
-                                .any(|person| person.id == added.person.id)
-                        });
-                        if known {
-                            store.cloud_record(CloudOutcomeKind::InviteDuplicate);
-                        } else {
-                            if let Some(people) = &mut store.cloud_settings.people {
-                                people.people.push(added.person);
-                            }
-                            if let Some(plan) = &mut store.cloud_settings.plan {
-                                plan.used = plan.used.saturating_add(1);
-                            }
-                            store.cloud_record(CloudOutcomeKind::InviteSent);
-                            store.cloud_team_ask(cx);
-                        }
-                        changed = true;
+                let sent = matches!(kind, CloudOutcomeKind::InviteSent);
+                if sent && let Some(person) = added {
+                    if let Some(people) = &mut store.cloud_settings.people
+                        && !people.people.iter().any(|known| known.id == person.id)
+                    {
+                        people.people.push(person);
                     }
-                    Err(blank_client::CallError::BadEmail) => {
-                        store.cloud_record(CloudOutcomeKind::InviteInvalidEmail);
+                    if let Some(plan) = &mut store.cloud_settings.plan {
+                        plan.used = plan.used.saturating_add(1);
                     }
-                    Err(blank_client::CallError::Card) => {
-                        store.cloud_record(CloudOutcomeKind::InviteCard);
-                    }
-                    Err(_) => store.cloud_record(CloudOutcomeKind::InviteFailed),
                 }
-                if changed {
+                store.cloud_record(kind);
+                if sent {
+                    store.cloud_team_ask(cx);
+                } else if bought_seat {
                     store.cloud_refresh(cx);
                 }
                 cx.notify();
@@ -755,6 +745,7 @@ impl Store {
         })
         .detach();
     }
+
     /// Takes the person `id` off, or cancels their pending invitation when `invited`.
     pub fn cloud_remove_person(&mut self, id: String, invited: bool, cx: &mut Context<Self>) {
         if !self.cloud_owner() {
