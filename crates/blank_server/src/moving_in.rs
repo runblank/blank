@@ -3,7 +3,7 @@
 
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -22,6 +22,7 @@ use futures_util::StreamExt;
 use rand::{RngExt, distr::Alphanumeric};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use crate::{
@@ -149,6 +150,7 @@ pub(crate) fn routes(moving: Arc<Moving>) -> Router<Arc<Shared>> {
     Router::new()
         .route("/move-in", post(start))
         .route("/move-in/{id}", get(status_of).put(upload))
+        .route("/move-in/{id}/open", post(open))
         .layer(Extension(moving))
 }
 
@@ -252,6 +254,124 @@ async fn upload(
 fn error_with(status: StatusCode, value: Value) -> Response {
     let body = value.to_string();
     (status, [(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+/// Begins unpacking a move whose bytes are all there.
+async fn open(
+    State(shared): State<Arc<Shared>>,
+    Extension(moving): Extension<Arc<Moving>>,
+    AxumPath(id): AxumPath<String>,
+    Query(asked): Query<Asked>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = owner(&shared, &headers, asked.protocol).await {
+        return response;
+    }
+    match moving.holds().await {
+        Ok(true) => {
+            fail_move(&moving, &id, "not_empty");
+            return error(StatusCode::CONFLICT, "not_empty");
+        }
+        Ok(false) => {}
+        Err(response) => return response,
+    }
+    let meta = {
+        let _control = moving.lock();
+        let mut meta = match moving.load() {
+            Ok(Some(meta)) if meta.id == id => meta,
+            _ => return error(StatusCode::NOT_FOUND, "no_move"),
+        };
+        match meta.phase.as_str() {
+            "arriving" => {}
+            "unpacking" | "checking" | "ready" | "open" => return accepted(),
+            _ => return error(StatusCode::CONFLICT, "failed"),
+        }
+        let have = copy_length(&moving.moving_dir.join("copy"));
+        if have != meta.bytes {
+            return error_with(
+                StatusCode::CONFLICT,
+                json!({"error": "elsewhere", "have": have}),
+            );
+        }
+        meta.phase = "unpacking".to_string();
+        meta.error = None;
+        if moving.save(&meta).is_err() {
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+        }
+        meta
+    };
+    let task_moving = moving.clone();
+    tokio::task::spawn_blocking(move || run_restore(task_moving, meta));
+    accepted()
+}
+
+fn accepted() -> Response {
+    (
+        StatusCode::ACCEPTED,
+        [(header::CONTENT_TYPE, "application/json")],
+        "{}",
+    )
+        .into_response()
+}
+
+/// Checks a move's copy is all there and is what it said.
+fn run_restore(moving: Arc<Moving>, meta: Meta) {
+    if let Err(code) = check_copy(&moving, &meta) {
+        fail_move(&moving, &meta.id, code);
+        return;
+    }
+    let _control = moving.lock();
+    if let Ok(Some(mut current)) = moving.load()
+        && current.id == meta.id
+    {
+        current.phase = "ready".to_string();
+        current.error = None;
+        let _ = moving.save(&current);
+    }
+}
+
+fn check_copy(moving: &Moving, meta: &Meta) -> Result<(), &'static str> {
+    let copy = moving.moving_dir.join("copy");
+    let length = fs::metadata(&copy).map(|meta| meta.len()).unwrap_or(0);
+    if length != meta.bytes {
+        return Err("damaged");
+    }
+    let Ok(mut file) = fs::File::open(&copy) else {
+        return Err("damaged");
+    };
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = match file.read(&mut buffer) {
+            Ok(read) => read,
+            Err(_) => return Err("damaged"),
+        };
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let sha256: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if !meta.sha256.eq_ignore_ascii_case(&sha256) {
+        return Err("damaged");
+    }
+    Ok(())
+}
+
+/// Gives up on a move and says why it failed.
+fn fail_move(moving: &Moving, id: &str, code: &str) {
+    let _control = moving.lock();
+    if let Ok(Some(mut meta)) = moving.load()
+        && meta.id == id
+    {
+        meta.phase = "failed".to_string();
+        meta.error = Some(code.to_string());
+        let _ = moving.save(&meta);
+    }
 }
 
 /// Makes a file with mode 0600 and writes `bytes` to it.
