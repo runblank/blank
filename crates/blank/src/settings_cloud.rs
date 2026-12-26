@@ -1151,6 +1151,8 @@ pub struct CloudUi {
     _invite_email_events: Option<Subscription>,
     invite_send: FocusHandle,
     invite_cancel: FocusHandle,
+    remove_yes: FocusHandle,
+    remove_no: FocusHandle,
     removing: bool,
     focus_remove: bool,
 }
@@ -1216,6 +1218,8 @@ impl CloudUi {
             _invite_email_events: None,
             invite_send: cx.focus_handle().tab_stop(true),
             invite_cancel: cx.focus_handle().tab_stop(true),
+            remove_yes: cx.focus_handle().tab_stop(true),
+            remove_no: cx.focus_handle().tab_stop(true),
             removing: false,
             focus_remove: false,
         }
@@ -2059,6 +2063,86 @@ impl CloudUi {
             .unwrap_or_default();
         for person in people {
             let colors = cx.theme().colors;
+            if self.remove_confirm.as_deref() == Some(person.id.as_str()) {
+                if self.focus_remove {
+                    self.focus_remove = false;
+                    let handle = self.remove_yes.clone();
+                    window.focus(&handle, cx);
+                }
+                let who = person
+                    .name
+                    .as_deref()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(&person.email)
+                    .to_string();
+                let person_id = person.id.clone();
+                let remove = focus_button(
+                    Button::new("cloud-person-remove-yes", "Remove")
+                        .danger()
+                        .disabled(self.removing),
+                    "cloud-person-remove-yes",
+                    &self.remove_yes,
+                    !self.removing,
+                    window,
+                    cx,
+                    move |this, _, cx| {
+                        this.cloud.removing = true;
+                        let id = person_id.clone();
+                        cx.emit(crate::settings::SettingsEvent::Cloud(
+                            CloudAction::RemovePerson { id, invited: false },
+                        ));
+                        cx.notify();
+                    },
+                );
+                let cancel = focus_button(
+                    Button::new("cloud-person-remove-no", "Cancel")
+                        .quiet()
+                        .disabled(self.removing),
+                    "cloud-person-remove-no",
+                    &self.remove_no,
+                    !self.removing,
+                    window,
+                    cx,
+                    |this, _, cx| {
+                        this.cloud.remove_confirm = None;
+                        this.cloud.people_error = false;
+                        this.cloud.removing = false;
+                        cx.notify();
+                    },
+                );
+                let mut band = div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .py(px(14.0))
+                    .px(px(26.0))
+                    .bg(colors.band)
+                    .border_b_1()
+                    .border_color(colors.line)
+                    .child(div().text_body().text_color(colors.ink).child(format!(
+                        "Remove {who}? They lose access right away. Their work stays."
+                    )));
+                if self.people_error {
+                    band = band.child(
+                        div()
+                            .text_body()
+                            .text_color(colors.bad)
+                            .child("Blank could not remove them. Check your internet connection and try again."),
+                    );
+                }
+                section = section.child(
+                    band.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_x(px(10.0))
+                            .child(remove)
+                            .child(cancel),
+                    ),
+                );
+                continue;
+            }
             let mut line = div().flex().items_center().gap(px(8.0)).flex_wrap();
             let name = person.name.as_deref().filter(|name| !name.is_empty());
             match name {
@@ -2102,6 +2186,14 @@ impl CloudUi {
                 row = row.child(div().flex_none().child(menu.menu.clone()));
             }
             section = section.child(row);
+        }
+        if self.people_error && self.remove_confirm.is_none() {
+            let colors = cx.theme().colors;
+            section = section.child(row_base(cx).child(
+                div().text_body().text_color(colors.bad).child(
+                    "Blank could not remove them. Check your internet connection and try again.",
+                ),
+            ));
         }
         section
     }
