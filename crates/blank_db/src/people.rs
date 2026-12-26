@@ -1,9 +1,81 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use sqlx::AssertSqlSafe;
 
-use crate::{Database, IDLE_TIMEOUT, PersonLease, PersonSlot};
+use crate::{Database, IDLE_TIMEOUT, PersonLease, PersonSlot, quote_identifier, quote_literal};
+
+const LOGIN_LIMIT: usize = 40;
+fn clean_email(raw: &str) -> anyhow::Result<String> {
+    let email = raw.trim().to_lowercase();
+    let mut parts = email.split('@');
+    let local = parts.next().unwrap_or("");
+    let domain = parts.next().unwrap_or("");
+    let plausible = !local.is_empty()
+        && !domain.is_empty()
+        && parts.next().is_none()
+        && email.chars().count() <= 254
+        && !email
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control());
+    if !plausible {
+        anyhow::bail!("not a plausible email address");
+    }
+    Ok(email)
+}
+fn reserved_login(name: &str) -> bool {
+    matches!(name, "admin" | "org" | "ai" | "postgres")
+        || name.starts_with("blank")
+        || name.starts_with("pg_")
+}
+
+fn login_base(email: &str) -> String {
+    let local = email.split('@').next().unwrap_or("");
+    let mut base: String = local
+        .chars()
+        .map(|ch| {
+            let ch = ch.to_ascii_lowercase();
+            if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if !base
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_lowercase())
+    {
+        base.insert_str(0, "u_");
+    }
+    if base.starts_with("blank") || base.starts_with("pg_") {
+        base.insert_str(0, "u_");
+    }
+    base.truncate(LOGIN_LIMIT);
+    base
+}
+
+fn login_name(email: &str, taken: &HashSet<String>) -> String {
+    let base = login_base(email);
+    let mut number = 1u32;
+    loop {
+        let candidate = if number == 1 {
+            base.clone()
+        } else {
+            let suffix = format!("_{number}");
+            let keep = LOGIN_LIMIT.saturating_sub(suffix.len());
+            let head: String = base.chars().take(keep).collect();
+            format!("{head}{suffix}")
+        };
+        if !reserved_login(&candidate) && !taken.contains(&candidate) {
+            return candidate;
+        }
+        number += 1;
+    }
+}
 
 /// Which kind of person a row in the list is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +146,81 @@ impl Database {
             .await
             .context("read the people")?;
             rows.into_iter().map(person_from_row).collect()
+        })
+    }
+
+    /// Invites an email address to work in the workspace: trims and lower-cases it, checks
+    /// that it is a plausible address and not the owner's, and makes a login named after
+    /// its part before the `@` when no person with that email is here or was invited.
+    pub fn invite(
+        &self,
+        email: &str,
+    ) -> impl Future<Output = anyhow::Result<Person>> + Send + 'static {
+        let raw = email.to_string();
+        let db = self.clone();
+        self.run(async move {
+            let email = clean_email(&raw)?;
+            let mut tx = db
+                .inner
+                .admin
+                .begin()
+                .await
+                .context("begin the invitation")?;
+            let owner_email: Option<String> =
+                sqlx::query_scalar("SELECT lower(email) FROM blank_core.owner WHERE id")
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .context("read the owner's email")?;
+            if owner_email.as_deref() == Some(email.as_str()) {
+                anyhow::bail!("The owner's own email address is refused.");
+            }
+            let taken: HashSet<String> = sqlx::query_scalar::<_, String>(
+                "SELECT rolname::text FROM pg_roles \
+                 UNION SELECT word FROM pg_get_keywords() WHERE catcode = 'R' \
+                 UNION VALUES ('public'), ('none')",
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .context("read the login names Postgres keeps")?
+            .into_iter()
+            .collect();
+            let login = login_name(&email, &taken);
+            sqlx::query("SET LOCAL ROLE org")
+                .execute(&mut *tx)
+                .await
+                .context("switch to org to make the login")?;
+            sqlx::query(AssertSqlSafe(format!(
+                "CREATE ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION",
+                quote_identifier(&login)
+            )))
+            .execute(&mut *tx)
+            .await
+            .context("make the login")?;
+            sqlx::query(AssertSqlSafe(format!(
+                "COMMENT ON ROLE {} IS {}",
+                quote_identifier(&login),
+                quote_literal(&email)
+            )))
+            .execute(&mut *tx)
+            .await
+            .context("write the login's comment")?;
+            sqlx::query("RESET ROLE")
+                .execute(&mut *tx)
+                .await
+                .context("switch back from org")?;
+            sqlx::query("INSERT INTO blank_core.people (login, email) VALUES ($1, $2)")
+                .bind(&login)
+                .bind(&email)
+                .execute(&mut *tx)
+                .await
+                .context("keep the person")?;
+            tx.commit().await.context("commit the invitation")?;
+            Ok(Person {
+                login,
+                email: Some(email),
+                name: None,
+                state: PersonState::Invited,
+            })
         })
     }
 
