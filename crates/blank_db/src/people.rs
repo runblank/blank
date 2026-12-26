@@ -174,6 +174,65 @@ impl Database {
             if owner_email.as_deref() == Some(email.as_str()) {
                 anyhow::bail!("The owner's own email address is refused.");
             }
+            let active: Option<PersonRow> = sqlx::query_as(
+                "SELECT login, email, name, \
+                        CASE WHEN joined_at IS NOT NULL THEN 'here' ELSE 'invited' END \
+                   FROM blank_core.people WHERE email = $1 AND left_at IS NULL",
+            )
+            .bind(&email)
+            .fetch_optional(&mut *tx)
+            .await
+            .context("look for a person with that email")?;
+            if let Some(row) = active {
+                return person_from_row(row);
+            }
+            let left: Option<(String, Option<String>, bool)> = sqlx::query_as(
+                "SELECT login, name, joined_at IS NOT NULL \
+                   FROM blank_core.people \
+                  WHERE email = $1 AND left_at IS NOT NULL \
+                  ORDER BY left_at DESC LIMIT 1 FOR UPDATE",
+            )
+            .bind(&email)
+            .fetch_optional(&mut *tx)
+            .await
+            .context("look for a person who left")?;
+            if let Some((login, name, joined)) = left {
+                sqlx::query("SET LOCAL ROLE org")
+                    .execute(&mut *tx)
+                    .await
+                    .context("switch to org to let the login back")?;
+                sqlx::query(AssertSqlSafe(format!(
+                    "ALTER ROLE {} LOGIN",
+                    quote_identifier(&login)
+                )))
+                .execute(&mut *tx)
+                .await
+                .context("let the person come back")?;
+                sqlx::query("RESET ROLE")
+                    .execute(&mut *tx)
+                    .await
+                    .context("switch back from org")?;
+                sqlx::query(
+                    "UPDATE blank_core.people SET left_at = NULL, invited_at = now() \
+                      WHERE login = $1",
+                )
+                .bind(&login)
+                .execute(&mut *tx)
+                .await
+                .context("bring the person back")?;
+                tx.commit().await.context("commit the invitation")?;
+                let state = if joined {
+                    PersonState::Here
+                } else {
+                    PersonState::Invited
+                };
+                return Ok(Person {
+                    login,
+                    email: Some(email),
+                    name,
+                    state,
+                });
+            }
             let taken: HashSet<String> = sqlx::query_scalar::<_, String>(
                 "SELECT rolname::text FROM pg_roles \
                  UNION SELECT word FROM pg_get_keywords() WHERE catcode = 'R' \
