@@ -126,7 +126,7 @@ pub(crate) fn run_page(
     let partial = folder.join("url.part");
     let link_file = folder.join("url");
     let script = format!(
-        "#!/bin/sh\numask 077\nprintf '%s\\n' \"$@\" > '{}'\nmv '{}' '{}'\n",
+        "#!/bin/sh\numask 077\nprintf '%s\\n' \"$@\" > {}\nmv {} {}\n",
         shell_quote(&partial),
         shell_quote(&partial),
         shell_quote(&link_file)
@@ -403,5 +403,16 @@ fn kill_group(group: i32, signal: &str) -> Option<bool> {
 
 /// Quotes `path` as one shell argument.
 fn shell_quote(path: &Path) -> String {
-    path.to_string_lossy().replace('\'', "'\"'\"''")
+    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_quoted_as_one_shell_argument() {
+        assert_eq!(shell_quote(Path::new("/tmp/plain")), "'/tmp/plain'");
+        assert_eq!(shell_quote(Path::new("/tmp/a'b c")), "'/tmp/a'\\''b c'");
+    }
 }
