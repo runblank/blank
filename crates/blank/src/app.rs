@@ -605,6 +605,84 @@ impl BlankWindow {
         }
     }
 
+    /// Starts opening a copy file that was chosen in Settings or came from outside.
+    fn request_copy_chosen(&mut self, path: PathBuf, origin: CopyOrigin, cx: &mut Context<Self>) {
+        if self.copy_origin.is_some() {
+            return;
+        }
+        self.settings_problem = None;
+        self.check_copy_holds(path, origin, cx);
+    }
+
+    /// Asks whether the workspace holds anything, then opens `path` or asks about it.
+    fn check_copy_holds(&mut self, path: PathBuf, origin: CopyOrigin, cx: &mut Context<Self>) {
+        let Some(asked) = self
+            .store
+            .as_ref()
+            .and_then(|store| store.read(cx).holds(cx))
+        else {
+            self.copy_holds_checked(path, origin, true, cx);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let holds = asked.await.unwrap_or(true);
+            this.update(cx, |this, cx| {
+                this.copy_holds_checked(path, origin, holds, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Shows the question about `path` when the workspace holds something, or opens it.
+    fn copy_holds_checked(
+        &mut self,
+        path: PathBuf,
+        origin: CopyOrigin,
+        holds: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if holds {
+            self.waiting_copy = Some(path);
+            self.copy_origin = Some(origin);
+            self.settings_problem = None;
+            if self.settings.is_none() {
+                self.open_settings(cx);
+            }
+            self.refresh_settings(cx);
+            cx.notify();
+        } else {
+            self.begin_open_copy(path, false, origin, cx);
+        }
+    }
+
+    /// Starts opening `path` in place of the workspace and shows that it is opening.
+    fn begin_open_copy(
+        &mut self,
+        path: PathBuf,
+        from_cloud: bool,
+        origin: CopyOrigin,
+        cx: &mut Context<Self>,
+    ) {
+        self.waiting_copy = None;
+        self.settings_problem = None;
+        self.copy_origin = Some(origin);
+        if origin == CopyOrigin::EndedOpen {
+            if let Some(view) = &self.ended {
+                view.update(cx, |view, cx| view.set_copy(CopyDisplay::Opening, cx));
+            }
+        } else {
+            if self.settings.is_none() {
+                self.open_settings(cx);
+            }
+            self.refresh_settings(cx);
+        }
+        if let Some(store) = self.store.clone() {
+            store.update(cx, |store, cx| store.open_copy(path, from_cloud, cx));
+        }
+        cx.notify();
+    }
+
     /// Starts fetching the newest copy on the ended page, to open it or save it.
     fn start_ended_download(&mut self, purpose: DownloadPurpose, cx: &mut Context<Self>) {
         if self.copy_download.is_some() || self.copy_origin.is_some() {
@@ -2590,7 +2668,40 @@ impl BlankWindow {
                     _ => {}
                 }
             }
-            SettingsEvent::OpenCopy | SettingsEvent::ConfirmCopy | SettingsEvent::CancelCopy => {}
+            SettingsEvent::OpenCopy => {
+                let asked = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: None,
+                });
+                cx.spawn(async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = asked.await else {
+                        return;
+                    };
+                    let Some(path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    this.update(cx, |this, cx| {
+                        this.request_copy_chosen(path, CopyOrigin::SettingsOpen, cx)
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            SettingsEvent::ConfirmCopy => {
+                if let Some(path) = self.waiting_copy.take() {
+                    let origin = self.copy_origin.take().unwrap_or(CopyOrigin::SettingsOpen);
+                    self.begin_open_copy(path, false, origin, cx);
+                }
+            }
+            SettingsEvent::CancelCopy => {
+                self.waiting_copy = None;
+                self.copy_origin = None;
+                self.settings_problem = None;
+                self.refresh_settings(cx);
+                cx.notify();
+            }
             SettingsEvent::ChooseLook(mode) => {
                 let mode = *mode;
                 blank_theme::Theme::set_mode(cx, mode);
