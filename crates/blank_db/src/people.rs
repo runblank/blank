@@ -399,9 +399,7 @@ impl Database {
                 });
             }
             let taken: HashSet<String> = sqlx::query_scalar::<_, String>(
-                "SELECT rolname::text FROM pg_roles \
-                 UNION SELECT word FROM pg_get_keywords() WHERE catcode = 'R' \
-                 UNION VALUES ('public'), ('none')",
+                "SELECT rolname::text FROM pg_roles UNION SELECT word FROM pg_get_keywords() WHERE catcode = 'R' UNION VALUES ('public'), ('none')",
             )
             .fetch_all(&mut *tx)
             .await
@@ -423,6 +421,151 @@ impl Database {
                 name: None,
                 state: PersonState::Invited,
             })
+        })
+    }
+
+    /// Lets a person with a seat come in and answers their login, or refuses an older pass for one who left.
+    pub fn arrive(
+        &self,
+        account: Account,
+        made_at: i64,
+    ) -> impl Future<Output = anyhow::Result<Arrival>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let raw = account
+                .email
+                .as_deref()
+                .context("an account has no email")?;
+            let email = clean_email(raw)?;
+            let name = account
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty());
+            let mut tx = db.inner.admin.begin().await.context("begin the arrival")?;
+            lock_people(&mut tx).await?;
+            let by_account: Option<(String, String)> = sqlx::query_as(
+                "SELECT login, email FROM blank_core.people WHERE account = $1 AND left_at IS NULL FOR UPDATE",
+            )
+            .bind(&account.id)
+            .fetch_optional(&mut *tx)
+            .await
+            .context("look for the account's person")?;
+            let active: Option<(String, String, bool)> = match by_account {
+                Some((login, stored)) => Some((login, stored, true)),
+                None => sqlx::query_as(
+                    "SELECT login, email, false FROM blank_core.people WHERE email = $1 AND left_at IS NULL FOR UPDATE",
+                )
+                .bind(&email)
+                .fetch_optional(&mut *tx)
+                .await
+                .context("look for an invited email")?,
+            };
+            if let Some((login, stored, by_account)) = active {
+                if !by_account {
+                    sqlx::query("UPDATE blank_core.people SET account = NULL WHERE account = $1 AND login <> $2")
+                    .bind(&account.id)
+                    .bind(&login)
+                    .execute(&mut *tx)
+                    .await
+                    .context("take the account from a row that changed address")?;
+                }
+                sqlx::query(
+                    "UPDATE blank_core.people SET account = CASE WHEN $2 THEN account ELSE $3 END, name = coalesce($4, name), joined_at = coalesce(joined_at, now()) WHERE login = $1",
+                )
+                .bind(&login)
+                .bind(by_account)
+                .bind(&account.id)
+                .bind(name)
+                .execute(&mut *tx)
+                .await
+                .context("record the person coming in")?;
+                name_login(&mut tx, &login, &stored, name).await?;
+                tx.commit().await.context("commit the arrival")?;
+                return Ok(Arrival::Here(login));
+            }
+            let left: Option<(String, String, i64)> = sqlx::query_as(
+                "SELECT login, email, floor(extract(epoch FROM left_at))::bigint FROM blank_core.people WHERE left_at IS NOT NULL AND (account = $1 OR email = $2) ORDER BY (account = $1) DESC, left_at DESC LIMIT 1 FOR UPDATE",
+            )
+            .bind(&account.id)
+            .bind(&email)
+            .fetch_optional(&mut *tx)
+            .await
+            .context("look for a person who left")?;
+            if let Some((login, stored, left_at)) = left {
+                if made_at <= left_at {
+                    tx.rollback().await.context("roll back the arrival")?;
+                    return Ok(Arrival::Refused);
+                }
+                let exists: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)",
+                )
+                .bind(&login)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .context("look for the login")?;
+                if exists {
+                    sqlx::query("SET LOCAL ROLE org")
+                        .execute(&mut *tx)
+                        .await
+                        .context("switch to org to let the login back")?;
+                    sqlx::query(AssertSqlSafe(format!(
+                        "ALTER ROLE {} LOGIN",
+                        quote_identifier(&login)
+                    )))
+                    .execute(&mut *tx)
+                    .await
+                    .context("let the person come back")?;
+                    sqlx::query("RESET ROLE")
+                        .execute(&mut *tx)
+                        .await
+                        .context("switch back from org")?;
+                } else {
+                    make_login(&mut tx, &login, &email).await?;
+                }
+                sqlx::query("UPDATE blank_core.people SET account = NULL WHERE account = $1 AND login <> $2")
+                .bind(&account.id)
+                .bind(&login)
+                .execute(&mut *tx)
+                .await
+                .context("take the account from another row")?;
+                sqlx::query(
+                    "UPDATE blank_core.people SET account = $2, email = $3, left_at = NULL, name = coalesce($4, name), joined_at = coalesce(joined_at, now()) WHERE login = $1",
+                )
+                .bind(&login)
+                .bind(&account.id)
+                .bind(&email)
+                .bind(name)
+                .execute(&mut *tx)
+                .await
+                .context("bring the person back")?;
+                name_login(&mut tx, &login, &stored, name).await?;
+                tx.commit().await.context("commit the arrival")?;
+                return Ok(Arrival::Here(login));
+            }
+            let taken: HashSet<String> = sqlx::query_scalar::<_, String>(
+                "SELECT rolname::text FROM pg_roles UNION SELECT word FROM pg_get_keywords() WHERE catcode = 'R' UNION VALUES ('public'), ('none')",
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .context("read the login names Postgres keeps")?
+            .into_iter()
+            .collect();
+            let login = login_name(&email, &taken);
+            make_login(&mut tx, &login, &email).await?;
+            sqlx::query(
+                "INSERT INTO blank_core.people (login, email, account, name, joined_at) VALUES ($1, $2, $3, $4, now())",
+            )
+            .bind(&login)
+            .bind(&email)
+            .bind(&account.id)
+            .bind(name)
+            .execute(&mut *tx)
+            .await
+            .context("keep the person")?;
+            name_login(&mut tx, &login, &email, name).await?;
+            tx.commit().await.context("commit the arrival")?;
+            Ok(Arrival::Here(login))
         })
     }
 
