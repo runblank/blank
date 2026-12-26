@@ -21,10 +21,10 @@ use blank_core::{
 };
 use blank_core::{Json, Origin, RowRef};
 use blank_protocol::{
-    AccountStanding, AiBack, AiPick, Ask, Asked, BoardColumnMore, BoardColumnShowing, BoardOf,
-    CalendarDayMore, CalendarDayShowing, CalendarOf, ContextItem, Decided, Decision, Failure, Halt,
-    Lists, LookSize, Nothing, Notice, PictureAnswer, PictureAsked, RowsOf, SignInCode,
-    SignInRedirect, Status, TimelineOf, TodayRows, WorkspacePhase, call, code,
+    AccountStanding, AiBack, AiCode, AiPick, Ask, Asked, BoardColumnMore, BoardColumnShowing,
+    BoardOf, CalendarDayMore, CalendarDayShowing, CalendarOf, ContextItem, Decided, Decision,
+    Failure, Halt, Lists, LookSize, Nothing, Notice, PictureAnswer, PictureAsked, RowsOf,
+    SignInCode, SignInRedirect, Status, TimelineOf, TodayRows, WorkspacePhase, call, code,
 };
 use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{ChangeRef, Changed, HandChange, Options, OptionsOf, RowOf, RowValues};
@@ -173,6 +173,10 @@ pub struct Store {
     picked: bool,
     /// How setting the AI up stands, as the server last said.
     setup: AiSetup,
+    /// Whether this app asked for the AI set-up under way, so it opens its sign-in page.
+    asked_set_up: bool,
+    /// Whether the set-up under way ever showed a step, so its end can be noticed.
+    set_up_stepped: bool,
     /// The sign-in page this app follows now, when it follows one.
     followed_page: Option<SignInPage>,
     /// Stops the catcher on the sign-in page's port when the page ends.
@@ -338,6 +342,8 @@ impl Store {
             chosen: None,
             picked: false,
             setup: AiSetup::default(),
+            asked_set_up: false,
+            set_up_stepped: false,
             followed_page: None,
             page_catcher: None,
             page_task: None,
@@ -426,6 +432,7 @@ impl Store {
     /// Takes where the server stands. The workspace is read once when it opens, and after
     /// that only when the server says that something changed.
     fn status(&mut self, status: Status, cx: &mut Context<Self>) {
+        let previous_setup = self.setup.clone();
         let Status {
             workspace,
             turns,
@@ -462,6 +469,7 @@ impl Store {
             self.setup = setup;
             cx.notify();
         }
+        self.setup_page_changed(&previous_setup, cx);
         if self.ai_allowed != ai_allowed {
             self.ai_allowed = ai_allowed;
             cx.notify();
@@ -569,6 +577,9 @@ impl Store {
         self.stopping_set_up = None;
         self.approving_all = None;
         self.setup = AiSetup::default();
+        self.asked_set_up = false;
+        self.set_up_stepped = false;
+        self.end_followed_page();
         self.ai_allowed = true;
         self.admin = true;
         let was_signing_in = self.sign_in_attempt.is_some();
@@ -695,6 +706,7 @@ impl Store {
         let Some(link) = self.link.clone() else {
             return;
         };
+        self.forget_setup_asking();
         let asked = link.call::<call::PickAi>(AiPick {
             adapter: adapter.to_string(),
         });
@@ -719,6 +731,7 @@ impl Store {
         let Some(link) = self.link.clone() else {
             return;
         };
+        self.forget_setup_asking();
         let asked = link.call::<call::PickAi>(AiPick {
             adapter: adapter.to_string(),
         });
@@ -799,6 +812,9 @@ impl Store {
         let Some(link) = self.link.clone() else {
             return;
         };
+        self.asked_set_up = true;
+        self.set_up_stepped = false;
+        self.end_followed_page();
         let asked = link.call::<call::SetUp>(Nothing {});
         self.setting_up = Some(cx.spawn(async move |this, cx| {
             let result = asked.await;
@@ -828,6 +844,7 @@ impl Store {
         let Some(link) = self.link.clone() else {
             return;
         };
+        self.forget_setup_asking();
         let asked = link.call::<call::StopSetUp>(Nothing {});
         self.stopping_set_up = Some(cx.spawn(async move |this, cx| {
             let result = asked.await;
@@ -1854,6 +1871,37 @@ impl Store {
     pub fn ai_page_blocked(&self) -> bool {
         self.page_blocked
     }
+    /// Hands the waiting AI's program the code a person pasted.
+    pub fn send_ai_code(&mut self, code: String, cx: &mut Context<Self>) {
+        if !self.code_needed || self.code_sending || self.code_sent || code.is_empty() {
+            return;
+        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        self.code_sending = true;
+        let asked = link.call::<call::AiCodeSubmit>(AiCode { code });
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store: &mut Store, cx| store.code_done(result, cx))
+                .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+    /// Takes the server's answer to a pasted code.
+    fn code_done(&mut self, result: anyhow::Result<Nothing>, cx: &mut Context<Self>) {
+        self.code_sending = false;
+        match result {
+            Ok(_) => {
+                if self.code_needed {
+                    self.code_sent = true;
+                }
+            }
+            Err(_) => tracing::warn!("the AI's sign-in code was not accepted"),
+        }
+        cx.notify();
+    }
     /// Tries to listen on the sign-in page's port again.
     pub fn retry_setup_page(&mut self, cx: &mut Context<Self>) {
         if !self.page_blocked {
@@ -1864,6 +1912,42 @@ impl Store {
         };
         self.end_followed_page();
         self.follow_page(page, cx);
+    }
+    /// Notes what changed about the AI's sign-in page and set-up step.
+    fn setup_page_changed(&mut self, previous: &AiSetup, cx: &mut Context<Self>) {
+        if self.setup.step.is_some() {
+            self.set_up_stepped = true;
+        }
+        if self.setup.step.is_none() && self.set_up_stepped {
+            self.set_up_stepped = false;
+            self.asked_set_up = false;
+            self.end_followed_page();
+        }
+        if self.asked_set_up
+            && self.setup.step.is_none()
+            && self.setting_up.is_none()
+            && (self.setup.failed.is_some()
+                || self
+                    .ai
+                    .as_ref()
+                    .is_some_and(|ai| ai.state == AiState::Ready))
+        {
+            self.forget_setup_asking();
+        }
+        if previous.page != self.setup.page {
+            if self.setup.page.is_none() {
+                self.end_followed_page();
+            } else if self.asked_set_up
+                && let Some(page) = self.setup.page.clone()
+            {
+                self.follow_page(page, cx);
+            }
+        }
+    }
+    /// Forgets that this app asked for the set-up, and stops following its sign-in page.
+    fn forget_setup_asking(&mut self) {
+        self.asked_set_up = false;
+        self.end_followed_page();
     }
     /// Stops following the sign-in page, ends its catcher and hides the code box.
     fn end_followed_page(&mut self) {
@@ -1982,6 +2066,9 @@ impl Store {
         self.stopping_set_up = None;
         self.approving_all = None;
         self.setup = AiSetup::default();
+        self.asked_set_up = false;
+        self.set_up_stepped = false;
+        self.end_followed_page();
         self.ai_allowed = true;
         self.admin = true;
         self.give_up_sign_in();
