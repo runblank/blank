@@ -474,6 +474,146 @@ fn check_copy(moving: &Moving, meta: &Meta) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Puts a prepared workspace in place of `state_dir` before the server opens anything. A
+/// machine that loses power between any two steps goes on where it stood on its next start.
+pub(crate) fn recover(state_dir: &Path) -> anyhow::Result<Option<Meta>> {
+    let dir = moving_dir_of(state_dir);
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    let mut meta = match load_meta(&dir) {
+        Ok(Some(meta)) => meta,
+        Ok(None) => {
+            let _ = fs::remove_dir_all(&dir);
+            return Ok(None);
+        }
+        Err(_) => return Ok(None),
+    };
+    match meta.phase.as_str() {
+        "arriving" => {
+            clean_temps(&dir);
+            Ok(None)
+        }
+        "unpacking" | "checking" => {
+            if dir.join("prepared").is_dir() {
+                meta.phase = "ready".to_string();
+                meta.error = None;
+                save_meta(&dir, &meta)?;
+                Ok(if swap_in(state_dir, &dir, &mut meta)? {
+                    Some(meta)
+                } else {
+                    None
+                })
+            } else {
+                meta.phase = "arriving".to_string();
+                meta.error = None;
+                save_meta(&dir, &meta)?;
+                clean_temps(&dir);
+                Ok(None)
+            }
+        }
+        "ready" | "swapping" => {
+            if dir.join("prepared").exists() {
+                Ok(if swap_in(state_dir, &dir, &mut meta)? {
+                    Some(meta)
+                } else {
+                    None
+                })
+            } else if meta.phase == "swapping" && state_dir.exists() {
+                meta.phase = "placed".to_string();
+                save_meta(&dir, &meta)?;
+                Ok(Some(meta))
+            } else {
+                meta.phase = "failed".to_string();
+                meta.error = Some("failed".to_string());
+                let _ = save_meta(&dir, &meta);
+                cleanup_unused(&dir);
+                Ok(None)
+            }
+        }
+        "placed" => Ok(Some(meta)),
+        "open" | "failed" => {
+            cleanup_unused(&dir);
+            Ok(None)
+        }
+        _ => Ok(None),
+    }
+}
+
+fn swap_in(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Result<bool> {
+    let prepared = dir.join("prepared");
+    let old = dir.join("old");
+    if meta.phase != "swapping" {
+        meta.phase = "swapping".to_string();
+        save_meta(dir, meta)?;
+    }
+    if prepared.exists() {
+        if state_dir.exists() {
+            remove_path(&old);
+            fs::rename(state_dir, &old)?;
+            sync_parent(state_dir);
+        }
+        fs::rename(&prepared, state_dir)?;
+        sync_parent(state_dir);
+        meta.phase = "placed".to_string();
+        meta.error = None;
+        save_meta(dir, meta)?;
+        Ok(true)
+    } else if state_dir.exists() {
+        meta.phase = "placed".to_string();
+        meta.error = None;
+        save_meta(dir, meta)?;
+        Ok(true)
+    } else {
+        if old.exists() {
+            fs::rename(&old, state_dir)?;
+            sync_parent(state_dir);
+        }
+        meta.phase = "failed".to_string();
+        meta.error = Some("failed".to_string());
+        let _ = save_meta(dir, meta);
+        cleanup_unused(dir);
+        Ok(false)
+    }
+}
+
+fn cleanup_unused(dir: &Path) {
+    remove_path(&dir.join("old"));
+    remove_path(&dir.join("bad"));
+    remove_path(&dir.join("prepared"));
+    remove_path(&dir.join("copy"));
+    clean_temps(dir);
+}
+
+fn clean_temps(dir: &Path) {
+    let _ = fs::remove_file(dir.join("state.json.tmp"));
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".prepared.restore-")
+            {
+                remove_path(&entry.path());
+            }
+        }
+    }
+}
+
+fn remove_path(path: &Path) {
+    if path.is_dir() {
+        let _ = fs::remove_dir_all(path);
+    } else {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn sync_parent(path: &Path) {
+    if let Some(parent) = path.parent().filter(|path| !path.as_os_str().is_empty()) {
+        sync_dir(parent);
+    }
+}
+
 /// Gives up on a move, removes what it unpacked and its copy, and says why it failed.
 fn fail_move(moving: &Moving, id: &str, code: &str) {
     let _control = moving.lock();
