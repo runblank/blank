@@ -24,7 +24,10 @@ use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{PageFound, PageRef, Pages};
 
 /// The calls only the owner of a workspace may make on a machine.
-const OWNER_ONLY: [&str; 7] = [
+const OWNER_ONLY: [&str; 10] = [
+    call::Backups::NAME,
+    call::SetBackupHour::NAME,
+    call::Export::NAME,
     call::Team::NAME,
     call::PickAi::NAME,
     call::SetUp::NAME,
@@ -632,11 +635,70 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::Backups::NAME => {
+            reply::<call::Backups, _, _>(params, |_: Nothing| async move {
+                let backups = copy_job(shared, call::Backups::NAME)?;
+                Ok(blank_protocol::BackupsState {
+                    hour: open(&caller)?.backup_hour().await.map_err(failed)?,
+                    last: backups.last_made_at(),
+                })
+            })
+            .await
+        }
+        name if name == call::SetBackupHour::NAME => {
+            reply::<call::SetBackupHour, _, _>(
+                params,
+                |asked: blank_protocol::BackupHour| async move {
+                    let backups = copy_job(shared, call::SetBackupHour::NAME)?;
+                    if asked.hour.is_some_and(|hour| hour > 23) {
+                        return Err(Failure::new(
+                            code::INVALID_PARAMS,
+                            "The hour must be from 0 to 23.".to_string(),
+                        ));
+                    }
+                    let hour = open(&caller)?
+                        .set_backup_hour(asked.hour)
+                        .await
+                        .map_err(failed)?;
+                    backups.wake_schedule();
+                    Ok(blank_protocol::BackupsState {
+                        hour,
+                        last: backups.last_made_at(),
+                    })
+                },
+            )
+            .await
+        }
+        name if name == call::Export::NAME => {
+            reply::<call::Export, _, _>(params, |_: Nothing| async move {
+                copy_job(shared, call::Export::NAME)?
+                    .request_export()
+                    .await
+                    .map_err(|why| Failure::new(code::FAILED, why))
+            })
+            .await
+        }
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,
             format!("There is no call named {method}."),
         )),
     }
+}
+
+/// The copy job a machine runs. The app's own server has none and does not know these calls.
+fn copy_job(shared: &Shared, method: &str) -> Result<Arc<crate::backup::Backups>, Failure> {
+    if !shared.on_machine() {
+        return Err(Failure::new(
+            code::UNKNOWN_METHOD,
+            format!("There is no call named {method}."),
+        ));
+    }
+    shared.backups().ok_or_else(|| {
+        Failure::new(
+            code::FAILED,
+            "There is no copy job on this machine.".to_string(),
+        )
+    })
 }
 
 /// The models and efforts the AI named `agent` offers. Asking an AI's own program can take
