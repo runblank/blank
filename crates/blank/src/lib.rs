@@ -33,6 +33,7 @@ pub mod picture;
 pub mod plan;
 pub mod quote;
 pub mod settings;
+pub mod settings_cloud;
 pub mod sheet;
 pub mod sheet_actions;
 pub mod sheet_edit;
