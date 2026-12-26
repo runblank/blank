@@ -398,11 +398,12 @@ impl Shared {
             return;
         };
         match service.refresh(&refresh).await {
-            Ok(Some(next)) => {
-                self.sign_in.replace_refresh(&next);
+            Ok(renewal) => {
+                if let Some(next) = renewal.refresh {
+                    self.sign_in.replace_refresh(&next);
+                }
                 tracing::info!("the kept account was renewed");
             }
-            Ok(None) => tracing::info!("the kept account was renewed without a new refresh token"),
             Err(blank_account::Broken::InvalidGrant) => {
                 tracing::warn!("the kept account is no longer accepted");
                 self.sign_in.forget();

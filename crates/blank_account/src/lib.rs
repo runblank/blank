@@ -3,4 +3,4 @@
 
 mod service;
 
-pub use service::{Account, Broken, Service, Started, Tokens};
+pub use service::{Account, Broken, Renewal, Service, Started, Tokens};

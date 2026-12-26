@@ -55,6 +55,17 @@ pub struct Tokens {
     pub refresh: String,
 }
 
+/// What the service gives when a refresh token is traded for a new access token. It has no
+/// `Debug`, so that its tokens are never printed by accident.
+pub struct Renewal {
+    /// The fresh token that asks who signed in.
+    pub access: String,
+    /// The new refresh token, when the service gives one.
+    pub refresh: Option<String>,
+    /// How many seconds the access token is good for, when the service says.
+    pub expires_in: Option<u64>,
+}
+
 /// A Blank account, as the sign-in service names it. It has no `Debug`, so that the email
 /// and name are never printed by accident.
 #[derive(Clone, PartialEq, Eq)]
@@ -154,9 +165,9 @@ impl Service {
         })
     }
 
-    /// Trades `refresh_token` for new tokens, and answers the new refresh token when the
-    /// service gives one.
-    pub async fn refresh(&self, refresh_token: &str) -> Result<Option<String>, Broken> {
+    /// Trades `refresh_token` for a new access token and any new refresh token the service
+    /// gives.
+    pub async fn refresh(&self, refresh_token: &str) -> Result<Renewal, Broken> {
         let settings = self.settings().await?;
         let answer = self
             .post_form(
@@ -168,11 +179,15 @@ impl Service {
                 ],
             )
             .await?;
-        Ok(answer
-            .get("refresh_token")
-            .and_then(|value| value.as_str())
-            .filter(|token| !token.is_empty())
-            .map(str::to_string))
+        Ok(Renewal {
+            access: text_field(&answer, "access_token")?,
+            refresh: answer
+                .get("refresh_token")
+                .and_then(|value| value.as_str())
+                .filter(|token| !token.is_empty())
+                .map(str::to_string),
+            expires_in: answer.get("expires_in").and_then(|value| value.as_u64()),
+        })
     }
 
     /// Tells the service that `refresh_token` is no longer wanted.
