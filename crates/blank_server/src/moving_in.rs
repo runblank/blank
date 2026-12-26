@@ -286,14 +286,24 @@ async fn open(
     if let Err(response) = owner(&shared, &headers, asked.protocol).await {
         return response;
     }
-    match moving.holds().await {
-        Ok(true) => {
-            fail_move(&moving, &id, "not_empty");
-            return error(StatusCode::CONFLICT, "not_empty");
+    let phase = {
+        let _control = moving.lock();
+        match moving.load() {
+            Ok(Some(meta)) if meta.id == id => meta.phase,
+            _ => return error(StatusCode::NOT_FOUND, "no_move"),
         }
-        Ok(false) => {}
-        Err(response) => return response,
+    };
+    match phase.as_str() {
+        "arriving" => {}
+        "unpacking" | "checking" | "ready" | "swapping" | "placed" | "open" => {
+            return accepted();
+        }
+        _ => return error(StatusCode::CONFLICT, "failed"),
     }
+    let holds = match moving.holds().await {
+        Ok(holds) => holds,
+        Err(response) => return response,
+    };
     let meta = {
         let _control = moving.lock();
         let mut meta = match moving.load() {
@@ -302,8 +312,14 @@ async fn open(
         };
         match meta.phase.as_str() {
             "arriving" => {}
-            "unpacking" | "checking" | "ready" | "open" => return accepted(),
+            "unpacking" | "checking" | "ready" | "swapping" | "placed" | "open" => {
+                return accepted();
+            }
             _ => return error(StatusCode::CONFLICT, "failed"),
+        }
+        if holds {
+            fail_move_locked(&moving, &mut meta, "not_empty");
+            return error(StatusCode::CONFLICT, "not_empty");
         }
         let have = copy_length(&moving.moving_dir.join("copy"));
         if have != meta.bytes {
@@ -676,6 +692,16 @@ fn fail_move(moving: &Moving, id: &str, code: &str) {
     if meta.id != id {
         return;
     }
+    fail_move_locked(moving, &mut meta, code);
+}
+
+fn fail_move_locked(moving: &Moving, meta: &mut Meta, code: &str) {
+    if matches!(
+        meta.phase.as_str(),
+        "ready" | "swapping" | "placed" | "rolling_back" | "open"
+    ) {
+        return;
+    }
     let _ = fs::remove_dir_all(moving.moving_dir.join("prepared"));
     let _ = fs::remove_file(moving.moving_dir.join("copy"));
     if let Ok(entries) = fs::read_dir(&moving.moving_dir) {
@@ -691,7 +717,7 @@ fn fail_move(moving: &Moving, id: &str, code: &str) {
     }
     meta.phase = "failed".to_string();
     meta.error = Some(code.to_string());
-    let _ = moving.save(&meta);
+    let _ = moving.save(meta);
 }
 
 /// Makes a file with mode 0600 and writes `bytes` to it.
@@ -763,8 +789,32 @@ async fn start(
     if !valid_sha(&ask.sha256) {
         return error(StatusCode::BAD_REQUEST, "bad_request");
     }
+    if let Some(meta) = moving.load().ok().flatten()
+        && meta.bytes == ask.bytes
+        && meta.sha256.eq_ignore_ascii_case(&ask.sha256)
+        && meta.phase == "open"
+    {
+        return json_ok(json!({
+            "move": meta.id,
+            "have": meta.bytes,
+            "part_bytes": PART_BYTES,
+        }));
+    }
     match moving.holds().await {
-        Ok(true) => return error(StatusCode::CONFLICT, "not_empty"),
+        Ok(true) => {
+            if let Some(meta) = moving.load().ok().flatten()
+                && meta.bytes == ask.bytes
+                && meta.sha256.eq_ignore_ascii_case(&ask.sha256)
+                && meta.phase == "open"
+            {
+                return json_ok(json!({
+                    "move": meta.id,
+                    "have": meta.bytes,
+                    "part_bytes": PART_BYTES,
+                }));
+            }
+            return error(StatusCode::CONFLICT, "not_empty");
+        }
         Ok(false) => {}
         Err(response) => return response,
     }
@@ -773,6 +823,13 @@ async fn start(
         && meta.bytes == ask.bytes
         && meta.sha256.eq_ignore_ascii_case(&ask.sha256)
     {
+        if meta.phase == "open" {
+            return json_ok(json!({
+                "move": meta.id,
+                "have": meta.bytes,
+                "part_bytes": PART_BYTES,
+            }));
+        }
         if meta.phase == "failed" {
             if !has_room(&moving.state_dir, ask.bytes) {
                 return error(StatusCode::INSUFFICIENT_STORAGE, "full");
