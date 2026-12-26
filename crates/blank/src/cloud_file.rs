@@ -1,10 +1,11 @@
 //! The copies of a business's files that Cloud keeps on this computer.
 
 use std::{
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
     sync::{
-        Mutex, MutexGuard,
+        LazyLock, Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -375,9 +376,15 @@ struct Active {
 /// What this process knows about the Cloud workspace whose copies it keeps.
 struct Global {
     active: Option<Active>,
+    revisions: HashMap<String, u64>,
 }
 
-static STATE: Mutex<Global> = Mutex::new(Global { active: None });
+static STATE: LazyLock<Mutex<Global>> = LazyLock::new(|| {
+    Mutex::new(Global {
+        active: None,
+        revisions: HashMap::new(),
+    })
+});
 static CHANGED: AtomicU64 = AtomicU64::new(0);
 
 /// Locks the shared state even when a panic left it poisoned.
@@ -510,4 +517,31 @@ pub fn note_changed() {
 /// How many times the machine has said something changed.
 pub fn changed_generation() -> u64 {
     CHANGED.load(Ordering::SeqCst)
+}
+
+/// Marks the working copy as having changes the machine does not have yet. Answers false
+/// when Cloud is not set up for this copy.
+pub fn mark_unsent(file: &CloudFile) -> bool {
+    let mut state = lock();
+    let Some(active) = &state.active else {
+        return false;
+    };
+    if active.workspace != file.workspace {
+        return false;
+    }
+    let mut meta = read_meta(&file.data);
+    meta.unsent = true;
+    meta.opened = now_secs();
+    meta.at = Some(file.at.clone());
+    if write_meta(&file.data, &meta).is_err() {
+        return false;
+    }
+    let revision = state.revisions.entry(file.value.clone()).or_insert(0);
+    *revision = revision.wrapping_add(1);
+    true
+}
+
+/// How many times the copy of `value` was marked as having changes to send.
+pub fn revision_of(value: &str) -> u64 {
+    lock().revisions.get(value).copied().unwrap_or(0)
 }
