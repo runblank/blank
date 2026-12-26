@@ -14145,6 +14145,145 @@ mod macos {
                 hover: None,
             },
         ]
+        .into_iter()
+        .chain(cloud_scenes())
+        .collect()
+    }
+
+    fn cloud_prices() -> blank::plan::Prices {
+        blank::plan::Prices {
+            open: true,
+            base: 4900,
+            seat: 1200,
+            included: 1,
+        }
+    }
+
+    /// A window with settings open, showing the Plan part for the sample prices.
+    fn cloud_window_settings(
+        standing: &AiStanding,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<BlankWindow> {
+        let view = blank_window_standing(standing.clone(), window, cx);
+        view.update(cx, |view, cx| view.set_prices(cloud_prices(), cx));
+        open_window_settings(&view, standing, cx);
+        view
+    }
+
+    /// A window with the upgrade page open on the sample prices.
+    fn cloud_upgrade_window(window: &mut Window, cx: &mut App) -> Entity<BlankWindow> {
+        let standing = claude_ready();
+        let view = cloud_window_settings(&standing, window, cx);
+        view.update(cx, |view, cx| view.open_upgrade(cx));
+        view
+    }
+
+    fn cloud_settings_free(window: &mut Window, cx: &mut App) -> AnyView {
+        let standing = claude_ready();
+        cloud_window_settings(&standing, window, cx).into()
+    }
+
+    fn cloud_settings_without_prices(window: &mut Window, cx: &mut App) -> AnyView {
+        let standing = claude_ready();
+        let view = blank_window_standing(standing.clone(), window, cx);
+        open_window_settings(&view, &standing, cx);
+        view.into()
+    }
+
+    fn cloud_upgrade_one(window: &mut Window, cx: &mut App) -> AnyView {
+        cloud_upgrade_window(window, cx).into()
+    }
+
+    fn cloud_upgrade_three(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cloud_upgrade_window(window, cx);
+        view.update(cx, |view, cx| view.set_upgrade_seats(3, cx));
+        view.into()
+    }
+
+    fn cloud_upgrade_waiting(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cloud_upgrade_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.set_upgrade_seats(3, cx);
+            view.show_upgrade_waiting(cx);
+        });
+        view.into()
+    }
+
+    fn cloud_upgrade_problem(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cloud_upgrade_window(window, cx);
+        view.update(cx, |view, cx| view.fail_upgrade_payment(cx));
+        view.into()
+    }
+
+    fn cloud_upgrade_4950_100(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cloud_upgrade_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.set_prices(
+                blank::plan::Prices {
+                    open: true,
+                    base: 4950,
+                    seat: 1200,
+                    included: 1,
+                },
+                cx,
+            );
+            view.set_upgrade_seats(100, cx);
+        });
+        view.into()
+    }
+
+    fn cloud_scenes() -> Vec<Scene> {
+        vec![
+            Scene {
+                name: "window-settings-free",
+                size: (1440.0, 900.0),
+                build: cloud_settings_free,
+                hover: None,
+            },
+            Scene {
+                name: "window-settings-without-prices",
+                size: (1440.0, 900.0),
+                build: cloud_settings_without_prices,
+                hover: None,
+            },
+            Scene {
+                name: "window-upgrade-1-seat",
+                size: (1440.0, 900.0),
+                build: cloud_upgrade_one,
+                hover: None,
+            },
+            Scene {
+                name: "window-upgrade-3-seats",
+                size: (1440.0, 900.0),
+                build: cloud_upgrade_three,
+                hover: None,
+            },
+            Scene {
+                name: "window-upgrade-waiting",
+                size: (1440.0, 900.0),
+                build: cloud_upgrade_waiting,
+                hover: None,
+            },
+            Scene {
+                name: "window-upgrade-problem",
+                size: (1440.0, 900.0),
+                build: cloud_upgrade_problem,
+                hover: None,
+            },
+            Scene {
+                name: "window-upgrade-4950-100",
+                size: (1440.0, 900.0),
+                build: cloud_upgrade_4950_100,
+                hover: None,
+            },
+            Scene {
+                name: "window-upgrade-small",
+                size: (640.0, 420.0),
+                build: cloud_upgrade_one,
+                hover: None,
+            },
+        ]
     }
 
     fn key_scenes() -> Vec<KeyScene> {
