@@ -11,7 +11,7 @@ use std::{
 
 use serde_json::Value;
 
-use crate::line::Reason;
+use crate::line::{Reason, Waits};
 
 /// A method a small question, a send or a fetch asks with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,4 +264,96 @@ pub enum Fetched {
     Saved { etag: Option<String>, bytes: u64 },
     /// The file the caller had was still the one the server had.
     Unchanged { etag: Option<String> },
+}
+
+/// Fetching a file into `to`, beside it first and moved in when it is whole.
+#[derive(Clone)]
+pub struct Fetch {
+    /// The path on the machine, beginning with a slash. Ignored for a plain address.
+    pub path: String,
+    /// The query pairs, which the call percent-encodes.
+    pub query: Vec<(String, String)>,
+    /// Ask only whether the version `If-None-Match` names is still the one there.
+    pub if_none_match: Option<String>,
+    /// Where the whole file goes on this computer.
+    pub to: PathBuf,
+    /// The SHA-256 the whole file must have, when the caller knows it.
+    pub sha256: Option<String>,
+    /// How long without a new byte before the fetch gives up.
+    pub stall: Duration,
+    /// How long to wait between tries.
+    pub waits: Waits,
+    /// How long connecting and waiting for a byte may take.
+    pub timeouts: Timeouts,
+    /// A way to stop the fetch.
+    pub stop: Stop,
+    /// Called with bytes done and bytes in all, at most ten times a second and once at
+    /// the end.
+    pub progress: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
+}
+
+impl Fetch {
+    /// A fetch into `to` that gives up after `stall` without a new byte.
+    pub fn new(to: impl Into<PathBuf>, stall: Duration) -> Fetch {
+        Fetch {
+            path: String::new(),
+            query: Vec::new(),
+            if_none_match: None,
+            to: to.into(),
+            sha256: None,
+            stall,
+            waits: Waits::default(),
+            timeouts: Timeouts::default(),
+            stop: Stop::new(),
+            progress: None,
+        }
+    }
+
+    /// Sets the path on the machine.
+    pub fn path(mut self, path: &str) -> Fetch {
+        self.path = path.to_string();
+        self
+    }
+
+    /// Adds one query pair, which the call percent-encodes.
+    pub fn query(mut self, name: &str, value: &str) -> Fetch {
+        self.query.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    /// Asks only whether `etag` is still the version there.
+    pub fn if_none_match(mut self, etag: &str) -> Fetch {
+        self.if_none_match = Some(etag.to_string());
+        self
+    }
+
+    /// Sets the SHA-256 the whole file must have.
+    pub fn sha256(mut self, hex: &str) -> Fetch {
+        self.sha256 = Some(hex.to_string());
+        self
+    }
+
+    /// Sets how long to wait between tries.
+    pub fn waits(mut self, waits: Waits) -> Fetch {
+        self.waits = waits;
+        self
+    }
+
+    /// Sets how long connecting and waiting for a byte may take.
+    pub fn timeouts(mut self, timeouts: Timeouts) -> Fetch {
+        self.timeouts = timeouts;
+        self
+    }
+
+    /// Sets the handle that stops the fetch.
+    pub fn stop(mut self, stop: Stop) -> Fetch {
+        self.stop = stop;
+        self
+    }
+
+    /// Sets what hears how far the fetch is.
+    pub fn progress(mut self, report: impl Fn(u64, u64) + Send + Sync + 'static) -> Fetch {
+        self.progress = Some(Arc::new(report));
+        self
+    }
 }
