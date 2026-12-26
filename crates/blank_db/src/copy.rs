@@ -511,7 +511,70 @@ fn append_file(
         .map_err(|error| CopyError::Failed(format!("write {name} into the copy: {error}")))
 }
 
-fn run_pg_dump(place: &WorkspacePlace, snapshot: &str, out: &Path) -> Result<(), CopyError> {
+fn run_program(
+    mut command: Command,
+    stop: Option<&CopyStop>,
+    what: &str,
+) -> Result<std::process::Output, CopyError> {
+    use std::time::Duration;
+    let mut child = command
+        .spawn()
+        .map_err(|error| CopyError::Failed(format!("{what}: {error}")))?;
+    let out_reader = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe.read_to_end(&mut bytes);
+            bytes
+        })
+    });
+    let err_reader = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe.read_to_end(&mut bytes);
+            bytes
+        })
+    });
+    let status = loop {
+        if stop.is_some_and(CopyStop::is_stopped) {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(reader) = out_reader {
+                let _ = reader.join();
+            }
+            if let Some(reader) = err_reader {
+                let _ = reader.join();
+            }
+            return Err(CopyError::Stopped);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(CopyError::Failed(format!("{what}: {error}")));
+            }
+        }
+    };
+    let stdout = out_reader
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    let stderr = err_reader
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn run_pg_dump(
+    place: &WorkspacePlace,
+    snapshot: &str,
+    out: &Path,
+    stop: &CopyStop,
+) -> Result<(), CopyError> {
     let file = create_private(out)?;
     let args = pg_args(
         place.port,
@@ -519,9 +582,7 @@ fn run_pg_dump(place: &WorkspacePlace, snapshot: &str, out: &Path) -> Result<(),
     );
     let mut command = pg_command(place.bin_dir.join("pg_dump"), args, &place.password);
     command.stdout(Stdio::from(file)).stderr(Stdio::piped());
-    let output = command
-        .output()
-        .map_err(|error| CopyError::Failed(format!("run pg_dump: {error}")))?;
+    let output = run_program(command, Some(stop), "run pg_dump")?;
     if !output.status.success() {
         let why = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(CopyError::Failed(format!("pg_dump failed: {why}")));
@@ -739,7 +800,9 @@ fn pg_command(program: PathBuf, args: Vec<OsString>, password: &str) -> Command 
         .args(args)
         .env("PGPASSWORD", password)
         .env("PGCLIENTENCODING", "UTF8")
-        .stdin(Stdio::null());
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     for name in [
         "PGHOST",
         "PGPORT",
@@ -775,10 +838,9 @@ fn capture(
     args: Vec<OsString>,
     password: &str,
     what: &str,
+    stop: &CopyStop,
 ) -> Result<Vec<u8>, CopyError> {
-    let output = pg_command(program, args, password)
-        .output()
-        .map_err(|error| CopyError::Failed(format!("{what}: {error}")))?;
+    let output = run_program(pg_command(program, args, password), Some(stop), what)?;
     if !output.status.success() {
         let why = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(CopyError::Failed(format!("{what} failed: {why}")));
@@ -786,12 +848,13 @@ fn capture(
     Ok(output.stdout)
 }
 
-fn dump_roles(place: &WorkspacePlace) -> Result<Vec<u8>, CopyError> {
+fn dump_roles(place: &WorkspacePlace, stop: &CopyStop) -> Result<Vec<u8>, CopyError> {
     let raw = capture(
         place.bin_dir.join("pg_dumpall"),
         pg_args(place.port, &["--roles-only", "--no-role-passwords"]),
         &place.password,
         "read the workspace's roles",
+        stop,
     )?;
     let mut out = Vec::with_capacity(raw.len());
     for line in raw.split_inclusive(|&byte| byte == b'\n') {
@@ -850,7 +913,8 @@ impl Database {
                 bytes: file_bytes,
             };
             let roles_place = place.clone();
-            let roles = tokio::task::spawn_blocking(move || dump_roles(&roles_place))
+            let roles_stop = stop.clone();
+            let roles = tokio::task::spawn_blocking(move || dump_roles(&roles_place, &roles_stop))
                 .await
                 .map_err(|error| CopyError::Failed(format!("read the roles: {error}")))??;
             drop(_guard);
@@ -863,8 +927,9 @@ impl Database {
             let dump_place = place.clone();
             let dump_snapshot = snapshot.clone();
             let dump_path = dump.clone();
+            let dump_stop = stop.clone();
             tokio::task::spawn_blocking(move || {
-                run_pg_dump(&dump_place, &dump_snapshot, &dump_path)
+                run_pg_dump(&dump_place, &dump_snapshot, &dump_path, &dump_stop)
             })
             .await
             .map_err(|error| CopyError::Failed(format!("dump the database: {error}")))??;
@@ -1152,17 +1217,18 @@ struct RestoreServer {
 impl RestoreServer {
     /// Initializes and starts a database in `folder` from the programs in `install_dir`.
     /// The superuser password is read from `folder/superuser.pwd`.
-    fn start(install_dir: &Path, folder: &Path) -> Result<(Self, u16), CopyError> {
+    fn start(install_dir: &Path, folder: &Path, stop: &CopyStop) -> Result<(Self, u16), CopyError> {
         let bin = pg_bin_dir(install_dir)?;
         let data = folder.join("data");
-        let init = Command::new(bin.join("initdb"))
-            .arg("-D")
+        let mut init = Command::new(bin.join("initdb"));
+        init.arg("-D")
             .arg(&data)
             .args(["-U", "postgres", "--auth=password", "--pwfile"])
             .arg(folder.join("superuser.pwd"))
             .args(["-E", "UTF8"])
-            .output()
-            .map_err(|error| CopyError::Failed(format!("run initdb: {error}")))?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let init = run_program(init, Some(stop), "run initdb")?;
         if !init.status.success() {
             return Err(CopyError::Failed(format!("initdb failed: {}", why(&init))));
         }
@@ -1177,7 +1243,8 @@ impl RestoreServer {
         let log = folder.join(".copy").join("postgres.log");
         let options =
             format!("-F -p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories=");
-        let started = Command::new(bin.join("pg_ctl"))
+        let mut started = Command::new(bin.join("pg_ctl"));
+        started
             .arg("-D")
             .arg(&data)
             .arg("-l")
@@ -1185,10 +1252,26 @@ impl RestoreServer {
             .args(["-w", "-t", "60", "-o"])
             .arg(&options)
             .arg("start")
-            .output()
-            .map_err(|error| CopyError::Failed(format!("run pg_ctl: {error}")))?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let started = match run_program(started, Some(stop), "run pg_ctl") {
+            Ok(output) => output,
+            Err(error) => {
+                let _ = Command::new(bin.join("pg_ctl"))
+                    .arg("-D")
+                    .arg(&data)
+                    .args(["-m", "immediate", "-w", "stop"])
+                    .output();
+                return Err(error);
+            }
+        };
         if !started.status.success() {
             let log = fs::read_to_string(&log).unwrap_or_default();
+            let _ = Command::new(bin.join("pg_ctl"))
+                .arg("-D")
+                .arg(&data)
+                .args(["-m", "immediate", "-w", "stop"])
+                .output();
             return Err(CopyError::Failed(format!(
                 "start the temporary database: {}",
                 log.trim()
@@ -1205,14 +1288,13 @@ impl RestoreServer {
     }
 
     fn stop_now(&self) -> Result<(), CopyError> {
-        let out = Command::new(self.bin.join("pg_ctl"))
-            .arg("-D")
+        let mut stop = Command::new(self.bin.join("pg_ctl"));
+        stop.arg("-D")
             .arg(&self.data)
             .args(["-m", "fast", "-w", "stop"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|error| CopyError::Failed(format!("run pg_ctl: {error}")))?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let out = run_program(stop, None, "run pg_ctl")?;
         if !out.status.success() {
             return Err(CopyError::Failed(format!(
                 "stop the temporary database: {}",
@@ -1268,7 +1350,7 @@ fn restore_database(
     let password_path = workspace.join("superuser.pwd");
     write_private(&password_path, password.as_bytes(), "superuser.pwd")?;
     let bin = pg_bin_dir(install_dir)?;
-    let (server, port) = RestoreServer::start(install_dir, workspace)?;
+    let (server, port) = RestoreServer::start(install_dir, workspace, stop)?;
     let roles = fs::read(workspace.join(".copy").join("roles.sql"))
         .map_err(|error| CopyError::Failed(format!("read the copy's roles: {error}")))?;
     let run_path = workspace.join(".copy").join("roles-run.sql");
@@ -1279,7 +1361,7 @@ fn restore_database(
     );
     args.push("-f".into());
     args.push(run_path.into_os_string());
-    capture(bin.join("psql"), args, &password, "load the roles")?;
+    capture(bin.join("psql"), args, &password, "load the roles", stop)?;
     let args = pg_args(
         port,
         &[
@@ -1298,6 +1380,7 @@ fn restore_database(
         args,
         &password,
         "create the blank database",
+        stop,
     )?;
     let dump = workspace.join(".copy").join("workspace.dump");
     let mut args = pg_args(port, &["-d", "blank", "--exit-on-error"]);
@@ -1307,6 +1390,7 @@ fn restore_database(
         args,
         &password,
         "restore the database",
+        stop,
     )?;
     progress(CopyProgress::Checking);
     let runtime = tokio::runtime::Builder::new_current_thread()
