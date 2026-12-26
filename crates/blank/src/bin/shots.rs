@@ -19797,6 +19797,71 @@ mod macos {
         })
     }
 
+    fn c11_export(
+        window: &mut Window,
+        cx: &mut App,
+        state: blank::settings_cloud::ExportState,
+    ) -> AnyView {
+        c11_edit(window, cx, |snapshot| snapshot.export = state)
+    }
+
+    fn c11_cloud_export_making(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_export(window, cx, blank::settings_cloud::ExportState::Making)
+    }
+
+    fn c11_cloud_export_downloading(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_export(
+            window,
+            cx,
+            blank::settings_cloud::ExportState::Downloading {
+                done: 120 * 1_048_576,
+                total: 340 * 1_048_576,
+            },
+        )
+    }
+
+    fn c11_cloud_export_failed_connection(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_export(
+            window,
+            cx,
+            blank::settings_cloud::ExportState::Failed(
+                blank::settings_cloud::ExportProblem::Connection,
+            ),
+        )
+    }
+
+    fn c11_cloud_export_failed_computer(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_export(
+            window,
+            cx,
+            blank::settings_cloud::ExportState::Failed(
+                blank::settings_cloud::ExportProblem::ComputerFull,
+            ),
+        )
+    }
+
+    fn c11_cloud_export_failed_server(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_export(
+            window,
+            cx,
+            blank::settings_cloud::ExportState::Failed(
+                blank::settings_cloud::ExportProblem::ServerFull,
+            ),
+        )
+    }
+
+    fn c11_cloud_ai_not_installed(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_window(window, cx, c11_snapshot(), claude_not_installed())
+            .0
+            .into()
+    }
+
+    fn c11_cloud_ai_not_signed_in(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_window(window, cx, c11_snapshot(), claude_not_signed_in())
+            .0
+            .into()
+    }
+
     fn c11_scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -19893,6 +19958,48 @@ mod macos {
                 name: "window-cloud-backup-no-last",
                 size: (1440.0, 900.0),
                 build: c11_cloud_backup_no_last,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-export-making",
+                size: (1440.0, 900.0),
+                build: c11_cloud_export_making,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-export-downloading",
+                size: (1440.0, 900.0),
+                build: c11_cloud_export_downloading,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-export-failed-connection",
+                size: (1440.0, 900.0),
+                build: c11_cloud_export_failed_connection,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-export-failed-computer",
+                size: (1440.0, 900.0),
+                build: c11_cloud_export_failed_computer,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-export-failed-server",
+                size: (1440.0, 900.0),
+                build: c11_cloud_export_failed_server,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-ai-not-installed",
+                size: (1440.0, 900.0),
+                build: c11_cloud_ai_not_installed,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-ai-not-signed-in",
+                size: (1440.0, 900.0),
+                build: c11_cloud_ai_not_signed_in,
                 hover: None,
             },
         ]
