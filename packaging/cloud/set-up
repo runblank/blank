@@ -224,8 +224,10 @@ ensure_dir /home/blank-ai blank-ai blank-ai 0700
 say "Installing Blank."
 ensure_dir /var/lib/blank root root 0755
 ensure_dir /opt/blank root root 0755
-for old in /opt/blank/.*.new.*; do
-  [ -e "$old" ] && rm -rf "$old"
+for old in /opt/blank/.*.new.* /opt/blank/.current.* /opt/blank/.previous.tmp; do
+  if [ -L "$old" ] || [ -e "$old" ]; then
+    rm -rf "$old"
+  fi
 done
 dest="/opt/blank/$version"
 if [ ! -d "$dest" ]; then
@@ -245,27 +247,39 @@ if [ ! -d "$dest" ]; then
   changed=1
 fi
 current_target="/opt/blank/$version"
+old_version=""
+if [ -L /opt/blank/current ]; then
+  old_target="$(readlink /opt/blank/current)"
+  case "$old_target" in
+    /opt/blank/*) old_version="${old_target#/opt/blank/}" ;;
+  esac
+fi
 if [ -L /opt/blank/current ] && [ "$(readlink /opt/blank/current)" = "$current_target" ]; then
   :
 else
+  if [ -n "$old_version" ] && [ "$old_version" != "$version" ]; then
+    printf '%s\n' "$old_version" > /opt/blank/.previous.tmp
+    mv -f /opt/blank/.previous.tmp /opt/blank/.previous
+  fi
   link_tmp="/opt/blank/.current.$$"
   rm -f "$link_tmp"
   ln -s "$current_target" "$link_tmp"
-  mv -f "$link_tmp" /opt/blank/current
+  python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$link_tmp" /opt/blank/current
   changed=1
 fi
-previous=""
-for entry in $(ls -1dt /opt/blank/*/ 2>/dev/null); do
+previous_version=""
+if [ -f /opt/blank/.previous ]; then
+  previous_version="$(tr -d '\r\n' < /opt/blank/.previous)"
+fi
+for entry in /opt/blank/*; do
+  [ -d "$entry" ] || continue
+  [ -L "$entry" ] && continue
   name="$(basename "$entry")"
-  if [ "$name" = "current" ] || [ "$name" = "$version" ]; then
+  if [ "$name" = "$version" ] || [ "$name" = "$previous_version" ]; then
     continue
   fi
-  if [ -z "$previous" ]; then
-    previous="$name"
-  else
-    rm -rf "/opt/blank/$name"
-    changed=1
-  fi
+  rm -rf "$entry"
+  changed=1
 done
 
 say "Installing the Postgres programs."
