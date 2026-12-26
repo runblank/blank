@@ -212,7 +212,7 @@ impl Database {
             .config("listen_addresses", "127.0.0.1")
             .config("max_connections", MAX_CONNECTIONS.to_string());
         if on_machine {
-            builder = builder.config("temp_file_limit", "256MB");
+            builder = builder.config("temp_file_limit", "1GB");
         }
         let settings = builder.build();
 
