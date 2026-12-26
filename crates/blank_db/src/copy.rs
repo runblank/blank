@@ -94,6 +94,8 @@ pub enum CopyError {
     NewerBlank { made_by: String, this: &'static str },
     /// The file is damaged, cut short, or not a copy file.
     BadCopy(String),
+    /// A file went away or changed its length while the copy was being made.
+    FileChanged,
     /// An entry of the copy is not safe to name a file with.
     UnsafeEntry(String),
     /// The copy holds more than the caller allows.
@@ -120,6 +122,7 @@ impl fmt::Display for CopyError {
                 "this copy was made by Blank {made_by}, newer than this Blank {this} with SQL it does not have"
             ),
             Self::BadCopy(why) => write!(f, "this copy is not whole: {why}"),
+            Self::FileChanged => write!(f, "a file changed while the copy was made"),
             Self::UnsafeEntry(name) => write!(f, "this copy entry is refused: {name}"),
             Self::TooLarge { limit } => {
                 write!(
@@ -563,6 +566,14 @@ struct PlannedFile {
     bytes: u64,
 }
 
+fn file_changed(error: io::Error) -> CopyError {
+    if error.kind() == io::ErrorKind::NotFound {
+        CopyError::FileChanged
+    } else {
+        CopyError::Failed(format!("look at the workspace's files: {error}"))
+    }
+}
+
 fn scan_files(root: &Path) -> Result<Vec<PlannedFile>, CopyError> {
     let mut out = Vec::new();
     if !root.exists() {
@@ -574,9 +585,19 @@ fn scan_files(root: &Path) -> Result<Vec<PlannedFile>, CopyError> {
 }
 
 fn walk_files(dir: &Path, prefix: &str, out: &mut Vec<PlannedFile>) -> Result<(), CopyError> {
-    let mut entries = fs::read_dir(dir)
-        .and_then(|listing| listing.collect::<Result<Vec<_>, _>>())
-        .map_err(|error| CopyError::Failed(format!("read {}: {error}", dir.display())))?;
+    let mut entries = match fs::read_dir(dir) {
+        Ok(entries) => entries
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(file_changed)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(CopyError::FileChanged);
+        }
+        Err(error) => {
+            return Err(CopyError::Failed(format!(
+                "read the workspace's files: {error}"
+            )));
+        }
+    };
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
         let name = entry.file_name().into_string().map_err(|_| {
@@ -587,16 +608,31 @@ fn walk_files(dir: &Path, prefix: &str, out: &mut Vec<PlannedFile>) -> Result<()
         } else {
             format!("{prefix}/{name}")
         };
-        let kind = entry
-            .file_type()
-            .map_err(|error| CopyError::Failed(format!("look at files/{rel}: {error}")))?;
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(CopyError::FileChanged);
+            }
+            Err(error) => {
+                return Err(CopyError::Failed(format!(
+                    "look at the workspace's files: {error}"
+                )));
+            }
+        };
         if kind.is_dir() {
             walk_files(&entry.path(), &rel, out)?;
         } else if kind.is_file() {
-            let bytes = entry
-                .metadata()
-                .map_err(|error| CopyError::Failed(format!("look at files/{rel}: {error}")))?
-                .len();
+            let bytes = match entry.metadata() {
+                Ok(meta) => meta.len(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Err(CopyError::FileChanged);
+                }
+                Err(error) => {
+                    return Err(CopyError::Failed(format!(
+                        "look at the workspace's files: {error}"
+                    )));
+                }
+            };
             out.push(PlannedFile {
                 rel,
                 path: entry.path(),
@@ -617,8 +653,21 @@ fn append_hashed_file(
     path: &Path,
     size: u64,
 ) -> Result<String, CopyError> {
-    let file =
-        File::open(path).map_err(|error| CopyError::Failed(format!("open {name}: {error}")))?;
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(CopyError::FileChanged);
+        }
+        Err(error) => return Err(CopyError::Failed(format!("open {name}: {error}"))),
+    };
+    if file
+        .metadata()
+        .map_err(|error| CopyError::Failed(format!("look at {name}: {error}")))?
+        .len()
+        != size
+    {
+        return Err(CopyError::FileChanged);
+    }
     let mut reader = HashingReader {
         inner: ExactReader {
             inner: file,
@@ -631,9 +680,25 @@ fn append_hashed_file(
     header.set_mode(0o644);
     header.set_mtime(0);
     header.set_entry_type(tar::EntryType::Regular);
-    writer
-        .append_data(&mut header, name, &mut reader)
-        .map_err(|error| CopyError::Failed(format!("write {name} into the copy: {error}")))?;
+    if let Err(error) = writer.append_data(&mut header, name, &mut reader) {
+        return if error.kind() == io::ErrorKind::UnexpectedEof {
+            Err(CopyError::FileChanged)
+        } else {
+            Err(CopyError::Failed(format!(
+                "write {name} into the copy: {error}"
+            )))
+        };
+    }
+    let after = fs::metadata(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            CopyError::FileChanged
+        } else {
+            CopyError::Failed(format!("look at {name}: {error}"))
+        }
+    })?;
+    if after.len() != size {
+        return Err(CopyError::FileChanged);
+    }
     Ok(hex(&reader.hasher.finalize()))
 }
 
@@ -756,24 +821,13 @@ impl Database {
         check_stop(stop)?;
         progress(CopyProgress::Records);
         let place = self.place()?;
-        let planned = scan_files(&place.state_dir.join("files"))?;
-        let file_bytes = planned
-            .iter()
-            .try_fold(0u64, |total, file| total.checked_add(file.bytes))
-            .ok_or_else(|| {
-                CopyError::Failed("the files are too many bytes to count".to_string())
-            })?;
-        let totals = CopyFiles {
-            count: planned.len() as u64,
-            bytes: file_bytes,
-        };
         let temp = temp_beside(path, "copy")?;
         let _cleanup = RemoveOnDrop(temp.clone());
         let dump = temp_beside(path, "dump")?;
         let _dump_cleanup = RemoveOnDrop(dump.clone());
         let file = create_private(&temp)?;
         let mut writer = tar::Builder::new(GzEncoder::new(file, Compression::default()));
-        let manifest = self.block_on(async {
+        let (manifest, planned) = self.block_on(async {
             let admin = admin_pool(place.port, "blank", &place.password).await?;
             let _guard = self.inner.org_writes.lock().await;
             let mut tx = admin
@@ -784,6 +838,17 @@ impl Database {
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(|error| CopyError::Failed(format!("take a snapshot: {error}")))?;
+            let planned = scan_files(&place.state_dir.join("files"))?;
+            let file_bytes = planned
+                .iter()
+                .try_fold(0u64, |total, file| total.checked_add(file.bytes))
+                .ok_or_else(|| {
+                    CopyError::Failed("the files are too many bytes to count".to_string())
+                })?;
+            let totals = CopyFiles {
+                count: planned.len() as u64,
+                bytes: file_bytes,
+            };
             let roles_place = place.clone();
             let roles = tokio::task::spawn_blocking(move || dump_roles(&roles_place))
                 .await
@@ -807,7 +872,7 @@ impl Database {
                 .map_err(|error| CopyError::Failed(format!("measure the database dump: {error}")))?
                 .len();
             append_file(&mut writer, "workspace.dump", &dump, size)?;
-            Ok::<_, CopyError>(manifest)
+            Ok::<_, CopyError>((manifest, planned))
         })?;
         let total = planned.len() as u64;
         progress(CopyProgress::Files { done: 0, total });
