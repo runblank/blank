@@ -5,7 +5,10 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -17,6 +20,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use blank_db::{CopyError, CopyProgress, CopyStop, restore_copy};
 use blank_protocol::PROTOCOL_VERSION;
 use futures_util::StreamExt;
 use rand::{RngExt, distr::Alphanumeric};
@@ -58,18 +62,20 @@ pub(crate) struct Meta {
 pub(crate) struct Moving {
     pub(crate) shared: Arc<Shared>,
     pub(crate) state_dir: PathBuf,
+    pub(crate) install_dir: PathBuf,
     pub(crate) moving_dir: PathBuf,
     pub(crate) control: Mutex<()>,
     pub(crate) upload: tokio::sync::Mutex<()>,
 }
 
 impl Moving {
-    pub(crate) fn new(shared: Arc<Shared>, state_dir: PathBuf, _install_dir: PathBuf) -> Moving {
+    pub(crate) fn new(shared: Arc<Shared>, state_dir: PathBuf, install_dir: PathBuf) -> Moving {
         let mut raw = state_dir.as_os_str().to_os_string();
         raw.push(".moving");
         Moving {
             shared,
             state_dir,
+            install_dir,
             moving_dir: PathBuf::from(raw),
             control: Mutex::new(()),
             upload: tokio::sync::Mutex::new(()),
@@ -314,9 +320,62 @@ fn accepted() -> Response {
         .into_response()
 }
 
-/// Checks a move's copy is all there and is what it said.
+/// Unpacks a move's copy into the prepared workspace and checks it came back whole.
 fn run_restore(moving: Arc<Moving>, meta: Meta) {
     if let Err(code) = check_copy(&moving, &meta) {
+        fail_move(&moving, &meta.id, code);
+        return;
+    }
+    let copy = moving.moving_dir.join("copy");
+    let prepared = moving.moving_dir.join("prepared");
+    let free = free_bytes(&moving.moving_dir).unwrap_or(u64::MAX);
+    if free <= ROOM {
+        fail_move(&moving, &meta.id, "full");
+        return;
+    }
+    let stop = CopyStop::new();
+    let low = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicBool::new(false));
+    let monitor = {
+        let dir = moving.moving_dir.clone();
+        let stop = stop.clone();
+        let low = low.clone();
+        let done = done.clone();
+        std::thread::spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                if free_bytes(&dir).is_some_and(|free| free < ROOM) {
+                    low.store(true, Ordering::SeqCst);
+                    stop.stop();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        })
+    };
+    let progress_moving = moving.clone();
+    let id = meta.id.clone();
+    let restored = restore_copy(
+        &copy,
+        &prepared,
+        &moving.install_dir,
+        free - ROOM,
+        &stop,
+        |progress| {
+            if matches!(progress, CopyProgress::Checking) {
+                update_phase(&progress_moving, &id, "checking");
+            }
+        },
+    );
+    done.store(true, Ordering::SeqCst);
+    let _ = monitor.join();
+    if let Err(error) = restored {
+        let code = if low.load(Ordering::SeqCst)
+            && matches!(error, CopyError::Stopped | CopyError::Failed(_))
+        {
+            "full"
+        } else {
+            error_code(&error)
+        };
         fail_move(&moving, &meta.id, code);
         return;
     }
@@ -327,6 +386,25 @@ fn run_restore(moving: Arc<Moving>, meta: Meta) {
         current.phase = "ready".to_string();
         current.error = None;
         let _ = moving.save(&current);
+    }
+}
+
+fn update_phase(moving: &Moving, id: &str, phase: &str) {
+    let _control = moving.lock();
+    if let Ok(Some(mut meta)) = moving.load()
+        && meta.id == id
+    {
+        meta.phase = phase.to_string();
+        let _ = moving.save(&meta);
+    }
+}
+
+fn error_code(error: &CopyError) -> &'static str {
+    match error {
+        CopyError::NewerFormat { .. } | CopyError::NewerBlank { .. } => "newer",
+        CopyError::TooLarge { .. } => "full",
+        CopyError::Stopped | CopyError::Failed(_) => "failed",
+        _ => "damaged",
     }
 }
 
