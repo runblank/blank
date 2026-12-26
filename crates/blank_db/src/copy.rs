@@ -1544,8 +1544,11 @@ fn restore_database(
     Ok(())
 }
 
+#[allow(dead_code)]
 enum Tok {
     Word(String),
+    Str(String),
+    Num(String),
     Quoted(String),
     Punct(char),
 }
@@ -1589,16 +1592,19 @@ fn sql_statements(sql: &str) -> Result<Vec<Vec<Tok>>, CopyError> {
             }
         } else if ch == '\'' {
             chars.next();
+            let mut text = String::new();
             loop {
                 match chars.next() {
                     Some('\'') if chars.peek() == Some(&'\'') => {
                         chars.next();
+                        text.push('\'');
                     }
                     Some('\'') => break,
-                    Some(_) => {}
+                    Some(c) => text.push(c),
                     None => return Err(bad("a string never ends")),
                 }
             }
+            current.push(Tok::Str(text));
         } else if ch == '"' {
             chars.next();
             let mut text = String::new();
@@ -1614,6 +1620,19 @@ fn sql_statements(sql: &str) -> Result<Vec<Vec<Tok>>, CopyError> {
                 }
             }
             current.push(Tok::Quoted(text));
+        } else if ch.is_ascii_digit() {
+            let mut digits = String::new();
+            while chars.peek().is_some_and(char::is_ascii_digit) {
+                digits.extend(chars.next());
+            }
+            current.push(Tok::Num(digits));
+        } else if ch == '-' && chars.clone().nth(1).is_some_and(|c| c.is_ascii_digit()) {
+            chars.next();
+            let mut digits = String::from("-");
+            while chars.peek().is_some_and(char::is_ascii_digit) {
+                digits.extend(chars.next());
+            }
+            current.push(Tok::Num(digits));
         } else if ch == ';' || ch == ',' || ch == '(' || ch == ')' || ch == '=' || ch == '.' {
             chars.next();
             if ch == ';' {
@@ -1704,53 +1723,59 @@ fn take_grant_flag(tokens: &[Tok], at: &mut usize, default: bool) -> bool {
     value
 }
 
-fn parse_memberships(statements: &[Vec<Tok>]) -> Result<Vec<Membership>, CopyError> {
+fn read_grant(tokens: &[Tok]) -> Result<Membership, CopyError> {
     let bad = || CopyError::Mismatch("roles.sql has an unreadable grant".to_string());
-    let mut out = Vec::new();
-    for tokens in statements {
-        if !tokens.first().is_some_and(|token| token.keyword("GRANT")) {
-            continue;
-        }
-        let mut at = 1;
-        let role = next_ident(tokens, &mut at)?;
-        if !tokens.get(at).is_some_and(|token| token.keyword("TO")) {
-            return Err(bad());
-        }
-        at += 1;
-        let member = next_ident(tokens, &mut at)?;
-        let mut m = Membership {
-            role,
-            member,
-            grantor: "postgres".to_string(),
-            admin: false,
-            inherit: true,
-            set: true,
-        };
-        while at < tokens.len() {
-            let token = &tokens[at];
-            if token.keyword("WITH") || matches!(token, Tok::Punct(',')) {
-                at += 1;
-            } else if token.keyword("ADMIN") {
-                at += 1;
-                m.admin = take_grant_flag(tokens, &mut at, true);
-            } else if token.keyword("INHERIT") {
-                at += 1;
-                m.inherit = take_grant_flag(tokens, &mut at, true);
-            } else if token.keyword("SET") {
-                at += 1;
-                m.set = take_grant_flag(tokens, &mut at, true);
-            } else if token.keyword("GRANTED") {
-                at += 1;
-                if !tokens.get(at).is_some_and(|token| token.keyword("BY")) {
-                    return Err(bad());
-                }
-                at += 1;
-                m.grantor = next_ident(tokens, &mut at)?;
-            } else {
+    if !tokens.first().is_some_and(|token| token.keyword("GRANT")) {
+        return Err(bad());
+    }
+    let mut at = 1;
+    let role = next_ident(tokens, &mut at)?;
+    if !tokens.get(at).is_some_and(|token| token.keyword("TO")) {
+        return Err(bad());
+    }
+    at += 1;
+    let member = next_ident(tokens, &mut at)?;
+    let mut m = Membership {
+        role,
+        member,
+        grantor: "postgres".to_string(),
+        admin: false,
+        inherit: true,
+        set: true,
+    };
+    while at < tokens.len() {
+        let token = &tokens[at];
+        if token.keyword("WITH") || matches!(token, Tok::Punct(',')) {
+            at += 1;
+        } else if token.keyword("ADMIN") {
+            at += 1;
+            m.admin = take_grant_flag(tokens, &mut at, true);
+        } else if token.keyword("INHERIT") {
+            at += 1;
+            m.inherit = take_grant_flag(tokens, &mut at, true);
+        } else if token.keyword("SET") {
+            at += 1;
+            m.set = take_grant_flag(tokens, &mut at, true);
+        } else if token.keyword("GRANTED") {
+            at += 1;
+            if !tokens.get(at).is_some_and(|token| token.keyword("BY")) {
                 return Err(bad());
             }
+            at += 1;
+            m.grantor = next_ident(tokens, &mut at)?;
+        } else {
+            return Err(bad());
         }
-        out.push(m);
+    }
+    Ok(m)
+}
+
+fn parse_memberships(statements: &[Vec<Tok>]) -> Result<Vec<Membership>, CopyError> {
+    let mut out = Vec::new();
+    for tokens in statements {
+        if tokens.first().is_some_and(|token| token.keyword("GRANT")) {
+            out.push(read_grant(tokens)?);
+        }
     }
     Ok(out)
 }
