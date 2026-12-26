@@ -40,6 +40,41 @@ pub struct Prices {
     pub included: u64,
 }
 
+/// One workspace as this account sees it in answer to `/v1/me`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Workspace {
+    /// The workspace's id.
+    pub id: String,
+    /// Where opening the workspace stands.
+    pub state: WorkspaceState,
+    /// What this account may do in the workspace.
+    pub role: Role,
+}
+
+/// Where a workspace stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceState {
+    Starting,
+    Ready,
+    Closed,
+}
+
+/// What an account may do in a workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Admin,
+    Member,
+}
+
+/// What `/v1/me` answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Me {
+    /// The workspace this account is in, or `None` when there is none.
+    pub workspace: Option<Workspace>,
+}
+
 impl Default for Cloud {
     fn default() -> Cloud {
         Cloud::new()
@@ -81,6 +116,19 @@ impl Cloud {
         let response = self
             .http()?
             .get(address)
+            .send()
+            .await
+            .map_err(|_| CloudError::Unreachable)?;
+        read(response).await
+    }
+
+    /// The workspace this account is in, if one.
+    pub async fn me(&self, access: &str) -> Result<Me, CloudError> {
+        let address = self.url("/v1/me")?;
+        let response = self
+            .http()?
+            .get(address)
+            .bearer_auth(access)
             .send()
             .await
             .map_err(|_| CloudError::Unreachable)?;
@@ -150,4 +198,28 @@ fn parse_seconds(text: &str) -> Option<u64> {
         return None;
     }
     text.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_answers_become_their_errors() {
+        assert_eq!(status_error(401, None), CloudError::SignInAgain);
+        assert_eq!(status_error(402, None), CloudError::Closed);
+        assert_eq!(status_error(404, None), CloudError::NoWorkspace);
+        assert_eq!(
+            status_error(429, Some(12)),
+            CloudError::SlowDown { retry_after: 12 }
+        );
+        assert_eq!(
+            status_error(503, Some(3)),
+            CloudError::Starting { retry_after: 3 }
+        );
+        assert_eq!(status_error(503, None), CloudError::Other);
+        assert_eq!(status_error(302, None), CloudError::Other);
+        assert_eq!(parse_seconds(" 7 "), Some(7));
+        assert_eq!(parse_seconds("Wed, 21 Oct 2015 07:28:00 GMT"), None);
+    }
 }
