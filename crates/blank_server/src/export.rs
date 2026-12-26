@@ -2,13 +2,21 @@
 
 use std::{
     fs,
+    io::Read,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
+use axum::{
+    body::{Body, Bytes},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
 use blank_protocol::ExportReady;
+use futures_util::stream;
 use rand::{RngExt, distr::Alphanumeric};
+use serde::Deserialize;
 
 use crate::shared;
 
@@ -113,4 +121,88 @@ impl Exports {
             .as_ref()
             .map(|kept| kept.path.clone())
     }
+}
+
+/// What a download asks for in its query.
+#[derive(Deserialize)]
+pub(crate) struct Asked {
+    protocol: Option<u32>,
+    id: Option<String>,
+}
+
+/// Why a download asked for a range that cannot be given.
+enum RangeAsk {
+    Whole,
+    From(u64, u64),
+    Invalid,
+}
+
+fn parse_range(value: Option<&axum::http::HeaderValue>, total: u64) -> RangeAsk {
+    let Some(value) = value else {
+        return RangeAsk::Whole;
+    };
+    let Ok(text) = value.to_str() else {
+        return RangeAsk::Invalid;
+    };
+    let Some(spec) = text.strip_prefix("bytes=") else {
+        return RangeAsk::Invalid;
+    };
+    if spec.contains(',') {
+        return RangeAsk::Invalid;
+    }
+    let Some((from, to)) = spec.split_once('-') else {
+        return RangeAsk::Invalid;
+    };
+    if from.is_empty() || !from.bytes().all(|byte| byte.is_ascii_digit()) || total == 0 {
+        return RangeAsk::Invalid;
+    }
+    let Ok(from) = from.parse::<u64>() else {
+        return RangeAsk::Invalid;
+    };
+    if from >= total {
+        return RangeAsk::Invalid;
+    }
+    let to = if to.is_empty() {
+        total - 1
+    } else {
+        if !to.bytes().all(|byte| byte.is_ascii_digit()) {
+            return RangeAsk::Invalid;
+        }
+        match to.parse::<u64>() {
+            Ok(to) => to.min(total - 1),
+            Err(_) => return RangeAsk::Invalid,
+        }
+    };
+    if to < from {
+        return RangeAsk::Invalid;
+    }
+    RangeAsk::From(from, to)
+}
+
+fn no_export() -> Response {
+    let body = serde_json::json!({ "error": "no_export" }).to_string();
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn pieces(
+    file: fs::File,
+    length: u64,
+) -> impl stream::Stream<Item = Result<Bytes, std::io::Error>> {
+    stream::unfold((file, length), |(mut file, remaining)| async move {
+        if remaining == 0 {
+            return None;
+        }
+        let mut buffer = vec![0u8; remaining.min(64 * 1024) as usize];
+        match file.read_exact(&mut buffer) {
+            Ok(()) => {
+                let next = remaining - buffer.len() as u64;
+                Some((Ok(Bytes::from(buffer)), (file, next)))
+            }
+            Err(error) => Some((Err(error), (file, 0))),
+        }
+    })
 }
