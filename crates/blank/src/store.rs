@@ -847,8 +847,8 @@ impl Store {
     /// Takes the Cloud service's answer about this account's workspace, when one came.
     fn me_answered(&mut self, result: Option<Me>, cx: &mut Context<Self>) {
         self.cloud.asking_me = false;
-        self.schedule_me_poll(cx);
         let Some(me) = result else {
+            self.schedule_payment_poll(cx);
             return;
         };
         if self.is_on_cloud() {
@@ -858,6 +858,7 @@ impl Store {
         self.cloud.me_at = Some(Instant::now());
         self.note_me(cx);
         self.consider_me(cx);
+        self.schedule_payment_poll(cx);
         cx.notify();
     }
 

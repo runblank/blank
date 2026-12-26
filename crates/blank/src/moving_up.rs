@@ -16,8 +16,17 @@ use crate::moving::{MovingFailure, MovingState, MovingStep};
 use crate::plan::CloudPlan;
 use crate::store::{Phase, Store};
 
-/// How often the app asks what Cloud says about this account.
-const ME_EVERY: Duration = Duration::from_secs(3);
+/// How often the app asks what Cloud says while the upgrade page waits for payment.
+const PAY_EVERY: Duration = Duration::from_secs(3);
+
+/// How long an upgrade page may wait for a payment before Blank stops asking.
+const PAY_WAIT: Duration = Duration::from_secs(60 * 60);
+
+/// How often the app asks after a cancelled payment, in case it arrives after all.
+const CANCEL_EVERY: Duration = Duration::from_secs(60);
+
+/// How long the app asks after a cancelled payment.
+const CANCEL_WAIT: Duration = Duration::from_secs(15 * 60);
 
 /// How long a check of what a machine holds waits before asking again.
 const PROBE_EVERY: Duration = Duration::from_secs(4);
@@ -89,9 +98,19 @@ impl MoveProgress {
     }
 }
 
+/// How long the app asks the Cloud service for `me` after the upgrade page stops waiting.
+enum PaymentPoll {
+    /// The upgrade page waits for the payment in the browser.
+    Waiting { started: Instant },
+    /// The person cancelled the wait, so a payment may still arrive.
+    AfterCancel { started: Instant },
+}
+
 /// What a store keeps about moving its business to Cloud and about the plan it pays for.
 pub struct MovingUp {
-    /// The timer that asks the Cloud service what this account has, while one is set.
+    /// Whether and how long the app asks the Cloud service what this account has.
+    payment: Option<PaymentPoll>,
+    /// The timer that asks, while one is set.
     poll: Option<Task<()>>,
     /// The workspace of which this account is the owner and that is not closed, when
     /// `me` named one and the business is still here on this computer.
@@ -124,6 +143,7 @@ impl MovingUp {
     /// Nothing known and nothing asked yet.
     pub fn new() -> Self {
         Self {
+            payment: None,
             poll: None,
             paid: None,
             held: None,
@@ -329,23 +349,71 @@ impl Store {
 }
 
 impl Store {
-    /// Starts asking `me` again every few seconds while this computer is signed in and
-    /// the business is still on this computer. Replaces any earlier timer.
-    pub(crate) fn schedule_me_poll(&mut self, cx: &mut Context<Self>) {
-        self.moving_up.poll = None;
-        if self.is_on_cloud() || !self.signed_in_on_this_computer() {
-            return;
+    /// Starts asking whether the payment arrived, every few seconds while the upgrade page
+    /// waits, once a minute for a while after the person cancelled, and never otherwise.
+    pub fn begin_payment_wait(&mut self, cx: &mut Context<Self>) {
+        self.moving_up.payment = Some(PaymentPoll::Waiting {
+            started: Instant::now(),
+        });
+        self.schedule_payment_poll(cx);
+    }
+
+    /// Stops asking every few seconds because the person cancelled, and asks once a minute
+    /// for a while in case the payment arrives after all.
+    pub fn cancel_payment_wait(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.moving_up.payment, Some(PaymentPoll::Waiting { .. })) {
+            self.moving_up.payment = Some(PaymentPoll::AfterCancel {
+                started: Instant::now(),
+            });
+            self.schedule_payment_poll(cx);
         }
+    }
+
+    /// Stops asking for a payment because paying did not get through.
+    pub fn fail_payment_wait(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.moving_up.payment, Some(PaymentPoll::Waiting { .. })) {
+            self.moving_up.payment = None;
+            self.moving_up.poll = None;
+            cx.notify();
+        }
+    }
+
+    /// Starts the next timer for `me`, when one is due.
+    pub(crate) fn schedule_payment_poll(&mut self, cx: &mut Context<Self>) {
+        self.moving_up.poll = None;
+        let delay = match self.moving_up.payment {
+            Some(PaymentPoll::Waiting { started }) => {
+                if started.elapsed() >= PAY_WAIT {
+                    self.moving_up.payment = None;
+                    return;
+                }
+                PAY_EVERY
+            }
+            Some(PaymentPoll::AfterCancel { started }) => {
+                if started.elapsed() >= CANCEL_WAIT {
+                    self.moving_up.payment = None;
+                    return;
+                }
+                CANCEL_EVERY
+            }
+            None => return,
+        };
         self.moving_up.poll = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(ME_EVERY).await;
+            cx.background_executor().timer(delay).await;
             this.update(cx, |store, cx| {
-                if store.is_on_cloud() || !store.signed_in_on_this_computer() {
+                let due = match store.moving_up.payment {
+                    Some(PaymentPoll::Waiting { started }) => started.elapsed() < PAY_WAIT,
+                    Some(PaymentPoll::AfterCancel { started }) => started.elapsed() < CANCEL_WAIT,
+                    None => false,
+                };
+                if !due || store.is_on_cloud() || !store.signed_in_on_this_computer() {
+                    store.moving_up.payment = None;
                     store.moving_up.poll = None;
                     return;
                 }
                 store.ask_me(cx);
                 if !store.cloud.asking_me {
-                    store.schedule_me_poll(cx);
+                    store.schedule_payment_poll(cx);
                 }
             })
             .ok();
@@ -368,6 +436,8 @@ impl Store {
         });
         match paid {
             Some(workspace) => {
+                self.moving_up.payment = None;
+                self.moving_up.poll = None;
                 if self.moving_up.paid.as_ref() != Some(&workspace) {
                     self.moving_up.paid = Some(workspace.clone());
                     self.moving_up.held = None;
@@ -436,6 +506,8 @@ impl Store {
 
     /// Forgets what is known about a paid workspace.
     pub(crate) fn clear_paid(&mut self) {
+        self.moving_up.payment = None;
+        self.moving_up.poll = None;
         self.moving_up.paid = None;
         self.moving_up.held = None;
         self.moving_up.probe_serial += 1;
