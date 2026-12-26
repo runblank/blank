@@ -112,6 +112,7 @@ async fn talk(
         let sub = line.claims.as_ref().map(|claims| claims.sub.clone());
         let person = line.person.clone();
         let waiting = line.person.is_none() && line.claims.is_some();
+        let ready_now = waiting && shared.database().is_some();
         let frames = tokio::select! {
             heard = socket.recv() => match heard {
                 Some(Ok(WsMessage::Text(text))) => {
@@ -138,7 +139,11 @@ async fn talk(
                 ],
                 Err(RecvError::Closed) => break None,
             },
-            _ = waking.changed(), if waiting => {
+            _ = async {
+                if !ready_now {
+                    let _ = waking.changed().await;
+                }
+            }, if waiting => {
                 let Some(claims) = line.claims.clone() else {
                     continue;
                 };
