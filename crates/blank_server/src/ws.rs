@@ -10,7 +10,6 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use blank_db::{Account, OwnerClaim};
 use blank_protocol::{
     Failure, Frame, Message, Method, Notice, PROTOCOL_VERSION, Renew, call, code,
 };
@@ -47,48 +46,16 @@ pub(crate) async fn upgrade(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "));
     if shared.on_machine() {
-        let Some(shown) = shown else {
-            return StatusCode::UNAUTHORIZED.into_response();
+        let visitor = match crate::door::let_in(&shared, &headers).await {
+            Ok(visitor) => visitor,
+            Err(status) => return status.into_response(),
         };
-        let now = shared::unix_secs() as i64;
-        let Some(claims) = shared.machine_pass(shown, now) else {
-            return StatusCode::UNAUTHORIZED.into_response();
-        };
-        if claims.role != Role::Admin || shared.machine_denied(&claims.sub) {
-            return StatusCode::FORBIDDEN.into_response();
-        }
-        let account = Account {
-            id: claims.sub.clone(),
-            email: Some(claims.email.clone()),
-            name: claims.name.clone(),
-        };
-        let open = shared.database();
-        if let Some(db) = &open {
-            match db.claim_owner(account.clone()).await {
-                Ok(OwnerClaim::Claimed(_) | OwnerClaim::Updated(_)) => {}
-                Ok(OwnerClaim::OtherOwner { .. }) => {
-                    tracing::warn!(
-                        "a person was turned away because the workspace belongs to another account"
-                    );
-                    return StatusCode::FORBIDDEN.into_response();
-                }
-                Err(error) => {
-                    tracing::error!(
-                        reason = %format!("{error:#}"),
-                        "the workspace owner could not be claimed"
-                    );
-                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
-                }
-            }
-        }
         if asked.protocol != Some(PROTOCOL_VERSION) {
             return speaks_another().into_response();
         }
-        if open.is_none() {
-            shared.machine_remember(account);
-        }
-        shared.machine_signed_in(&claims);
-        return upgrade.on_upgrade(move |socket| talk(socket, shared, Some(claims)));
+        shared.machine_signed_in(&visitor.claims);
+        let _db = visitor.db;
+        return upgrade.on_upgrade(move |socket| talk(socket, shared, Some(visitor.claims)));
     }
     if !shown.is_some_and(|shown| shared.lets_in(shown)) {
         return StatusCode::UNAUTHORIZED.into_response();

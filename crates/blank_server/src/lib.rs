@@ -4,6 +4,7 @@
 
 mod boot;
 mod calls;
+mod door;
 mod files;
 pub mod machine;
 mod manual;

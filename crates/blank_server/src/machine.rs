@@ -190,10 +190,6 @@ impl Machine {
         }
     }
 
-    pub(crate) fn remember(&self, account: Account) {
-        self.pending.lock().unwrap().push(account);
-    }
-
     pub(crate) fn take_pending(&self) -> Vec<Account> {
         std::mem::take(&mut *self.pending.lock().unwrap())
     }

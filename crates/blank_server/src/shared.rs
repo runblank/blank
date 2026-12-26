@@ -270,13 +270,6 @@ impl Shared {
             .is_some_and(|machine| machine.is_denied(sub))
     }
 
-    /// Keeps an account for claiming the workspace as soon as it is open.
-    pub(crate) fn machine_remember(&self, account: Account) {
-        if let Some(machine) = &self.machine {
-            machine.remember(account);
-        }
-    }
-
     /// Says that the person with `claims` is signed in.
     pub(crate) fn machine_signed_in(&self, claims: &Claims) {
         if self.local.set_account(standing_of_claims(claims)) {
