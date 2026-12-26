@@ -440,6 +440,7 @@ impl Running {
         };
         command
             .arg(signal)
+            .arg("--")
             .arg(format!("-{}", self.group))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -620,6 +621,7 @@ fn stop_probe(user: &str, child: &mut Child, group: Option<i32>) {
     if let Some(group) = group {
         let _ = Command::new("/bin/kill")
             .arg("-KILL")
+            .arg("--")
             .arg(format!("-{group}"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -632,6 +634,7 @@ fn stop_probe(user: &str, child: &mut Child, group: Option<i32>) {
         command
             .arg("/bin/kill")
             .arg("-KILL")
+            .arg("--")
             .arg(format!("-{group}"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
