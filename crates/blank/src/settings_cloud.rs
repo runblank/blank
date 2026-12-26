@@ -1,5 +1,7 @@
 //! Settings for a business on Cloud: its plan, its backups and export, and its people.
 
+use std::fmt;
+
 use blank_client::Plan;
 use blank_protocol::BackupsState;
 
@@ -129,5 +131,114 @@ pub fn export_file_name(
             return name;
         }
         number = number.saturating_add(1);
+    }
+}
+
+/// Where making a copy for export stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ExportState {
+    /// No export is under way.
+    #[default]
+    Idle,
+    /// The machine is making the copy.
+    Making,
+    /// The copy is being fetched into Downloads.
+    Downloading {
+        /// Bytes fetched so far.
+        done: u64,
+        /// Bytes in all.
+        total: u64,
+    },
+    /// The export stopped for a reason the row says in words.
+    Failed(ExportProblem),
+}
+
+/// Why an export did not finish.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportProblem {
+    /// The line to the machine broke.
+    Connection,
+    /// This computer has no room for the file.
+    ComputerFull,
+    /// The machine has no room to make a copy.
+    ServerFull,
+}
+
+/// What a Cloud action told the settings view it did, for its forms and toasts.
+#[derive(Clone, PartialEq, Eq)]
+pub enum CloudOutcomeKind {
+    /// An invitation was sent.
+    InviteSent,
+    /// The email address was not one Blank can invite.
+    InviteInvalidEmail,
+    /// The address is already on the list.
+    InviteDuplicate,
+    /// The card was refused while buying a seat to invite someone.
+    InviteCard,
+    /// The invite could not be sent.
+    InviteFailed,
+    /// The plan's seats were saved.
+    SeatsSaved,
+    /// The card was refused while changing seats.
+    SeatsCard,
+    /// Fewer seats were asked for than are in use.
+    SeatsInUse,
+    /// The seats could not be saved.
+    SeatsFailed,
+    /// The backup hour was saved.
+    BackupSaved,
+    /// The backup hour could not be saved.
+    BackupFailed,
+    /// A person was taken off; carries the words the toast uses for them.
+    PersonRemoved(String),
+    /// A pending invitation was cancelled.
+    InviteCancelled,
+    /// A person or invitation could not be taken off.
+    PersonRemoveFailed,
+    /// The billing page could not be opened.
+    BillingFailed,
+    /// The billing page is ready to open; carries its address.
+    BillingReady(String),
+    /// The export was saved in Downloads.
+    ExportSaved,
+}
+
+impl fmt::Debug for CloudOutcomeKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            CloudOutcomeKind::InviteSent => "InviteSent",
+            CloudOutcomeKind::InviteInvalidEmail => "InviteInvalidEmail",
+            CloudOutcomeKind::InviteDuplicate => "InviteDuplicate",
+            CloudOutcomeKind::InviteCard => "InviteCard",
+            CloudOutcomeKind::InviteFailed => "InviteFailed",
+            CloudOutcomeKind::SeatsSaved => "SeatsSaved",
+            CloudOutcomeKind::SeatsCard => "SeatsCard",
+            CloudOutcomeKind::SeatsInUse => "SeatsInUse",
+            CloudOutcomeKind::SeatsFailed => "SeatsFailed",
+            CloudOutcomeKind::BackupSaved => "BackupSaved",
+            CloudOutcomeKind::BackupFailed => "BackupFailed",
+            CloudOutcomeKind::PersonRemoved(_) => "PersonRemoved",
+            CloudOutcomeKind::InviteCancelled => "InviteCancelled",
+            CloudOutcomeKind::PersonRemoveFailed => "PersonRemoveFailed",
+            CloudOutcomeKind::BillingFailed => "BillingFailed",
+            CloudOutcomeKind::BillingReady(_) => "BillingReady(<hidden>)",
+            CloudOutcomeKind::ExportSaved => "ExportSaved",
+        };
+        f.write_str(name)
+    }
+}
+
+/// One finished Cloud action, numbered so a view acts on it once.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CloudOutcome {
+    /// The order in which it finished.
+    pub seq: u64,
+    /// What happened.
+    pub kind: CloudOutcomeKind,
+}
+
+impl fmt::Debug for CloudOutcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CloudOutcome({}, {:?})", self.seq, self.kind)
     }
 }
