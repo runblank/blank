@@ -445,56 +445,42 @@ impl Render for UpgradeView {
             .items_start()
             .gap(px(10.0))
             .pb(px(16.0));
-        match payment {
-            PaymentState::Waiting => {
-                go = go
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_body()
-                            .text_color(colors.soft)
-                            .child("Finish paying in your browser, then come back to this window."),
-                    )
-                    .child(
-                        div()
-                            .id("upgrade-cancel-focus")
-                            .track_focus(&self.cancel)
-                            .m(px(-1.0))
-                            .rounded(px(sizes::CORNER_CONTROL))
-                            .border_1()
-                            .border_color(ring(self.cancel.is_focused(window), colors))
-                            .key_context("CloudControl")
-                            .on_action(cx.listener(|this, _: &FormActivate, _, cx| {
-                                cx.stop_propagation();
-                                this.cancel_payment(cx);
-                            }))
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel_payment(cx)))
-                            .child(Button::new("upgrade-cancel", "Cancel").quiet()),
-                    );
-            }
-            PaymentState::Unreachable => {
-                go = go.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_body()
-                        .text_color(colors.bad)
-                        .child(
-                            "Blank could not open the payment page. Check your internet connection and try again.",
-                        ),
-                );
-            }
-            PaymentState::Ready => {
-                go = go.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_body()
-                        .text_color(colors.soft)
-                        .child("Cancel any time. No refunds."),
-                );
-            }
+        let (words, words_color) = match payment {
+            PaymentState::Waiting => (
+                "Finish paying in your browser, then come back to this window.",
+                colors.soft,
+            ),
+            PaymentState::Unreachable => (
+                "Blank could not open the payment page. Check your internet connection and try again.",
+                colors.bad,
+            ),
+            PaymentState::Ready => ("Cancel any time. No refunds.", colors.soft),
+        };
+        go = go.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_body()
+                .text_color(words_color)
+                .child(words),
+        );
+        if payment == PaymentState::Waiting {
+            go = go.child(
+                div()
+                    .id("upgrade-cancel-focus")
+                    .track_focus(&self.cancel)
+                    .m(px(-1.0))
+                    .rounded(px(sizes::CORNER_CONTROL))
+                    .border_1()
+                    .border_color(ring(self.cancel.is_focused(window), colors))
+                    .key_context("CloudControl")
+                    .on_action(cx.listener(|this, _: &FormActivate, _, cx| {
+                        cx.stop_propagation();
+                        this.cancel_payment(cx);
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_payment(cx)))
+                    .child(Button::new("upgrade-cancel", "Cancel").quiet()),
+            );
         }
         rows = rows.child(
             div()
