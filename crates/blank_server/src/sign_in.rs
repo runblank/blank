@@ -1,12 +1,11 @@
 //! How signing in to Blank stands, the attempts under way and the kept account.
 
 use std::{
-    io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
-use blank_account::{Service, Started};
+use blank_account::{KeptAccount, Service, Started};
 use blank_protocol::{AccountStanding, Method, SignInService, call};
 use serde::{Deserialize, Serialize};
 
@@ -236,47 +235,26 @@ impl SignIn {
 
 /// Reads the kept account from `folder`, or `None` when there is none that can be read.
 fn read_kept(folder: &Path) -> Option<Kept> {
-    let path = folder.join(KEPT_FILE);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(_) => {
-            tracing::warn!("the kept account file could not be read");
-            return None;
-        }
-    };
-    match serde_json::from_str::<Kept>(&text) {
-        Ok(kept) if !kept.refresh_token.is_empty() && !kept.id.is_empty() => Some(kept),
-        _ => {
-            tracing::warn!("the kept account file could not be read");
-            None
-        }
-    }
+    let kept = KeptAccount::load(folder.join(KEPT_FILE))?;
+    let account = kept.account()?;
+    Some(Kept {
+        refresh_token: kept.refresh_token()?,
+        id: account.id,
+        email: account.email,
+        name: account.name,
+    })
 }
 
 /// Writes the kept account to `folder` whole, through a file only its owner can read, and
 /// replaces any earlier one whole.
 fn write_kept(folder: &Path, kept: &Kept) -> std::io::Result<()> {
-    let bytes = serde_json::to_vec(kept).map_err(std::io::Error::other)?;
-    std::fs::create_dir_all(folder)?;
-    let path = folder.join(KEPT_FILE);
-    let temp = folder.join(format!(".{KEPT_FILE}.{}.tmp", std::process::id()));
-    let _ = std::fs::remove_file(&temp);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let written = (|| {
-        let mut file = options.open(&temp)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&temp, &path)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    written
+    let store = KeptAccount::at(folder.join(KEPT_FILE));
+    store.keep(
+        kept.refresh_token.clone(),
+        blank_account::Account {
+            id: kept.id.clone(),
+            email: kept.email.clone(),
+            name: kept.name.clone(),
+        },
+    )
 }
