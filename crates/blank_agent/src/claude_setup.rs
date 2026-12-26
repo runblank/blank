@@ -3,9 +3,9 @@
 use std::{
     fs::OpenOptions,
     io::{Read, Write},
-    os::unix::{fs::OpenOptionsExt, process::CommandExt},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -21,14 +21,8 @@ pub(crate) const INSTALL_WAIT: Duration = Duration::from_secs(15 * 60);
 /// How long an AI's own sign-in may take.
 pub(crate) const SIGN_IN_WAIT: Duration = Duration::from_secs(10 * 60);
 
-/// How long a process group gets to end after it is asked politely.
-const GROUP_PATIENCE: Duration = Duration::from_secs(3);
-
 /// How often a started program is checked for having ended.
 const STEP: Duration = Duration::from_millis(10);
-
-/// How often a process group is checked for having ended.
-const GROUP_STEP: Duration = Duration::from_millis(25);
 
 /// Installs Claude Code with Anthropic's own installer, or with `installer` when it is
 /// given. Blocks.
@@ -146,21 +140,21 @@ pub(crate) fn run_page(
         command.env_remove(name);
     }
     command.env("BROWSER", &helper);
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    command.process_group(0);
     crate::setup::add_program_folder(&mut command, program);
-    let mut child = match command.spawn() {
+    let mut child = match crate::programs::start(
+        command,
+        crate::programs::Pipes {
+            stdin: Stdio::piped(),
+            stdout: Stdio::piped(),
+            stderr: Stdio::piped(),
+        },
+    ) {
         Ok(child) => child,
         Err(_) => return SetupEnd::NotStarted,
     };
-    let group = child.id() as i32;
-    let (Some(stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin(), child.stdout(), child.stderr())
     else {
-        end_group(&mut child, group);
+        child.end();
         return SetupEnd::NotStarted;
     };
     handback.input(stdin);
@@ -169,7 +163,7 @@ pub(crate) fn run_page(
     let deadline = Instant::now() + wait;
     loop {
         if stop.stopped() {
-            end_group(&mut child, group);
+            child.end();
             return SetupEnd::Stopped;
         }
         if let Ok(bytes) = std::fs::read(&link_file)
@@ -191,12 +185,12 @@ pub(crate) fn run_page(
             }
             Ok(None) => {}
             Err(_) => {
-                end_group(&mut child, group);
+                child.end();
                 return SetupEnd::Failed;
             }
         }
         if Instant::now() >= deadline {
-            end_group(&mut child, group);
+            child.end();
             return SetupEnd::TookTooLong;
         }
         std::thread::sleep(STEP);
@@ -349,56 +343,6 @@ fn discard(mut stream: impl Read + Send + 'static) {
             }
         }
     }));
-}
-
-/// Ends a program together with everything it started in its process group: asks politely
-/// with TERM, ends the group for good with KILL when it is still there after 3 seconds, and
-/// takes the program's exit status so no dead program is left listed. If `/bin/kill` cannot
-/// be started, the program itself is killed instead.
-fn end_group(child: &mut Child, group: i32) {
-    let _ = kill_group(group, "-TERM");
-    let deadline = Instant::now() + GROUP_PATIENCE;
-    let mut reaped = false;
-    loop {
-        if !reaped {
-            match child.try_wait() {
-                Ok(Some(_)) => reaped = true,
-                Ok(None) => {}
-                Err(_) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    reaped = true;
-                }
-            }
-        }
-        if reaped && kill_group(group, "-0") == Some(false) {
-            return;
-        }
-        if Instant::now() >= deadline {
-            let _ = kill_group(group, "-KILL");
-            if !reaped {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            return;
-        }
-        std::thread::sleep(GROUP_STEP);
-    }
-}
-
-/// Tells the process group `group` to end with `signal`, or with `-0` asks whether it is
-/// still there. `/bin/kill` gets no input, its outputs go nowhere, and it is waited for.
-/// `None` when `/bin/kill` could not be started.
-fn kill_group(group: i32, signal: &str) -> Option<bool> {
-    Command::new("/bin/kill")
-        .arg(signal)
-        .arg(format!("-{group}"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok()
-        .map(|status| status.success())
 }
 
 /// Quotes `path` as one shell argument.
