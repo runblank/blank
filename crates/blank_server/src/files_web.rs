@@ -1,5 +1,6 @@
 //! The files of a business on a machine, answered over its public port.
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,6 +18,7 @@ use blank_core::file_field::{self, FILES_FOLDER};
 use blank_db::Database;
 use blank_protocol::{Notice, PROTOCOL_VERSION};
 use futures_util::StreamExt;
+use rand::{RngExt, distr::Alphanumeric};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -24,6 +26,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::{door::Visitor, pass::Role, shared::Shared};
 /// The path of the files' address.
 pub(crate) const PATH: &str = "/files";
+/// The folder outside the files folder where a save is written before it is put in place.
+const TEMP_FOLDER: &str = ".blank-files-tmp";
 #[derive(Deserialize)]
 struct Asked {
     protocol: Option<u32>,
@@ -33,9 +37,20 @@ struct Asked {
 }
 /// The routes for the files of a business on a machine.
 pub(crate) fn routes(folder: Option<PathBuf>) -> Router<Arc<Shared>> {
+    if let Some(folder) = &folder {
+        clean_leftovers(folder);
+    }
     Router::new()
         .route(PATH, get(get_file).head(head_file).put(put_file))
         .layer(Extension(folder))
+}
+fn clean_leftovers(workspace: &Path) {
+    let temp = workspace.join(TEMP_FOLDER);
+    if temp.exists()
+        && let Err(error) = fs::remove_dir_all(&temp)
+    {
+        tracing::warn!(reason = %format!("{error}"), "a temp file from an earlier run could not be removed");
+    }
 }
 fn error(status: StatusCode, code: &str) -> Response {
     let body = json!({ "error": code }).to_string();
@@ -254,6 +269,50 @@ async fn read_file(
     *response.body_mut() = Body::from_stream(stream);
     response
 }
+struct TempFile {
+    path: PathBuf,
+    file: tokio::fs::File,
+    kept: bool,
+}
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        if !self.kept {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+async fn new_temp(workspace: &Path) -> io::Result<TempFile> {
+    let folder = workspace.join(TEMP_FOLDER);
+    tokio::fs::create_dir_all(&folder).await?;
+    for _ in 0..8 {
+        let name: String = rand::rng()
+            .sample_iter(&Alphanumeric)
+            .take(24)
+            .map(char::from)
+            .collect();
+        let path = folder.join(name);
+        let opened = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .await;
+        match opened {
+            Ok(file) => {
+                return Ok(TempFile {
+                    path,
+                    file,
+                    kept: false,
+                });
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no temporary file",
+    ))
+}
 fn content_length(headers: &HeaderMap) -> Option<u64> {
     headers
         .get(header::CONTENT_LENGTH)?
@@ -322,10 +381,14 @@ async fn put_file(
     if !allowed {
         return error(StatusCode::FORBIDDEN, "read_only");
     }
-    let Ok(mut file) = tokio::fs::File::create(&found.path).await else {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+    let Ok(old_meta) = fs::metadata(&found.path) else {
+        return error(StatusCode::NOT_FOUND, "no_file");
     };
-    if let Err(status) = write_body(body, len, &mut file).await {
+    let mut temp = match new_temp(&workspace).await {
+        Ok(temp) => temp,
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "failed"),
+    };
+    if let Err(status) = write_body(body, len, &mut temp.file).await {
         let code = if status == StatusCode::BAD_REQUEST {
             "bad_body"
         } else {
@@ -333,10 +396,16 @@ async fn put_file(
         };
         return error(status, code);
     }
-    if file.sync_all().await.is_err() {
+    if temp.file.flush().await.is_err()
+        || temp.file.sync_all().await.is_err()
+        || tokio::fs::set_permissions(&temp.path, old_meta.permissions())
+            .await
+            .is_err()
+        || tokio::fs::rename(&temp.path, &found.path).await.is_err()
+    {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
     }
-    drop(file);
+    temp.kept = true;
     let Ok(new_meta) = fs::metadata(&found.path) else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
     };
