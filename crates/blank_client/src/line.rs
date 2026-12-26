@@ -235,6 +235,7 @@ impl Drop for Line {
 enum Left {
     Stop,
     Lost { fresh: bool },
+    Moved(Place),
     Ended(Reason),
 }
 
@@ -399,8 +400,12 @@ async fn run<P: Passes>(
                     PassAnswer::Place(new) => {
                         if new.address.trim_end_matches('/') != place.address.trim_end_matches('/')
                         {
-                            next_renew = SystemTime::now() + waits.renew_retry;
-                            continue;
+                            if connection::websocket_address(&new.address).is_none() {
+                                next_renew = SystemTime::now() + waits.renew_retry;
+                                continue;
+                            }
+                            close_talk(close.take(), talker).await;
+                            break Left::Moved(new);
                         }
                         let params = json!({"pass": &new.pass});
                         let answered = tokio::select! {
@@ -468,6 +473,16 @@ async fn run<P: Passes>(
                 if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
                     return;
                 }
+            }
+            Left::Moved(new) => {
+                if opened.elapsed() >= waits.open_reset {
+                    failed = 0;
+                }
+                let _ = updates.send(Update::Lost);
+                let _ = updates.send(Update::Trying {
+                    since: Instant::now(),
+                });
+                pending = Some(new);
             }
             Left::Ended(reason) => {
                 if updates.send(Update::Lost).is_err() {
@@ -546,5 +561,20 @@ mod tests {
         assert_eq!(waits.jittered(base, 0.0), Duration::from_millis(3200));
         assert_eq!(waits.jittered(base, 0.5), base);
         assert_eq!(waits.jittered(base, 1.0), Duration::from_millis(4800));
+    }
+
+    #[test]
+    fn a_short_pass_renews_halfway() {
+        let waits = Waits::default();
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        assert_eq!(
+            waits.renew_at(1_000_000 + 3600, now),
+            now + Duration::from_secs(3300)
+        );
+        assert_eq!(
+            waits.renew_at(1_000_000 + 400, now),
+            now + Duration::from_secs(200)
+        );
+        assert_eq!(waits.renew_at(1_000_000, now), now);
     }
 }
