@@ -5,6 +5,7 @@ use flate2::write::GzEncoder;
 use rand::RngExt;
 use rand::distr::Alphanumeric;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, PgConnection};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -508,6 +509,117 @@ fn run_pg_dump(place: &WorkspacePlace, snapshot: &str, out: &Path) -> Result<(),
     Ok(())
 }
 
+struct HashingReader<R> {
+    inner: R,
+    hasher: Sha256,
+}
+
+impl<R: Read> Read for HashingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buf)?;
+        self.hasher.update(&buf[..read]);
+        Ok(read)
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CopyFileList {
+    pub files: Vec<CopyFileEntry>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CopyFileEntry {
+    pub path: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+struct PlannedFile {
+    rel: String,
+    path: PathBuf,
+    bytes: u64,
+}
+
+fn scan_files(root: &Path) -> Result<Vec<PlannedFile>, CopyError> {
+    let mut out = Vec::new();
+    if !root.exists() {
+        return Ok(out);
+    }
+    walk_files(root, "", &mut out)?;
+    out.sort_by(|a, b| a.rel.cmp(&b.rel));
+    Ok(out)
+}
+
+fn walk_files(dir: &Path, prefix: &str, out: &mut Vec<PlannedFile>) -> Result<(), CopyError> {
+    let mut entries = fs::read_dir(dir)
+        .and_then(|listing| listing.collect::<Result<Vec<_>, _>>())
+        .map_err(|error| CopyError::Failed(format!("read {}: {error}", dir.display())))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let name = entry.file_name().into_string().map_err(|_| {
+            CopyError::Failed(format!("a file name in {} is not UTF-8", dir.display()))
+        })?;
+        let rel = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let kind = entry
+            .file_type()
+            .map_err(|error| CopyError::Failed(format!("look at files/{rel}: {error}")))?;
+        if kind.is_dir() {
+            walk_files(&entry.path(), &rel, out)?;
+        } else if kind.is_file() {
+            let bytes = entry
+                .metadata()
+                .map_err(|error| CopyError::Failed(format!("look at files/{rel}: {error}")))?
+                .len();
+            out.push(PlannedFile {
+                rel,
+                path: entry.path(),
+                bytes,
+            });
+        } else {
+            return Err(CopyError::Failed(format!(
+                "files/{rel} is not a regular file"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn append_hashed_file(
+    writer: &mut TarWriter,
+    name: &str,
+    path: &Path,
+    size: u64,
+) -> Result<String, CopyError> {
+    let file =
+        File::open(path).map_err(|error| CopyError::Failed(format!("open {name}: {error}")))?;
+    let mut reader = HashingReader {
+        inner: ExactReader {
+            inner: file,
+            left: size,
+        },
+        hasher: Sha256::new(),
+    };
+    let mut header = tar::Header::new_gnu();
+    header.set_size(size);
+    header.set_mode(0o644);
+    header.set_mtime(0);
+    header.set_entry_type(tar::EntryType::Regular);
+    writer
+        .append_data(&mut header, name, &mut reader)
+        .map_err(|error| CopyError::Failed(format!("write {name} into the copy: {error}")))?;
+    Ok(hex(&reader.hasher.finalize()))
+}
+
 impl Database {
     fn place(&self) -> Result<WorkspacePlace, CopyError> {
         let settings = {
@@ -627,6 +739,17 @@ impl Database {
         check_stop(stop)?;
         progress(CopyProgress::Records);
         let place = self.place()?;
+        let planned = scan_files(&place.state_dir.join("files"))?;
+        let file_bytes = planned
+            .iter()
+            .try_fold(0u64, |total, file| total.checked_add(file.bytes))
+            .ok_or_else(|| {
+                CopyError::Failed("the files are too many bytes to count".to_string())
+            })?;
+        let totals = CopyFiles {
+            count: planned.len() as u64,
+            bytes: file_bytes,
+        };
         let temp = temp_beside(path, "copy")?;
         let _cleanup = RemoveOnDrop(temp.clone());
         let dump = temp_beside(path, "dump")?;
@@ -650,8 +773,7 @@ impl Database {
                 .map_err(|error| CopyError::Failed(format!("read the roles: {error}")))??;
             drop(_guard);
             let tables = table_counts(&mut tx).await?;
-            let manifest =
-                manifest_of(self, &mut tx, tables, CopyFiles { count: 0, bytes: 0 }).await?;
+            let manifest = manifest_of(self, &mut tx, tables, totals).await?;
             let bytes = serde_json::to_vec(&manifest)
                 .map_err(|error| CopyError::Failed(format!("write the manifest: {error}")))?;
             append_bytes(&mut writer, "manifest.json", &bytes)?;
@@ -670,6 +792,28 @@ impl Database {
             append_file(&mut writer, "workspace.dump", &dump, size)?;
             Ok::<_, CopyError>(manifest)
         })?;
+        let total = planned.len() as u64;
+        progress(CopyProgress::Files { done: 0, total });
+        let mut records = Vec::with_capacity(planned.len());
+        for (index, file) in planned.into_iter().enumerate() {
+            check_stop(stop)?;
+            let name = format!("files/{}", file.rel);
+            let sha256 = append_hashed_file(&mut writer, &name, &file.path, file.bytes)?;
+            records.push(CopyFileEntry {
+                path: file.rel,
+                bytes: file.bytes,
+                sha256,
+            });
+            progress(CopyProgress::Files {
+                done: index as u64 + 1,
+                total,
+            });
+        }
+        check_stop(stop)?;
+        let list = CopyFileList { files: records };
+        let bytes = serde_json::to_vec(&list)
+            .map_err(|error| CopyError::Failed(format!("write files.json: {error}")))?;
+        append_bytes(&mut writer, "files.json", &bytes)?;
         finish_copy(writer, &temp, path)?;
         Ok(manifest)
     }
