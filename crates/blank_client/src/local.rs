@@ -65,6 +65,8 @@ pub struct Setup {
     /// The sign-in service the server asks people to sign in with. `None` asks for no
     /// sign-in.
     pub sign_in: Option<SignInService>,
+    /// A copy file to open in the place of what is here before the server opens anything.
+    pub open_copy: Option<PathBuf>,
 }
 
 /// A Blank server that runs as a process of its own for as long as this is kept.
@@ -133,6 +135,7 @@ impl LocalServer {
             agent: self.setup.agent.clone(),
             offered: self.setup.offered.clone(),
             sign_in: self.setup.sign_in.clone(),
+            open_copy: self.setup.open_copy.clone(),
         };
         let mut line = serde_json::to_string(&boot).context("write the server's first line")?;
         line.push('\n');
@@ -183,6 +186,11 @@ impl LocalServer {
     /// The process id of the child this server started.
     pub fn pid(&self) -> u32 {
         self.child.lock().unwrap().id()
+    }
+
+    /// Stops this server from being asked to open a copy again when it starts again.
+    pub fn forget_open_copy(&mut self) {
+        self.setup.open_copy = None;
     }
 
     /// What the server asks to be shown before it lets anyone in.

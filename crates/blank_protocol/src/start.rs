@@ -41,6 +41,9 @@ pub struct Boot {
     /// sign-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SignInService>,
+    /// A copy file to open in the place of what is here before the server opens anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_copy: Option<PathBuf>,
 }
 
 /// What the server writes to its standard output once it listens: one line of JSON.
