@@ -980,3 +980,72 @@ pub fn start_sending(file: &CloudFile) -> bool {
         .ok();
     true
 }
+
+/// Where a fetch writes before the working copy takes it, so the copy's place changes only
+/// under the lock and only when nothing newer is waiting to be sent.
+pub fn fetch_target(file: &CloudFile) -> PathBuf {
+    let parent = file.data.parent().unwrap_or_else(|| Path::new("."));
+    let name = file
+        .data
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    let serial = META_SERIAL.fetch_add(1, Ordering::Relaxed);
+    parent.join(format!(".{name}.{}.{serial}.blankpart", std::process::id()))
+}
+
+/// Moves a fetched file into the copy's place and records its version, unless the copy has
+/// changes the machine does not have yet or a send is under way. `target` is `None` when the
+/// machine said the copy was already the right version.
+pub fn finish_fetch(file: &CloudFile, target: Option<&Path>, version: Option<&str>) -> bool {
+    let state = lock();
+    let Some(active) = &state.active else {
+        if let Some(target) = target {
+            let _ = fs::remove_file(target);
+        }
+        return false;
+    };
+    if active.workspace != file.workspace {
+        if let Some(target) = target {
+            let _ = fs::remove_file(target);
+        }
+        return false;
+    }
+    let busy = state
+        .uploads
+        .get(&file.value)
+        .is_some_and(|upload| upload.running);
+    let meta = read_meta(&file.data);
+    if meta.unsent || busy {
+        if let Some(target) = target {
+            let _ = fs::remove_file(target);
+        }
+        return false;
+    }
+    if let Some(target) = target {
+        if file
+            .data
+            .parent()
+            .is_some_and(|parent| make_private(parent).is_err())
+        {
+            let _ = fs::remove_file(target);
+            return false;
+        }
+        if fs::rename(target, &file.data).is_err() {
+            let _ = fs::remove_file(&file.data);
+            if fs::rename(target, &file.data).is_err() {
+                let _ = fs::remove_file(target);
+                return false;
+            }
+        }
+    }
+    let mut next = meta;
+    if let Some(version) = version {
+        next.version = Some(version.to_string());
+    }
+    next.opened = now_secs();
+    next.at = Some(file.at.clone());
+    next.value = Some(file.value.clone());
+    next.unsent = false;
+    write_meta(&file.data, &next).is_ok()
+}
