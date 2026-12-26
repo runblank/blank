@@ -196,6 +196,45 @@ async fn make_login(
     Ok(())
 }
 
+/// Writes `name` on the login when its comment still holds `email`.
+async fn name_login(
+    tx: &mut Transaction<'_, Postgres>,
+    login: &str,
+    email: &str,
+    name: Option<&str>,
+) -> anyhow::Result<()> {
+    let Some(name) = name else {
+        return Ok(());
+    };
+    let comment: Option<String> = sqlx::query_scalar(
+        "SELECT shobj_description(r.oid, 'pg_authid') FROM pg_roles r WHERE r.rolname = $1",
+    )
+    .bind(login)
+    .fetch_optional(&mut **tx)
+    .await
+    .context("read the login's comment")?
+    .flatten();
+    if comment.as_deref() == Some(email) && comment.as_deref() != Some(name) {
+        sqlx::query("SET LOCAL ROLE org")
+            .execute(&mut **tx)
+            .await
+            .context("switch to org to name the login")?;
+        sqlx::query(AssertSqlSafe(format!(
+            "COMMENT ON ROLE {} IS {}",
+            quote_identifier(login),
+            quote_literal(name)
+        )))
+        .execute(&mut **tx)
+        .await
+        .context("write the person's name on the login")?;
+        sqlx::query("RESET ROLE")
+            .execute(&mut **tx)
+            .await
+            .context("switch back from org")?;
+    }
+    Ok(())
+}
+
 impl Database {
     /// The people of the workspace: the owner first, then the others in the order they
     /// were invited, each with their login, email, name and which kind of person they are.
@@ -416,47 +455,17 @@ impl Database {
                 .as_deref()
                 .map(str::trim)
                 .filter(|name| !name.is_empty());
-            let (kept_name, stored_email): (Option<String>, String) = sqlx::query_as(
+            let stored_email: String = sqlx::query_scalar(
                 "UPDATE blank_core.people \
                     SET name = coalesce($2, name), joined_at = coalesce(joined_at, now()) \
-                  WHERE login = $1 RETURNING name, email",
+                  WHERE login = $1 RETURNING email",
             )
             .bind(&login)
             .bind(name)
             .fetch_one(&mut *tx)
             .await
             .context("record the person coming in")?;
-            if let Some(name) = kept_name.as_deref().filter(|name| !name.is_empty()) {
-                let comment: Option<String> = sqlx::query_scalar(
-                    "SELECT shobj_description(r.oid, 'pg_authid') \
-                       FROM pg_roles r WHERE r.rolname = $1",
-                )
-                .bind(&login)
-                .fetch_optional(&mut *tx)
-                .await
-                .context("read the login's comment")?
-                .flatten();
-                if comment.as_deref() == Some(stored_email.as_str())
-                    && comment.as_deref() != Some(name)
-                {
-                    sqlx::query("SET LOCAL ROLE org")
-                        .execute(&mut *tx)
-                        .await
-                        .context("switch to org to name the login")?;
-                    sqlx::query(AssertSqlSafe(format!(
-                        "COMMENT ON ROLE {} IS {}",
-                        quote_identifier(&login),
-                        quote_literal(name)
-                    )))
-                    .execute(&mut *tx)
-                    .await
-                    .context("write the person's name on the login")?;
-                    sqlx::query("RESET ROLE")
-                        .execute(&mut *tx)
-                        .await
-                        .context("switch back from org")?;
-                }
-            }
+            name_login(&mut tx, &login, &stored_email, name).await?;
             tx.commit().await.context("commit the sign-in")?;
             Ok(login)
         })
