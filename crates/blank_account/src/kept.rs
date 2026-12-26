@@ -4,7 +4,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, SystemTime},
 };
 
 use serde::{Deserialize, Serialize};
@@ -56,7 +56,7 @@ struct CachedAccess {
     /// The access token.
     token: String,
     /// Until when it may still be handed out, or `None` when it is good for that call only.
-    fresh_until: Option<Instant>,
+    fresh_until: Option<SystemTime>,
 }
 
 /// One account kept in a file, or in memory when it has no file. Cheap to clone; no
@@ -188,15 +188,25 @@ impl KeptAccount {
     /// Hands out an access token for the kept account, renewing when it is no longer fresh.
     /// A new refresh token is written before the new access token is used.
     pub async fn access_token(&self, service: &Service) -> Result<String, AccessError> {
+        self.access(service, false).await
+    }
+
+    /// Renews the kept account now and hands out a new access token, even when the last one
+    /// is still fresh.
+    pub async fn renew_access(&self, service: &Service) -> Result<String, AccessError> {
+        self.access(service, true).await
+    }
+
+    async fn access(&self, service: &Service, renew: bool) -> Result<String, AccessError> {
         let seen = self.inner.state.lock().unwrap().generation;
         let _renewing = self.inner.renewing.lock().await;
-        {
+        if !renew {
             let state = self.inner.state.lock().unwrap();
             if let Some(access) = &state.access
                 && (state.generation != seen
                     || access
                         .fresh_until
-                        .is_some_and(|until| Instant::now() < until))
+                        .is_some_and(|until| SystemTime::now() < until))
             {
                 return Ok(access.token.clone());
             }
@@ -230,7 +240,7 @@ impl KeptAccount {
                     }
                 }
                 let fresh_until = renewal.expires_in.map(|seconds| {
-                    Instant::now() + Duration::from_secs(seconds.saturating_sub(RENEW_MARGIN))
+                    SystemTime::now() + Duration::from_secs(seconds.saturating_sub(RENEW_MARGIN))
                 });
                 state.access = Some(CachedAccess {
                     token: renewal.access.clone(),
@@ -243,7 +253,7 @@ impl KeptAccount {
                 self.forget();
                 Err(AccessError::SignInAgain)
             }
-            Err(Broken::Refused) => Err(AccessError::SignInAgain),
+            Err(Broken::Refused) => Err(AccessError::Unreachable),
             Err(Broken::Unreachable) => Err(AccessError::Unreachable),
         }
     }
