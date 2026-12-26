@@ -314,7 +314,7 @@ say "Writing the sudo rule."
 ensure_dir /etc/sudoers.d root root 0750
 sudo_tmp=/etc/sudoers.d/.blank.tmp
 cat > "$sudo_tmp" <<SUDO_TEXT
-Defaults:blank !requiretty
+Defaults:blank !requiretty, !use_pty, !syslog, !pam_session
 blank ALL=(blank-ai) NOPASSWD: ALL
 SUDO_TEXT
 chown root:root "$sudo_tmp"
