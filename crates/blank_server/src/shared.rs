@@ -14,21 +14,17 @@ use std::{
 use anyhow::Context;
 use blank_agent::{Handback, LookStop, SetupEnd, offers};
 use blank_core::{
-    AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep, SignInPage, Turn,
-    TurnPreview, TurnState,
+    AiSetup, AiStanding, AiState, FailedSetup, SetupFailure, SetupStep, SignInPage, Turn, TurnState,
 };
 use blank_db::{Account, Database, OwnerClaim};
 use blank_protocol::{
-    AccountStanding, Ais, Failure, LookAt, LookContent, LookSize, Notice, PictureAnswer,
-    SignInCode, SignInService, SignInUrl, Status, WorkspacePhase, code,
+    AccountStanding, Ais, Failure, Notice, SignInCode, SignInService, SignInUrl, Status,
+    WorkspacePhase, code,
 };
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{Notify, mpsc, watch};
 
-use crate::{
-    files::FileTurn, machine::Machine, pass::Claims, person::Person, sign_in::SignIn,
-    tried::TriedChanges,
-};
+use crate::{files::FileTurn, machine::Machine, pass::Claims, person::Person, sign_in::SignIn};
 
 /// Who asked one call of the server: their part, and the pass they came in with on a
 /// machine before their part is made.
@@ -367,11 +363,6 @@ impl Shared {
         }
     }
 
-    /// The changes that passed their trial, kept for a short time.
-    pub(crate) fn tried(&self) -> &TriedChanges {
-        self.local.tried()
-    }
-
     /// Begins keeping the files and editors for the request with this id.
     pub(crate) fn begin_file_turn(&self, turn: i64, context: &str) {
         let state = FileTurn::new(self.folder.as_deref(), context, turn);
@@ -406,17 +397,6 @@ impl Shared {
         for state in all {
             state.end();
         }
-    }
-
-    /// Asks a window to draw a picture of a screen, and waits at most fifteen seconds for
-    /// its answer. Gives the plain reason when no window is open or none answers in time.
-    pub(crate) async fn ask_picture(
-        &self,
-        screen: LookAt,
-        content: LookContent,
-        size: Option<LookSize>,
-    ) -> Result<PictureAnswer, String> {
-        self.local.ask_picture(screen, content, size).await
     }
 
     /// Begins signing in: answers where the browser should go, or fails plainly when this
@@ -1443,32 +1423,6 @@ impl Shared {
         }
     }
 
-    /// Sets the plan of the turn with this id, keeping the tick of a step whose name was
-    /// done before, and tells the app.
-    pub(crate) fn set_plan(&self, id: i64, names: Vec<String>) {
-        if self.local.set_plan(id, names) {
-            self.tell_status();
-        }
-    }
-    /// The preview of the turn with this id, when it has one.
-    pub(crate) fn turn_preview(&self, id: i64) -> Option<TurnPreview> {
-        self.local.turn_preview(id)
-    }
-    /// Puts `preview` on the turn with this id and tells the app.
-    pub(crate) fn set_preview(&self, id: i64, preview: TurnPreview) {
-        if self.local.set_preview(id, preview) {
-            self.tell_status();
-        }
-    }
-    /// Marks step `step`, counted from 1, of the plan of the turn with this id done, and
-    /// tells the app when one was ticked.
-    pub(crate) fn tick_step(&self, id: Option<i64>, step: i64) -> StepTicked {
-        let ticked = self.local.tick_step(id, step);
-        if matches!(ticked, StepTicked::Ticked) {
-            self.tell_status();
-        }
-        ticked
-    }
     /// Tells one person's windows where the server stands for them.
     pub(crate) fn tell_person(&self, person: &Person) {
         person.tell(Notice::Status(Box::new(

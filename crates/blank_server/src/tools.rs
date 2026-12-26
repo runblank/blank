@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::files::FileError;
 use crate::{
     manual,
+    person::Person,
     shared::{Shared, StepTicked},
     tried::Tried,
     tried::TriedChanges,
@@ -301,14 +302,14 @@ pub(crate) fn has(name: &str) -> bool {
 }
 
 /// Runs the tool named `name` with what it was called with. `actor` is the name the audit
-/// log gives to whoever uses the tool. `tried` is the server's store of tried changes.
+/// log gives to whoever uses the tool, and `person` is whose request it works for.
 pub(crate) async fn call(
     db: &Database,
     actor: &str,
     name: &str,
     given: Value,
-    tried: &TriedChanges,
     shared: &Shared,
+    person: &Person,
     turn: Option<i64>,
 ) -> Said {
     match name {
@@ -317,12 +318,12 @@ pub(crate) async fn call(
         "read" => read(db, given).await,
         "today" => today(db, given).await,
         "withdraw" => withdraw(db, actor, given).await,
-        "plan" => plan(given, shared, turn),
-        "try_change" => try_change(db, given, tried, shared, turn).await,
-        "propose_change" => propose_change(db, actor, given, tried).await,
+        "plan" => plan(given, shared, person, turn),
+        "try_change" => try_change(db, given, shared, person, turn).await,
+        "propose_change" => propose_change(db, actor, given, person.tried()).await,
         "propose_rows" => propose_rows(db, actor, given).await,
         "fact" => fact(db, actor, given).await,
-        "look" => look(db, given, tried, shared).await,
+        "look" => look(db, given, person).await,
         "file_tools" => file_tools(given, shared, turn).await,
         "file_tool" => file_tool(given, shared, turn).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
@@ -642,7 +643,7 @@ fn plan_takes() -> Value {
 
 /// Shows the person the plan of the turn this call belongs to, and keeps the tick of a
 /// step whose name was done before.
-fn plan(given: Value, shared: &Shared, turn: Option<i64>) -> Said {
+fn plan(given: Value, shared: &Shared, person: &Person, turn: Option<i64>) -> Said {
     let asked: PlanAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -655,7 +656,9 @@ fn plan(given: Value, shared: &Shared, turn: Option<i64>) -> Said {
         return Said::no("No request is under way, so Blank's tools are closed.");
     };
     let n = names.len();
-    shared.set_plan(turn, names);
+    if person.set_plan(turn, names) {
+        shared.tell_person(person);
+    }
     Said::yes(format!(
         "The person now sees these {n} steps. Give a step's number to try_change as step, \
          and Blank ticks it when that try passes."
@@ -921,10 +924,11 @@ fn optional_checks(checks: Option<Vec<CheckAsked>>) -> Result<Option<Vec<DryRunC
 async fn try_change(
     db: &Database,
     given: Value,
-    tried: &TriedChanges,
     shared: &Shared,
+    person: &Person,
     turn: Option<i64>,
 ) -> Said {
+    let tried = person.tried();
     let asked: ChangeAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -981,7 +985,7 @@ async fn try_change(
                 None => {
                     let has_rows = rows.is_some();
                     let number = tried.keep(Tried { up, down, rows });
-                    show_preview(db, tried, shared, turn, number).await;
+                    show_preview(db, shared, person, turn, number).await;
                     let mut text = format!(
                         "The change works, and its undo puts everything back.\n{}\nTried as \
                          {number}. To put it on Today call propose_change with tried set to \
@@ -994,7 +998,7 @@ async fn try_change(
                              {number} and the new part alone."
                         ));
                     }
-                    add_step(&mut text, shared, turn, step);
+                    add_step(&mut text, shared, person, turn, step);
                     Said::yes(text)
                 }
             },
@@ -1033,7 +1037,7 @@ async fn try_change(
             text.push_str(&format!(
                 "\nNothing new was tried, so there is no new number. Go on with {after}."
             ));
-            add_step(&mut text, shared, turn, step);
+            add_step(&mut text, shared, person, turn, step);
             return Said::yes(text);
         };
         let trial = match db
@@ -1067,7 +1071,7 @@ async fn try_change(
              built on {number}. If the rows are samples, go on with {after} and propose {after}: \
              the rows are then left out."
         ));
-        add_step(&mut text, shared, turn, step);
+        add_step(&mut text, shared, person, turn, step);
         return Said::yes(text);
     };
     let trial = match db
@@ -1092,7 +1096,7 @@ async fn try_change(
         down: join_scripts(&down, &kept.down),
         rows,
     });
-    show_preview(db, tried, shared, turn, number).await;
+    show_preview(db, shared, person, turn, number).await;
     let mut text = format!(
         "This part works on top of {after}, and its undo puts everything back as {after} \
          left it.\n{}\nTried as {number}: everything {after} stands for, and this part. To \
@@ -1106,7 +1110,7 @@ async fn try_change(
              and the new part alone."
         ));
     }
-    add_step(&mut text, shared, turn, step);
+    add_step(&mut text, shared, person, turn, step);
     Said::yes(text)
 }
 
@@ -1114,15 +1118,15 @@ async fn try_change(
 /// preview on the turn. A failure is logged and leaves the turn's preview as it was.
 async fn show_preview(
     db: &Database,
-    tried: &TriedChanges,
     shared: &Shared,
+    person: &Person,
     turn: Option<i64>,
     number: i64,
 ) {
     let Some(turn) = turn else {
         return;
     };
-    let Some(kept) = tried.get(number) else {
+    let Some(kept) = person.tried().get(number) else {
         tracing::warn!(
             turn,
             tried = number,
@@ -1130,8 +1134,12 @@ async fn show_preview(
         );
         return;
     };
-    match build_preview(db, shared, turn, &kept.up).await {
-        Ok(preview) => shared.set_preview(turn, preview),
+    match build_preview(db, person, turn, &kept.up).await {
+        Ok(preview) => {
+            if person.set_preview(turn, preview) {
+                shared.tell_person(person);
+            }
+        }
         Err(reason) => tracing::warn!(
             turn,
             tried = number,
@@ -1145,14 +1153,14 @@ async fn show_preview(
 /// which list or page is newest.
 async fn build_preview(
     db: &Database,
-    shared: &Shared,
+    person: &Person,
     turn: i64,
     up: &str,
 ) -> Result<TurnPreview, String> {
     let after = read_screen_in_trial(db, up, Screen::Today).await?;
     let lists = after.workspace.lists;
     let pages = after.workspace.pages;
-    let earlier = shared.turn_preview(turn);
+    let earlier = person.turn_preview(turn);
     let (earlier_newest, known_lists, known_pages) = match &earlier {
         Some(preview) => (
             preview.newest.clone(),
@@ -1306,11 +1314,21 @@ fn join_scripts(first: &str, second: &str) -> String {
 }
 
 /// Ticks a step of the turn's plan when `step` was given and adds what happened to `text`.
-fn add_step(text: &mut String, shared: &Shared, turn: Option<i64>, step: Option<i64>) {
+fn add_step(
+    text: &mut String,
+    shared: &Shared,
+    person: &Person,
+    turn: Option<i64>,
+    step: Option<i64>,
+) {
     let Some(step) = step else {
         return;
     };
-    let line = match shared.tick_step(turn, step) {
+    let ticked = person.tick_step(turn, step);
+    if matches!(ticked, StepTicked::Ticked) {
+        shared.tell_person(person);
+    }
+    let line = match ticked {
         StepTicked::Ticked => format!("Step {step} of your plan is ticked."),
         StepTicked::NoSuchStep => format!("Your plan has no step {step}, so none was ticked."),
         StepTicked::NoPlan => "You gave no plan, so no step was ticked.".to_string(),
@@ -2080,7 +2098,8 @@ fn is_month(text: &str) -> bool {
 }
 
 /// Shows the AI a picture of one screen, or why there is no picture.
-async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared) -> Said {
+async fn look(db: &Database, given: Value, person: &Person) -> Said {
+    let tried = person.tried();
     let asked: LookAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -2246,7 +2265,7 @@ async fn look(db: &Database, given: Value, tried: &TriedChanges, shared: &Shared
         },
     };
     let shows = picture_shows(&at, &content);
-    match shared.ask_picture(at, content, size).await {
+    match person.ask_picture(at, content, size).await {
         Ok(answer) => match (answer.png, answer.reason) {
             (Some(png), _) => {
                 let text = match answer.size.or(size) {

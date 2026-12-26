@@ -172,12 +172,13 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
     let said = {
         let _call = ToolCall::begin(shared, &person, turn);
         match begin(shared, &person, turn, name).await {
-            Ok(db) => tools::call(&db, &actor, name, given, shared.tried(), shared, turn).await,
+            Ok(db) => tools::call(&db, &actor, name, given, shared, &person, turn).await,
             Err(why) => Said::no(why),
         }
     };
     if said.changed {
         // Today has a new row. Every window reads it again.
+        shared.recheck_people().await;
         shared.tell(Notice::Changed);
     }
     // What the tool was called with and what it said stay out of the log.
