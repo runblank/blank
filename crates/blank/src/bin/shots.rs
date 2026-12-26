@@ -14153,6 +14153,7 @@ mod macos {
         .into_iter()
         .chain(cloud_scenes())
         .chain(c11_scenes())
+        .chain(c17c_scenes())
         .chain(c5_scenes())
         .collect()
     }
@@ -14365,6 +14366,136 @@ mod macos {
                 name: "window-moving-failed-other",
                 size: (1440.0, 900.0),
                 build: cloud_moving_failed_other,
+                hover: None,
+            },
+        ]
+    }
+
+    fn c17c_notice(plan: blank::plan::CloudPlan, window: &mut Window, cx: &mut App) -> AnyView {
+        let view = blank_window_standing(claude_ready(), window, cx);
+        view.update(cx, |view, cx| view.set_cloud_plan(plan, cx));
+        view.into()
+    }
+
+    fn c17c_not_moved(window: &mut Window, cx: &mut App) -> AnyView {
+        c17c_notice(blank::plan::CloudPlan::NotMoved, window, cx)
+    }
+
+    fn c17c_moved(window: &mut Window, cx: &mut App) -> AnyView {
+        c17c_notice(blank::plan::CloudPlan::Moved, window, cx)
+    }
+
+    fn c17c_plan(plan: blank::plan::CloudPlan, window: &mut Window, cx: &mut App) -> AnyView {
+        let standing = claude_ready();
+        let view = blank_window_standing(standing.clone(), window, cx);
+        view.update(cx, |view, cx| view.set_cloud_plan(plan, cx));
+        open_window_settings(&view, &standing, cx);
+        view.into()
+    }
+
+    fn c17c_plan_not_moved(window: &mut Window, cx: &mut App) -> AnyView {
+        c17c_plan(blank::plan::CloudPlan::NotMoved, window, cx)
+    }
+
+    fn c17c_plan_moved(window: &mut Window, cx: &mut App) -> AnyView {
+        c17c_plan(blank::plan::CloudPlan::Moved, window, cx)
+    }
+
+    fn c17c_moving_failure(
+        reason: blank::moving::MovingFailure,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let view = cloud_moving_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.set_moving_step(blank::moving::MovingStep::Checking, cx);
+            view.fail_moving(reason, cx);
+        });
+        view.into()
+    }
+
+    fn c17c_slow(window: &mut Window, cx: &mut App) -> AnyView {
+        c17c_moving_failure(blank::moving::MovingFailure::Slow, window, cx)
+    }
+
+    fn c17c_full(window: &mut Window, cx: &mut App) -> AnyView {
+        c17c_moving_failure(blank::moving::MovingFailure::Full, window, cx)
+    }
+
+    fn c17c_scenes() -> Vec<Scene> {
+        let full = (1440.0, 900.0);
+        let small = (640.0, 420.0);
+        vec![
+            Scene {
+                name: "window-cloud-not-moved",
+                size: full,
+                build: c17c_not_moved,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-moved",
+                size: full,
+                build: c17c_moved,
+                hover: None,
+            },
+            Scene {
+                name: "window-settings-paid-not-moved",
+                size: full,
+                build: c17c_plan_not_moved,
+                hover: None,
+            },
+            Scene {
+                name: "window-settings-paid-moved",
+                size: full,
+                build: c17c_plan_moved,
+                hover: None,
+            },
+            Scene {
+                name: "window-moving-failed-slow",
+                size: full,
+                build: c17c_slow,
+                hover: None,
+            },
+            Scene {
+                name: "window-moving-failed-full",
+                size: full,
+                build: c17c_full,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-not-moved-small",
+                size: small,
+                build: c17c_not_moved,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-moved-small",
+                size: small,
+                build: c17c_moved,
+                hover: None,
+            },
+            Scene {
+                name: "window-settings-paid-not-moved-small",
+                size: small,
+                build: c17c_plan_not_moved,
+                hover: None,
+            },
+            Scene {
+                name: "window-settings-paid-moved-small",
+                size: small,
+                build: c17c_plan_moved,
+                hover: None,
+            },
+            Scene {
+                name: "window-moving-failed-slow-small",
+                size: small,
+                build: c17c_slow,
+                hover: None,
+            },
+            Scene {
+                name: "window-moving-failed-full-small",
+                size: small,
+                build: c17c_full,
                 hover: None,
             },
         ]
