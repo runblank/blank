@@ -460,8 +460,9 @@ pub struct BackupsState {
     pub last: Option<String>,
 }
 
-/// A fresh copy of the whole business, ready to download.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A fresh copy of the whole business, ready to download. It has no `Debug`, so that the
+/// export's id is never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportReady {
     pub export: String,
     pub bytes: u64,
