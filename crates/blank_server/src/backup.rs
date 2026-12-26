@@ -101,6 +101,7 @@ pub(crate) struct Inner {
     pub(crate) newest: Mutex<NewestState>,
     pub(crate) exports: Exports,
     pub(crate) copy_stop: Mutex<Option<CopyStop>>,
+    worker: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 /// Creates `path` with `mode` and removes everything inside it.
@@ -307,7 +308,7 @@ impl Backups {
         service: Option<crate::machine::Service>,
         state_dir: PathBuf,
         workspace: String,
-    ) -> anyhow::Result<Backups> {
+    ) -> anyhow::Result<Arc<Backups>> {
         fs::create_dir_all(&state_dir)?;
         let copies_dir = state_dir.join("copies");
         empty_dir(&copies_dir)?;
@@ -325,8 +326,38 @@ impl Backups {
             newest: Mutex::new(NewestState::Unknown),
             exports: Exports::default(),
             copy_stop: Mutex::new(None),
+            worker: Mutex::new(None),
         });
-        Ok(Backups { inner })
+        let backups = Arc::new(Backups { inner });
+        let worker = backups.spawn_worker();
+        *backups.inner.worker.lock().unwrap() = Some(worker);
+        if backups.inner.store.is_some() {
+            let scheduled = backups.clone();
+            tokio::spawn(async move { crate::schedule::work(scheduled).await });
+        }
+        Ok(backups)
+    }
+
+    /// Stops the job and its schedule, waiting up to nine seconds for the job to end, and
+    /// removes its socket and copy files.
+    pub(crate) async fn shutdown(&self) {
+        self.inner.stop.stop();
+        if let Some(copy_stop) = self.inner.copy_stop.lock().unwrap().take() {
+            copy_stop.stop();
+        }
+        self.wake_job_waiters();
+        let handle = self.inner.worker.lock().unwrap().take();
+        if let Some(mut handle) = handle
+            && tokio::time::timeout(Duration::from_secs(9), &mut handle)
+                .await
+                .is_err()
+        {
+            handle.abort();
+            let _ = handle.await;
+        }
+        self.inner.exports.clear();
+        self.cleanup_copies();
+        let _ = fs::remove_file(self.inner.state_dir.join(COPY_SOCKET));
     }
 
     /// The store the machine sends copies to, when it has one.
@@ -434,6 +465,11 @@ impl Backups {
     /// Wakes the schedule to ask whether a copy is due now.
     pub(crate) fn wake_schedule(&self) {
         self.inner.schedule_wake.notify_one();
+    }
+
+    /// Wakes the worker so it notices that the job was told to stop.
+    pub(crate) fn wake_job_waiters(&self) {
+        self.inner.wake.notify_one();
     }
 
     /// Makes a copy and sends it to the store, keeping what is known of the newest copy
