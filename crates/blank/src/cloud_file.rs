@@ -378,6 +378,7 @@ struct Global {
 }
 
 static STATE: Mutex<Global> = Mutex::new(Global { active: None });
+static CHANGED: AtomicU64 = AtomicU64::new(0);
 
 /// Locks the shared state even when a panic left it poisoned.
 fn lock() -> MutexGuard<'static, Global> {
@@ -447,4 +448,66 @@ pub fn file_for(at: &SheetRef, value: &str) -> Option<CloudFile> {
         data,
         machine,
     })
+}
+/// A copy made from a file found by walking a workspace's copy folder, with its value read
+/// from its place there.
+pub fn file_from_path(workspace: &str, folder: &Path, data: &Path, machine: Machine) -> CloudFile {
+    let value = data
+        .strip_prefix(folder)
+        .map(|relative| {
+            relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .unwrap_or_default();
+    let meta = read_meta(data);
+    let at = meta.at.unwrap_or_else(|| SheetRef {
+        kind: String::new(),
+        key: String::new(),
+    });
+    CloudFile {
+        workspace: workspace.to_string(),
+        at,
+        name: name_of(&value),
+        value,
+        folder: folder.to_path_buf(),
+        data: data.to_path_buf(),
+        machine,
+    }
+}
+
+/// A stored value's file name.
+pub fn name_of(value: &str) -> String {
+    blank_core::file_field::file_name(value)
+}
+
+/// Puts every unsent copy under `root` into Downloads and removes all copies. Answers how
+/// many files were put into Downloads. A copy whose changes could not be saved stays.
+pub fn leave_all(root: &Path) -> usize {
+    clear();
+    let mut saved = 0;
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                saved += flush_and_remove(&path);
+            } else {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+    let _ = fs::remove_dir(root);
+    saved
+}
+
+/// Tells the open copies that the machine said something changed.
+pub fn note_changed() {
+    CHANGED.fetch_add(1, Ordering::SeqCst);
+}
+
+/// How many times the machine has said something changed.
+pub fn changed_generation() -> u64 {
+    CHANGED.load(Ordering::SeqCst)
 }
