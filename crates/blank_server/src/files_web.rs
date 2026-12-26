@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use axum::{
     Extension, Router,
@@ -29,6 +30,10 @@ use crate::{door::Visitor, pass::Role, shared::Shared};
 pub(crate) const PATH: &str = "/files";
 /// The folder outside the files folder where a save is written before it is put in place.
 const TEMP_FOLDER: &str = ".blank-files-tmp";
+/// The room that must be left on the disk after a file is written.
+const LEAST_FREE: u64 = 1024 * 1024 * 1024;
+/// How long a body may stand still before its save is given up.
+const STILL: Duration = Duration::from_secs(60);
 /// The writers' lock for each file.
 static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
 fn file_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
@@ -346,14 +351,36 @@ fn content_length(headers: &HeaderMap) -> Option<u64> {
         .parse()
         .ok()
 }
+fn has_room(workspace: &Path, bytes: u64) -> bool {
+    #[cfg(unix)]
+    {
+        match rustix::fs::statvfs(workspace) {
+            Ok(stats) => {
+                let free = stats.f_bavail.saturating_mul(stats.f_frsize);
+                free >= LEAST_FREE.saturating_add(bytes)
+            }
+            Err(_) => true,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (workspace, bytes);
+        true
+    }
+}
 async fn write_body(
     body: Body,
     expected: u64,
     file: &mut tokio::fs::File,
+    workspace: &Path,
 ) -> Result<(), StatusCode> {
     let mut stream = body.into_data_stream();
     let mut total = 0u64;
-    while let Some(chunk) = stream.next().await {
+    loop {
+        let next = tokio::time::timeout(STILL, stream.next())
+            .await
+            .map_err(|_| StatusCode::REQUEST_TIMEOUT)?;
+        let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|_| StatusCode::BAD_REQUEST)?;
         total = total
             .checked_add(chunk.len() as u64)
@@ -361,9 +388,15 @@ async fn write_body(
         if total > expected {
             return Err(StatusCode::BAD_REQUEST);
         }
-        file.write_all(&chunk)
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if !has_room(workspace, 0) {
+            return Err(StatusCode::INSUFFICIENT_STORAGE);
+        }
+        if let Err(error) = file.write_all(&chunk).await {
+            if error.raw_os_error() == Some(28) {
+                return Err(StatusCode::INSUFFICIENT_STORAGE);
+            }
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        }
     }
     if total != expected {
         return Err(StatusCode::BAD_REQUEST);
@@ -414,15 +447,19 @@ async fn put_file(
     if !if_match_holds(&headers, &format!("\"{old_version}\"")) {
         return error(StatusCode::PRECONDITION_FAILED, "changed");
     }
+    if !has_room(&workspace, len) {
+        return error(StatusCode::INSUFFICIENT_STORAGE, "full");
+    }
     let mut temp = match new_temp(&workspace).await {
         Ok(temp) => temp,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "failed"),
     };
-    if let Err(status) = write_body(body, len, &mut temp.file).await {
-        let code = if status == StatusCode::BAD_REQUEST {
-            "bad_body"
-        } else {
-            "failed"
+    if let Err(status) = write_body(body, len, &mut temp.file, &workspace).await {
+        let code = match status {
+            StatusCode::BAD_REQUEST => "bad_body",
+            StatusCode::REQUEST_TIMEOUT => "slow_body",
+            StatusCode::INSUFFICIENT_STORAGE => "full",
+            _ => "failed",
         };
         return error(status, code);
     }
