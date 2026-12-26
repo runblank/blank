@@ -39,6 +39,7 @@ use crate::{
     list::{ListEvent, ListNotice, ListView, page_count},
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
     page::{PageEvent, PageView},
+    plan::Prices,
     settings::{
         AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsValues, SettingsView,
         SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
@@ -179,6 +180,8 @@ pub struct BlankWindow {
     sheets: Vec<OpenSheet>,
     /// Settings, when it is open over what the window shows.
     settings: Option<ShownSettings>,
+    /// The prices for Cloud, once the service has given them.
+    prices: Option<Prices>,
     /// The file shown in the editor view, when one is.
     file: Option<ShownFile>,
     /// A file handed to the window on the sign-in screen, shown once the person is signed in.
@@ -362,6 +365,7 @@ impl BlankWindow {
             list_notices: None,
             sheets: Vec::new(),
             settings: None,
+            prices: None,
             file: None,
             waiting_file: None,
             waiting_new_file: None,
@@ -1149,6 +1153,7 @@ impl BlankWindow {
                 (false, false, None, None)
             };
             SettingsValues {
+                prices: self.prices,
                 connected,
                 ai: if connected {
                     store.ai().map(ai_details)
@@ -1180,6 +1185,7 @@ impl BlankWindow {
                 (false, false, None, None)
             };
             SettingsValues {
+                prices: self.prices,
                 connected,
                 ai,
                 account: None,
@@ -1575,6 +1581,7 @@ impl BlankWindow {
     fn settings_event(&mut self, event: &SettingsEvent, cx: &mut Context<Self>) {
         match event {
             SettingsEvent::Back => self.close_settings(cx),
+            SettingsEvent::Upgrade => {}
             SettingsEvent::CheckForUpdates => self.check_for_updates(cx),
             SettingsEvent::Restart => self.restart_into_update(cx),
             SettingsEvent::CheckAgain => {

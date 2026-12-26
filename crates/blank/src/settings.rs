@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use crate::ai_logo::ai_logo;
+use crate::plan::Prices;
 use crate::store::Store;
 use crate::update::{UpdatePhase, UpdateStatus};
 
@@ -88,6 +89,8 @@ pub enum SettingsEvent {
     CheckForUpdates,
     /// `Restart` was clicked.
     Restart,
+    /// `Upgrade` was clicked.
+    Upgrade,
 }
 
 /// A small bordered label shown beside a name or version.
@@ -179,6 +182,8 @@ impl fmt::Debug for AccountDetails {
 /// The values the Settings view shows, given again whenever the store changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsValues {
+    /// The prices for Cloud, when they are known and the upgrade is offered.
+    pub prices: Option<Prices>,
     /// Whether Blank is connected to its server.
     pub connected: bool,
     /// How the AI stands, once the server has said.
@@ -381,6 +386,7 @@ impl SettingsView {
         Self {
             back: back.into(),
             values: SettingsValues {
+                prices: None,
                 connected: false,
                 ai: None,
                 account: None,
@@ -991,6 +997,40 @@ impl SettingsView {
             block = block.child(self.effort_row(cx));
         }
         Some(block)
+    }
+
+    /// The `Plan` heading and row, when prices are known and the upgrade is offered.
+    fn plan_section(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let prices = self.values.prices?;
+        if !prices.open {
+            return None;
+        }
+        let colors = cx.theme().colors;
+        let words = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_strong().text_color(colors.ink).child("Free"))
+            .child(
+                div()
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child("One person, on this computer."),
+            );
+        let upgrade = Button::new("settings-upgrade", "Upgrade")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Upgrade)));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .child(self.part_heading("Plan", cx))
+                .child(
+                    self.choice_row_base(cx)
+                        .child(words)
+                        .child(div().flex_none().child(upgrade)),
+                ),
+        )
     }
 
     /// The `Window` row: light or dark.
@@ -1838,9 +1878,11 @@ impl Render for SettingsView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .child(your_ai_heading)
-            .children(self.offered_rows(cx));
+            .track_scroll(&self.scroll);
+        if let Some(plan) = self.plan_section(cx) {
+            body = body.child(plan);
+        }
+        body = body.child(your_ai_heading).children(self.offered_rows(cx));
         if self.shows_several()
             && let Some(line) = self.pick_failure_line(cx)
         {

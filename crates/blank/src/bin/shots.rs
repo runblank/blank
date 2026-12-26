@@ -2908,6 +2908,7 @@ mod macos {
         checking: bool,
     ) -> SettingsValues {
         SettingsValues {
+            prices: None,
             connected: true,
             ai: Some(AiDetails {
                 name: name.to_string(),
@@ -4002,6 +4003,7 @@ mod macos {
             settings_view(
                 cx,
                 SettingsValues {
+                    prices: None,
                     connected: false,
                     ai: None,
                     account: None,
@@ -4018,6 +4020,7 @@ mod macos {
             settings_view(
                 cx,
                 SettingsValues {
+                    prices: None,
                     connected: true,
                     ai: None,
                     account: None,
@@ -4275,6 +4278,7 @@ mod macos {
         values.push(row);
         // 20. Signing in is under way and nothing is known about the AI.
         values.push(SettingsValues {
+            prices: None,
             connected: true,
             ai: None,
             account: None,
