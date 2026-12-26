@@ -2,13 +2,11 @@
 //! protocol. The app starts it as a process of its own, and stops it by closing its
 //! standard input.
 
-#[allow(dead_code)]
 mod backup;
 mod boot;
 mod calls;
 mod commands;
 mod door;
-#[allow(dead_code)]
 mod export;
 mod files;
 mod files_web;
@@ -17,11 +15,9 @@ mod manual;
 mod mcp;
 pub mod pass;
 mod person;
-#[allow(dead_code)]
 mod schedule;
 mod shared;
 mod sign_in;
-#[allow(dead_code)]
 mod store;
 mod tools;
 mod tried;

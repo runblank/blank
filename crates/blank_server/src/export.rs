@@ -37,7 +37,6 @@ struct Kept {
     id: String,
     path: PathBuf,
     bytes: u64,
-    made_at: String,
     expires: Instant,
 }
 
@@ -57,7 +56,6 @@ impl Exports {
                 id: id.clone(),
                 path: path.clone(),
                 bytes,
-                made_at: made_at.clone(),
                 expires,
             })
         };

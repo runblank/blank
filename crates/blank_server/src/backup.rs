@@ -179,6 +179,16 @@ async fn answer_copy_command(stream: tokio::net::UnixStream, backups: Arc<Backup
     let _ = writing.write_all(b"\n").await;
 }
 
+/// Asks the running server for a copy to the store right away, for another part of the
+/// server to call after a business has moved in.
+#[allow(dead_code)]
+pub(crate) async fn copy_now(shared: &Arc<Shared>) -> Result<(), String> {
+    let Some(backups) = shared.backups() else {
+        return Err("there is no copy store on this machine".to_string());
+    };
+    backups.request_copy().await
+}
+
 /// A fresh name for a copy file or an export.
 pub(crate) fn random_name(prefix: &str) -> String {
     let suffix: String = rand::rng()
@@ -409,12 +419,7 @@ impl Backups {
         let _ = fs::remove_file(self.inner.state_dir.join(COPY_SOCKET));
     }
 
-    /// The store the machine sends copies to, when it has one.
-    pub(crate) fn store(&self) -> Option<&Store> {
-        self.inner.store.as_ref()
-    }
-
-    /// What is known of the newest copy in the store.
+    /// When the newest copy in the store was made, when that is known.
     pub(crate) fn newest_state(&self) -> NewestState {
         self.inner.newest.lock().unwrap().clone()
     }
@@ -504,11 +509,6 @@ impl Backups {
         receiver
             .await
             .unwrap_or_else(|_| Err("the copy job stopped".to_string()))
-    }
-
-    /// Wakes the job because something is waiting for it.
-    pub(crate) fn wake_job(&self) {
-        self.inner.wake.notify_one();
     }
 
     /// Wakes the schedule to ask whether a copy is due now.
