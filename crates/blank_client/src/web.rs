@@ -1,14 +1,18 @@
 //! Carrying files and small questions over HTTPS to a machine, or to the store.
 
 use std::{
-    fs, io,
+    fs::{self, File, OpenOptions},
+    io::{self, Seek, SeekFrom, Write},
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt as _;
 
 use blank_account::allowed;
 use reqwest::{
@@ -19,6 +23,7 @@ use reqwest::{
     },
 };
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 
 use tokio::sync::{Mutex as AsyncMutex, oneshot};
 
@@ -914,4 +919,116 @@ pub fn backoff_wait(waits: &Waits, failed: usize) -> Duration {
     let roll = rand::rng().random::<f64>();
     let factor = (1.0 - waits.spread + roll * 2.0 * waits.spread).max(0.0);
     base.mul_f64(factor)
+}
+
+/// Keeps temporary file names apart within one process.
+static TEMP_SERIAL: AtomicU64 = AtomicU64::new(0);
+
+/// A fetch into a temporary file beside its place.
+pub struct Download {
+    pub to: PathBuf,
+    pub if_none_match: Option<String>,
+    sha256: Option<String>,
+    pub stall: Duration,
+    pub waits: Waits,
+    pub timeouts: Timeouts,
+    pub stop: Stop,
+    pub temp: Option<TempFile>,
+    pub file: Option<File>,
+    pub offset: u64,
+    pub best: u64,
+    pub total: Option<u64>,
+    pub etag: Option<String>,
+    pub hash: Option<Sha256>,
+    pub last_gain: Instant,
+    pub failed: usize,
+    pub received: bool,
+    pub reporter: Reporter,
+}
+
+impl Download {
+    pub fn new(request: &Fetch) -> Download {
+        Download {
+            to: request.to.clone(),
+            if_none_match: request.if_none_match.clone(),
+            sha256: request.sha256.clone(),
+            stall: request.stall,
+            waits: request.waits.clone(),
+            timeouts: request.timeouts,
+            stop: request.stop.clone(),
+            temp: None,
+            file: None,
+            offset: 0,
+            best: 0,
+            total: None,
+            etag: None,
+            hash: request.sha256.as_ref().map(|_| Sha256::new()),
+            last_gain: Instant::now(),
+            failed: 0,
+            received: false,
+            reporter: Reporter::new(request.progress.clone()),
+        }
+    }
+
+    pub fn open_temp(&mut self) -> Result<(), WebError> {
+        if self.temp.is_some() {
+            return Ok(());
+        }
+        let folder = self
+            .to
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        fs::create_dir_all(&folder).map_err(map_io)?;
+        for _ in 0..16 {
+            let serial = TEMP_SERIAL.fetch_add(1, Ordering::Relaxed);
+            let path = folder.join(format!(".{}.{}.blankpart", std::process::id(), serial));
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            options.mode(0o600);
+            match options.open(&path) {
+                Ok(file) => {
+                    self.temp = Some(TempFile { path, armed: true });
+                    self.file = Some(file);
+                    return Ok(());
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(map_io(error)),
+            }
+        }
+        Err(WebError::WriteFailed)
+    }
+
+    /// Starts again from the first byte, keeping what says which file it is unless it is
+    /// another file.
+    pub fn restart(&mut self, new_file: bool) -> Result<(), WebError> {
+        if let Some(file) = &mut self.file {
+            file.set_len(0).map_err(map_io)?;
+            file.seek(SeekFrom::Start(0)).map_err(map_io)?;
+        }
+        self.offset = 0;
+        self.hash = self.sha256.as_ref().map(|_| Sha256::new());
+        if new_file {
+            self.etag = None;
+            self.total = None;
+            self.best = 0;
+            self.last_gain = Instant::now();
+        }
+        Ok(())
+    }
+
+    pub fn write_chunk(&mut self, chunk: &[u8]) -> Result<(), WebError> {
+        let file = self.file.as_mut().ok_or(WebError::WriteFailed)?;
+        file.write_all(chunk).map_err(map_io)?;
+        self.offset += chunk.len() as u64;
+        if !chunk.is_empty() {
+            self.received = true;
+        }
+        if let Some(hash) = &mut self.hash {
+            hash.update(chunk);
+        }
+        Ok(())
+    }
 }
