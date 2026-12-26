@@ -575,6 +575,11 @@ impl Store {
         local_has_something(self)
     }
 
+    /// Whether this account pays for a Cloud workspace of its own.
+    pub fn pays_cloud(&self) -> bool {
+        self.moving_up.paid.is_some()
+    }
+
     /// What the app says about a plan this account already pays for, once the machine has
     /// said whether it holds a business and there is something on this computer.
     pub fn cloud_plan(&self) -> Option<CloudPlan> {

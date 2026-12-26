@@ -43,7 +43,7 @@ use crate::{
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
     moving::{MovingEvent, MovingFailure, MovingState, MovingStep, MovingView},
     page::{PageEvent, PageView},
-    plan::{PaymentState, Prices, UpgradeState},
+    plan::{CloudPlan, PaymentState, Prices, UpgradeState},
     settings::{
         AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsValues, SettingsView,
         SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
@@ -292,6 +292,8 @@ pub struct BlankWindow {
     cloud_notice_preview: Option<CloudNotice>,
     /// An opening screen the picture tool puts in place of Today without a store.
     cloud_opening_preview: Option<CloudOpening>,
+    /// What Cloud holds for a paid window without a store. The picture tool uses this.
+    cloud_plan_preview: Option<CloudPlan>,
     /// The move this window last answered the store about saving its open file for.
     pub(crate) move_checked: u64,
 }
@@ -449,6 +451,7 @@ impl BlankWindow {
             _ended_events: None,
             cloud_notice_preview: None,
             cloud_opening_preview: None,
+            cloud_plan_preview: None,
             move_checked: 0,
         }
     }
@@ -598,6 +601,12 @@ impl BlankWindow {
         cx.notify();
     }
 
+    /// Puts what Cloud holds on a paid window without a store. The picture tool uses this.
+    pub fn set_cloud_plan(&mut self, plan: CloudPlan, cx: &mut Context<Self>) {
+        self.cloud_plan_preview = Some(plan);
+        cx.notify();
+    }
+
     /// Puts `opening` in place of Today on a window without a store. The picture tool uses
     /// this.
     pub fn set_cloud_opening(&mut self, opening: CloudOpening, cx: &mut Context<Self>) {
@@ -627,6 +636,16 @@ impl BlankWindow {
             self._ended_events = Some(events);
         }
         cx.notify();
+    }
+
+    /// What the top bar and Settings say about a plan this account pays for.
+    fn cloud_plan(&self, cx: &App) -> Option<CloudPlan> {
+        if let Some(plan) = self.cloud_plan_preview {
+            return Some(plan);
+        }
+        self.store
+            .as_ref()
+            .and_then(|store| store.read(cx).cloud_plan())
     }
 
     /// What the top bar says about the line to Cloud, when it says anything.
@@ -1525,6 +1544,15 @@ impl BlankWindow {
             if let Some(cloud) = cloud {
                 open.view.update(cx, |view, cx| view.show_cloud(cloud, cx));
             }
+            let (paid, plan) = match &self.store {
+                Some(store) => {
+                    let store = store.read(cx);
+                    (store.pays_cloud(), store.cloud_plan())
+                }
+                None => (self.cloud_plan_preview.is_some(), self.cloud_plan_preview),
+            };
+            open.view
+                .update(cx, |view, cx| view.set_cloud_plan(paid, plan, cx));
             if let Some(store) = &self.store {
                 let store = store.read(cx);
                 let code_box = CodeBox {
@@ -2189,6 +2217,16 @@ impl BlankWindow {
                 if let Some(store) = self.store.clone() {
                     let action = action.clone();
                     store.update(cx, |store, cx| store.cloud_action(action, cx));
+                }
+            }
+            SettingsEvent::MoveNow => {
+                if let Some(store) = &self.store {
+                    store.update(cx, |store, cx| store.start_move(cx));
+                }
+            }
+            SettingsEvent::OpenCloud => {
+                if let Some(store) = &self.store {
+                    store.update(cx, |store, cx| store.open_paid_cloud(cx));
                 }
             }
             SettingsEvent::CheckForUpdates => self.check_for_updates(cx),
@@ -4330,6 +4368,41 @@ impl Render for BlankWindow {
                                     "No connection. Blank keeps trying.",
                                 )
                                 .button(try_now),
+                            );
+                        }
+                    }
+                } else if let Some(plan) = self.cloud_plan(cx) {
+                    match plan {
+                        CloudPlan::NotMoved => {
+                            let move_now = Button::new("top-bar-cloud-move-now", "Move now")
+                                .plain()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(store) = &this.store {
+                                        store.update(cx, |store, cx| store.start_move(cx));
+                                    }
+                                }));
+                            top_bar = top_bar.notice(
+                                TopBarNotice::new(
+                                    "top-bar-cloud-not-moved",
+                                    "Your business isn't on Cloud yet.",
+                                )
+                                .button(move_now),
+                            );
+                        }
+                        CloudPlan::Moved => {
+                            let open = Button::new("top-bar-cloud-open", "Open").plain().on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(store) = &this.store {
+                                        store.update(cx, |store, cx| store.open_paid_cloud(cx));
+                                    }
+                                }),
+                            );
+                            top_bar = top_bar.notice(
+                                TopBarNotice::new(
+                                    "top-bar-cloud-moved",
+                                    "Your business is on Cloud.",
+                                )
+                                .button(open),
                             );
                         }
                     }

@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use crate::ai_logo::ai_logo;
-use crate::plan::Prices;
+use crate::plan::{CloudPlan, Prices};
 use crate::store::Store;
 use crate::update::{UpdatePhase, UpdateStatus};
 
@@ -93,6 +93,10 @@ pub enum SettingsEvent {
     Upgrade,
     /// A control in the Cloud part was used.
     Cloud(crate::settings_cloud::CloudAction),
+    /// `Move now` was clicked.
+    MoveNow,
+    /// `Open` was clicked for a workspace already on Cloud.
+    OpenCloud,
 }
 
 /// A small bordered label shown beside a name or version.
@@ -353,6 +357,10 @@ pub struct SettingsView {
     /// The field for a code the AI's sign-in page shows, once one is needed.
     code_input: Option<Entity<TextInput>>,
     _code_events: Option<Subscription>,
+    /// Whether this account pays for a Cloud workspace of its own.
+    paid_cloud: bool,
+    /// What Cloud holds for that workspace, once known.
+    cloud_plan: Option<CloudPlan>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -429,6 +437,8 @@ impl SettingsView {
             code_box: CodeBox::default(),
             code_input: None,
             _code_events: None,
+            paid_cloud: false,
+            cloud_plan: None,
         }
     }
 
@@ -455,6 +465,16 @@ impl SettingsView {
                 holder.push(Toast::new(id, words).tone(ToastTone::Good), cx);
             });
         }
+    }
+
+    /// Shows whether this account pays for Cloud and what its machine holds, once known.
+    pub fn set_cloud_plan(&mut self, paid: bool, plan: Option<CloudPlan>, cx: &mut Context<Self>) {
+        if self.paid_cloud == paid && self.cloud_plan == plan {
+            return;
+        }
+        self.paid_cloud = paid;
+        self.cloud_plan = plan;
+        cx.notify();
     }
 
     /// Shows what the box under the AI's row shows for the AI's sign-in page.
@@ -1023,13 +1043,47 @@ impl SettingsView {
         Some(block)
     }
 
-    /// The `Plan` heading and row, when prices are known and the upgrade is offered.
+    /// The `Plan` heading and row: what Cloud holds for somebody who pays, or the free
+    /// plan with its upgrade when prices are known and the upgrade is offered.
     fn plan_section(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let colors = cx.theme().colors;
+        if self.paid_cloud {
+            let plan = self.cloud_plan?;
+            let (line, button) = match plan {
+                CloudPlan::NotMoved => (
+                    "Your business isn't on Cloud yet.",
+                    Button::new("settings-move-now", "Move now")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::MoveNow))),
+                ),
+                CloudPlan::Moved => (
+                    "Your business is on Cloud.",
+                    Button::new("settings-open-cloud", "Open")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenCloud))),
+                ),
+            };
+            let words = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_strong().text_color(colors.ink).child("Cloud"))
+                .child(div().text_body().text_color(colors.soft).child(line));
+            return Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(self.part_heading("Plan", cx))
+                    .child(
+                        self.choice_row_base(cx)
+                            .child(words)
+                            .child(div().flex_none().child(button)),
+                    ),
+            );
+        }
         let prices = self.values.prices?;
         if !prices.open {
             return None;
         }
-        let colors = cx.theme().colors;
         let words = div()
             .flex()
             .flex_col()
