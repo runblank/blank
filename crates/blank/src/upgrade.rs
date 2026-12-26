@@ -1,7 +1,7 @@
 //! The upgrade page for moving a business to Cloud.
 
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{BackLink, TextStyles, icons, sizes};
+use blank_ui::{BackLink, Button, TextStyles, icons, sizes};
 use gpui::{
     Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Stateful, Window,
     div, prelude::*, px, svg,
@@ -60,6 +60,26 @@ impl UpgradeView {
         }
         self.state.seats = next;
         cx.emit(UpgradeEvent::Changed(self.state));
+        cx.notify();
+    }
+
+    /// Goes on to payment for the seats chosen.
+    fn continue_payment(&mut self, cx: &mut Context<Self>) {
+        if self.state.payment == PaymentState::Waiting {
+            return;
+        }
+        self.state.payment = PaymentState::Waiting;
+        cx.emit(UpgradeEvent::Continue(self.state));
+        cx.notify();
+    }
+
+    /// Leaves waiting for payment and shows the page as it was.
+    fn cancel_payment(&mut self, cx: &mut Context<Self>) {
+        if self.state.payment != PaymentState::Waiting {
+            return;
+        }
+        self.state.payment = PaymentState::Ready;
+        cx.emit(UpgradeEvent::Cancel(self.state));
         cx.notify();
     }
 
@@ -261,6 +281,97 @@ impl Render for UpgradeView {
                 ),
             );
         rows = rows.child(seats_row);
+        let payment = self.state.payment;
+        let pay_button = if payment == PaymentState::Waiting {
+            div()
+                .flex_none()
+                .child(Button::new("upgrade-pay", "Waiting for payment").working(true))
+        } else {
+            div().flex_none().child(
+                Button::new("upgrade-pay", "Continue to payment")
+                    .on_click(cx.listener(|this, _, _, cx| this.continue_payment(cx))),
+            )
+        };
+        let total_row = div()
+            .flex()
+            .flex_none()
+            .child(cell(label_w, 58.0, true, false).child("Each month"))
+            .child(cell(second_w, 58.0, false, false).child(money(0)))
+            .child(
+                cell(third_w, 58.0, false, false).pl(px(pad_left)).child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .when(narrow, |this| this.flex_wrap().gap_y(px(6.0)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_title()
+                                .text_color(colors.ink)
+                                .child(money(prices.total(self.state.seats))),
+                        )
+                        .child(pay_button),
+                ),
+            );
+        rows = rows.child(total_row);
+        let mut go = cell(third_w, 0.0, false, false)
+            .pl(px(pad_left))
+            .items_start()
+            .gap(px(10.0))
+            .pb(px(16.0));
+        match payment {
+            PaymentState::Waiting => {
+                go = go
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child("Finish paying in your browser, then come back to this window."),
+                    )
+                    .child(
+                        Button::new("upgrade-cancel", "Cancel")
+                            .quiet()
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_payment(cx))),
+                    );
+            }
+            PaymentState::Unreachable => {
+                go = go.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_body()
+                        .text_color(colors.bad)
+                        .child(
+                            "Blank could not open the payment page. Check your internet connection and try again.",
+                        ),
+                );
+            }
+            PaymentState::Ready => {
+                go = go.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child("Cancel any time. No refunds."),
+                );
+            }
+        }
+        rows = rows.child(
+            div()
+                .flex()
+                .flex_none()
+                .child(div().flex_none().w(px(label_w)))
+                .child(div().flex_none().w(px(second_w)))
+                .child(go),
+        );
         let table = div()
             .relative()
             .flex()
