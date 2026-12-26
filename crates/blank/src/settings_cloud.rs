@@ -1,6 +1,14 @@
 //! Settings for a business on Cloud: its plan, its backups and export, and its people.
 
-use std::{fmt, path::PathBuf, time::Duration};
+use std::{
+    fmt,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use blank_client::{People, Plan, Role};
 use blank_protocol::{BackupsState, Nothing, call};
@@ -850,6 +858,19 @@ impl Store {
         .detach();
     }
 
+    /// Stops the export under way.
+    pub fn cloud_cancel_export(&mut self, cx: &mut Context<Self>) {
+        if !self.cloud_owner() {
+            return;
+        }
+        self.cloud_settings.export_epoch += 1;
+        if let Some(stop) = self.cloud_settings.export_stop.take() {
+            stop.stop();
+        }
+        self.cloud_settings.export = ExportState::Idle;
+        cx.notify();
+    }
+
     /// Starts fetching the copy `ready` names into Downloads.
     fn cloud_start_fetch(
         &mut self,
@@ -877,11 +898,19 @@ impl Store {
         };
         cx.notify();
         let id = ready.export;
+        let done = Arc::new(AtomicU64::new(0));
+        let total = Arc::new(AtomicU64::new(ready.bytes));
+        let poll = (done.clone(), total.clone());
+        let written = (done, total);
         let fetch = blank_client::web::Fetch::new(to, Duration::from_secs(60))
             .path("/export")
             .query("protocol", &blank_protocol::PROTOCOL_VERSION.to_string())
             .query("id", &id)
-            .stop(stop);
+            .stop(stop)
+            .progress(move |done_now, total_now| {
+                written.0.store(done_now, Ordering::SeqCst);
+                written.1.store(total_now, Ordering::SeqCst);
+            });
         let work = cx.background_spawn(async move {
             blank_client::block_on(async move { machine.fetch(fetch).await })
         });
@@ -891,6 +920,37 @@ impl Store {
                 store.cloud_export_fetched(epoch, result, cx)
             })
             .ok();
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let done_now = poll.0.load(Ordering::SeqCst);
+                let total_now = poll.1.load(Ordering::SeqCst);
+                let keep = this
+                    .update(cx, |store, cx| {
+                        if epoch != store.cloud_settings.export_epoch {
+                            return false;
+                        }
+                        match &mut store.cloud_settings.export {
+                            ExportState::Downloading { done, total } => {
+                                if *done != done_now || *total != total_now {
+                                    *done = done_now;
+                                    *total = total_now;
+                                    cx.notify();
+                                }
+                                true
+                            }
+                            _ => false,
+                        }
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
         })
         .detach();
     }
