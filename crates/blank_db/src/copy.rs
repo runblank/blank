@@ -902,6 +902,111 @@ fn dump_roles(place: &WorkspacePlace, stop: &CopyStop) -> Result<Vec<u8>, CopyEr
     Ok(out)
 }
 
+fn split_guc_list(text: &str) -> Result<Vec<String>, CopyError> {
+    let mut items = Vec::new();
+    let mut chars = text.chars().peekable();
+    loop {
+        while matches!(chars.peek(), Some(ch) if ch.is_whitespace() || *ch == ',') {
+            chars.next();
+        }
+        if chars.peek().is_none() {
+            break;
+        }
+        let mut item = String::new();
+        if chars.peek() == Some(&'"') {
+            chars.next();
+            loop {
+                match chars.next() {
+                    None => return Err(bad("a setting's list has an open quote")),
+                    Some('"') if chars.peek() == Some(&'"') => {
+                        chars.next();
+                        item.push('"');
+                    }
+                    Some('"') => break,
+                    Some(ch) => item.push(ch),
+                }
+            }
+            while matches!(chars.peek(), Some(ch) if ch.is_whitespace()) {
+                chars.next();
+            }
+            if chars.peek().is_some_and(|ch| *ch != ',') {
+                return Err(bad("a setting's list has a value after a quote"));
+            }
+        } else {
+            while let Some(&ch) = chars.peek() {
+                if ch == ',' {
+                    break;
+                }
+                chars.next();
+                if ch == '\\' {
+                    if let Some(escaped) = chars.next() {
+                        item.push(escaped);
+                    }
+                } else {
+                    item.push(ch);
+                }
+            }
+            while item.ends_with(char::is_whitespace) {
+                item.pop();
+            }
+        }
+        items.push(item);
+    }
+    if items.is_empty() {
+        items.push(String::new());
+    }
+    Ok(items)
+}
+
+async fn database_role_settings(
+    conn: &mut PgConnection,
+) -> Result<Vec<(String, Vec<String>)>, CopyError> {
+    sqlx::query_as(
+        "SELECT r.rolname, s.setconfig FROM pg_catalog.pg_db_role_setting s \
+         JOIN pg_catalog.pg_roles r ON r.oid = s.setrole \
+         WHERE s.setdatabase = (SELECT oid FROM pg_catalog.pg_database WHERE datname = 'blank') \
+           AND r.rolname NOT IN ('blank_core', 'org', 'postgres') \
+         ORDER BY r.rolname",
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(|error| CopyError::Failed(format!("read the roles' settings: {error}")))
+}
+
+fn append_role_settings(
+    roles: &mut Vec<u8>,
+    settings: &[(String, Vec<String>)],
+) -> Result<(), CopyError> {
+    for (role, config) in settings {
+        for entry in config {
+            let Some((name, value)) = entry.split_once('=') else {
+                return Err(CopyError::Failed(format!(
+                    "a setting on {role} cannot be read"
+                )));
+            };
+            let values = if name.eq_ignore_ascii_case("search_path") {
+                split_guc_list(value)?
+                    .iter()
+                    .map(|item| crate::quote_literal(item))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else {
+                crate::quote_literal(value)
+            };
+            roles.extend_from_slice(
+                format!(
+                    "ALTER ROLE {} IN DATABASE blank SET {} TO {};\n",
+                    crate::quote_identifier(role),
+                    crate::quote_identifier(name),
+                    values
+                )
+                .as_bytes(),
+            );
+        }
+    }
+    Ok(())
+}
+
 impl Database {
     /// Writes a copy of this open workspace to `path`.
     pub fn make_copy(
@@ -943,9 +1048,12 @@ impl Database {
             };
             let roles_place = place.clone();
             let roles_stop = stop.clone();
-            let roles = tokio::task::spawn_blocking(move || dump_roles(&roles_place, &roles_stop))
-                .await
-                .map_err(|error| CopyError::Failed(format!("read the roles: {error}")))??;
+            let mut roles =
+                tokio::task::spawn_blocking(move || dump_roles(&roles_place, &roles_stop))
+                    .await
+                    .map_err(|error| CopyError::Failed(format!("read the roles: {error}")))??;
+            let settings = database_role_settings(&mut tx).await?;
+            append_role_settings(&mut roles, &settings)?;
             drop(_guard);
             let tables = table_counts(&mut tx).await?;
             let manifest = manifest_of(self, &mut tx, tables, totals).await?;
