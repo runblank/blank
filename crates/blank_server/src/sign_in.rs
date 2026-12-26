@@ -176,6 +176,11 @@ impl SignIn {
         };
         if let Some(kept) = kept {
             kept.forget();
+        } else if let Some(folder) = &self.folder
+            && let Err(error) = std::fs::remove_file(folder.join(KEPT_FILE))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("the kept account file could not be removed");
         }
     }
 }
