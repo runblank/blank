@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
     path::Path,
-    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
+    process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -73,8 +73,9 @@ pub(crate) enum WireError {
 pub(crate) struct CodexWire {
     /// What the threads of the line share.
     inner: Arc<Inner>,
-    /// The child, shared so it can be killed while the watcher watches it.
-    child: Arc<Mutex<Child>>,
+    /// The running program and its group, shared so they can be ended while the watcher
+    /// watches it.
+    running: Arc<Mutex<crate::programs::Running>>,
     /// Told once when Codex has ended and been collected.
     exited: Mutex<Option<mpsc::Receiver<()>>>,
     /// The threads that write to Codex, read from it and wait for it.
@@ -97,17 +98,19 @@ impl CodexWire {
         }
         command.env("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", ORIGINATOR);
         crate::setup::add_program_folder(&mut command, program);
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
         crate::setup::hide_console(&mut command);
-        let mut child = command.spawn()?;
+        let mut running = crate::programs::start(
+            command,
+            crate::programs::Pipes {
+                stdin: Stdio::piped(),
+                stdout: Stdio::piped(),
+                stderr: Stdio::piped(),
+            },
+        )?;
         let (Some(stdin), Some(stdout), Some(stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+            (running.stdin(), running.stdout(), running.stderr())
         else {
-            crate::setup::end_program(&mut child);
-            let _ = child.wait();
+            running.end();
             return Err(std::io::Error::other("Codex's pipes could not be opened."));
         };
         let (to_codex, from_codex) = mpsc::channel::<String>();
@@ -126,12 +129,12 @@ impl CodexWire {
             let inner = Arc::clone(&inner);
             move || listen_loop(listener, incoming, inner)
         }));
-        let child = Arc::new(Mutex::new(child));
+        let running = Arc::new(Mutex::new(running));
         let (exit_tx, exited) = mpsc::channel::<()>();
         let waiter = {
-            let child = Arc::clone(&child);
+            let running = Arc::clone(&running);
             let inner = Arc::clone(&inner);
-            std::thread::spawn(move || watch_loop(child, exit_tx, inner))
+            std::thread::spawn(move || watch_loop(running, exit_tx, inner))
         };
         let reader = {
             let inner = Arc::clone(&inner);
@@ -139,7 +142,7 @@ impl CodexWire {
         };
         Ok(CodexWire {
             inner,
-            child,
+            running,
             exited: Mutex::new(Some(exited)),
             threads: vec![writer, reader, waiter],
         })
@@ -503,9 +506,13 @@ fn shortened(line: &str, most: usize) -> String {
 }
 
 /// Waits for Codex to end and tells `exited` once it has.
-fn watch_loop(child: Arc<Mutex<Child>>, exited: mpsc::Sender<()>, inner: Arc<Inner>) {
+fn watch_loop(
+    running: Arc<Mutex<crate::programs::Running>>,
+    exited: mpsc::Sender<()>,
+    inner: Arc<Inner>,
+) {
     loop {
-        let status = lock(&child).try_wait();
+        let status = lock(&running).try_wait();
         match status {
             Ok(Some(_)) => {
                 let _ = exited.send(());
@@ -530,16 +537,10 @@ impl Drop for CodexWire {
     fn drop(&mut self) {
         // Close Codex's input so it can stop by itself.
         lock(&self.inner.to_codex).take();
-        let ended = lock(&self.exited)
+        let _ = lock(&self.exited)
             .take()
             .is_some_and(|exited| exited.recv_timeout(END_WAIT).is_ok());
-        if !ended {
-            let mut child = lock(&self.child);
-            if let Ok(None) = child.try_wait() {
-                crate::setup::end_program(&mut child);
-            }
-            let _ = child.wait();
-        }
+        lock(&self.running).end();
         self.inner.mark_gone();
         for handle in self.threads.drain(..) {
             let _ = handle.join();
