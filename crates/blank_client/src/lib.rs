@@ -19,4 +19,4 @@ pub use blank_account::{
     AccessError, Account, Broken, Cloud, CloudError, KEPT_FILE, KeptAccount, Me, Pass, Prices,
     Role, Service, Tokens, Workspace, WorkspaceState,
 };
-pub use cloud::{CloudPasses, block_on};
+pub use cloud::{CloudPasses, block_on, wait_for_browser};

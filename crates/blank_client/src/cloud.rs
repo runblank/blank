@@ -5,6 +5,7 @@ use std::{future::Future, pin::Pin};
 use blank_account::{Cloud, CloudError, KeptAccount, Service};
 
 use crate::line::{PassAnswer, Passes, Place, Reason};
+use crate::sign_in::{Callback, Catcher};
 
 /// Gives a line the next place and pass to open to a workspace on Cloud. It uses the kept
 /// account's access token and renews it once when the service refuses it.
@@ -75,4 +76,16 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         .build()
         .expect("start the runtime for a Cloud call");
     runtime.block_on(future)
+}
+
+/// Waits for the browser to come back after a sign-in, without blocking the caller's thread.
+pub async fn wait_for_browser(catcher: Catcher) -> Option<Callback> {
+    let (said, heard) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("blank-sign-in".to_string())
+        .spawn(move || {
+            said.send(catcher.wait()).ok();
+        })
+        .ok()?;
+    heard.await.ok().flatten()
 }
