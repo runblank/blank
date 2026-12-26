@@ -14155,6 +14155,7 @@ mod macos {
         .chain(c11_scenes())
         .chain(c17c_scenes())
         .chain(c5_scenes())
+        .chain(c17d_scenes())
         .collect()
     }
 
@@ -14681,6 +14682,81 @@ mod macos {
                 name: "window-cloud-ended-no-seat-small",
                 size: (640.0, 420.0),
                 build: c5_no_seat,
+                hover: None,
+            },
+        ]
+    }
+
+    /// The owner's ended page with how fetching or opening a copy stands.
+    fn c17d_ended(
+        copy: blank::restore::CopyDisplay,
+        update: UpdateStatus,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let view = c5_cloud_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.set_ended_preview(blank::cloud::EndedReason::ClosedOwner, update, cx);
+            view.set_ended_copy_preview(copy, cx);
+        });
+        view.into()
+    }
+
+    fn c17d_ended_idle(window: &mut Window, cx: &mut App) -> AnyView {
+        c17d_ended(blank::restore::CopyDisplay::Idle, c5_idle(), window, cx)
+    }
+
+    fn c17d_ended_loading(window: &mut Window, cx: &mut App) -> AnyView {
+        c17d_ended(
+            blank::restore::CopyDisplay::Loading {
+                done: 120 * 1024 * 1024,
+                total: 340 * 1024 * 1024,
+            },
+            c5_idle(),
+            window,
+            cx,
+        )
+    }
+
+    fn c17d_ended_opening(window: &mut Window, cx: &mut App) -> AnyView {
+        c17d_ended(blank::restore::CopyDisplay::Opening, c5_idle(), window, cx)
+    }
+
+    fn c17d_ended_saved(window: &mut Window, cx: &mut App) -> AnyView {
+        c17d_ended(blank::restore::CopyDisplay::Saved, c5_idle(), window, cx)
+    }
+
+    fn c17d_scenes() -> Vec<Scene> {
+        let full = (1440.0, 900.0);
+        vec![
+            Scene {
+                name: "window-cloud-copy-idle",
+                size: full,
+                build: c17d_ended_idle,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-copy-loading",
+                size: full,
+                build: c17d_ended_loading,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-copy-opening",
+                size: full,
+                build: c17d_ended_opening,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-copy-saved",
+                size: full,
+                build: c17d_ended_saved,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-copy-small",
+                size: (640.0, 420.0),
+                build: c17d_ended_idle,
                 hover: None,
             },
         ]
