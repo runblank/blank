@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use blank_client::{Role, WorkspaceState};
+use blank_client::{CloudPasses, Line, Role, Service, Update, Waits, WorkspaceState};
+use blank_protocol::{Nothing, call};
 use gpui::{Context, Task};
 
 use crate::cloud::CloudWorkspace;
@@ -11,6 +12,9 @@ use crate::store::{Phase, Store};
 
 /// How often the app asks what Cloud says about this account.
 const ME_EVERY: Duration = Duration::from_secs(3);
+
+/// How long a check of what a machine holds waits before asking again.
+const PROBE_EVERY: Duration = Duration::from_secs(4);
 
 /// What a store keeps about moving its business to Cloud and about the plan it pays for.
 pub struct MovingUp {
@@ -21,6 +25,10 @@ pub struct MovingUp {
     paid: Option<CloudWorkspace>,
     /// Whether that workspace's machine holds a business already, once known.
     held: Option<bool>,
+    /// Counts checks of what the machine holds, so an older one is ignored.
+    probe_serial: u64,
+    /// The check of what the machine holds that is under way.
+    probe: Option<Task<()>>,
 }
 
 impl Default for MovingUp {
@@ -36,6 +44,8 @@ impl MovingUp {
             poll: None,
             paid: None,
             held: None,
+            probe_serial: 0,
+            probe: None,
         }
     }
 }
@@ -89,20 +99,80 @@ impl Store {
                     role: workspace.role,
                 })
         });
-        if paid.is_some() && self.moving_up.paid != paid {
-            self.moving_up.held = None;
-        }
-        self.moving_up.paid = paid;
-        if self.moving_up.paid.is_none() {
-            self.moving_up.held = None;
+        match paid {
+            Some(workspace) => {
+                if self.moving_up.paid.as_ref() != Some(&workspace) {
+                    self.moving_up.paid = Some(workspace.clone());
+                    self.moving_up.held = None;
+                    self.start_probe(workspace, cx);
+                }
+            }
+            None => {
+                self.moving_up.paid = None;
+                self.moving_up.held = None;
+                self.moving_up.probe_serial += 1;
+                self.moving_up.probe = None;
+            }
         }
         cx.notify();
+    }
+
+    /// Starts checking what `workspace`'s machine holds, over a line of its own that is
+    /// closed again once the answer is in.
+    fn start_probe(&mut self, workspace: CloudWorkspace, cx: &mut Context<Self>) {
+        self.moving_up.probe_serial += 1;
+        let serial = self.moving_up.probe_serial;
+        let config = self.sign_in_service();
+        let kept = self.load_kept();
+        let cloud = self.cloud.service.clone();
+        let id = workspace.id.clone();
+        self.moving_up.probe = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let service = Service::new(config.issuer.clone(), config.client.clone());
+                let passes = CloudPasses::new(id.clone(), kept.clone(), service, cloud.clone());
+                let holds = match Line::start(passes, Waits::default()) {
+                    Ok((line, mut updates)) => {
+                        let answer = loop {
+                            match updates.recv().await {
+                                Some(Update::Open { connection, .. }) => {
+                                    break connection.call::<call::Holds>(Nothing {}).await.ok();
+                                }
+                                Some(Update::Over(_)) | None => break None,
+                                Some(Update::Trying { .. } | Update::Lost) => {}
+                            }
+                        };
+                        drop(line);
+                        answer.map(|state| state.holds)
+                    }
+                    Err(_) => None,
+                };
+                this.update(cx, |store, cx| {
+                    if store.moving_up.probe_serial != serial
+                        || store.moving_up.paid.as_ref().map(|paid| paid.id.as_str())
+                            != Some(id.as_str())
+                    {
+                        return;
+                    }
+                    if let Some(holds) = holds {
+                        let changed = store.moving_up.held != Some(holds);
+                        store.moving_up.held = Some(holds);
+                        if changed {
+                            cx.notify();
+                        }
+                    }
+                })
+                .ok();
+                cx.background_executor().timer(PROBE_EVERY).await;
+            }
+        }));
     }
 
     /// Forgets what is known about a paid workspace.
     pub(crate) fn clear_paid(&mut self) {
         self.moving_up.paid = None;
         self.moving_up.held = None;
+        self.moving_up.probe_serial += 1;
+        self.moving_up.probe = None;
     }
 
     /// Whether there is anything of a business in the workspace on this computer.

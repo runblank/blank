@@ -364,7 +364,7 @@ impl Store {
     }
 
     /// The account kept in this workspace's folder, or an empty one on that file.
-    fn load_kept(&self) -> KeptAccount {
+    pub(crate) fn load_kept(&self) -> KeptAccount {
         match &self.folder {
             Some(folder) => KeptAccount::load(folder.join(KEPT_FILE))
                 .unwrap_or_else(|| KeptAccount::at(folder.join(KEPT_FILE))),
