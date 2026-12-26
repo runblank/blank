@@ -1251,6 +1251,47 @@ impl Program {
     }
 }
 
+/// The pieces a dropped program must end, and the threads to join afterwards. If the runtime
+/// shuts down before the blocking task even starts, dropping this ends the program here.
+struct Cleanup {
+    running: Arc<Mutex<crate::programs::Running>>,
+    reader: Option<JoinHandle<()>>,
+    writer: Option<JoinHandle<()>>,
+    waiter: Option<JoinHandle<()>>,
+    done: bool,
+}
+
+impl Cleanup {
+    fn run(mut self) {
+        self.finish();
+        self.done = true;
+    }
+
+    fn finish(&mut self) {
+        {
+            let mut running = match self.running.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            running.end();
+        }
+        for handle in [self.reader.take(), self.writer.take(), self.waiter.take()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        if !self.done {
+            self.finish();
+        }
+    }
+}
+
 impl Drop for Program {
     fn drop(&mut self) {
         if self.cleaned {
@@ -1258,27 +1299,18 @@ impl Drop for Program {
         }
         self.cleaned = true;
         self.text_in.take();
-        let running = Arc::clone(&self.running);
-        let reader = self.reader.take();
-        let writer = self.writer.take();
-        let waiter = self.waiter.take();
-        let cleanup = move || {
-            {
-                let mut running = match running.lock() {
-                    Ok(guard) => guard,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
-                running.end();
-            }
-            for handle in [reader, writer, waiter].into_iter().flatten() {
-                let _ = handle.join();
-            }
+        let cleanup = Cleanup {
+            running: Arc::clone(&self.running),
+            reader: self.reader.take(),
+            writer: self.writer.take(),
+            waiter: self.waiter.take(),
+            done: false,
         };
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => {
-                handle.spawn_blocking(cleanup);
+                handle.spawn_blocking(move || cleanup.run());
             }
-            Err(_) => cleanup(),
+            Err(_) => cleanup.run(),
         }
     }
 }
