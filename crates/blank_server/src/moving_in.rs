@@ -68,28 +68,48 @@ pub(crate) struct Moving {
     pub(crate) upload: tokio::sync::Mutex<()>,
 }
 
+/// The folder beside `state_dir` where a move is kept.
+pub(crate) fn moving_dir_of(state_dir: &Path) -> PathBuf {
+    let mut raw = state_dir.as_os_str().to_os_string();
+    raw.push(".moving");
+    PathBuf::from(raw)
+}
+
+fn load_meta(moving_dir: &Path) -> std::io::Result<Option<Meta>> {
+    match fs::read(moving_dir.join("state.json")) {
+        Ok(bytes) => {
+            let meta = serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
+            Ok(Some(meta))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn save_meta(moving_dir: &Path, meta: &Meta) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(meta).map_err(std::io::Error::other)?;
+    let temp = moving_dir.join("state.json.tmp");
+    let _ = fs::remove_file(&temp);
+    write_private(&temp, &bytes)?;
+    fs::rename(&temp, moving_dir.join("state.json"))?;
+    sync_dir(moving_dir);
+    Ok(())
+}
+
 impl Moving {
     pub(crate) fn new(shared: Arc<Shared>, state_dir: PathBuf, install_dir: PathBuf) -> Moving {
-        let mut raw = state_dir.as_os_str().to_os_string();
-        raw.push(".moving");
         Moving {
+            moving_dir: moving_dir_of(&state_dir),
             shared,
             state_dir,
             install_dir,
-            moving_dir: PathBuf::from(raw),
             control: Mutex::new(()),
             upload: tokio::sync::Mutex::new(()),
         }
     }
 
     pub(crate) fn save(&self, meta: &Meta) -> std::io::Result<()> {
-        let bytes = serde_json::to_vec(meta).map_err(std::io::Error::other)?;
-        let temp = self.moving_dir.join("state.json.tmp");
-        let _ = fs::remove_file(&temp);
-        write_private(&temp, &bytes)?;
-        fs::rename(&temp, self.moving_dir.join("state.json"))?;
-        sync_dir(&self.moving_dir);
-        Ok(())
+        save_meta(&self.moving_dir, meta)
     }
 
     /// Makes the moving folder empty and private.
@@ -119,14 +139,7 @@ impl Moving {
     }
 
     pub(crate) fn load(&self) -> std::io::Result<Option<Meta>> {
-        match fs::read(self.moving_dir.join("state.json")) {
-            Ok(bytes) => {
-                let meta = serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
-                Ok(Some(meta))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
+        load_meta(&self.moving_dir)
     }
 
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
