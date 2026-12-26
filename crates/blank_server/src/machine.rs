@@ -6,6 +6,8 @@ use anyhow::{Context, bail};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 
+use crate::pass::{self, Claims};
+
 /// What a machine's server needs to start.
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -143,4 +145,27 @@ fn is_service_address(address: &str) -> bool {
     address.starts_with("https://")
         || address.starts_with("http://127.0.0.1")
         || address.starts_with("http://localhost")
+}
+
+/// What a running machine checks passes with.
+#[allow(dead_code)]
+pub(crate) struct Machine {
+    issuer: String,
+    workspace: String,
+    keys: HashMap<String, [u8; 32]>,
+}
+
+#[allow(dead_code)]
+impl Machine {
+    pub(crate) fn new(passes: Passes, workspace: String) -> Machine {
+        Machine {
+            issuer: passes.issuer,
+            workspace,
+            keys: passes.keys,
+        }
+    }
+
+    pub(crate) fn check(&self, shown: &str, now: i64) -> Option<Claims> {
+        pass::check(shown, &self.keys, &self.issuer, &self.workspace, now)
+    }
 }

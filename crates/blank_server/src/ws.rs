@@ -14,7 +14,11 @@ use blank_protocol::{Frame, Message, Notice, PROTOCOL_VERSION};
 use serde::Deserialize;
 use tokio::sync::{broadcast::error::RecvError, mpsc};
 
-use crate::{calls, shared::Shared};
+use crate::{
+    calls,
+    pass::Role,
+    shared::{self, Shared},
+};
 
 /// What the app says in the address it connects to.
 #[derive(Deserialize)]
@@ -39,20 +43,41 @@ pub(crate) async fn upgrade(
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "));
+    if shared.on_machine() {
+        let Some(shown) = shown else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        let now = shared::unix_secs() as i64;
+        let Some(claims) = shared.machine_pass(shown, now) else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        if claims.role != Role::Admin {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        if asked.protocol != Some(PROTOCOL_VERSION) {
+            return speaks_another().into_response();
+        }
+        shared.machine_signed_in(&claims);
+        return upgrade.on_upgrade(move |socket| talk(socket, shared, Some(claims)));
+    }
     if !shown.is_some_and(|shown| shared.lets_in(shown)) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     if asked.protocol != Some(PROTOCOL_VERSION) {
-        let speaks =
-            format!("This server speaks version {PROTOCOL_VERSION} of the Blank protocol.");
-        return (StatusCode::UPGRADE_REQUIRED, speaks).into_response();
+        return speaks_another().into_response();
     }
-    upgrade.on_upgrade(move |socket| talk(socket, shared))
+    upgrade.on_upgrade(move |socket| talk(socket, shared, None))
+}
+
+/// The refusal for an app that speaks another version of the protocol.
+fn speaks_another() -> (StatusCode, String) {
+    let speaks = format!("This server speaks version {PROTOCOL_VERSION} of the Blank protocol.");
+    (StatusCode::UPGRADE_REQUIRED, speaks)
 }
 
 /// Talks to the app until it leaves: answers its calls and passes on what the server says
 /// unasked.
-async fn talk(mut socket: WebSocket, shared: Arc<Shared>) {
+async fn talk(mut socket: WebSocket, shared: Arc<Shared>, _claims: Option<crate::pass::Claims>) {
     let mut notices = shared.notices();
     // Calls are worked on side by side. Each answer comes back here to be sent.
     let (answers, mut answered) = mpsc::unbounded_channel::<Frame>();

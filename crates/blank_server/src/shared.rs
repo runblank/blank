@@ -24,7 +24,9 @@ use blank_protocol::{
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 
-use crate::{files::FileTurn, sign_in::SignIn, tried::TriedChanges};
+use crate::{
+    files::FileTurn, machine::Machine, pass::Claims, sign_in::SignIn, tried::TriedChanges,
+};
 
 /// How many notices a connection may fall behind before it is told to read everything
 /// again.
@@ -71,7 +73,7 @@ fn is_quiet(last: Instant, now: Instant, open: usize) -> bool {
 }
 
 /// The wall clock's time now, in seconds since 1970 (UTC).
-fn unix_secs() -> u64 {
+pub(crate) fn unix_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|since| since.as_secs())
@@ -199,6 +201,8 @@ pub(crate) struct Shared {
     pictures: Mutex<HashMap<u64, oneshot::Sender<PictureAnswer>>>,
     /// The number the next picture request gets. It counts up from 1.
     next_picture: AtomicU64,
+    /// How a machine lets people in, when this server runs as one.
+    machine: Option<Machine>,
 }
 
 impl Shared {
@@ -256,6 +260,36 @@ impl Shared {
             file_turns: Mutex::new(HashMap::new()),
             pictures: Mutex::new(HashMap::new()),
             next_picture: AtomicU64::new(1),
+            machine: None,
+        }
+    }
+
+    /// Makes this server run as a machine, letting people in with passes for `workspace`.
+    #[allow(dead_code)]
+    pub(crate) fn run_as_machine(&mut self, passes: crate::machine::Passes, workspace: String) {
+        self.machine = Some(Machine::new(passes, workspace));
+    }
+
+    /// Whether this server runs as a machine.
+    pub(crate) fn on_machine(&self) -> bool {
+        self.machine.is_some()
+    }
+
+    /// Checks a pass at `now`, in seconds since 1970, against the machine's keys.
+    pub(crate) fn machine_pass(&self, shown: &str, now: i64) -> Option<Claims> {
+        self.machine
+            .as_ref()
+            .and_then(|machine| machine.check(shown, now))
+    }
+
+    /// Says that the person with `claims` is signed in.
+    pub(crate) fn machine_signed_in(&self, claims: &Claims) {
+        let standing = AccountStanding::SignedIn {
+            email: Some(claims.email.clone()),
+            name: claims.name.clone(),
+        };
+        if self.sign_in.set_standing(standing) {
+            self.tell_status();
         }
     }
 
