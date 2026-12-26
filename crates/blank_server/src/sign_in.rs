@@ -167,13 +167,6 @@ impl SignIn {
         self.kept().and_then(|kept| kept.refresh_token())
     }
 
-    /// Replaces the kept refresh token with `next` and writes the kept account again.
-    pub(crate) fn replace_refresh(&self, next: &str) {
-        if let Some(kept) = self.kept() {
-            kept.replace_refresh(next);
-        }
-    }
-
     /// Forgets the kept account and the attempt that waits, and removes the kept file.
     pub(crate) fn forget(&self) {
         let kept = {

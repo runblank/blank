@@ -169,23 +169,6 @@ impl KeptAccount {
             .map(|kept| kept.refresh_token.clone())
     }
 
-    /// Replaces the kept refresh token with `next` and writes the kept account again.
-    pub fn replace_refresh(&self, next: &str) {
-        let mut state = self.inner.state.lock().unwrap();
-        let Some(kept) = state.kept.as_mut() else {
-            return;
-        };
-        if kept.refresh_token == next {
-            return;
-        }
-        kept.refresh_token = next.to_string();
-        if let Some(path) = &self.inner.path
-            && let Err(error) = write_kept(path, kept)
-        {
-            tracing::warn!(reason = %error, "the kept account could not be written");
-        }
-    }
-
     /// Forgets the kept account and removes its file.
     pub fn forget(&self) {
         {

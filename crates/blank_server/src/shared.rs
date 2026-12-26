@@ -394,23 +394,21 @@ impl Shared {
         let Some(service) = self.sign_in.service() else {
             return;
         };
-        let Some(refresh) = self.sign_in.refresh_token() else {
+        let Some(kept) = self.sign_in.kept() else {
             return;
         };
-        match service.refresh(&refresh).await {
-            Ok(renewal) => {
-                if let Some(next) = renewal.refresh {
-                    self.sign_in.replace_refresh(&next);
-                }
-                tracing::info!("the kept account was renewed");
-            }
-            Err(blank_account::Broken::InvalidGrant) => {
+        if kept.refresh_token().is_none() {
+            return;
+        }
+        match kept.access_token(service).await {
+            Ok(_) => tracing::info!("the kept account was renewed"),
+            Err(blank_account::AccessError::SignInAgain) if kept.refresh_token().is_none() => {
                 tracing::warn!("the kept account is no longer accepted");
                 self.sign_in.forget();
                 self.put_standing(AccountStanding::SignedOut { failed: None });
             }
-            Err(broken) => {
-                tracing::warn!(?broken, "the kept account could not be renewed");
+            Err(error) => {
+                tracing::warn!(?error, "the kept account could not be renewed");
             }
         }
     }
