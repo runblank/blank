@@ -388,34 +388,14 @@ impl Store {
             Ok(Started {
                 server,
                 link,
-                mut notices,
+                notices,
             }) => {
-                self.generation += 1;
-                let generation = self.generation;
                 let ended = server.ended();
                 self.server = Some(server);
                 self.link = Some(link.clone());
+                let generation = self.hear(link, notices, true, cx);
                 self._watching = Some(cx.spawn(async move |this, cx| {
                     ended.wait().await;
-                    this.update(cx, |store: &mut Store, cx| store.lost(generation, cx))
-                        .ok();
-                }));
-                self._hearing = Some(cx.spawn(async move |this, cx| {
-                    // Where the server stands now. What changes later, it says unasked.
-                    if let Ok(status) = link.call::<call::Status>(Nothing {}).await {
-                        let here =
-                            this.update(cx, |store: &mut Store, cx| store.status(status, cx));
-                        if here.is_err() {
-                            return;
-                        }
-                    }
-                    while let Some(notice) = notices.recv().await {
-                        let here = this.update(cx, |store: &mut Store, cx| store.heard(notice, cx));
-                        if here.is_err() {
-                            return;
-                        }
-                    }
-                    // The connection closed, and the store did not close it.
                     this.update(cx, |store: &mut Store, cx| store.lost(generation, cx))
                         .ok();
                 }));
@@ -426,6 +406,57 @@ impl Store {
                 self.phase = Phase::Failed(reason);
                 cx.notify();
             }
+        }
+    }
+
+    /// Starts listening to `link` and its notices, and answers the generation of that
+    /// connection. When `watch_end` is true, the end of the notices is taken as the server
+    /// going away.
+    fn hear(
+        &mut self,
+        link: Connection,
+        mut notices: Notices,
+        watch_end: bool,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.generation += 1;
+        let generation = self.generation;
+        self._hearing = Some(cx.spawn(async move |this, cx| {
+            // Where the server stands now. What changes later, it says unasked.
+            if let Ok(status) = link.call::<call::Status>(Nothing {}).await
+                && this
+                    .update(cx, |store, cx| store.heard_status(generation, status, cx))
+                    .is_err()
+            {
+                return;
+            }
+            while let Some(notice) = notices.recv().await {
+                if this
+                    .update(cx, |store, cx| store.heard_if(generation, notice, cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            if watch_end {
+                // The connection closed, and the store did not close it.
+                this.update(cx, |store, cx| store.lost(generation, cx)).ok();
+            }
+        }));
+        generation
+    }
+
+    /// Takes a status from the connection `generation`, unless it is an older one.
+    fn heard_status(&mut self, generation: u64, status: Status, cx: &mut Context<Self>) {
+        if generation == self.generation {
+            self.status(status, cx);
+        }
+    }
+
+    /// Takes a notice from the connection `generation`, unless it is an older one.
+    fn heard_if(&mut self, generation: u64, notice: Notice, cx: &mut Context<Self>) {
+        if generation == self.generation {
+            self.heard(notice, cx);
         }
     }
 
