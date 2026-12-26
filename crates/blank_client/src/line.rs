@@ -1,9 +1,16 @@
 //! A line to a Blank machine: opens over TLS, shows a pass, renews it and comes back.
 
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{
+    future::Future,
+    pin::Pin,
+    time::{Duration, Instant},
+};
 
 use blank_protocol::{Method, Nothing};
 use serde_json::Value;
+use tokio::sync::{mpsc, oneshot};
+
+use crate::connection::{self, Notices};
 
 /// One place to open a line to, with the pass it shows. It has no `Debug`, so that the
 /// pass is never printed by accident.
@@ -114,6 +121,43 @@ impl Default for Waits {
             short_pass: Duration::from_secs(10 * 60),
             renew_retry: Duration::from_secs(30),
             connect: Duration::from_secs(10),
+        }
+    }
+}
+
+/// What a line tells the app, in order.
+pub enum Update {
+    /// The line is trying to connect, for the first time or again. `since` is when it has
+    /// been without a line.
+    Trying { since: Instant },
+    /// The line is open: its new connection and what the machine says unasked.
+    Open {
+        connection: connection::Connection,
+        notices: Notices,
+    },
+    /// The open line ended once.
+    Lost,
+    /// The line ended for a reason that waiting does not heal.
+    Over(Reason),
+}
+
+/// What the app hears from a line. It ends when the line is over or dropped.
+pub type Updates = mpsc::UnboundedReceiver<Update>;
+
+/// A line to a machine that opens, renews its pass and comes back by itself. Dropping it
+/// closes its socket and ends its thread.
+pub struct Line {
+    stop: Option<oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
         }
     }
 }
