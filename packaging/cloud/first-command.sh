@@ -92,7 +92,7 @@ request=/etc/blank/set-up
 input="$request/input.json"
 url_file="$request/url"
 sha_file="$request/sha256"
-done_file=/var/lib/blank/set-up-done
+done_file=/var/lib/blank-set-up/set-up-done
 lock=/run/blank-set-up.lock
 
 log() {
@@ -142,8 +142,14 @@ run_once() {
     *[!0-9a-fA-F]* | '') log "The package SHA-256 is not valid."; return 1 ;;
   esac
   [ "${#sha}" = 64 ] || { log "The package SHA-256 is not valid."; return 1; }
-  mkdir -p /var/lib/blank
-  work="$(mktemp -d /var/lib/blank/.set-up.XXXXXX)" || return 1
+  mkdir -p /var/lib/blank-set-up
+  chmod 0700 /var/lib/blank-set-up
+  for old in /var/lib/blank-set-up/.set-up.*; do
+    if [ -e "$old" ]; then
+      rm -rf "$old"
+    fi
+  done
+  work="$(mktemp -d /var/lib/blank-set-up/.set-up.XXXXXX)" || return 1
   if ! curl --fail --location --silent --show-error --retry 3 --retry-delay 1 \
     --connect-timeout 15 --speed-limit 512 --speed-time 20 \
     --output "$work/package.tar.gz" "$url"; then
@@ -222,7 +228,7 @@ cat > "$unit.tmp" <<'UNIT_TEXT'
 Description=Set up Blank
 Wants=network-online.target
 After=network-online.target
-ConditionPathExists=!/var/lib/blank/set-up-done
+ConditionPathExists=!/var/lib/blank-set-up/set-up-done
 
 [Service]
 Type=simple
@@ -236,7 +242,9 @@ UNIT_TEXT
 chmod 0644 "$unit.tmp"
 mv -f "$unit.tmp" "$unit"
 
-rm -f /var/lib/blank/set-up-done
+mkdir -p /var/lib/blank-set-up
+chmod 0700 /var/lib/blank-set-up
+rm -f /var/lib/blank-set-up/set-up-done
 systemctl daemon-reload
 systemctl enable blank-set-up.service >/dev/null 2>&1
 systemctl restart --no-block blank-set-up.service
