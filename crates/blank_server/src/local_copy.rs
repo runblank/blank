@@ -2,9 +2,12 @@
 
 use std::{
     fs,
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+use sha2::{Digest, Sha256};
 
 /// The room kept free on the disk while a copy opens on a person's computer.
 pub const LOCAL_ROOM: u64 = 32 * 1024 * 1024;
@@ -98,4 +101,83 @@ pub fn kept_account(state_dir: &Path) -> (String, String, Option<String>) {
         return (String::new(), String::new(), None);
     };
     (account.id, account.email.unwrap_or_default(), account.name)
+}
+
+/// Resets `dir` to an empty private folder.
+pub fn reset_private_dir(dir: &Path) -> std::io::Result<()> {
+    let _ = fs::remove_dir_all(dir);
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.recursive(true);
+    builder.create(dir)
+}
+
+/// Copies `from` to a private `to`, answering its length and SHA-256.
+pub fn copy_private(from: &Path, to: &Path) -> Result<(u64, String), &'static str> {
+    let mut input = fs::File::open(from).map_err(|_| "damaged")?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut output = options.open(to).map_err(|error| io_code(&error))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let read = input.read(&mut buffer).map_err(|_| "damaged")?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        output
+            .write_all(&buffer[..read])
+            .map_err(|error| io_code(&error))?;
+        total = total.saturating_add(read as u64);
+    }
+    output.flush().map_err(|error| io_code(&error))?;
+    output.sync_all().map_err(|error| io_code(&error))?;
+    let sha256: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok((total, sha256))
+}
+
+/// The code for a failed write of a workspace file.
+pub fn io_code(error: &std::io::Error) -> &'static str {
+    if error.kind() == std::io::ErrorKind::StorageFull
+        || matches!(error.raw_os_error(), Some(28) | Some(69))
+    {
+        "full"
+    } else {
+        "failed"
+    }
+}
+
+/// The code a failed move's saved code stands for.
+pub fn problem_code(code: &str) -> &'static str {
+    match code {
+        "newer" => "newer",
+        "full" => "full",
+        "damaged" => "damaged",
+        _ => "failed",
+    }
+}
+
+/// Says what phase a copy of `id` in `dir` is on.
+pub fn update_phase_at(dir: &Path, id: &str, phase: &str) {
+    if let Ok(Some(mut meta)) = crate::moving_in::load_meta(dir)
+        && meta.id == id
+    {
+        meta.phase = phase.to_string();
+        let _ = crate::moving_in::save_meta(dir, &meta);
+    }
 }
