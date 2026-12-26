@@ -341,6 +341,31 @@ impl Cloud {
         read(response).await
     }
 
+    /// The people with a seat in this account's workspace, using the access token.
+    pub async fn people(&self, access: &str) -> Result<People, CallError> {
+        let response = self
+            .builder(reqwest::Method::GET, "/v1/people", Some(access))?
+            .send()
+            .await
+            .map_err(|_| CallError::Unreachable)?;
+        read_call(response).await
+    }
+
+    /// The people with a seat in this account's workspace, renewing the kept account's
+    /// access token once when the service refuses it with 401.
+    pub async fn people_kept(
+        &self,
+        kept: &KeptAccount,
+        service: &Service,
+    ) -> Result<People, CallError> {
+        kept_answer(
+            kept,
+            service,
+            |access| async move { self.people(&access).await },
+        )
+        .await
+    }
+
     /// The address of `path` on the service, when the service may be spoken to there.
     fn url(&self, path: &str) -> Result<String, CloudError> {
         let address = format!("{}{}", self.address.trim_end_matches('/'), path);
@@ -353,6 +378,115 @@ impl Cloud {
     /// The HTTP client, when it could be made.
     fn http(&self) -> Result<&reqwest::Client, CloudError> {
         self.http.as_ref().ok_or(CloudError::Unreachable)
+    }
+
+    /// Builds one request to `path` on the service, with `access` when there is one.
+    fn builder(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        access: Option<&str>,
+    ) -> Result<reqwest::RequestBuilder, CallError> {
+        let address = self.url(path).map_err(call_error)?;
+        let mut builder = self.http().map_err(call_error)?.request(method, address);
+        if let Some(access) = access {
+            builder = builder.bearer_auth(access);
+        }
+        Ok(builder)
+    }
+}
+
+/// What a refusal of the Cloud service means for a call about people, seats or bills.
+fn call_error(error: CloudError) -> CallError {
+    match error {
+        CloudError::Unreachable => CallError::Unreachable,
+        CloudError::SignInAgain => CallError::SignInAgain,
+        CloudError::NoWorkspace => CallError::NoWorkspace,
+        CloudError::Closed => CallError::Closed,
+        CloudError::Starting { retry_after } => CallError::Starting { retry_after },
+        CloudError::SlowDown { retry_after } => CallError::SlowDown { retry_after },
+        CloudError::Other => CallError::Other,
+    }
+}
+
+/// What a refused kept access token means for a call of the Cloud service.
+fn call_access_error(error: AccessError) -> CallError {
+    match error {
+        AccessError::SignInAgain => CallError::SignInAgain,
+        AccessError::Unreachable => CallError::Unreachable,
+    }
+}
+
+/// Makes one call with the kept account's access token, renewing it once on 401.
+async fn kept_answer<T, Fut>(
+    kept: &KeptAccount,
+    service: &Service,
+    call: impl Fn(String) -> Fut,
+) -> Result<T, CallError>
+where
+    Fut: std::future::Future<Output = Result<T, CallError>>,
+{
+    let access = kept
+        .access_token(service)
+        .await
+        .map_err(call_access_error)?;
+    match call(access).await {
+        Err(CallError::SignInAgain) => {
+            let access = kept
+                .renew_access(service)
+                .await
+                .map_err(call_access_error)?;
+            call(access).await
+        }
+        other => other,
+    }
+}
+
+/// Reads a JSON answer of a call, turning a refusal into its error.
+async fn read_call<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<T, CallError> {
+    let status = response.status().as_u16();
+    let retry_after = retry_after(&response);
+    if !(200..300).contains(&status) {
+        let code = response
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("error")
+                    .and_then(|code| code.as_str())
+                    .map(str::to_string)
+            });
+        return Err(code_error(status, code.as_deref(), retry_after));
+    }
+    let bytes = response.bytes().await.map_err(|_| CallError::Unreachable)?;
+    serde_json::from_slice(&bytes).map_err(|_| CallError::Other)
+}
+
+/// The error for a status and the code the service gave with it.
+fn code_error(status: u16, code: Option<&str>, retry_after: Option<u64>) -> CallError {
+    match (status, code) {
+        (401, _) => CallError::SignInAgain,
+        (402, Some("card")) => CallError::Card,
+        (402, _) => CallError::Closed,
+        (403, Some("not_yours")) => CallError::NotYours,
+        (404, Some("no_workspace")) => CallError::NoWorkspace,
+        (404, Some("no_copy")) => CallError::NoCopy,
+        (409, Some("no_seat")) => CallError::NoSeat,
+        (409, Some("already")) => CallError::Already,
+        (409, Some("seats_in_use")) => CallError::SeatsInUse,
+        (409, Some("ends")) => CallError::Ends,
+        (409, Some("no_subscription")) => CallError::NoSubscription,
+        (422, Some("bad_email")) => CallError::BadEmail,
+        (429, _) => retry_after.map_or(CallError::Other, |retry_after| CallError::SlowDown {
+            retry_after,
+        }),
+        (503, _) => retry_after.map_or(CallError::Other, |retry_after| CallError::Starting {
+            retry_after,
+        }),
+        _ => CallError::Other,
     }
 }
 
