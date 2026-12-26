@@ -1487,6 +1487,7 @@ async fn step_opening(
         })
         .map_err(|_| MovingFailure::Other)?;
     let mut emails = Vec::new();
+    let mut people_read = false;
     for attempt in 0..3 {
         let config = config.clone();
         let kept = kept.clone();
@@ -1504,6 +1505,7 @@ async fn step_opening(
                 .filter(|person| !matches!(person.state, PersonState::Owner))
                 .map(|person| person.email)
                 .collect();
+            people_read = true;
             break;
         }
         if attempt < 2 {
@@ -1512,7 +1514,7 @@ async fn step_opening(
                 .await;
         }
     }
-    if let Some(connection) = connection {
+    if people_read && let Some(connection) = connection {
         for attempt in 0..3 {
             if connection
                 .call::<call::Team>(TeamAsk {
