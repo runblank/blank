@@ -19720,6 +19720,83 @@ mod macos {
             .into()
     }
 
+    fn c11_edit(
+        window: &mut Window,
+        cx: &mut App,
+        edit: impl FnOnce(&mut blank::settings_cloud::CloudSettingsView),
+    ) -> AnyView {
+        let mut snapshot = c11_snapshot();
+        edit(&mut snapshot);
+        c11_window(window, cx, snapshot, claude_ready()).0.into()
+    }
+
+    fn c11_cloud_plan_reduction(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_edit(window, cx, |snapshot| {
+            if let Some(plan) = &mut snapshot.plan {
+                plan.next_seats = Some(2);
+                plan.month = 6100;
+            }
+        })
+    }
+
+    fn c11_cloud_plan_cancelled(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_edit(window, cx, |snapshot| {
+            if let Some(plan) = &mut snapshot.plan {
+                plan.ends = true;
+            }
+        })
+    }
+
+    fn c11_cloud_plan_no_subscription(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_edit(window, cx, |snapshot| {
+            if let Some(plan) = &mut snapshot.plan {
+                plan.next_payment = None;
+            }
+        })
+    }
+
+    fn c11_cloud_plan_failed(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_edit(window, cx, |snapshot| {
+            snapshot.plan = None;
+            snapshot.plan_failed = true;
+        })
+    }
+
+    fn c11_cloud_billing_failed(window: &mut Window, cx: &mut App) -> AnyView {
+        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        settings.update(cx, |settings, cx| {
+            settings.preview_cloud_errors(true, false, cx);
+        });
+        view.into()
+    }
+
+    fn c11_cloud_backup_yesterday(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_edit(window, cx, |snapshot| {
+            snapshot.backups = Some(blank_protocol::BackupsState {
+                hour: Some(14),
+                last: Some("2026-12-25T02:03:00Z".to_string()),
+            });
+        })
+    }
+
+    fn c11_cloud_backup_on_date(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_edit(window, cx, |snapshot| {
+            snapshot.backups = Some(blank_protocol::BackupsState {
+                hour: None,
+                last: Some("2026-12-20T02:00:00Z".to_string()),
+            });
+        })
+    }
+
+    fn c11_cloud_backup_no_last(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_edit(window, cx, |snapshot| {
+            snapshot.backups = Some(blank_protocol::BackupsState {
+                hour: None,
+                last: None,
+            });
+        })
+    }
+
     fn c11_scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -19768,6 +19845,54 @@ mod macos {
                 name: "window-cloud-settings-small",
                 size: (640.0, 420.0),
                 build: c11_cloud_settings,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-plan-reduction",
+                size: (1440.0, 900.0),
+                build: c11_cloud_plan_reduction,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-plan-cancelled",
+                size: (1440.0, 900.0),
+                build: c11_cloud_plan_cancelled,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-plan-no-subscription",
+                size: (1440.0, 900.0),
+                build: c11_cloud_plan_no_subscription,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-plan-failed",
+                size: (1440.0, 900.0),
+                build: c11_cloud_plan_failed,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-billing-failed",
+                size: (1440.0, 900.0),
+                build: c11_cloud_billing_failed,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-backup-yesterday",
+                size: (1440.0, 900.0),
+                build: c11_cloud_backup_yesterday,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-backup-on-date",
+                size: (1440.0, 900.0),
+                build: c11_cloud_backup_on_date,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-backup-no-last",
+                size: (1440.0, 900.0),
+                build: c11_cloud_backup_no_last,
                 hover: None,
             },
         ]
