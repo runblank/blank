@@ -1,6 +1,6 @@
 //! Settings for a business on Cloud: its plan, its backups and export, and its people.
 
-use std::fmt;
+use std::{fmt, path::PathBuf, time::Duration};
 
 use blank_client::{People, Plan, Role};
 use blank_protocol::{BackupsState, Nothing, call};
@@ -310,6 +310,8 @@ pub struct CloudStore {
     pub(crate) export: ExportState,
     pub(crate) outcome: Option<CloudOutcome>,
     pub(crate) outcome_seq: u64,
+    pub(crate) export_stop: Option<blank_client::web::Stop>,
+    pub(crate) export_epoch: u64,
     pub(crate) refresh_epoch: u64,
     pub(crate) team_pending: bool,
     pub(crate) team_in_flight: bool,
@@ -800,6 +802,138 @@ impl Store {
         })
         .detach();
     }
+
+    /// Makes a fresh copy of the business on the machine and saves it in Downloads.
+    pub fn cloud_start_export(&mut self, cx: &mut Context<Self>) {
+        if !self.cloud_owner() {
+            return;
+        }
+        if let ExportState::Making | ExportState::Downloading { .. } = self.cloud_settings.export {
+            return;
+        }
+        self.cloud_settings.export_epoch += 1;
+        let epoch = self.cloud_settings.export_epoch;
+        self.cloud_settings.export_stop = None;
+        self.cloud_settings.export = ExportState::Making;
+        cx.notify();
+        let Some(link) = self.cloud_line() else {
+            self.cloud_export_failed(epoch, ExportProblem::Connection, cx);
+            return;
+        };
+        let asked = link.call::<call::Export>(Nothing {});
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store, cx| {
+                if epoch != store.cloud_settings.export_epoch {
+                    return;
+                }
+                match result {
+                    Ok(ready) => store.cloud_start_fetch(epoch, ready, cx),
+                    Err(error) => {
+                        let no_room = error.downcast_ref::<blank_protocol::Failure>().is_some_and(
+                            |failure| {
+                                failure.message
+                                    == "There is not enough room on the server for a copy."
+                            },
+                        );
+                        let problem = if no_room {
+                            ExportProblem::ServerFull
+                        } else {
+                            ExportProblem::Connection
+                        };
+                        store.cloud_export_failed(epoch, problem, cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Starts fetching the copy `ready` names into Downloads.
+    fn cloud_start_fetch(
+        &mut self,
+        epoch: u64,
+        ready: blank_protocol::ExportReady,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(to) = export_path(&ready.made_at, self.cloud_settings.time_zone.as_deref()) else {
+            self.cloud_export_failed(epoch, ExportProblem::Connection, cx);
+            return;
+        };
+        let (Some(workspace), Some((cloud, kept, service))) =
+            (self.cloud_workspace().cloned(), self.cloud_parts())
+        else {
+            self.cloud_export_failed(epoch, ExportProblem::Connection, cx);
+            return;
+        };
+        let passes = blank_client::CloudPasses::new(workspace.id, kept, service, cloud);
+        let machine = blank_client::web::Machine::new(passes);
+        let stop = blank_client::web::Stop::new();
+        self.cloud_settings.export_stop = Some(stop.clone());
+        self.cloud_settings.export = ExportState::Downloading {
+            done: 0,
+            total: ready.bytes,
+        };
+        cx.notify();
+        let id = ready.export;
+        let fetch = blank_client::web::Fetch::new(to, Duration::from_secs(60))
+            .path("/export")
+            .query("protocol", &blank_protocol::PROTOCOL_VERSION.to_string())
+            .query("id", &id)
+            .stop(stop);
+        let work = cx.background_spawn(async move {
+            blank_client::block_on(async move { machine.fetch(fetch).await })
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |store, cx| {
+                store.cloud_export_fetched(epoch, result, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes the finished fetch of an export.
+    fn cloud_export_fetched(
+        &mut self,
+        epoch: u64,
+        result: Result<blank_client::web::Fetched, blank_client::web::WebError>,
+        cx: &mut Context<Self>,
+    ) {
+        if epoch != self.cloud_settings.export_epoch {
+            return;
+        }
+        self.cloud_settings.export_stop = None;
+        match result {
+            Ok(blank_client::web::Fetched::Saved { .. })
+            | Ok(blank_client::web::Fetched::Unchanged { .. }) => {
+                self.cloud_settings.export = ExportState::Idle;
+                self.cloud_record(CloudOutcomeKind::ExportSaved);
+            }
+            Err(blank_client::web::WebError::Stopped) => {
+                self.cloud_settings.export = ExportState::Idle;
+            }
+            Err(blank_client::web::WebError::Full) => {
+                self.cloud_settings.export = ExportState::Failed(ExportProblem::ComputerFull);
+            }
+            Err(_) => {
+                self.cloud_settings.export = ExportState::Failed(ExportProblem::Connection);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Notes that the export failed for `problem`, when it is still the same export.
+    fn cloud_export_failed(&mut self, epoch: u64, problem: ExportProblem, cx: &mut Context<Self>) {
+        if epoch != self.cloud_settings.export_epoch {
+            return;
+        }
+        self.cloud_settings.export_stop = None;
+        self.cloud_settings.export = ExportState::Failed(problem);
+        cx.notify();
+    }
 }
 
 /// Whether `email` has the shape of an email address, before buying a seat for it.
@@ -811,6 +945,17 @@ fn plausible_email(email: &str) -> bool {
         && !domain.is_empty()
         && !domain.contains('@')
         && !email.chars().any(char::is_whitespace)
+}
+
+/// Where a copy made at `made_at` goes in Downloads, numbered when the name is taken.
+fn export_path(made_at: &str, time_zone: Option<&str>) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)?;
+    let folder = home.join("Downloads");
+    std::fs::create_dir_all(&folder).ok()?;
+    let name = export_file_name(made_at, time_zone, |name| folder.join(name).exists());
+    Some(folder.join(name))
 }
 
 /// The email addresses of everybody with a seat except the owner.
