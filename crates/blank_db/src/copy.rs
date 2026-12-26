@@ -819,6 +819,145 @@ impl Database {
     }
 }
 
+fn bad(why: impl Into<String>) -> CopyError {
+    CopyError::BadCopy(why.into())
+}
+
+/// Unpacks a copy into a new folder that will become a workspace.
+pub fn unpack_copy(
+    copy_path: &Path,
+    folder: &Path,
+    max_bytes: u64,
+    stop: &CopyStop,
+    mut progress: impl FnMut(CopyProgress),
+) -> Result<CopyManifest, CopyError> {
+    let manifest = read_copy_manifest(copy_path)?;
+    check_stop(stop)?;
+    fs::create_dir(folder).map_err(|error| {
+        CopyError::Failed(format!(
+            "create the building folder {}: {error}",
+            folder.display()
+        ))
+    })?;
+    let result = (|| {
+        let file = File::open(copy_path).map_err(|error| bad(format!("open the copy: {error}")))?;
+        let mut archive = tar::Archive::new(GzDecoder::new(file));
+        let meta = folder.join(".copy");
+        fs::create_dir(&meta)
+            .map_err(|e| CopyError::Failed(format!("make the building folder: {e}")))?;
+        fs::create_dir(folder.join("files"))
+            .map_err(|e| CopyError::Failed(format!("make the building folder: {e}")))?;
+        let total = manifest.files.count;
+        progress(CopyProgress::Files { done: 0, total });
+        let mut phase = 0u8;
+        let mut used = 0u64;
+        let mut done = 0u64;
+        {
+            let mut entries = archive
+                .entries()
+                .map_err(|error| bad(format!("read the copy: {error}")))?;
+            for item in &mut entries {
+                check_stop(stop)?;
+                let mut entry =
+                    item.map_err(|error| bad(format!("a copy entry is cut or damaged: {error}")))?;
+                if !entry.header().entry_type().is_file() {
+                    return Err(CopyError::UnsafeEntry(
+                        "a link, folder or device in a copy".into(),
+                    ));
+                }
+                let size = entry.size();
+                used = used
+                    .checked_add(size)
+                    .filter(|used| *used <= max_bytes)
+                    .ok_or(CopyError::TooLarge { limit: max_bytes })?;
+                let path = entry
+                    .path()
+                    .map_err(|error| bad(format!("a copy entry has no name: {error}")))?;
+                let name = path
+                    .to_str()
+                    .ok_or_else(|| CopyError::UnsafeEntry("a name that is not UTF-8".into()))?;
+                match parse_entry_name(name)? {
+                    CopyEntry::Manifest => {
+                        if phase != 0 || size > MOST_MANIFEST_BYTES {
+                            return Err(bad("the manifest is out of place"));
+                        }
+                        io::copy(&mut entry, &mut io::sink())
+                            .map_err(|error| bad(format!("the manifest is cut: {error}")))?;
+                        phase = 1;
+                    }
+                    CopyEntry::Roles => {
+                        if phase != 1 {
+                            return Err(bad("roles.sql is out of place"));
+                        }
+                        save_entry(&mut entry, &meta.join("roles.sql"), "roles.sql")?;
+                        phase = 2;
+                    }
+                    CopyEntry::Dump => {
+                        if phase != 2 {
+                            return Err(bad("workspace.dump is out of place"));
+                        }
+                        save_entry(&mut entry, &meta.join("workspace.dump"), "workspace.dump")?;
+                        phase = 3;
+                    }
+                    CopyEntry::File(rel) => {
+                        if !(2..=3).contains(&phase) {
+                            return Err(bad(format!("files/{rel} is out of place")));
+                        }
+                        if done >= manifest.files.count {
+                            return Err(bad(format!("files/{rel} appears too often")));
+                        }
+                        phase = 3;
+                        let dest = folder.join("files").join(&rel);
+                        if let Some(parent) = dest.parent() {
+                            fs::create_dir_all(parent).map_err(|error| {
+                                CopyError::Failed(format!(
+                                    "make the folder for files/{rel}: {error}"
+                                ))
+                            })?;
+                        }
+                        let copied = save_entry(&mut entry, &dest, &format!("files/{rel}"))?;
+                        if copied != size {
+                            return Err(CopyError::Mismatch(format!(
+                                "files/{rel} has the wrong size"
+                            )));
+                        }
+                        done += 1;
+                        progress(CopyProgress::Files { done, total });
+                    }
+                    CopyEntry::FilesJson => {
+                        if !(2..=3).contains(&phase) {
+                            return Err(bad("files.json is out of place"));
+                        }
+                        save_entry(&mut entry, &meta.join("files.json"), "files.json")?;
+                        phase = 4;
+                    }
+                }
+            }
+        }
+        if phase != 4 {
+            return Err(bad("the copy ends before files.json"));
+        }
+        let mut decoder = archive.into_inner();
+        let mut tail = Vec::new();
+        decoder
+            .read_to_end(&mut tail)
+            .map_err(|error| bad(format!("the copy is cut or damaged: {error}")))?;
+        if let Some(at) = tail.iter().position(|byte| *byte != 0) {
+            return Err(bad(format!("the copy has extra bytes at {at}")));
+        }
+        Ok::<_, CopyError>(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(folder);
+    }
+    result.map(|()| manifest)
+}
+
+fn save_entry<R: Read>(data: &mut R, dest: &Path, what: &str) -> Result<u64, CopyError> {
+    let mut out = create_private(dest).map_err(|_| CopyError::Failed(format!("create {what}")))?;
+    io::copy(data, &mut out).map_err(|error| bad(format!("{what} is cut or damaged: {error}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
