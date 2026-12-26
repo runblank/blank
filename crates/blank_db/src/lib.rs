@@ -8,6 +8,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::runtime::Runtime;
 
 mod acts;
@@ -59,6 +60,11 @@ const POSTGRESQL_VERSION: &str = "=17.12.0";
 const SUPERUSER: &str = "postgres";
 /// The file that is locked while a workspace folder is open.
 const LOCK_FILE: &str = "blank.lock";
+/// How long a connection may sit idle before it is let go.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(3 * 60);
+/// Postgres connections allowed at once: 25 people at four each, Blank's own pools, and
+/// room for superuser and maintenance sessions.
+const MAX_CONNECTIONS: u32 = 160;
 
 /// Where the database lives on disk.
 pub struct DbConfig {
@@ -150,6 +156,7 @@ impl Database {
             .password(&password)
             .temporary(false)
             .config("listen_addresses", "127.0.0.1")
+            .config("max_connections", MAX_CONNECTIONS.to_string())
             .build();
 
         let superuser_password = password;
@@ -179,8 +186,10 @@ impl Database {
             let (core_password, person_password, time_zone) =
                 prepare_database(&postgresql, &superuser_password, &person).await?;
             let port = postgresql.settings().port;
-            let core = connect_role(port, "blank_core", &core_password, &time_zone).await?;
-            let org = connect_role(port, &person, &person_password, &time_zone).await?;
+            let core =
+                connect_role(port, "blank_core", &core_password, &time_zone, IDLE_TIMEOUT).await?;
+            let org =
+                connect_role(port, &person, &person_password, &time_zone, IDLE_TIMEOUT).await?;
             tracing::info!(time_zone = %time_zone, "Sessions use the computer's time zone");
             tracing::info!(person = %person, "Connected the blank_core and person pools");
             own_sql::apply(&core)
@@ -477,6 +486,7 @@ async fn connect_role(
     role: &str,
     password: &str,
     time_zone: &str,
+    idle_timeout: Duration,
 ) -> anyhow::Result<PgPool> {
     // No statement's text goes to the log: a query may hold what a person typed.
     let options = PgConnectOptions::new_without_pgpass()
@@ -490,6 +500,7 @@ async fn connect_role(
     let time_zone = time_zone.to_string();
     PgPoolOptions::new()
         .max_connections(4)
+        .idle_timeout(idle_timeout)
         .after_connect(move |conn, _meta| {
             let time_zone = time_zone.clone();
             Box::pin(async move {
