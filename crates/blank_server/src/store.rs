@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -436,6 +436,82 @@ impl Store {
                 }
                 Err(error) => return Err(error),
             }
+        }
+    }
+
+    /// Sends every part of one upload and says it is done. It checks the list when the
+    /// answer to done is lost, before it calls the upload lost.
+    async fn upload_once(
+        &self,
+        stop: &Stop,
+        path: &Path,
+        info: &UploadInfo,
+    ) -> Result<CopyInfo, StoreError> {
+        let begun = self.start_upload(stop, info).await?;
+        let mut etags = Vec::with_capacity(begun.parts.len());
+        for (index, url) in begun.parts.iter().enumerate() {
+            let start = index as u64 * begun.part_bytes;
+            let length = info.bytes.saturating_sub(start).min(begun.part_bytes);
+            if length == 0 {
+                return Err(StoreError::BadAnswer);
+            }
+            let mut failures = 0u32;
+            let etag = loop {
+                let bytes = read_part(path.to_path_buf(), start, length, stop.clone()).await?;
+                match self.put_part(stop, url, bytes).await {
+                    Ok(etag) => break etag,
+                    Err(error @ (StoreError::Stopped | StoreError::TimedOut)) => {
+                        return Err(error);
+                    }
+                    Err(StoreError::UploadGone) => return Err(StoreError::UploadGone),
+                    Err(error) => {
+                        if failures >= 3 {
+                            return Err(error);
+                        }
+                        failures += 1;
+                        pause(stop, Duration::from_millis(200 << failures)).await?;
+                    }
+                }
+            };
+            etags.push(etag);
+        }
+        let made = CopyInfo {
+            copy: begun.copy.clone(),
+            made_at: info.made_at.clone(),
+            bytes: info.bytes,
+            sha256: info.sha256.clone(),
+        };
+        let mut lost = 0u32;
+        loop {
+            let failed = match self.mark_done(stop, &begun.copy, &etags).await {
+                Ok(()) => return Ok(made),
+                Err(error @ (StoreError::Stopped | StoreError::TimedOut)) => return Err(error),
+                Err(error) => error,
+            };
+            let listed = self.list(stop).await;
+            match listed {
+                Ok(copies) if copies.iter().any(|copy| copy.copy == begun.copy) => {
+                    return Ok(made);
+                }
+                Ok(_) if failed == StoreError::UploadGone => {
+                    return Err(StoreError::UploadGone);
+                }
+                Ok(_) => {
+                    if lost >= 2 {
+                        return Err(failed);
+                    }
+                }
+                Err(error @ (StoreError::Stopped | StoreError::TimedOut)) => {
+                    return Err(error);
+                }
+                Err(_) => {
+                    if lost >= 2 {
+                        return Err(failed);
+                    }
+                }
+            }
+            lost += 1;
+            pause(stop, Duration::from_millis(200 << lost)).await?;
         }
     }
 }
