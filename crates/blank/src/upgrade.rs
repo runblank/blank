@@ -1,13 +1,13 @@
 //! The upgrade page for moving a business to Cloud.
 
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{BackLink, TextStyles, sizes};
+use blank_ui::{BackLink, TextStyles, icons, sizes};
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Window, div,
-    prelude::*, px,
+    Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Stateful, Window,
+    div, prelude::*, px, svg,
 };
 
-use crate::plan::{Prices, UpgradeState, money};
+use crate::plan::{MAX_SEATS, PaymentState, Prices, UpgradeState, money};
 
 /// What the upgrade page tells the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +46,57 @@ impl UpgradeView {
             ..state
         };
         cx.notify();
+    }
+
+    /// Changes the number of seats by `delta`, within what the prices allow.
+    fn change_seats(&mut self, delta: i32, cx: &mut Context<Self>) {
+        if self.state.payment == PaymentState::Waiting {
+            return;
+        }
+        let fewest = self.state.prices.fewest_seats() as i32;
+        let next = (self.state.seats as i32 + delta).clamp(fewest, MAX_SEATS as i32) as u32;
+        if next == self.state.seats {
+            return;
+        }
+        self.state.seats = next;
+        cx.emit(UpgradeEvent::Changed(self.state));
+        cx.notify();
+    }
+
+    /// One of the two buttons around the number of seats.
+    fn step_button(
+        &self,
+        id: &'static str,
+        icon: &'static [u8],
+        enabled: bool,
+        less: bool,
+        colors: ThemeColors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let color = if enabled { colors.ink } else { colors.off };
+        let mut button = div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(28.0))
+            .h(px(26.0))
+            .rounded(px(5.0));
+        if enabled {
+            let delta = if less { -1 } else { 1 };
+            button = button
+                .cursor_pointer()
+                .hover(move |style| style.bg(colors.btn_over))
+                .on_click(cx.listener(move |this, _, _, cx| this.change_seats(delta, cx)));
+        }
+        button.child(
+            svg()
+                .data(icon)
+                .flex_none()
+                .size(px(14.0))
+                .text_color(color),
+        )
     }
 }
 
@@ -119,6 +170,10 @@ impl Render for UpgradeView {
                     .child("Upgrade to Cloud"),
             );
         let prices = self.state.prices;
+        let fewest = prices.fewest_seats();
+        let steps_enabled = self.state.payment != PaymentState::Waiting;
+        let less_on = steps_enabled && self.state.seats > fewest;
+        let more_on = steps_enabled && self.state.seats < MAX_SEATS;
         let mut rows = div()
             .flex()
             .flex_none()
@@ -164,6 +219,48 @@ impl Render for UpgradeView {
                     ),
             );
         }
+        let stepper = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(28.0))
+            .rounded(px(sizes::CORNER_CONTROL))
+            .border_1()
+            .border_color(colors.edge)
+            .bg(colors.btn)
+            .child(self.step_button("upgrade-less", icons::MINUS, less_on, true, colors, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_center()
+                    .min_w(px(26.0))
+                    .text_strong()
+                    .text_color(colors.ink)
+                    .child(self.state.seats.to_string()),
+            )
+            .child(self.step_button("upgrade-more", icons::PLUS, more_on, false, colors, cx));
+        let seats_row = div()
+            .flex()
+            .flex_none()
+            .child(cell(label_w, 46.0, true, true).child("Seats"))
+            .child(cell(second_w, 46.0, false, true).child(prices.included.to_string()))
+            .child(
+                cell(third_w, 46.0, false, true).pl(px(pad_left)).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .when(narrow, |this| this.flex_wrap().gap_y(px(6.0)))
+                        .child(stepper)
+                        .child(div().text_body().text_color(colors.soft).child(format!(
+                            "{} included, {} for each extra",
+                            prices.included,
+                            money(prices.seat)
+                        ))),
+                ),
+            );
+        rows = rows.child(seats_row);
         let table = div()
             .relative()
             .flex()
