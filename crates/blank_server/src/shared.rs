@@ -293,6 +293,15 @@ impl Shared {
         }
     }
 
+    /// The word `/up` gives for where opening the workspace stands, without a reason.
+    pub(crate) fn up_phase(&self) -> &'static str {
+        match &*self.workspace.read().unwrap() {
+            Workspace::Opening => "opening",
+            Workspace::Open { .. } => "open",
+            Workspace::Failed(_) | Workspace::Closed => "failed",
+        }
+    }
+
     /// The changes that passed their trial, kept for a short time.
     pub(crate) fn tried(&self) -> &TriedChanges {
         &self.tried

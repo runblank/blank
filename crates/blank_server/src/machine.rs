@@ -11,11 +11,15 @@ use std::{future::IntoFuture, net::Ipv4Addr, sync::Arc};
 use anyhow::{Context, bail};
 use axum::{
     Router,
-    routing::{any, post},
+    extract::State,
+    http::header,
+    response::{IntoResponse, Response},
+    routing::{any, get, post},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use blank_protocol::WS_PATH;
+use blank_protocol::{PROTOCOL_VERSION, WS_PATH};
 use serde::Deserialize;
+use serde_json::json;
 use tokio::sync::mpsc;
 
 use crate::{
@@ -185,6 +189,17 @@ impl Machine {
     }
 }
 
+/// Answers `/up` with how far opening the workspace stands, and nothing more.
+async fn up(State(shared): State<Arc<Shared>>) -> Response {
+    let body = json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "protocol": PROTOCOL_VERSION,
+        "workspace": shared.up_phase(),
+    })
+    .to_string();
+    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
 /// Serves the public door and, on loopback, the AI's tools, until the machine is told to stop.
 pub(crate) async fn serve(
     shared: Arc<Shared>,
@@ -200,6 +215,7 @@ pub(crate) async fn serve(
         .context("listen on this computer")?;
     let tools_port = tools.local_addr()?.port();
     let open = Router::new()
+        .route("/up", get(up))
         .route(WS_PATH, any(ws::upgrade))
         .with_state(shared.clone());
     let tools_router = Router::new()
