@@ -337,6 +337,67 @@ impl Database {
         })
     }
 
+    /// The turns of the named people that still wait or run: id, login, status.
+    pub fn active_turns_of(
+        &self,
+        people: &[String],
+    ) -> impl Future<Output = anyhow::Result<Vec<(i64, String, String)>>> + Send + 'static {
+        let db = self.clone();
+        let people = people.to_vec();
+        self.run(async move {
+            let rows: Vec<(i64, String, String)> = sqlx::query_as(
+                "SELECT t.id, th.person, t.status FROM blank_core.turns t JOIN blank_core.threads th ON th.id = t.thread_id WHERE th.person = ANY($1) AND t.status IN ('queued', 'running') ORDER BY t.id",
+            )
+            .bind(&people)
+            .fetch_all(db.core())
+            .await
+            .context("read the active turns of people")?;
+            Ok(rows)
+        })
+    }
+
+    /// Whether the turn with this id is the request of `person`.
+    pub fn turn_belongs(
+        &self,
+        id: i64,
+        person: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let belongs: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM blank_core.turns t JOIN blank_core.threads th ON th.id = t.thread_id WHERE t.id = $1 AND th.person = $2)",
+            )
+            .bind(id)
+            .bind(&person)
+            .fetch_one(db.core())
+            .await
+            .context("look whose turn it is")?;
+            Ok(belongs)
+        })
+    }
+
+    /// Takes a turn that still waits for `person` out of the queue: it ends as stopped.
+    pub fn drop_turn_owned(
+        &self,
+        id: i64,
+        person: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<Turn>>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let row: Option<TurnDbRow> = sqlx::query_as(
+                "UPDATE blank_core.turns SET status = 'stopped', ended_at = now() WHERE id = $1 AND status = 'queued' AND thread_id IN (SELECT id FROM blank_core.threads WHERE person = $2) RETURNING id, thread_id, status, activity, summary, failure, error",
+            )
+            .bind(id)
+            .bind(&person)
+            .fetch_optional(db.core())
+            .await
+            .context("take the turn out of the queue")?;
+            row.map(turn).transpose()
+        })
+    }
+
     /// Ends every turn that a server which stopped left waiting or running. They are never
     /// run again. Returns how many there were.
     pub fn end_unfinished_turns(
