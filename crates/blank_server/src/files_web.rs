@@ -210,6 +210,50 @@ pub(crate) async fn locate(
         column: edit.column.clone(),
     })
 }
+/// The folder that holds a file, opened as a handle on Unix so a link swapped in later
+/// cannot send a save somewhere else.
+#[cfg(unix)]
+type Parent = rustix::fd::OwnedFd;
+#[cfg(not(unix))]
+type Parent = PathBuf;
+/// Opens the folder that holds `value` inside `workspace` without following a link, and
+/// gives it with the file's own name.
+#[cfg(unix)]
+fn open_parent(workspace: &Path, value: &str) -> Option<(Parent, String)> {
+    use rustix::fs::{CWD, Mode, OFlags, openat};
+    let parts = file_field::file_parts(value)?;
+    let (name, folders) = parts.split_last()?;
+    let dir = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut at = openat(CWD, workspace.join(FILES_FOLDER), dir, Mode::empty()).ok()?;
+    for folder in folders {
+        at = openat(&at, *folder, dir, Mode::empty()).ok()?;
+    }
+    Some((at, (*name).to_string()))
+}
+/// Opens the folder that holds `value` on systems without handle-relative opens.
+#[cfg(not(unix))]
+fn open_parent(workspace: &Path, value: &str) -> Option<(Parent, String)> {
+    let parts = file_field::file_parts(value)?;
+    let (name, folders) = parts.split_last()?;
+    let mut folder = workspace.join(FILES_FOLDER);
+    for part in folders {
+        folder.push(part);
+        if fs::symlink_metadata(&folder).ok()?.file_type().is_symlink() {
+            return None;
+        }
+    }
+    Some((folder, (*name).to_string()))
+}
+/// Moves the file at `temp` into `parent` under `name`.
+#[cfg(unix)]
+fn rename_into(parent: &Parent, name: &str, temp: &Path) -> io::Result<()> {
+    rustix::fs::renameat(rustix::fs::CWD, temp, parent, name).map_err(io::Error::from)
+}
+/// Moves the file at `temp` into `parent` under `name`.
+#[cfg(not(unix))]
+fn rename_into(parent: &Parent, name: &str, temp: &Path) -> io::Result<()> {
+    fs::rename(temp, parent.join(name))
+}
 /// The open regular file that `value` names inside `workspace`, with its metadata. Opens
 /// each part without following a link, so the file read is the one that was checked.
 #[cfg(unix)]
@@ -499,10 +543,11 @@ async fn put_file(
     if !allowed {
         return error(StatusCode::FORBIDDEN, "read_only");
     }
-    let Ok(old_meta) = fs::metadata(&found.path) else {
+    let Some((_, old_meta)) = open_regular(&workspace, &value) else {
         return error(StatusCode::NOT_FOUND, "no_file");
     };
     let old_version = version_of(&old_meta);
+    let old_permissions = old_meta.permissions();
     if !if_match_holds(&headers, &format!("\"{old_version}\"")) {
         return error(StatusCode::PRECONDITION_FAILED, "changed");
     }
@@ -524,7 +569,7 @@ async fn put_file(
     }
     if temp.file.flush().await.is_err()
         || temp.file.sync_all().await.is_err()
-        || tokio::fs::set_permissions(&temp.path, old_meta.permissions())
+        || tokio::fs::set_permissions(&temp.path, old_permissions)
             .await
             .is_err()
     {
@@ -533,17 +578,33 @@ async fn put_file(
     // Only now, so that a slow upload keeps nobody else from saving.
     let writer = file_lock(&found.path);
     let _writer = writer.lock().await;
-    let Ok(now_meta) = fs::metadata(&found.path) else {
+    let allowed = match db
+        .can_change_column(&found.table, found.key.clone(), &found.column)
+        .await
+    {
+        Ok(allowed) => allowed,
+        Err(failure) => {
+            tracing::error!(reason = %format!("{failure:#}"), "could not ask whether a file field may still be changed");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+        }
+    };
+    if !allowed {
+        return error(StatusCode::FORBIDDEN, "read_only");
+    }
+    let Some((_, now_meta)) = open_regular(&workspace, &value) else {
         return error(StatusCode::NOT_FOUND, "no_file");
     };
     if version_of(&now_meta) != old_version {
         return error(StatusCode::PRECONDITION_FAILED, "changed");
     }
-    if tokio::fs::rename(&temp.path, &found.path).await.is_err() {
+    let Some((parent, name)) = open_parent(&workspace, &value) else {
+        return error(StatusCode::NOT_FOUND, "no_file");
+    };
+    if rename_into(&parent, &name, &temp.path).is_err() {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
     }
     temp.kept = true;
-    let Ok(new_meta) = fs::metadata(&found.path) else {
+    let Some((_, new_meta)) = open_regular(&workspace, &value) else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
     };
     shared.tell(Notice::Changed);
