@@ -17,13 +17,13 @@ use sha2::{Digest, Sha256};
 use crate::moving_in::{self, Meta};
 
 /// The room kept free on the disk while a copy opens on a person's computer.
-pub const LOCAL_ROOM: u64 = 32 * 1024 * 1024;
+const LOCAL_ROOM: u64 = 32 * 1024 * 1024;
 
 /// App files of the old workspace that stay where the app needs them after a copy opens.
 const KEPT_FILES: [&str; 3] = ["sign_in.json", "look", "blank.open"];
 
 /// The folder beside `state_dir` where the old workspace is kept when a copy opens.
-pub fn before_path(state_dir: &Path) -> PathBuf {
+fn before_path(state_dir: &Path) -> PathBuf {
     let parent = state_dir
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -36,7 +36,7 @@ pub fn before_path(state_dir: &Path) -> PathBuf {
 }
 
 /// `path`, with a number added when another folder already has its name.
-pub fn unique_path(path: PathBuf) -> PathBuf {
+fn unique_path(path: PathBuf) -> PathBuf {
     if !path.exists() {
         return path;
     }
@@ -56,7 +56,7 @@ pub fn unique_path(path: PathBuf) -> PathBuf {
 }
 
 /// The date and time as the folder beside a workspace says it.
-pub fn now_text() -> String {
+fn now_text() -> String {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs() as i64)
@@ -73,7 +73,7 @@ pub fn now_text() -> String {
 }
 
 /// The year, month and day of a count of days since 1970.
-pub fn civil_date(days: i64) -> (i64, u32, u32) {
+fn civil_date(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;
@@ -87,7 +87,7 @@ pub fn civil_date(days: i64) -> (i64, u32, u32) {
 }
 
 /// Copies the app's own files of the old workspace into the new one where they are missing.
-pub fn ensure_app_files(dir: &Path, state_dir: &Path) {
+fn ensure_app_files(dir: &Path, state_dir: &Path) {
     for name in KEPT_FILES {
         let from = dir.join("old").join(name);
         let to = state_dir.join(name);
@@ -101,7 +101,7 @@ pub fn ensure_app_files(dir: &Path, state_dir: &Path) {
 }
 
 /// The account kept in the old workspace, as the owner of the copy that opens here.
-pub fn kept_account(state_dir: &Path) -> (String, String, Option<String>) {
+fn kept_account(state_dir: &Path) -> (String, String, Option<String>) {
     let Some(account) = blank_account::KeptAccount::load(state_dir.join(blank_account::KEPT_FILE))
         .and_then(|kept| kept.account())
     else {
@@ -111,7 +111,7 @@ pub fn kept_account(state_dir: &Path) -> (String, String, Option<String>) {
 }
 
 /// Resets `dir` to an empty private folder.
-pub fn reset_private_dir(dir: &Path) -> std::io::Result<()> {
+fn reset_private_dir(dir: &Path) -> std::io::Result<()> {
     let _ = fs::remove_dir_all(dir);
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -124,7 +124,7 @@ pub fn reset_private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 /// Copies `from` to a private `to`, answering its length and SHA-256.
-pub fn copy_private(from: &Path, to: &Path) -> Result<(u64, String), &'static str> {
+fn copy_private(from: &Path, to: &Path) -> Result<(u64, String), &'static str> {
     let mut input = fs::File::open(from).map_err(|_| "damaged")?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -159,7 +159,7 @@ pub fn copy_private(from: &Path, to: &Path) -> Result<(u64, String), &'static st
 }
 
 /// The code for a failed write of a workspace file.
-pub fn io_code(error: &std::io::Error) -> &'static str {
+fn io_code(error: &std::io::Error) -> &'static str {
     if error.kind() == std::io::ErrorKind::StorageFull
         || matches!(error.raw_os_error(), Some(28) | Some(69))
     {
@@ -170,7 +170,7 @@ pub fn io_code(error: &std::io::Error) -> &'static str {
 }
 
 /// The code a failed move's saved code stands for.
-pub fn problem_code(code: &str) -> &'static str {
+fn problem_code(code: &str) -> &'static str {
     match code {
         "newer" => "newer",
         "full" => "full",
@@ -180,7 +180,7 @@ pub fn problem_code(code: &str) -> &'static str {
 }
 
 /// Says what phase a copy of `id` in `dir` is on.
-pub fn update_phase_at(dir: &Path, id: &str, phase: &str) {
+fn update_phase_at(dir: &Path, id: &str, phase: &str) {
     if let Ok(Some(mut meta)) = crate::moving_in::load_meta(dir)
         && meta.id == id
     {
@@ -190,7 +190,7 @@ pub fn update_phase_at(dir: &Path, id: &str, phase: &str) {
 }
 
 /// What came of getting a copy ready to open in place of the workspace on this computer.
-pub enum LocalOpen {
+pub(crate) enum LocalOpen {
     /// No copy is opening here.
     None,
     /// A copy is already open here.
@@ -202,12 +202,7 @@ pub enum LocalOpen {
 }
 
 /// Unpacks the copy beside the workspace and puts it in the workspace's place.
-pub fn restore_local(
-    state_dir: &Path,
-    install_dir: &Path,
-    dir: &Path,
-    mut meta: Meta,
-) -> LocalOpen {
+fn restore_local(state_dir: &Path, install_dir: &Path, dir: &Path, mut meta: Meta) -> LocalOpen {
     let copy = dir.join("copy");
     if let Err(code) = moving_in::check_copy_file(&copy, &meta) {
         moving_in::fail_meta(dir, &mut meta, code);
@@ -290,7 +285,7 @@ pub fn restore_local(
 }
 
 /// Copies a person's chosen copy file beside the workspace and starts opening it there.
-pub fn begin_local(state_dir: &Path, install_dir: &Path, dir: &Path, source: &Path) -> LocalOpen {
+fn begin_local(state_dir: &Path, install_dir: &Path, dir: &Path, source: &Path) -> LocalOpen {
     reset_private_dir(dir).ok();
     let copy = dir.join("copy");
     let (bytes, sha256) = match copy_private(source, &copy) {
@@ -323,7 +318,7 @@ pub fn begin_local(state_dir: &Path, install_dir: &Path, dir: &Path, source: &Pa
 
 /// Remembers that the copy is the business open here now, and puts the old workspace aside
 /// or removes it when it held nothing.
-pub fn opened_local(state_dir: &Path, meta: &Meta) -> anyhow::Result<()> {
+pub(crate) fn opened_local(state_dir: &Path, meta: &Meta) -> anyhow::Result<()> {
     let dir = moving_in::moving_dir_of(state_dir);
     let mut current = moving_in::load_meta(&dir)?.unwrap_or_else(|| meta.clone());
     if current.id != meta.id {
@@ -350,7 +345,7 @@ pub fn opened_local(state_dir: &Path, meta: &Meta) -> anyhow::Result<()> {
 }
 
 /// Whether the workspace holds anything the person would miss if it were removed.
-pub fn old_workspace_holds(state_dir: &Path, install_dir: &Path) -> bool {
+fn old_workspace_holds(state_dir: &Path, install_dir: &Path) -> bool {
     if !state_dir.exists() {
         return false;
     }
@@ -375,7 +370,11 @@ pub fn old_workspace_holds(state_dir: &Path, install_dir: &Path) -> bool {
 
 /// Gets a copy ready to open in place of `state_dir` on a person's computer, or continues
 /// one that an earlier start began, and gives the new workspace when it is in place.
-pub fn local_prepare(state_dir: &Path, install_dir: &Path, copy: Option<&Path>) -> LocalOpen {
+pub(crate) fn local_prepare(
+    state_dir: &Path,
+    install_dir: &Path,
+    copy: Option<&Path>,
+) -> LocalOpen {
     let dir = moving_in::moving_dir_of(state_dir);
     if let Ok(Some(meta)) = moving_in::load_meta(&dir) {
         match meta.phase.as_str() {

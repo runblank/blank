@@ -46,7 +46,7 @@ const STILL: Duration = Duration::from_secs(60);
 
 /// What a move is as this server keeps it between requests.
 #[derive(Clone, Serialize, Deserialize)]
-pub struct Meta {
+pub(crate) struct Meta {
     pub id: String,
     pub bytes: u64,
     pub sha256: String,
