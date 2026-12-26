@@ -179,6 +179,7 @@ write_content() {
   local path=$1 mode=$2 owner=$3 group=$4 tmp="$1.tmp"
   last_written=0
   mkdir -p "$(dirname "$path")"
+  rm -f "$tmp"
   cat > "$tmp"
   chown "$owner:$group" "$tmp"
   chmod "$mode" "$tmp"
@@ -313,6 +314,7 @@ ENV_TEXT
 say "Writing the sudo rule."
 ensure_dir /etc/sudoers.d root root 0750
 sudo_tmp=/etc/sudoers.d/.blank.tmp
+rm -f "$sudo_tmp"
 cat > "$sudo_tmp" <<SUDO_TEXT
 Defaults:blank !requiretty, !use_pty, !syslog, !pam_session
 blank ALL=(blank-ai) NOPASSWD: ALL
