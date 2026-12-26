@@ -52,7 +52,7 @@ The service normally sends the first command to a new machine. The command is th
 two environment variables and a JSON request on standard input:
 
 ```sh
-PACKAGE_URL=https://github.com/runblank/blank/releases/download/v0.1.0-beta.1/blank-machine-0.1.0-beta.1-linux-x86_64.tar.gz \
+PACKAGE_URL=https://github.com/runblank/blank/releases/download/v0.2.0-beta.1/blank-machine-0.2.0-beta.1-linux-x86_64.tar.gz \
 PACKAGE_SHA256=<the hash in the .sha256 file on the release> \
 bash first-command.sh <<'JSON'
 {

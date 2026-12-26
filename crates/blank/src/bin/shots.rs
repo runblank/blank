@@ -3003,7 +3003,7 @@ mod macos {
     }
 
     /// The newer Blank version shown in the update pictures.
-    const SAMPLE_UPDATE_VERSION: &str = "0.1.0-beta.2";
+    const SAMPLE_UPDATE_VERSION: &str = "0.2.0-beta.2";
 
     /// The newer Blank version shown in the update pictures.
     fn sample_update_version() -> Version {
