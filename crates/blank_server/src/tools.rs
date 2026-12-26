@@ -2479,6 +2479,8 @@ struct FileToolAsked {
     tool: String,
     #[serde(default)]
     arguments: Value,
+    #[serde(default)]
+    rows: Vec<RowAsked>,
 }
 
 fn file_tool_takes() -> Value {
@@ -2498,6 +2500,7 @@ fn file_tool_takes() -> Value {
                 "type": "object",
                 "description": "The arguments the tool takes, as file_tools described them. Use {} when it takes none.",
             },
+            "rows": file_rows_takes(),
         },
         "required": ["kind", "tool", "arguments"],
         "additionalProperties": false,
@@ -2516,19 +2519,50 @@ async fn file_tool(
         Ok(asked) => asked,
         Err(said) => return said,
     };
-    let kind = match kind_of(&asked.kind) {
+    let FileToolAsked {
+        kind: kind_key,
+        tool,
+        arguments,
+        rows,
+    } = asked;
+    let kind = match kind_of(&kind_key) {
         Ok(kind) => kind,
         Err(said) => return said,
     };
     let Some(state) = turn.and_then(|id| shared.file_turn(id)) else {
         return Said::no(editor_stopped(kind));
     };
+    let rows: Vec<(String, String, String)> = rows
+        .into_iter()
+        .map(|row| (row.sheet, row.key, row.value))
+        .collect();
     state.prepare(db, admin).await;
-    let answer =
-        tokio::task::spawn_blocking(move || state.call_tool(kind, &asked.tool, asked.arguments))
-            .await;
+    let paths = if rows.is_empty() {
+        Vec::new()
+    } else {
+        match state.row_paths(db, admin, &rows).await {
+            Some(paths) => paths,
+            None => return Said::no("There is no such file on that row."),
+        }
+    };
+    let paths: Vec<String> = paths
+        .into_iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    let answer = tokio::task::spawn_blocking(move || state.call_tool(kind, &tool, arguments)).await;
     match answer {
-        Ok(Ok(answer)) => Said::yes(answer.text),
+        Ok(Ok(answer)) => {
+            let mut text = answer.text;
+            if !paths.is_empty() {
+                let mut named = paths.join("\n");
+                if !text.is_empty() {
+                    named.push('\n');
+                    named.push_str(&text);
+                }
+                text = named;
+            }
+            Said::yes(text)
+        }
         Ok(Err(error)) => Said::no(editor_failed(kind, error)),
         Err(error) => {
             tracing::warn!(%error, "a file tool could not be called");
