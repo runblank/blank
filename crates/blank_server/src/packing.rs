@@ -1,11 +1,15 @@
 //! Packing a business to move it to Cloud, and checking whether it holds anything yet.
 
-use std::{fs, path::Path, sync::Arc};
+use std::{fs, io::Read, path::Path, sync::Arc};
 
-use blank_db::Database;
-use blank_protocol::{Failure, HoldsState, code};
+use blank_db::{CopyError, CopyStop, Database};
+use blank_protocol::{Failure, HoldsState, Packed, code};
+use sha2::{Digest, Sha256};
 
 use crate::shared::{Nudge, Shared};
+
+/// The copy file a pack makes in the workspace's folder.
+const MOVING_FILE: &str = "moving.blank";
 
 /// Whether anything of the business is in the workspace yet.
 pub(crate) async fn workspace_holds(state_dir: &Path, db: &Database) -> anyhow::Result<bool> {
@@ -54,12 +58,50 @@ pub(crate) async fn holds(shared: &Shared, db: &Database) -> Result<HoldsState, 
     })
 }
 
+/// Freezes the business, waits for the AI to end its request and makes a copy file of the
+/// whole business in the workspace's folder.
+pub(crate) async fn pack_up(shared: &Arc<Shared>, db: &Database) -> Result<Packed, Failure> {
+    let state_dir = shared.folder().ok_or_else(not_open)?.to_path_buf();
+    let _packing = shared.packing_lock().await;
+    shared.start_moving().await;
+
+    let target = state_dir.join(MOVING_FILE);
+    let copy_db = db.clone();
+    let copy_target = target.clone();
+    let stop = CopyStop::new();
+    let manifest =
+        tokio::task::spawn_blocking(move || copy_db.make_copy(&copy_target, &stop, |_| {}))
+            .await
+            .map_err(|_| Failure::new(code::FAILED, "The copy thread stopped.".to_string()))?
+            .map_err(|error| Failure::new(code::FAILED, plain_copy_error(&error).to_string()))?;
+
+    let measured = target.clone();
+    let (bytes, sha256) = tokio::task::spawn_blocking(move || measure(&measured))
+        .await
+        .map_err(|_| Failure::new(code::FAILED, "The copy file could not be read.".to_string()))?
+        .map_err(|error| Failure::new(code::FAILED, format!("{error:#}")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o600));
+    }
+    Ok(Packed {
+        path: target.display().to_string(),
+        bytes,
+        sha256,
+        files: manifest.files.count,
+        // The copy's manifest does not report where its files start yet; the whole file is
+        // the answer until it does.
+        files_from: bytes,
+    })
+}
+
 /// Lets the business work again and removes the copy file a pack made.
 pub(crate) async fn carry_on(shared: &Arc<Shared>) -> Result<(), Failure> {
     let _packing = shared.packing_lock().await;
     shared.stop_moving();
     if let Some(state_dir) = shared.folder() {
-        match fs::remove_file(state_dir.join("moving.blank")) {
+        match fs::remove_file(state_dir.join(MOVING_FILE)) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
@@ -69,6 +111,32 @@ pub(crate) async fn carry_on(shared: &Arc<Shared>) -> Result<(), Failure> {
     }
     shared.nudge(Nudge::Work);
     Ok(())
+}
+
+/// The length and SHA-256 of a file, in lower-case hex.
+fn measure(path: &Path) -> anyhow::Result<(u64, String)> {
+    let bytes = fs::metadata(path)?.len();
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let sha256 = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok((bytes, sha256))
+}
+
+/// The failure for a copy that could not be made, in plain words.
+pub(crate) fn plain_copy_error(error: &CopyError) -> &'static str {
+    crate::backup::plain_copy_error(error)
 }
 
 /// The failure that says the workspace is not open.

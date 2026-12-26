@@ -81,6 +81,10 @@ fn run() -> anyhow::Result<()> {
 
     let boot = boot::read()?;
     let config = boot::db_config(&boot);
+    // A server that starts anew has carried on: the copy file a pack left goes.
+    if let Ok(config) = &config {
+        let _ = std::fs::remove_file(config.state_dir.join("moving.blank"));
+    }
     // The workspace's folder, as an absolute path, for sessions with an AI to start in.
     let folder = config
         .as_ref()

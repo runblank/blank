@@ -692,6 +692,19 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::PackUp::NAME => {
+            if shared.on_machine() {
+                return Err(Failure::new(
+                    code::UNKNOWN_METHOD,
+                    format!("There is no call named {method}."),
+                ));
+            }
+            reply::<call::PackUp, _, _>(params, |_: Nothing| async move {
+                let db = open(&caller)?;
+                crate::packing::pack_up(shared, &db).await
+            })
+            .await
+        }
         name if name == call::CarryOn::NAME => {
             if shared.on_machine() {
                 return Err(Failure::new(

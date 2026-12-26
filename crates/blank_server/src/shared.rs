@@ -288,6 +288,12 @@ impl Shared {
         self.moving.load(Ordering::SeqCst)
     }
 
+    /// Stops new requests from the AI from starting and holds the business still.
+    pub(crate) async fn start_moving(&self) {
+        let _gate = self.moving_gate.lock().await;
+        self.moving.store(true, Ordering::SeqCst);
+    }
+
     /// Lets the business work again after a pack was given up.
     pub(crate) fn stop_moving(&self) {
         self.moving.store(false, Ordering::SeqCst);
