@@ -2477,7 +2477,11 @@ impl BlankWindow {
                 if !is_file {
                     this.show_toast("Blank could not find this file.", ToastTone::Bad, None, cx);
                 } else if restore::is_copy_file(&path) {
-                    if this.is_on_cloud(cx) {
+                    let moving = this
+                        .store
+                        .as_ref()
+                        .is_some_and(|store| store.read(cx).has_move_run());
+                    if moving || this.is_on_cloud(cx) {
                         this.show_toast(
                             "This is a copy of a business. It opens in the free version of Blank.",
                             ToastTone::Plain,

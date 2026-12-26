@@ -797,6 +797,11 @@ impl Store {
         .detach();
     }
 
+    /// Whether a copy is being opened in place of the workspace on this computer.
+    pub(crate) fn opens_copy(&self) -> bool {
+        self.opening_copy.is_some()
+    }
+
     /// Opens `path` in place of the workspace at the next start of the app's own server.
     /// `from_cloud` is for a copy taken from the ended page of a business on Cloud.
     pub fn open_copy(&mut self, path: PathBuf, from_cloud: bool, cx: &mut Context<Self>) {

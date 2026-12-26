@@ -263,9 +263,9 @@ pub fn sync_window(
 
 impl Store {
     /// Starts moving this computer's business to the Cloud workspace its owner pays for.
-    /// Does nothing when a move is under way already.
+    /// Does nothing when a move is under way already or while a copy opens here.
     pub fn start_move(&mut self, cx: &mut Context<Self>) {
-        if self.moving_up.run.is_some() {
+        if self.moving_up.run.is_some() || self.opens_copy() {
             return;
         }
         let Some(workspace) = self.moving_up.paid.clone() else {
