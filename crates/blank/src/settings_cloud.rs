@@ -1999,30 +1999,33 @@ impl CloudUi {
         let info = self
             .people_counts()
             .map(|(used, seats)| seats_used_text(used, seats));
-        let alone = self
-            .snapshot
-            .people
-            .as_ref()
-            .is_some_and(|people| people.people.len() == 1);
-        let hint = if alone {
-            "Nobody else is here yet."
+        let mut section = div().flex().flex_col().child(heading("People", info, cx));
+        if let Some(form) = &self.invite_form {
+            let saving = form.saving;
+            let input = self.ensure_email_input(window, cx);
+            let band = self.invite_band(&input, saving, window, cx);
+            section = section.child(band);
         } else {
-            "New people see nothing until you tell your AI what to show them."
-        };
-        let invite = focus_button(
-            Button::new("cloud-people-invite", "Invite"),
-            "cloud-people-invite",
-            &self.invite_button,
-            true,
-            window,
-            cx,
-            |this, window, cx| this.cloud.open_invite(window, cx),
-        );
-        div()
-            .flex()
-            .flex_col()
-            .child(heading("People", info, cx))
-            .child(
+            let alone = self
+                .snapshot
+                .people
+                .as_ref()
+                .is_some_and(|people| people.people.len() == 1);
+            let hint = if alone {
+                "Nobody else is here yet."
+            } else {
+                "New people see nothing until you tell your AI what to show them."
+            };
+            let invite = focus_button(
+                Button::new("cloud-people-invite", "Invite"),
+                "cloud-people-invite",
+                &self.invite_button,
+                true,
+                window,
+                cx,
+                |this, window, cx| this.cloud.open_invite(window, cx),
+            );
+            section = section.child(
                 row_base(cx)
                     .min_h(px(0.0))
                     .child(
@@ -2034,7 +2037,9 @@ impl CloudUi {
                             .child(hint),
                     )
                     .child(invite),
-            )
+            );
+        }
+        section
     }
 
     /// The invite form band with the email field, its problem and its buttons.
