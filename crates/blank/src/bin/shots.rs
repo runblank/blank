@@ -19663,6 +19663,34 @@ mod macos {
         view.into()
     }
 
+    fn c11_cloud_invite(window: &mut Window, cx: &mut App) -> AnyView {
+        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        settings.update(cx, |settings, cx| {
+            settings.preview_invite_form("jo@example.com", None, window, cx);
+        });
+        view.into()
+    }
+
+    fn c11_cloud_invite_full(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut snapshot = c11_snapshot();
+        if let Some(plan) = &mut snapshot.plan {
+            plan.used = 3;
+        }
+        if let Some(people) = &mut snapshot.people {
+            people.people.push(c11_person(
+                "p_3",
+                "jo@example.com",
+                None,
+                blank_client::PersonState::Invited,
+            ));
+        }
+        let (view, settings) = c11_window(window, cx, snapshot, claude_ready());
+        settings.update(cx, |settings, cx| {
+            settings.preview_invite_form("jo@example.com", None, window, cx);
+        });
+        view.into()
+    }
+
     fn c11_scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -19681,6 +19709,18 @@ mod macos {
                 name: "window-cloud-backup-own-time",
                 size: (1440.0, 900.0),
                 build: c11_cloud_backup_own,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-invite",
+                size: (1440.0, 900.0),
+                build: c11_cloud_invite,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-invite-full",
+                size: (1440.0, 900.0),
+                build: c11_cloud_invite_full,
                 hover: None,
             },
         ]
