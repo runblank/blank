@@ -3,10 +3,14 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use blank_client::web::Machine;
 use blank_core::file_field::file_parts;
 use blank_core::{Json, JsonMap, SheetRef, parse_json};
 
@@ -340,4 +344,107 @@ pub fn flush_and_remove(folder: &Path) -> usize {
         let _ = fs::remove_dir_all(folder);
     }
     saved
+}
+
+/// One Cloud copy in view: where its row is and how to reach the machine that holds it.
+#[derive(Clone)]
+pub struct CloudFile {
+    /// The workspace's id on Cloud.
+    pub workspace: String,
+    /// The row whose file field holds the file.
+    pub at: SheetRef,
+    /// The stored value of the row's file field.
+    pub value: String,
+    /// The file's own name.
+    pub name: String,
+    /// The folder this workspace's copies live in.
+    pub folder: PathBuf,
+    /// Where the working copy stands on this computer.
+    pub data: PathBuf,
+    /// How to ask the machine.
+    pub machine: Machine,
+}
+
+/// The workspace this computer keeps copies for right now.
+struct Active {
+    workspace: String,
+    folder: PathBuf,
+    machine: Machine,
+}
+
+/// What this process knows about the Cloud workspace whose copies it keeps.
+struct Global {
+    active: Option<Active>,
+}
+
+static STATE: Mutex<Global> = Mutex::new(Global { active: None });
+
+/// Locks the shared state even when a panic left it poisoned.
+fn lock() -> MutexGuard<'static, Global> {
+    STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Starts keeping copies for `workspace` in `state_folder`, talking to `machine`. Removes
+/// copies that are old or over the room all may take. Returns at once.
+pub fn configure(state_folder: &Path, workspace: &str, machine: Machine) {
+    if !state_folder.is_dir() {
+        tracing::warn!("the state folder is not there for Cloud files");
+        return;
+    }
+    let root = root(state_folder);
+    let folder = workspace_folder(&root, workspace);
+    for path in [&root, &folder] {
+        if let Err(error) = make_private(path) {
+            tracing::warn!(reason = %error, "a Cloud files folder could not be made");
+            return;
+        }
+    }
+    let cleanup_folder = folder.clone();
+    std::thread::Builder::new()
+        .name("blank-cloud-cleanup".to_string())
+        .spawn(move || cleanup(&cleanup_folder))
+        .ok();
+    lock().active = Some(Active {
+        workspace: workspace.to_string(),
+        folder: folder.to_path_buf(),
+        machine,
+    });
+}
+
+/// Stops keeping copies for any workspace. The copies on disk stay.
+pub fn clear() {
+    lock().active = None;
+}
+
+/// Whether this computer is keeping Cloud copies right now.
+pub fn is_active() -> bool {
+    lock().active.is_some()
+}
+
+/// A copy of the active workspace's state for work done off the window's thread.
+fn active_copy() -> Option<(String, PathBuf, Machine)> {
+    lock().active.as_ref().map(|active| {
+        (
+            active.workspace.clone(),
+            active.folder.clone(),
+            active.machine.clone(),
+        )
+    })
+}
+
+/// The working copy for the file `value` of the row `at`, when Cloud is set up.
+pub fn file_for(at: &SheetRef, value: &str) -> Option<CloudFile> {
+    let (workspace, folder, machine) = active_copy()?;
+    let data = copy_path(&folder, value)?;
+    Some(CloudFile {
+        workspace,
+        at: at.clone(),
+        value: value.to_string(),
+        name: blank_core::file_field::file_name(value),
+        folder,
+        data,
+        machine,
+    })
 }
