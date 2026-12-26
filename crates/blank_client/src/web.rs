@@ -1032,3 +1032,88 @@ impl Download {
         Ok(())
     }
 }
+
+/// What one try's answer lets the download do.
+pub enum Prepare {
+    Unchanged { etag: Option<String> },
+    Whole { total: u64 },
+    Part { bytes: u64 },
+    Again,
+}
+
+impl Download {
+    pub fn prepare(&mut self, status: u16, headers: &HeaderMap) -> Result<Prepare, WebError> {
+        let new_etag = header_text(headers, ETAG);
+        match status {
+            304 => {
+                if self.offset == 0 && self.if_none_match.is_some() {
+                    let etag = new_etag.or_else(|| self.if_none_match.clone());
+                    Ok(Prepare::Unchanged { etag })
+                } else {
+                    Err(WebError::Refused {
+                        status: 304,
+                        code: String::new(),
+                    })
+                }
+            }
+            200 => {
+                let total = content_length(headers).ok_or(WebError::WrongFile)?;
+                if self.offset > 0 {
+                    let same =
+                        same_file(self.etag.as_deref(), new_etag.as_deref(), self.total, total);
+                    self.restart(!same)?;
+                    if !same {
+                        self.last_gain = Instant::now();
+                    }
+                }
+                self.etag = new_etag.or_else(|| self.etag.take());
+                self.total = Some(total);
+                self.if_none_match = None;
+                self.open_temp()?;
+                self.reporter.step(self.offset, total);
+                Ok(Prepare::Whole { total })
+            }
+            206 => {
+                let (start, end, total_part) = content_range(headers).ok_or(WebError::WrongFile)?;
+                let total = total_part.or(self.total).ok_or(WebError::WrongFile)?;
+                if end < start || end >= total {
+                    return Err(WebError::WrongFile);
+                }
+                if start != self.offset {
+                    self.restart(true)?;
+                    return Ok(Prepare::Again);
+                }
+                if self.offset > 0 {
+                    let same =
+                        same_file(self.etag.as_deref(), new_etag.as_deref(), self.total, total);
+                    if !same {
+                        self.restart(true)?;
+                        self.etag = new_etag;
+                        self.total = Some(total);
+                        return Ok(Prepare::Again);
+                    }
+                }
+                let bytes = end - start + 1;
+                if let Some(length) = content_length(headers)
+                    && length != bytes
+                {
+                    return Err(WebError::WrongFile);
+                }
+                self.etag = new_etag.or_else(|| self.etag.take());
+                self.total = Some(total);
+                self.if_none_match = None;
+                self.open_temp()?;
+                self.reporter.step(self.offset, total);
+                Ok(Prepare::Part { bytes })
+            }
+            416 if self.offset > 0 => {
+                self.restart(true)?;
+                Ok(Prepare::Again)
+            }
+            _ => Err(WebError::Refused {
+                status,
+                code: String::new(),
+            }),
+        }
+    }
+}
