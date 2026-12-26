@@ -330,3 +330,21 @@ impl Method for Arrange {
     type Params = crate::Arrange;
     type Answer = crate::Arranged;
 }
+
+/// Asks this server for a fresh access token for the account it keeps.
+pub struct AccountToken;
+
+impl Method for AccountToken {
+    const NAME: &'static str = "account_token";
+    type Params = Nothing;
+    type Answer = crate::AccountAccess;
+}
+
+/// Hands the account this server keeps to the app.
+pub struct AccountHandOver;
+
+impl Method for AccountHandOver {
+    const NAME: &'static str = "account_hand_over";
+    type Params = Nothing;
+    type Answer = crate::HandedAccount;
+}
