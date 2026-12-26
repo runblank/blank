@@ -3,15 +3,17 @@
 use std::{
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::Value;
 
-use crate::line::{Reason, Waits};
+use tokio::sync::Mutex as AsyncMutex;
+
+use crate::line::{PassAnswer, Passes, Place, Reason, Waits};
 
 /// A method a small question, a send or a fetch asks with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -355,5 +357,103 @@ impl Fetch {
     pub fn progress(mut self, report: impl Fn(u64, u64) + Send + Sync + 'static) -> Fetch {
         self.progress = Some(Arc::new(report));
         self
+    }
+}
+
+/// How long before a pass ends another one is asked for, in seconds.
+const PLACE_MARGIN_SECS: u64 = 5 * 60;
+
+/// One machine, as a value cheap to clone. It keeps the place and pass it was given
+/// until five minutes before the pass ends, asks for another when the machine refuses it,
+/// and never asks for two at the same time.
+#[derive(Clone)]
+pub struct Machine {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    passes: AsyncMutex<Box<dyn Passes>>,
+    place: Mutex<Option<Place>>,
+}
+
+impl Machine {
+    /// A machine reached with the places `passes` answers.
+    pub fn new(passes: impl Passes + 'static) -> Machine {
+        Machine {
+            inner: Arc::new(Inner {
+                passes: AsyncMutex::new(Box::new(passes)),
+                place: Mutex::new(None),
+            }),
+        }
+    }
+
+    /// The place to talk to now, asking for one when there is none or it is near its end.
+    pub async fn place(&self) -> Result<Place, WebError> {
+        if let Some(place) = self.kept_place() {
+            return Ok(place);
+        }
+        let mut passes = self.inner.passes.lock().await;
+        if let Some(place) = self.kept_place() {
+            return Ok(place);
+        }
+        match passes.next().await {
+            PassAnswer::Place(place) => {
+                *lock(&self.inner.place) = Some(place.clone());
+                Ok(place)
+            }
+            other => Err(pass_error(other)),
+        }
+    }
+
+    /// Another place after the machine refused `failed`, unless another caller has
+    /// already put a new one in.
+    pub async fn fresh_after(&self, failed: &str) -> Result<Place, WebError> {
+        if let Some(place) = lock(&self.inner.place).as_ref()
+            && place.pass != failed
+        {
+            return Ok(place.clone());
+        }
+        let mut passes = self.inner.passes.lock().await;
+        if let Some(place) = lock(&self.inner.place).as_ref()
+            && place.pass != failed
+        {
+            return Ok(place.clone());
+        }
+        match passes.next().await {
+            PassAnswer::Place(place) => {
+                *lock(&self.inner.place) = Some(place.clone());
+                Ok(place)
+            }
+            other => Err(pass_error(other)),
+        }
+    }
+
+    /// The kept place while it has more than five minutes left.
+    fn kept_place(&self) -> Option<Place> {
+        let held = lock(&self.inner.place);
+        let place = held.as_ref()?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+        if place.ends > now && place.ends - now >= PLACE_MARGIN_SECS {
+            Some(place.clone())
+        } else {
+            None
+        }
+    }
+}
+
+/// Locks a mutex even when a panic left it poisoned.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// What a pass answer that is not a place means.
+fn pass_error(answer: PassAnswer) -> WebError {
+    match answer {
+        PassAnswer::Unreachable => WebError::NoConnection,
+        PassAnswer::Starting { seconds } => WebError::Starting {
+            retry_after: seconds,
+        },
+        PassAnswer::Stop(reason) => WebError::Over(reason),
+        PassAnswer::Place(_) => WebError::Other,
     }
 }
