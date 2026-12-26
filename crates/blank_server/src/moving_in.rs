@@ -656,6 +656,17 @@ pub(crate) fn opened(state_dir: &Path, meta: &Meta) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Puts the empty workspace back after a moved-in business could not be opened, and marks
+/// the move failed.
+pub(crate) fn rollback(state_dir: &Path, meta: &Meta) -> anyhow::Result<()> {
+    let dir = moving_dir_of(state_dir);
+    let mut current = load_meta(&dir)?.unwrap_or_else(|| meta.clone());
+    if current.id != meta.id {
+        return Ok(());
+    }
+    rollback_dirs(state_dir, &dir, &mut current)
+}
+
 /// Gives up on a move, removes what it unpacked and its copy, and says why it failed.
 fn fail_move(moving: &Moving, id: &str, code: &str) {
     let _control = moving.lock();

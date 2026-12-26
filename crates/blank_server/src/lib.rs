@@ -203,24 +203,43 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
             .spawn(move || {
                 let started = match recovery {
                     None => open_workspace(config),
-                    Some(meta) => open_workspace(DbConfig {
-                        install_dir,
-                        state_dir: state_dir.clone(),
-                        person: None,
-                    })
-                    .and_then(|(db, turns)| {
-                        let account = blank_db::Account {
-                            id: meta.sub.clone(),
-                            email: Some(meta.email.clone()),
-                            name: meta.name.clone(),
+                    Some(meta) => {
+                        let old_config = || DbConfig {
+                            install_dir: install_dir.clone(),
+                            state_dir: state_dir.clone(),
+                            person: None,
                         };
-                        db.block_on(db.set_owner(account))?;
-                        if let Err(error) = crate::moving_in::opened(&state_dir, &meta) {
-                            tracing::error!(reason = %format!("{error:#}"), "the moved business could not be marked open");
+                        let moved = open_workspace(old_config()).and_then(|(db, turns)| {
+                            let account = blank_db::Account {
+                                id: meta.sub.clone(),
+                                email: Some(meta.email.clone()),
+                                name: meta.name.clone(),
+                            };
+                            match db.block_on(db.set_owner(account)) {
+                                Ok(()) => Ok((db, turns)),
+                                Err(error) => {
+                                    let _ = db.stop();
+                                    Err(error)
+                                }
+                            }
+                        });
+                        match moved {
+                            Ok((db, turns)) => {
+                                if let Err(error) = crate::moving_in::opened(&state_dir, &meta) {
+                                    tracing::error!(reason = %format!("{error:#}"), "the moved business could not be marked open");
+                                }
+                                shared.mark_backup_after_move();
+                                Ok((db, turns))
+                            }
+                            Err(error) => {
+                                tracing::warn!(reason = %format!("{error:#}"), "the moved business could not be opened; putting the empty one back");
+                                if let Err(why) = crate::moving_in::rollback(&state_dir, &meta) {
+                                    tracing::error!(reason = %format!("{why:#}"), "the empty workspace could not be put back");
+                                }
+                                open_workspace(old_config())
+                            }
                         }
-                        shared.mark_backup_after_move();
-                        Ok((db, turns))
-                    }),
+                    }
                 };
                 shared.opened(started)
             })
