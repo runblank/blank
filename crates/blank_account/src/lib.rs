@@ -4,5 +4,5 @@
 mod kept;
 mod service;
 
-pub use kept::KeptAccount;
+pub use kept::{AccessError, KeptAccount};
 pub use service::{Account, Broken, Renewal, Service, Started, Tokens};

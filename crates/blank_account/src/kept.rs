@@ -4,11 +4,16 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex as AsyncMutex;
 
-use crate::service::Account;
+use crate::service::{Account, Broken, Service};
+
+/// How long before an access token's stated life ends the kept account renews it.
+const RENEW_MARGIN: u64 = 60;
 
 /// A refresh token and the account it belongs to. It has no `Debug`, so that its secrets and
 /// account details are never printed by accident.
@@ -26,13 +31,43 @@ struct Kept {
     name: Option<String>,
 }
 
-/// One account kept in a file, or in memory when it has no file. No `Debug`, so that its
-/// tokens and account details are never printed by accident.
+/// Why the kept account could not hand out an access token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessError {
+    /// The person must sign in again.
+    SignInAgain,
+    /// The sign-in service could not be reached.
+    Unreachable,
+}
+
+/// What the kept account holds now.
+#[derive(Default)]
+struct State {
+    /// The account it keeps, when there is one.
+    kept: Option<Kept>,
+    /// The last access token handed out, when it may be fresh still.
+    access: Option<CachedAccess>,
+    /// Counts changes to the account and to the cached token.
+    generation: u64,
+}
+
+/// An access token held until the service's stated life runs out.
+struct CachedAccess {
+    /// The access token.
+    token: String,
+    /// Until when it may still be handed out, or `None` when it is good for that call only.
+    fresh_until: Option<Instant>,
+}
+
+/// One account kept in a file, or in memory when it has no file. Share it behind an `Arc`;
+/// no `Debug`, so that its tokens and account details are never printed by accident.
 pub struct KeptAccount {
     /// The file it lives in, or `None` when it lives only in memory.
     path: Option<PathBuf>,
     /// The account it keeps now.
-    kept: Mutex<Option<Kept>>,
+    state: Mutex<State>,
+    /// Held while a renewal is under way, so several callers cause one renewal.
+    renewing: AsyncMutex<()>,
 }
 
 impl KeptAccount {
@@ -52,7 +87,11 @@ impl KeptAccount {
             Ok(kept) if !kept.refresh_token.is_empty() && !kept.id.is_empty() => {
                 Some(KeptAccount {
                     path: Some(path),
-                    kept: Mutex::new(Some(kept)),
+                    state: Mutex::new(State {
+                        kept: Some(kept),
+                        ..State::default()
+                    }),
+                    renewing: AsyncMutex::new(()),
                 })
             }
             _ => {
@@ -66,7 +105,8 @@ impl KeptAccount {
     pub fn at(path: impl AsRef<Path>) -> KeptAccount {
         KeptAccount {
             path: Some(path.as_ref().to_path_buf()),
-            kept: Mutex::new(None),
+            state: Mutex::new(State::default()),
+            renewing: AsyncMutex::new(()),
         }
     }
 
@@ -74,7 +114,8 @@ impl KeptAccount {
     pub fn in_memory() -> KeptAccount {
         KeptAccount {
             path: None,
-            kept: Mutex::new(None),
+            state: Mutex::new(State::default()),
+            renewing: AsyncMutex::new(()),
         }
     }
 
@@ -91,36 +132,112 @@ impl KeptAccount {
             Some(path) => write_kept(path, &kept),
             None => Ok(()),
         };
-        *self.kept.lock().unwrap() = Some(kept);
+        let mut state = self.state.lock().unwrap();
+        state.kept = Some(kept);
+        state.access = None;
+        state.generation += 1;
         written
     }
 
     /// The kept account, when there is one.
     pub fn account(&self) -> Option<Account> {
-        self.kept.lock().unwrap().as_ref().map(|kept| Account {
-            id: kept.id.clone(),
-            email: kept.email.clone(),
-            name: kept.name.clone(),
-        })
+        self.state
+            .lock()
+            .unwrap()
+            .kept
+            .as_ref()
+            .map(|kept| Account {
+                id: kept.id.clone(),
+                email: kept.email.clone(),
+                name: kept.name.clone(),
+            })
     }
 
     /// The kept account's refresh token, when there is one.
     pub fn refresh_token(&self) -> Option<String> {
-        self.kept
+        self.state
             .lock()
             .unwrap()
+            .kept
             .as_ref()
             .map(|kept| kept.refresh_token.clone())
     }
 
     /// Forgets the kept account and removes its file.
     pub fn forget(&self) {
-        self.kept.lock().unwrap().take();
+        {
+            let mut state = self.state.lock().unwrap();
+            state.kept = None;
+            state.access = None;
+            state.generation += 1;
+        }
         if let Some(path) = &self.path
             && let Err(error) = std::fs::remove_file(path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
             tracing::warn!("the kept account file could not be removed");
+        }
+    }
+
+    /// Hands out an access token for the kept account, renewing when it is no longer fresh.
+    /// A new refresh token is written before the new access token is used.
+    pub async fn access_token(&self, service: &Service) -> Result<String, AccessError> {
+        let seen = self.state.lock().unwrap().generation;
+        let _renewing = self.renewing.lock().await;
+        {
+            let state = self.state.lock().unwrap();
+            if let Some(access) = &state.access
+                && (state.generation != seen
+                    || access
+                        .fresh_until
+                        .is_some_and(|until| Instant::now() < until))
+            {
+                return Ok(access.token.clone());
+            }
+        }
+        let refresh = self
+            .state
+            .lock()
+            .unwrap()
+            .kept
+            .as_ref()
+            .map(|kept| kept.refresh_token.clone());
+        let Some(refresh) = refresh else {
+            return Err(AccessError::SignInAgain);
+        };
+        match service.refresh(&refresh).await {
+            Ok(renewal) => {
+                let mut state = self.state.lock().unwrap();
+                let Some(kept) = state.kept.as_mut() else {
+                    return Err(AccessError::SignInAgain);
+                };
+                if kept.refresh_token != refresh {
+                    return Err(AccessError::SignInAgain);
+                }
+                if let Some(next) = renewal.refresh {
+                    kept.refresh_token = next;
+                    if let Some(path) = &self.path
+                        && let Err(error) = write_kept(path, kept)
+                    {
+                        tracing::warn!(reason = %error, "the kept account could not be written");
+                    }
+                }
+                let fresh_until = renewal.expires_in.map(|seconds| {
+                    Instant::now() + Duration::from_secs(seconds.saturating_sub(RENEW_MARGIN))
+                });
+                state.access = Some(CachedAccess {
+                    token: renewal.access.clone(),
+                    fresh_until,
+                });
+                state.generation += 1;
+                Ok(renewal.access)
+            }
+            Err(Broken::InvalidGrant) => {
+                self.forget();
+                Err(AccessError::SignInAgain)
+            }
+            Err(Broken::Refused) => Err(AccessError::SignInAgain),
+            Err(Broken::Unreachable) => Err(AccessError::Unreachable),
         }
     }
 }
