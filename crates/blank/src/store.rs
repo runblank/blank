@@ -37,7 +37,8 @@ use blank_protocol::{PageRef, Pages};
 use blank_theme::ActiveTheme;
 
 use crate::cloud::{
-    self, CloudNotice, CloudOpening, CloudState, CloudWorkspace, EndedReason, Home,
+    self, CloudNotice, CloudOpening, CloudState, CloudWorkspace, EndedReason, Home, NoticedPasses,
+    PassNote,
 };
 use crate::sign_in::{SignInProblem, SignInScreen};
 
@@ -396,6 +397,8 @@ impl Store {
             service,
             self.cloud.service.clone(),
         );
+        let (notes, note_rx) = mpsc::channel();
+        let passes = NoticedPasses::new(passes, notes);
         self.cloud.line_epoch += 1;
         let epoch = self.cloud.line_epoch;
         self.cloud.line_ever_open = false;
@@ -415,6 +418,21 @@ impl Store {
                         }
                     }
                 }));
+                self.cloud.line_notes = Some(cx.spawn(async move |this, cx| {
+                    loop {
+                        while let Ok(note) = note_rx.try_recv() {
+                            if this
+                                .update(cx, |store, cx| store.line_note(epoch, note, cx))
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                        cx.background_executor()
+                            .timer(Duration::from_millis(25))
+                            .await;
+                    }
+                }));
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(8)).await;
                     this.update(cx, |store, cx| {
@@ -430,6 +448,18 @@ impl Store {
                 tracing::error!(reason = %format!("{error:#}"), "the line to the machine could not start");
                 self.cloud.line_trying_since = None;
             }
+        }
+    }
+
+    /// Takes what the passes the line asks for tell the store.
+    fn line_note(&mut self, epoch: u64, note: PassNote, cx: &mut Context<Self>) {
+        if epoch != self.cloud.line_epoch {
+            return;
+        }
+        let starting = matches!(note, PassNote::Starting);
+        if self.cloud.line_starting != starting {
+            self.cloud.line_starting = starting;
+            cx.notify();
         }
     }
 
