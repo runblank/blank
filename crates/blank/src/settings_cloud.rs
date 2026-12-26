@@ -3,7 +3,7 @@
 use std::fmt;
 
 use blank_client::{People, Plan, Role};
-use blank_protocol::BackupsState;
+use blank_protocol::{BackupsState, Nothing, call};
 use gpui::{AppContext, Context};
 
 use crate::cloud_time::{clock_text, date_text, day_number, hour_text, local_time, parse_time};
@@ -361,6 +361,48 @@ impl Store {
             let (plan, people, prices) = asked.await;
             this.update(cx, |store, cx| {
                 store.cloud_refresh_done(epoch, plan, people, prices, cx);
+            })
+            .ok();
+        })
+        .detach();
+        self.cloud_refresh_machine(cx);
+    }
+
+    /// Reads the machine's backup setting and time zone, when the line is open. What was
+    /// known stays when it cannot be asked.
+    fn cloud_refresh_machine(&mut self, cx: &mut Context<Self>) {
+        if !self.cloud_owner() {
+            return;
+        }
+        let Some(link) = self.cloud_line() else {
+            return;
+        };
+        let epoch = self.cloud_settings.refresh_epoch;
+        let backups = link.call::<call::Backups>(Nothing {});
+        let holds = link.call::<call::Holds>(Nothing {});
+        cx.spawn(async move |this, cx| {
+            let backups = backups.await;
+            let holds = holds.await;
+            this.update(cx, |store, cx| {
+                if epoch != store.cloud_settings.refresh_epoch || !store.cloud_owner() {
+                    return;
+                }
+                let mut changed = false;
+                if let Ok(backups) = backups
+                    && store.cloud_settings.backups.as_ref() != Some(&backups)
+                {
+                    store.cloud_settings.backups = Some(backups);
+                    changed = true;
+                }
+                if let Ok(holds) = holds
+                    && store.cloud_settings.time_zone.as_deref() != Some(&holds.time_zone)
+                {
+                    store.cloud_settings.time_zone = Some(holds.time_zone);
+                    changed = true;
+                }
+                if changed {
+                    cx.notify();
+                }
             })
             .ok();
         })

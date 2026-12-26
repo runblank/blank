@@ -489,6 +489,7 @@ impl Store {
                 self.cloud.line_down_since = None;
                 self.link = Some(connection.clone());
                 self.hear(connection, notices, false, cx);
+                self.cloud_refresh(cx);
                 cx.notify();
             }
             Update::Lost => {
@@ -1357,6 +1358,11 @@ impl Store {
     /// The connection, while the server has the workspace open.
     fn open_link(&self) -> Option<&Connection> {
         self.link.as_ref().filter(|_| self.ready)
+    }
+
+    /// The open line to a Cloud machine, when there is one.
+    pub(crate) fn cloud_line(&self) -> Option<Connection> {
+        self.open_link().cloned()
     }
 
     /// Reads again what the windows show. Does nothing while the workspace is not open.
