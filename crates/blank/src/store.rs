@@ -10,7 +10,7 @@ use std::{
 use anyhow::Context as _;
 use blank_client::{
     Catcher, CloudPasses, Connection, GiveUp, KEPT_FILE, KeptAccount, Line, LocalServer, Notices,
-    PageCatcher, Reason, Restarts, Role, Service, Setup, SignInService, Update, Waits,
+    PageCatcher, Reason, Restarts, Role, Service, Setup, SignInService, Update, Waits, Workspace,
     open_in_browser,
 };
 use blank_core::ListLook;
@@ -36,7 +36,7 @@ use blank_core::Page;
 use blank_protocol::{PageRef, Pages};
 use blank_theme::ActiveTheme;
 
-use crate::cloud::{self, CloudState, EndedReason, Home};
+use crate::cloud::{self, CloudState, CloudWorkspace, EndedReason, Home};
 use crate::sign_in::{SignInProblem, SignInScreen};
 
 /// How many rows of a list a window reads at once.
@@ -532,6 +532,125 @@ impl Store {
             start.await;
             this.update(cx, |store: &mut Store, cx| store.started(cx))
                 .ok();
+        })
+        .detach();
+    }
+
+    /// Goes to `workspace` on Cloud: stops the app's own server off the window's thread,
+    /// keeps the account in `sign_in.json` here from now on, writes `cloud.json` and opens
+    /// the line to its machine.
+    pub fn go_to_cloud(&mut self, workspace: Workspace, cx: &mut Context<Self>) {
+        if self.cloud.switching || self.is_on_cloud() {
+            return;
+        }
+        self.cloud.switching = true;
+        let place = CloudWorkspace {
+            id: workspace.id,
+            role: workspace.role,
+        };
+        self.cloud.home = Home::Cloud(Some(place.clone()));
+        self.cloud.workspace = Some(place);
+        self.cloud.ended = None;
+        let server = self.server.take();
+        self.starting = None;
+        self.generation += 1;
+        self._watching = None;
+        self._hearing = None;
+        self.link = None;
+        self.ready = false;
+        let stopped = cx.background_spawn(async move {
+            if let Some(mut server) = server
+                && !server.stop()
+            {
+                tracing::error!("the Blank server did not stop by itself");
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            stopped.await;
+            this.update(cx, |store, cx| store.entered_cloud(cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Takes the app's own server stopped, then keeps the account itself and opens the line.
+    fn entered_cloud(&mut self, cx: &mut Context<Self>) {
+        self.cloud.switching = false;
+        let kept = match &self.folder {
+            Some(folder) => KeptAccount::load(folder.join(KEPT_FILE))
+                .unwrap_or_else(|| KeptAccount::at(folder.join(KEPT_FILE))),
+            None => KeptAccount::in_memory(),
+        };
+        let workspace = self.cloud.workspace.clone();
+        if let (Some(folder), Some(workspace)) = (&self.folder, &workspace)
+            && let Err(error) = cloud::remember(folder, Some(workspace))
+        {
+            tracing::warn!(reason = %error, "cloud.json could not be written");
+        }
+        self.account = match kept.account() {
+            Some(account) => AccountStanding::SignedIn {
+                email: account.email,
+                name: account.name,
+            },
+            None => AccountStanding::SignedOut { failed: None },
+        };
+        self.cloud.kept = Some(kept);
+        self.forget_workspace();
+        self.fresh = false;
+        self.cloud.prices = None;
+        self.cloud.ended = None;
+        self.phase = Phase::Opening;
+        self.start_line(cx);
+        cx.notify();
+    }
+
+    /// Goes back to this computer's own workspace: lets go of the line and removes
+    /// `cloud.json` off the window's thread, then starts the app's own server.
+    pub fn use_on_this_computer(&mut self, cx: &mut Context<Self>) {
+        if self.cloud.switching {
+            return;
+        }
+        self.cloud.switching = true;
+        let line = self.cloud.line.take();
+        self.cloud.line_updates = None;
+        self.cloud.line_notes = None;
+        self.cloud.line_epoch += 1;
+        self.generation += 1;
+        self._hearing = None;
+        self.link = None;
+        self.ready = false;
+        self.cloud.home = Home::Local;
+        self.cloud.workspace = None;
+        self.cloud.kept = None;
+        self.cloud.ended = None;
+        self.cloud.line_down_since = None;
+        self.cloud.line_trying_since = None;
+        self.cloud.line_starting = false;
+        self.cloud.prices = None;
+        self.forget_workspace();
+        self.fresh = workspace_is_new(self.server_setup.state_dir.as_ref());
+        self.account = AccountStanding::NotAsked;
+        self.sign_in_problem = None;
+        self.sign_in_muted = false;
+        self.phase = Phase::Opening;
+        cx.notify();
+        let folder = self.folder.clone();
+        let setup = self.server_setup.clone();
+        let returned = cx.background_spawn(async move {
+            drop(line);
+            if let Some(folder) = folder
+                && let Err(error) = cloud::forget(&folder)
+            {
+                tracing::warn!(reason = %error, "cloud.json could not be removed");
+            }
+            start_server(setup)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = returned.await;
+            this.update(cx, |store, cx| {
+                store.cloud.switching = false;
+                store.started_result(result, cx);
+            })
+            .ok();
         })
         .detach();
     }
