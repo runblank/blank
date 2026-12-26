@@ -1,6 +1,8 @@
 //! Talking to the service and the store that holds a machine's copies.
 
 use std::{
+    fs,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -102,5 +104,105 @@ pub(crate) async fn pause(stop: &Stop, wait: Duration) -> Result<(), StoreError>
     tokio::select! {
         _ = stop.wait() => Err(StoreError::Stopped),
         () = tokio::time::sleep(wait) => Ok(()),
+    }
+}
+
+/// Whether an address may be spoken to: HTTPS, or loopback HTTP for a stand-in.
+pub(crate) fn allowed_address(address: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(address) else {
+        return false;
+    };
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    match url.scheme() {
+        "https" => true,
+        "http" => {
+            matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "::1"))
+                && url.port().is_some()
+        }
+        _ => false,
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// The client for one machine's service, with the file its secret lives in.
+pub(crate) struct Store {
+    address: String,
+    secret_file: PathBuf,
+    http: reqwest::Client,
+}
+
+impl Store {
+    /// A client for the service at `address`, whose secret is in `secret_file`.
+    pub(crate) fn new(address: String, secret_file: PathBuf) -> Store {
+        let http = reqwest::Client::builder()
+            .timeout(REQUEST_WAIT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_default();
+        Store {
+            address,
+            secret_file,
+            http,
+        }
+    }
+
+    /// The machine's own secret, read fresh from its file.
+    fn secret(&self) -> Result<String, StoreError> {
+        let secret = fs::read_to_string(&self.secret_file).map_err(|_| StoreError::Refused)?;
+        let secret = secret.trim().to_string();
+        if secret.is_empty() {
+            return Err(StoreError::Refused);
+        }
+        Ok(secret)
+    }
+
+    /// One service address, when the service may be spoken to there.
+    fn url(&self, path: &str) -> Result<String, StoreError> {
+        let url = format!("{}{}", self.address.trim_end_matches('/'), path);
+        if !blank_account::allowed(&url) {
+            return Err(StoreError::Refused);
+        }
+        Ok(url)
+    }
+
+    /// Sends a request, giving up when told to stop or when it stands still too long.
+    async fn send(
+        &self,
+        stop: &Stop,
+        request: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, StoreError> {
+        tokio::select! {
+            _ = stop.wait() => Err(StoreError::Stopped),
+            result = request.send() => result.map_err(|error| {
+                if error.is_timeout() {
+                    StoreError::TimedOut
+                } else {
+                    StoreError::Unreachable
+                }
+            }),
+        }
+    }
+
+    /// Reads a response body, giving up when told to stop.
+    async fn body(&self, stop: &Stop, response: reqwest::Response) -> Result<Vec<u8>, StoreError> {
+        tokio::select! {
+            _ = stop.wait() => Err(StoreError::Stopped),
+            result = response.bytes() => result.map(|bytes| bytes.to_vec()).map_err(|error| {
+                if error.is_timeout() {
+                    StoreError::TimedOut
+                } else {
+                    StoreError::Unreachable
+                }
+            }),
+        }
     }
 }
