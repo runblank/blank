@@ -23,7 +23,7 @@ esac
 
 input="$(cat)"
 [ -n "$input" ] || fail "The input is not valid JSON."
-printf '%s' "$input" | python3 - <<'PY' || exit 1
+validation="$(cat <<'PY'
 import json
 import re
 import sys
@@ -61,6 +61,8 @@ if not re.match(r"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$", time_zone):
 if type(data["restore"]) is not bool:
     stop("The restore field is not true or false.")
 PY
+)"
+printf '%s' "$input" | python3 -c "$validation" || exit 1
 
 request=/etc/blank/set-up
 mkdir -p /etc/blank

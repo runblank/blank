@@ -35,7 +35,7 @@ done
 
 input="$(cat)"
 [ -n "$input" ] || fail "The input is not valid JSON."
-values="$(printf '%s' "$input" | python3 - <<'PY'
+validation="$(cat <<'PY'
 import base64
 import json
 import re
@@ -119,6 +119,7 @@ print(encode(state_dir))
 print(encode(install_dir))
 PY
 )"
+values="$(printf '%s' "$input" | python3 -c "$validation")" || exit 1
 {
   IFS= read -r settings_b64
   IFS= read -r secret_b64
