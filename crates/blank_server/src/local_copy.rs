@@ -285,7 +285,13 @@ fn restore_local(state_dir: &Path, install_dir: &Path, dir: &Path, mut meta: Met
 }
 
 /// Copies a person's chosen copy file beside the workspace and starts opening it there.
-fn begin_local(state_dir: &Path, install_dir: &Path, dir: &Path, source: &Path) -> LocalOpen {
+fn begin_local(
+    state_dir: &Path,
+    install_dir: &Path,
+    dir: &Path,
+    source: &Path,
+    wish: Option<&str>,
+) -> LocalOpen {
     reset_private_dir(dir).ok();
     let copy = dir.join("copy");
     let (bytes, sha256) = match copy_private(source, &copy) {
@@ -308,6 +314,7 @@ fn begin_local(state_dir: &Path, install_dir: &Path, dir: &Path, source: &Path) 
         error: None,
         before: before.map(|path| path.to_string_lossy().into_owned()),
         source: source.to_str().map(str::to_string),
+        wish: wish.map(str::to_string),
     };
     if moving_in::save_meta(dir, &meta).is_err() {
         let _ = fs::remove_dir_all(dir);
@@ -374,12 +381,15 @@ pub(crate) fn local_prepare(
     state_dir: &Path,
     install_dir: &Path,
     copy: Option<&Path>,
+    wish: Option<&str>,
 ) -> LocalOpen {
     let dir = moving_in::moving_dir_of(state_dir);
     if let Ok(Some(meta)) = moving_in::load_meta(&dir) {
         match meta.phase.as_str() {
             "open" => {
-                let same = copy.is_none_or(|path| meta.source.as_deref() == path.to_str());
+                let same = copy.is_none_or(|path| {
+                    meta.source.as_deref() == path.to_str() && meta.wish.as_deref() == wish
+                });
                 if same {
                     moving_in::cleanup_unused(&dir);
                     return LocalOpen::Open;
@@ -387,7 +397,10 @@ pub(crate) fn local_prepare(
                 let _ = fs::remove_dir_all(&dir);
             }
             "failed" => {
-                if copy.is_some_and(Path::is_file) {
+                let same_wish = copy.is_some_and(Path::is_file)
+                    && wish == meta.wish.as_deref()
+                    && copy.and_then(Path::to_str) == meta.source.as_deref();
+                if copy.is_some_and(Path::is_file) && !same_wish {
                     let _ = fs::remove_dir_all(&dir);
                 } else {
                     let code = problem_code(meta.error.as_deref().unwrap_or("failed"));
@@ -427,7 +440,7 @@ pub(crate) fn local_prepare(
             let _ = fs::remove_dir_all(&dir);
             return LocalOpen::Failed("damaged");
         }
-        return begin_local(state_dir, install_dir, &dir, path);
+        return begin_local(state_dir, install_dir, &dir, path, wish);
     }
     if let Ok(Some(meta)) = moving_in::load_meta(&dir)
         && meta.phase == "open"

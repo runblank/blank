@@ -67,6 +67,8 @@ pub struct Setup {
     pub sign_in: Option<SignInService>,
     /// A copy file to open in the place of what is here before the server opens anything.
     pub open_copy: Option<PathBuf>,
+    /// The id of the person's wish to open that copy, new for each try.
+    pub open_copy_id: Option<String>,
 }
 
 /// A Blank server that runs as a process of its own for as long as this is kept.
@@ -136,6 +138,7 @@ impl LocalServer {
             offered: self.setup.offered.clone(),
             sign_in: self.setup.sign_in.clone(),
             open_copy: self.setup.open_copy.clone(),
+            open_copy_id: self.setup.open_copy_id.clone(),
         };
         let mut line = serde_json::to_string(&boot).context("write the server's first line")?;
         line.push('\n');
@@ -191,6 +194,7 @@ impl LocalServer {
     /// Stops this server from being asked to open a copy again when it starts again.
     pub fn forget_open_copy(&mut self) {
         self.setup.open_copy = None;
+        self.setup.open_copy_id = None;
     }
 
     /// What the server asks to be shown before it lets anyone in.

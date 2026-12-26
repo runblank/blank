@@ -44,6 +44,9 @@ pub struct Boot {
     /// A copy file to open in the place of what is here before the server opens anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_copy: Option<PathBuf>,
+    /// The id of the person's wish to open that copy, new for each try.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_copy_id: Option<String>,
 }
 
 /// What the server writes to its standard output once it listens: one line of JSON.

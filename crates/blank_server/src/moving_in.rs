@@ -62,6 +62,9 @@ pub(crate) struct Meta {
     /// The copy file this move was made from on a person's computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The id of the person's wish to open this copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wish: Option<String>,
 }
 
 /// One unpacking still under way.
@@ -946,6 +949,7 @@ async fn start(
         error: None,
         before: None,
         source: None,
+        wish: None,
     };
     if moving.save(&meta).is_err() {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");

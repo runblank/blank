@@ -121,12 +121,18 @@ fn run() -> anyhow::Result<()> {
     let starting = {
         let shared = shared.clone();
         let open_copy = boot.open_copy.clone();
+        let open_copy_id = boot.open_copy_id.clone();
         std::thread::Builder::new()
             .name("blank-db-start".to_string())
             .spawn(move || {
                 let started = match config {
                     Err(error) => Err(error),
-                    Ok(config) => open_local_workspace(config, open_copy.as_deref(), &shared),
+                    Ok(config) => open_local_workspace(
+                        config,
+                        open_copy.as_deref(),
+                        open_copy_id.as_deref(),
+                        &shared,
+                    ),
                 };
                 shared.opened(started)
             })
@@ -294,6 +300,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
 fn open_local_workspace(
     config: DbConfig,
     open_copy: Option<&Path>,
+    open_copy_id: Option<&str>,
     shared: &Arc<Shared>,
 ) -> anyhow::Result<(Database, Vec<Turn>)> {
     let state_dir = config.state_dir.clone();
@@ -304,7 +311,7 @@ fn open_local_workspace(
         person: None,
         on_machine: false,
     };
-    match crate::local_copy::local_prepare(&state_dir, &install_dir, open_copy) {
+    match crate::local_copy::local_prepare(&state_dir, &install_dir, open_copy, open_copy_id) {
         crate::local_copy::LocalOpen::None | crate::local_copy::LocalOpen::Open => {
             open_workspace(config)
         }
