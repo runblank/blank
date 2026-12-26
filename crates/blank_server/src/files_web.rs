@@ -1,8 +1,9 @@
 //! The files of a business on a machine, answered over its public port.
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::{
     Extension, Router,
@@ -28,6 +29,17 @@ use crate::{door::Visitor, pass::Role, shared::Shared};
 pub(crate) const PATH: &str = "/files";
 /// The folder outside the files folder where a save is written before it is put in place.
 const TEMP_FOLDER: &str = ".blank-files-tmp";
+/// The writers' lock for each file.
+static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+fn file_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    let locks = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = locks
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.entry(path.to_path_buf())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
 #[derive(Deserialize)]
 struct Asked {
     protocol: Option<u32>,
@@ -184,6 +196,18 @@ fn version_of(meta: &fs::Metadata) -> String {
 fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
     headers
         .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|shown| {
+            shown.split(',').any(|part| {
+                let part = part.trim();
+                part == "*" || part == etag || part.strip_prefix("W/") == Some(etag)
+            })
+        })
+}
+/// Whether `headers` says the file is still at `etag`.
+fn if_match_holds(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get(header::IF_MATCH)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|shown| {
             shown.split(',').any(|part| {
@@ -381,9 +405,15 @@ async fn put_file(
     if !allowed {
         return error(StatusCode::FORBIDDEN, "read_only");
     }
+    let writer = file_lock(&found.path);
+    let _writer = writer.lock().await;
     let Ok(old_meta) = fs::metadata(&found.path) else {
         return error(StatusCode::NOT_FOUND, "no_file");
     };
+    let old_version = version_of(&old_meta);
+    if !if_match_holds(&headers, &format!("\"{old_version}\"")) {
+        return error(StatusCode::PRECONDITION_FAILED, "changed");
+    }
     let mut temp = match new_temp(&workspace).await {
         Ok(temp) => temp,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "failed"),
@@ -401,8 +431,16 @@ async fn put_file(
         || tokio::fs::set_permissions(&temp.path, old_meta.permissions())
             .await
             .is_err()
-        || tokio::fs::rename(&temp.path, &found.path).await.is_err()
     {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+    }
+    let Ok(now_meta) = fs::metadata(&found.path) else {
+        return error(StatusCode::NOT_FOUND, "no_file");
+    };
+    if version_of(&now_meta) != old_version {
+        return error(StatusCode::PRECONDITION_FAILED, "changed");
+    }
+    if tokio::fs::rename(&temp.path, &found.path).await.is_err() {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
     }
     temp.kept = true;
