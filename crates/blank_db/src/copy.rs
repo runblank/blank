@@ -1525,9 +1525,11 @@ pub fn restore_copy(
 ) -> Result<CopyManifest, CopyError> {
     check_destination(workspace)?;
     let staging = temp_beside(workspace, "restore")?;
+    progress(CopyProgress::Records);
     let manifest = unpack_copy(copy_path, &staging, max_bytes, stop, &mut progress)?;
     let _cleanup = RemoveDirOnDrop(staging.clone());
-    restore_database(&staging, install_dir, &manifest, stop, &mut progress)?;
+    progress(CopyProgress::Checking);
+    restore_database(&staging, install_dir, &manifest, stop, |_| {})?;
     check_stop(stop)?;
     fs::remove_dir_all(staging.join(".copy"))
         .map_err(|error| CopyError::Failed(format!("clean the building folder: {error}")))?;
