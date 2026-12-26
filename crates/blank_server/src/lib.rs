@@ -6,6 +6,7 @@ mod boot;
 mod calls;
 mod door;
 mod files;
+mod files_web;
 pub mod machine;
 mod manual;
 mod mcp;

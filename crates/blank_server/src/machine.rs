@@ -235,6 +235,7 @@ pub(crate) async fn serve(
     let open = Router::new()
         .route("/up", get(up))
         .route(WS_PATH, any(ws::upgrade))
+        .merge(crate::files_web::routes(folder.clone()))
         .with_state(shared.clone());
     let tools_router = Router::new()
         .route(mcp::PATH, post(mcp::answer))
