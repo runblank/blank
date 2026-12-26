@@ -217,3 +217,67 @@ ensure_user blank blank /home/blank
 ensure_user blank-ai blank-ai /home/blank-ai
 ensure_dir /home/blank blank blank 0700
 ensure_dir /home/blank-ai blank-ai blank-ai 0700
+
+say "Installing Blank."
+ensure_dir /var/lib/blank 0755 root root
+ensure_dir /opt/blank 0755 root root
+for old in /opt/blank/.*.new.*; do
+  [ -e "$old" ] && rm -rf "$old"
+done
+dest="/opt/blank/$version"
+if [ ! -d "$dest" ]; then
+  stage="/opt/blank/.$version.new.$$"
+  rm -rf "$stage"
+  mkdir -p "$stage/bin"
+  cp -p "$here/bin/blank-server" "$stage/bin/blank-server"
+  if [ -d "$here/licenses" ]; then
+    cp -Rp "$here/licenses" "$stage/licenses"
+  fi
+  chown -R root:root "$stage"
+  chmod 0755 "$stage" "$stage/bin" "$stage/bin/blank-server"
+  if [ -d "$stage/licenses" ]; then
+    chmod -R u+rwX,go+rX,go-w "$stage/licenses"
+  fi
+  mv "$stage" "$dest"
+  changed=1
+fi
+current_target="/opt/blank/$version"
+if [ -L /opt/blank/current ] && [ "$(readlink /opt/blank/current)" = "$current_target" ]; then
+  :
+else
+  link_tmp="/opt/blank/.current.$$"
+  rm -f "$link_tmp"
+  ln -s "$current_target" "$link_tmp"
+  mv -f "$link_tmp" /opt/blank/current
+  changed=1
+fi
+previous=""
+for entry in $(ls -1dt /opt/blank/*/ 2>/dev/null); do
+  name="$(basename "$entry")"
+  if [ "$name" = "current" ] || [ "$name" = "$version" ]; then
+    continue
+  fi
+  if [ -z "$previous" ]; then
+    previous="$name"
+  else
+    rm -rf "/opt/blank/$name"
+    changed=1
+  fi
+done
+
+say "Installing the Postgres programs."
+ensure_dir "$install_dir" 0750 root blank
+for old in "$install_dir/.$pg_version.new."*; do
+  [ -e "$old" ] && rm -rf "$old"
+done
+pg_dest="$install_dir/$pg_version"
+if [ ! -d "$pg_dest" ]; then
+  stage="$install_dir/.$pg_version.new.$$"
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  cp -Rp "$here/postgres/$pg_version/." "$stage/"
+  chown -R root:blank "$stage"
+  chmod -R u+rwX,g+rX,o-rwx,go-w "$stage"
+  mv "$stage" "$pg_dest"
+  changed=1
+fi
