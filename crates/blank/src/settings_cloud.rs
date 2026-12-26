@@ -307,6 +307,7 @@ pub struct CloudStore {
     pub(crate) time_zone: Option<String>,
     pub(crate) export: ExportState,
     pub(crate) outcome: Option<CloudOutcome>,
+    pub(crate) outcome_seq: u64,
     pub(crate) refresh_epoch: u64,
     pub(crate) team_pending: bool,
     pub(crate) team_in_flight: bool,
@@ -515,6 +516,93 @@ impl Store {
                     }
                     Err(_) => store.cloud_settings.team_pending = true,
                 }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The pieces needed to call the service for this owner.
+    fn cloud_parts(
+        &self,
+    ) -> Option<(
+        blank_client::Cloud,
+        blank_client::KeptAccount,
+        blank_client::Service,
+    )> {
+        self.cloud_workspace()?;
+        let kept = self.kept_account()?;
+        let config = self.sign_in_service();
+        Some((
+            self.cloud_service(),
+            kept,
+            blank_client::Service::new(config.issuer, config.client),
+        ))
+    }
+
+    /// Notes an action that finished, so the Settings view can act on it once.
+    fn cloud_record(&mut self, kind: CloudOutcomeKind) {
+        self.cloud_settings.outcome_seq += 1;
+        self.cloud_settings.outcome = Some(CloudOutcome {
+            seq: self.cloud_settings.outcome_seq,
+            kind,
+        });
+    }
+
+    /// Asks the service for the page with the card, the bills and the cancel button.
+    pub fn cloud_billing(&mut self, cx: &mut Context<Self>) {
+        if !self.cloud_owner() {
+            return;
+        }
+        let Some((cloud, kept, service)) = self.cloud_parts() else {
+            self.cloud_record(CloudOutcomeKind::BillingFailed);
+            cx.notify();
+            return;
+        };
+        let asked = cx.background_spawn(async move {
+            blank_client::block_on(async move { cloud.billing_kept(&kept, &service).await })
+        });
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store, cx| {
+                if !store.cloud_owner() {
+                    return;
+                }
+                let kind = match result {
+                    Ok(billing) => CloudOutcomeKind::BillingReady(billing.url),
+                    Err(_) => CloudOutcomeKind::BillingFailed,
+                };
+                store.cloud_record(kind);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Saves the backup hour on the machine, or automatic when it is `None`.
+    pub fn cloud_set_backup_hour(&mut self, hour: Option<u8>, cx: &mut Context<Self>) {
+        if !self.cloud_owner() {
+            return;
+        }
+        let Some(link) = self.cloud_line() else {
+            self.cloud_record(CloudOutcomeKind::BackupFailed);
+            cx.notify();
+            return;
+        };
+        let asked = link.call::<call::SetBackupHour>(blank_protocol::BackupHour { hour });
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store, cx| {
+                let kind = match result {
+                    Ok(state) => {
+                        store.cloud_settings.backups = Some(state);
+                        CloudOutcomeKind::BackupSaved
+                    }
+                    Err(_) => CloudOutcomeKind::BackupFailed,
+                };
+                store.cloud_record(kind);
                 cx.notify();
             })
             .ok();
