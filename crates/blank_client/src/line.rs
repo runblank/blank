@@ -3,20 +3,23 @@
 use std::{
     future::Future,
     pin::Pin,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::Context as _;
 use blank_protocol::{Method, Nothing};
 use rand::RngExt;
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+};
 use tokio_tungstenite::{
     connect_async_with_config,
     tungstenite::{Error as WsError, http::StatusCode},
 };
 
-use crate::connection::{self, KeepAlive, Notices, status_of};
+use crate::connection::{self, KeepAlive, Notices, TalkEnd, status_of};
 
 /// One place to open a line to, with the pass it shows. It has no `Debug`, so that the
 /// pass is never printed by accident.
@@ -219,6 +222,11 @@ impl Drop for Line {
     }
 }
 
+enum Left {
+    Stop,
+    Lost { fresh: bool },
+}
+
 async fn run<P: Passes>(
     mut passes: P,
     waits: Waits,
@@ -326,9 +334,10 @@ async fn run<P: Passes>(
             Some(closed),
             Some(keep),
         ));
+        let connection = pipe.connection;
         if updates
             .send(Update::Open {
-                connection: pipe.connection,
+                connection: connection.clone(),
                 notices: pipe.notices,
             })
             .is_err()
@@ -336,22 +345,58 @@ async fn run<P: Passes>(
             drop(close);
             return;
         }
-        let _close = close;
+        let mut close = Some(close);
         let opened = Instant::now();
-        tokio::select! {
-            _ = &mut stop => return,
-            _ = &mut talker => {}
+        current = Some(place.clone());
+        let end_at = UNIX_EPOCH + Duration::from_secs(place.ends);
+        let left = loop {
+            let now = SystemTime::now();
+            if now >= end_at {
+                close_talk(close.take(), talker).await;
+                break Left::Lost { fresh: true };
+            }
+            let until_end = end_at.duration_since(now).unwrap_or(Duration::ZERO);
+            let look = waits
+                .look_every
+                .min(until_end)
+                .max(Duration::from_millis(1));
+            tokio::select! {
+                _ = &mut stop => break Left::Stop,
+                done = &mut talker => break Left::Lost {
+                    fresh: matches!(done, Ok(TalkEnd::PassEnded)) || SystemTime::now() >= end_at,
+                },
+                _ = tries.recv() => continue,
+                _ = tokio::time::sleep(look) => continue,
+            }
+        };
+        match left {
+            Left::Stop => return,
+            Left::Lost { fresh } => {
+                if opened.elapsed() >= waits.open_reset {
+                    failed = 0;
+                }
+                if fresh {
+                    current = None;
+                }
+                let _ = updates.send(Update::Lost);
+                let _ = updates.send(Update::Trying {
+                    since: Instant::now(),
+                });
+                if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
+                    return;
+                }
+            }
         }
-        if opened.elapsed() >= waits.open_reset {
-            failed = 0;
-        }
-        let _ = updates.send(Update::Lost);
-        let _ = updates.send(Update::Trying {
-            since: Instant::now(),
-        });
-        if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
-            return;
-        }
+    }
+}
+
+async fn close_talk(close: Option<oneshot::Sender<()>>, mut talker: JoinHandle<TalkEnd>) {
+    drop(close);
+    if tokio::time::timeout(Duration::from_millis(500), &mut talker)
+        .await
+        .is_err()
+    {
+        talker.abort();
     }
 }
 
