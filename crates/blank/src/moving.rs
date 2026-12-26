@@ -306,7 +306,11 @@ impl Render for MovingView {
                     )
             } else if index == done {
                 let mark = div()
+                    .flex()
                     .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(14.0))
                     .when(self.state.failure.is_some(), |this| {
                         this.child(Mark::new(MarkKind::Fail).size(14.0))
                     })
