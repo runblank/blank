@@ -98,6 +98,21 @@ removed. The Postgres programs of the running version are not changed under it. 
 anything changed, the service is restarted once; when nothing changed, it is left
 alone.
 
+Once a version is meant for every machine, each one gets it by itself: at night between
+1 and 5 in the business's own time zone, after a fresh copy, and only while `/up`
+answers `"quiet": true`. A machine that does not come up on the new version goes back to
+the one it had.
+
+### The protocol number
+
+Apps and machines get a new version on different days, and both compare
+`PROTOCOL_VERSION` in `crates/blank_protocol/src/lib.rs` for equality. Leave the number
+alone for a new field, notice or call: each side skips the fields and notices it does
+not know, and an app must cope with a machine that answers a new call with "unknown
+method". Raise it only when an old app and a new machine really cannot understand each
+other, and take two releases for it: the first teaches the machines both numbers, and
+only when every machine has it does an app with the new number follow.
+
 ## Look at the log
 
 ```sh
