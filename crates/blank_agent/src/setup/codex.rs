@@ -262,7 +262,7 @@ pub(crate) fn install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
         return SetupEnd::Stopped;
     }
     let home = crate::programs::home();
-    match installer {
+    let ended = match installer {
         Some(program) => run(program, &[], home.as_deref(), INSTALL_WAIT, stop, false),
         None => run(
             Path::new("/bin/sh"),
@@ -272,7 +272,9 @@ pub(crate) fn install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
             stop,
             false,
         ),
-    }
+    };
+    crate::programs::forget_found("codex");
+    ended
 }
 
 /// Installs Codex with OpenAI's own installer.
@@ -350,6 +352,25 @@ fn program_here() -> Option<PathBuf> {
 /// Finds Codex in the folders this system's installers put it in.
 #[cfg(not(windows))]
 fn program_here() -> Option<PathBuf> {
+    if crate::programs::on_machine() {
+        if let Some(path) = crate::programs::find_in_ai_home(
+            "codex",
+            &[
+                ".local/bin/codex",
+                ".codex/bin/codex",
+                ".npm-global/bin/codex",
+                ".npm/bin/codex",
+                ".volta/bin/codex",
+                ".bun/bin/codex",
+                ".asdf/shims/codex",
+                ".local/share/fnm/aliases/default/bin/codex",
+                ".nvm/current/bin/codex",
+            ],
+        ) {
+            return Some(path);
+        }
+        return crate::programs::find_public("codex");
+    }
     for folder in folders() {
         let candidate = folder.join("codex");
         if candidate.is_file() {

@@ -1083,6 +1083,15 @@ fn find_program_here() -> Option<PathBuf> {
 /// Finds Claude Code in the folders this system's installers put it in.
 #[cfg(not(windows))]
 fn find_program_here() -> Option<PathBuf> {
+    if crate::programs::on_machine() {
+        if let Some(path) = crate::programs::find_in_ai_home(
+            "claude",
+            &[".local/bin/claude", ".claude/local/claude"],
+        ) {
+            return Some(path);
+        }
+        return crate::programs::find_public("claude");
+    }
     let mut folders: Vec<PathBuf> = Vec::new();
     if let Some(path) = std::env::var_os("PATH") {
         folders.extend(std::env::split_paths(&path));

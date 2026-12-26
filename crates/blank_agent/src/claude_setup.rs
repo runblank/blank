@@ -31,7 +31,7 @@ pub(crate) fn install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
         return SetupEnd::Stopped;
     }
     let home = crate::programs::home();
-    match installer {
+    let ended = match installer {
         Some(program) => run(program, &[], home.as_deref(), INSTALL_WAIT, stop, false),
         None => run(
             Path::new("/bin/sh"),
@@ -41,7 +41,9 @@ pub(crate) fn install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
             stop,
             false,
         ),
-    }
+    };
+    crate::programs::forget_found("claude");
+    ended
 }
 
 /// Starts Claude Code's own sign-in in a new empty folder of its own, and removes that

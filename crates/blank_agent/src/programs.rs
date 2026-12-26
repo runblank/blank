@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
-        OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -29,6 +29,9 @@ const KILL_PATIENCE: Duration = Duration::from_secs(2);
 
 /// The login this server runs the AI's programs as, when it is a machine's server.
 static CONFIG: OnceLock<Config> = OnceLock::new();
+
+/// Where each AI program was found in the AI user's home during this process.
+static FOUND: Mutex<Vec<(String, Option<PathBuf>)>> = Mutex::new(Vec::new());
 
 struct Config {
     user: Option<AiUser>,
@@ -105,6 +108,78 @@ pub(crate) fn ensure_folder(folder: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     std::fs::create_dir_all(folder)
+}
+
+/// Whether this server runs the AI's programs as another login.
+pub(crate) fn on_machine() -> bool {
+    CONFIG.get().is_some_and(|config| config.user.is_some())
+}
+
+/// Finds the program named `name` in the AI user's home, looking at `places` under it.
+/// Asking the home costs a program of its own, so the answer is kept until an installation
+/// through Blank asks again.
+pub(crate) fn find_in_ai_home(name: &str, places: &[&str]) -> Option<PathBuf> {
+    if !on_machine() {
+        return None;
+    }
+    if let Some((_, found)) = found_lock().iter().find(|(key, _)| key == name) {
+        return found.clone();
+    }
+    let found = probe_home(places);
+    found_lock().push((name.to_string(), found.clone()));
+    found
+}
+
+fn probe_home(places: &[&str]) -> Option<PathBuf> {
+    let user = CONFIG.get()?.user.as_ref()?;
+    if user.broken.load(Ordering::Acquire) || user.home.is_none() {
+        return None;
+    }
+    let mut script = String::new();
+    for place in places {
+        script.push_str(&format!(
+            "if [ -f \"$HOME/{place}\" ]; then printf '%s\\n' \"$HOME/{place}\"; exit 0; fi\n"
+        ));
+    }
+    script.push_str("exit 1");
+    let mut command = sudo(&user.name);
+    command.args(["/bin/sh", "-c", &script]);
+    let (success, text) = capture_as(&user.name, command, PROBE_WAIT).ok()?;
+    if !success {
+        return None;
+    }
+    let found = text.trim_end_matches(['\r', '\n']);
+    if found.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(found))
+}
+
+/// Forgets where the AI user's home held `name`, so it is asked for again.
+pub(crate) fn forget_found(name: &str) {
+    found_lock().retain(|(key, _)| key != name);
+}
+
+fn found_lock() -> std::sync::MutexGuard<'static, Vec<(String, Option<PathBuf>)>> {
+    FOUND
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Finds the program named `name` in the places everybody's login can reach.
+pub(crate) fn find_public(name: &str) -> Option<PathBuf> {
+    let mut folders = Vec::new();
+    if let Some(path) = std::env::var_os("PATH") {
+        folders
+            .extend(std::env::split_paths(&path).filter(|folder| !folder.as_os_str().is_empty()));
+    }
+    for place in ["/usr/local/bin", "/usr/bin", "/bin"] {
+        folders.push(PathBuf::from(place));
+    }
+    folders
+        .into_iter()
+        .map(|folder| folder.join(name))
+        .find(|candidate| candidate.is_file())
 }
 
 /// Tells the server's log plainly that the machine is not set up right and which login
