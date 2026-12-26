@@ -405,6 +405,11 @@ const FILES: &[(i32, &str, &str)] = &[
         "0096_list_look_for_reader.sql",
         include_str!("../sql/0096_list_look_for_reader.sql"),
     ),
+    (
+        97,
+        "0097_refuse_read_only_scripts.sql",
+        include_str!("../sql/0097_refuse_read_only_scripts.sql"),
+    ),
 ];
 
 /// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.
