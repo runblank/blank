@@ -532,6 +532,10 @@ pub(crate) fn recover(state_dir: &Path) -> anyhow::Result<Option<Meta>> {
             }
         }
         "placed" => Ok(Some(meta)),
+        "rolling_back" => {
+            rollback_dirs(state_dir, &dir, &mut meta)?;
+            Ok(None)
+        }
         "open" | "failed" => {
             cleanup_unused(&dir);
             Ok(None)
@@ -575,6 +579,30 @@ fn swap_in(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Result<bool
         cleanup_unused(dir);
         Ok(false)
     }
+}
+
+fn rollback_dirs(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Result<()> {
+    let old = dir.join("old");
+    let bad = dir.join("bad");
+    if meta.phase != "rolling_back" {
+        meta.phase = "rolling_back".to_string();
+        save_meta(dir, meta)?;
+    }
+    if old.exists() {
+        if state_dir.exists() {
+            remove_path(&bad);
+            fs::rename(state_dir, &bad)?;
+            sync_parent(state_dir);
+        }
+        fs::rename(&old, state_dir)?;
+        sync_parent(state_dir);
+    }
+    remove_path(&bad);
+    meta.phase = "failed".to_string();
+    meta.error = Some("failed".to_string());
+    save_meta(dir, meta)?;
+    cleanup_unused(dir);
+    Ok(())
 }
 
 fn cleanup_unused(dir: &Path) {
