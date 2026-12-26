@@ -3163,12 +3163,19 @@ impl BlankWindow {
     fn store_event(&mut self, event: &StoreEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             StoreEvent::FilesInDownloads { count } => {
-                let words = if *count == 1 {
+                let count = *count;
+                let words = if count == 1 {
                     "1 file could not be saved to Cloud. It is in Downloads.".to_string()
                 } else {
                     format!("{count} files could not be saved to Cloud. They are in Downloads.")
                 };
-                self.show_toast(words, ToastTone::Bad, None, cx);
+                cx.spawn(async move |this, cx| {
+                    this.update(cx, |this, cx| {
+                        this.show_toast(words, ToastTone::Bad, None, cx);
+                    })
+                    .ok();
+                })
+                .detach();
             }
             StoreEvent::CopyOpened { result } => {
                 self.copy_opened(*result, cx);
