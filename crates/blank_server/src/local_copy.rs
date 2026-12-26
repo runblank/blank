@@ -338,7 +338,7 @@ pub(crate) fn opened_local(state_dir: &Path, meta: &Meta) -> anyhow::Result<()> 
             if let Some(parent) = dest.parent() {
                 fs::create_dir_all(parent)?;
             }
-            fs::rename(&old, &dest)?;
+            moving_in::rename_wait(&old, &dest)?;
             moving_in::sync_parent(&dest);
         } else {
             moving_in::remove_path(&old);

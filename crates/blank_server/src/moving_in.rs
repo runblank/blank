@@ -9,7 +9,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -615,10 +615,10 @@ fn swap_in(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Result<bool
     if prepared.exists() {
         if state_dir.exists() {
             remove_path(&old);
-            fs::rename(state_dir, &old)?;
+            rename_wait(state_dir, &old)?;
             sync_parent(state_dir);
         }
-        fs::rename(&prepared, state_dir)?;
+        rename_wait(&prepared, state_dir)?;
         sync_parent(state_dir);
         meta.phase = "placed".to_string();
         meta.error = None;
@@ -631,7 +631,7 @@ fn swap_in(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Result<bool
         Ok(true)
     } else {
         if old.exists() {
-            fs::rename(&old, state_dir)?;
+            rename_wait(&old, state_dir)?;
             sync_parent(state_dir);
         }
         meta.phase = "failed".to_string();
@@ -652,7 +652,7 @@ fn rollback_dirs(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Resul
     if old.exists() {
         if state_dir.exists() {
             remove_path(&bad);
-            fs::rename(state_dir, &bad)?;
+            rename_wait(state_dir, &bad)?;
             sync_parent(state_dir);
         }
         fs::rename(&old, state_dir)?;
@@ -685,6 +685,26 @@ fn clean_temps(dir: &Path) {
             {
                 remove_path(&entry.path());
             }
+        }
+    }
+}
+
+/// Renames `from` to `to`, trying again for a few seconds when a file in the folder is
+/// still held open.
+pub(crate) fn rename_wait(from: &Path, to: &Path) -> std::io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if Instant::now() < deadline
+                    && (error.kind() == std::io::ErrorKind::PermissionDenied
+                        || error.kind() == std::io::ErrorKind::Interrupted
+                        || matches!(error.raw_os_error(), Some(5) | Some(32) | Some(33))) =>
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(error),
         }
     }
 }
