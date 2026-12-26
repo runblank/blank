@@ -54,3 +54,4 @@ pub fn ws_path_and_query() -> String {
 }
 
 pub use types::{AccountAccess, HandedAccount, Renew};
+pub use types::{BackupHour, BackupsState, ExportReady};

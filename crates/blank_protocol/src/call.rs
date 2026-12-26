@@ -385,3 +385,31 @@ impl Method for Team {
     type Params = crate::TeamAsk;
     type Answer = Nothing;
 }
+
+/// Reads the hour copies are made in the machine's time zone and when the newest copy in
+/// the store was made. Only the owner may ask.
+pub struct Backups;
+
+impl Method for Backups {
+    const NAME: &'static str = "backups";
+    type Params = Nothing;
+    type Answer = crate::BackupsState;
+}
+
+/// Keeps the hour copies are made in the machine's time zone. Only the owner may ask.
+pub struct SetBackupHour;
+
+impl Method for SetBackupHour {
+    const NAME: &'static str = "set_backup_hour";
+    type Params = crate::BackupHour;
+    type Answer = crate::BackupsState;
+}
+
+/// Makes a fresh copy of the whole business on the machine. Only the owner may ask.
+pub struct Export;
+
+impl Method for Export {
+    const NAME: &'static str = "export";
+    type Params = Nothing;
+    type Answer = crate::ExportReady;
+}

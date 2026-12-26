@@ -446,6 +446,28 @@ pub struct HandedAccount {
     pub name: Option<String>,
 }
 
+/// The hour copies are made in the machine's time zone, or `None` for automatic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupHour {
+    pub hour: Option<u8>,
+}
+
+/// When the next copy is planned and when the newest one was made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupsState {
+    pub hour: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<String>,
+}
+
+/// A fresh copy of the whole business, ready to download.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportReady {
+    pub export: String,
+    pub bytes: u64,
+    pub made_at: String,
+}
+
 #[cfg(test)]
 mod tests {
     use blank_core::{AiSetup, FailedSetup, SetupFailure, SetupStep};
