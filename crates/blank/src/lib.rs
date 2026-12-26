@@ -32,6 +32,7 @@ pub mod page_timeline;
 pub mod picture;
 pub mod plan;
 pub mod quote;
+pub mod restore;
 pub mod settings;
 pub mod settings_cloud;
 pub mod sheet;
