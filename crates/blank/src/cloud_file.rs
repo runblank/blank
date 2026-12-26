@@ -671,6 +671,9 @@ pub enum UploadResult {
     Full,
     /// The machine could not take the file for another reason.
     Other,
+    /// The change went nowhere and Downloads could not take it either, so the copy stays
+    /// marked unsent.
+    StaysOnComputer,
 }
 
 /// How sending one file stands, for the view to poll.
@@ -927,7 +930,7 @@ fn finish_locked(state: &mut Global, file: &CloudFile, result: UploadResult) {
 fn finish_failed(file: &CloudFile, result: UploadResult) {
     let mut state = lock();
     if save_yours(&file.data, &file.name).is_err() {
-        finish_locked(&mut state, file, UploadResult::Other);
+        finish_locked(&mut state, file, UploadResult::StaysOnComputer);
         return;
     }
     let mut next = read_meta(&file.data);

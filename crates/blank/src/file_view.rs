@@ -185,6 +185,7 @@ struct CloudState {
     editor_version: Option<String>,
     reload_to: Option<String>,
     pending_reload: bool,
+    not_sent: bool,
 }
 
 /// What checking the file before opening it found.
@@ -300,6 +301,7 @@ impl FileView {
             editor_version: None,
             reload_to: None,
             pending_reload: false,
+            not_sent: false,
         });
         view
     }
@@ -623,12 +625,21 @@ impl FileView {
                             cloud.unsent = false;
                             cloud.save_waiting = false;
                             cloud.pending_reload = false;
+                            cloud.not_sent = false;
                             finished = Some(true);
+                        }
+                        cloud_file::UploadResult::StaysOnComputer => {
+                            cloud.save_waiting = false;
+                            cloud.unsent = true;
+                            cloud.not_sent = true;
+                            finished = Some(false);
+                            failed = Some(cloud_file::UploadResult::StaysOnComputer);
                         }
                         other => {
                             cloud.save_waiting = false;
                             cloud.unsent = false;
                             cloud.version = None;
+                            cloud.not_sent = false;
                             finished = Some(false);
                             failed = Some(other);
                         }
@@ -722,7 +733,13 @@ impl FileView {
             UploadResult::Full => Some(
                 "There isn't enough room on the server for this file. Your version is in Downloads.",
             ),
-            UploadResult::Done { .. } | UploadResult::Other => None,
+            UploadResult::Other => {
+                Some("Blank could not save this file. Your version is in Downloads.")
+            }
+            UploadResult::StaysOnComputer => Some(
+                "Blank could not save this file to Cloud. Your version stays on this computer.",
+            ),
+            UploadResult::Done { .. } => None,
         };
         if let Some(words) = words {
             cx.emit(FileEvent::Toast {
@@ -731,6 +748,14 @@ impl FileView {
             });
         }
         self.save = SaveStatus::Clean;
+        if matches!(result, UploadResult::StaysOnComputer) {
+            if let Some(cloud) = &mut self.cloud {
+                cloud.unsent = true;
+                cloud.not_sent = true;
+            }
+            cx.notify();
+            return;
+        }
         self.cloud_refetch(true, cx);
     }
 
@@ -1580,10 +1605,11 @@ impl Render for FileView {
                     colors.soft,
                 ));
             } else if let Some(cloud) = &self.cloud {
-                if cloud.offline_said
-                    && cloud
-                        .offline_since
-                        .is_some_and(|since| since.elapsed() >= Duration::from_secs(3))
+                if cloud.not_sent
+                    || (cloud.offline_said
+                        && cloud
+                            .offline_since
+                            .is_some_and(|since| since.elapsed() >= Duration::from_secs(3)))
                 {
                     header = header.child(status_words(
                         "Not saved to Cloud yet. Blank keeps trying.",
