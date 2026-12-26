@@ -906,6 +906,12 @@ impl Shared {
         }
     }
 
+    /// Keeps the reason why opening a copy in place of the workspace did not work, when it
+    /// did not, for the app to read in the status.
+    pub(crate) fn set_copy_problem(&self, problem: Option<String>) {
+        *self.copy_problem.lock().unwrap() = problem;
+    }
+
     /// Where the server stands for one person, or for a line that waits for the workspace
     /// to open with `claims`.
     pub(crate) fn status_for(&self, person: Option<&Person>, claims: Option<&Claims>) -> Status {

@@ -120,10 +120,14 @@ fn run() -> anyhow::Result<()> {
     // Starting the database blocks, and must not happen on the runtime's own threads.
     let starting = {
         let shared = shared.clone();
+        let open_copy = boot.open_copy.clone();
         std::thread::Builder::new()
             .name("blank-db-start".to_string())
             .spawn(move || {
-                let started = config.and_then(open_workspace);
+                let started = match config {
+                    Err(error) => Err(error),
+                    Ok(config) => open_local_workspace(config, open_copy.as_deref(), &shared),
+                };
                 shared.opened(started)
             })
             .context("start the thread that opens the workspace")?
@@ -283,6 +287,73 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
     }
     shared.close();
     served
+}
+
+/// Opens this computer's workspace, first opening a copy in its place when the app asked
+/// for one, and gives the workspace with what the copy's owner moved in.
+fn open_local_workspace(
+    config: DbConfig,
+    open_copy: Option<&Path>,
+    shared: &Arc<Shared>,
+) -> anyhow::Result<(Database, Vec<Turn>)> {
+    let state_dir = config.state_dir.clone();
+    let install_dir = config.install_dir.clone();
+    let old_config = || DbConfig {
+        state_dir: state_dir.clone(),
+        install_dir: install_dir.clone(),
+        person: None,
+        on_machine: false,
+    };
+    match crate::local_copy::local_prepare(&state_dir, &install_dir, open_copy) {
+        crate::local_copy::LocalOpen::None | crate::local_copy::LocalOpen::Open => {
+            open_workspace(config)
+        }
+        crate::local_copy::LocalOpen::Failed(code) => {
+            shared.set_copy_problem(Some(code.to_string()));
+            open_workspace(config)
+        }
+        crate::local_copy::LocalOpen::Placed(meta) => {
+            let moved = open_workspace(config).and_then(|(db, turns)| {
+                if meta.sub.is_empty() {
+                    return Ok((db, turns));
+                }
+                let account = blank_db::Account {
+                    id: meta.sub.clone(),
+                    email: (!meta.email.is_empty()).then(|| meta.email.clone()),
+                    name: meta.name.clone(),
+                };
+                match db.block_on(db.set_owner(account)) {
+                    Ok(()) => Ok((db, turns)),
+                    Err(error) => {
+                        let _ = db.stop();
+                        Err(error)
+                    }
+                }
+            });
+            match moved {
+                Ok((db, turns)) => {
+                    if let Err(error) = crate::local_copy::opened_local(&state_dir, &meta) {
+                        tracing::error!(
+                            reason = %format!("{error:#}"),
+                            "the copy could not be marked open or the old workspace put aside"
+                        );
+                    }
+                    Ok((db, turns))
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        reason = %format!("{error:#}"),
+                        "the copied business could not be opened; putting the old one back"
+                    );
+                    if let Err(why) = crate::moving_in::rollback(&state_dir, &meta) {
+                        tracing::error!(reason = %format!("{why:#}"), "the old workspace could not be put back");
+                    }
+                    shared.set_copy_problem(Some("failed".to_string()));
+                    open_workspace(old_config())
+                }
+            }
+        }
+    }
 }
 
 /// Starts the workspace's database and reads the work asked of the AI. What an earlier run
