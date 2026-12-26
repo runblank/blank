@@ -17,12 +17,14 @@ mod claude_setup;
 mod codex;
 mod codex_wire;
 mod http;
+mod programs;
 mod scripted;
 mod session;
 mod setup;
 #[cfg(windows)]
 mod windows;
 
+pub use programs::{ai_folder, run_as};
 pub use session::{Ending, Event, How, Session, Start, Tools, TurnInput};
 pub use setup::page::{Handback, Refused, links_in_line};
 pub use setup::sign_in_until_with_page;
