@@ -1140,6 +1140,7 @@ struct PersonMenu {
 pub struct CloudUi {
     snapshot: CloudSettingsView,
     seen_outcome: Option<u64>,
+    preview_now: Option<i64>,
     billing_error: bool,
     pending_toast: Option<String>,
     plan_change: FocusHandle,
@@ -1207,6 +1208,7 @@ impl CloudUi {
         Self {
             snapshot: CloudSettingsView::default(),
             seen_outcome: None,
+            preview_now: None,
             billing_error: false,
             pending_toast: None,
             plan_change: cx.focus_handle().tab_stop(true),
@@ -1606,6 +1608,117 @@ impl CloudUi {
         cx.notify();
     }
 
+    /// Seconds since 1970 as the Cloud parts read them, fixed for a picture when asked.
+    fn now(&self) -> i64 {
+        self.preview_now.unwrap_or_else(now_unix)
+    }
+
+    /// Shows a Cloud state directly for a picture, without a store.
+    pub fn show_preview(
+        &mut self,
+        snapshot: CloudSettingsView,
+        now: i64,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        self.preview_now = Some(now);
+        self.snapshot = snapshot;
+        self.seen_outcome = Some(u64::MAX);
+        self.sync_people_menus(cx);
+        cx.notify();
+    }
+
+    /// Opens the seats form in a state for a picture.
+    pub fn preview_seats(
+        &mut self,
+        seats: u32,
+        problem: Option<&str>,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        self.seats_form = Some(SeatsForm {
+            seats,
+            saving: false,
+        });
+        self.seat_error = match problem {
+            Some("card") => Some(SeatProblem::Card),
+            Some("inuse") => Some(SeatProblem::InUse),
+            Some("failed") => Some(SeatProblem::Failed),
+            _ => None,
+        };
+        cx.notify();
+    }
+
+    /// Opens the invite form in a state for a picture.
+    pub fn preview_invite(
+        &mut self,
+        email: &str,
+        problem: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        self.invite_form = Some(InviteForm { saving: false });
+        self.invite_error = match problem {
+            Some("bad") => Some(InviteProblem::BadEmail),
+            Some("duplicate") => Some(InviteProblem::Duplicate),
+            Some("card") => Some(InviteProblem::Card),
+            Some("failed") => Some(InviteProblem::Failed),
+            _ => None,
+        };
+        let input = self.ensure_email_input(window, cx);
+        input.update(cx, |input, cx| input.set_text(email, cx));
+        cx.notify();
+    }
+
+    /// Opens the backup form in a state for a picture.
+    pub fn preview_backup(
+        &mut self,
+        hour: Option<u8>,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        let choice = if hour.is_some() {
+            BackupChoice::Own
+        } else {
+            BackupChoice::Automatic
+        };
+        self.backups_form = Some(BackupForm {
+            choice,
+            hour: hour.unwrap_or(2),
+            saving: false,
+        });
+        self.backup_error = false;
+        let key = match choice {
+            BackupChoice::Automatic => "automatic",
+            BackupChoice::Own => "own",
+        };
+        self.backup_mode.update(cx, |mode, cx| {
+            mode.set_chosen(Some(key.into()), cx);
+        });
+        cx.notify();
+    }
+
+    /// Shows the remove question for `id`, with a problem when `failed` is true.
+    pub fn preview_remove(
+        &mut self,
+        id: &str,
+        failed: bool,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        self.remove_confirm = Some(id.to_string());
+        self.people_error = failed;
+        cx.notify();
+    }
+
+    /// Shows the billing page problem and a people problem for pictures.
+    pub fn preview_errors(
+        &mut self,
+        billing: bool,
+        people: bool,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        self.billing_error = billing;
+        self.people_error = people;
+        cx.notify();
+    }
+
     /// Acts on an action that finished, such as opening the billing page.
     fn apply_outcome(
         &mut self,
@@ -1686,7 +1799,7 @@ impl CloudUi {
         let used = u32::try_from(plan.used).unwrap_or(u32::MAX);
         let prices = self.snapshot.prices;
         let zone = self.snapshot.time_zone.as_deref();
-        let now = now_unix();
+        let now = self.now();
         let date = plan
             .next_payment
             .as_deref()
@@ -1967,7 +2080,7 @@ impl CloudUi {
         cx: &mut Context<crate::settings::SettingsView>,
     ) -> Div {
         let colors = cx.theme().colors;
-        let now = now_unix();
+        let now = self.now();
         let zone = self.snapshot.time_zone.as_deref();
         let words = div()
             .flex()
@@ -2327,7 +2440,7 @@ impl CloudUi {
         cx: &mut Context<crate::settings::SettingsView>,
     ) -> Div {
         let colors = cx.theme().colors;
-        let now = now_unix();
+        let now = self.now();
         let zone = self.snapshot.time_zone.as_deref();
         let mut words = div()
             .flex()
