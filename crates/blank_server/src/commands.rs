@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
+use blank_db::{CopyError, CopyStop, restore_copy};
 use rand::{RngExt, distr::Alphanumeric};
 use sha2::{Digest, Sha256};
 
@@ -316,6 +317,88 @@ async fn list_retrying(store: &Store, stop: &Stop) -> anyhow::Result<Vec<CopyInf
         }
     }
     bail!("{last}")
+}
+
+/// Downloads and brings back one copy. `Ok(false)` when the copy itself is bad.
+async fn restore_candidate(
+    settings: &machine::Settings,
+    store: &Store,
+    copy: &str,
+    stop: &Stop,
+    copy_stop: &CopyStop,
+    client: &reqwest::Client,
+) -> anyhow::Result<bool> {
+    let link = link_retrying(store, stop, copy).await?;
+    let download = temp_download(&settings.state_dir, "restore-download")?;
+    match download_copy(
+        client,
+        &link.url,
+        &download.0,
+        link.bytes,
+        &link.sha256,
+        stop,
+    )
+    .await
+    {
+        Ok(()) => {}
+        Err(DownloadError::Stopped) => bail!("the restore was stopped"),
+        Err(DownloadError::BadCopy) => return Ok(false),
+        Err(DownloadError::Network) => bail!("the copy could not be downloaded"),
+        Err(DownloadError::Disk) => bail!("the copy could not be written to the disk"),
+    }
+    let free_path = if settings.state_dir.exists() {
+        settings.state_dir.clone()
+    } else {
+        settings
+            .state_dir
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
+    };
+    let free = free_bytes(&free_path).unwrap_or(u64::MAX);
+    let max_bytes = free.saturating_sub(RESTORE_ROOM);
+    let mut last_error = None;
+    for attempt in 0..3u32 {
+        if stop.is_stopped() {
+            bail!("the restore was stopped");
+        }
+        let path = download.0.clone();
+        let state = settings.state_dir.clone();
+        let install = settings.install_dir.clone();
+        let stop_copy = copy_stop.clone();
+        let restored = tokio::task::spawn_blocking(move || {
+            restore_copy(&path, &state, &install, max_bytes, &stop_copy, |_| {})
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("the restore thread stopped"))?;
+        match restored {
+            Ok(_) => return Ok(true),
+            Err(error) => {
+                if stop.is_stopped() {
+                    bail!("the restore was stopped");
+                }
+                match error {
+                    CopyError::BadCopy(_) | CopyError::Mismatch(_) | CopyError::UnsafeEntry(_) => {
+                        return Ok(false);
+                    }
+                    CopyError::Stopped => bail!("the restore was stopped"),
+                    other => {
+                        last_error = Some(other.to_string());
+                        if attempt < 2 {
+                            tokio::select! {
+                                _ = stop.wait() => bail!("the restore was stopped"),
+                                () = tokio::time::sleep(Duration::from_millis(100)) => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Err(anyhow::anyhow!(last_error.unwrap_or_else(|| {
+        "the copy could not be brought back".to_string()
+    })))
 }
 
 /// Asks where to download one copy, trying a few times when the service does not answer.
