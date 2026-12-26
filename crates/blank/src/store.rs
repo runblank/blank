@@ -407,6 +407,16 @@ impl Store {
                         }
                     }
                 }));
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(8)).await;
+                    this.update(cx, |store, cx| {
+                        if store.cloud.line_epoch == epoch && !store.cloud.line_ever_open {
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
             }
             Err(error) => {
                 tracing::error!(reason = %format!("{error:#}"), "the line to the machine could not start");
@@ -441,7 +451,25 @@ impl Store {
                 self.hear(connection, notices, false, cx);
                 cx.notify();
             }
-            Update::Lost => self.line_lost(cx),
+            Update::Lost => {
+                self.line_lost(cx);
+                for seconds in [3, 30] {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_secs(seconds))
+                            .await;
+                        this.update(cx, |store, cx| {
+                            if store.cloud.line_epoch == epoch
+                                && store.cloud.line_down_since.is_some()
+                            {
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
+            }
             Update::Over(reason) => self.line_over(reason, cx),
         }
     }
