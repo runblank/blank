@@ -4,8 +4,10 @@ use std::{collections::HashSet, time::Duration};
 
 use blank_client::{CloudPasses, Line, Role, Service, Update, Waits, WorkspaceState};
 use blank_protocol::{Nothing, call};
-use gpui::{Context, EntityId, Task};
+use blank_ui::ToastTone;
+use gpui::{Context, Entity, EntityId, Task, Window};
 
+use crate::app::BlankWindow;
 use crate::cloud::CloudWorkspace;
 use crate::moving::MovingState;
 use crate::plan::CloudPlan;
@@ -42,6 +44,9 @@ pub struct MoveFinished {
 
 /// What the windows told the store about saving their open files before a move.
 struct Prepare {
+    serial: u64,
+    /// The windows that answered for this move.
+    known: HashSet<EntityId>,
     /// The windows whose open file is still being saved.
     saving: HashSet<EntityId>,
     /// Whether one of them could not save its file.
@@ -105,6 +110,62 @@ pub(crate) fn local_has_something(store: &Store) -> bool {
         || !store.turns().is_empty()
 }
 
+/// Puts a store's move on the window that observes it: saves an open file first, shows
+/// the moving screen while one runs, and closes it with the toast once the business is on
+/// Cloud.
+pub fn sync_window(
+    view: &mut BlankWindow,
+    store: &Entity<Store>,
+    window: &mut Window,
+    cx: &mut Context<BlankWindow>,
+) {
+    let (preparing, screen, finished) = {
+        let store = store.read(cx);
+        let moving = &store.moving_up;
+        let preparing = moving.prepare.as_ref().map(|prepare| prepare.serial);
+        let screen = moving
+            .run
+            .as_ref()
+            .filter(|run| run.screen && !run.preparing)
+            .map(|run| run.state.clone());
+        let finished = moving
+            .finished
+            .as_ref()
+            .map(|finished| (finished.serial, finished.success));
+        (preparing, screen, finished)
+    };
+    if let Some(serial) = preparing
+        && view.move_checked != serial
+    {
+        view.move_checked = serial;
+        let dirty = view.file().is_some_and(|file| {
+            let file = file.read(cx);
+            file.is_open() && file.needs_save()
+        });
+        if dirty && let Some(file) = view.file() {
+            file.update(cx, |file, cx| file.save_now(cx));
+        }
+        let store = store.clone();
+        cx.defer_in(window, move |_this, _window, cx| {
+            let id = cx.entity().entity_id();
+            store.update(cx, |store, cx| store.prepare_window(serial, id, dirty, cx));
+        });
+    }
+    if let Some(state) = screen {
+        if !view.has_moving() {
+            view.show_moving(cx);
+        }
+        view.show_moving_state(state, cx);
+    } else if let Some((_serial, success)) = finished
+        && view.has_moving()
+    {
+        view.close_moving(cx);
+        if success {
+            view.show_toast("Your business is on Cloud.", ToastTone::Good, None, cx);
+        }
+    }
+}
+
 impl Store {
     /// Starts moving this computer's business to the Cloud workspace its owner pays for.
     /// Does nothing when a move is under way already.
@@ -119,6 +180,8 @@ impl Store {
         let serial = self.moving_up.serial;
         self.moving_up.finished = None;
         self.moving_up.prepare = Some(Prepare {
+            serial,
+            known: HashSet::new(),
             saving: HashSet::new(),
             failed: false,
         });
@@ -175,6 +238,48 @@ impl Store {
             }
         })
         .detach();
+    }
+
+    /// Notes what the window `id` answered about the file it has open before this move.
+    pub(crate) fn prepare_window(
+        &mut self,
+        serial: u64,
+        id: EntityId,
+        saving: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(prepare) = &mut self.moving_up.prepare else {
+            return;
+        };
+        if prepare.serial != serial || !prepare.known.insert(id) {
+            return;
+        }
+        if saving {
+            prepare.saving.insert(id);
+        }
+        cx.notify();
+    }
+
+    /// Whether the window `id` waits for its open file to save before a move.
+    pub(crate) fn move_save_pending(&self, id: EntityId) -> bool {
+        self.moving_up
+            .prepare
+            .as_ref()
+            .is_some_and(|prepare| prepare.saving.contains(&id))
+    }
+
+    /// Takes the answer to saving the open file of window `id` before a move.
+    pub(crate) fn prepare_save_done(&mut self, id: EntityId, saved: bool, cx: &mut Context<Self>) {
+        let Some(prepare) = &mut self.moving_up.prepare else {
+            return;
+        };
+        if !prepare.saving.remove(&id) {
+            return;
+        }
+        if !saved {
+            prepare.failed = true;
+        }
+        cx.notify();
     }
 }
 

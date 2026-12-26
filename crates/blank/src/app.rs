@@ -292,6 +292,8 @@ pub struct BlankWindow {
     cloud_notice_preview: Option<CloudNotice>,
     /// An opening screen the picture tool puts in place of Today without a store.
     cloud_opening_preview: Option<CloudOpening>,
+    /// The move this window last answered the store about saving its open file for.
+    pub(crate) move_checked: u64,
 }
 
 impl BlankWindow {
@@ -447,6 +449,7 @@ impl BlankWindow {
             _ended_events: None,
             cloud_notice_preview: None,
             cloud_opening_preview: None,
+            move_checked: 0,
         }
     }
 
@@ -725,6 +728,7 @@ impl BlankWindow {
                 this.refresh_sign_in(cx);
                 this.refresh_first_run(window, cx);
                 this.refresh_ended(cx);
+                crate::moving_up::sync_window(this, &store, window, cx);
                 cx.notify();
             }));
         this.store = Some(store.clone());
@@ -1756,6 +1760,11 @@ impl BlankWindow {
         cx.notify();
     }
 
+    /// Whether the moving screen is open in this window.
+    pub fn has_moving(&self) -> bool {
+        self.moving.is_some()
+    }
+
     /// Closes the moving screen and shows Blank as it was.
     pub fn close_moving(&mut self, cx: &mut Context<Self>) {
         if self.moving.take().is_some() {
@@ -1791,7 +1800,7 @@ impl BlankWindow {
     }
 
     /// Shows `state` on the open moving screen and keeps it as the window's own.
-    fn show_moving_state(&mut self, state: MovingState, cx: &mut Context<Self>) {
+    pub fn show_moving_state(&mut self, state: MovingState, cx: &mut Context<Self>) {
         if let Some(open) = &mut self.moving {
             open.state = state.clone();
             open.view.update(cx, |view, cx| view.show(state, cx));
@@ -1972,7 +1981,28 @@ impl BlankWindow {
     fn file_event(&mut self, event: &FileEvent, cx: &mut Context<Self>) {
         match event {
             FileEvent::Back => self.close_file(cx),
-            FileEvent::SaveFinished { saved } => self.file_save_finished(*saved, cx),
+            FileEvent::SaveFinished { saved } => {
+                let saving = self
+                    .store
+                    .as_ref()
+                    .is_some_and(|store| store.read(cx).move_save_pending(cx.entity().entity_id()));
+                if saving {
+                    let saved = *saved;
+                    if let Some(store) = &self.store {
+                        let id = cx.entity().entity_id();
+                        store.update(cx, |store, cx| store.prepare_save_done(id, saved, cx));
+                    }
+                    if saved {
+                        self.close_file(cx);
+                    } else {
+                        self.settings = None;
+                        self.upgrade = None;
+                        cx.notify();
+                    }
+                } else {
+                    self.file_save_finished(*saved, cx);
+                }
+            }
             FileEvent::MakeFailed => {
                 self.close_file(cx);
                 self.show_toast(crate::new_file::COULD_NOT_MAKE, ToastTone::Bad, None, cx);
