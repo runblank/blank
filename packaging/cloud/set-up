@@ -82,8 +82,8 @@ def safe_path(value, field):
         stop("The " + field + " field is not valid.")
     if not re.match(r"^/[A-Za-z0-9._/-]+$", value):
         stop("The " + field + " field is not valid.")
-    parts = value.split("/")[1:]
-    if not parts or any(part in ("", ".", "..") for part in parts):
+    parts = [part for part in value.split("/") if part]
+    if not parts or any(part in (".", "..") for part in parts):
         stop("The " + field + " field is not valid.")
     if value in ("/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64",
                  "/opt", "/proc", "/root", "/run", "/sbin", "/srv", "/sys",
