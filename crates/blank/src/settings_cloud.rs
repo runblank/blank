@@ -656,6 +656,131 @@ impl Store {
         })
         .detach();
     }
+
+    /// Invites `email`, buying one more seat first when every seat is taken.
+    pub fn cloud_invite(&mut self, email: String, cx: &mut Context<Self>) {
+        if !self.cloud_owner() {
+            return;
+        }
+        let trimmed = email.trim().to_string();
+        if !plausible_email(&trimmed) {
+            self.cloud_record(CloudOutcomeKind::InviteInvalidEmail);
+            cx.notify();
+            return;
+        }
+        let normalized = trimmed.to_ascii_lowercase();
+        if let Some(people) = &self.cloud_settings.people
+            && people
+                .people
+                .iter()
+                .any(|person| person.email.trim().to_ascii_lowercase() == normalized)
+        {
+            self.cloud_record(CloudOutcomeKind::InviteDuplicate);
+            cx.notify();
+            return;
+        }
+        let Some((cloud, kept, service)) = self.cloud_parts() else {
+            self.cloud_record(CloudOutcomeKind::InviteFailed);
+            cx.notify();
+            return;
+        };
+        let seats = self
+            .cloud_settings
+            .people
+            .as_ref()
+            .map(|people| people.seats)
+            .or_else(|| self.cloud_settings.plan.as_ref().map(|plan| plan.seats))
+            .unwrap_or(0);
+        let used = self
+            .cloud_settings
+            .people
+            .as_ref()
+            .map(|people| people.people.len() as u64)
+            .or_else(|| self.cloud_settings.plan.as_ref().map(|plan| plan.used))
+            .unwrap_or(0);
+        let full = seats > 0 && used >= seats;
+        let asked = cx.background_spawn(async move {
+            blank_client::block_on(async move {
+                let mut plan = None;
+                if full {
+                    match cloud.seats_kept(&kept, &service, seats + 1).await {
+                        Ok(bought) => plan = Some(bought),
+                        Err(error) => return (plan, Err(error)),
+                    }
+                }
+                let invited = cloud.add_person_kept(&kept, &service, &trimmed).await;
+                (plan, invited)
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let (bought, invited) = asked.await;
+            this.update(cx, |store, cx| {
+                if !store.cloud_owner() {
+                    return;
+                }
+                let mut changed = false;
+                if let Some(plan) = bought {
+                    let plan_seats = plan.seats;
+                    store.cloud_settings.plan = Some(plan);
+                    store.cloud_settings.plan_failed = false;
+                    if let Some(people) = &mut store.cloud_settings.people {
+                        people.seats = plan_seats;
+                    }
+                    changed = true;
+                }
+                match invited {
+                    Ok(added) => {
+                        let known = store.cloud_settings.people.as_ref().is_some_and(|people| {
+                            people
+                                .people
+                                .iter()
+                                .any(|person| person.id == added.person.id)
+                        });
+                        if known {
+                            store.cloud_record(CloudOutcomeKind::InviteDuplicate);
+                        } else {
+                            if let Some(people) = &mut store.cloud_settings.people {
+                                people.people.push(added.person);
+                            }
+                            if let Some(plan) = &mut store.cloud_settings.plan {
+                                plan.used = plan.used.saturating_add(1);
+                            }
+                            store.cloud_settings.team_pending = true;
+                            store.cloud_settings.team_emails =
+                                store.cloud_settings.people.as_ref().map(team_emails_of);
+                            store.cloud_record(CloudOutcomeKind::InviteSent);
+                            store.cloud_sync_team(cx);
+                        }
+                        changed = true;
+                    }
+                    Err(blank_client::CallError::BadEmail) => {
+                        store.cloud_record(CloudOutcomeKind::InviteInvalidEmail);
+                    }
+                    Err(blank_client::CallError::Card) => {
+                        store.cloud_record(CloudOutcomeKind::InviteCard);
+                    }
+                    Err(_) => store.cloud_record(CloudOutcomeKind::InviteFailed),
+                }
+                if changed {
+                    store.cloud_refresh(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+/// Whether `email` has the shape of an email address, before buying a seat for it.
+fn plausible_email(email: &str) -> bool {
+    let Some((local, domain)) = email.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && !email.chars().any(char::is_whitespace)
 }
 
 /// The email addresses of everybody with a seat except the owner.
