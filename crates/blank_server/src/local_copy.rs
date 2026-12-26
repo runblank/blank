@@ -372,3 +372,72 @@ pub fn old_workspace_holds(state_dir: &Path, install_dir: &Path) -> bool {
         }
     }
 }
+
+/// Gets a copy ready to open in place of `state_dir` on a person's computer, or continues
+/// one that an earlier start began, and gives the new workspace when it is in place.
+pub fn local_prepare(state_dir: &Path, install_dir: &Path, copy: Option<&Path>) -> LocalOpen {
+    let dir = moving_in::moving_dir_of(state_dir);
+    if let Ok(Some(meta)) = moving_in::load_meta(&dir) {
+        match meta.phase.as_str() {
+            "open" => {
+                let same = copy.is_none_or(|path| meta.source.as_deref() == path.to_str());
+                if same {
+                    moving_in::cleanup_unused(&dir);
+                    return LocalOpen::Open;
+                }
+                let _ = fs::remove_dir_all(&dir);
+            }
+            "failed" => {
+                if copy.is_some_and(Path::is_file) {
+                    let _ = fs::remove_dir_all(&dir);
+                } else {
+                    let code = problem_code(meta.error.as_deref().unwrap_or("failed"));
+                    moving_in::cleanup_unused(&dir);
+                    return LocalOpen::Failed(code);
+                }
+            }
+            _ => {}
+        }
+    }
+    match moving_in::recover(state_dir) {
+        Ok(Some(meta)) => {
+            ensure_app_files(&dir, state_dir);
+            return LocalOpen::Placed(Box::new(meta));
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tracing::error!(reason = %format!("{error:#}"), "a copy could not be put in place");
+            return LocalOpen::Failed("failed");
+        }
+    }
+    if let Ok(Some(meta)) = moving_in::load_meta(&dir)
+        && meta.phase == "failed"
+    {
+        let code = problem_code(meta.error.as_deref().unwrap_or("failed"));
+        moving_in::cleanup_unused(&dir);
+        return LocalOpen::Failed(code);
+    }
+    if let Some(path) = copy {
+        if let Ok(Some(meta)) = moving_in::load_meta(&dir)
+            && dir.join("copy").is_file()
+            && fs::metadata(dir.join("copy")).map(|found| found.len()).ok() == Some(meta.bytes)
+        {
+            return restore_local(state_dir, install_dir, &dir, meta);
+        }
+        if !path.is_file() {
+            let _ = fs::remove_dir_all(&dir);
+            return LocalOpen::Failed("damaged");
+        }
+        return begin_local(state_dir, install_dir, &dir, path);
+    }
+    if let Ok(Some(meta)) = moving_in::load_meta(&dir)
+        && meta.phase == "open"
+    {
+        moving_in::cleanup_unused(&dir);
+        return LocalOpen::Open;
+    }
+    if dir.exists() {
+        let _ = fs::remove_dir_all(&dir);
+    }
+    LocalOpen::None
+}
