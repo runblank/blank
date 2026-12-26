@@ -6,7 +6,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use anyhow::Context;
@@ -79,6 +79,19 @@ pub(crate) fn pipe() -> Pipe {
     }
 }
 
+/// How often an open line pings and how long silence may last.
+pub(crate) struct KeepAlive {
+    pub(crate) ping_after: Duration,
+    pub(crate) dead_after: Duration,
+    pub(crate) look_every: Duration,
+}
+
+/// Why a talked socket ended.
+pub(crate) enum TalkEnd {
+    Closed,
+    PassEnded,
+}
+
 /// A connection to a Blank server. Cheap to clone. It closes when the last clone is
 /// dropped.
 #[derive(Clone)]
@@ -137,7 +150,7 @@ impl Connection {
                         }
                     };
                     connected.send(Ok(())).ok();
-                    talk(socket, asked, tell).await;
+                    talk(socket, asked, tell, None, None).await;
                 });
             })
             .context("start the connection's thread")?;
@@ -194,16 +207,70 @@ fn turned_away(error: WsError) -> anyhow::Error {
 }
 
 /// Sends the app's calls and hands out the server's answers and notices, until either side
-/// leaves.
-async fn talk(
+/// leaves, `stop` is asked, or `keep` hears nothing for too long.
+pub(crate) async fn talk(
     mut socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     mut asked: mpsc::UnboundedReceiver<Asked>,
     notices: mpsc::UnboundedSender<Notice>,
-) {
+    mut stop: Option<oneshot::Receiver<()>>,
+    keep: Option<KeepAlive>,
+) -> TalkEnd {
     // The calls that wait for their answer.
     let mut waiting: HashMap<u64, oneshot::Sender<Answer>> = HashMap::new();
+    let mut last_heard = SystemTime::now();
+    let mut last_ping = last_heard;
+    let mut ended = TalkEnd::Closed;
     loop {
+        if let Some(keep) = &keep {
+            let now = SystemTime::now();
+            let heard = now.duration_since(last_heard).unwrap_or_default();
+            if heard >= keep.dead_after {
+                break;
+            }
+        }
+        let look = match &keep {
+            Some(keep) => {
+                let now = SystemTime::now();
+                let heard = now.duration_since(last_heard).unwrap_or_default();
+                let pinged = now.duration_since(last_ping).unwrap_or_default();
+                keep.dead_after
+                    .saturating_sub(heard)
+                    .min(keep.ping_after.saturating_sub(pinged))
+                    .min(keep.look_every)
+                    .max(Duration::from_millis(1))
+            }
+            None => Duration::from_secs(3600),
+        };
         tokio::select! {
+            _ = async {
+                match &mut stop {
+                    Some(stop) => { let _ = stop.await; }
+                    None => std::future::pending::<()>().await,
+                }
+            } => break,
+            _ = async {
+                if keep.is_some() {
+                    tokio::time::sleep(look).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {
+                if let Some(keep) = &keep {
+                    let now = SystemTime::now();
+                    let heard = now.duration_since(last_heard).unwrap_or_default();
+                    if heard >= keep.dead_after {
+                        break;
+                    }
+                    let pinged = now.duration_since(last_ping).unwrap_or_default();
+                    if pinged >= keep.ping_after {
+                        last_ping = now;
+                        if socket.send(WsMessage::Ping(Vec::new().into())).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
             call = asked.recv() => {
                 // Every `Connection` is dropped: nobody is left to ask.
                 let Some(Asked { id, frame, answer }) = call else {
@@ -215,29 +282,43 @@ async fn talk(
                 }
             }
             heard = socket.next() => match heard {
-                Some(Ok(WsMessage::Text(text))) => {
-                    match Frame::from_text(text.as_str()).ok().and_then(Frame::into_message) {
-                        Some(Message::Answer { id, result }) => {
-                            // Whoever asked may have stopped waiting.
-                            if let Some(answer) = waiting.remove(&id) {
-                                answer.send(result).ok();
+                Some(Ok(message)) => {
+                    let now = SystemTime::now();
+                    last_heard = now;
+                    last_ping = now;
+                    match message {
+                        WsMessage::Text(text) => {
+                            match Frame::from_text(text.as_str()).ok().and_then(Frame::into_message) {
+                                Some(Message::Answer { id, result }) => {
+                                    // Whoever asked may have stopped waiting.
+                                    if let Some(answer) = waiting.remove(&id) {
+                                        answer.send(result).ok();
+                                    }
+                                }
+                                Some(Message::Notice { method, params }) => {
+                                    // A notice only a newer server knows is passed over.
+                                    if let Some(notice) = Notice::read(&method, params) {
+                                        notices.send(notice).ok();
+                                    }
+                                }
+                                _ => tracing::warn!("the Blank server sent something this app does not understand"),
                             }
                         }
-                        Some(Message::Notice { method, params }) => {
-                            // A notice only a newer server knows is passed over.
-                            if let Some(notice) = Notice::read(&method, params) {
-                                notices.send(notice).ok();
+                        WsMessage::Close(frame) => {
+                            if frame.is_some_and(|frame| u16::from(frame.code) == 4401) {
+                                ended = TalkEnd::PassEnded;
                             }
+                            break;
                         }
-                        _ => tracing::warn!("the Blank server sent something this app does not understand"),
+                        // The socket answers pings itself.
+                        _ => {}
                     }
                 }
-                Some(Ok(WsMessage::Close(_))) | Some(Err(_)) | None => break,
-                // The socket answers pings itself.
-                Some(Ok(_)) => {}
+                Some(Err(_)) | None => break,
             },
         }
     }
     // Dropping `waiting` and `notices` tells whoever still waits that the connection closed.
     socket.close(None).await.ok();
+    ended
 }
