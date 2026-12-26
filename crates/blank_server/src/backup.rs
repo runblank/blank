@@ -493,4 +493,110 @@ impl Backups {
             }
         }
     }
+
+    /// Starts the one worker that makes copies, one job at a time.
+    pub(crate) fn spawn_worker(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let backups = self.clone();
+        tokio::spawn(async move { backups.work().await })
+    }
+
+    /// Works through the queue until told to stop, sharing jobs of the same kind.
+    async fn work(self: Arc<Self>) {
+        while !self.inner.stop.is_stopped() {
+            let next = {
+                let mut queue = self.inner.queue.lock().unwrap();
+                match queue.pending.pop_front() {
+                    None => None,
+                    Some(Pending::Export(mut waiters)) => {
+                        if let Some(current) = &mut queue.running_export {
+                            current.append(&mut waiters);
+                        } else {
+                            queue.running_export = Some(waiters);
+                        }
+                        Some(Pending::Export(Vec::new()))
+                    }
+                    Some(Pending::Scheduled(waiter)) => {
+                        queue.running_scheduled = true;
+                        Some(Pending::Scheduled(waiter))
+                    }
+                    Some(Pending::Copy(waiters)) => Some(Pending::Copy(waiters)),
+                }
+            };
+            let Some(next) = next else {
+                tokio::select! {
+                    _ = self.inner.wake.notified() => {}
+                    _ = self.inner.stop.wait() => break,
+                    () = tokio::time::sleep(IDLE_WAIT) => {}
+                }
+                continue;
+            };
+            match next {
+                Pending::Scheduled(waiter) => {
+                    let result = self.make_and_upload().await;
+                    self.inner.queue.lock().unwrap().running_scheduled = false;
+                    let _ = waiter.send(result);
+                }
+                Pending::Copy(waiters) => {
+                    let result = self.make_and_upload().await;
+                    for waiter in waiters {
+                        let _ = waiter.send(match &result {
+                            Ok(_) => Ok(()),
+                            Err(why) => Err(why.clone()),
+                        });
+                    }
+                }
+                Pending::Export(_) => {
+                    let result = self.make_export().await;
+                    let waiters = self
+                        .inner
+                        .queue
+                        .lock()
+                        .unwrap()
+                        .running_export
+                        .take()
+                        .unwrap_or_default();
+                    for waiter in waiters {
+                        let _ = waiter.send(result.clone());
+                    }
+                }
+            }
+            self.cleanup_copies();
+        }
+        self.fail_pending();
+    }
+
+    /// Answers everyone still waiting that the job is stopping.
+    fn fail_pending(&self) {
+        let (pending, export) = {
+            let mut queue = self.inner.queue.lock().unwrap();
+            queue.running_scheduled = false;
+            (
+                std::mem::take(&mut queue.pending),
+                queue.running_export.take(),
+            )
+        };
+        let stopping = || "the server is stopping".to_string();
+        for pending in pending {
+            match pending {
+                Pending::Scheduled(waiter) => {
+                    let _ = waiter.send(Err(stopping()));
+                }
+                Pending::Copy(waiters) => {
+                    for waiter in waiters {
+                        let _ = waiter.send(Err(stopping()));
+                    }
+                }
+                Pending::Export(waiters) => {
+                    for waiter in waiters {
+                        let _ = waiter.send(Err(stopping()));
+                    }
+                }
+            }
+        }
+        if let Some(waiters) = export {
+            for waiter in waiters {
+                let _ = waiter.send(Err(stopping()));
+            }
+        }
+    }
 }
