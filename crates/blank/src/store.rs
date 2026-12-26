@@ -9,8 +9,8 @@ use std::{
 
 use anyhow::Context as _;
 use blank_client::{
-    Catcher, CloudPasses, Connection, GiveUp, KEPT_FILE, KeptAccount, Line, LocalServer, Me,
-    Notices, PageCatcher, Reason, Restarts, Role, Service, Setup, SignInService, Update, Waits,
+    Account, Catcher, CloudPasses, Connection, GiveUp, KEPT_FILE, KeptAccount, Line, LocalServer,
+    Me, Notices, PageCatcher, Reason, Restarts, Role, Service, Setup, SignInService, Update, Waits,
     Workspace, WorkspaceState, open_in_browser,
 };
 use blank_core::ListLook;
@@ -340,12 +340,8 @@ impl Store {
         }
     }
 
-    fn open_cloud(&mut self, workspace: crate::cloud::CloudWorkspace, cx: &mut Context<Self>) {
-        let kept = match &self.folder {
-            Some(folder) => KeptAccount::load(folder.join(KEPT_FILE))
-                .unwrap_or_else(|| KeptAccount::at(folder.join(KEPT_FILE))),
-            None => KeptAccount::in_memory(),
-        };
+    fn open_cloud(&mut self, workspace: CloudWorkspace, cx: &mut Context<Self>) {
+        let kept = self.load_kept();
         self.account = match kept.account() {
             Some(account) => AccountStanding::SignedIn {
                 email: account.email,
@@ -357,6 +353,15 @@ impl Store {
         self.cloud.kept = Some(kept);
         self.phase = Phase::Opening;
         self.start_line(cx);
+    }
+
+    /// The account kept in this workspace's folder, or an empty one on that file.
+    fn load_kept(&self) -> KeptAccount {
+        match &self.folder {
+            Some(folder) => KeptAccount::load(folder.join(KEPT_FILE))
+                .unwrap_or_else(|| KeptAccount::at(folder.join(KEPT_FILE))),
+            None => KeptAccount::in_memory(),
+        }
     }
 
     fn sign_in_service(&self) -> SignInService {
@@ -578,11 +583,7 @@ impl Store {
     /// Takes the app's own server stopped, then keeps the account itself and opens the line.
     fn entered_cloud(&mut self, cx: &mut Context<Self>) {
         self.cloud.switching = false;
-        let kept = match &self.folder {
-            Some(folder) => KeptAccount::load(folder.join(KEPT_FILE))
-                .unwrap_or_else(|| KeptAccount::at(folder.join(KEPT_FILE))),
-            None => KeptAccount::in_memory(),
-        };
+        let kept = self.load_kept();
         let workspace = self.cloud.workspace.clone();
         if let (Some(folder), Some(workspace)) = (&self.folder, &workspace)
             && let Err(error) = cloud::remember(folder, Some(workspace))
@@ -1625,6 +1626,48 @@ impl Store {
             url: None,
             task,
         });
+        cx.notify();
+    }
+
+    /// Takes a sign-in with Cloud finished: opens the workspace, shows that it is closed, or
+    /// goes back to this computer's own workspace.
+    pub fn cloud_signed_in(&mut self, account: Account, me: Me, cx: &mut Context<Self>) {
+        self.sign_in_attempt = None;
+        self.sign_in_problem = None;
+        self.sign_in_muted = false;
+        self.account = AccountStanding::SignedIn {
+            email: account.email,
+            name: account.name,
+        };
+        let Some(workspace) = me.workspace else {
+            self.use_on_this_computer(cx);
+            cx.notify();
+            return;
+        };
+        if workspace.state == WorkspaceState::Closed && workspace.role != Role::Admin {
+            self.use_on_this_computer(cx);
+            cx.notify();
+            return;
+        }
+        let place = CloudWorkspace {
+            id: workspace.id,
+            role: workspace.role,
+        };
+        if let Some(folder) = &self.folder
+            && let Err(error) = cloud::remember(folder, Some(&place))
+        {
+            tracing::warn!(reason = %error, "cloud.json could not be written");
+        }
+        self.cloud.home = Home::Cloud(Some(place.clone()));
+        self.cloud.workspace = Some(place);
+        self.phase = Phase::Opening;
+        if workspace.state == WorkspaceState::Closed {
+            self.cloud.ended = Some(EndedReason::ClosedOwner);
+        } else {
+            self.cloud.ended = None;
+            self.forget_workspace();
+            self.start_line(cx);
+        }
         cx.notify();
     }
 
