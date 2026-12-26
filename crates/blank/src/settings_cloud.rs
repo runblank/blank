@@ -1257,6 +1257,86 @@ impl CloudUi {
         }
     }
 
+    /// Whether `seats` differs from the plan as it stands, or takes a planned reduction back.
+    fn seats_changed(&self, seats: u32) -> bool {
+        let Some(plan) = &self.snapshot.plan else {
+            return false;
+        };
+        let current = u32::try_from(plan.seats).unwrap_or(u32::MAX);
+        seats != current || plan.next_seats.is_some_and(|next| next != plan.seats)
+    }
+
+    /// The words beside the seats form's buttons that follow the number chosen.
+    pub fn seats_hint(&self, seats: u32) -> Option<String> {
+        let plan = self.snapshot.plan.as_ref()?;
+        let current = u32::try_from(plan.seats).ok()?;
+        let used = u32::try_from(plan.used).unwrap_or(u32::MAX);
+        let prices = self.snapshot.prices;
+        let zone = self.snapshot.time_zone.as_deref();
+        let now = now_unix();
+        let date = plan
+            .next_payment
+            .as_deref()
+            .and_then(parse_time)
+            .map(|unix| date_text(local_time(unix, zone).day, local_time(now, zone).day.year));
+        if seats == current {
+            if !plan.next_seats.is_some_and(|next| next != plan.seats) {
+                return None;
+            }
+            let price = prices?.total(seats);
+            return Some(format!(
+                "You keep {} for {} a month.",
+                seats_text(u64::from(seats)),
+                money(price)
+            ));
+        }
+        if seats > current {
+            let price = prices?.total(seats);
+            let subject = if seats - current == 1 {
+                "The new seat is charged"
+            } else {
+                "The new seats are charged"
+            };
+            return Some(format!(
+                "{} a month from {}. {subject} now for the days left until then.",
+                money(price),
+                date?
+            ));
+        }
+        if seats <= used {
+            let verb = if seats == 1 { "is" } else { "are" };
+            return Some(format!(
+                "{} {verb} in use. Remove a person to go lower.",
+                seats_text(u64::from(seats))
+            ));
+        }
+        let price = prices?.total(seats);
+        Some(format!(
+            "{} a month from {}. You keep {} until then.",
+            money(price),
+            date?,
+            seats_text(u64::from(current))
+        ))
+    }
+
+    /// Saves the seats chosen in the open form.
+    pub fn save_seats(&mut self, cx: &mut Context<crate::settings::SettingsView>) {
+        let Some(form) = &self.seats_form else {
+            return;
+        };
+        if form.saving || !self.seats_changed(form.seats) {
+            return;
+        }
+        let seats = form.seats;
+        if let Some(form) = &mut self.seats_form {
+            form.saving = true;
+        }
+        cx.emit(crate::settings::SettingsEvent::Cloud(
+            CloudAction::ChangeSeats(seats),
+        ));
+        cx.notify();
+    }
+
     /// The `Plan` heading and row for an owner on Cloud.
     pub fn plan_section(
         &self,
@@ -1289,7 +1369,10 @@ impl CloudUi {
                         .child("Blank could not open the billing page. Check your internet connection and try again."),
                 );
             }
-            if plan.next_payment.is_some() {
+            if self.seats_form.is_none() && plan.next_payment.is_some() {
+                if !plan.ends {
+                    buttons = buttons.child(self.change_seats_button(window, cx));
+                }
                 buttons = buttons.child(self.plan_button(
                     "cloud-plan-billing",
                     "Billing",
@@ -1351,6 +1434,44 @@ impl CloudUi {
                 gpui::transparent_black()
             })
             .child(button)
+    }
+
+    /// The `Change seats` button that opens the seats form.
+    fn change_seats_button(
+        &self,
+        window: &Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) -> gpui::Stateful<Div> {
+        let colors = cx.theme().colors;
+        let handle = self.plan_change.clone().tab_stop(true);
+        let focused = handle.is_focused(window);
+        div()
+            .id("cloud-plan-change-seats")
+            .track_focus(&handle)
+            .key_context("CloudControl")
+            .on_action(cx.listener(
+                |this: &mut crate::settings::SettingsView, _: &FormActivate, window, cx| {
+                    cx.stop_propagation();
+                    this.cloud.open_seats(window, cx);
+                },
+            ))
+            .m(px(-1.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(if focused {
+                colors.focus
+            } else {
+                gpui::transparent_black()
+            })
+            .child(
+                Button::new("cloud-plan-change-seats", "Change seats")
+                    .plain()
+                    .on_click(cx.listener(
+                        |this: &mut crate::settings::SettingsView, _, window, cx| {
+                            this.cloud.open_seats(window, cx);
+                        },
+                    )),
+            )
     }
 }
 
