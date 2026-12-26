@@ -359,6 +359,20 @@ impl Database {
         })
     }
 
+    /// Whether any turn waits or runs.
+    pub fn has_active_turn(&self) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let active: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM blank_core.turns WHERE status IN ('queued', 'running'))",
+            )
+            .fetch_one(db.core())
+            .await
+            .context("look for turns that wait or run")?;
+            Ok(active)
+        })
+    }
+
     /// Whether the turn with this id is the request of `person`.
     pub fn turn_belongs(
         &self,

@@ -191,19 +191,23 @@ fn pieces(
     file: fs::File,
     length: u64,
 ) -> impl stream::Stream<Item = Result<Bytes, std::io::Error>> {
-    stream::unfold((file, length), |(mut file, remaining)| async move {
-        if remaining == 0 {
-            return None;
-        }
-        let mut buffer = vec![0u8; remaining.min(64 * 1024) as usize];
-        match file.read_exact(&mut buffer) {
-            Ok(()) => {
-                let next = remaining - buffer.len() as u64;
-                Some((Ok(Bytes::from(buffer)), (file, next)))
+    let busy = crate::files_web::hold_file();
+    stream::unfold(
+        (file, busy, length),
+        |(mut file, busy, remaining)| async move {
+            if remaining == 0 {
+                return None;
             }
-            Err(error) => Some((Err(error), (file, 0))),
-        }
-    })
+            let mut buffer = vec![0u8; remaining.min(64 * 1024) as usize];
+            match file.read_exact(&mut buffer) {
+                Ok(()) => {
+                    let next = remaining - buffer.len() as u64;
+                    Some((Ok(Bytes::from(buffer)), (file, busy, next)))
+                }
+                Err(error) => Some((Err(error), (file, busy, 0))),
+            }
+        },
+    )
 }
 
 /// Answers a download of the kept export, in whole or in one range.

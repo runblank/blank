@@ -196,15 +196,35 @@ impl Machine {
     }
 }
 
+/// Whether the server is quiet enough for a machine to be updated.
+pub(crate) async fn is_quiet(shared: &Shared) -> bool {
+    if crate::files_web::files_busy() {
+        return false;
+    }
+    let Some(db) = shared.database() else {
+        return false;
+    };
+    match db.has_active_turn().await {
+        Ok(active) => !active,
+        Err(_) => false,
+    }
+}
+
 /// Answers `/up` with how far opening the workspace stands, and nothing more.
 async fn up(State(shared): State<Arc<Shared>>) -> Response {
-    let body = json!({
+    let mut body = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "protocol": PROTOCOL_VERSION,
         "workspace": shared.up_phase(),
-    })
-    .to_string();
-    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+    });
+    if shared.on_machine() {
+        body["quiet"] = json!(is_quiet(&shared).await);
+    }
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        body.to_string(),
+    )
+        .into_response()
 }
 
 /// Serves the public door and, on loopback, the AI's tools, until the machine is told to stop.

@@ -3,7 +3,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::time::Duration;
 
 use axum::{
@@ -35,6 +38,29 @@ const TEMP_FOLDER: &str = ".blank-files-tmp";
 const LEAST_FREE: u64 = 1024 * 1024 * 1024;
 /// How long a body may stand still before its save is given up.
 const STILL: Duration = Duration::from_secs(60);
+/// How many files are being sent or saved over the web now.
+static ACTIVE_FILES: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts one file being sent or saved until it is dropped.
+pub(crate) struct FileBusy;
+
+impl Drop for FileBusy {
+    fn drop(&mut self) {
+        ACTIVE_FILES.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Counts one file being sent or saved now.
+pub(crate) fn hold_file() -> FileBusy {
+    ACTIVE_FILES.fetch_add(1, Ordering::AcqRel);
+    FileBusy
+}
+
+/// Whether a file is being sent or saved now.
+pub(crate) fn files_busy() -> bool {
+    ACTIVE_FILES.load(Ordering::Acquire) > 0
+}
+
 /// The writers' lock for each file.
 static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
 /// The machine's workspace folder, once the server has started.
@@ -389,17 +415,27 @@ async fn read_file(
         return response;
     }
     let file = tokio::fs::File::from_std(file);
-    let stream = futures_util::stream::unfold(file, |mut file| async move {
-        let mut buf = vec![0u8; 64 * 1024];
-        match file.read(&mut buf).await {
-            Ok(0) => None,
-            Ok(n) => {
-                buf.truncate(n);
-                Some((Ok::<Vec<u8>, std::io::Error>(buf), file))
+    let remaining = meta.len();
+    let stream = futures_util::stream::unfold(
+        (file, hold_file(), remaining),
+        |(mut file, busy, remaining)| async move {
+            if remaining == 0 {
+                return None;
             }
-            Err(error) => Some((Err(error), file)),
-        }
-    });
+            let mut buf = vec![0u8; remaining.min(64 * 1024) as usize];
+            match file.read(&mut buf).await {
+                Ok(0) => None,
+                Ok(n) => {
+                    buf.truncate(n);
+                    Some((
+                        Ok::<Vec<u8>, std::io::Error>(buf),
+                        (file, busy, remaining - n as u64),
+                    ))
+                }
+                Err(error) => Some((Err(error), (file, busy, 0))),
+            }
+        },
+    );
     *response.body_mut() = Body::from_stream(stream);
     response
 }
@@ -558,6 +594,7 @@ async fn put_file(
         Ok(temp) => temp,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "failed"),
     };
+    let _busy = hold_file();
     if let Err(status) = write_body(body, len, &mut temp.file, &workspace).await {
         let code = match status {
             StatusCode::BAD_REQUEST => "bad_body",
@@ -645,6 +682,7 @@ async fn post_file(
         Ok(temp) => temp,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "failed"),
     };
+    let _busy = hold_file();
     if let Err(status) = write_body(body, len, &mut temp.file, &workspace).await {
         let code = match status {
             StatusCode::BAD_REQUEST => "bad_body",
