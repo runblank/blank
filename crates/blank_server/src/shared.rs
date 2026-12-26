@@ -286,6 +286,69 @@ impl Shared {
             .is_some_and(|machine| machine.is_denied(sub))
     }
 
+    /// Makes the workspace's people besides the owner be exactly `emails`, stops what
+    /// those taken off asked the AI and tells everybody the workspace changed.
+    pub(crate) async fn set_team(&self, emails: &[String]) -> Result<(), Failure> {
+        let Some(db) = self.database() else {
+            return Err(Failure::new(code::NOT_OPEN, "The workspace is not open."));
+        };
+        let removed = db.set_team(emails).await.map_err(|error| {
+            let reason = format!("{error:#}");
+            tracing::warn!(%reason, "the team could not be changed");
+            if reason.contains("not a plausible email address") {
+                Failure::new(
+                    code::INVALID_PARAMS,
+                    "That is not a plausible email address.".to_string(),
+                )
+            } else {
+                Failure::new(code::FAILED, "The team could not be changed.".to_string())
+            }
+        })?;
+        let revoked = self.revoke_parts(&removed);
+        if !removed.is_empty() {
+            let active = db.active_turns_of(&removed).await.unwrap_or_else(|error| {
+                tracing::warn!(reason = %format!("{error:#}"), "the turns of people taken off could not be read");
+                Vec::new()
+            });
+            for (id, login, status) in active {
+                if status == "queued" {
+                    match db.drop_turn_owned(id, &login).await {
+                        Ok(Some(turn)) => {
+                            if let Some(part) = revoked.iter().find(|part| part.login() == login) {
+                                part.keep(turn);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            tracing::warn!(turn = id, reason = %format!("{error:#}"), "a waiting turn of a person taken off could not be taken out");
+                        }
+                    }
+                } else {
+                    self.nudge(Nudge::Stop(id));
+                }
+            }
+        }
+        self.recheck_people().await;
+        self.tell(Notice::Changed);
+        Ok(())
+    }
+
+    /// Turns away the people with these logins and answers the parts it let go of.
+    fn revoke_parts(&self, logins: &[String]) -> Vec<Arc<Person>> {
+        let mut revoked = Vec::new();
+        if self.on_machine() {
+            let mut people = self.people.lock().unwrap();
+            for login in logins {
+                if let Some(person) = people.remove(login).and_then(|weak| weak.upgrade())
+                    && person.revoke()
+                {
+                    revoked.push(person);
+                }
+            }
+        }
+        revoked
+    }
+
     /// Says that the person with `claims` is signed in.
     pub(crate) fn machine_signed_in(&self, claims: &Claims) {
         if self.local.set_account(standing_of_claims(claims)) {

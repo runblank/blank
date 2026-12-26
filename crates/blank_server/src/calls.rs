@@ -16,11 +16,40 @@ use blank_protocol::{
 };
 
 use crate::{
+    pass::Role,
     shared::{Caller, Shared},
     turns,
 };
 use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{PageFound, PageRef, Pages};
+
+/// The calls only the owner of a workspace may make on a machine.
+const OWNER_ONLY: [&str; 7] = [
+    call::Team::NAME,
+    call::PickAi::NAME,
+    call::SetUp::NAME,
+    call::StopSetUp::NAME,
+    call::SetAi::NAME,
+    call::AiCameBack::NAME,
+    call::AiCodeSubmit::NAME,
+];
+
+/// Whether only the owner may make this call.
+fn owner_only(method: &str) -> bool {
+    OWNER_ONLY.contains(&method)
+}
+
+/// Whether this call signs in to Blank itself, which only the app's own server knows.
+fn signs_in(method: &str) -> bool {
+    matches!(
+        method,
+        call::SignInBegin::NAME
+            | call::SignInFinish::NAME
+            | call::SignOut::NAME
+            | call::AccountToken::NAME
+            | call::AccountHandOver::NAME
+    )
+}
 
 /// Answers one call.
 pub(crate) async fn answer(
@@ -35,7 +64,35 @@ pub(crate) async fn answer(
             "Sign in to Blank first.".to_string(),
         ));
     }
+    if shared.on_machine() {
+        if signs_in(method) {
+            return Err(Failure::new(
+                code::UNKNOWN_METHOD,
+                format!("There is no call named {method}."),
+            ));
+        }
+        let owner = match &caller.person {
+            Some(person) => person.is_owner(),
+            None => caller
+                .claims
+                .as_ref()
+                .is_some_and(|claims| claims.role == Role::Admin),
+        };
+        if owner_only(method) && !owner {
+            return Err(Failure::new(
+                code::NOT_YOURS,
+                "Only the owner can do this.".to_string(),
+            ));
+        }
+    }
     match method {
+        name if name == call::Team::NAME => {
+            reply::<call::Team, _, _>(params, |asked: blank_protocol::TeamAsk| async move {
+                shared.set_team(&asked.emails).await?;
+                Ok(Nothing {})
+            })
+            .await
+        }
         name if name == call::Status::NAME => {
             reply::<call::Status, _, _>(params, |_: Nothing| async move {
                 Ok(shared.status_for(caller.person.as_deref(), caller.claims.as_ref()))
