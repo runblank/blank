@@ -639,6 +639,7 @@ async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
         let result = match step {
             MovingStep::CheckingPayment => step_checking_payment(&this, cx, serial).await,
             MovingStep::StartingServer => step_starting_server(&this, cx, serial).await,
+            MovingStep::CopyingData => step_copying_data(&this, cx, serial).await,
             _ => return,
         };
         match result {
@@ -836,7 +837,7 @@ async fn open_and_holds(
     outcome
 }
 
-pub enum MoveAnswer {
+enum MoveAnswer {
     Ready(String, u64, u64),
     Have(u64),
     NotEmpty,
@@ -857,7 +858,7 @@ fn web_kind(error: WebError) -> MoveAnswer {
     }
 }
 
-pub async fn ask_move_in(machine: &Machine, bytes: u64, sha256: &str) -> MoveAnswer {
+async fn ask_move_in(machine: &Machine, bytes: u64, sha256: &str) -> MoveAnswer {
     let mut body = JsonMap::new();
     body.insert("bytes".to_string(), Json::from(bytes));
     body.insert("sha256".to_string(), Json::String(sha256.to_string()));
@@ -884,13 +885,7 @@ pub async fn ask_move_in(machine: &Machine, bytes: u64, sha256: &str) -> MoveAns
     }
 }
 
-pub async fn send_part(
-    machine: &Machine,
-    id: &str,
-    path: &str,
-    from: u64,
-    length: u64,
-) -> MoveAnswer {
+async fn send_part(machine: &Machine, id: &str, path: &str, from: u64, length: u64) -> MoveAnswer {
     let request = SendFile::new(Method::Put, &format!("/move-in/{id}"), path, from, length)
         .query("protocol", "1");
     match machine.send(request).await {
@@ -906,7 +901,7 @@ pub async fn send_part(
         Err(error) => web_kind(error),
     }
 }
-pub async fn ensure_packed(
+async fn ensure_packed(
     this: &WeakEntity<Store>,
     cx: &mut AsyncApp,
     serial: u64,
@@ -943,7 +938,7 @@ pub async fn ensure_packed(
     Ok(packed)
 }
 
-pub fn machine_for(this: &WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) -> Option<Machine> {
+fn machine_for(this: &WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) -> Option<Machine> {
     this.update(cx, |store, _| {
         let run = store.moving_up.run.as_ref()?;
         if run.serial != serial {
@@ -961,4 +956,51 @@ pub fn machine_for(this: &WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) -> 
     })
     .ok()
     .flatten()
+}
+
+async fn step_copying_data(
+    this: &WeakEntity<Store>,
+    cx: &mut AsyncApp,
+    serial: u64,
+) -> Result<StepEnd, MovingFailure> {
+    let packed = ensure_packed(this, cx, serial).await?;
+    let machine = machine_for(this, cx, serial).ok_or(MovingFailure::Other)?;
+    let (id, mut have, part_bytes) = match ask_move_in(&machine, packed.bytes, &packed.sha256).await
+    {
+        MoveAnswer::Ready(id, have, part_bytes) => (id, have, part_bytes.max(1)),
+        MoveAnswer::NotEmpty => return Ok(StepEnd::NotEmpty),
+        MoveAnswer::Full => return Err(MovingFailure::Full),
+        _ => return Err(MovingFailure::Other),
+    };
+    this.update(cx, |store, cx| {
+        if let Some(progress) = &mut store.moving_up.progress {
+            progress.move_id = Some(id.clone());
+            progress.part_bytes = part_bytes;
+            progress.have = have;
+        }
+        cx.notify();
+    })
+    .ok();
+    let end = packed.files_from.min(packed.bytes);
+    while have < end {
+        let length = part_bytes.min(end - have);
+        match send_part(&machine, &id, &packed.path, have, length).await {
+            MoveAnswer::Have(next) => have = next.min(end).max(have),
+            MoveAnswer::NotEmpty => return Ok(StepEnd::NotEmpty),
+            MoveAnswer::Full => return Err(MovingFailure::Full),
+            _ => return Err(MovingFailure::Internet),
+        }
+        this.update(cx, |store, cx| {
+            if let Some(progress) = &mut store.moving_up.progress {
+                progress.have = have;
+            }
+            cx.notify();
+        })
+        .ok();
+    }
+    Ok(StepEnd::Next(if packed.files_from < packed.bytes {
+        MovingStep::CopyingFiles
+    } else {
+        MovingStep::Checking
+    }))
 }
