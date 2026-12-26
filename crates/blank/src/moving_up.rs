@@ -1015,7 +1015,19 @@ async fn ensure_packed(
         .ok()
         .flatten();
     if let Some(packed) = existing {
-        return Ok(packed);
+        let whole = std::fs::metadata(&packed.path)
+            .map(|meta| meta.is_file() && meta.len() == packed.bytes)
+            .unwrap_or(false);
+        if whole {
+            return Ok(packed);
+        }
+        this.update(cx, |store, cx| {
+            if let Some(progress) = &mut store.moving_up.progress {
+                progress.packed = None;
+            }
+            cx.notify();
+        })
+        .ok();
     }
     let link = this
         .update(cx, |store, _| store.link.clone())
