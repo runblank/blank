@@ -538,6 +538,16 @@ pub(crate) fn check_copy_file(copy: &Path, meta: &Meta) -> Result<(), &'static s
 /// Puts a prepared workspace in place of `state_dir` before the server opens anything. A
 /// machine that loses power between any two steps goes on where it stood on its next start.
 pub(crate) fn recover(state_dir: &Path) -> anyhow::Result<Option<Meta>> {
+    recover_with(state_dir, false)
+}
+
+/// Puts a copy in place of a person's workspace, keeping any old workspace that is still
+/// waiting in the moving folder.
+pub(crate) fn recover_local(state_dir: &Path) -> anyhow::Result<Option<Meta>> {
+    recover_with(state_dir, true)
+}
+
+fn recover_with(state_dir: &Path, local: bool) -> anyhow::Result<Option<Meta>> {
     let dir = moving_dir_of(state_dir);
     if !dir.is_dir() {
         return Ok(None);
@@ -545,10 +555,21 @@ pub(crate) fn recover(state_dir: &Path) -> anyhow::Result<Option<Meta>> {
     let mut meta = match load_meta(&dir) {
         Ok(Some(meta)) => meta,
         Ok(None) => {
+            if local && !crate::local_copy::rescue_old(state_dir) {
+                return Ok(None);
+            }
             let _ = fs::remove_dir_all(&dir);
             return Ok(None);
         }
-        Err(_) => return Ok(None),
+        Err(_) => {
+            if local {
+                if !crate::local_copy::rescue_old(state_dir) {
+                    return Ok(None);
+                }
+                let _ = fs::remove_dir_all(&dir);
+            }
+            return Ok(None);
+        }
     };
     match meta.phase.as_str() {
         "arriving" => {
@@ -560,7 +581,7 @@ pub(crate) fn recover(state_dir: &Path) -> anyhow::Result<Option<Meta>> {
                 meta.phase = "ready".to_string();
                 meta.error = None;
                 save_meta(&dir, &meta)?;
-                Ok(if swap_in(state_dir, &dir, &mut meta)? {
+                Ok(if swap_in_with(state_dir, &dir, &mut meta, local)? {
                     Some(meta)
                 } else {
                     None
@@ -574,8 +595,9 @@ pub(crate) fn recover(state_dir: &Path) -> anyhow::Result<Option<Meta>> {
             }
         }
         "ready" | "swapping" => {
-            if dir.join("prepared").exists() {
-                Ok(if swap_in(state_dir, &dir, &mut meta)? {
+            let prepared = dir.join("prepared");
+            if prepared.exists() || (local && dir.join("old").exists()) {
+                Ok(if swap_in_with(state_dir, &dir, &mut meta, local)? {
                     Some(meta)
                 } else {
                     None
@@ -588,6 +610,9 @@ pub(crate) fn recover(state_dir: &Path) -> anyhow::Result<Option<Meta>> {
                 meta.phase = "failed".to_string();
                 meta.error = Some("failed".to_string());
                 let _ = save_meta(&dir, &meta);
+                if local && !crate::local_copy::rescue_old(state_dir) {
+                    return Ok(None);
+                }
                 cleanup_unused(&dir);
                 Ok(None)
             }
@@ -598,6 +623,9 @@ pub(crate) fn recover(state_dir: &Path) -> anyhow::Result<Option<Meta>> {
             Ok(None)
         }
         "open" | "failed" => {
+            if local && !crate::local_copy::rescue_old(state_dir) {
+                return Ok(None);
+            }
             cleanup_unused(&dir);
             Ok(None)
         }
@@ -605,7 +633,12 @@ pub(crate) fn recover(state_dir: &Path) -> anyhow::Result<Option<Meta>> {
     }
 }
 
-fn swap_in(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Result<bool> {
+fn swap_in_with(
+    state_dir: &Path,
+    dir: &Path,
+    meta: &mut Meta,
+    local: bool,
+) -> anyhow::Result<bool> {
     let prepared = dir.join("prepared");
     let old = dir.join("old");
     if meta.phase != "swapping" {
@@ -613,7 +646,18 @@ fn swap_in(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Result<bool
         save_meta(dir, meta)?;
     }
     if prepared.exists() {
-        if state_dir.exists() {
+        if local {
+            if old.exists() {
+                if state_dir.exists() {
+                    crate::local_copy::take_over_app_files(state_dir, &old);
+                    remove_path(state_dir);
+                    sync_parent(state_dir);
+                }
+            } else if state_dir.exists() {
+                rename_wait(state_dir, &old)?;
+                sync_parent(state_dir);
+            }
+        } else if state_dir.exists() {
             remove_path(&old);
             rename_wait(state_dir, &old)?;
             sync_parent(state_dir);
@@ -624,6 +668,24 @@ fn swap_in(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Result<bool
         meta.error = None;
         save_meta(dir, meta)?;
         Ok(true)
+    } else if local && old.exists() {
+        if state_dir.exists() && state_dir.join("data").is_dir() {
+            meta.phase = "placed".to_string();
+            meta.error = None;
+            save_meta(dir, meta)?;
+            return Ok(true);
+        }
+        if state_dir.exists() {
+            crate::local_copy::take_over_app_files(state_dir, &old);
+            remove_path(state_dir);
+        }
+        rename_wait(&old, state_dir)?;
+        sync_parent(state_dir);
+        meta.phase = "failed".to_string();
+        meta.error = Some("failed".to_string());
+        let _ = save_meta(dir, meta);
+        cleanup_unused(dir);
+        Ok(false)
     } else if state_dir.exists() {
         meta.phase = "placed".to_string();
         meta.error = None;
@@ -655,7 +717,7 @@ fn rollback_dirs(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Resul
             rename_wait(state_dir, &bad)?;
             sync_parent(state_dir);
         }
-        fs::rename(&old, state_dir)?;
+        rename_wait(&old, state_dir)?;
         sync_parent(state_dir);
     }
     remove_path(&bad);

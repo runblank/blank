@@ -111,21 +111,25 @@ fn kept_account(state_dir: &Path) -> (String, String, Option<String>) {
 }
 
 /// Saves an old workspace left in a move's folder before the folder is emptied, or puts
-/// it back where the workspace goes when there is none there.
-pub(crate) fn rescue_old(state_dir: &Path) {
+/// it back where the workspace goes when there is none there. Answers whether none is left
+/// in the moving folder.
+pub(crate) fn rescue_old(state_dir: &Path) -> bool {
     let dir = moving_in::moving_dir_of(state_dir);
     let old = dir.join("old");
     if !old.exists() {
-        return;
+        return true;
     }
     if !state_dir.exists() {
-        match moving_in::rename_wait(&old, state_dir) {
-            Ok(()) => moving_in::sync_parent(state_dir),
+        return match moving_in::rename_wait(&old, state_dir) {
+            Ok(()) => {
+                moving_in::sync_parent(state_dir);
+                true
+            }
             Err(error) => {
                 tracing::error!(%error, "the old workspace could not be put back");
+                false
             }
-        }
-        return;
+        };
     }
     take_over_app_files(state_dir, &old);
     let dest = unique_path(before_path(state_dir));
@@ -133,12 +137,16 @@ pub(crate) fn rescue_old(state_dir: &Path) {
         && let Err(error) = fs::create_dir_all(parent)
     {
         tracing::error!(%error, "the folder for the old workspace could not be made");
-        return;
+        return false;
     }
     match moving_in::rename_wait(&old, &dest) {
-        Ok(()) => moving_in::sync_parent(&dest),
+        Ok(()) => {
+            moving_in::sync_parent(&dest);
+            true
+        }
         Err(error) => {
             tracing::error!(%error, "the old workspace could not be kept beside the new one");
+            false
         }
     }
 }
@@ -158,7 +166,9 @@ pub(crate) fn take_over_app_files(from: &Path, to: &Path) {
 
 /// Resets `dir` to an empty private folder.
 fn reset_private_dir(state_dir: &Path, dir: &Path) -> std::io::Result<()> {
-    rescue_old(state_dir);
+    if !rescue_old(state_dir) {
+        return Err(std::io::Error::other("the old workspace is held open"));
+    }
     let _ = fs::remove_dir_all(dir);
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -310,7 +320,7 @@ fn restore_local(state_dir: &Path, install_dir: &Path, dir: &Path, mut meta: Met
     if moving_in::save_meta(dir, &meta).is_err() {
         return LocalOpen::Failed("failed");
     }
-    match moving_in::recover(state_dir) {
+    match moving_in::recover_local(state_dir) {
         Ok(Some(placed)) => {
             ensure_app_files(dir, state_dir);
             LocalOpen::Placed(Box::new(placed))
@@ -339,7 +349,9 @@ fn begin_local(
     source: &Path,
     wish: Option<&str>,
 ) -> LocalOpen {
-    reset_private_dir(state_dir, dir).ok();
+    if reset_private_dir(state_dir, dir).is_err() {
+        return LocalOpen::Failed("failed");
+    }
     let copy = dir.join("copy");
     let (bytes, sha256) = match copy_private(source, &copy) {
         Ok(measured) => measured,
@@ -456,11 +468,14 @@ pub(crate) fn local_prepare(
                     meta.source.as_deref() == path.to_str() && meta.wish.as_deref() == wish
                 });
                 if same {
-                    rescue_old(state_dir);
-                    moving_in::cleanup_unused(&dir);
+                    if rescue_old(state_dir) {
+                        moving_in::cleanup_unused(&dir);
+                    }
                     return LocalOpen::Open;
                 }
-                rescue_old(state_dir);
+                if !rescue_old(state_dir) {
+                    return LocalOpen::Failed("failed");
+                }
                 let _ = fs::remove_dir_all(&dir);
             }
             "failed" => {
@@ -468,11 +483,15 @@ pub(crate) fn local_prepare(
                     && wish == meta.wish.as_deref()
                     && copy.and_then(Path::to_str) == meta.source.as_deref();
                 if copy.is_some_and(Path::is_file) && !same_wish {
-                    rescue_old(state_dir);
+                    if !rescue_old(state_dir) {
+                        return LocalOpen::Failed("failed");
+                    }
                     let _ = fs::remove_dir_all(&dir);
                 } else {
                     let code = problem_code(meta.error.as_deref().unwrap_or("failed"));
-                    rescue_old(state_dir);
+                    if !rescue_old(state_dir) {
+                        return LocalOpen::Failed("failed");
+                    }
                     moving_in::cleanup_unused(&dir);
                     return LocalOpen::Failed(code);
                 }
@@ -480,7 +499,7 @@ pub(crate) fn local_prepare(
             _ => {}
         }
     }
-    match moving_in::recover(state_dir) {
+    match moving_in::recover_local(state_dir) {
         Ok(Some(meta)) => {
             ensure_app_files(&dir, state_dir);
             return LocalOpen::Placed(Box::new(meta));
@@ -495,7 +514,9 @@ pub(crate) fn local_prepare(
         && meta.phase == "failed"
     {
         let code = problem_code(meta.error.as_deref().unwrap_or("failed"));
-        rescue_old(state_dir);
+        if !rescue_old(state_dir) {
+            return LocalOpen::Failed("failed");
+        }
         moving_in::cleanup_unused(&dir);
         return LocalOpen::Failed(code);
     }
@@ -507,7 +528,9 @@ pub(crate) fn local_prepare(
             return restore_local(state_dir, install_dir, &dir, meta);
         }
         if !path.is_file() {
-            rescue_old(state_dir);
+            if !rescue_old(state_dir) {
+                return LocalOpen::Failed("failed");
+            }
             let _ = fs::remove_dir_all(&dir);
             return LocalOpen::Failed("damaged");
         }
@@ -516,12 +539,12 @@ pub(crate) fn local_prepare(
     if let Ok(Some(meta)) = moving_in::load_meta(&dir)
         && meta.phase == "open"
     {
-        rescue_old(state_dir);
-        moving_in::cleanup_unused(&dir);
+        if rescue_old(state_dir) {
+            moving_in::cleanup_unused(&dir);
+        }
         return LocalOpen::Open;
     }
-    if dir.exists() {
-        rescue_old(state_dir);
+    if dir.exists() && rescue_old(state_dir) {
         let _ = fs::remove_dir_all(&dir);
     }
     LocalOpen::None
