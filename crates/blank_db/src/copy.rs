@@ -1599,7 +1599,7 @@ fn restore_database(
         })?;
     }
     progress(CopyProgress::Checking);
-    runtime.block_on(verify_restored(port, &restore_password, manifest, &roles))?;
+    runtime.block_on(verify_restored(port, &restore_password, manifest, &script))?;
     runtime.block_on(async {
         let pool = admin_pool(port, "blank", &password).await?;
         sqlx::query("ALTER DATABASE blank OWNER TO blank_core")
@@ -1935,31 +1935,12 @@ fn role_attrs(tokens: &[Tok], at: &mut usize, allow_super: bool) -> Result<Strin
     Ok(out.join(" "))
 }
 
-fn check_role_attributes(statements: &[Vec<Tok>]) -> Result<(), CopyError> {
-    for tokens in statements {
-        if tokens.len() > 3 && tokens[0].keyword("ALTER") && tokens[1].keyword("ROLE") {
-            let name = tokens[2].ident().ok_or_else(role_bad)?;
-            if name != "postgres" {
-                check_role_name(&name)?;
-            }
-            if tokens.get(3).is_some_and(|token| token.keyword("WITH")) {
-                let mut at = 4;
-                role_attrs(tokens, &mut at, name == "postgres")?;
-            }
-        }
-    }
-    Ok(())
-}
-
 struct RoleScript {
     roles: BTreeSet<String>,
+    memberships: Vec<Membership>,
     actions: Vec<RoleAction>,
 }
 
-enum RoleAction {
-    Sql(String),
-    Setting { sql: String, name: String },
-}
 fn take_setting_name(tokens: &[Tok], at: &mut usize) -> Result<String, CopyError> {
     let mut name = take_ident(tokens, at)?;
     while matches!(tokens.get(*at), Some(Tok::Punct('.'))) {
@@ -1968,6 +1949,11 @@ fn take_setting_name(tokens: &[Tok], at: &mut usize) -> Result<String, CopyError
         name.push_str(&take_ident(tokens, at)?);
     }
     Ok(name)
+}
+
+enum RoleAction {
+    Sql(String),
+    Setting { sql: String, name: String },
 }
 
 fn read_role_script(sql: &[u8]) -> Result<RoleScript, CopyError> {
@@ -1988,6 +1974,7 @@ fn read_role_script(sql: &[u8]) -> Result<RoleScript, CopyError> {
         }
     }
     let mut actions = Vec::new();
+    let mut memberships = Vec::new();
     for tokens in &statements {
         let first = tokens.first().ok_or_else(role_bad)?;
         let mut at = 1;
@@ -2124,11 +2111,16 @@ fn read_role_script(sql: &[u8]) -> Result<RoleScript, CopyError> {
                 flag(grant.set),
                 crate::quote_identifier(&grant.grantor)
             )));
+            memberships.push(grant);
         } else {
             return Err(role_bad());
         }
     }
-    Ok(RoleScript { roles, actions })
+    Ok(RoleScript {
+        roles,
+        memberships,
+        actions,
+    })
 }
 
 async fn apply_role_actions(
@@ -2190,7 +2182,7 @@ async fn verify_restored(
     port: u16,
     password: &str,
     manifest: &CopyManifest,
-    roles: &[u8],
+    script: &RoleScript,
 ) -> Result<(), CopyError> {
     let pool = role_pool(port, "blank", "blank_restore", password).await?;
     let mut conn = pool
@@ -2199,27 +2191,22 @@ async fn verify_restored(
         .map_err(|error| CopyError::Failed(format!("take a check connection: {error}")))?;
     let actual = table_counts(&mut conn).await?;
     check_tables(&manifest.tables, &actual)?;
-    let text = std::str::from_utf8(roles)
-        .map_err(|_| CopyError::Mismatch("roles.sql is not UTF-8".to_string()))?;
-    let statements = sql_statements(text)?;
-    check_role_attributes(&statements)?;
-    let expected = parse_role_names(&statements)?;
     let actual: BTreeSet<String> = sqlx::query_scalar(
         "SELECT rolname FROM pg_catalog.pg_roles \
-             WHERE oid >= 16384 AND rolname <> 'blank_restore'",
+         WHERE oid >= 16384 AND rolname <> 'blank_restore'",
     )
     .fetch_all(&mut *conn)
     .await
     .map_err(|error| CopyError::Failed(format!("read the restored roles: {error}")))?
     .into_iter()
     .collect();
-    if let Some(missing) = expected.difference(&actual).next() {
+    if let Some(missing) = script.roles.difference(&actual).next() {
         return Err(CopyError::Mismatch(format!("role {missing} is missing")));
     }
-    if let Some(extra) = actual.difference(&expected).next() {
+    if let Some(extra) = actual.difference(&script.roles).next() {
         return Err(CopyError::Mismatch(format!("role {extra} is extra")));
     }
-    check_memberships(&mut conn, &statements).await
+    check_memberships(&mut conn, &script.memberships).await
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -2298,21 +2285,11 @@ fn read_grant(tokens: &[Tok]) -> Result<Membership, CopyError> {
     Ok(m)
 }
 
-fn parse_memberships(statements: &[Vec<Tok>]) -> Result<Vec<Membership>, CopyError> {
-    let mut out = Vec::new();
-    for tokens in statements {
-        if tokens.first().is_some_and(|token| token.keyword("GRANT")) {
-            out.push(read_grant(tokens)?);
-        }
-    }
-    Ok(out)
-}
-
 async fn check_memberships(
     conn: &mut PgConnection,
-    statements: &[Vec<Tok>],
+    memberships: &[Membership],
 ) -> Result<(), CopyError> {
-    let expected: HashSet<Membership> = parse_memberships(statements)?.into_iter().collect();
+    let expected: HashSet<Membership> = memberships.iter().cloned().collect();
     let rows: Vec<(String, String, String, bool, bool, bool)> = sqlx::query_as(
         "SELECT r.rolname, m.rolname, g.rolname, am.admin_option, am.inherit_option, am.set_option \
          FROM pg_catalog.pg_auth_members am \
@@ -2348,19 +2325,6 @@ async fn check_memberships(
         )));
     }
     Ok(())
-}
-
-fn parse_role_names(statements: &[Vec<Tok>]) -> Result<BTreeSet<String>, CopyError> {
-    let mut names = BTreeSet::new();
-    for tokens in statements {
-        if tokens.len() >= 3 && tokens[0].keyword("CREATE") && tokens[1].keyword("ROLE") {
-            let name = tokens[2].ident().ok_or_else(|| {
-                CopyError::Mismatch("roles.sql has a role name it cannot read".to_string())
-            })?;
-            names.insert(name);
-        }
-    }
-    Ok(names)
 }
 
 fn check_tables(
