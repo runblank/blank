@@ -169,6 +169,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let settings = machine::read(settings_path)?;
+    blank_agent::run_as(settings.ai_user.as_deref());
     let config = Ok(DbConfig {
         install_dir: settings.install_dir.clone(),
         state_dir: settings.state_dir.clone(),

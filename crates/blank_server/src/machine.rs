@@ -141,8 +141,6 @@ pub fn read(path: &Path) -> anyhow::Result<Settings> {
             })
         }
     };
-    let ai_user = raw.ai_user;
-    blank_agent::run_as(ai_user.as_deref());
     Ok(Settings {
         listen,
         state_dir: raw.state_dir,
@@ -153,7 +151,7 @@ pub fn read(path: &Path) -> anyhow::Result<Settings> {
             keys,
         },
         service,
-        ai_user,
+        ai_user: raw.ai_user,
     })
 }
 
