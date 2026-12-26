@@ -13,10 +13,13 @@ use std::{
 
 use blank_client::{People, Plan, Role};
 use blank_protocol::{BackupsState, Nothing, call};
-use gpui::{AppContext, Context, Div, FocusHandle, Window, div, prelude::*, px};
+use gpui::{
+    AppContext, Context, Div, Entity, FocusHandle, Focusable, Subscription, Window, div,
+    prelude::*, px,
+};
 
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles, icons};
+use blank_ui::{Button, Segmented, SegmentedEvent, TextStyles, icons};
 
 use crate::actions::{FormActivate, MoveDown, MoveUp};
 
@@ -1074,6 +1077,20 @@ struct SeatsForm {
     saving: bool,
 }
 
+/// Whether the backup hour is automatic or a time the owner picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BackupChoice {
+    Automatic,
+    Own,
+}
+
+/// The open form for picking when the machine backs up.
+struct BackupForm {
+    choice: BackupChoice,
+    hour: u8,
+    saving: bool,
+}
+
 /// The Settings view's state for the parts about a business on Cloud.
 pub struct CloudUi {
     snapshot: CloudSettingsView,
@@ -1089,11 +1106,40 @@ pub struct CloudUi {
     seat_more: FocusHandle,
     seat_save: FocusHandle,
     seat_cancel: FocusHandle,
+    backup_change: FocusHandle,
+    backups_form: Option<BackupForm>,
+    backup_error: bool,
+    backup_mode: Entity<Segmented>,
+    _backup_mode_events: Subscription,
 }
 
 impl CloudUi {
     /// An empty Cloud part, ready to be given what the store knows.
     pub fn new(cx: &mut Context<crate::settings::SettingsView>) -> Self {
+        let backup_mode = cx.new(|cx| {
+            Segmented::new(cx)
+                .with_choices(vec![
+                    blank_ui::PickChoice::new("automatic", "Automatic"),
+                    blank_ui::PickChoice::new("own", "Pick a time"),
+                ])
+                .with_chosen("automatic")
+        });
+        let backup_mode_events = cx.subscribe(
+            &backup_mode,
+            |this: &mut crate::settings::SettingsView, _, event: &SegmentedEvent, cx| {
+                if let SegmentedEvent::Picked(key) = event
+                    && let Some(form) = &mut this.cloud.backups_form
+                {
+                    form.choice = if key.as_ref() == "own" {
+                        BackupChoice::Own
+                    } else {
+                        BackupChoice::Automatic
+                    };
+                    this.cloud.backup_error = false;
+                    cx.notify();
+                }
+            },
+        );
         Self {
             snapshot: CloudSettingsView::default(),
             seen_outcome: None,
@@ -1108,6 +1154,11 @@ impl CloudUi {
             seat_more: cx.focus_handle().tab_stop(true),
             seat_save: cx.focus_handle().tab_stop(true),
             seat_cancel: cx.focus_handle().tab_stop(true),
+            backup_change: cx.focus_handle().tab_stop(true),
+            backups_form: None,
+            backup_error: false,
+            backup_mode,
+            _backup_mode_events: backup_mode_events,
         }
     }
 
@@ -1188,6 +1239,75 @@ impl CloudUi {
         cx.notify();
     }
 
+    /// Opens the backup time form at the backup setting the machine last gave.
+    pub fn open_backup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        let picked = self.snapshot.backups.as_ref().and_then(|state| state.hour);
+        let choice = if picked.is_some() {
+            BackupChoice::Own
+        } else {
+            BackupChoice::Automatic
+        };
+        self.backups_form = Some(BackupForm {
+            choice,
+            hour: picked.unwrap_or(2),
+            saving: false,
+        });
+        self.backup_error = false;
+        let key = match choice {
+            BackupChoice::Automatic => "automatic",
+            BackupChoice::Own => "own",
+        };
+        self.backup_mode.update(cx, |mode, cx| {
+            mode.set_chosen(Some(key.into()), cx);
+        });
+        let handle = self.backup_mode.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// Closes the backup time form without saving.
+    pub fn close_backup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        self.backups_form = None;
+        self.backup_error = false;
+        let handle = self.backup_change.clone();
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// Saves the backup time chosen in the open form.
+    pub fn save_backup(&mut self, cx: &mut Context<crate::settings::SettingsView>) {
+        let Some(form) = &self.backups_form else {
+            return;
+        };
+        if form.saving {
+            return;
+        }
+        let hour = match form.choice {
+            BackupChoice::Automatic => None,
+            BackupChoice::Own => Some(form.hour),
+        };
+        if let Some(form) = &mut self.backups_form {
+            form.saving = true;
+        }
+        cx.emit(crate::settings::SettingsEvent::Cloud(
+            CloudAction::SaveBackupHour(hour),
+        ));
+        cx.notify();
+    }
+
+    /// Whether the last try to save the backup time did not get through.
+    pub fn backup_failed(&self) -> bool {
+        self.backup_error
+    }
+
     /// Shows a problem with saving the seats and lets the person try again.
     fn seat_failed(&mut self, problem: SeatProblem) {
         if let Some(form) = &mut self.seats_form {
@@ -1256,6 +1376,17 @@ impl CloudUi {
             CloudOutcomeKind::SeatsCard => self.seat_failed(SeatProblem::Card),
             CloudOutcomeKind::SeatsInUse => self.seat_failed(SeatProblem::InUse),
             CloudOutcomeKind::SeatsFailed => self.seat_failed(SeatProblem::Failed),
+            CloudOutcomeKind::BackupSaved => {
+                self.backups_form = None;
+                self.backup_error = false;
+                self.pending_toast = Some("Backup time saved.".to_string());
+            }
+            CloudOutcomeKind::BackupFailed => {
+                if let Some(form) = &mut self.backups_form {
+                    form.saving = false;
+                }
+                self.backup_error = true;
+            }
             _ => {}
         }
     }
