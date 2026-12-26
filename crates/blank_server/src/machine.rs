@@ -273,6 +273,10 @@ pub(crate) async fn serve(
     let served = tokio::select! {
         served = public => served.context("serve the public door"),
         served = tools => served.context("serve the AI's tools"),
+        _ = shared.move_done() => {
+            tracing::info!("the machine is restarting with the business that moved in");
+            Ok(())
+        }
         _ = boot::stopped() => {
             tracing::info!("the machine was told to stop");
             Ok(())

@@ -394,13 +394,19 @@ fn run_restore(moving: Arc<Moving>, meta: Meta) {
             return;
         }
     }
-    let _control = moving.lock();
-    if let Ok(Some(mut current)) = moving.load()
-        && current.id == meta.id
+    let mut ready = false;
     {
-        current.phase = "ready".to_string();
-        current.error = None;
-        let _ = moving.save(&current);
+        let _control = moving.lock();
+        if let Ok(Some(mut current)) = moving.load()
+            && current.id == meta.id
+        {
+            current.phase = "ready".to_string();
+            current.error = None;
+            ready = moving.save(&current).is_ok();
+        }
+    }
+    if ready {
+        moving.shared.request_stop();
     }
 }
 

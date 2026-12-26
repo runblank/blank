@@ -204,6 +204,10 @@ pub(crate) struct Shared {
     moving_gate: tokio::sync::Mutex<()>,
     /// Held by a pack or a carry on, so two never race.
     packing: tokio::sync::Mutex<()>,
+    /// Whether the server was asked to end by itself after a business moved in.
+    stop_requested: AtomicBool,
+    /// Wakes whoever waits for the server to end after a business moved in.
+    stop_notify: Notify,
 }
 
 impl Shared {
@@ -265,6 +269,8 @@ impl Shared {
             moving: AtomicBool::new(false),
             moving_gate: tokio::sync::Mutex::new(()),
             packing: tokio::sync::Mutex::new(()),
+            stop_requested: AtomicBool::new(false),
+            stop_notify: Notify::new(),
         }
     }
 
@@ -316,6 +322,22 @@ impl Shared {
     /// Waits to pack or carry on, so two never race.
     pub(crate) async fn packing_lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.packing.lock().await
+    }
+
+    /// Asks the server to end by itself with success after a business moved in.
+    pub(crate) fn request_stop(&self) {
+        self.stop_requested.store(true, Ordering::SeqCst);
+        self.stop_notify.notify_one();
+    }
+
+    /// Waits until the server was asked to end after a business moved in.
+    pub(crate) async fn move_done(&self) {
+        loop {
+            if self.stop_requested.load(Ordering::SeqCst) {
+                return;
+            }
+            self.stop_notify.notified().await;
+        }
     }
 
     /// Checks a pass at `now`, in seconds since 1970, against the machine's keys.
