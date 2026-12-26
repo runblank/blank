@@ -19691,6 +19691,35 @@ mod macos {
         view.into()
     }
 
+    fn c11_teammate_snapshot() -> blank::settings_cloud::CloudSettingsView {
+        let mut snapshot = c11_snapshot();
+        snapshot.is_owner = false;
+        snapshot.plan = None;
+        snapshot.people = None;
+        snapshot.backups = None;
+        snapshot.prices = None;
+        snapshot
+    }
+
+    fn c11_cloud_teammate(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_window(window, cx, c11_teammate_snapshot(), claude_ready())
+            .0
+            .into()
+    }
+
+    fn c11_cloud_teammate_off(window: &mut Window, cx: &mut App) -> AnyView {
+        let standing = standing(
+            "Claude Code",
+            AiState::NotSignedIn,
+            Some("2.1.348"),
+            None,
+            None,
+        );
+        c11_window(window, cx, c11_teammate_snapshot(), standing)
+            .0
+            .into()
+    }
+
     fn c11_scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -19721,6 +19750,24 @@ mod macos {
                 name: "window-cloud-invite-full",
                 size: (1440.0, 900.0),
                 build: c11_cloud_invite_full,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-teammate",
+                size: (1440.0, 900.0),
+                build: c11_cloud_teammate,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-teammate-not-connected",
+                size: (1440.0, 900.0),
+                build: c11_cloud_teammate_off,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-settings-small",
+                size: (640.0, 420.0),
+                build: c11_cloud_settings,
                 hover: None,
             },
         ]
