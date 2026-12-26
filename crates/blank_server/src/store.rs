@@ -420,4 +420,45 @@ impl Store {
             Err(StoreError::Refused)
         }
     }
+
+    /// Begins an upload, trying a few times when the service is not answering right.
+    async fn start_upload(&self, stop: &Stop, info: &UploadInfo) -> Result<NewUpload, StoreError> {
+        let mut failures = 0u32;
+        loop {
+            match self.new_copy(stop, info).await {
+                Ok(begun) => return Ok(begun),
+                Err(error @ (StoreError::Stopped | StoreError::TimedOut | StoreError::Local)) => {
+                    return Err(error);
+                }
+                Err(error) if failures < 3 && again(error) => {
+                    failures += 1;
+                    pause(stop, Duration::from_millis(200 << failures)).await?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+/// Reads one part of a copy file into memory.
+async fn read_part(
+    path: PathBuf,
+    start: u64,
+    length: u64,
+    stop: Stop,
+) -> Result<Vec<u8>, StoreError> {
+    tokio::task::spawn_blocking(move || {
+        use std::io::{Read, Seek, SeekFrom};
+        if stop.is_stopped() {
+            return Err(StoreError::Stopped);
+        }
+        let mut file = fs::File::open(&path).map_err(|_| StoreError::Local)?;
+        file.seek(SeekFrom::Start(start))
+            .map_err(|_| StoreError::Local)?;
+        let mut bytes = vec![0u8; length as usize];
+        file.read_exact(&mut bytes).map_err(|_| StoreError::Local)?;
+        Ok(bytes)
+    })
+    .await
+    .map_err(|_| StoreError::Local)?
 }
