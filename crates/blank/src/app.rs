@@ -38,6 +38,7 @@ use crate::{
     },
     list::{ListEvent, ListNotice, ListView, page_count},
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
+    moving::{MovingEvent, MovingState, MovingView},
     page::{PageEvent, PageView},
     plan::{PaymentState, Prices, UpgradeState},
     settings::{
@@ -99,6 +100,13 @@ struct ShownSettings {
 struct ShownUpgrade {
     view: Entity<UpgradeView>,
     state: UpgradeState,
+    _events: Subscription,
+}
+
+/// The moving screen the window has open over everything else.
+struct ShownMoving {
+    view: Entity<MovingView>,
+    state: MovingState,
     _events: Subscription,
 }
 
@@ -190,6 +198,8 @@ pub struct BlankWindow {
     settings: Option<ShownSettings>,
     /// The upgrade page, when it is open over Settings.
     upgrade: Option<ShownUpgrade>,
+    /// The moving screen, when it is open over everything else.
+    moving: Option<ShownMoving>,
     /// The prices for Cloud, once the service has given them.
     prices: Option<Prices>,
     /// The file shown in the editor view, when one is.
@@ -376,6 +386,7 @@ impl BlankWindow {
             sheets: Vec::new(),
             settings: None,
             upgrade: None,
+            moving: None,
             prices: None,
             file: None,
             waiting_file: None,
@@ -1289,7 +1300,7 @@ impl BlankWindow {
 
     /// Opens Settings over what the window shows. Does nothing while Settings is open.
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        if self.settings.is_some() || self.sign_in_screen(cx).is_some() {
+        if self.settings.is_some() || self.moving.is_some() || self.sign_in_screen(cx).is_some() {
             return;
         }
         tracing::info!("settings opened");
@@ -1417,6 +1428,48 @@ impl BlankWindow {
             open.state = state;
             open.view.update(cx, |view, cx| view.show(state, cx));
             cx.notify();
+        }
+    }
+
+    /// Opens the moving screen at its first step over everything else and closes Settings.
+    /// Does nothing when the moving screen is already open.
+    pub fn show_moving(&mut self, cx: &mut Context<Self>) {
+        if self.moving.is_some() {
+            return;
+        }
+        self.settings = None;
+        self.upgrade = None;
+        let view = cx.new(MovingView::new);
+        let events = cx.subscribe(&view, |this, _, event: &MovingEvent, cx| {
+            this.moving_event(event, cx);
+        });
+        self.moving = Some(ShownMoving {
+            view,
+            state: MovingState::new(),
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    /// Closes the moving screen and shows Blank as it was.
+    pub fn close_moving(&mut self, cx: &mut Context<Self>) {
+        if self.moving.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Takes what the moving screen says was clicked.
+    fn moving_event(&mut self, event: &MovingEvent, cx: &mut Context<Self>) {
+        match event {
+            MovingEvent::TryAgain => {
+                if let Some(open) = &mut self.moving {
+                    open.state.retry();
+                    let state = open.state.clone();
+                    open.view.update(cx, |view, cx| view.show(state, cx));
+                }
+                cx.notify();
+            }
+            MovingEvent::GoBack => self.close_moving(cx),
         }
     }
 
@@ -2866,7 +2919,7 @@ impl BlankWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settings.is_some() || self.sheet_takes_whole_view(window) {
+        if self.settings.is_some() || self.moving.is_some() || self.sheet_takes_whole_view(window) {
             return;
         }
         if !matches!(self.current_place(), Place::List(_)) {
@@ -3173,6 +3226,9 @@ impl BlankWindow {
         if self.sign_in_screen(cx).is_some() {
             return;
         }
+        if self.moving.is_some() {
+            return;
+        }
         if self.bar.read(cx).is_working() {
             self.stop_request(cx);
             return;
@@ -3217,7 +3273,7 @@ impl BlankWindow {
             cx.stop_propagation();
             return;
         }
-        if self.upgrade.is_some() {
+        if self.upgrade.is_some() || self.moving.is_some() {
             return;
         }
         let keystroke = &event.keystroke;
@@ -3327,7 +3383,11 @@ impl BlankWindow {
     /// Moves the keyboard's row in the view that is showing. A sheet that takes the whole
     /// view and Settings have none.
     fn move_cursor(&mut self, by: isize, window: &Window, cx: &mut Context<Self>) {
-        if self.sheet_takes_whole_view(window) || self.settings.is_some() || self.file.is_some() {
+        if self.sheet_takes_whole_view(window)
+            || self.settings.is_some()
+            || self.moving.is_some()
+            || self.file.is_some()
+        {
             return;
         }
         match self.current_place() {
@@ -3340,7 +3400,11 @@ impl BlankWindow {
     /// Moves the keyboard's row a screenful in the view that is showing. A sheet that takes
     /// the whole view and Settings have none.
     fn move_cursor_page(&mut self, down: bool, window: &Window, cx: &mut Context<Self>) {
-        if self.sheet_takes_whole_view(window) || self.settings.is_some() || self.file.is_some() {
+        if self.sheet_takes_whole_view(window)
+            || self.settings.is_some()
+            || self.moving.is_some()
+            || self.file.is_some()
+        {
             return;
         }
         match self.current_place() {
@@ -3357,7 +3421,11 @@ impl BlankWindow {
     /// Puts the keyboard on the first or the last row of the view that is showing. A sheet
     /// that takes the whole view and Settings have none.
     fn move_cursor_to_end(&mut self, last: bool, window: &Window, cx: &mut Context<Self>) {
-        if self.sheet_takes_whole_view(window) || self.settings.is_some() || self.file.is_some() {
+        if self.sheet_takes_whole_view(window)
+            || self.settings.is_some()
+            || self.moving.is_some()
+            || self.file.is_some()
+        {
             return;
         }
         match self.current_place() {
@@ -3379,7 +3447,11 @@ impl BlankWindow {
             self.reveal_today_row(row, cx);
             return;
         }
-        if self.sheet_takes_whole_view(window) || self.settings.is_some() || self.file.is_some() {
+        if self.sheet_takes_whole_view(window)
+            || self.settings.is_some()
+            || self.moving.is_some()
+            || self.file.is_some()
+        {
             return;
         }
         match self.current_place() {
@@ -3748,7 +3820,11 @@ impl Render for BlankWindow {
             *self.bar_bounds.borrow_mut() = None;
         }
         let mut top_bar = TopBar::new();
-        if let Some(step) = first_run_step {
+        let moving = self.moving.as_ref().map(|open| open.view.clone());
+        let moving_open = moving.is_some();
+        if moving_open {
+            top_bar = top_bar.brand();
+        } else if let Some(step) = first_run_step {
             let states = match step {
                 FirstRunStep::Connect => [StepState::Now, StepState::Later, StepState::Later],
                 FirstRunStep::Describe => [StepState::Done, StepState::Now, StepState::Later],
@@ -3828,10 +3904,12 @@ impl Render for BlankWindow {
             }
         }
 
-        top_bar = top_bar
-            .record_tabs(self.top_bar_bounds.clone())
-            .settings(self.settings.is_some())
-            .on_settings_click(cx.listener(|this, _, _, cx| this.open_settings(cx)));
+        if !moving_open {
+            top_bar = top_bar
+                .record_tabs(self.top_bar_bounds.clone())
+                .settings(self.settings.is_some())
+                .on_settings_click(cx.listener(|this, _, _, cx| this.open_settings(cx)));
+        }
 
         let chosen_scope = self.current_scope();
         let mut header = ViewHeader::new(title);
@@ -3918,7 +3996,7 @@ impl Render for BlankWindow {
             header = header.aside(aside);
         }
         let settings = self.settings.as_ref().map(|open| open.view.clone());
-        let settings_open = settings.is_some();
+        let settings_open = settings.is_some() || moving_open;
         let upgrade = self.upgrade.as_ref().map(|open| open.view.clone());
         let upgrade_open = upgrade.is_some();
         let file = self.file.as_ref().map(|open| open.view.clone());
@@ -3947,6 +4025,7 @@ impl Render for BlankWindow {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
+                            .when_some(moving, |this, view| this.child(view))
                             .when_some(upgrade, |this, view| this.child(view))
                             .when(!upgrade_open, |this| {
                                 this.when_some(settings, |this, view| this.child(view))
@@ -4098,7 +4177,7 @@ impl Render for BlankWindow {
                         )
                     }),
             )
-            .when(first_run_step.is_none() && ai_allowed, |this| {
+            .when(first_run_step.is_none() && ai_allowed && !moving_open, |this| {
                 let drawn = self.bar_bounds.clone();
                 this.child(
                     div()
