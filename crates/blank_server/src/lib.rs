@@ -9,6 +9,7 @@ pub mod machine;
 mod manual;
 mod mcp;
 pub mod pass;
+mod person;
 mod shared;
 mod sign_in;
 mod tools;

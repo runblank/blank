@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -19,18 +19,15 @@ use blank_core::{
 use blank_db::{Account, Database, OwnerClaim};
 use blank_protocol::{
     AccountStanding, Ais, Failure, LookAt, LookContent, LookSize, Notice, PictureAnswer,
-    PictureAsked, SignInCode, SignInService, SignInUrl, Status, WorkspacePhase, code,
+    SignInCode, SignInService, SignInUrl, Status, WorkspacePhase, code,
 };
 use rand::{RngExt, distr::Alphanumeric};
-use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Notify, broadcast, mpsc, watch};
 
 use crate::{
-    files::FileTurn, machine::Machine, pass::Claims, sign_in::SignIn, tried::TriedChanges,
+    files::FileTurn, machine::Machine, pass::Claims, person::Person, sign_in::SignIn,
+    tried::TriedChanges,
 };
-
-/// How many notices a connection may fall behind before it is told to read everything
-/// again.
-const NOTICE_ROOM: usize = 64;
 
 /// How long a look that waits for another look to end may wait.
 const LOOK_FRESH_WAIT: Duration = Duration::from_secs(60);
@@ -41,12 +38,6 @@ const LOOK_WAIT_STEP: Duration = Duration::from_millis(10);
 
 /// How long stopping a set-up waits for its thread to end.
 const SETUP_STOP_WAIT: Duration = Duration::from_secs(10);
-
-/// How long the server waits for a window to draw a picture.
-const PICTURE_WAIT: Duration = Duration::from_secs(15);
-
-/// What a picture request says when no window of Blank is open.
-const NO_WINDOW: &str = "No window of Blank is open, so there is no picture.";
 
 /// How many turns that are over the app is told of. Turns that are not over are all told.
 pub(crate) const KEPT_TURNS: u32 = 8;
@@ -194,7 +185,8 @@ pub(crate) struct Shared {
     setup: Mutex<Setup>,
     /// How signing in to Blank stands.
     sign_in: SignIn,
-    notices: broadcast::Sender<Notice>,
+    /// The one person of a server that is not a machine.
+    local: Arc<Person>,
     /// Where the worker that runs the turns is told of work.
     nudges: mpsc::UnboundedSender<Nudge>,
     /// The passes to Blank's tools: one for each session with an AI.
@@ -203,10 +195,6 @@ pub(crate) struct Shared {
     tried: TriedChanges,
     /// The folders and editors each running request holds.
     file_turns: Mutex<HashMap<i64, Arc<FileTurn>>>,
-    /// The pictures the server waits for a window to draw, by request id.
-    pictures: Mutex<HashMap<u64, oneshot::Sender<PictureAnswer>>>,
-    /// The number the next picture request gets. It counts up from 1.
-    next_picture: AtomicU64,
     /// How a machine lets people in, when this server runs as one.
     machine: Option<Machine>,
 }
@@ -241,7 +229,6 @@ impl Shared {
                 (offered, chosen, picked)
             }
         };
-        let (notices, _) = broadcast::channel(NOTICE_ROOM);
         let (looks, _) = watch::channel(0);
         Shared {
             secret,
@@ -261,13 +248,11 @@ impl Shared {
             look_stop: LookStop::new(),
             setup: Mutex::new(Setup::default()),
             sign_in: SignIn::new(sign_in, folder),
-            notices,
+            local: Arc::new(Person::new()),
             nudges,
             tool_passes: Mutex::new(Vec::new()),
             tried: TriedChanges::new(),
             file_turns: Mutex::new(HashMap::new()),
-            pictures: Mutex::new(HashMap::new()),
-            next_picture: AtomicU64::new(1),
             machine: None,
         }
     }
@@ -373,35 +358,13 @@ impl Shared {
         content: LookContent,
         size: Option<LookSize>,
     ) -> Result<PictureAnswer, String> {
-        let id = self.next_picture.fetch_add(1, Ordering::Relaxed);
-        let (waiting, answer) = oneshot::channel();
-        self.pictures.lock().unwrap().insert(id, waiting);
-        let asked = PictureAsked {
-            id,
-            screen,
-            content,
-            size,
-        };
-        if self.notices.send(Notice::Picture(Box::new(asked))).is_err() {
-            self.pictures.lock().unwrap().remove(&id);
-            return Err(NO_WINDOW.to_string());
-        }
-        match tokio::time::timeout(PICTURE_WAIT, answer).await {
-            Ok(Ok(answer)) => Ok(answer),
-            _ => {
-                self.pictures.lock().unwrap().remove(&id);
-                Err("No window of Blank answered in time, so there is no picture.".to_string())
-            }
-        }
+        self.local.ask_picture(screen, content, size).await
     }
 
     /// Takes a window's answer to a picture the server asked for. An answer to a request
     /// that already gave up is dropped.
     pub(crate) fn picture_answer(&self, answer: PictureAnswer) {
-        let waiting = self.pictures.lock().unwrap().remove(&answer.id);
-        if let Some(waiting) = waiting {
-            let _ = waiting.send(answer);
-        }
+        self.local.picture_answer(answer);
     }
 
     /// Begins signing in: answers where the browser should go, or fails plainly when this
@@ -1709,12 +1672,12 @@ impl Shared {
 
     /// Says something to every connection. With none, nobody hears it.
     pub(crate) fn tell(&self, notice: Notice) {
-        let _ = self.notices.send(notice);
+        self.local.tell(notice);
     }
 
     /// What the server says from now on.
     pub(crate) fn notices(&self) -> broadcast::Receiver<Notice> {
-        self.notices.subscribe()
+        self.local.notices()
     }
 
     /// Stops the database. Blocks for about a second, and is not for the runtime's threads.
