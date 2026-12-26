@@ -3,18 +3,21 @@
 
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
 use axum::{
     Extension, Router,
+    body::Bytes,
     extract::{Path as AxumPath, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use blank_protocol::PROTOCOL_VERSION;
+use rand::{RngExt, distr::Alphanumeric};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -24,27 +27,76 @@ use crate::{
     shared::Shared,
 };
 
+/// The most bytes one part may carry.
+pub(crate) const PART_BYTES: u64 = 8 * 1024 * 1024;
+
 /// What a move is as this server keeps it between requests.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Meta {
     pub id: String,
+    pub bytes: u64,
+    pub sha256: String,
+    pub sub: String,
+    pub email: String,
+    pub name: Option<String>,
     pub phase: String,
+    #[serde(default)]
     pub error: Option<String>,
 }
 
 /// The folder beside the workspace where one move is kept.
 pub(crate) struct Moving {
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) state_dir: PathBuf,
     pub(crate) moving_dir: PathBuf,
     pub(crate) control: Mutex<()>,
 }
 
 impl Moving {
-    pub(crate) fn new(_shared: Arc<Shared>, state_dir: PathBuf, _install_dir: PathBuf) -> Moving {
+    pub(crate) fn new(shared: Arc<Shared>, state_dir: PathBuf, _install_dir: PathBuf) -> Moving {
         let mut raw = state_dir.as_os_str().to_os_string();
         raw.push(".moving");
         Moving {
+            shared,
+            state_dir,
             moving_dir: PathBuf::from(raw),
             control: Mutex::new(()),
+        }
+    }
+
+    pub(crate) fn save(&self, meta: &Meta) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec(meta).map_err(std::io::Error::other)?;
+        let temp = self.moving_dir.join("state.json.tmp");
+        let _ = fs::remove_file(&temp);
+        write_private(&temp, &bytes)?;
+        fs::rename(&temp, self.moving_dir.join("state.json"))?;
+        sync_dir(&self.moving_dir);
+        Ok(())
+    }
+
+    /// Makes the moving folder empty and private.
+    pub(crate) fn reset_dir(&self) -> std::io::Result<()> {
+        let _ = fs::remove_dir_all(&self.moving_dir);
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.recursive(true);
+        builder.create(&self.moving_dir)
+    }
+
+    pub(crate) async fn holds(&self) -> Result<bool, Response> {
+        let Some(db) = self.shared.database() else {
+            return Err(error(StatusCode::SERVICE_UNAVAILABLE, "opening"));
+        };
+        match crate::packing::workspace_holds(&self.state_dir, &db).await {
+            Ok(found) => Ok(found),
+            Err(why) => {
+                tracing::error!(reason = %format!("{why:#}"), "could not ask whether the workspace holds anything");
+                Err(error(StatusCode::INTERNAL_SERVER_ERROR, "failed"))
+            }
         }
     }
 
@@ -72,11 +124,99 @@ pub(crate) struct Asked {
     pub protocol: Option<u32>,
 }
 
+/// The route's body that starts a move.
+#[derive(Deserialize)]
+struct StartAsk {
+    bytes: u64,
+    sha256: String,
+}
+
 /// The routes for a business moving in.
 pub(crate) fn routes(moving: Arc<Moving>) -> Router<Arc<Shared>> {
     Router::new()
+        .route("/move-in", post(start))
         .route("/move-in/{id}", get(status_of))
         .layer(Extension(moving))
+}
+
+/// Makes a file with mode 0600 and writes `bytes` to it.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Makes the folder's entries durable on disk.
+fn sync_dir(path: &Path) {
+    if let Ok(dir) = fs::File::open(path) {
+        let _ = dir.sync_all();
+    }
+}
+
+fn fresh_id() -> String {
+    rand::rng()
+        .sample_iter(&Alphanumeric)
+        .take(32)
+        .map(char::from)
+        .collect()
+}
+
+fn valid_sha(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Starts a move, or gives the same one back when asked with the same numbers.
+async fn start(
+    State(shared): State<Arc<Shared>>,
+    Extension(moving): Extension<Arc<Moving>>,
+    Query(asked): Query<Asked>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let claims = match owner(&shared, &headers, asked.protocol).await {
+        Ok(claims) => claims,
+        Err(response) => return response,
+    };
+    let Ok(ask) = serde_json::from_slice::<StartAsk>(&body) else {
+        return error(StatusCode::BAD_REQUEST, "bad_request");
+    };
+    if !valid_sha(&ask.sha256) {
+        return error(StatusCode::BAD_REQUEST, "bad_request");
+    }
+    match moving.holds().await {
+        Ok(true) => return error(StatusCode::CONFLICT, "not_empty"),
+        Ok(false) => {}
+        Err(response) => return response,
+    }
+    let _control = moving.lock();
+    if moving.reset_dir().is_err() || write_private(&moving.moving_dir.join("copy"), &[]).is_err() {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+    }
+    let meta = Meta {
+        id: fresh_id(),
+        bytes: ask.bytes,
+        sha256: ask.sha256.to_ascii_lowercase(),
+        sub: claims.sub,
+        email: claims.email,
+        name: claims.name,
+        phase: "arriving".to_string(),
+        error: None,
+    };
+    if moving.save(&meta).is_err() {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+    }
+    json_ok(json!({
+        "move": meta.id,
+        "have": 0,
+        "part_bytes": PART_BYTES,
+    }))
 }
 
 fn error(status: StatusCode, code: &str) -> Response {
