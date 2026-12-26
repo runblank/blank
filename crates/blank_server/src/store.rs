@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use serde::Deserialize;
 use tokio::sync::Notify;
 
 /// How long one request may stand still before it counts as failed.
@@ -205,4 +206,107 @@ impl Store {
             }),
         }
     }
+
+    /// The copies the store holds, newest first.
+    pub(crate) async fn list(&self, stop: &Stop) -> Result<Vec<CopyInfo>, StoreError> {
+        #[derive(Deserialize)]
+        struct Listed {
+            copies: Vec<ListedCopy>,
+        }
+        #[derive(Deserialize)]
+        struct ListedCopy {
+            copy: String,
+            made_at: String,
+            bytes: u64,
+            sha256: String,
+        }
+        let secret = self.secret()?;
+        let url = self.url("/v1/machine/copies")?;
+        let response = self
+            .send(stop, self.http.get(url).bearer_auth(secret))
+            .await?;
+        if !response.status().is_success() {
+            return Err(StoreError::Refused);
+        }
+        let bytes = self.body(stop, response).await?;
+        let listed: Listed = serde_json::from_slice(&bytes).map_err(|_| StoreError::BadAnswer)?;
+        Ok(listed
+            .copies
+            .into_iter()
+            .map(|copy| CopyInfo {
+                copy: copy.copy,
+                made_at: copy.made_at,
+                bytes: copy.bytes,
+                sha256: copy.sha256,
+            })
+            .collect())
+    }
+
+    /// Asks where to download one copy, and what it should hold.
+    pub(crate) async fn download_link(
+        &self,
+        stop: &Stop,
+        copy: &str,
+    ) -> Result<DownloadLink, StoreError> {
+        if !valid_id(copy) {
+            return Err(StoreError::BadAnswer);
+        }
+        #[derive(Deserialize)]
+        struct Link {
+            url: String,
+            bytes: u64,
+            sha256: String,
+        }
+        let secret = self.secret()?;
+        let url = self.url(&format!("/v1/machine/copies/{copy}/download"))?;
+        let response = self
+            .send(stop, self.http.post(url).bearer_auth(secret))
+            .await?;
+        if !response.status().is_success() {
+            return Err(StoreError::Refused);
+        }
+        let bytes = self.body(stop, response).await?;
+        let link: Link = serde_json::from_slice(&bytes).map_err(|_| StoreError::BadAnswer)?;
+        if !allowed_address(&link.url) {
+            return Err(StoreError::BadAnswer);
+        }
+        Ok(DownloadLink {
+            url: link.url,
+            bytes: link.bytes,
+            sha256: link.sha256,
+        })
+    }
+}
+
+/// One copy the store holds, as the service lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CopyInfo {
+    /// The copy's id.
+    pub copy: String,
+    /// When it was made, in UTC.
+    pub made_at: String,
+    /// How many bytes the copy file has.
+    pub bytes: u64,
+    /// The SHA-256 of the copy file, in hex.
+    pub sha256: String,
+}
+
+/// What a machine uploads as one copy.
+pub(crate) struct UploadInfo {
+    /// How many bytes the copy file has.
+    pub bytes: u64,
+    /// The SHA-256 of the copy file, in hex.
+    pub sha256: String,
+    /// When it was made, in UTC.
+    pub made_at: String,
+}
+
+/// Where to download a copy and what it should hold.
+pub(crate) struct DownloadLink {
+    /// The address of the copy on the store.
+    pub url: String,
+    /// How many bytes it has.
+    pub bytes: u64,
+    /// The SHA-256 it should have, in hex.
+    pub sha256: String,
 }
