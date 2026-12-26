@@ -265,15 +265,15 @@ async fn close_login(tx: &mut Transaction<'_, Postgres>, login: &str) -> anyhow:
         .execute(&mut **tx)
         .await
         .context("close the person's login")?;
-        sqlx::query("RESET ROLE")
-            .execute(&mut **tx)
-            .await
-            .context("switch back from org")?;
         sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1 AND pid <> pg_backend_pid()")
             .bind(login)
             .fetch_all(&mut **tx)
             .await
             .context("end the person's open connections")?;
+        sqlx::query("RESET ROLE")
+            .execute(&mut **tx)
+            .await
+            .context("switch back from org")?;
     }
     Ok(())
 }
@@ -315,7 +315,7 @@ impl Database {
                     wanted.push(email);
                 }
             }
-            let mut tx = db.inner.admin.begin().await.context("begin changing the team")?;
+            let mut tx = db.inner.core.begin().await.context("begin changing the team")?;
             lock_people(&mut tx).await?;
             let owner: Option<String> =
                 sqlx::query_scalar("SELECT lower(email) FROM blank_core.owner WHERE id")
@@ -440,7 +440,7 @@ impl Database {
                    LEFT JOIN pg_roles r ON r.rolname = l",
             )
             .bind(&logins)
-            .fetch_all(&db.inner.admin)
+            .fetch_all(db.core())
             .await
             .context("read where each login stands")?;
             Ok(rows
@@ -497,7 +497,7 @@ impl Database {
             let email = clean_email(&raw)?;
             let mut tx = db
                 .inner
-                .admin
+                .core
                 .begin()
                 .await
                 .context("begin the invitation")?;
@@ -613,7 +613,7 @@ impl Database {
                 .as_deref()
                 .map(str::trim)
                 .filter(|name| !name.is_empty());
-            let mut tx = db.inner.admin.begin().await.context("begin the arrival")?;
+            let mut tx = db.inner.core.begin().await.context("begin the arrival")?;
             lock_people(&mut tx).await?;
             let by_account: Option<(String, String)> = sqlx::query_as(
                 "SELECT login, email FROM blank_core.people WHERE account = $1 AND left_at IS NULL FOR UPDATE",
@@ -750,7 +750,7 @@ impl Database {
     ) -> impl Future<Output = anyhow::Result<String>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
-            let mut tx = db.inner.admin.begin().await.context("begin the sign-in")?;
+            let mut tx = db.inner.core.begin().await.context("begin the sign-in")?;
             let owner: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM blank_core.owner WHERE id AND account = $1)",
             )
@@ -848,7 +848,7 @@ impl Database {
             }
             let mut tx = db
                 .inner
-                .admin
+                .core
                 .begin()
                 .await
                 .context("begin taking the person off")?;
@@ -888,10 +888,6 @@ impl Database {
                     .execute(&mut *tx)
                     .await
                     .context("close the person's login")?;
-                    sqlx::query("RESET ROLE")
-                        .execute(&mut *tx)
-                        .await
-                        .context("switch back from org")?;
                     sqlx::query(
                         "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
                           WHERE usename = $1 AND pid <> pg_backend_pid()",
@@ -900,6 +896,10 @@ impl Database {
                     .fetch_all(&mut *tx)
                     .await
                     .context("end the person's open connections")?;
+                    sqlx::query("RESET ROLE")
+                        .execute(&mut *tx)
+                        .await
+                        .context("switch back from org")?;
                 }
             }
             tx.commit().await.context("commit taking the person off")?;
