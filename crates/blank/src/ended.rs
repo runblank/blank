@@ -1,7 +1,10 @@
 //! The page shown in place of the whole window when a business on Cloud has ended.
 
-use blank_ui::Button;
-use gpui::{Context, EventEmitter, FocusHandle, Focusable};
+use blank_theme::ActiveTheme;
+use blank_ui::{Button, TextStyles};
+use gpui::{
+    Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, Window, div, prelude::*, px,
+};
 
 use crate::cloud::EndedReason;
 use crate::update::{UpdatePhase, UpdateStatus};
@@ -132,5 +135,132 @@ impl EndedView {
                 Some(("ended-check-updates", "Check for updates")),
             ),
         }
+    }
+}
+
+impl Render for EndedView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let (title, text) = match self.reason {
+            EndedReason::NoSeat => (
+                "You no longer have a seat here.",
+                "The owner of this workspace can invite you again in Settings.",
+            ),
+            EndedReason::ClosedTeammate => (
+                "This workspace is closed.",
+                "Its Cloud plan has ended. Ask the owner if you still need something from it.",
+            ),
+            EndedReason::ClosedOwner => (
+                "Your Cloud plan has ended.",
+                "Your data is kept for 90 days after the last day.",
+            ),
+            EndedReason::OtherVersion => (
+                "Update Blank to go on.",
+                "This workspace runs on a newer version of Blank.",
+            ),
+        };
+        let head = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .pt(px(36.0))
+            .px(px(26.0))
+            .pb(px(12.0))
+            .child(div().text_title().text_color(colors.ink).child(title))
+            .child(
+                div()
+                    .mt(px(4.0))
+                    .max_w(px(520.0))
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(text),
+            );
+        let use_computer = |cx: &mut Context<Self>| {
+            Self::button(
+                "ended-use-computer",
+                "Use Blank on this computer",
+                false,
+                EndedEvent::UseOnThisComputer,
+                cx,
+            )
+        };
+        let mut body = div().flex().flex_col().px(px(26.0)).pb(px(20.0));
+        match self.reason {
+            EndedReason::NoSeat | EndedReason::ClosedTeammate => {
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(use_computer(cx))
+                        .child(Self::button(
+                            "ended-sign-in-another",
+                            "Sign in with another account",
+                            true,
+                            EndedEvent::SignInAnother,
+                            cx,
+                        )),
+                );
+            }
+            EndedReason::ClosedOwner => {
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(use_computer(cx)),
+                );
+                let mut extra = div()
+                    .id("ended-extra")
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .mt(px(16.0));
+                if let Some(room) = &self.extra {
+                    extra = extra.child(
+                        div()
+                            .max_w(px(520.0))
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child(room.line.clone()),
+                    );
+                    let label = room.button.clone();
+                    extra = extra.child(
+                        Button::new("ended-extra-button", label)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(EndedEvent::Extra))),
+                    );
+                }
+                body = body.child(extra);
+            }
+            EndedReason::OtherVersion => {
+                let (words, action) = self.update_words();
+                if let Some(words) = words {
+                    body = body.child(
+                        div()
+                            .max_w(px(520.0))
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child(words),
+                    );
+                }
+                if let Some((id, label)) = action {
+                    let event = if id == "ended-restart" {
+                        EndedEvent::Restart
+                    } else {
+                        EndedEvent::CheckForUpdates
+                    };
+                    let button = Self::button(id, label, false, event, cx)
+                        .disabled(event == EndedEvent::Restart && self.update.restarting);
+                    body = body.child(div().mt(px(16.0)).child(button));
+                }
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(head)
+            .child(body)
     }
 }
