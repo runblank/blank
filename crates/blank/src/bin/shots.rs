@@ -14225,6 +14225,48 @@ mod macos {
         view.into()
     }
 
+    /// A window with the upgrade page open for 3 seats while Cloud can't be bought yet.
+    fn cloud_interest_window(window: &mut Window, cx: &mut App) -> Entity<BlankWindow> {
+        let view = cloud_upgrade_window(window, cx);
+        view.update(cx, |view, cx| {
+            let prices = blank::plan::Prices {
+                open: false,
+                ..cloud_prices()
+            };
+            view.set_prices(prices, cx);
+            view.set_upgrade_seats(3, cx);
+        });
+        view
+    }
+
+    fn cloud_interest(window: &mut Window, cx: &mut App) -> AnyView {
+        cloud_interest_window(window, cx).into()
+    }
+
+    fn cloud_interest_registering(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cloud_interest_window(window, cx);
+        view.update(cx, |view, cx| view.show_upgrade_registering(cx));
+        view.into()
+    }
+
+    fn cloud_interest_registered(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cloud_interest_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.show_upgrade_registering(cx);
+            view.finish_upgrade_registering(3, true, cx);
+        });
+        view.into()
+    }
+
+    fn cloud_interest_problem(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cloud_interest_window(window, cx);
+        view.update(cx, |view, cx| {
+            view.show_upgrade_registering(cx);
+            view.finish_upgrade_registering(3, false, cx);
+        });
+        view.into()
+    }
+
     fn cloud_upgrade_4950_100(window: &mut Window, cx: &mut App) -> AnyView {
         let view = cloud_upgrade_window(window, cx);
         view.update(cx, |view, cx| {
@@ -14325,6 +14367,30 @@ mod macos {
                 name: "window-upgrade-problem",
                 size: (1440.0, 900.0),
                 build: cloud_upgrade_problem,
+                hover: None,
+            },
+            Scene {
+                name: "window-interest",
+                size: (1440.0, 900.0),
+                build: cloud_interest,
+                hover: None,
+            },
+            Scene {
+                name: "window-interest-registering",
+                size: (1440.0, 900.0),
+                build: cloud_interest_registering,
+                hover: None,
+            },
+            Scene {
+                name: "window-interest-registered",
+                size: (1440.0, 900.0),
+                build: cloud_interest_registered,
+                hover: None,
+            },
+            Scene {
+                name: "window-interest-problem",
+                size: (1440.0, 900.0),
+                build: cloud_interest_problem,
                 hover: None,
             },
             Scene {
