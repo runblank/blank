@@ -11,12 +11,13 @@ use std::{
 use blank_db::{CopyError, CopyManifest, CopyStop, Database};
 use blank_protocol::ExportReady;
 use rand::{RngExt, distr::Alphanumeric};
+use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, oneshot};
 
 use crate::{
     export::Exports,
     shared::Shared,
-    store::{CopyInfo, Stop, Store},
+    store::{CopyInfo, Stop, Store, UploadInfo},
 };
 
 /// The command that asks a running server for a copy, in the workspace's folder.
@@ -215,6 +216,86 @@ async fn make_copy_file(inner: &Arc<Inner>, target: &Path) -> Result<(CopyManife
             Ok(Err(error)) => return Err(plain_copy_error(&error).to_string()),
             Err(_) => return Err("the copy thread stopped".to_string()),
         }
+    }
+}
+
+/// The size and SHA-256 of a copy file, read off the runtime's threads.
+async fn upload_info(path: PathBuf, made_at: String) -> Result<UploadInfo, String> {
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        let bytes = fs::metadata(&path)
+            .map_err(|_| "the copy file could not be read".to_string())?
+            .len();
+        let mut file =
+            fs::File::open(&path).map_err(|_| "the copy file could not be read".to_string())?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = file
+                .read(&mut buffer)
+                .map_err(|_| "the copy file could not be read".to_string())?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        let sha256: String = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Ok(UploadInfo {
+            bytes,
+            sha256,
+            made_at,
+        })
+    })
+    .await
+    .map_err(|_| "the copy file could not be read".to_string())?
+}
+
+/// How many bytes the files folder holds.
+fn files_bytes(root: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(root) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            total = total.saturating_add(files_bytes(&entry.path()));
+        } else if kind.is_file()
+            && let Ok(meta) = entry.metadata()
+        {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
+}
+
+/// How many bytes are free on the disk at `path`.
+fn free_bytes(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let stat = rustix::fs::statvfs(path).ok()?;
+        Some(stat.f_bavail.saturating_mul(stat.f_frsize))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Fails when the disk has not twice the files folder's size plus two gigabytes free.
+pub(crate) fn room_for_export(state_dir: &Path) -> Result<(), String> {
+    let files = files_bytes(&state_dir.join("files"));
+    let needed = files.saturating_mul(2).saturating_add(FREE_ROOM);
+    match free_bytes(state_dir) {
+        Some(free) if free < needed => Err(NO_ROOM.to_string()),
+        _ => Ok(()),
     }
 }
 
