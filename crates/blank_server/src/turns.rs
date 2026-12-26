@@ -113,8 +113,12 @@ pub(crate) async fn say(
     shared: &Shared,
     person: &Person,
     db: &Database,
-    ask: Ask,
+    mut ask: Ask,
 ) -> Result<Asked, Failure> {
+    if shared.on_machine() {
+        ask.context
+            .retain(|item| !matches!(item, blank_protocol::ContextItem::File { .. }));
+    }
     if !is_request_id(&ask.request) {
         return Err(refused(
             "A request needs an id of 8 to 64 letters, digits, - or _.",
@@ -379,7 +383,8 @@ async fn run(
         .await;
         return;
     };
-    let view = match view::write(db, &context, turn.id).await {
+    let view = match view::write(db, &context, turn.id, workspace_folder, shared.on_machine()).await
+    {
         Ok(view) => view,
         Err(error) => {
             let reason = format!("{error:#}");

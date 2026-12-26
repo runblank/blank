@@ -3,6 +3,8 @@
 //! was looking at when they typed. It holds what the workspace holds, and is never logged
 //! and never part of an error.
 
+use std::path::{Path, PathBuf};
+
 use anyhow::Context;
 use blank_core::{ItemState, ListLook, SheetRef, TodayItem};
 use blank_db::{Database, Now};
@@ -93,6 +95,13 @@ enum Found {
         /// The file's full path.
         path: String,
     },
+    /// The person had a file open that belongs to a row.
+    RowFile {
+        /// The sheet whose row shows the file.
+        at: SheetRef,
+        /// The file's full path, when it is there.
+        path: Option<PathBuf>,
+    },
     /// The person had marked a row of a list. The name is `None` when the list is gone.
     ListRow {
         /// The list's id, as the map names it.
@@ -173,7 +182,13 @@ fn name_word(name: &str) -> String {
 /// that moment, then who the AI works for, then what the person was looking at when they
 /// typed `context`. The first three lines are always there; the lines after them are absent
 /// when the person was looking at nothing in particular.
-pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Result<String> {
+pub(crate) async fn write(
+    db: &Database,
+    context: &str,
+    turn: i64,
+    workspace: Option<&Path>,
+    machine: bool,
+) -> anyhow::Result<String> {
     let now = db
         .now()
         .await
@@ -295,10 +310,19 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Re
                 }
             }
             ContextItem::File { path } => {
-                if crate::files::folder_of(&path).is_none() {
+                if machine || crate::files::folder_of(&path).is_none() {
                     continue;
                 }
                 Found::File { path }
+            }
+            ContextItem::RowFile { at, value } => {
+                let path = match workspace {
+                    Some(workspace) => crate::files_web::locate(db, workspace, &at, &value, admin)
+                        .await
+                        .map(|found| found.path),
+                    None => None,
+                };
+                Found::RowFile { at, path }
             }
             ContextItem::ListRow { list, cells, opens } => {
                 let name = lists
@@ -324,7 +348,6 @@ pub(crate) async fn write(db: &Database, context: &str, turn: i64) -> anyhow::Re
                     look,
                 }
             }
-            ContextItem::RowFile { .. } => continue,
         });
     }
     if incomplete {
@@ -457,6 +480,19 @@ fn line(found: &Found) -> String {
         }
         Found::File { path } => {
             format!("The person had this file open: {}", flat(path))
+        }
+        Found::RowFile { at, path } => {
+            let kind = flat(&at.kind);
+            let key = flat(&at.key);
+            match path {
+                Some(path) => format!(
+                    "The person had this file open: {} (a {kind} sheet, key {key}).",
+                    flat(&path.display().to_string())
+                ),
+                None => format!(
+                    "The person had this file open, but it is no longer there (a {kind} sheet, key {key})."
+                ),
+            }
         }
         Found::ListRow {
             list,

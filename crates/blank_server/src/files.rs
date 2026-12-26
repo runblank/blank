@@ -58,6 +58,9 @@ impl FileTurn {
         match serde_json::from_str::<Vec<ContextItem>>(context) {
             Ok(items) => {
                 for item in items {
+                    if crate::files_web::on_machine() {
+                        continue;
+                    }
                     let ContextItem::File { path } = item else {
                         continue;
                     };
