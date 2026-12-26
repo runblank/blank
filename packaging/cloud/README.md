@@ -8,7 +8,7 @@ The package `blank-machine-<version>-linux-x86_64.tar.gz` holds everything it ne
 | what | where | who owns it |
 |---|---|---|
 | the Blank server and its licences | `/opt/blank/<version>/`, with the link `/opt/blank/current` | root |
-| the business folder | `/var/lib/blank/`, mode 0750 | `blank` |
+| the business folder | `/var/lib/blank/`, mode 1770 | root, group `blank` |
 | the Postgres programs | `/var/lib/blank/postgres/17.12.0/` | root, readable by `blank` |
 | the business | `/var/lib/blank/workspace/`, mode 0700 | `blank` |
 | the first set-up's files | `/var/lib/blank-set-up/`, mode 0700 | root |
@@ -25,9 +25,11 @@ Both users have no password and no other group.
 
 The server takes `/etc/blank/server.json` as its settings. It starts its own Postgres
 from `/var/lib/blank/postgres` and keeps the business in `/var/lib/blank/workspace`.
-The folder `/var/lib/blank` belongs to `blank`, so bringing a copy back and a business
-that moves in can write beside the business. Everything root trusts from the first
-command lives in `/var/lib/blank-set-up`, which only root may write.
+The folder `/var/lib/blank` belongs to root with group `blank`, mode 1770, so the server
+may make a folder beside its workspace for a business that moves in, but cannot rename
+or swap the Postgres programs that root put into `/var/lib/blank/postgres`. Everything
+root trusts from the first command lives in `/var/lib/blank-set-up`, which only root
+may write.
 It uses the environment in `/etc/blank/environment`. The service restarts after a few
 seconds if the server ends, gets 60 seconds to stop after `SIGTERM`, and the journal
 holds at most 500 MB.

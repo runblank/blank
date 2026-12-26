@@ -233,7 +233,7 @@ ensure_dir /home/blank blank blank 0700
 ensure_dir /home/blank-ai blank-ai blank-ai 0700
 
 say "Installing Blank."
-ensure_dir /var/lib/blank blank blank 0750
+ensure_dir /var/lib/blank root blank 1770
 ensure_dir /var/lib/blank-set-up root root 0700
 ensure_dir /opt/blank root root 0755
 for old in /opt/blank/.*.new.* /opt/blank/.current.* /opt/blank/.previous.tmp; do
