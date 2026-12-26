@@ -719,12 +719,31 @@ fn upload_worker(file: CloudFile, epoch: u64) {
                     std::thread::sleep(Duration::from_secs(1));
                 }
                 Some(result) => {
-                    finish_upload(&file, result);
+                    finish_failed(&file, result);
                     return;
                 }
             },
         }
     }
+}
+
+/// Puts a copy whose save failed into Downloads with ` (your version)` and stops sending
+/// it. When Downloads cannot take it, the copy stays marked unsent.
+fn finish_failed(file: &CloudFile, result: UploadResult) {
+    if save_yours(&file.data, &file.name).is_err() {
+        finish_upload(file, UploadResult::Other);
+        return;
+    }
+    let mut next = read_meta(&file.data);
+    next.version = None;
+    next.unsent = false;
+    next.opened = now_secs();
+    next.at = Some(file.at.clone());
+    if write_meta(&file.data, &next).is_err() {
+        finish_upload(file, UploadResult::Other);
+        return;
+    }
+    finish_upload(file, result);
 }
 
 /// Starts sending a changed copy to its machine, unless one is under way.
