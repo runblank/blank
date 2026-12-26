@@ -1,9 +1,10 @@
 //! Where this computer opens its business: here, on this computer, or on Cloud.
 
-use std::{io::Write, path::Path};
+use std::{io::Write, path::Path, time::Instant};
 
-use blank_client::Role;
+use blank_client::{Cloud, KeptAccount, Line, Me, Role};
 use blank_core::parse_json;
+use gpui::Task;
 
 /// The file in a workspace's folder that says where this computer opens its business.
 const CLOUD_FILE: &str = "cloud.json";
@@ -220,5 +221,81 @@ impl blank_client::Passes for NoticedPasses {
             self.notes.send(note).ok();
             answer
         })
+    }
+}
+
+/// What a store holds about Cloud: where this computer opens its business, the account it
+/// keeps, the line to its machine and the answers it last got from the service.
+pub struct CloudState {
+    /// Where this computer opens its business.
+    pub home: Home,
+    /// The client for Blank's Cloud service.
+    pub service: Cloud,
+    /// The workspace on Cloud this computer opens, when it opens one.
+    pub workspace: Option<CloudWorkspace>,
+    /// The account this computer keeps while its business is on Cloud.
+    pub kept: Option<KeptAccount>,
+    /// The line to the Cloud machine, while one is wanted.
+    pub line: Option<Line>,
+    /// Takes what the line tells the store. Dropping it stops following the line.
+    pub line_updates: Option<Task<()>>,
+    /// Takes notes from the passes the line asks for.
+    pub line_notes: Option<Task<()>>,
+    /// Counts lines started, so notes and timers from an older one are ignored.
+    pub line_epoch: u64,
+    /// Whether the line has been open since it was started.
+    pub line_ever_open: bool,
+    /// When a line that never opened began waiting.
+    pub line_trying_since: Option<Instant>,
+    /// Whether the service last said the machine is still starting.
+    pub line_starting: bool,
+    /// When the open line broke off and has not come back.
+    pub line_down_since: Option<Instant>,
+    /// Why the business on Cloud ended for good, when it did.
+    pub ended: Option<EndedReason>,
+    /// Whether moving to Cloud or back is under way.
+    pub switching: bool,
+    /// A request for prices is under way.
+    pub asking_prices: bool,
+    /// A request for what `me` says is under way.
+    pub asking_me: bool,
+    /// When the last answer to `me` came.
+    pub me_at: Option<Instant>,
+    /// What `me` last said.
+    pub me_answer: Option<Me>,
+    /// The prices for Cloud, when they are known.
+    pub prices: Option<crate::plan::Prices>,
+}
+
+impl CloudState {
+    /// The state before anything about Cloud is asked or read.
+    pub fn new() -> Self {
+        Self {
+            home: Home::Local,
+            service: Cloud::new(),
+            workspace: None,
+            kept: None,
+            line: None,
+            line_updates: None,
+            line_notes: None,
+            line_epoch: 0,
+            line_ever_open: false,
+            line_trying_since: None,
+            line_starting: false,
+            line_down_since: None,
+            ended: None,
+            switching: false,
+            asking_prices: false,
+            asking_me: false,
+            me_at: None,
+            me_answer: None,
+            prices: None,
+        }
+    }
+}
+
+impl Default for CloudState {
+    fn default() -> Self {
+        Self::new()
     }
 }
