@@ -13,15 +13,13 @@ use crate::store::StoreError;
 /// How long to wait before trying again after a copy failed, in minutes.
 const RETRIES: [u64; 4] = [5, 15, 30, 60];
 
-/// How long to wait before asking the service again when it has not answered yet.
-const ASK_AGAIN: Duration = Duration::from_secs(2);
-
 /// Runs the schedule for one machine until it is told to stop.
 pub(crate) async fn work(backups: Arc<Backups>) {
     let stop = backups.inner.stop.clone();
     let Some(store) = backups.inner.store.as_ref() else {
         return;
     };
+    let mut ask_again = Duration::from_secs(2);
     loop {
         if stop.is_stopped() {
             return;
@@ -35,8 +33,9 @@ pub(crate) async fn work(backups: Arc<Backups>) {
             Err(_) => {
                 tokio::select! {
                     _ = stop.wait() => return,
-                    () = tokio::time::sleep(ASK_AGAIN) => {}
+                    () = tokio::time::sleep(ask_again) => {}
                 }
+                ask_again = (ask_again * 2).min(Duration::from_secs(300));
             }
         }
     }
