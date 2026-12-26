@@ -1149,6 +1149,8 @@ pub struct CloudUi {
     invite_error: Option<InviteProblem>,
     invite_email: Option<Entity<TextInput>>,
     _invite_email_events: Option<Subscription>,
+    invite_send: FocusHandle,
+    invite_cancel: FocusHandle,
 }
 
 impl CloudUi {
@@ -1210,6 +1212,8 @@ impl CloudUi {
             invite_error: None,
             invite_email: None,
             _invite_email_events: None,
+            invite_send: cx.focus_handle().tab_stop(true),
+            invite_cancel: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -2031,6 +2035,108 @@ impl CloudUi {
                     )
                     .child(invite),
             )
+    }
+
+    /// The invite form band with the email field, its problem and its buttons.
+    pub fn invite_band(
+        &self,
+        input: &Entity<TextInput>,
+        saving: bool,
+        window: &Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) -> Div {
+        let colors = cx.theme().colors;
+        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        let field = div()
+            .flex()
+            .w(px(200.0))
+            .h(px(28.0))
+            .px(px(9.0))
+            .items_center()
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(if focused { colors.focus } else { colors.edge })
+            .bg(colors.field)
+            .child(input.clone());
+        let mut first = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(200.0))
+            .child(div().text_meta().text_color(colors.soft).child("Email"))
+            .child(div().mt(px(4.0)).child(field));
+        let _ = &mut first;
+        let problem = self.invite_error.map(|problem| match problem {
+            InviteProblem::BadEmail => "That doesn't look like an email address.",
+            InviteProblem::Duplicate => "They are already on the list.",
+            InviteProblem::Card => {
+                "Your card was declined. Check it under Billing, then try again."
+            }
+            InviteProblem::Failed => {
+                "Blank could not send the invite. Check your internet connection and try again."
+            }
+        });
+        let (used, seats) = self.people_counts().unwrap_or((0, 0));
+        let free = seats.saturating_sub(used);
+        let full = seats > 0 && free == 0;
+        let enabled = !saving && !self.snapshot.invite_busy;
+        let label = if full {
+            "Add seat and invite"
+        } else {
+            "Send invite"
+        };
+        let send = focus_button(
+            Button::new("cloud-invite-send", label)
+                .disabled(!enabled)
+                .working(saving),
+            "cloud-invite-send",
+            &self.invite_send,
+            enabled,
+            window,
+            cx,
+            |this, _, cx| this.cloud.submit_invite(cx),
+        );
+        let cancel = focus_button(
+            Button::new("cloud-invite-cancel", "Cancel")
+                .quiet()
+                .disabled(saving),
+            "cloud-invite-cancel",
+            &self.invite_cancel,
+            !saving,
+            window,
+            cx,
+            |this, window, cx| this.cloud.close_invite(window, cx),
+        );
+        let hint = self
+            .snapshot
+            .prices
+            .map(|prices| invite_hint(free, seats, prices.seat));
+        let mut buttons = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(10.0))
+            .gap_y(px(8.0))
+            .child(send)
+            .child(cancel);
+        if let Some(hint) = hint {
+            buttons = buttons.child(div().text_body().text_color(colors.soft).child(hint));
+        }
+        let mut band = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .py(px(14.0))
+            .px(px(26.0))
+            .bg(colors.band)
+            .border_b_1()
+            .border_color(colors.line)
+            .child(first);
+        if let Some(words) = problem {
+            band = band.child(div().text_body().text_color(colors.bad).child(words));
+        }
+        band.child(buttons)
     }
 
     /// The `Plan` heading and row for an owner on Cloud.
