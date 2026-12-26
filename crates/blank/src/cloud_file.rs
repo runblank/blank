@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use blank_client::web::{Machine, Method, SendFile, Timeouts, WebError};
+use blank_client::web::{Machine, Method, SendFile, Stop, Timeouts, WebError};
 use blank_core::file_field::file_parts;
 use blank_core::{Json, JsonMap, SheetRef, parse_json};
 use std::time::Instant;
@@ -402,7 +402,7 @@ fn lock() -> MutexGuard<'static, Global> {
 /// Starts keeping copies for `workspace` in `state_folder`, talking to `machine`. Removes
 /// copies that are old or over the room all may take. Returns at once.
 pub fn configure(state_folder: &Path, workspace: &str, machine: Machine) {
-    lock().epoch = lock().epoch.wrapping_add(1);
+    stop_uploads();
     if !state_folder.is_dir() {
         tracing::warn!("the state folder is not there for Cloud files");
         return;
@@ -429,9 +429,7 @@ pub fn configure(state_folder: &Path, workspace: &str, machine: Machine) {
 
 /// Stops keeping copies for any workspace. The copies on disk stay.
 pub fn clear() {
-    let mut state = lock();
-    state.epoch = state.epoch.wrapping_add(1);
-    state.active = None;
+    stop_uploads();
 }
 
 /// Whether this computer is keeping Cloud copies right now.
@@ -591,6 +589,8 @@ struct Upload {
     result: Option<UploadResult>,
     offline_since: Option<Instant>,
     running: bool,
+    stop: Stop,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 /// Records how one send ended.
@@ -651,11 +651,12 @@ fn upload_failure(error: &WebError) -> Option<UploadResult> {
 }
 
 /// Runs one file's send until the machine has the newest copy or the attempt fails.
-fn upload_worker(file: CloudFile, epoch: u64) {
+fn upload_worker(file: CloudFile, epoch: u64, stop: Stop) {
     loop {
         {
             let state = lock();
-            let still = state.epoch == epoch
+            let still = !stop.is_stopped()
+                && state.epoch == epoch
                 && state
                     .active
                     .as_ref()
@@ -669,12 +670,17 @@ fn upload_worker(file: CloudFile, epoch: u64) {
             finish_upload(&file, UploadResult::Other);
             return;
         };
-        let Some(request) = upload_request(&file, &version) else {
+        let Some(request) =
+            upload_request(&file, &version).map(|request| request.stop(stop.clone()))
+        else {
             finish_upload(&file, UploadResult::Other);
             return;
         };
         let sent_revision = revision_of(&file.value);
         let answer = blank_client::block_on(async { file.machine.send(request).await });
+        if stop.is_stopped() {
+            return;
+        }
         match answer {
             Ok(answer) => {
                 let Some(new_version) = answer
@@ -716,7 +722,10 @@ fn upload_worker(file: CloudFile, epoch: u64) {
                         .or_default()
                         .offline_since
                         .get_or_insert_with(Instant::now);
-                    std::thread::sleep(Duration::from_secs(1));
+                    sleep_watching(&stop, Duration::from_secs(1));
+                    if stop.is_stopped() {
+                        return;
+                    }
                 }
                 Some(result) => {
                     finish_failed(&file, result);
@@ -746,6 +755,58 @@ fn finish_failed(file: &CloudFile, result: UploadResult) {
     finish_upload(file, result);
 }
 
+/// Sleeps for `wait`, stopping early when `stop` is asked.
+fn sleep_watching(stop: &Stop, wait: Duration) {
+    let end = Instant::now() + wait;
+    while Instant::now() < end && !stop.is_stopped() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Stops every send and forgets it, leaving each unsent copy as it is.
+fn stop_uploads() {
+    let mut handles = Vec::new();
+    {
+        let mut state = lock();
+        state.epoch = state.epoch.wrapping_add(1);
+        state.active = None;
+        for upload in state.uploads.drain().map(|(_, upload)| upload) {
+            upload.stop.stop();
+            if let Some(thread) = upload.thread {
+                handles.push(thread);
+            }
+        }
+    }
+    for handle in handles {
+        let _ = handle.join();
+    }
+}
+
+/// Waits at most `limit` for sends under way, then stops what is left. Copies still unsent
+/// stay marked for the next start.
+pub fn finish_for_quit(limit: Duration) {
+    let deadline = Instant::now() + limit;
+    loop {
+        let (running, offline) = {
+            let state = lock();
+            let running: Vec<_> = state
+                .uploads
+                .values()
+                .filter(|upload| upload.running)
+                .collect();
+            (
+                running.len(),
+                running.iter().all(|upload| upload.offline_since.is_some()),
+            )
+        };
+        if running == 0 || offline || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    stop_uploads();
+}
+
 /// Starts sending a changed copy to its machine, unless one is under way.
 pub fn start_sending(file: &CloudFile) -> bool {
     let mut state = lock();
@@ -763,9 +824,12 @@ pub fn start_sending(file: &CloudFile) -> bool {
     upload.running = true;
     upload.result = None;
     upload.offline_since = None;
+    let stop = Stop::new();
+    upload.stop = stop.clone();
     let file = file.clone();
-    std::thread::Builder::new()
+    upload.thread = std::thread::Builder::new()
         .name("blank-cloud-send".to_string())
-        .spawn(move || upload_worker(file, epoch))
-        .is_ok()
+        .spawn(move || upload_worker(file, epoch, stop))
+        .ok();
+    true
 }
