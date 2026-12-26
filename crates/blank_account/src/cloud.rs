@@ -366,6 +366,59 @@ impl Cloud {
         .await
     }
 
+    /// Invites `email` to a seat in this account's workspace.
+    pub async fn add_person(&self, access: &str, email: &str) -> Result<AddedPerson, CallError> {
+        #[derive(Serialize)]
+        struct Ask<'a> {
+            email: &'a str,
+        }
+        let response = self
+            .builder(reqwest::Method::POST, "/v1/people", Some(access))?
+            .json(&Ask { email })
+            .send()
+            .await
+            .map_err(|_| CallError::Unreachable)?;
+        read_call(response).await
+    }
+
+    /// Invites `email` to a seat, renewing the kept account's access token once on 401.
+    pub async fn add_person_kept(
+        &self,
+        kept: &KeptAccount,
+        service: &Service,
+        email: &str,
+    ) -> Result<AddedPerson, CallError> {
+        kept_answer(kept, service, |access| async move {
+            self.add_person(&access, email).await
+        })
+        .await
+    }
+
+    /// Takes the person `id` off this account's workspace.
+    pub async fn remove_person(&self, access: &str, id: &str) -> Result<(), CallError> {
+        let path = format!("/v1/people/{id}");
+        let response = self
+            .builder(reqwest::Method::DELETE, &path, Some(access))?
+            .send()
+            .await
+            .map_err(|_| CallError::Unreachable)?;
+        let _: serde_json::Value = read_call(response).await?;
+        Ok(())
+    }
+
+    /// Takes the person `id` off this account's workspace, renewing once on 401.
+    pub async fn remove_person_kept(
+        &self,
+        kept: &KeptAccount,
+        service: &Service,
+        id: &str,
+    ) -> Result<(), CallError> {
+        kept_answer(kept, service, |access| async move {
+            self.remove_person(&access, id).await
+        })
+        .await
+    }
+
     /// The address of `path` on the service, when the service may be spoken to there.
     fn url(&self, path: &str) -> Result<String, CloudError> {
         let address = format!("{}{}", self.address.trim_end_matches('/'), path);
