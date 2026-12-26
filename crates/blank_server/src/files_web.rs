@@ -210,6 +210,34 @@ pub(crate) async fn locate(
         column: edit.column.clone(),
     })
 }
+/// The open regular file that `value` names inside `workspace`, with its metadata. Opens
+/// each part without following a link, so the file read is the one that was checked.
+#[cfg(unix)]
+fn open_regular(workspace: &Path, value: &str) -> Option<(fs::File, fs::Metadata)> {
+    use rustix::fs::{CWD, Mode, OFlags, openat};
+    let parts = file_field::file_parts(value)?;
+    let dir = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let file = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    let mut at = openat(CWD, workspace.join(FILES_FOLDER), dir, Mode::empty()).ok()?;
+    for (index, part) in parts.iter().enumerate() {
+        let last = index + 1 == parts.len();
+        let opened = openat(&at, *part, if last { file } else { dir }, Mode::empty()).ok()?;
+        if last {
+            let file = fs::File::from(opened);
+            let meta = file.metadata().ok()?;
+            return meta.is_file().then_some((file, meta));
+        }
+        at = opened;
+    }
+    None
+}
+#[cfg(not(unix))]
+fn open_regular(workspace: &Path, value: &str) -> Option<(fs::File, fs::Metadata)> {
+    let path = regular_file(workspace, value)?;
+    let file = fs::File::open(&path).ok()?;
+    let meta = file.metadata().ok()?;
+    meta.is_file().then_some((file, meta))
+}
 /// The file's version, made from its change time and its size.
 fn version_of(meta: &fs::Metadata) -> String {
     #[cfg(unix)]
@@ -289,11 +317,10 @@ async fn read_file(
     };
     let at = SheetRef { kind: sheet, key };
     let admin = visitor.claims.role == Role::Admin;
-    let Some(found) = locate(&db, &workspace, &at, &value, admin).await else {
+    if locate(&db, &workspace, &at, &value, admin).await.is_none() {
         return error(StatusCode::NOT_FOUND, "no_file");
-    };
-    let path = found.path;
-    let Ok(meta) = fs::metadata(&path) else {
+    }
+    let Some((file, meta)) = open_regular(&workspace, &value) else {
         return error(StatusCode::NOT_FOUND, "no_file");
     };
     let etag = format!("\"{}\"", version_of(&meta));
@@ -317,9 +344,7 @@ async fn read_file(
     if head {
         return response;
     }
-    let Ok(file) = tokio::fs::File::open(&path).await else {
-        return error(StatusCode::NOT_FOUND, "no_file");
-    };
+    let file = tokio::fs::File::from_std(file);
     let stream = futures_util::stream::unfold(file, |mut file| async move {
         let mut buf = vec![0u8; 64 * 1024];
         match file.read(&mut buf).await {
