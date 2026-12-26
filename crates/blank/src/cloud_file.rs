@@ -38,6 +38,8 @@ pub struct Meta {
     pub opened: u64,
     /// The row whose file field shows this copy.
     pub at: Option<SheetRef>,
+    /// The stored value this copy belongs to.
+    pub value: Option<String>,
 }
 
 /// The folder all Cloud copies live in.
@@ -92,14 +94,20 @@ pub fn make_private(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Reads the sidecar beside the copy at `data`. A missing or broken one reads as empty.
+/// Reads the sidecar beside the copy at `data`. A sidecar that exists but cannot be read
+/// counts as changes that never reached the machine, so nothing deletes them.
 pub fn read_meta(data: &Path) -> Meta {
-    let Some(text) = fs::read_to_string(meta_path(data)).ok() else {
-        return Meta::default();
+    let text = match fs::read_to_string(meta_path(data)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Meta::default(),
+        Err(_) => return Meta::default_unsent(),
     };
     let Some(json) = parse_json(&text) else {
-        return Meta::default();
+        return Meta::default_unsent();
     };
+    if !json.is_object() {
+        return Meta::default_unsent();
+    }
     let field = |name: &str| json.get(name);
     Meta {
         version: field("version").and_then(Json::as_str).map(str::to_string),
@@ -112,6 +120,17 @@ pub fn read_meta(data: &Path) -> Meta {
                 kind: kind.to_string(),
                 key: key.to_string(),
             }),
+        value: field("value").and_then(Json::as_str).map(str::to_string),
+    }
+}
+
+impl Meta {
+    /// What a sidecar that exists but cannot be read stands for.
+    fn default_unsent() -> Meta {
+        Meta {
+            unsent: true,
+            ..Meta::default()
+        }
     }
 }
 
@@ -132,6 +151,9 @@ pub fn write_meta(data: &Path, meta: &Meta) -> io::Result<()> {
     if let Some(at) = &meta.at {
         map.insert("sheet".to_string(), Json::String(at.kind.clone()));
         map.insert("key".to_string(), Json::String(at.key.clone()));
+    }
+    if let Some(value) = &meta.value {
+        map.insert("value".to_string(), Json::String(value.clone()));
     }
     let text = Json::Object(map).to_string();
     let target = meta_path(data);
@@ -478,7 +500,7 @@ pub fn file_for(at: &SheetRef, value: &str) -> Option<CloudFile> {
 /// A copy made from a file found by walking a workspace's copy folder, with its value read
 /// from its place there.
 pub fn file_from_path(workspace: &str, folder: &Path, data: &Path, machine: Machine) -> CloudFile {
-    let value = data
+    let derived = data
         .strip_prefix(folder)
         .map(|relative| {
             relative
@@ -489,6 +511,7 @@ pub fn file_from_path(workspace: &str, folder: &Path, data: &Path, machine: Mach
         })
         .unwrap_or_default();
     let meta = read_meta(data);
+    let value = meta.value.unwrap_or(derived);
     let at = meta.at.unwrap_or_else(|| SheetRef {
         kind: String::new(),
         key: String::new(),
@@ -552,6 +575,7 @@ pub fn mark_unsent(file: &CloudFile) -> bool {
     meta.unsent = true;
     meta.opened = now_secs();
     meta.at = Some(file.at.clone());
+    meta.value = Some(file.value.clone());
     if write_meta(&file.data, &meta).is_err() {
         return false;
     }
