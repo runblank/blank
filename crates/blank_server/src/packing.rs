@@ -42,6 +42,23 @@ pub(crate) async fn workspace_holds(state_dir: &Path, db: &Database) -> anyhow::
         .any(|item| matches!(item.kind.as_str(), "table" | "view" | "materialized view")))
 }
 
+/// Whether anything of the business is in the workspace yet, on a thread that may block.
+pub(crate) fn workspace_holds_blocking(state_dir: &Path, db: &Database) -> anyhow::Result<bool> {
+    if has_files(state_dir) {
+        return Ok(true);
+    }
+    db.block_on(async {
+        if db.has_approved_change().await? {
+            return Ok(true);
+        }
+        Ok(db
+            .org_schema()
+            .await?
+            .iter()
+            .any(|item| matches!(item.kind.as_str(), "table" | "view" | "materialized view")))
+    })
+}
+
 /// Whether the workspace's files folder holds any file, in any folder under it.
 fn has_files(state_dir: &Path) -> bool {
     fn walk(dir: &Path) -> bool {

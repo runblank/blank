@@ -379,6 +379,21 @@ fn run_restore(moving: Arc<Moving>, meta: Meta) {
         fail_move(&moving, &meta.id, code);
         return;
     }
+    let Some(db) = moving.shared.database() else {
+        fail_move(&moving, &meta.id, "failed");
+        return;
+    };
+    match crate::packing::workspace_holds_blocking(&moving.state_dir, &db) {
+        Ok(false) => {}
+        Ok(true) => {
+            fail_move(&moving, &meta.id, "not_empty");
+            return;
+        }
+        Err(_) => {
+            fail_move(&moving, &meta.id, "failed");
+            return;
+        }
+    }
     let _control = moving.lock();
     if let Ok(Some(mut current)) = moving.load()
         && current.id == meta.id
@@ -440,16 +455,31 @@ fn check_copy(moving: &Moving, meta: &Meta) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Gives up on a move and says why it failed.
+/// Gives up on a move, removes what it unpacked and its copy, and says why it failed.
 fn fail_move(moving: &Moving, id: &str, code: &str) {
     let _control = moving.lock();
-    if let Ok(Some(mut meta)) = moving.load()
-        && meta.id == id
-    {
-        meta.phase = "failed".to_string();
-        meta.error = Some(code.to_string());
-        let _ = moving.save(&meta);
+    let Ok(Some(mut meta)) = moving.load() else {
+        return;
+    };
+    if meta.id != id {
+        return;
     }
+    let _ = fs::remove_dir_all(moving.moving_dir.join("prepared"));
+    let _ = fs::remove_file(moving.moving_dir.join("copy"));
+    if let Ok(entries) = fs::read_dir(&moving.moving_dir) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".prepared.restore-")
+            {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    meta.phase = "failed".to_string();
+    meta.error = Some(code.to_string());
+    let _ = moving.save(&meta);
 }
 
 /// Makes a file with mode 0600 and writes `bytes` to it.
