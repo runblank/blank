@@ -14427,6 +14427,61 @@ mod macos {
         c5_ended(blank::cloud::EndedReason::NoSeat, c5_idle(), window, cx)
     }
 
+    fn c5_closed_teammate(window: &mut Window, cx: &mut App) -> AnyView {
+        c5_ended(
+            blank::cloud::EndedReason::ClosedTeammate,
+            c5_idle(),
+            window,
+            cx,
+        )
+    }
+
+    fn c5_closed_owner(window: &mut Window, cx: &mut App) -> AnyView {
+        c5_ended(
+            blank::cloud::EndedReason::ClosedOwner,
+            c5_idle(),
+            window,
+            cx,
+        )
+    }
+
+    fn c5_other_version(window: &mut Window, cx: &mut App) -> AnyView {
+        c5_ended(
+            blank::cloud::EndedReason::OtherVersion,
+            c5_idle(),
+            window,
+            cx,
+        )
+    }
+
+    fn c5_update_loading(window: &mut Window, cx: &mut App) -> AnyView {
+        c5_ended(
+            blank::cloud::EndedReason::OtherVersion,
+            UpdateStatus {
+                phase: UpdatePhase::Downloading {
+                    version: sample_update_version(),
+                },
+                restarting: false,
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn c5_update_ready(window: &mut Window, cx: &mut App) -> AnyView {
+        c5_ended(
+            blank::cloud::EndedReason::OtherVersion,
+            UpdateStatus {
+                phase: UpdatePhase::Ready {
+                    version: sample_update_version(),
+                },
+                restarting: false,
+            },
+            window,
+            cx,
+        )
+    }
+
     fn c5_scenes() -> Vec<Scene> {
         let full = (1440.0, 900.0);
         vec![
@@ -14457,6 +14512,42 @@ mod macos {
             Scene {
                 name: "window-cloud-ended-no-seat",
                 size: full,
+                build: c5_no_seat,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-ended-closed-teammate",
+                size: full,
+                build: c5_closed_teammate,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-ended-closed-owner",
+                size: full,
+                build: c5_closed_owner,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-ended-other-version",
+                size: full,
+                build: c5_other_version,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-update-loading",
+                size: full,
+                build: c5_update_loading,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-update-ready",
+                size: full,
+                build: c5_update_ready,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-ended-no-seat-small",
+                size: (640.0, 420.0),
                 build: c5_no_seat,
                 hover: None,
             },
