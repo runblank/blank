@@ -1151,6 +1151,8 @@ pub struct CloudUi {
     _invite_email_events: Option<Subscription>,
     invite_send: FocusHandle,
     invite_cancel: FocusHandle,
+    removing: bool,
+    focus_remove: bool,
 }
 
 impl CloudUi {
@@ -1214,6 +1216,8 @@ impl CloudUi {
             _invite_email_events: None,
             invite_send: cx.focus_handle().tab_stop(true),
             invite_cancel: cx.focus_handle().tab_stop(true),
+            removing: false,
+            focus_remove: false,
         }
     }
 
@@ -1372,6 +1376,9 @@ impl CloudUi {
                         ));
                     } else {
                         this.cloud.remove_confirm = Some(person_id.clone());
+                        this.cloud.people_error = false;
+                        this.cloud.removing = false;
+                        this.cloud.focus_remove = true;
                         cx.notify();
                     }
                 },
@@ -1622,15 +1629,20 @@ impl CloudUi {
             CloudOutcomeKind::InviteFailed => self.invite_failed(InviteProblem::Failed),
             CloudOutcomeKind::InviteCancelled => {
                 self.remove_confirm = None;
+                self.removing = false;
                 self.people_error = false;
                 self.pending_toast = Some("Invite cancelled.".to_string());
             }
             CloudOutcomeKind::PersonRemoved(name) => {
                 self.remove_confirm = None;
+                self.removing = false;
                 self.people_error = false;
                 self.pending_toast = Some(format!("{name} was removed."));
             }
-            CloudOutcomeKind::PersonRemoveFailed => self.people_error = true,
+            CloudOutcomeKind::PersonRemoveFailed => {
+                self.people_error = true;
+                self.removing = false;
+            }
         }
     }
 
@@ -2038,6 +2050,58 @@ impl CloudUi {
                     )
                     .child(invite),
             );
+        }
+        let people = self
+            .snapshot
+            .people
+            .as_ref()
+            .map(|people| people.people.clone())
+            .unwrap_or_default();
+        for person in people {
+            let colors = cx.theme().colors;
+            let mut line = div().flex().items_center().gap(px(8.0)).flex_wrap();
+            let name = person.name.as_deref().filter(|name| !name.is_empty());
+            match name {
+                Some(name) => {
+                    line = line
+                        .child(
+                            div()
+                                .text_strong()
+                                .text_color(colors.ink)
+                                .child(name.to_string()),
+                        )
+                        .child(
+                            div()
+                                .text_body()
+                                .text_color(colors.soft)
+                                .child(person.email.clone()),
+                        );
+                }
+                None => {
+                    line = line.child(
+                        div()
+                            .text_strong()
+                            .text_color(colors.ink)
+                            .child(person.email.clone()),
+                    );
+                }
+            }
+            match person.state {
+                blank_client::PersonState::Owner => {
+                    line = line.child(person_badge("Admin", colors));
+                }
+                blank_client::PersonState::Invited => {
+                    line = line.child(person_badge("Invited", colors));
+                }
+                blank_client::PersonState::Here => {}
+            }
+            let mut row = row_base(cx).child(div().flex().flex_1().min_w_0().child(line));
+            if person.state != blank_client::PersonState::Owner
+                && let Some(menu) = self.people_menus.get(&person.id)
+            {
+                row = row.child(div().flex_none().child(menu.menu.clone()));
+            }
+            section = section.child(row);
         }
         section
     }
@@ -2533,6 +2597,23 @@ fn focus_button(
             gpui::transparent_black()
         })
         .child(button)
+}
+
+/// A small bordered label such as `Admin` or `Invited` beside a person's name.
+fn person_badge(text: &str, colors: blank_theme::ThemeColors) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .px(px(6.0))
+        .py(px(1.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(colors.edge)
+        .text_meta()
+        .text_color(colors.soft)
+        .whitespace_nowrap()
+        .child(text.to_string())
 }
 
 /// One choice for each hour of the day, written as a person reads the clock.
