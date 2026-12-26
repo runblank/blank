@@ -39,7 +39,7 @@ use crate::{
     list::{ListEvent, ListNotice, ListView, page_count},
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
     page::{PageEvent, PageView},
-    plan::{Prices, UpgradeState},
+    plan::{PaymentState, Prices, UpgradeState},
     settings::{
         AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsValues, SettingsView,
         SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
@@ -1344,6 +1344,78 @@ impl BlankWindow {
     /// Closes the upgrade page and shows Settings again. Does nothing when it is closed.
     pub fn close_upgrade(&mut self, cx: &mut Context<Self>) {
         if self.upgrade.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Tells the window the prices for Cloud. Once they are known and the upgrade is
+    /// offered, Settings shows its Plan part and the upgrade page can open.
+    pub fn set_prices(&mut self, prices: Prices, cx: &mut Context<Self>) {
+        self.prices = Some(prices);
+        if !prices.open {
+            self.upgrade = None;
+        } else if let Some(open) = &self.upgrade {
+            let state = UpgradeState {
+                prices,
+                seats: prices.clamp_seats(open.state.seats),
+                payment: open.state.payment,
+            };
+            self.show_upgrade_state(state, cx);
+        }
+        self.refresh_settings(cx);
+        cx.notify();
+    }
+
+    /// Sets the number of seats on the open upgrade page, within what the prices allow.
+    pub fn set_upgrade_seats(&mut self, seats: u32, cx: &mut Context<Self>) {
+        if let Some(open) = &self.upgrade {
+            let state = UpgradeState {
+                seats: open.state.prices.clamp_seats(seats),
+                ..open.state
+            };
+            self.show_upgrade_state(state, cx);
+        }
+    }
+
+    /// Shows the upgrade page waiting for the payment in the browser.
+    pub fn show_upgrade_waiting(&mut self, cx: &mut Context<Self>) {
+        if let Some(open) = &self.upgrade {
+            let state = UpgradeState {
+                payment: PaymentState::Waiting,
+                ..open.state
+            };
+            self.show_upgrade_state(state, cx);
+        }
+    }
+
+    /// Brings the upgrade page back from waiting as it was, with no problem line.
+    pub fn finish_upgrade_waiting(&mut self, cx: &mut Context<Self>) {
+        if let Some(open) = &self.upgrade {
+            let state = UpgradeState {
+                payment: PaymentState::Ready,
+                ..open.state
+            };
+            self.show_upgrade_state(state, cx);
+        }
+    }
+
+    /// Brings the upgrade page back from waiting with the line that the payment page
+    /// could not be opened.
+    pub fn fail_upgrade_payment(&mut self, cx: &mut Context<Self>) {
+        if let Some(open) = &self.upgrade {
+            let state = UpgradeState {
+                payment: PaymentState::Unreachable,
+                ..open.state
+            };
+            self.show_upgrade_state(state, cx);
+        }
+    }
+
+    /// Shows `state` on the open upgrade page and keeps it as the window's own.
+    fn show_upgrade_state(&mut self, state: UpgradeState, cx: &mut Context<Self>) {
+        if let Some(open) = &mut self.upgrade {
+            open.state = state;
+            open.view.update(cx, |view, cx| view.show(state, cx));
             cx.notify();
         }
     }
