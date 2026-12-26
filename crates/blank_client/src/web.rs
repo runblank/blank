@@ -405,7 +405,7 @@ impl Machine {
     }
 
     /// The place to talk to now, asking for one when there is none or it is near its end.
-    pub async fn place(&self) -> Result<Place, WebError> {
+    async fn place(&self) -> Result<Place, WebError> {
         if let Some(place) = self.kept_place() {
             return Ok(place);
         }
@@ -424,7 +424,7 @@ impl Machine {
 
     /// Another place after the machine refused `failed`, unless another caller has
     /// already put a new one in.
-    pub async fn fresh_after(&self, failed: &str) -> Result<Place, WebError> {
+    async fn fresh_after(&self, failed: &str) -> Result<Place, WebError> {
         if let Some(place) = lock(&self.inner.place).as_ref()
             && place.pass != failed
         {
@@ -476,7 +476,7 @@ fn pass_error(answer: PassAnswer) -> WebError {
 }
 
 impl Method {
-    pub fn reqwest(self) -> HttpMethod {
+    fn reqwest(self) -> HttpMethod {
         match self {
             Method::Get => HttpMethod::GET,
             Method::Post => HttpMethod::POST,
@@ -488,7 +488,7 @@ impl Method {
 }
 
 /// The HTTP client for small questions and fetches.
-pub fn async_client(timeouts: Timeouts) -> Result<reqwest::Client, WebError> {
+fn async_client(timeouts: Timeouts) -> Result<reqwest::Client, WebError> {
     reqwest::Client::builder()
         .connect_timeout(timeouts.connect)
         .redirect(reqwest::redirect::Policy::none())
@@ -497,11 +497,7 @@ pub fn async_client(timeouts: Timeouts) -> Result<reqwest::Client, WebError> {
 }
 
 /// The address of `path` on `base`, with `query` pairs percent-encoded.
-pub fn join_url(
-    base: &str,
-    path: &str,
-    query: &[(String, String)],
-) -> Result<reqwest::Url, WebError> {
+fn join_url(base: &str, path: &str, query: &[(String, String)]) -> Result<reqwest::Url, WebError> {
     let mut url = reqwest::Url::parse(base).map_err(|_| WebError::NoConnection)?;
     if !allowed(url.as_str()) {
         return Err(WebError::NoConnection);
@@ -518,14 +514,14 @@ pub fn join_url(
 }
 
 /// Whether a header asks for something only the caller may set.
-pub fn reserved_header(name: &str) -> bool {
+fn reserved_header(name: &str) -> bool {
     ["origin", "authorization", "cookie", "host"]
         .iter()
         .any(|reserved| name.eq_ignore_ascii_case(reserved))
 }
 
 /// Adds a caller's headers and, for a machine, its pass and cookie, and never an Origin.
-pub fn add_headers(
+fn add_headers(
     mut builder: reqwest::RequestBuilder,
     headers: &[(String, String)],
     place: Option<&Place>,
@@ -545,7 +541,7 @@ pub fn add_headers(
 }
 
 /// One header as text, when present and readable.
-pub fn header_text(headers: &HeaderMap, name: HeaderName) -> Option<String> {
+fn header_text(headers: &HeaderMap, name: HeaderName) -> Option<String> {
     headers
         .get(name)
         .and_then(|value| value.to_str().ok())
@@ -553,12 +549,12 @@ pub fn header_text(headers: &HeaderMap, name: HeaderName) -> Option<String> {
 }
 
 /// A whole number in one header, when present and whole.
-pub fn header_u64(headers: &HeaderMap, name: HeaderName) -> Option<u64> {
+fn header_u64(headers: &HeaderMap, name: HeaderName) -> Option<u64> {
     header_text(headers, name).and_then(|text| text.trim().parse::<u64>().ok())
 }
 
 /// The code an error answer names, when it names one.
-pub fn code_of(json: Option<&Value>) -> String {
+fn code_of(json: Option<&Value>) -> String {
     json.and_then(|value| value.get("error"))
         .and_then(|code| code.as_str())
         .map(str::to_string)
@@ -566,17 +562,17 @@ pub fn code_of(json: Option<&Value>) -> String {
 }
 
 /// Sets the stop on drop unless disarmed, so a dropped future also stops its work.
-pub struct StopGuard {
+struct StopGuard {
     stop: Stop,
     armed: bool,
 }
 
 impl StopGuard {
-    pub fn new(stop: Stop) -> StopGuard {
+    fn new(stop: Stop) -> StopGuard {
         StopGuard { stop, armed: true }
     }
 
-    pub fn disarm(&mut self) {
+    fn disarm(&mut self) {
         self.armed = false;
     }
 }
@@ -590,7 +586,7 @@ impl Drop for StopGuard {
 }
 
 /// The runtime one call runs on, on a thread of its own.
-pub fn runtime() -> Result<tokio::runtime::Runtime, WebError> {
+fn runtime() -> Result<tokio::runtime::Runtime, WebError> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -598,7 +594,7 @@ pub fn runtime() -> Result<tokio::runtime::Runtime, WebError> {
 }
 
 /// Runs `work` on a thread of its own and waits for what it returns.
-pub async fn in_thread<T: Send + 'static>(
+async fn in_thread<T: Send + 'static>(
     name: &'static str,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
@@ -615,7 +611,7 @@ pub async fn in_thread<T: Send + 'static>(
 }
 
 /// Waits until `stop` is asked, looking every 25 milliseconds.
-pub async fn wait_stopped(stop: &Stop) {
+async fn wait_stopped(stop: &Stop) {
     if stop.is_stopped() {
         return;
     }
@@ -628,14 +624,14 @@ pub async fn wait_stopped(stop: &Stop) {
 }
 
 /// What waiting for one step of work ended with.
-pub enum Step<T> {
+enum Step<T> {
     Done(T),
     TimedOut,
     Stopped,
 }
 
 /// Waits for `future`, at most `limit`, unless `stop` is asked first.
-pub async fn wait_future<F: std::future::Future>(
+async fn wait_future<F: std::future::Future>(
     stop: &Stop,
     limit: Duration,
     future: F,
@@ -653,7 +649,7 @@ pub async fn wait_future<F: std::future::Future>(
 const MAX_ANSWER: usize = 1024 * 1024;
 
 /// Reads a small JSON answer, turning a refusal or a too-long wait into its error.
-pub async fn read_answer(
+async fn read_answer(
     mut response: reqwest::Response,
     stop: &Stop,
     silent: Duration,
@@ -778,7 +774,7 @@ impl Machine {
 const PROGRESS_STEP: Duration = Duration::from_millis(100);
 
 /// A temporary file beside its place, removed on drop unless it was moved in.
-pub struct TempFile {
+struct TempFile {
     path: PathBuf,
     armed: bool,
 }
@@ -792,7 +788,7 @@ impl Drop for TempFile {
 }
 
 /// What hears how far a file is, at most ten times a second and once at the end.
-pub struct Reporter {
+struct Reporter {
     report: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
     last: Option<Instant>,
     last_done: u64,
@@ -815,13 +811,13 @@ impl Reporter {
         }
     }
 
-    pub fn with_total(report: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>, total: u64) -> Reporter {
+    fn with_total(report: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>, total: u64) -> Reporter {
         let mut reporter = Reporter::new(report);
         reporter.latest_total = total;
         reporter
     }
 
-    pub fn step(&mut self, done: u64, total: u64) {
+    fn step(&mut self, done: u64, total: u64) {
         self.latest_done = done;
         self.latest_total = total;
         let Some(report) = &self.report else {
@@ -837,7 +833,7 @@ impl Reporter {
         }
     }
 
-    pub fn finish(&mut self) {
+    fn finish(&mut self) {
         if self.finished {
             return;
         }
@@ -854,7 +850,7 @@ impl Reporter {
 }
 
 /// Maps a local disk error to the error the app has words for.
-pub fn map_io(error: io::Error) -> WebError {
+fn map_io(error: io::Error) -> WebError {
     if error.kind() == io::ErrorKind::StorageFull
         || matches!(error.raw_os_error(), Some(28) | Some(69))
     {
@@ -865,7 +861,7 @@ pub fn map_io(error: io::Error) -> WebError {
 }
 
 /// A whole number of bytes as lowercase hex.
-pub fn hex(bytes: &[u8]) -> String {
+fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut text = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -875,7 +871,7 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 
 /// Whether two answers describe the same whole file.
-pub fn same_file(
+fn same_file(
     old_etag: Option<&str>,
     new_etag: Option<&str>,
     old_total: Option<u64>,
@@ -895,12 +891,12 @@ pub fn same_file(
 }
 
 /// The content length a response names.
-pub fn content_length(headers: &HeaderMap) -> Option<u64> {
+fn content_length(headers: &HeaderMap) -> Option<u64> {
     header_u64(headers, CONTENT_LENGTH)
 }
 
 /// The start, last byte and whole length in `Content-Range`.
-pub fn content_range(headers: &HeaderMap) -> Option<(u64, u64, Option<u64>)> {
+fn content_range(headers: &HeaderMap) -> Option<(u64, u64, Option<u64>)> {
     let text = header_text(headers, CONTENT_RANGE)?;
     let rest = text.trim().strip_prefix("bytes ")?;
     let (range, total) = rest.split_once('/')?;
@@ -916,7 +912,7 @@ pub fn content_range(headers: &HeaderMap) -> Option<(u64, u64, Option<u64>)> {
 }
 
 /// How long to wait after `failed` tries in a row, as a line waits.
-pub fn backoff_wait(waits: &Waits, failed: usize) -> Duration {
+fn backoff_wait(waits: &Waits, failed: usize) -> Duration {
     use rand::RngExt as _;
     let base = waits.backoff[failed.min(waits.backoff.len() - 1)];
     let roll = rand::rng().random::<f64>();
@@ -928,7 +924,7 @@ pub fn backoff_wait(waits: &Waits, failed: usize) -> Duration {
 static TEMP_SERIAL: AtomicU64 = AtomicU64::new(0);
 
 /// A fetch into a temporary file beside its place.
-pub struct Download {
+struct Download {
     pub to: PathBuf,
     pub if_none_match: Option<String>,
     sha256: Option<String>,
@@ -936,21 +932,21 @@ pub struct Download {
     pub waits: Waits,
     pub timeouts: Timeouts,
     pub stop: Stop,
-    pub temp: Option<TempFile>,
-    pub file: Option<File>,
-    pub offset: u64,
-    pub best: u64,
-    pub total: Option<u64>,
+    temp: Option<TempFile>,
+    file: Option<File>,
+    offset: u64,
+    best: u64,
+    total: Option<u64>,
     pub etag: Option<String>,
-    pub hash: Option<Sha256>,
-    pub last_gain: Instant,
-    pub failed: usize,
-    pub received: bool,
-    pub reporter: Reporter,
+    hash: Option<Sha256>,
+    last_gain: Instant,
+    failed: usize,
+    received: bool,
+    reporter: Reporter,
 }
 
 impl Download {
-    pub fn new(request: &Fetch) -> Download {
+    fn new(request: &Fetch) -> Download {
         Download {
             to: request.to.clone(),
             if_none_match: request.if_none_match.clone(),
@@ -973,7 +969,7 @@ impl Download {
         }
     }
 
-    pub fn open_temp(&mut self) -> Result<(), WebError> {
+    fn open_temp(&mut self) -> Result<(), WebError> {
         if self.temp.is_some() {
             return Ok(());
         }
@@ -1006,7 +1002,7 @@ impl Download {
 
     /// Starts again from the first byte, keeping what says which file it is unless it is
     /// another file.
-    pub fn restart(&mut self, new_file: bool) -> Result<(), WebError> {
+    fn restart(&mut self, new_file: bool) -> Result<(), WebError> {
         if let Some(file) = &mut self.file {
             file.set_len(0).map_err(map_io)?;
             file.seek(SeekFrom::Start(0)).map_err(map_io)?;
@@ -1022,7 +1018,7 @@ impl Download {
         Ok(())
     }
 
-    pub fn write_chunk(&mut self, chunk: &[u8]) -> Result<(), WebError> {
+    fn write_chunk(&mut self, chunk: &[u8]) -> Result<(), WebError> {
         let file = self.file.as_mut().ok_or(WebError::WriteFailed)?;
         file.write_all(chunk).map_err(map_io)?;
         self.offset += chunk.len() as u64;
@@ -1037,7 +1033,7 @@ impl Download {
 }
 
 /// What one try's answer lets the download do.
-pub enum Prepare {
+enum Prepare {
     Unchanged { etag: Option<String> },
     Whole { total: u64 },
     Part { bytes: u64 },
@@ -1045,7 +1041,7 @@ pub enum Prepare {
 }
 
 impl Download {
-    pub fn prepare(&mut self, status: u16, headers: &HeaderMap) -> Result<Prepare, WebError> {
+    fn prepare(&mut self, status: u16, headers: &HeaderMap) -> Result<Prepare, WebError> {
         let new_etag = header_text(headers, ETAG);
         match status {
             304 => {
@@ -1122,14 +1118,14 @@ impl Download {
 }
 
 /// How one reading of a body ended.
-pub enum Try {
+enum Try {
     Done,
     Continue,
     Break,
 }
 
 impl Download {
-    pub async fn take_body(
+    async fn take_body(
         &mut self,
         mut response: reqwest::Response,
         bytes: u64,
@@ -1177,7 +1173,7 @@ impl Download {
         Ok(Try::Continue)
     }
 
-    pub fn finish(&mut self) -> Result<(), WebError> {
+    fn finish(&mut self) -> Result<(), WebError> {
         if let Some(mut file) = self.file.take() {
             file.flush().map_err(map_io)?;
         }
@@ -1220,11 +1216,7 @@ impl Drop for Download {
 
 /// Waits after a break, unless the fetch is stopped or has gone too long without a new
 /// byte.
-pub async fn after_break(
-    download: &mut Download,
-    stop: &Stop,
-    before: u64,
-) -> Result<(), WebError> {
+async fn after_break(download: &mut Download, stop: &Stop, before: u64) -> Result<(), WebError> {
     if download.best > before {
         download.failed = 0;
     }
@@ -1241,7 +1233,7 @@ pub async fn after_break(
 }
 
 /// Waits as many seconds as a machine that is opening says, capped by the stall.
-pub async fn wait_starting(
+async fn wait_starting(
     download: &mut Download,
     stop: &Stop,
     retry_after: u64,
@@ -1263,7 +1255,7 @@ pub async fn wait_starting(
 }
 
 /// Makes a fetch wait and try again for a reason that heals, once a byte has come.
-pub async fn recover_fetch(
+async fn recover_fetch(
     download: &mut Download,
     stop: &Stop,
     before: u64,
@@ -1491,13 +1483,13 @@ async fn fetch_plain_async(url: reqwest::Url, request: Fetch) -> Result<Fetched,
 }
 
 /// When the last piece of a send was taken and whether all of them were.
-pub struct SendTaken {
+struct SendTaken {
     last: Instant,
     finished: bool,
 }
 
 /// The pieces of a file, or a stretch of one, read only as the client takes them.
-pub struct SendStream {
+struct SendStream {
     file: File,
     remaining: u64,
     done: u64,
@@ -1552,7 +1544,7 @@ impl Stream for SendStream {
 }
 
 /// Waits for a send's answer while watching its pieces and the stop.
-pub async fn send_watching(
+async fn send_watching(
     stop: &Stop,
     local: &Mutex<Option<WebError>>,
     taken: &Mutex<SendTaken>,
