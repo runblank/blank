@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use blank_client::web::Machine;
+use blank_client::web::{Machine, Method, SendFile, Timeouts, WebError};
 use blank_core::file_field::file_parts;
 use blank_core::{Json, JsonMap, SheetRef, parse_json};
 use std::time::Instant;
@@ -377,6 +377,7 @@ struct Active {
 /// What this process knows about the Cloud workspace whose copies it keeps.
 struct Global {
     active: Option<Active>,
+    epoch: u64,
     revisions: HashMap<String, u64>,
     uploads: HashMap<String, Upload>,
 }
@@ -384,6 +385,7 @@ struct Global {
 static STATE: LazyLock<Mutex<Global>> = LazyLock::new(|| {
     Mutex::new(Global {
         active: None,
+        epoch: 0,
         revisions: HashMap::new(),
         uploads: HashMap::new(),
     })
@@ -400,6 +402,7 @@ fn lock() -> MutexGuard<'static, Global> {
 /// Starts keeping copies for `workspace` in `state_folder`, talking to `machine`. Removes
 /// copies that are old or over the room all may take. Returns at once.
 pub fn configure(state_folder: &Path, workspace: &str, machine: Machine) {
+    lock().epoch = lock().epoch.wrapping_add(1);
     if !state_folder.is_dir() {
         tracing::warn!("the state folder is not there for Cloud files");
         return;
@@ -426,7 +429,9 @@ pub fn configure(state_folder: &Path, workspace: &str, machine: Machine) {
 
 /// Stops keeping copies for any workspace. The copies on disk stay.
 pub fn clear() {
-    lock().active = None;
+    let mut state = lock();
+    state.epoch = state.epoch.wrapping_add(1);
+    state.active = None;
 }
 
 /// Whether this computer is keeping Cloud copies right now.
@@ -610,4 +615,138 @@ pub fn upload_status(value: &str) -> UploadStatus {
         offline_since: upload.offline_since,
         running: upload.running,
     }
+}
+
+/// What the worker needs to send a file.
+fn upload_request(file: &CloudFile, version: &str) -> Option<SendFile> {
+    let length = fs::metadata(&file.data).ok()?.len();
+    Some(
+        SendFile::new(Method::Put, "/files", &file.data, 0, length)
+            .query("protocol", "1")
+            .query("sheet", &file.at.kind)
+            .query("key", &file.at.key)
+            .query("value", &file.value)
+            .header("If-Match", &format!("\"{version}\""))
+            .timeouts(Timeouts {
+                connect: Duration::from_secs(10),
+                silent: Duration::from_secs(60),
+            }),
+    )
+}
+
+/// Tells what a refused or broken send means. `None` means try again later.
+fn upload_failure(error: &WebError) -> Option<UploadResult> {
+    match error {
+        WebError::NoConnection | WebError::Starting { .. } | WebError::WriteFailed => None,
+        WebError::Refused { status, .. } => Some(match *status {
+            412 => UploadResult::Changed,
+            403 => UploadResult::ReadOnly,
+            404 => UploadResult::NoFile,
+            507 => UploadResult::Full,
+            _ => UploadResult::Other,
+        }),
+        WebError::Full => Some(UploadResult::Full),
+        _ => Some(UploadResult::Other),
+    }
+}
+
+/// Runs one file's send until the machine has the newest copy or the attempt fails.
+fn upload_worker(file: CloudFile, epoch: u64) {
+    loop {
+        {
+            let state = lock();
+            let still = state.epoch == epoch
+                && state
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.workspace == file.workspace);
+            if !still {
+                return;
+            }
+        }
+        let meta = read_meta(&file.data);
+        let Some(version) = meta.version.clone().filter(|_| meta.unsent) else {
+            finish_upload(&file, UploadResult::Other);
+            return;
+        };
+        let Some(request) = upload_request(&file, &version) else {
+            finish_upload(&file, UploadResult::Other);
+            return;
+        };
+        let sent_revision = revision_of(&file.value);
+        let answer = blank_client::block_on(async { file.machine.send(request).await });
+        match answer {
+            Ok(answer) => {
+                let Some(new_version) = answer
+                    .json
+                    .as_ref()
+                    .and_then(|json| json.get("version"))
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string)
+                else {
+                    finish_upload(&file, UploadResult::Other);
+                    return;
+                };
+                let newer = revision_of(&file.value) > sent_revision;
+                let mut next = read_meta(&file.data);
+                next.version = Some(new_version.clone());
+                next.opened = now_secs();
+                next.at = Some(file.at.clone());
+                next.unsent = newer;
+                if write_meta(&file.data, &next).is_err() {
+                    finish_upload(&file, UploadResult::Other);
+                    return;
+                }
+                if newer {
+                    continue;
+                }
+                finish_upload(
+                    &file,
+                    UploadResult::Done {
+                        version: new_version,
+                    },
+                );
+                return;
+            }
+            Err(error) => match upload_failure(&error) {
+                None => {
+                    lock()
+                        .uploads
+                        .entry(file.value.clone())
+                        .or_default()
+                        .offline_since
+                        .get_or_insert_with(Instant::now);
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+                Some(result) => {
+                    finish_upload(&file, result);
+                    return;
+                }
+            },
+        }
+    }
+}
+
+/// Starts sending a changed copy to its machine, unless one is under way.
+pub fn start_sending(file: &CloudFile) -> bool {
+    let mut state = lock();
+    let Some(active) = &state.active else {
+        return false;
+    };
+    if active.workspace != file.workspace {
+        return false;
+    }
+    let epoch = state.epoch;
+    let upload = state.uploads.entry(file.value.clone()).or_default();
+    if upload.running {
+        return true;
+    }
+    upload.running = true;
+    upload.result = None;
+    upload.offline_since = None;
+    let file = file.clone();
+    std::thread::Builder::new()
+        .name("blank-cloud-send".to_string())
+        .spawn(move || upload_worker(file, epoch))
+        .is_ok()
 }
