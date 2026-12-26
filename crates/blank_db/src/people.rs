@@ -245,7 +245,156 @@ async fn name_login(
     Ok(())
 }
 
+/// Takes a login off Postgres: it can no longer log in and its open connections end.
+async fn close_login(tx: &mut Transaction<'_, Postgres>, login: &str) -> anyhow::Result<()> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)")
+            .bind(login)
+            .fetch_one(&mut **tx)
+            .await
+            .context("look for the login")?;
+    if exists {
+        sqlx::query("SET LOCAL ROLE org")
+            .execute(&mut **tx)
+            .await
+            .context("switch to org to close the login")?;
+        sqlx::query(AssertSqlSafe(format!(
+            "ALTER ROLE {} NOLOGIN",
+            quote_identifier(login)
+        )))
+        .execute(&mut **tx)
+        .await
+        .context("close the person's login")?;
+        sqlx::query("RESET ROLE")
+            .execute(&mut **tx)
+            .await
+            .context("switch back from org")?;
+        sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1 AND pid <> pg_backend_pid()")
+            .bind(login)
+            .fetch_all(&mut **tx)
+            .await
+            .context("end the person's open connections")?;
+    }
+    Ok(())
+}
 impl Database {
+    /// Makes the people besides the owner be exactly `emails`, and answers the logins taken off.
+    pub fn set_team(
+        &self,
+        emails: &[String],
+    ) -> impl Future<Output = anyhow::Result<Vec<String>>> + Send + 'static {
+        let db = self.clone();
+        let raw = emails.to_vec();
+        self.run(async move {
+            let mut wanted: Vec<String> = Vec::new();
+            for email in &raw {
+                let email = clean_email(email)?;
+                if !wanted.contains(&email) {
+                    wanted.push(email);
+                }
+            }
+            let mut tx = db.inner.admin.begin().await.context("begin changing the team")?;
+            lock_people(&mut tx).await?;
+            let owner: Option<String> =
+                sqlx::query_scalar("SELECT lower(email) FROM blank_core.owner WHERE id")
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .context("read the owner's email")?
+                    .flatten();
+            wanted.retain(|email| owner.as_deref() != Some(email.as_str()));
+            let active: Vec<(String, String)> = sqlx::query_as(
+                "SELECT login, email FROM blank_core.people WHERE left_at IS NULL FOR UPDATE",
+            )
+            .fetch_all(&mut *tx)
+            .await
+            .context("read the people here")?;
+            let mut removed = Vec::new();
+            let mut present = HashSet::new();
+            for (login, email) in &active {
+                if wanted.contains(email) {
+                    present.insert(email.clone());
+                    continue;
+                }
+                sqlx::query("UPDATE blank_core.people SET left_at = now() WHERE login = $1")
+                    .bind(login)
+                    .execute(&mut *tx)
+                    .await
+                    .context("keep when the person left")?;
+                close_login(&mut tx, login).await?;
+                removed.push(login.clone());
+            }
+            for email in wanted.iter().filter(|email| !present.contains(*email)) {
+                let left: Option<String> = sqlx::query_scalar(
+                    "SELECT login FROM blank_core.people WHERE email = $1 AND left_at IS NOT NULL ORDER BY left_at DESC LIMIT 1 FOR UPDATE",
+                )
+                .bind(email)
+                .fetch_optional(&mut *tx)
+                .await
+                .context("look for a person who left")?;
+                if let Some(login) = left {
+                    let exists: bool =
+                        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)")
+                            .bind(&login)
+                            .fetch_one(&mut *tx)
+                            .await
+                            .context("look for the login")?;
+                    if exists {
+                        sqlx::query("SET LOCAL ROLE org")
+                            .execute(&mut *tx)
+                            .await
+                            .context("switch to org to let the login back")?;
+                        sqlx::query(AssertSqlSafe(format!(
+                            "ALTER ROLE {} LOGIN",
+                            quote_identifier(&login)
+                        )))
+                        .execute(&mut *tx)
+                        .await
+                        .context("let the person come back")?;
+                        sqlx::query("RESET ROLE")
+                            .execute(&mut *tx)
+                            .await
+                            .context("switch back from org")?;
+                    } else {
+                        make_login(&mut tx, &login, email).await?;
+                    }
+                    sqlx::query(
+                        "UPDATE blank_core.people SET left_at = NULL, invited_at = now() WHERE login = $1",
+                    )
+                    .bind(&login)
+                    .execute(&mut *tx)
+                    .await
+                    .context("bring the person back")?;
+                } else {
+                    let taken: HashSet<String> = sqlx::query_scalar::<_, String>(
+                        "SELECT rolname::text FROM pg_roles UNION SELECT word FROM pg_get_keywords() WHERE catcode = 'R' UNION VALUES ('public'), ('none')",
+                    )
+                    .fetch_all(&mut *tx)
+                    .await
+                    .context("read the login names Postgres keeps")?
+                    .into_iter()
+                    .collect();
+                    let login = login_name(email, &taken);
+                    make_login(&mut tx, &login, email).await?;
+                    sqlx::query("INSERT INTO blank_core.people (login, email) VALUES ($1, $2)")
+                        .bind(&login)
+                        .bind(email)
+                        .execute(&mut *tx)
+                        .await
+                        .context("invite the person")?;
+                }
+            }
+            tx.commit().await.context("commit changing the team")?;
+            for login in &removed {
+                let slot = db.inner.people.lock().unwrap().remove(login);
+                if let Some(slot) = slot
+                    && let Some(lease) = slot.lease.upgrade()
+                {
+                    lease.pool.close().await;
+                }
+            }
+            Ok(removed)
+        })
+    }
     /// What Postgres says of every login named, all asked in one question.
     pub fn standings(
         &self,
