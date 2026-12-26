@@ -1231,6 +1231,62 @@ pub fn restore_database(
     Ok(())
 }
 
+struct RemoveDirOnDrop(PathBuf);
+
+impl Drop for RemoveDirOnDrop {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn check_destination(workspace: &Path) -> Result<(), CopyError> {
+    match fs::metadata(workspace) {
+        Ok(meta) if meta.is_dir() => {
+            let entries = fs::read_dir(workspace).map_err(|error| {
+                CopyError::Failed(format!("look at {}: {error}", workspace.display()))
+            })?;
+            if entries.into_iter().next().is_some() {
+                Err(CopyError::NotEmpty(workspace.to_path_buf()))
+            } else {
+                Ok(())
+            }
+        }
+        Ok(_) => Err(CopyError::NotEmpty(workspace.to_path_buf())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CopyError::Failed(format!(
+            "look at {}: {error}",
+            workspace.display()
+        ))),
+    }
+}
+
+/// Brings a copy back into a workspace folder that does not exist or is empty.
+pub fn restore_copy(
+    copy_path: &Path,
+    workspace: &Path,
+    install_dir: &Path,
+    max_bytes: u64,
+    stop: &CopyStop,
+    mut progress: impl FnMut(CopyProgress),
+) -> Result<CopyManifest, CopyError> {
+    check_destination(workspace)?;
+    let staging = temp_beside(workspace, "restore")?;
+    let manifest = unpack_copy(copy_path, &staging, max_bytes, stop, &mut progress)?;
+    let _cleanup = RemoveDirOnDrop(staging.clone());
+    restore_database(&staging, install_dir, stop, &mut progress)?;
+    check_stop(stop)?;
+    fs::remove_dir_all(staging.join(".copy"))
+        .map_err(|error| CopyError::Failed(format!("clean the building folder: {error}")))?;
+    check_destination(workspace)?;
+    if workspace.exists() {
+        fs::remove_dir(workspace)
+            .map_err(|error| CopyError::Failed(format!("clear the empty folder: {error}")))?;
+    }
+    fs::rename(&staging, workspace)
+        .map_err(|error| CopyError::Failed(format!("move the workspace into place: {error}")))?;
+    Ok(manifest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
