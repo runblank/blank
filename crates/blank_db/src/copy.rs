@@ -1544,7 +1544,6 @@ fn restore_database(
     Ok(())
 }
 
-#[allow(dead_code)]
 enum Tok {
     Word(String),
     Quoted(String),
@@ -1673,7 +1672,7 @@ async fn verify_restored(
     if let Some(extra) = actual.difference(&expected).next() {
         return Err(CopyError::Mismatch(format!("role {extra} is extra")));
     }
-    check_memberships(&mut conn, text).await
+    check_memberships(&mut conn, &statements).await
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1686,53 +1685,39 @@ struct Membership {
     set: bool,
 }
 
-fn take_ident(text: &str) -> Option<(String, &str)> {
-    let text = text.trim_start();
-    if let Some(rest) = text.strip_prefix('"') {
-        let mut name = String::new();
-        let mut chars = rest.char_indices();
-        while let Some((index, ch)) = chars.next() {
-            if ch == '"' {
-                if rest[index + 1..].starts_with('"') {
-                    chars.next();
-                    name.push('"');
-                } else {
-                    return Some((name, &rest[index + 1..]));
-                }
-            } else {
-                name.push(ch);
-            }
-        }
-        return None;
-    }
-    let end = text
-        .find(|ch: char| ch.is_whitespace() || ch == ',')
-        .unwrap_or(text.len());
-    (end > 0).then(|| (text[..end].to_ascii_lowercase(), &text[end..]))
+fn next_ident(tokens: &[Tok], at: &mut usize) -> Result<String, CopyError> {
+    let name = tokens
+        .get(*at)
+        .and_then(Tok::ident)
+        .ok_or_else(|| CopyError::Mismatch("roles.sql has an unreadable grant".to_string()))?;
+    *at += 1;
+    Ok(name)
 }
 
-fn take_flag(rest: &str, default: bool) -> (bool, &str) {
-    let rest = rest.trim_start();
-    for (word, value) in [("TRUE", true), ("FALSE", false), ("OPTION", default)] {
-        if let Some(after) = rest.strip_prefix(word) {
-            return (value, after.trim_start());
-        }
-    }
-    (default, rest)
+fn take_grant_flag(tokens: &[Tok], at: &mut usize, default: bool) -> bool {
+    let value = match tokens.get(*at) {
+        Some(token) if token.keyword("TRUE") || token.keyword("OPTION") => true,
+        Some(token) if token.keyword("FALSE") => false,
+        _ => return default,
+    };
+    *at += 1;
+    value
 }
 
-fn parse_memberships(sql: &str) -> Result<Vec<Membership>, CopyError> {
+fn parse_memberships(statements: &[Vec<Tok>]) -> Result<Vec<Membership>, CopyError> {
     let bad = || CopyError::Mismatch("roles.sql has an unreadable grant".to_string());
     let mut out = Vec::new();
-    for line in sql.lines() {
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("GRANT ") else {
+    for tokens in statements {
+        if !tokens.first().is_some_and(|token| token.keyword("GRANT")) {
             continue;
-        };
-        let body = rest.strip_suffix(';').ok_or_else(bad)?;
-        let (role, rest) = take_ident(body).ok_or_else(bad)?;
-        let rest = rest.trim_start().strip_prefix("TO ").ok_or_else(bad)?;
-        let (member, mut rest) = take_ident(rest).ok_or_else(bad)?;
+        }
+        let mut at = 1;
+        let role = next_ident(tokens, &mut at)?;
+        if !tokens.get(at).is_some_and(|token| token.keyword("TO")) {
+            return Err(bad());
+        }
+        at += 1;
+        let member = next_ident(tokens, &mut at)?;
         let mut m = Membership {
             role,
             member,
@@ -1741,25 +1726,26 @@ fn parse_memberships(sql: &str) -> Result<Vec<Membership>, CopyError> {
             inherit: true,
             set: true,
         };
-        loop {
-            rest = rest.trim_start();
-            if rest.is_empty() {
-                break;
-            }
-            if let Some(after) = rest.strip_prefix("WITH ") {
-                rest = after;
-            } else if let Some(after) = rest.strip_prefix(',') {
-                rest = after;
-            } else if let Some(after) = rest.strip_prefix("ADMIN") {
-                (m.admin, rest) = take_flag(after, true);
-            } else if let Some(after) = rest.strip_prefix("INHERIT") {
-                (m.inherit, rest) = take_flag(after, true);
-            } else if let Some(after) = rest.strip_prefix("SET") {
-                (m.set, rest) = take_flag(after, true);
-            } else if let Some(after) = rest.strip_prefix("GRANTED BY ") {
-                let (grantor, left) = take_ident(after).ok_or_else(bad)?;
-                m.grantor = grantor;
-                rest = left;
+        while at < tokens.len() {
+            let token = &tokens[at];
+            if token.keyword("WITH") || matches!(token, Tok::Punct(',')) {
+                at += 1;
+            } else if token.keyword("ADMIN") {
+                at += 1;
+                m.admin = take_grant_flag(tokens, &mut at, true);
+            } else if token.keyword("INHERIT") {
+                at += 1;
+                m.inherit = take_grant_flag(tokens, &mut at, true);
+            } else if token.keyword("SET") {
+                at += 1;
+                m.set = take_grant_flag(tokens, &mut at, true);
+            } else if token.keyword("GRANTED") {
+                at += 1;
+                if !tokens.get(at).is_some_and(|token| token.keyword("BY")) {
+                    return Err(bad());
+                }
+                at += 1;
+                m.grantor = next_ident(tokens, &mut at)?;
             } else {
                 return Err(bad());
             }
@@ -1769,8 +1755,11 @@ fn parse_memberships(sql: &str) -> Result<Vec<Membership>, CopyError> {
     Ok(out)
 }
 
-async fn check_memberships(conn: &mut PgConnection, roles_sql: &str) -> Result<(), CopyError> {
-    let expected: HashSet<Membership> = parse_memberships(roles_sql)?.into_iter().collect();
+async fn check_memberships(
+    conn: &mut PgConnection,
+    statements: &[Vec<Tok>],
+) -> Result<(), CopyError> {
+    let expected: HashSet<Membership> = parse_memberships(statements)?.into_iter().collect();
     let rows: Vec<(String, String, String, bool, bool, bool)> = sqlx::query_as(
         "SELECT r.rolname, m.rolname, g.rolname, am.admin_option, am.inherit_option, am.set_option \
          FROM pg_catalog.pg_auth_members am \
