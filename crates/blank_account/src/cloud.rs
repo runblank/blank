@@ -419,6 +419,67 @@ impl Cloud {
         .await
     }
 
+    /// Asks for the page to pay on for `seats` seats in `time_zone`.
+    pub async fn checkout(
+        &self,
+        access: &str,
+        seats: u64,
+        time_zone: &str,
+    ) -> Result<Checkout, CallError> {
+        #[derive(Serialize)]
+        struct Ask<'a> {
+            seats: u64,
+            time_zone: &'a str,
+        }
+        let response = self
+            .builder(reqwest::Method::POST, "/v1/checkout", Some(access))?
+            .json(&Ask { seats, time_zone })
+            .send()
+            .await
+            .map_err(|_| CallError::Unreachable)?;
+        let mut answer: Checkout = read_call(response).await?;
+        answer.url = https_address(answer.url)?;
+        Ok(answer)
+    }
+
+    /// Asks for the page to pay on, renewing the kept account's access token once on 401.
+    pub async fn checkout_kept(
+        &self,
+        kept: &KeptAccount,
+        service: &Service,
+        seats: u64,
+        time_zone: &str,
+    ) -> Result<Checkout, CallError> {
+        kept_answer(kept, service, |access| async move {
+            self.checkout(&access, seats, time_zone).await
+        })
+        .await
+    }
+
+    /// What this account's plan is now.
+    pub async fn plan(&self, access: &str) -> Result<Plan, CallError> {
+        let response = self
+            .builder(reqwest::Method::GET, "/v1/plan", Some(access))?
+            .send()
+            .await
+            .map_err(|_| CallError::Unreachable)?;
+        read_call(response).await
+    }
+
+    /// What this account's plan is now, renewing the kept account's access token once on 401.
+    pub async fn plan_kept(
+        &self,
+        kept: &KeptAccount,
+        service: &Service,
+    ) -> Result<Plan, CallError> {
+        kept_answer(
+            kept,
+            service,
+            |access| async move { self.plan(&access).await },
+        )
+        .await
+    }
+
     /// The address of `path` on the service, when the service may be spoken to there.
     fn url(&self, path: &str) -> Result<String, CloudError> {
         let address = format!("{}{}", self.address.trim_end_matches('/'), path);
@@ -492,6 +553,20 @@ where
             call(access).await
         }
         other => other,
+    }
+}
+
+/// An address the app opens in the browser: https, and nothing else.
+fn https_address(address: String) -> Result<String, CallError> {
+    let url = reqwest::Url::parse(&address).map_err(|_| CallError::Other)?;
+    if url.scheme() == "https"
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+    {
+        Ok(address)
+    } else {
+        Err(CallError::Other)
     }
 }
 
