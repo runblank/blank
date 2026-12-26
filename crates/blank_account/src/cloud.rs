@@ -75,6 +75,34 @@ pub struct Me {
     pub workspace: Option<Workspace>,
 }
 
+/// What `/v1/pass` answers: where to connect and how to be let in. It has no `Debug` that
+/// prints the pass or cookie, so they are never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pass {
+    /// The workspace's id.
+    pub workspace: String,
+    /// The address of the machine that runs the workspace.
+    pub address: String,
+    /// The cookie the machine's host asks for, when it asks for one.
+    pub cookie: Option<String>,
+    /// The pass that lets the app in.
+    pub pass: String,
+    /// When the pass ends, in seconds since 1970.
+    pub ends: u64,
+}
+
+impl std::fmt::Debug for Pass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pass")
+            .field("workspace", &self.workspace)
+            .field("address", &self.address)
+            .field("cookie", &self.cookie.as_ref().map(|_| "<hidden>"))
+            .field("pass", &"<hidden>")
+            .field("ends", &self.ends)
+            .finish()
+    }
+}
+
 impl Default for Cloud {
     fn default() -> Cloud {
         Cloud::new()
@@ -129,6 +157,24 @@ impl Cloud {
             .http()?
             .get(address)
             .bearer_auth(access)
+            .send()
+            .await
+            .map_err(|_| CloudError::Unreachable)?;
+        read(response).await
+    }
+
+    /// Asks for a pass to `workspace` for this account.
+    pub async fn pass(&self, access: &str, workspace: &str) -> Result<Pass, CloudError> {
+        #[derive(Serialize)]
+        struct Ask<'a> {
+            workspace: &'a str,
+        }
+        let address = self.url("/v1/pass")?;
+        let response = self
+            .http()?
+            .post(address)
+            .bearer_auth(access)
+            .json(&Ask { workspace })
             .send()
             .await
             .map_err(|_| CloudError::Unreachable)?;

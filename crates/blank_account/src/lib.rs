@@ -5,6 +5,8 @@ mod cloud;
 mod kept;
 mod service;
 
-pub use cloud::{CLOUD_ADDRESS, Cloud, CloudError, Me, Prices, Role, Workspace, WorkspaceState};
+pub use cloud::{
+    CLOUD_ADDRESS, Cloud, CloudError, Me, Pass, Prices, Role, Workspace, WorkspaceState,
+};
 pub use kept::{AccessError, KeptAccount};
 pub use service::{Account, Broken, Renewal, Service, Started, Tokens};
