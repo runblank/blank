@@ -1053,3 +1053,77 @@ fn team_emails_of(people: &People) -> Vec<String> {
         .map(|person| person.email.clone())
         .collect()
 }
+
+/// The Settings view's state for the parts about a business on Cloud.
+pub struct CloudUi {
+    snapshot: CloudSettingsView,
+    seen_outcome: Option<u64>,
+    billing_error: bool,
+}
+
+impl CloudUi {
+    /// An empty Cloud part, ready to be given what the store knows.
+    pub fn new(_cx: &mut Context<crate::settings::SettingsView>) -> Self {
+        Self {
+            snapshot: CloudSettingsView::default(),
+            seen_outcome: None,
+            billing_error: false,
+        }
+    }
+
+    /// Whether the business is on Cloud.
+    pub fn on_cloud(&self) -> bool {
+        self.snapshot.on_cloud
+    }
+
+    /// Whether this person owns the business.
+    pub fn is_owner(&self) -> bool {
+        self.snapshot.is_owner
+    }
+
+    /// Whether the last try to open the billing page did not get through.
+    pub fn billing_failed(&self) -> bool {
+        self.billing_error
+    }
+
+    /// Takes what the store knows about the Cloud business and notes any finished action.
+    pub fn show_cloud(
+        &mut self,
+        snapshot: CloudSettingsView,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        self.snapshot = snapshot;
+        if let Some(outcome) = &self.snapshot.outcome {
+            let kind = outcome.kind.clone();
+            match self.seen_outcome {
+                None => self.seen_outcome = Some(outcome.seq),
+                Some(seen) if seen != outcome.seq => {
+                    self.seen_outcome = Some(outcome.seq);
+                    self.apply_outcome(kind, cx);
+                }
+                _ => {}
+            }
+        } else if self.seen_outcome.is_none() {
+            self.seen_outcome = Some(0);
+        }
+        cx.notify();
+    }
+
+    /// Acts on an action that finished, such as opening the billing page.
+    fn apply_outcome(
+        &mut self,
+        kind: CloudOutcomeKind,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        match kind {
+            CloudOutcomeKind::BillingFailed => self.billing_error = true,
+            CloudOutcomeKind::BillingReady(url) => {
+                self.billing_error = false;
+                if url.starts_with("https://") {
+                    cx.open_url(&url);
+                }
+            }
+            _ => {}
+        }
+    }
+}
