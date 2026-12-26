@@ -1365,22 +1365,12 @@ impl Shared {
     /// Begins watching the silence of the turn with this id as it starts to run. Gives what
     /// wakes the watcher when a sign of life comes.
     pub(crate) fn begin_silence(&self, turn: i64) -> Arc<Notify> {
-        let woken = Arc::new(Notify::new());
-        let signs = Signs {
-            last: Instant::now(),
-            at: unix_secs(),
-            open: 0,
-            woken: woken.clone(),
-        };
-        self.local.signs.lock().unwrap().insert(turn, signs);
-        woken
+        self.local.begin_silence(turn)
     }
-
     /// Stops watching the silence of the turn with this id once it is over.
     pub(crate) fn end_silence(&self, turn: i64) {
-        self.local.signs.lock().unwrap().remove(&turn);
+        self.local.end_silence(turn);
     }
-
     /// Notes a sign of life from the turn's AI: every event its session tells, and every
     /// call to Blank's tools from its session when it begins and when it ends. The turn is
     /// no longer quiet, and the app is told when it was.

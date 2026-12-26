@@ -1,6 +1,6 @@
 //! One person's own part of what the server holds: their notices and the windows they
 //! have open.
-use crate::shared::{KEPT_TURNS, StepTicked, rank};
+use crate::shared::{KEPT_TURNS, Signs, StepTicked, rank, unix_secs};
 use crate::tried::TriedChanges;
 use blank_core::{Turn, TurnPreview};
 use blank_db::Database;
@@ -8,12 +8,12 @@ use blank_protocol::{LookAt, LookContent, LookSize, Notice, PictureAnswer, Pictu
 use std::{
     collections::HashMap,
     sync::{
-        Mutex, RwLock,
+        Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{Notify, broadcast, oneshot};
 /// How many notices a connection may fall behind before it is told to read everything
 /// again.
 const NOTICE_ROOM: usize = 64;
@@ -41,7 +41,7 @@ pub(crate) struct Person {
     /// what is, oldest first.
     pub(crate) turns: Mutex<Vec<Turn>>,
     /// What the server knows of the signs of life of the turns that run, by turn id.
-    pub(crate) signs: Mutex<HashMap<i64, crate::shared::Signs>>,
+    pub(crate) signs: Mutex<HashMap<i64, Signs>>,
     /// The changes that passed their trial, kept for a short time.
     tried: TriedChanges,
 }
@@ -127,6 +127,23 @@ impl Person {
             }
             None => false,
         }
+    }
+    /// Begins watching the silence of the turn with this id as it starts to run. Gives what
+    /// wakes the watcher when a sign of life comes.
+    pub(crate) fn begin_silence(&self, turn: i64) -> Arc<Notify> {
+        let woken = Arc::new(Notify::new());
+        let signs = Signs {
+            last: Instant::now(),
+            at: unix_secs(),
+            open: 0,
+            woken: woken.clone(),
+        };
+        self.signs.lock().unwrap().insert(turn, signs);
+        woken
+    }
+    /// Stops watching the silence of the turn with this id once it is over.
+    pub(crate) fn end_silence(&self, turn: i64) {
+        self.signs.lock().unwrap().remove(&turn);
     }
     /// Marks step `step`, counted from 1, of the plan of the turn with this id done. Says
     /// what it did.
