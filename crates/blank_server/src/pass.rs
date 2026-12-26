@@ -92,10 +92,11 @@ pub fn check(
     if body.iss != issuer || body.aud != workspace {
         return None;
     }
-    if body.iat > now.saturating_add(MOST_AHEAD) {
+    if body.iat < 0 || body.iat > now.saturating_add(MOST_AHEAD) || body.exp <= now {
         return None;
     }
-    if body.exp <= now || body.exp <= body.iat || body.exp - body.iat > MOST_LIFE {
+    let life = body.exp.checked_sub(body.iat)?;
+    if life <= 0 || life > MOST_LIFE {
         return None;
     }
     if body.sub.is_empty() || body.email.is_empty() || body.jti.is_empty() {
@@ -236,6 +237,10 @@ mod tests {
         let mut long = good_body();
         long["exp"] = json!(1000 + 3600);
         assert!(signed(long).is_some());
+        let mut huge = good_body();
+        huge["iat"] = json!(i64::MIN);
+        huge["exp"] = json!(i64::MAX);
+        assert!(signed(huge).is_none());
     }
 
     #[test]
