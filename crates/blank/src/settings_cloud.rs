@@ -19,7 +19,9 @@ use gpui::{
 };
 
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, Segmented, SegmentedEvent, TextStyles, icons};
+use blank_ui::{
+    Button, PickChoice, PickList, PickListEvent, Segmented, SegmentedEvent, TextStyles, icons,
+};
 
 use crate::actions::{FormActivate, MoveDown, MoveUp};
 
@@ -1111,6 +1113,8 @@ pub struct CloudUi {
     backup_error: bool,
     backup_mode: Entity<Segmented>,
     _backup_mode_events: Subscription,
+    backup_hour_pick: Option<Entity<PickList>>,
+    _backup_hour_events: Option<Subscription>,
 }
 
 impl CloudUi {
@@ -1159,6 +1163,8 @@ impl CloudUi {
             backup_error: false,
             backup_mode,
             _backup_mode_events: backup_mode_events,
+            backup_hour_pick: None,
+            _backup_hour_events: None,
         }
     }
 
@@ -1469,6 +1475,47 @@ impl CloudUi {
             CloudAction::ChangeSeats(seats),
         ));
         cx.notify();
+    }
+
+    /// Makes the hour list the first time the backup form asks for one.
+    pub fn ensure_hour_pick(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) -> Option<Entity<PickList>> {
+        let hour = self.backups_form.as_ref()?.hour;
+        if self.backup_hour_pick.is_none() {
+            let pick = cx.new(|cx| {
+                PickList::new(window, cx)
+                    .with_no_none()
+                    .with_choices(hour_choices())
+                    .with_chosen(hour_key(hour))
+            });
+            let events = cx.subscribe_in(
+                &pick,
+                window,
+                |this: &mut crate::settings::SettingsView,
+                 _,
+                 event: &PickListEvent,
+                 _window,
+                 cx| {
+                    if let PickListEvent::Picked(Some(key)) = event
+                        && let Ok(hour) = key.parse::<u8>()
+                        && let Some(form) = &mut this.cloud.backups_form
+                    {
+                        form.hour = hour;
+                        this.cloud.backup_error = false;
+                        cx.notify();
+                    }
+                },
+            );
+            self.backup_hour_pick = Some(pick);
+            self._backup_hour_events = Some(events);
+        } else if let Some(pick) = &self.backup_hour_pick {
+            let key = hour_key(hour);
+            pick.update(cx, |pick, cx| pick.set_chosen(Some(key.into()), cx));
+        }
+        self.backup_hour_pick.clone()
     }
 
     /// The `Plan` heading and row for an owner on Cloud.
@@ -1860,6 +1907,53 @@ fn focus_button(
             gpui::transparent_black()
         })
         .child(button)
+}
+
+/// One choice for each hour of the day, written as a person reads the clock.
+fn hour_choices() -> Vec<PickChoice> {
+    (0u8..24)
+        .map(|hour| PickChoice::new(hour_key(hour), hour_text(hour)))
+        .collect()
+}
+
+/// The key of an hour in the hour list.
+fn hour_key(hour: u8) -> String {
+    hour.to_string()
+}
+
+/// A part heading above a group of Settings rows, with words at the right when given.
+pub fn heading(
+    title: &str,
+    info: Option<String>,
+    cx: &mut Context<crate::settings::SettingsView>,
+) -> Div {
+    let colors = cx.theme().colors;
+    let mut head = div()
+        .flex_none()
+        .flex()
+        .items_baseline()
+        .pt(px(16.0))
+        .px(px(26.0))
+        .pb(px(8.0))
+        .border_b_1()
+        .border_color(colors.line)
+        .child(
+            div()
+                .text_meta()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(colors.soft)
+                .child(title.to_string()),
+        );
+    if let Some(info) = info {
+        head = head.child(
+            div()
+                .ml_auto()
+                .text_meta()
+                .text_color(colors.soft)
+                .child(info),
+        );
+    }
+    head
 }
 
 /// A Settings row on Cloud with its words and its controls.
