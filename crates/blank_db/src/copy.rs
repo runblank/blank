@@ -1485,35 +1485,11 @@ fn restore_database(
     let roles = fs::read(workspace.join(".copy").join("roles.sql"))
         .map_err(|error| CopyError::Failed(format!("read the copy's roles: {error}")))?;
     let actions = role_actions(&roles)?;
-    let run_path = workspace.join(".copy").join("roles-run.sql");
-    write_private(&run_path, actions.join("\n").as_bytes(), "roles-run.sql")?;
-    let mut args = pg_args(
-        port,
-        &["-d", "postgres", "-X", "-q", "-v", "ON_ERROR_STOP=1"],
-    );
-    args.push("-f".into());
-    args.push(run_path.into_os_string());
-    capture(bin.join("psql"), args, &password, "load the roles", stop)?;
-    let args = pg_args(
-        port,
-        &[
-            "-d",
-            "postgres",
-            "-X",
-            "-q",
-            "-v",
-            "ON_ERROR_STOP=1",
-            "-c",
-            "CREATE DATABASE blank OWNER blank_core",
-        ],
-    );
-    capture(
-        bin.join("psql"),
-        args,
-        &password,
-        "create the blank database",
-        stop,
-    )?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| CopyError::Failed(format!("start the check runtime: {error}")))?;
+    runtime.block_on(apply_role_actions(port, &password, &actions))?;
     let dump = workspace.join(".copy").join("workspace.dump");
     let mut args = pg_args(port, &["-d", "blank", "--exit-on-error"]);
     args.push(dump.into_os_string());
@@ -1525,10 +1501,6 @@ fn restore_database(
         stop,
     )?;
     progress(CopyProgress::Checking);
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| CopyError::Failed(format!("start the check runtime: {error}")))?;
     runtime.block_on(verify_restored(port, &password, manifest, &roles))?;
     check_stop(stop)?;
     server.stop()?;
@@ -1743,7 +1715,21 @@ fn check_role_attributes(statements: &[Vec<Tok>]) -> Result<(), CopyError> {
     Ok(())
 }
 
-fn role_actions(sql: &[u8]) -> Result<Vec<String>, CopyError> {
+enum RoleAction {
+    Sql(String),
+    Setting { sql: String, name: String },
+}
+fn take_setting_name(tokens: &[Tok], at: &mut usize) -> Result<String, CopyError> {
+    let mut name = take_ident(tokens, at)?;
+    while matches!(tokens.get(*at), Some(Tok::Punct('.'))) {
+        *at += 1;
+        name.push('.');
+        name.push_str(&take_ident(tokens, at)?);
+    }
+    Ok(name)
+}
+
+fn role_actions(sql: &[u8]) -> Result<Vec<RoleAction>, CopyError> {
     let text = std::str::from_utf8(sql).map_err(|_| role_bad())?;
     let statements = sql_statements(text)?;
     let mut roles = BTreeSet::new();
@@ -1783,7 +1769,10 @@ fn role_actions(sql: &[u8]) -> Result<Vec<String>, CopyError> {
                 return Err(role_bad());
             }
             if name != "postgres" {
-                actions.push(format!("CREATE ROLE {};", crate::quote_identifier(&name)));
+                actions.push(RoleAction::Sql(format!(
+                    "CREATE ROLE {};",
+                    crate::quote_identifier(&name)
+                )));
             }
         } else if first.keyword("ALTER") {
             take_word(tokens, &mut at, "ROLE")?;
@@ -1800,12 +1789,52 @@ fn role_actions(sql: &[u8]) -> Result<Vec<String>, CopyError> {
             if tokens.get(at).is_some_and(|token| token.keyword("WITH")) {
                 at += 1;
                 let attrs = role_attrs(tokens, &mut at, false)?;
-                actions.push(format!(
+                actions.push(RoleAction::Sql(format!(
                     "ALTER ROLE {} WITH {attrs};",
                     crate::quote_identifier(&name)
-                ));
+                )));
             } else {
-                return Err(role_bad());
+                let in_database = if tokens.get(at).is_some_and(|token| token.keyword("IN")) {
+                    at += 1;
+                    take_word(tokens, &mut at, "DATABASE")?;
+                    if take_ident(tokens, &mut at)? != "blank" {
+                        return Err(role_bad());
+                    }
+                    take_word(tokens, &mut at, "SET")?;
+                    true
+                } else {
+                    take_word(tokens, &mut at, "SET")?;
+                    false
+                };
+                let setting = take_setting_name(tokens, &mut at)?;
+                take_word(tokens, &mut at, "TO")?;
+                let mut values = Vec::new();
+                loop {
+                    let Some(Tok::Str(value)) = tokens.get(at) else {
+                        return Err(role_bad());
+                    };
+                    values.push(crate::quote_literal(value));
+                    at += 1;
+                    if !matches!(tokens.get(at), Some(Tok::Punct(','))) {
+                        break;
+                    }
+                    at += 1;
+                }
+                if at != tokens.len() {
+                    return Err(role_bad());
+                }
+                let sql = format!(
+                    "ALTER ROLE {}{}SET {} TO {};",
+                    crate::quote_identifier(&name),
+                    if in_database {
+                        " IN DATABASE \"blank\""
+                    } else {
+                        ""
+                    },
+                    crate::quote_identifier(&setting),
+                    values.join(", ")
+                );
+                actions.push(RoleAction::Setting { sql, name: setting });
             }
         } else if first.keyword("COMMENT") {
             take_word(tokens, &mut at, "ON")?;
@@ -1817,11 +1846,11 @@ fn role_actions(sql: &[u8]) -> Result<Vec<String>, CopyError> {
             if at != tokens.len() || !roles.contains(&name) {
                 return Err(role_bad());
             }
-            actions.push(format!(
+            actions.push(RoleAction::Sql(format!(
                 "COMMENT ON ROLE {} IS {};",
                 crate::quote_identifier(&name),
                 crate::quote_literal(&text)
-            ));
+            )));
         } else if first.keyword("GRANT") {
             let grant = read_grant(tokens).map_err(|_| role_bad())?;
             if grant.role == "pg_signal_backend" {
@@ -1845,7 +1874,7 @@ fn role_actions(sql: &[u8]) -> Result<Vec<String>, CopyError> {
                 }
             }
             let flag = |yes: bool| if yes { "TRUE" } else { "FALSE" };
-            actions.push(format!(
+            actions.push(RoleAction::Sql(format!(
                 "GRANT {} TO {} WITH ADMIN {}, INHERIT {}, SET {} GRANTED BY {};",
                 crate::quote_identifier(&grant.role),
                 crate::quote_identifier(&grant.member),
@@ -1853,12 +1882,48 @@ fn role_actions(sql: &[u8]) -> Result<Vec<String>, CopyError> {
                 flag(grant.inherit),
                 flag(grant.set),
                 crate::quote_identifier(&grant.grantor)
-            ));
+            )));
         } else {
             return Err(role_bad());
         }
     }
     Ok(actions)
+}
+
+async fn apply_role_actions(
+    port: u16,
+    password: &str,
+    actions: &[RoleAction],
+) -> Result<(), CopyError> {
+    let pool = admin_pool(port, "postgres", password).await?;
+    for action in actions {
+        let sql = match action {
+            RoleAction::Sql(sql) => sql,
+            RoleAction::Setting { sql, name } => {
+                let context: Option<String> = sqlx::query_scalar(
+                    "SELECT context FROM pg_catalog.pg_settings WHERE lower(name) = lower($1)",
+                )
+                .bind(name)
+                .fetch_optional(&pool)
+                .await
+                .map_err(|_| role_bad())?;
+                if context.as_deref() != Some("user") {
+                    return Err(role_bad());
+                }
+                sql
+            }
+        };
+        sqlx::raw_sql(AssertSqlSafe(sql.clone()))
+            .execute(&pool)
+            .await
+            .map_err(|_| role_bad())?;
+    }
+    sqlx::query("CREATE DATABASE blank OWNER blank_core")
+        .execute(&pool)
+        .await
+        .map_err(|_| role_bad())?;
+    pool.close().await;
+    Ok(())
 }
 
 async fn verify_restored(
