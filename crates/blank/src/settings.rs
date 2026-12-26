@@ -1906,6 +1906,8 @@ impl Render for SettingsView {
                 body = body.child(plan);
                 let data = self.cloud.your_data_section(window, cx);
                 body = body.child(data);
+                let people = self.cloud.people_section(window, cx);
+                body = body.child(people);
             }
         } else if let Some(plan) = self.plan_section(cx) {
             body = body.child(plan);

@@ -1970,6 +1970,69 @@ impl CloudUi {
         section.child(export)
     }
 
+    /// How many seats are used and how many the plan has, when that is known.
+    fn people_counts(&self) -> Option<(u64, u64)> {
+        if let Some(people) = &self.snapshot.people {
+            return Some((people.people.len() as u64, people.seats));
+        }
+        self.snapshot
+            .plan
+            .as_ref()
+            .map(|plan| (plan.used, plan.seats))
+    }
+
+    /// The `People` part for an owner on Cloud.
+    pub fn people_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) -> Div {
+        let people_known = self.snapshot.people.is_some();
+        if !people_known && self.snapshot.plan.is_none() {
+            return div();
+        }
+        let colors = cx.theme().colors;
+        let info = self
+            .people_counts()
+            .map(|(used, seats)| seats_used_text(used, seats));
+        let alone = self
+            .snapshot
+            .people
+            .as_ref()
+            .is_some_and(|people| people.people.len() == 1);
+        let hint = if alone {
+            "Nobody else is here yet."
+        } else {
+            "New people see nothing until you tell your AI what to show them."
+        };
+        let invite = focus_button(
+            Button::new("cloud-people-invite", "Invite"),
+            "cloud-people-invite",
+            &self.invite_button,
+            true,
+            window,
+            cx,
+            |this, window, cx| this.cloud.open_invite(window, cx),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .child(heading("People", info, cx))
+            .child(
+                row_base(cx)
+                    .min_h(px(0.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child(hint),
+                    )
+                    .child(invite),
+            )
+    }
+
     /// The `Plan` heading and row for an owner on Cloud.
     pub fn plan_section(
         &self,
