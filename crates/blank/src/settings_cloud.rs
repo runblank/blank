@@ -18,7 +18,7 @@ use gpui::{AppContext, Context, Div, FocusHandle, Window, div, prelude::*, px};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles, icons};
 
-use crate::actions::FormActivate;
+use crate::actions::{FormActivate, MoveDown, MoveUp};
 
 use crate::cloud_time::{clock_text, date_text, day_number, hour_text, local_time, parse_time};
 use crate::plan::{MAX_SEATS, money};
@@ -1408,6 +1408,85 @@ impl CloudUi {
         section
     }
 
+    /// One of the two buttons around the number of seats in the form.
+    fn seat_step(
+        &self,
+        id: &'static str,
+        icon: &'static [u8],
+        handle: &FocusHandle,
+        delta: Option<i32>,
+        window: &Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) -> gpui::Stateful<Div> {
+        let colors = cx.theme().colors;
+        let enabled = delta.is_some();
+        let handle = handle.clone().tab_stop(enabled);
+        let focused = handle.is_focused(window) && enabled;
+        let color = if enabled { colors.ink } else { colors.off };
+        let button = div()
+            .id(id)
+            .track_focus(&handle)
+            .key_context("CloudSeats")
+            .on_action(cx.listener(
+                move |this: &mut crate::settings::SettingsView, _: &FormActivate, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(delta) = delta {
+                        this.cloud.step_seats(delta, cx);
+                    }
+                },
+            ))
+            .on_action(cx.listener(
+                move |this: &mut crate::settings::SettingsView, _: &MoveUp, _, cx| {
+                    cx.stop_propagation();
+                    if enabled {
+                        this.cloud.step_seats(1, cx);
+                    }
+                },
+            ))
+            .on_action(cx.listener(
+                move |this: &mut crate::settings::SettingsView, _: &MoveDown, _, cx| {
+                    cx.stop_propagation();
+                    if enabled {
+                        this.cloud.step_seats(-1, cx);
+                    }
+                },
+            ))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(28.0))
+            .h(px(26.0))
+            .rounded(px(5.0))
+            .border_1()
+            .border_color(if focused {
+                colors.focus
+            } else {
+                gpui::transparent_black()
+            });
+        let button = if enabled {
+            button
+                .cursor_pointer()
+                .hover(move |style| style.bg(colors.btn_over))
+                .on_click(
+                    cx.listener(move |this: &mut crate::settings::SettingsView, _, _, cx| {
+                        if let Some(delta) = delta {
+                            this.cloud.step_seats(delta, cx);
+                        }
+                    }),
+                )
+        } else {
+            button
+        };
+        button.child(
+            gpui::svg()
+                .data(icon)
+                .flex_none()
+                .size(px(14.0))
+                .text_color(color),
+        )
+    }
+
     /// The form that changes the plan's seats, in a band under the Plan row.
     fn seats_form_band(
         &self,
@@ -1419,36 +1498,6 @@ impl CloudUi {
         let fewest = self.seats_min();
         let less_on = !form.saving && form.seats > fewest;
         let more_on = !form.saving && form.seats < MAX_SEATS;
-        let _ = window;
-        let step = |id: &'static str, icon: &'static [u8], on: bool, delta: i32| {
-            let color = if on { colors.ink } else { colors.off };
-            let mut button = div()
-                .id(id)
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .w(px(28.0))
-                .h(px(26.0))
-                .rounded(px(5.0));
-            if on {
-                button = button
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(colors.btn_over))
-                    .on_click(cx.listener(
-                        move |this: &mut crate::settings::SettingsView, _, _, cx| {
-                            this.cloud.step_seats(delta, cx);
-                        },
-                    ));
-            }
-            button.child(
-                gpui::svg()
-                    .data(icon)
-                    .flex_none()
-                    .size(px(14.0))
-                    .text_color(color),
-            )
-        };
         let stepper = div()
             .flex()
             .flex_none()
@@ -1458,7 +1507,14 @@ impl CloudUi {
             .border_1()
             .border_color(colors.edge)
             .bg(colors.btn)
-            .child(step("cloud-seats-less", icons::MINUS, less_on, -1))
+            .child(self.seat_step(
+                "cloud-seats-less",
+                icons::MINUS,
+                &self.seat_less,
+                less_on.then_some(-1),
+                window,
+                cx,
+            ))
             .child(
                 div()
                     .flex()
@@ -1469,7 +1525,14 @@ impl CloudUi {
                     .text_color(colors.ink)
                     .child(form.seats.to_string()),
             )
-            .child(step("cloud-seats-more", icons::PLUS, more_on, 1));
+            .child(self.seat_step(
+                "cloud-seats-more",
+                icons::PLUS,
+                &self.seat_more,
+                more_on.then_some(1),
+                window,
+                cx,
+            ));
         let changed = self.seats_changed(form.seats);
         let save_on = changed && !form.saving;
         let save = focus_button(
