@@ -16,6 +16,8 @@ mod manual;
 mod mcp;
 pub mod pass;
 mod person;
+#[allow(dead_code)]
+mod schedule;
 mod shared;
 mod sign_in;
 #[allow(dead_code)]

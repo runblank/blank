@@ -97,6 +97,7 @@ pub(crate) struct Inner {
     pub(crate) stop: Stop,
     pub(crate) queue: Mutex<Queue>,
     pub(crate) wake: Notify,
+    pub(crate) schedule_wake: Notify,
     pub(crate) newest: Mutex<NewestState>,
     pub(crate) exports: Exports,
     pub(crate) copy_stop: Mutex<Option<CopyStop>>,
@@ -320,6 +321,7 @@ impl Backups {
             stop: Stop::new(),
             queue: Mutex::new(Queue::default()),
             wake: Notify::new(),
+            schedule_wake: Notify::new(),
             newest: Mutex::new(NewestState::Unknown),
             exports: Exports::default(),
             copy_stop: Mutex::new(None),
@@ -424,9 +426,14 @@ impl Backups {
             .unwrap_or_else(|_| Err("the copy job stopped".to_string()))
     }
 
-    /// Wakes the job because the hour or what is known of the store changed.
+    /// Wakes the job because something is waiting for it.
     pub(crate) fn wake_job(&self) {
         self.inner.wake.notify_one();
+    }
+
+    /// Wakes the schedule to ask whether a copy is due now.
+    pub(crate) fn wake_schedule(&self) {
+        self.inner.schedule_wake.notify_one();
     }
 
     /// Makes a copy and sends it to the store, keeping what is known of the newest copy
