@@ -3,11 +3,20 @@
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{BackLink, Button, TextStyles, icons, sizes};
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Stateful, Window,
-    div, prelude::*, px, svg,
+    Context, Div, EventEmitter, FocusHandle, FontWeight, Hsla, IntoElement, Render, ScrollHandle,
+    Stateful, Window, div, prelude::*, px, svg,
 };
 
 use crate::plan::{MAX_SEATS, PaymentState, Prices, UpgradeState, money};
+
+/// The line around a control that holds the keyboard, or none when it does not.
+fn ring(focused: bool, colors: ThemeColors) -> Hsla {
+    if focused {
+        colors.focus
+    } else {
+        gpui::transparent_black()
+    }
+}
 
 /// What the upgrade page tells the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,16 +35,26 @@ pub enum UpgradeEvent {
 pub struct UpgradeView {
     state: UpgradeState,
     scroll: ScrollHandle,
+    back: FocusHandle,
+    less: FocusHandle,
+    more: FocusHandle,
+    pay: FocusHandle,
+    cancel: FocusHandle,
 }
 
 impl EventEmitter<UpgradeEvent> for UpgradeView {}
 
 impl UpgradeView {
     /// The page at `prices`, starting at the fewest seats.
-    pub fn new(prices: Prices, _cx: &mut Context<Self>) -> Self {
+    pub fn new(prices: Prices, cx: &mut Context<Self>) -> Self {
         Self {
             state: UpgradeState::new(prices),
             scroll: ScrollHandle::new(),
+            back: cx.focus_handle().tab_stop(true),
+            less: cx.focus_handle().tab_stop(true),
+            more: cx.focus_handle().tab_stop(true),
+            pay: cx.focus_handle().tab_stop(true),
+            cancel: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -85,14 +104,15 @@ impl UpgradeView {
 
     /// One of the two buttons around the number of seats.
     fn step_button(
-        &self,
         id: &'static str,
         icon: &'static [u8],
+        handle: &FocusHandle,
         enabled: bool,
+        focused: bool,
         less: bool,
-        colors: ThemeColors,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let colors = cx.theme().colors;
         let color = if enabled { colors.ink } else { colors.off };
         let mut button = div()
             .id(id)
@@ -102,13 +122,25 @@ impl UpgradeView {
             .justify_center()
             .w(px(28.0))
             .h(px(26.0))
-            .rounded(px(5.0));
+            .rounded(px(5.0))
+            .border_1()
+            .border_color(ring(focused && enabled, colors));
         if enabled {
             let delta = if less { -1 } else { 1 };
             button = button
+                .track_focus(handle)
                 .cursor_pointer()
                 .hover(move |style| style.bg(colors.btn_over))
-                .on_click(cx.listener(move |this, _, _, cx| this.change_seats(delta, cx)));
+                .on_click(cx.listener(move |this, _, _, cx| this.change_seats(delta, cx)))
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                    let delta = match event.keystroke.key.as_str() {
+                        "up" => 1,
+                        "down" => -1,
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    this.change_seats(delta, cx);
+                }));
         }
         button.child(
             svg()
@@ -170,7 +202,12 @@ impl Render for UpgradeView {
                 .child(div().text_body().text_color(colors.soft).child(price))
         };
         let back = div()
-            .id("upgrade-back")
+            .id("upgrade-back-focus")
+            .track_focus(&self.back)
+            .m(px(-1.0))
+            .rounded(px(sizes::CORNER_SMALL))
+            .border_1()
+            .border_color(ring(self.back.is_focused(window), colors))
             .cursor_pointer()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(UpgradeEvent::Back)))
             .child(BackLink::new("upgrade-back-link", "Settings"));
@@ -248,7 +285,15 @@ impl Render for UpgradeView {
             .border_1()
             .border_color(colors.edge)
             .bg(colors.btn)
-            .child(self.step_button("upgrade-less", icons::MINUS, less_on, true, colors, cx))
+            .child(Self::step_button(
+                "upgrade-less",
+                icons::MINUS,
+                &self.less,
+                less_on,
+                self.less.is_focused(window),
+                true,
+                cx,
+            ))
             .child(
                 div()
                     .flex()
@@ -259,7 +304,15 @@ impl Render for UpgradeView {
                     .text_color(colors.ink)
                     .child(self.state.seats.to_string()),
             )
-            .child(self.step_button("upgrade-more", icons::PLUS, more_on, false, colors, cx));
+            .child(Self::step_button(
+                "upgrade-more",
+                icons::PLUS,
+                &self.more,
+                more_on,
+                self.more.is_focused(window),
+                false,
+                cx,
+            ));
         let seats_row = div()
             .flex()
             .flex_none()
@@ -288,8 +341,15 @@ impl Render for UpgradeView {
                 .child(Button::new("upgrade-pay", "Waiting for payment").working(true))
         } else {
             div().flex_none().child(
-                Button::new("upgrade-pay", "Continue to payment")
-                    .on_click(cx.listener(|this, _, _, cx| this.continue_payment(cx))),
+                div()
+                    .id("upgrade-pay-focus")
+                    .track_focus(&self.pay)
+                    .m(px(-1.0))
+                    .rounded(px(sizes::CORNER_CONTROL))
+                    .border_1()
+                    .border_color(ring(self.pay.is_focused(window), colors))
+                    .on_click(cx.listener(|this, _, _, cx| this.continue_payment(cx)))
+                    .child(Button::new("upgrade-pay", "Continue to payment")),
             )
         };
         let total_row = div()
@@ -336,9 +396,15 @@ impl Render for UpgradeView {
                             .child("Finish paying in your browser, then come back to this window."),
                     )
                     .child(
-                        Button::new("upgrade-cancel", "Cancel")
-                            .quiet()
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel_payment(cx))),
+                        div()
+                            .id("upgrade-cancel-focus")
+                            .track_focus(&self.cancel)
+                            .m(px(-1.0))
+                            .rounded(px(sizes::CORNER_CONTROL))
+                            .border_1()
+                            .border_color(ring(self.cancel.is_focused(window), colors))
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_payment(cx)))
+                            .child(Button::new("upgrade-cancel", "Cancel").quiet()),
                     );
             }
             PaymentState::Unreachable => {
