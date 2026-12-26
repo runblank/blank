@@ -51,6 +51,7 @@ struct Asked {
     sheet: Option<String>,
     key: Option<String>,
     value: Option<String>,
+    name: Option<String>,
 }
 /// The routes for the files of a business on a machine.
 pub(crate) fn routes(folder: Option<PathBuf>) -> Router<Arc<Shared>> {
@@ -58,7 +59,10 @@ pub(crate) fn routes(folder: Option<PathBuf>) -> Router<Arc<Shared>> {
         clean_leftovers(folder);
     }
     Router::new()
-        .route(PATH, get(get_file).head(head_file).put(put_file))
+        .route(
+            PATH,
+            get(get_file).head(head_file).put(put_file).post(post_file),
+        )
         .layer(Extension(folder))
 }
 fn clean_leftovers(workspace: &Path) {
@@ -486,4 +490,88 @@ async fn put_file(
     };
     shared.tell(Notice::Changed);
     json_ok(json!({ "version": version_of(&new_meta) }))
+}
+fn valid_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 200
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.chars().any(char::is_control)
+        && !name.trim().is_empty()
+}
+async fn post_file(
+    State(shared): State<Arc<Shared>>,
+    Extension(folder): Extension<Option<PathBuf>>,
+    Query(asked): Query<Asked>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let (_, _db, workspace) = match open(&shared, &headers, folder, asked.protocol).await {
+        Ok(opened) => opened,
+        Err(response) => return response,
+    };
+    let Some(name) = asked.name.filter(|name| valid_name(name)) else {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, "bad_name");
+    };
+    let Some(len) = content_length(&headers) else {
+        return error(StatusCode::LENGTH_REQUIRED, "length_required");
+    };
+    if !has_room(&workspace, len) {
+        return error(StatusCode::INSUFFICIENT_STORAGE, "full");
+    }
+    let mut temp = match new_temp(&workspace).await {
+        Ok(temp) => temp,
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "failed"),
+    };
+    if let Err(status) = write_body(body, len, &mut temp.file, &workspace).await {
+        let code = match status {
+            StatusCode::BAD_REQUEST => "bad_body",
+            StatusCode::REQUEST_TIMEOUT => "slow_body",
+            StatusCode::INSUFFICIENT_STORAGE => "full",
+            _ => "failed",
+        };
+        return error(status, code);
+    }
+    if temp.file.flush().await.is_err() || temp.file.sync_all().await.is_err() {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+    }
+    let files = workspace.join(FILES_FOLDER);
+    if tokio::fs::create_dir_all(&files).await.is_err() {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+    }
+    let mut made = None;
+    for _ in 0..8 {
+        let folder: String = rand::rng()
+            .sample_iter(&Alphanumeric)
+            .take(12)
+            .map(char::from)
+            .collect();
+        let path = files.join(&folder);
+        match tokio::fs::create_dir(&path).await {
+            Ok(()) => {
+                made = Some((folder, path));
+                break;
+            }
+            Err(failure) if failure.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "failed"),
+        }
+    }
+    let Some((folder, place)) = made else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+    };
+    if tokio::fs::rename(&temp.path, place.join(&name))
+        .await
+        .is_err()
+    {
+        let _ = tokio::fs::remove_dir(&place).await;
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+    }
+    temp.kept = true;
+    let Ok(meta) = fs::metadata(place.join(&name)) else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+    };
+    json_ok(json!({ "value": format!("{folder}/{name}"), "version": version_of(&meta) }))
 }
