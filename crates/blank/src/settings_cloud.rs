@@ -4,6 +4,7 @@ use std::fmt;
 
 use blank_client::{People, Plan, Role};
 use blank_protocol::BackupsState;
+use gpui::{AppContext, Context};
 
 use crate::cloud_time::{clock_text, date_text, day_number, hour_text, local_time, parse_time};
 use crate::plan::money;
@@ -306,6 +307,7 @@ pub struct CloudStore {
     pub(crate) time_zone: Option<String>,
     pub(crate) export: ExportState,
     pub(crate) outcome: Option<CloudOutcome>,
+    pub(crate) refresh_epoch: u64,
 }
 
 impl Store {
@@ -330,6 +332,92 @@ impl Store {
             time_zone: cloud.time_zone.clone(),
             export: cloud.export.clone(),
             outcome: cloud.outcome.clone(),
+        }
+    }
+
+    /// Reads the plan, the people and the prices from the service for an owner. What was
+    /// known stays until a fresh answer comes.
+    pub fn cloud_refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.cloud_owner() {
+            return;
+        }
+        let (Some(_), Some(kept)) = (self.cloud_workspace(), self.kept_account()) else {
+            return;
+        };
+        let cloud = self.cloud_service();
+        let config = self.sign_in_service();
+        let service = blank_client::Service::new(config.issuer, config.client);
+        self.cloud_settings.refresh_epoch += 1;
+        let epoch = self.cloud_settings.refresh_epoch;
+        let asked = cx.background_spawn(async move {
+            blank_client::block_on(async move {
+                let plan = cloud.plan_kept(&kept, &service).await;
+                let people = cloud.people_kept(&kept, &service).await;
+                let prices = cloud.prices().await;
+                (plan, people, prices)
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let (plan, people, prices) = asked.await;
+            this.update(cx, |store, cx| {
+                store.cloud_refresh_done(epoch, plan, people, prices, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes the service's answer to [`Store::cloud_refresh`], ignoring an older one.
+    fn cloud_refresh_done(
+        &mut self,
+        epoch: u64,
+        plan: Result<Plan, blank_client::CallError>,
+        people: Result<People, blank_client::CallError>,
+        prices: Result<blank_client::Prices, blank_client::CloudError>,
+        cx: &mut Context<Self>,
+    ) {
+        if epoch != self.cloud_settings.refresh_epoch || !self.cloud_owner() {
+            return;
+        }
+        let mut changed = false;
+        match plan {
+            Ok(plan) => {
+                if self.cloud_settings.plan.as_ref() != Some(&plan) {
+                    self.cloud_settings.plan = Some(plan);
+                    changed = true;
+                }
+                if self.cloud_settings.plan_failed {
+                    self.cloud_settings.plan_failed = false;
+                    changed = true;
+                }
+            }
+            Err(_) if self.cloud_settings.plan.is_none() && !self.cloud_settings.plan_failed => {
+                self.cloud_settings.plan_failed = true;
+                changed = true;
+            }
+            Err(_) => {}
+        }
+        if let Ok(people) = people
+            && self.cloud_settings.people.as_ref() != Some(&people)
+        {
+            self.cloud_settings.people = Some(people);
+            changed = true;
+        }
+        if let Ok(prices) = prices {
+            let to_u32 = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
+            let prices = crate::plan::Prices {
+                open: prices.open,
+                base: to_u32(prices.base),
+                seat: to_u32(prices.seat),
+                included: to_u32(prices.included),
+            };
+            if self.cloud_settings.prices != Some(prices) {
+                self.cloud_settings.prices = Some(prices);
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
         }
     }
 }
