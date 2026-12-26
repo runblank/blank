@@ -1416,6 +1416,16 @@ impl BlankWindow {
         if !self.ai_allowed(cx) {
             return false;
         }
+        if let Some(store) = &self.store {
+            let store = store.read(cx);
+            if store.is_on_cloud()
+                && store
+                    .cloud_workspace()
+                    .is_some_and(|workspace| workspace.role == blank_client::Role::Member)
+            {
+                return false;
+            }
+        }
         let state = if let Some(store) = &self.store {
             let store = store.read(cx);
             if matches!(store.phase(), Phase::Failed(_)) {

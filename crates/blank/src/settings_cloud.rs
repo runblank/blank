@@ -1083,6 +1083,11 @@ struct SeatsForm {
     saving: bool,
 }
 
+/// What a person on Cloud is told to try when setting the AI up keeps failing.
+pub fn support_help() -> &'static str {
+    "Try again. If it keeps happening, write to support@runblank.com."
+}
+
 /// The line under the AI's name for an owner on Cloud, or the same as on this computer.
 pub fn owner_ai_line(on_cloud: bool, name: &str, state: AiState) -> String {
     if !on_cloud {

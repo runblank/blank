@@ -1444,15 +1444,17 @@ impl SettingsView {
                             .filter(|failure| failure.step == SetupStep::SigningIn);
                         if let Some(failure) = sign_in_failure {
                             let line = failure_line(name, SetupStep::SigningIn, failure.reason);
-                            let help = match sign_in {
-                                Some(sign_in) => self.help(
-                                    "Try again. If it keeps happening, open the Terminal app, type the line below and press Return.",
-                                    Some(sign_in),
-                                    None,
-                                    cx,
-                                ),
-                                None => {
-                                    self.help("Try again in a moment.", None, None, cx)
+                            let help = if self.cloud.on_cloud() {
+                                self.help(crate::settings_cloud::support_help(), None, None, cx)
+                            } else {
+                                match sign_in {
+                                    Some(sign_in) => self.help(
+                                        "Try again. If it keeps happening, open the Terminal app, type the line below and press Return.",
+                                        Some(sign_in),
+                                        None,
+                                        cx,
+                                    ),
+                                    None => self.help("Try again in a moment.", None, None, cx),
                                 }
                             };
                             (
@@ -1486,19 +1488,23 @@ impl SettingsView {
                             )
                         }
                     } else {
-                        let help = match sign_in {
-                            Some(line) => self.help(
-                                "Open the Terminal app, type the line below and press Return. Then follow what it says.",
-                                Some(line),
-                                Some("Blank checks again when you come back to this window."),
-                                cx,
-                            ),
-                            None => self.help(
-                                &format!("Sign in to {name} on this computer."),
-                                None,
-                                Some("Blank checks again when you come back to this window."),
-                                cx,
-                            ),
+                        let help = if self.cloud.on_cloud() {
+                            self.help(crate::settings_cloud::support_help(), None, None, cx)
+                        } else {
+                            match sign_in {
+                                Some(line) => self.help(
+                                    "Open the Terminal app, type the line below and press Return. Then follow what it says.",
+                                    Some(line),
+                                    Some("Blank checks again when you come back to this window."),
+                                    cx,
+                                ),
+                                None => self.help(
+                                    &format!("Sign in to {name} on this computer."),
+                                    None,
+                                    Some("Blank checks again when you come back to this window."),
+                                    cx,
+                                ),
+                            }
                         };
                         (
                             RowMark::Still(MarkKind::Look),
@@ -1560,27 +1566,34 @@ impl SettingsView {
                         }
                     } else {
                         let address = setup_address(ai.setup_url.as_deref());
-                        let (help, button) = match address {
-                            Some(address) => (
-                                self.help(
-                                    &format!(
-                                        "{name} is a program that runs in the terminal. Its setup page shows how to install it."
-                                    ),
-                                    None,
-                                    Some("Blank checks again when you come back to this window."),
-                                    cx,
-                                ),
-                                self.open_setup_page(address, cx),
-                            ),
-                            None => (
-                                self.help(
-                                    &format!("Install {name} on this computer."),
-                                    None,
-                                    Some("Blank checks again when you come back to this window."),
-                                    cx,
-                                ),
+                        let (help, button) = if self.cloud.on_cloud() {
+                            (
+                                self.help(crate::settings_cloud::support_help(), None, None, cx),
                                 self.check_again(cx),
-                            ),
+                            )
+                        } else {
+                            match address {
+                                Some(address) => (
+                                    self.help(
+                                        &format!(
+                                            "{name} is a program that runs in the terminal. Its setup page shows how to install it."
+                                        ),
+                                        None,
+                                        Some("Blank checks again when you come back to this window."),
+                                        cx,
+                                    ),
+                                    self.open_setup_page(address, cx),
+                                ),
+                                None => (
+                                    self.help(
+                                        &format!("Install {name} on this computer."),
+                                        None,
+                                        Some("Blank checks again when you come back to this window."),
+                                        cx,
+                                    ),
+                                    self.check_again(cx),
+                                ),
+                            }
                         };
                         (
                             RowMark::Still(MarkKind::Look),
