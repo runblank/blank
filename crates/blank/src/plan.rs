@@ -6,7 +6,7 @@ pub const MAX_SEATS: u32 = 100;
 /// Prices for Cloud as the service gives them, in cents a month.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prices {
-    /// Whether the app offers the upgrade.
+    /// Whether Cloud can be bought. Until then the upgrade page registers interest.
     pub open: bool,
     /// The price of the included seats each month.
     pub base: u32,
@@ -34,15 +34,29 @@ impl Prices {
     }
 }
 
-/// Where paying for Cloud stands on the upgrade page.
+/// Where paying for Cloud stands on the upgrade page, or registering interest in it before
+/// it opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaymentState {
-    /// The page offers to continue to payment.
+    /// The page offers to continue to payment, or to register interest.
     Ready,
     /// The page waits for the payment in the browser.
     Waiting,
     /// The payment page could not be opened.
     Unreachable,
+    /// The interest is on its way to us.
+    Registering,
+    /// The interest reached us.
+    Registered,
+    /// The interest did not reach us.
+    NotRegistered,
+}
+
+impl PaymentState {
+    /// Whether something is under way, so the number of seats has to stay.
+    pub fn is_busy(self) -> bool {
+        matches!(self, Self::Waiting | Self::Registering)
+    }
 }
 
 /// What the upgrade page shows.

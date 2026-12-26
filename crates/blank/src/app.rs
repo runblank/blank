@@ -2222,6 +2222,34 @@ impl BlankWindow {
         }
     }
 
+    /// Shows the upgrade page while the interest in Cloud is on its way to us.
+    pub fn show_upgrade_registering(&mut self, cx: &mut Context<Self>) {
+        if let Some(open) = &self.upgrade {
+            let state = UpgradeState {
+                payment: PaymentState::Registering,
+                ..open.state
+            };
+            self.show_upgrade_state(state, cx);
+        }
+    }
+
+    /// Shows whether the interest reached us, when the upgrade page still waits for that.
+    pub fn finish_upgrade_registering(&mut self, arrived: bool, cx: &mut Context<Self>) {
+        if let Some(open) = &self.upgrade
+            && open.state.payment == PaymentState::Registering
+        {
+            let state = UpgradeState {
+                payment: if arrived {
+                    PaymentState::Registered
+                } else {
+                    PaymentState::NotRegistered
+                },
+                ..open.state
+            };
+            self.show_upgrade_state(state, cx);
+        }
+    }
+
     /// Shows `state` on the open upgrade page and keeps it as the window's own.
     fn show_upgrade_state(&mut self, state: UpgradeState, cx: &mut Context<Self>) {
         if let Some(open) = &mut self.upgrade {
@@ -2357,6 +2385,25 @@ impl BlankWindow {
                             })
                             .ok();
                         }
+                    })
+                    .detach();
+                }
+                cx.notify();
+            }
+            UpgradeEvent::Register(state) => {
+                let seats = state.seats;
+                if let Some(open) = &mut self.upgrade {
+                    open.state = *state;
+                    self.upgrade_seats = Some(seats);
+                }
+                if let Some(store) = &self.store {
+                    let told = crate::moving_up::register_interest(store, seats, cx);
+                    cx.spawn(async move |this, cx| {
+                        let arrived = told.await;
+                        this.update(cx, |this, cx| {
+                            this.finish_upgrade_registering(arrived, cx);
+                        })
+                        .ok();
                     })
                     .detach();
                 }

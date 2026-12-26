@@ -1,7 +1,7 @@
 //! The upgrade page for moving a business to Cloud.
 
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{BackLink, Button, TextStyles, icons, sizes};
+use blank_ui::{BackLink, Button, Mark, MarkKind, TextStyles, icons, sizes};
 use gpui::{
     App, Context, Div, EventEmitter, FocusHandle, FontWeight, Hsla, IntoElement, KeyBinding,
     Render, ScrollHandle, Stateful, Window, div, prelude::*, px, svg,
@@ -40,6 +40,8 @@ pub enum UpgradeEvent {
     Changed(UpgradeState),
     /// `Continue to payment` was clicked.
     Continue(UpgradeState),
+    /// `Register interest` was clicked.
+    Register(UpgradeState),
     /// `Cancel` was clicked while waiting for payment.
     Cancel(UpgradeState),
 }
@@ -80,9 +82,10 @@ impl UpgradeView {
         cx.notify();
     }
 
-    /// Changes the number of seats by `delta`, within what the prices allow.
+    /// Changes the number of seats by `delta`, within what the prices allow. Another number
+    /// than the registered one can be registered again.
     fn change_seats(&mut self, delta: i32, cx: &mut Context<Self>) {
-        if self.state.payment == PaymentState::Waiting {
+        if self.state.payment.is_busy() {
             return;
         }
         let fewest = self.state.prices.fewest_seats() as i32;
@@ -91,17 +94,26 @@ impl UpgradeView {
             return;
         }
         self.state.seats = next;
+        if self.state.payment == PaymentState::Registered {
+            self.state.payment = PaymentState::Ready;
+        }
         cx.emit(UpgradeEvent::Changed(self.state));
         cx.notify();
     }
 
-    /// Goes on to payment for the seats chosen.
-    fn continue_payment(&mut self, cx: &mut Context<Self>) {
-        if self.state.payment == PaymentState::Waiting {
+    /// Goes on to payment for the seats chosen, or registers interest in them while Cloud
+    /// can't be bought yet.
+    fn go_on(&mut self, cx: &mut Context<Self>) {
+        if self.state.payment.is_busy() || self.state.payment == PaymentState::Registered {
             return;
         }
-        self.state.payment = PaymentState::Waiting;
-        cx.emit(UpgradeEvent::Continue(self.state));
+        if self.state.prices.open {
+            self.state.payment = PaymentState::Waiting;
+            cx.emit(UpgradeEvent::Continue(self.state));
+        } else {
+            self.state.payment = PaymentState::Registering;
+            cx.emit(UpgradeEvent::Register(self.state));
+        }
         cx.notify();
     }
 
@@ -178,10 +190,11 @@ impl Render for UpgradeView {
         if self.state.payment == PaymentState::Waiting {
             visible.push(&self.cancel);
         } else {
-            if seats > fewest {
+            let steps = !self.state.payment.is_busy();
+            if steps && seats > fewest {
                 visible.push(&self.less);
             }
-            if seats < MAX_SEATS {
+            if steps && seats < MAX_SEATS {
                 visible.push(&self.more);
             }
             visible.push(&self.pay);
@@ -193,6 +206,8 @@ impl Render for UpgradeView {
         if own_focused && !visible_focused {
             let target = if self.state.payment == PaymentState::Waiting {
                 self.cancel.clone()
+            } else if self.state.payment.is_busy() {
+                self.pay.clone()
             } else if self.less.is_focused(window) && seats < MAX_SEATS {
                 self.more.clone()
             } else if self.more.is_focused(window) && seats > fewest {
@@ -280,7 +295,7 @@ impl Render for UpgradeView {
             );
         let prices = self.state.prices;
         let fewest = prices.fewest_seats();
-        let steps_enabled = self.state.payment != PaymentState::Waiting;
+        let steps_enabled = !self.state.payment.is_busy();
         let less_on = steps_enabled && self.state.seats > fewest;
         let more_on = steps_enabled && self.state.seats < MAX_SEATS;
         let mut rows = div().flex().flex_col().flex_none().child(
@@ -396,6 +411,7 @@ impl Render for UpgradeView {
                 .flex_none()
                 .child(Button::new("upgrade-pay", "Waiting for payment").working(true))
         } else {
+            let registered = payment == PaymentState::Registered;
             div().flex_none().child(
                 div()
                     .id("upgrade-pay-focus")
@@ -403,14 +419,37 @@ impl Render for UpgradeView {
                     .m(px(-1.0))
                     .rounded(px(sizes::CORNER_CONTROL))
                     .border_1()
-                    .border_color(ring(self.pay.is_focused(window), colors))
+                    .border_color(ring(self.pay.is_focused(window) && !registered, colors))
                     .key_context("CloudControl")
                     .on_action(cx.listener(|this, _: &FormActivate, _, cx| {
                         cx.stop_propagation();
-                        this.continue_payment(cx);
+                        this.go_on(cx);
                     }))
-                    .on_click(cx.listener(|this, _, _, cx| this.continue_payment(cx)))
-                    .child(Button::new("upgrade-pay", "Continue to payment")),
+                    .on_click(cx.listener(|this, _, _, cx| this.go_on(cx)))
+                    .child(if registered {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .h(px(sizes::CONTROL_HEIGHT))
+                            .text_strong()
+                            .text_color(colors.ink)
+                            .child(Mark::new(MarkKind::Check))
+                            .child("Registered")
+                            .into_any_element()
+                    } else {
+                        let registering = payment == PaymentState::Registering;
+                        let label = if prices.open {
+                            "Continue to payment"
+                        } else if registering {
+                            "Registering"
+                        } else {
+                            "Register interest"
+                        };
+                        Button::new("upgrade-pay", label)
+                            .working(registering)
+                            .into_any_element()
+                    }),
             )
         };
         let total_row = div()
@@ -454,7 +493,18 @@ impl Render for UpgradeView {
                 "Blank could not open the payment page. Check your internet connection and try again.",
                 colors.bad,
             ),
-            PaymentState::Ready => ("Cancel any time. No refunds.", colors.soft),
+            PaymentState::NotRegistered => (
+                "Blank could not register your interest. Check your internet connection and try again.",
+                colors.bad,
+            ),
+            PaymentState::Registered => {
+                ("Thank you. We'll email you when Cloud opens.", colors.soft)
+            }
+            PaymentState::Ready if prices.open => ("Cancel any time. No refunds.", colors.soft),
+            PaymentState::Ready | PaymentState::Registering => (
+                "Cloud is coming soon. We'll email you when it opens. Registering sends us your name, email address and seats.",
+                colors.soft,
+            ),
         };
         go = go.child(
             div()
