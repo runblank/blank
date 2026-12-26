@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::cloud_file::{self, CloudFile};
-use blank_client::web::{Ask, Fetch, Fetched, Method, WebError};
+use blank_client::web::{Fetch, Fetched, WebError};
 use blank_core::SheetRef;
 use blank_editor_wire::{
     CursorShape, FileKind, Modifiers as WireModifiers, MouseButton as WireMouseButton, Position,
@@ -413,7 +413,6 @@ impl FileView {
         }));
     }
 
-    /// Fetches the Cloud file from its machine, then opens it with its editor.
     fn prepare_cloud(&mut self, cx: &mut Context<Self>) {
         self.state = FileState::Starting;
         self.save = SaveStatus::Clean;
@@ -426,7 +425,6 @@ impl FileView {
             cx.notify();
             return;
         };
-        cloud_file::send_unsent(&file);
         let meta = cloud_file::read_meta(&file.data);
         cloud.version = meta.version.clone();
         cloud.unsent = meta.unsent;
@@ -436,52 +434,82 @@ impl FileView {
         *progress.lock().unwrap_or_else(|p| p.into_inner()) = (0, 0);
         self.start_cloud_poll(cx);
         let report = progress.clone();
-        let mut fetch = Fetch::new(&file.data, Duration::from_secs(60))
-            .path("/files")
-            .query("protocol", "1")
-            .query("sheet", &file.at.kind)
-            .query("key", &file.at.key)
-            .query("value", &file.value)
-            .progress(move |done, total| {
-                *report.lock().unwrap_or_else(|p| p.into_inner()) = (done, total);
-            });
-        if file.data.is_file()
-            && let Some(version) = &meta.version
-        {
-            fetch = fetch.if_none_match(&format!("\"{version}\""));
-        }
         let machine = file.machine.clone();
         self.start_task = Some(cx.spawn(async move |this, cx| {
-            let result = machine.fetch(fetch).await;
-            let ready = cloud_after_fetch(&machine, &file, result).await;
-            this.update(cx, |view, cx| match ready {
-                Ok((version, may_change, _)) => {
-                    if let Some(cloud) = &mut view.cloud {
-                        cloud.version = Some(version);
-                        cloud.fetch_started = None;
+            if cloud_file::read_meta(&file.data).unsent {
+                cloud_file::send_unsent(&file);
+                loop {
+                    if !cloud_file::read_meta(&file.data).unsent {
+                        break;
                     }
-                    view.read_only = !may_change;
-                    view.state = FileState::Starting;
-                    cx.notify();
-                    let check = cx.background_spawn(async move { fetch::installed(kind) });
-                    view.start_task = Some(cx.spawn(async move |this, cx| {
-                        let installed = check.await;
-                        this.update(cx, |view, cx| match installed {
-                            Some(program) => view.open_with_editor(kind, program, true, cx),
-                            None => view.start_download(cx),
-                        })
-                        .ok();
-                    }));
+                    let status = cloud_file::upload_status(&file.value);
+                    if status.offline_since.is_some()
+                        || (!status.running && status.result.is_some())
+                        || !cloud_file::is_active()
+                    {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(100))
+                        .await;
                 }
-                Err(failure) => {
-                    view.state = FileState::CouldNotOpen(failure);
-                    cx.notify();
+            }
+            let meta = cloud_file::read_meta(&file.data);
+            let outcome = if meta.unsent {
+                Ok(None::<(Option<String>, bool, bool)>)
+            } else {
+                let target = cloud_file::fetch_target(&file);
+                let mut fetch = Fetch::new(&target, Duration::from_secs(60))
+                    .path("/files")
+                    .query("protocol", "1")
+                    .query("sheet", &file.at.kind)
+                    .query("key", &file.at.key)
+                    .query("value", &file.value)
+                    .progress(move |done, total| {
+                        *report.lock().unwrap_or_else(|p| p.into_inner()) = (done, total);
+                    });
+                if file.data.is_file()
+                    && let Some(version) = &meta.version
+                {
+                    fetch = fetch.if_none_match(&format!("\"{version}\""));
+                }
+                let result = machine.fetch(fetch).await;
+                cloud_fetch_outcome(&file, &target, result).await
+            };
+            this.update(cx, |view, cx| {
+                if let Some(cloud) = &mut view.cloud {
+                    cloud.fetch_started = None;
+                }
+                match outcome {
+                    Ok(Some((version, may_change, _))) => {
+                        if let (Some(cloud), Some(version)) = (&mut view.cloud, version) {
+                            cloud.version = Some(version);
+                        }
+                        view.read_only = !may_change;
+                        if let Some(cloud) = &mut view.cloud {
+                            cloud.unsent = false;
+                        }
+                        view.prepare_new(kind, cx);
+                    }
+                    Ok(None) if file.data.is_file() => {
+                        if let Some(cloud) = &mut view.cloud {
+                            cloud.unsent = cloud_file::read_meta(&file.data).unsent;
+                        }
+                        view.prepare_new(kind, cx);
+                    }
+                    Ok(None) => {
+                        view.state = FileState::CouldNotOpen(OpenFailure::Failed);
+                        cx.notify();
+                    }
+                    Err(failure) => {
+                        view.state = FileState::CouldNotOpen(failure);
+                        cx.notify();
+                    }
                 }
             })
             .ok();
         }));
     }
-
     /// Finds the editor for a new file, downloading it first when it is not on this computer.
     fn prepare_new(&mut self, kind: FileKind, cx: &mut Context<Self>) {
         let check = cx.background_spawn(async move { fetch::installed(kind) });
@@ -1764,47 +1792,6 @@ async fn cloud_fetch_outcome(
         Err(WebError::Refused { status: 404, .. }) => Err(OpenFailure::NotFound),
         Err(_) => Err(OpenFailure::Failed),
     }
-}
-
-/// Updates the copy's sidecar after a fetch and asks the machine whether this person may
-/// change the file. Answers the version and whether a change is allowed.
-async fn cloud_after_fetch(
-    machine: &blank_client::web::Machine,
-    file: &CloudFile,
-    result: Result<Fetched, WebError>,
-) -> Result<(String, bool, bool), OpenFailure> {
-    let (etag, changed) = match result {
-        Ok(Fetched::Saved { etag, .. }) => (etag, true),
-        Ok(Fetched::Unchanged { etag, .. }) => (etag, false),
-        Err(WebError::Refused { status: 404, .. }) => return Err(OpenFailure::NotFound),
-        Err(_) => return Err(OpenFailure::Failed),
-    };
-    let version = etag
-        .unwrap_or_default()
-        .trim()
-        .trim_matches('"')
-        .to_string();
-    let mut meta = cloud_file::read_meta(&file.data);
-    meta.version = Some(version.clone());
-    meta.unsent = false;
-    meta.opened = cloud_file::now_secs();
-    meta.at = Some(file.at.clone());
-    let _ = cloud_file::write_meta(&file.data, &meta);
-    let ask = Ask::new(Method::Head, "/files")
-        .query("protocol", "1")
-        .query("sheet", &file.at.kind)
-        .query("key", &file.at.key)
-        .query("value", &file.value);
-    let may_change = match machine.ask(ask).await {
-        Ok(answer) => answer.allow.is_some_and(|allow| {
-            allow
-                .split(',')
-                .any(|part| part.trim().eq_ignore_ascii_case("PUT"))
-        }),
-        Err(WebError::Refused { status: 404, .. }) => return Err(OpenFailure::NotFound),
-        Err(_) => false,
-    };
-    Ok((version, may_change, changed))
 }
 
 fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
