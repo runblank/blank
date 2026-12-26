@@ -1,12 +1,13 @@
 //! Moving a business on this computer up to Cloud and what Cloud says afterwards.
 
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use blank_client::{CloudPasses, Line, Role, Service, Update, Waits, WorkspaceState};
 use blank_protocol::{Nothing, call};
-use gpui::{Context, Task};
+use gpui::{Context, EntityId, Task};
 
 use crate::cloud::CloudWorkspace;
+use crate::moving::MovingState;
 use crate::plan::CloudPlan;
 use crate::store::{Phase, Store};
 
@@ -15,6 +16,37 @@ const ME_EVERY: Duration = Duration::from_secs(3);
 
 /// How long a check of what a machine holds waits before asking again.
 const PROBE_EVERY: Duration = Duration::from_secs(4);
+
+/// A move of this computer's business to Cloud, as the windows see it.
+#[derive(Clone, Debug)]
+pub struct MoveRun {
+    /// Which move this is, so news from an earlier one is ignored.
+    pub serial: u64,
+    /// The Cloud workspace it moves to.
+    pub workspace: CloudWorkspace,
+    /// How far the move has come.
+    pub state: MovingState,
+    /// Whether the moving screen is shown yet.
+    pub screen: bool,
+    /// Whether it still waits for the open files to be saved.
+    pub preparing: bool,
+}
+
+/// The end of a move, kept for the windows to close the moving screen once.
+pub struct MoveFinished {
+    /// Which move ended.
+    pub serial: u64,
+    /// Whether the business is on Cloud now.
+    pub success: bool,
+}
+
+/// What the windows told the store about saving their open files before a move.
+struct Prepare {
+    /// The windows whose open file is still being saved.
+    saving: HashSet<EntityId>,
+    /// Whether one of them could not save its file.
+    failed: bool,
+}
 
 /// What a store keeps about moving its business to Cloud and about the plan it pays for.
 pub struct MovingUp {
@@ -29,6 +61,14 @@ pub struct MovingUp {
     probe_serial: u64,
     /// The check of what the machine holds that is under way.
     probe: Option<Task<()>>,
+    /// The move under way, if one is.
+    run: Option<MoveRun>,
+    /// How the last move ended, for the windows to close its screen.
+    finished: Option<MoveFinished>,
+    /// What the windows have answered about saving their open files.
+    prepare: Option<Prepare>,
+    /// Counts moves started, so news from an earlier one is ignored.
+    serial: u64,
 }
 
 impl Default for MovingUp {
@@ -46,6 +86,10 @@ impl MovingUp {
             held: None,
             probe_serial: 0,
             probe: None,
+            run: None,
+            finished: None,
+            prepare: None,
+            serial: 0,
         }
     }
 }
@@ -59,6 +103,79 @@ pub(crate) fn local_has_something(store: &Store) -> bool {
             .iter()
             .any(|item| item.state == blank_core::ItemState::Approved)
         || !store.turns().is_empty()
+}
+
+impl Store {
+    /// Starts moving this computer's business to the Cloud workspace its owner pays for.
+    /// Does nothing when a move is under way already.
+    pub fn start_move(&mut self, cx: &mut Context<Self>) {
+        if self.moving_up.run.is_some() {
+            return;
+        }
+        let Some(workspace) = self.moving_up.paid.clone() else {
+            return;
+        };
+        self.moving_up.serial += 1;
+        let serial = self.moving_up.serial;
+        self.moving_up.finished = None;
+        self.moving_up.prepare = Some(Prepare {
+            saving: HashSet::new(),
+            failed: false,
+        });
+        self.moving_up.run = Some(MoveRun {
+            serial,
+            workspace,
+            state: MovingState::new(),
+            screen: false,
+            preparing: true,
+        });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            loop {
+                let end = this
+                    .update(cx, |store, cx| {
+                        if store
+                            .moving_up
+                            .run
+                            .as_ref()
+                            .is_none_or(|run| run.serial != serial)
+                        {
+                            return true;
+                        }
+                        let Some(prepare) = &store.moving_up.prepare else {
+                            return true;
+                        };
+                        if prepare.failed {
+                            store.moving_up.run = None;
+                            store.moving_up.prepare = None;
+                            cx.notify();
+                            return true;
+                        }
+                        if !prepare.saving.is_empty() {
+                            return false;
+                        }
+                        if let Some(run) = &mut store.moving_up.run {
+                            run.preparing = false;
+                            run.screen = true;
+                        }
+                        store.moving_up.prepare = None;
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(true);
+                if end {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+            }
+        })
+        .detach();
+    }
 }
 
 impl Store {
