@@ -3004,3 +3004,46 @@ impl crate::settings::SettingsView {
             )
     }
 }
+
+impl crate::settings::SettingsView {
+    /// Shows a Cloud state directly for a picture, without a store.
+    pub fn preview_cloud(&mut self, snapshot: CloudSettingsView, now: i64, cx: &mut Context<Self>) {
+        self.cloud.show_preview(snapshot, now, cx);
+    }
+
+    /// Opens the seats form in a state for a picture.
+    pub fn preview_seats_form(
+        &mut self,
+        seats: u32,
+        problem: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.cloud.preview_seats(seats, problem, cx);
+    }
+
+    /// Opens the invite form in a state for a picture.
+    pub fn preview_invite_form(
+        &mut self,
+        email: &str,
+        problem: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cloud.preview_invite(email, problem, window, cx);
+    }
+
+    /// Opens the backup form in a state for a picture.
+    pub fn preview_backup_form(&mut self, hour: Option<u8>, cx: &mut Context<Self>) {
+        self.cloud.preview_backup(hour, cx);
+    }
+
+    /// Shows the remove question in a state for a picture.
+    pub fn preview_remove_person(&mut self, id: &str, failed: bool, cx: &mut Context<Self>) {
+        self.cloud.preview_remove(id, failed, cx);
+    }
+
+    /// Shows a billing problem or a people problem for a picture.
+    pub fn preview_cloud_errors(&mut self, billing: bool, people: bool, cx: &mut Context<Self>) {
+        self.cloud.preview_errors(billing, people, cx);
+    }
+}
