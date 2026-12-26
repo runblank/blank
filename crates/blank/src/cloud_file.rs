@@ -4,6 +4,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use blank_core::file_field::file_parts;
@@ -209,4 +210,134 @@ pub fn put_in_downloads(source: &Path, name: &str) -> io::Result<PathBuf> {
 /// Puts the copy at `source` into Downloads with ` (your version)` before its ending.
 pub fn save_yours(source: &Path, name: &str) -> io::Result<PathBuf> {
     put_in_downloads(source, &name_with_yours(name))
+}
+
+/// Copies not opened for this long go.
+const OLD_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// The most all copies of a machine may take before the oldest unused ones go.
+const MOST_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Seconds since 1970 now.
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or(0)
+}
+
+/// One copy on disk that cleanup looks at.
+struct Staged {
+    data: PathBuf,
+    meta: Meta,
+    size: u64,
+}
+
+/// Walks `folder` and collects the copies on disk and their sidecars.
+fn staged_copies(folder: &Path, out: &mut Vec<Staged>) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(META_PREFIX) || name.ends_with(".blankpart") {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            staged_copies(&path, out);
+        } else if kind.is_file() {
+            let meta = read_meta(&path);
+            let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+            out.push(Staged {
+                data: path,
+                meta,
+                size,
+            });
+        }
+    }
+}
+
+/// Removes a copy, its sidecar and the empty folder it stood in, stopping at `folder`.
+fn remove_copy(data: &Path, folder: &Path) {
+    let _ = fs::remove_file(data);
+    let _ = fs::remove_file(meta_path(data));
+    let mut at = data.parent();
+    while let Some(parent) = at {
+        if parent == folder || parent.as_os_str().is_empty() || fs::remove_dir(parent).is_err() {
+            break;
+        }
+        at = parent.parent();
+    }
+}
+
+/// Removes copies not opened for thirty days, then the oldest ones while all are over two
+/// gigabytes. Copies with changes the machine does not have yet never go.
+pub fn cleanup(folder: &Path) {
+    let mut copies = Vec::new();
+    staged_copies(folder, &mut copies);
+    let now = now_secs();
+    let mut left = Vec::new();
+    for copy in copies {
+        let opened = if copy.meta.opened == 0 {
+            fs::metadata(&copy.data)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+                .map(|since| since.as_secs())
+                .unwrap_or(now)
+        } else {
+            copy.meta.opened
+        };
+        if !copy.meta.unsent && now.saturating_sub(opened) >= OLD_AFTER.as_secs() {
+            remove_copy(&copy.data, folder);
+        } else {
+            left.push((copy.data, copy.size, opened, copy.meta.unsent));
+        }
+    }
+    let mut total: u64 = left.iter().map(|(_, size, _, _)| *size).sum();
+    left.sort_by_key(|(_, _, opened, _)| *opened);
+    for (data, size, _, unsent) in left {
+        if total <= MOST_BYTES {
+            break;
+        }
+        if !unsent {
+            remove_copy(&data, folder);
+            total = total.saturating_sub(size);
+        }
+    }
+}
+
+/// Puts every copy with unsent changes into Downloads, then removes the workspace's copies.
+/// A copy whose changes could not be put in Downloads stays. Answers how many files went
+/// into Downloads.
+pub fn flush_and_remove(folder: &Path) -> usize {
+    let mut copies = Vec::new();
+    staged_copies(folder, &mut copies);
+    let mut saved = 0;
+    let mut kept = false;
+    for copy in copies {
+        if copy.meta.unsent {
+            let name = copy
+                .data
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if !name.is_empty() && put_in_downloads(&copy.data, &name).is_ok() {
+                saved += 1;
+                remove_copy(&copy.data, folder);
+            } else {
+                kept = true;
+            }
+        } else {
+            remove_copy(&copy.data, folder);
+        }
+    }
+    if !kept && folder.is_dir() {
+        let _ = fs::remove_dir_all(folder);
+    }
+    saved
 }
