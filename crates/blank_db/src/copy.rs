@@ -205,7 +205,79 @@ pub fn read_copy_manifest(path: &Path) -> Result<CopyManifest, CopyError> {
     }
     let manifest: CopyManifest = serde_json::from_slice(&bytes)
         .map_err(|error| CopyError::BadCopy(format!("the manifest is not readable: {error}")))?;
+    check_manifest(&manifest)?;
     Ok(manifest)
+}
+
+/// Refuses a manifest of a newer format or a newer Blank.
+pub(crate) fn check_manifest(manifest: &CopyManifest) -> Result<(), CopyError> {
+    if manifest.format > COPY_FORMAT {
+        return Err(CopyError::NewerFormat {
+            found: manifest.format,
+            supported: COPY_FORMAT,
+        });
+    }
+    if manifest.format != COPY_FORMAT {
+        return Err(CopyError::BadCopy(format!(
+            "format {} is not a copy format",
+            manifest.format
+        )));
+    }
+    let this = env!("CARGO_PKG_VERSION");
+    match compare_versions(&manifest.made_by, this) {
+        Some(std::cmp::Ordering::Greater) => Err(CopyError::NewerBlank {
+            made_by: manifest.made_by.clone(),
+            this,
+        }),
+        Some(_) => Ok(()),
+        None => Err(CopyError::BadCopy(format!(
+            "the maker version {} is not a version",
+            manifest.made_by
+        ))),
+    }
+}
+
+fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    fn parts(text: &str) -> Option<([u64; 3], Option<Vec<&str>>)> {
+        let core = text.split('+').next()?;
+        let (nums, pre) = match core.split_once('-') {
+            Some((nums, pre)) => (nums, Some(pre.split('.').collect())),
+            None => (core, None),
+        };
+        let mut out = [0; 3];
+        let mut found = nums.split('.');
+        for slot in &mut out {
+            *slot = found.next()?.parse().ok()?;
+        }
+        if found.next().is_some() {
+            return None;
+        }
+        Some((out, pre))
+    }
+    let (na, pre_a) = parts(a)?;
+    let (nb, pre_b) = parts(b)?;
+    if na != nb {
+        return Some(na.cmp(&nb));
+    }
+    match (pre_a, pre_b) {
+        (None, None) => Some(std::cmp::Ordering::Equal),
+        (None, Some(_)) => Some(std::cmp::Ordering::Greater),
+        (Some(_), None) => Some(std::cmp::Ordering::Less),
+        (Some(pa), Some(pb)) => {
+            for (x, y) in pa.iter().zip(pb.iter()) {
+                let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+                    (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+                    (Err(_), Err(_)) => x.cmp(y),
+                };
+                if order != std::cmp::Ordering::Equal {
+                    return Some(order);
+                }
+            }
+            Some(pa.len().cmp(&pb.len()))
+        }
+    }
 }
 
 #[cfg(test)]
