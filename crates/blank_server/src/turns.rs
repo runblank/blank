@@ -19,6 +19,7 @@ use tokio::{
 
 use crate::{
     manual,
+    person::Person,
     shared::{Nudge, Shared},
     view,
 };
@@ -108,7 +109,12 @@ impl Drop for FileTurnEnd<'_> {
 
 /// Takes a request for the AI and keeps it as a turn that waits. A request that was kept
 /// before gives its turn back, and nothing is added.
-pub(crate) async fn say(shared: &Shared, db: &Database, ask: Ask) -> Result<Asked, Failure> {
+pub(crate) async fn say(
+    shared: &Shared,
+    person: &Person,
+    db: &Database,
+    ask: Ask,
+) -> Result<Asked, Failure> {
     if !is_request_id(&ask.request) {
         return Err(refused(
             "A request needs an id of 8 to 64 letters, digits, - or _.",
@@ -158,8 +164,8 @@ pub(crate) async fn say(shared: &Shared, db: &Database, ask: Ask) -> Result<Aske
         turn: turn.id,
         thread: turn.thread,
     };
-    shared.keep(turn);
-    shared.tell_status();
+    person.keep(turn);
+    shared.tell_person(person);
     shared.nudge(Nudge::Work);
     Ok(asked)
 }
@@ -178,17 +184,30 @@ fn refused(why: &str) -> Failure {
 }
 
 /// Stops a turn: one that waits is taken out of the queue, and one that runs is
-/// interrupted. Does nothing to a turn that is over or that is not there.
-pub(crate) async fn stop(shared: &Shared, db: &Database, id: i64) -> Result<Nothing, Failure> {
+/// interrupted. Does nothing to a turn that is over, that is not there, or that is not
+/// this person's.
+pub(crate) async fn stop(
+    shared: &Shared,
+    person: &Person,
+    db: &Database,
+    id: i64,
+) -> Result<Nothing, Failure> {
+    let belongs = db
+        .turn_belongs(id, person.login())
+        .await
+        .map_err(|error| Failure::new(code::FAILED, format!("{error:#}")))?;
+    if !belongs {
+        return Ok(Nothing {});
+    }
     let dropped = db
-        .drop_turn(id)
+        .drop_turn_owned(id, person.login())
         .await
         .map_err(|error| Failure::new(code::FAILED, format!("{error:#}")))?;
     match dropped {
         Some(turn) => {
             tracing::info!(turn = id, "a turn that waited is stopped");
-            shared.keep(turn);
-            shared.tell_status();
+            person.keep(turn);
+            shared.tell_person(person);
         }
         // It does not wait. If it runs, the worker that runs it is told.
         None => shared.nudge(Nudge::Stop(id)),

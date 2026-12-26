@@ -525,13 +525,27 @@ pub(crate) async fn answer(
                         "You can't ask the AI in this workspace.".to_string(),
                     ));
                 }
-                turns::say(shared, &open(&caller)?, ask).await
+                let db = open(&caller)?;
+                let Some(person) = caller.person.as_ref() else {
+                    return Err(Failure::new(
+                        code::NOT_OPEN,
+                        "The workspace is not open.".to_string(),
+                    ));
+                };
+                turns::say(shared, person, &db, ask).await
             })
             .await
         }
         name if name == call::Stop::NAME => {
             reply::<call::Stop, _, _>(params, |halt: Halt| async move {
-                turns::stop(shared, &open(&caller)?, halt.turn).await
+                let db = open(&caller)?;
+                let Some(person) = caller.person.as_ref() else {
+                    return Err(Failure::new(
+                        code::NOT_OPEN,
+                        "The workspace is not open.".to_string(),
+                    ));
+                };
+                turns::stop(shared, person, &db, halt.turn).await
             })
             .await
         }

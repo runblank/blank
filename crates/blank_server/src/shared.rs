@@ -649,11 +649,14 @@ impl Shared {
             .filter(|turn| !turn.state.is_over())
             .map(|turn| turn.id)
             .collect();
-        let Some(db) = self.database() else {
+        let Some(db) = self.local.database() else {
             return;
         };
         for id in active {
-            if crate::turns::stop(self, &db, id).await.is_err() {
+            if crate::turns::stop(self, &self.local, &db, id)
+                .await
+                .is_err()
+            {
                 tracing::warn!(turn = id, "a turn could not be stopped when signing out");
             }
         }
