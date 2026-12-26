@@ -11,7 +11,10 @@ use anyhow::{Context, bail};
 use rand::{RngExt, distr::Alphanumeric};
 use sha2::{Digest, Sha256};
 
-use crate::{machine, store::Stop};
+use crate::{
+    machine,
+    store::{Stop, allowed_address},
+};
 
 /// Asks the running server for a copy and waits until it is in the store.
 pub(crate) fn copy(settings_path: &Path) -> anyhow::Result<()> {
@@ -146,4 +149,134 @@ async fn wait_download(stop: &Stop, wait: Duration) -> Result<(), DownloadError>
         _ = stop.wait() => Err(DownloadError::Stopped),
         () = tokio::time::sleep(wait) => Ok(()),
     }
+}
+
+/// Downloads one copy into `path`, going on where a broken download stopped. A file that
+/// does not match the length or hash twice is a bad copy.
+async fn download_copy(
+    client: &reqwest::Client,
+    url: &str,
+    path: &Path,
+    expected_bytes: u64,
+    expected_sha: &str,
+    stop: &Stop,
+) -> Result<(), DownloadError> {
+    if !allowed_address(url) {
+        return Err(DownloadError::Network);
+    }
+    for checksum_try in 0..2 {
+        OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(path)
+            .map_err(|_| DownloadError::Disk)?;
+        let mut soft_errors = 0u32;
+        let mut cut_ends = 0u32;
+        let mut responses = 0u32;
+        loop {
+            if stop.is_stopped() {
+                return Err(DownloadError::Stopped);
+            }
+            let mut offset = fs::metadata(path).map_err(|_| DownloadError::Disk)?.len();
+            if offset > expected_bytes {
+                return Err(DownloadError::BadCopy);
+            }
+            if offset == expected_bytes {
+                break;
+            }
+            responses += 1;
+            if responses > 64 {
+                return Err(DownloadError::BadCopy);
+            }
+            let mut request = client.get(url);
+            if offset > 0 {
+                request = request.header(reqwest::header::RANGE, format!("bytes={offset}-"));
+            }
+            let sent = tokio::select! {
+                _ = stop.wait() => return Err(DownloadError::Stopped),
+                result = request.send() => result,
+            };
+            let mut response = match sent {
+                Ok(response) => response,
+                Err(_) => {
+                    soft_errors += 1;
+                    if soft_errors >= 10 {
+                        return Err(DownloadError::Network);
+                    }
+                    wait_download(stop, Duration::from_millis(100)).await?;
+                    continue;
+                }
+            };
+            let status = response.status().as_u16();
+            if status == 416 && offset == expected_bytes {
+                break;
+            }
+            if !(200..300).contains(&status) {
+                soft_errors += 1;
+                if soft_errors >= 10 {
+                    return Err(DownloadError::Network);
+                }
+                wait_download(stop, Duration::from_millis(100)).await?;
+                continue;
+            }
+            if status == 200 && offset > 0 {
+                OpenOptions::new()
+                    .write(true)
+                    .truncate(true)
+                    .open(path)
+                    .map_err(|_| DownloadError::Disk)?;
+                offset = 0;
+            }
+            let mut file = OpenOptions::new()
+                .append(true)
+                .open(path)
+                .map_err(|_| DownloadError::Disk)?;
+            let mut current = offset;
+            let mut failed_midway = false;
+            loop {
+                let chunk = tokio::select! {
+                    _ = stop.wait() => return Err(DownloadError::Stopped),
+                    chunk = response.chunk() => chunk,
+                };
+                match chunk {
+                    Ok(Some(bytes)) => {
+                        if current.saturating_add(bytes.len() as u64) > expected_bytes {
+                            return Err(DownloadError::BadCopy);
+                        }
+                        file.write_all(&bytes).map_err(|_| DownloadError::Disk)?;
+                        current += bytes.len() as u64;
+                    }
+                    Ok(None) => break,
+                    Err(_) => {
+                        failed_midway = true;
+                        break;
+                    }
+                }
+            }
+            drop(file);
+            if current > offset {
+                soft_errors = 0;
+                cut_ends = 0;
+            } else if failed_midway {
+                soft_errors += 1;
+                if soft_errors >= 10 {
+                    return Err(DownloadError::Network);
+                }
+                wait_download(stop, Duration::from_millis(100)).await?;
+            } else {
+                cut_ends += 1;
+                if cut_ends >= 6 {
+                    return Err(DownloadError::BadCopy);
+                }
+            }
+        }
+        let sha = sha256_of(path).map_err(|_| DownloadError::Disk)?;
+        if sha == expected_sha {
+            return Ok(());
+        }
+        if checksum_try == 1 {
+            return Err(DownloadError::BadCopy);
+        }
+    }
+    Err(DownloadError::BadCopy)
 }
