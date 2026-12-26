@@ -12,7 +12,7 @@ use std::{
 use blank_account::allowed;
 use reqwest::{
     Method as HttpMethod,
-    header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderName},
+    header::{ALLOW, AUTHORIZATION, COOKIE, ETAG, HeaderMap, HeaderName, RETRY_AFTER},
 };
 use serde_json::Value;
 
@@ -634,5 +634,70 @@ pub async fn wait_future<F: std::future::Future>(
             Ok(value) => Step::Done(value),
             Err(_) => Step::TimedOut,
         },
+    }
+}
+
+/// The most a small question reads from an answer, in bytes (1 MiB).
+const MAX_ANSWER: usize = 1024 * 1024;
+
+/// Reads a small JSON answer, turning a refusal or a too-long wait into its error.
+pub async fn read_answer(
+    mut response: reqwest::Response,
+    stop: &Stop,
+    silent: Duration,
+) -> Result<Answer, WebError> {
+    let status = response.status().as_u16();
+    let retry_after = header_u64(response.headers(), RETRY_AFTER);
+    let etag = header_text(response.headers(), ETAG);
+    let allow = header_text(response.headers(), ALLOW);
+    if status == 503 {
+        return Err(WebError::Starting {
+            retry_after: retry_after.unwrap_or(1),
+        });
+    }
+    let ok = (200..300).contains(&status) || status == 304;
+    let mut body = Vec::new();
+    loop {
+        match wait_future(stop, silent, response.chunk()).await {
+            Step::Done(Ok(Some(chunk))) => {
+                if body.len().saturating_add(chunk.len()) > MAX_ANSWER {
+                    if ok {
+                        return Err(WebError::TooBig);
+                    }
+                    break;
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Step::Done(Ok(None)) => break,
+            Step::Done(Err(_)) | Step::TimedOut => {
+                if ok {
+                    return Err(WebError::NoConnection);
+                }
+                break;
+            }
+            Step::Stopped => return Err(WebError::Stopped),
+        }
+    }
+    let json = if body.is_empty() {
+        None
+    } else {
+        match serde_json::from_slice::<Value>(&body) {
+            Ok(value) => Some(value),
+            Err(_) if ok => return Err(WebError::Other),
+            Err(_) => None,
+        }
+    };
+    if ok {
+        Ok(Answer {
+            status,
+            etag,
+            allow,
+            json,
+        })
+    } else {
+        Err(WebError::Refused {
+            status,
+            code: code_of(json.as_ref()),
+        })
     }
 }
