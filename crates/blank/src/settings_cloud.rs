@@ -13,6 +13,7 @@ use std::{
 };
 
 use blank_client::{People, Plan, Role};
+use blank_core::AiState;
 use blank_protocol::{BackupsState, Nothing, call};
 use gpui::{
     AppContext, Context, Div, Entity, FocusHandle, Focusable, Subscription, Window, div,
@@ -1079,6 +1080,19 @@ enum SeatProblem {
 struct SeatsForm {
     seats: u32,
     saving: bool,
+}
+
+/// The line under the AI's name for an owner on Cloud, or the same as on this computer.
+pub fn owner_ai_line(on_cloud: bool, name: &str, state: AiState) -> String {
+    if !on_cloud {
+        return crate::settings::state_line(name, state);
+    }
+    match state {
+        AiState::Ready => "Connected and ready for the whole team.".to_string(),
+        AiState::NotSignedIn => "Not signed in.".to_string(),
+        AiState::NotInstalled => "Not installed on your server.".to_string(),
+        AiState::Unknown => format!("Blank could not tell whether {name} is ready."),
+    }
 }
 
 /// Whether the backup hour is automatic or a time the owner picked.

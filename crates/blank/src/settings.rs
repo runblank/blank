@@ -1423,7 +1423,11 @@ impl SettingsView {
                 AiState::Ready => (
                     RowMark::Still(MarkKind::Check),
                     known_version,
-                    state_line(name, AiState::Ready),
+                    crate::settings_cloud::owner_ai_line(
+                        self.cloud.on_cloud(),
+                        name,
+                        AiState::Ready,
+                    ),
                     colors.ink,
                     None,
                     Some(self.check_again(cx)),
@@ -1468,7 +1472,11 @@ impl SettingsView {
                             (
                                 RowMark::Still(MarkKind::Look),
                                 known_version,
-                                state_line(name, AiState::NotSignedIn),
+                                crate::settings_cloud::owner_ai_line(
+                                    self.cloud.on_cloud(),
+                                    name,
+                                    AiState::NotSignedIn,
+                                ),
                                 colors.ink,
                                 Some(help),
                                 Some(self.set_up("Sign in", cx)),
@@ -1492,7 +1500,11 @@ impl SettingsView {
                         (
                             RowMark::Still(MarkKind::Look),
                             known_version,
-                            state_line(name, AiState::NotSignedIn),
+                            crate::settings_cloud::owner_ai_line(
+                                self.cloud.on_cloud(),
+                                name,
+                                AiState::NotSignedIn,
+                            ),
                             colors.ink,
                             Some(help),
                             Some(self.check_again(cx)),
@@ -1533,7 +1545,11 @@ impl SettingsView {
                             (
                                 RowMark::Still(MarkKind::Look),
                                 None,
-                                state_line(name, AiState::NotInstalled),
+                                crate::settings_cloud::owner_ai_line(
+                                    self.cloud.on_cloud(),
+                                    name,
+                                    AiState::NotInstalled,
+                                ),
                                 colors.ink,
                                 Some(help),
                                 Some(self.set_up("Set up", cx)),
@@ -1566,7 +1582,11 @@ impl SettingsView {
                         (
                             RowMark::Still(MarkKind::Look),
                             None,
-                            state_line(name, AiState::NotInstalled),
+                            crate::settings_cloud::owner_ai_line(
+                                self.cloud.on_cloud(),
+                                name,
+                                AiState::NotInstalled,
+                            ),
                             colors.ink,
                             Some(help),
                             Some(button),
@@ -1576,7 +1596,11 @@ impl SettingsView {
                 AiState::Unknown => (
                     RowMark::Still(MarkKind::Look),
                     known_version,
-                    state_line(name, AiState::Unknown),
+                    crate::settings_cloud::owner_ai_line(
+                        self.cloud.on_cloud(),
+                        name,
+                        AiState::Unknown,
+                    ),
                     colors.bad,
                     None,
                     Some(self.check_again(cx)),
@@ -1752,12 +1776,9 @@ impl SettingsView {
         if let Some(kind) = mark {
             state = state.child(Mark::new(kind));
         }
-        state = state.child(
-            div()
-                .text_body()
-                .text_color(line_colour)
-                .child(state_line(&name, ai.state)),
-        );
+        state = state.child(div().text_body().text_color(line_colour).child(
+            crate::settings_cloud::owner_ai_line(self.cloud.on_cloud(), &name, ai.state),
+        ));
         let version = ai.version.as_deref().filter(|version| !version.is_empty());
         let mut line1 = div()
             .flex()
