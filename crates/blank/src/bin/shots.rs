@@ -19917,6 +19917,93 @@ mod macos {
         c11_seats(window, cx, c11_snapshot(), 4, Some("failed"))
     }
 
+    fn c11_invite_problem(window: &mut Window, cx: &mut App, problem: &'static str) -> AnyView {
+        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        settings.update(cx, |settings, cx| {
+            settings.preview_invite_form("jo@example.com", Some(problem), window, cx);
+        });
+        view.into()
+    }
+
+    fn c11_cloud_invite_bad_email(window: &mut Window, cx: &mut App) -> AnyView {
+        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        settings.update(cx, |settings, cx| {
+            settings.preview_invite_form("jo example", Some("bad"), window, cx);
+        });
+        view.into()
+    }
+
+    fn c11_cloud_invite_duplicate(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_invite_problem(window, cx, "duplicate")
+    }
+
+    fn c11_cloud_invite_card(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_invite_problem(window, cx, "card")
+    }
+
+    fn c11_cloud_invite_failed(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_invite_problem(window, cx, "failed")
+    }
+
+    fn c11_cloud_invite_full_one(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut snapshot = c11_snapshot();
+        if let Some(plan) = &mut snapshot.plan {
+            plan.seats = 1;
+            plan.used = 1;
+            plan.month = 4900;
+        }
+        if let Some(people) = &mut snapshot.people {
+            people.seats = 1;
+            people.people.truncate(1);
+        }
+        let (view, settings) = c11_window(window, cx, snapshot, claude_ready());
+        settings.update(cx, |settings, cx| {
+            settings.preview_invite_form("jo@example.com", None, window, cx);
+        });
+        view.into()
+    }
+
+    fn c11_cloud_invite_full_two(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut snapshot = c11_snapshot();
+        if let Some(plan) = &mut snapshot.plan {
+            plan.seats = 2;
+            plan.used = 2;
+            plan.month = 6100;
+        }
+        if let Some(people) = &mut snapshot.people {
+            people.seats = 2;
+        }
+        let (view, settings) = c11_window(window, cx, snapshot, claude_ready());
+        settings.update(cx, |settings, cx| {
+            settings.preview_invite_form("jo@example.com", None, window, cx);
+        });
+        view.into()
+    }
+
+    fn c11_cloud_remove_confirm(window: &mut Window, cx: &mut App) -> AnyView {
+        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        settings.update(cx, |settings, cx| {
+            settings.preview_remove_person("p_2", false, cx);
+        });
+        view.into()
+    }
+
+    fn c11_cloud_remove_failed(window: &mut Window, cx: &mut App) -> AnyView {
+        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        settings.update(cx, |settings, cx| {
+            settings.preview_remove_person("p_2", true, cx);
+        });
+        view.into()
+    }
+
+    fn c11_cloud_people_failed(window: &mut Window, cx: &mut App) -> AnyView {
+        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        settings.update(cx, |settings, cx| {
+            settings.preview_cloud_errors(false, true, cx);
+        });
+        view.into()
+    }
+
     fn c11_scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -20103,6 +20190,60 @@ mod macos {
                 name: "window-cloud-seats-failed",
                 size: (1440.0, 900.0),
                 build: c11_cloud_seats_failed,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-invite-bad-email",
+                size: (1440.0, 900.0),
+                build: c11_cloud_invite_bad_email,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-invite-duplicate",
+                size: (1440.0, 900.0),
+                build: c11_cloud_invite_duplicate,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-invite-card",
+                size: (1440.0, 900.0),
+                build: c11_cloud_invite_card,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-invite-failed",
+                size: (1440.0, 900.0),
+                build: c11_cloud_invite_failed,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-invite-full-one",
+                size: (1440.0, 900.0),
+                build: c11_cloud_invite_full_one,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-invite-full-two",
+                size: (1440.0, 900.0),
+                build: c11_cloud_invite_full_two,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-remove-confirm",
+                size: (1440.0, 900.0),
+                build: c11_cloud_remove_confirm,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-remove-failed",
+                size: (1440.0, 900.0),
+                build: c11_cloud_remove_failed,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-people-failed",
+                size: (1440.0, 900.0),
+                build: c11_cloud_people_failed,
                 hover: None,
             },
         ]
