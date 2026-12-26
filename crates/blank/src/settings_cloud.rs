@@ -2494,6 +2494,7 @@ impl CloudUi {
         let mut section = div()
             .flex()
             .flex_col()
+            .child(heading("Plan", None, cx))
             .child(row_base(cx).child(words).child(buttons));
         if let Some(form) = &self.seats_form {
             section = section.child(self.seats_form_band(form, window, cx));
