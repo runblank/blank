@@ -15,7 +15,7 @@ use blank_protocol::{BackupsState, Nothing, call};
 use gpui::{AppContext, Context, Div, FocusHandle, Window, div, prelude::*, px};
 
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles};
+use blank_ui::{Button, TextStyles, icons};
 
 use crate::actions::FormActivate;
 
@@ -1395,7 +1395,143 @@ impl CloudUi {
                 cx,
             ));
         }
-        row_base(cx).child(words).child(buttons)
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .child(row_base(cx).child(words).child(buttons));
+        if let Some(form) = &self.seats_form {
+            section = section.child(self.seats_form_band(form, window, cx));
+        }
+        section
+    }
+
+    /// The form that changes the plan's seats, in a band under the Plan row.
+    fn seats_form_band(
+        &self,
+        form: &SeatsForm,
+        window: &Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) -> Div {
+        let colors = cx.theme().colors;
+        let fewest = self.seats_min();
+        let less_on = !form.saving && form.seats > fewest;
+        let more_on = !form.saving && form.seats < MAX_SEATS;
+        let _ = window;
+        let step = |id: &'static str, icon: &'static [u8], on: bool, delta: i32| {
+            let color = if on { colors.ink } else { colors.off };
+            let mut button = div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .w(px(28.0))
+                .h(px(26.0))
+                .rounded(px(5.0));
+            if on {
+                button = button
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(colors.btn_over))
+                    .on_click(cx.listener(
+                        move |this: &mut crate::settings::SettingsView, _, _, cx| {
+                            this.cloud.step_seats(delta, cx);
+                        },
+                    ));
+            }
+            button.child(
+                gpui::svg()
+                    .data(icon)
+                    .flex_none()
+                    .size(px(14.0))
+                    .text_color(color),
+            )
+        };
+        let stepper = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(28.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(colors.edge)
+            .bg(colors.btn)
+            .child(step("cloud-seats-less", icons::MINUS, less_on, -1))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_center()
+                    .min_w(px(26.0))
+                    .text_strong()
+                    .text_color(colors.ink)
+                    .child(form.seats.to_string()),
+            )
+            .child(step("cloud-seats-more", icons::PLUS, more_on, 1));
+        let changed = self.seats_changed(form.seats);
+        let save_on = changed && !form.saving;
+        let save = Button::new("cloud-seats-save", "Save")
+            .disabled(!save_on)
+            .working(form.saving)
+            .on_click(
+                cx.listener(|this: &mut crate::settings::SettingsView, _, _, cx| {
+                    this.cloud.save_seats(cx);
+                }),
+            );
+        let cancel = Button::new("cloud-seats-cancel", "Cancel")
+            .quiet()
+            .disabled(form.saving)
+            .on_click(
+                cx.listener(|this: &mut crate::settings::SettingsView, _, window, cx| {
+                    this.cloud.close_seats(window, cx);
+                }),
+            );
+        let problem = match self.seat_error {
+            Some(SeatProblem::Card) => {
+                Some("Your card was declined. Check it under Billing, then try again.".to_string())
+            }
+            Some(SeatProblem::InUse) => {
+                Some("These seats are in use. Remove a person first.".to_string())
+            }
+            Some(SeatProblem::Failed) => Some("Blank could not save that. Try again.".to_string()),
+            None => None,
+        };
+        let note = match problem {
+            Some(words) => div().text_body().text_color(colors.bad).child(words),
+            None => div()
+                .text_body()
+                .text_color(colors.soft)
+                .child(self.seats_hint(form.seats).unwrap_or_default()),
+        };
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .py(px(14.0))
+            .px(px(26.0))
+            .bg(colors.band)
+            .border_b_1()
+            .border_color(colors.line)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .w(px(200.0))
+                    .child(div().text_meta().text_color(colors.soft).child("Seats"))
+                    .child(div().mt(px(4.0)).child(stepper)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(px(10.0))
+                    .gap_y(px(8.0))
+                    .child(save)
+                    .child(cancel)
+                    .child(note),
+            )
     }
 
     /// A plain bordered button in the Plan row that keys and clicks can both press.
