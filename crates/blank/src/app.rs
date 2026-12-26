@@ -1812,13 +1812,27 @@ impl BlankWindow {
     fn moving_event(&mut self, event: &MovingEvent, cx: &mut Context<Self>) {
         match event {
             MovingEvent::TryAgain => {
+                if let Some(store) = &self.store
+                    && store.read(cx).has_move_run()
+                {
+                    store.update(cx, |store, cx| store.retry_move(cx));
+                    return;
+                }
                 if let Some(open) = &self.moving {
                     let mut state = open.state.clone();
                     state.retry();
                     self.show_moving_state(state, cx);
                 }
             }
-            MovingEvent::GoBack => self.close_moving(cx),
+            MovingEvent::GoBack => {
+                if let Some(store) = &self.store
+                    && store.read(cx).has_move_run()
+                {
+                    store.update(cx, |store, cx| store.give_up_move(cx));
+                    return;
+                }
+                self.close_moving(cx);
+            }
         }
     }
 

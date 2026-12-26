@@ -157,6 +157,10 @@ pub struct MovingUp {
     serial: u64,
     /// Where the move under way has got to.
     progress: Option<MoveProgress>,
+    /// The task carrying out the move under way.
+    task: Option<Task<()>>,
+    /// Whether going back from the move is under way.
+    leaving: bool,
 }
 
 impl Default for MovingUp {
@@ -181,6 +185,8 @@ impl MovingUp {
             prepare: None,
             serial: 0,
             progress: None,
+            task: None,
+            leaving: false,
         }
     }
 }
@@ -264,6 +270,8 @@ impl Store {
         };
         self.moving_up.probe_serial += 1;
         self.moving_up.probe = None;
+        self.moving_up.task = None;
+        self.moving_up.leaving = false;
         self.moving_up.serial += 1;
         let serial = self.moving_up.serial;
         self.moving_up.finished = None;
@@ -315,10 +323,10 @@ impl Store {
                             run.screen = true;
                         }
                         store.moving_up.prepare = None;
-                        cx.spawn(async move |this, cx| {
+                        let task = cx.spawn(async move |this, cx| {
                             drive_move(this, cx, serial).await;
-                        })
-                        .detach();
+                        });
+                        store.moving_up.task = Some(task);
                         cx.notify();
                         true
                     })
@@ -618,13 +626,69 @@ impl Store {
             return;
         }
         self.moving_up.held = Some(true);
-        self.moving_up.run = None;
-        self.moving_up.prepare = None;
-        self.moving_up.progress = None;
-        self.moving_up.finished = Some(MoveFinished {
-            serial,
-            success: false,
+        self.give_up_move(cx);
+    }
+
+    /// Whether a move is under way or failed and waiting for a choice.
+    pub fn has_move_run(&self) -> bool {
+        self.moving_up.run.is_some()
+    }
+
+    /// Goes on from the step the failed move stopped at, without copying what is there.
+    pub fn retry_move(&mut self, cx: &mut Context<Self>) {
+        if self.moving_up.leaving {
+            return;
+        }
+        let Some(run) = &mut self.moving_up.run else {
+            return;
+        };
+        if run.state.failure.is_none() {
+            return;
+        }
+        let serial = run.serial;
+        run.state.retry();
+        self.moving_up.finished = None;
+        self.moving_up.task = None;
+        let task = cx.spawn(async move |this, cx| {
+            drive_move(this, cx, serial).await;
         });
+        self.moving_up.task = Some(task);
+        cx.notify();
+    }
+
+    /// Stops the move, lets the business on this computer work again and leaves the
+    /// moving screen as [`Store::finish_move`] does.
+    pub fn give_up_move(&mut self, cx: &mut Context<Self>) {
+        if self.moving_up.leaving {
+            return;
+        }
+        let Some(run) = &self.moving_up.run else {
+            return;
+        };
+        let serial = run.serial;
+        let link = self.link.clone();
+        let copy = self
+            .moving_up
+            .progress
+            .as_ref()
+            .and_then(|progress| progress.packed.as_ref())
+            .map(|packed| packed.path.clone());
+        self.moving_up.leaving = true;
+        self.moving_up.task = None;
+        cx.spawn(async move |this, cx| {
+            if let Some(link) = link {
+                let _ = link.call::<call::CarryOn>(Nothing {}).await;
+            }
+            if let Some(path) = copy {
+                let _ = std::fs::remove_file(path);
+            }
+            this.update(cx, |store, cx| {
+                store.moving_up.leaving = false;
+                store.finish_move(serial, false, cx);
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 }
