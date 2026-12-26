@@ -119,44 +119,40 @@ impl Sessions {
     }
 
     /// Lets go of the kept session that has rested longest, when there is one.
-    fn drop_oldest(&mut self, let_go: &mut Vec<Kept>) -> bool {
+    fn drop_oldest(&mut self) -> bool {
         let Some(oldest) = self.oldest() else {
             return false;
         };
-        let_go.extend(self.kept.remove(&oldest));
+        self.kept.remove(&oldest);
         true
     }
 
     /// Takes the session kept for `thread` when it is open and suits `agent` and `choice`,
-    /// or makes room for a new one. Gives the session taken, if any, and the ones to let
-    /// go of. Counts the session the request will hold.
-    fn take(&mut self, thread: i64, agent: &str, choice: &AiChoice) -> (Option<Kept>, Vec<Kept>) {
-        let mut let_go = Vec::new();
+    /// or makes room for a new one. Counts the session the request will hold.
+    fn take(&mut self, thread: i64, agent: &str, choice: &AiChoice) -> Option<Kept> {
         let mut taken = self.kept.remove(&thread);
         if !taken.as_ref().is_some_and(|kept| {
             kept.session.is_open() && kept.agent == agent && kept.choice == *choice
         }) {
-            let_go.extend(taken.take());
+            drop(taken.take());
         }
-        if taken.is_some() {
+        if let Some(taken) = taken {
             self.running += 1;
-            return (taken, let_go);
+            return Some(taken);
         }
-        while self.running + self.kept.len() >= MOST_SESSIONS && self.drop_oldest(&mut let_go) {}
+        while self.running + self.kept.len() >= MOST_SESSIONS && self.drop_oldest() {}
         self.running += 1;
-        (None, let_go)
+        None
     }
 
-    /// Keeps `kept` for `thread` when its request is over, and gives back the sessions to
-    /// let go of. The session is no longer one a running request holds.
-    fn keep(&mut self, thread: i64, kept: Kept) -> Vec<Kept> {
+    /// Keeps `kept` for `thread` when its request is over. The session is no longer one a
+    /// running request holds.
+    fn keep(&mut self, thread: i64, kept: Kept) {
         self.running = self.running.saturating_sub(1);
         self.kept.insert(thread, kept);
-        let mut let_go = Vec::new();
         while (self.kept.len() > KEPT_SESSIONS || self.running + self.kept.len() > MOST_SESSIONS)
-            && self.drop_oldest(&mut let_go)
+            && self.drop_oldest()
         {}
-        let_go
     }
 
     /// Counts a session a request held as let go of without keeping it.
@@ -165,11 +161,10 @@ impl Sessions {
     }
 
     /// Lets go of the sessions kept for longer than `IDLE_CLOSE`.
-    fn expire(&mut self) -> Vec<Kept> {
+    fn expire(&mut self) {
         self.kept
             .extract_if(|_, kept| kept.since.elapsed() >= IDLE_CLOSE)
-            .map(|(_, kept)| kept)
-            .collect()
+            .for_each(|(_, kept)| drop(kept));
     }
 }
 
@@ -394,8 +389,7 @@ pub(crate) async fn work(
             }
             Ok(Some(Nudge::Work)) | Err(_) => {}
         }
-        let expired = sessions.lock().unwrap().expire();
-        drop(expired);
+        sessions.lock().unwrap().expire();
     }
 }
 
@@ -495,11 +489,10 @@ async fn run(
     };
     // The conversation's session if it is still open, or else a new one. A session keeps
     // its pass to the tools for as long as it is kept.
-    let (taken, let_go) = {
+    let taken = {
         let mut open = sessions.lock().unwrap();
         open.take(thread, &agent, &choice)
     };
-    drop(let_go);
     let (kept, pass) = match taken {
         Some(Kept { session, pass, .. }) => (Some(session), pass),
         None => (None, Pass::open(shared, person.login(), &agent)),
@@ -595,8 +588,7 @@ async fn run(
             choice,
             since: Instant::now(),
         };
-        let let_go = sessions.lock().unwrap().keep(thread, kept);
-        drop(let_go);
+        sessions.lock().unwrap().keep(thread, kept);
     } else {
         drop(session);
         drop(pass);
