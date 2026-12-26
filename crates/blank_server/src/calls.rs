@@ -24,7 +24,7 @@ use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{PageFound, PageRef, Pages};
 
 /// The calls only the owner of a workspace may make on a machine.
-const OWNER_ONLY: [&str; 10] = [
+const OWNER_ONLY: [&str; 11] = [
     call::Backups::NAME,
     call::SetBackupHour::NAME,
     call::Export::NAME,
@@ -35,6 +35,7 @@ const OWNER_ONLY: [&str; 10] = [
     call::SetAi::NAME,
     call::AiCameBack::NAME,
     call::AiCodeSubmit::NAME,
+    call::Holds::NAME,
 ];
 
 /// Whether only the owner may make this call.
@@ -675,6 +676,13 @@ pub(crate) async fn answer(
                     .request_export()
                     .await
                     .map_err(|why| Failure::new(code::FAILED, why))
+            })
+            .await
+        }
+        name if name == call::Holds::NAME => {
+            reply::<call::Holds, _, _>(params, |_: Nothing| async move {
+                let db = open(&caller)?;
+                crate::packing::holds(shared, &db).await
             })
             .await
         }

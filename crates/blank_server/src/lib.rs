@@ -13,6 +13,7 @@ mod files_web;
 pub mod machine;
 mod manual;
 mod mcp;
+mod packing;
 pub mod pass;
 mod person;
 mod schedule;

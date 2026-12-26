@@ -269,6 +269,11 @@ impl Shared {
         self.machine.is_some()
     }
 
+    /// The workspace's folder, when it is known.
+    pub(crate) fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
+    }
+
     /// Checks a pass at `now`, in seconds since 1970, against the machine's keys.
     pub(crate) fn machine_pass(&self, shown: &str, now: i64) -> Option<Claims> {
         self.machine
