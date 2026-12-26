@@ -1,6 +1,6 @@
 //! One person's own part of what the server holds: their notices and the windows they
 //! have open.
-use crate::shared::{KEPT_TURNS, rank};
+use crate::shared::{KEPT_TURNS, StepTicked, rank};
 use crate::tried::TriedChanges;
 use blank_core::{Turn, TurnPreview};
 use blank_db::Database;
@@ -124,6 +124,31 @@ impl Person {
             }
             None => false,
         }
+    }
+    /// Marks step `step`, counted from 1, of the plan of the turn with this id done. Says
+    /// what it did.
+    pub(crate) fn tick_step(&self, id: Option<i64>, step: i64) -> StepTicked {
+        let Some(id) = id else {
+            return StepTicked::NoPlan;
+        };
+        let mut turns = self.turns.lock().unwrap();
+        let Some(turn) = turns.iter_mut().find(|turn| turn.id == id) else {
+            return StepTicked::NoPlan;
+        };
+        if turn.steps.is_empty() {
+            return StepTicked::NoPlan;
+        }
+        if step < 1 {
+            return StepTicked::NoSuchStep;
+        }
+        let Some(at) = usize::try_from(step - 1)
+            .ok()
+            .filter(|at| *at < turn.steps.len())
+        else {
+            return StepTicked::NoSuchStep;
+        };
+        turn.steps[at].done = true;
+        StepTicked::Ticked
     }
     /// Keeps a turn as it stands now, for the app to be told. A turn never goes back: news
     /// that is older than what is known is passed over. Of the turns that are over only the

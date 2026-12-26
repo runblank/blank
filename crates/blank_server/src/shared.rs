@@ -1493,32 +1493,12 @@ impl Shared {
     /// Marks step `step`, counted from 1, of the plan of the turn with this id done, and
     /// tells the app when one was ticked.
     pub(crate) fn tick_step(&self, id: Option<i64>, step: i64) -> StepTicked {
-        let Some(id) = id else {
-            return StepTicked::NoPlan;
-        };
-        {
-            let mut turns = self.local.turns.lock().unwrap();
-            let Some(turn) = turns.iter_mut().find(|turn| turn.id == id) else {
-                return StepTicked::NoPlan;
-            };
-            if turn.steps.is_empty() {
-                return StepTicked::NoPlan;
-            }
-            if step < 1 {
-                return StepTicked::NoSuchStep;
-            }
-            let Some(at) = usize::try_from(step - 1)
-                .ok()
-                .filter(|at| *at < turn.steps.len())
-            else {
-                return StepTicked::NoSuchStep;
-            };
-            turn.steps[at].done = true;
+        let ticked = self.local.tick_step(id, step);
+        if matches!(ticked, StepTicked::Ticked) {
+            self.tell_status();
         }
-        self.tell_status();
-        StepTicked::Ticked
+        ticked
     }
-
     /// Tells the app where the server stands now.
     pub(crate) fn tell_status(&self) {
         self.tell(Notice::Status(Box::new(self.status())));
