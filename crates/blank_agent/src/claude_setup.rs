@@ -360,6 +360,7 @@ pub(crate) fn run(
         }
         match child.try_wait() {
             Ok(Some(status)) => {
+                child.end();
                 return if status.success() {
                     SetupEnd::Done
                 } else {

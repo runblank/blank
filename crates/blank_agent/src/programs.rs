@@ -599,7 +599,7 @@ pub(crate) fn write_private(path: &Path, content: &[u8]) -> bool {
         .args([
             "/bin/sh",
             "-c",
-            "umask 077; cat > \"$1\" && /bin/chmod 700 \"$1\"",
+            "umask 077; /bin/cat > \"$1\" && /bin/chmod 700 \"$1\"",
             "sh",
         ])
         .arg(path);
@@ -644,7 +644,7 @@ fn stop_probe(user: &str, child: &mut Child, group: Option<i32>) {
                     Ok(None) if Instant::now() < deadline => std::thread::sleep(PROBE_STEP),
                     _ => {
                         let _ = killer.kill();
-                        let _ = killer.wait();
+                        let _ = wait_for_exit(&mut killer, Duration::from_millis(100));
                         break;
                     }
                 }
