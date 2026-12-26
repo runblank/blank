@@ -143,3 +143,70 @@ pub fn write_meta(data: &Path, meta: &Meta) -> io::Result<()> {
         }
     }
 }
+
+/// The computer's Downloads folder.
+pub fn downloads_folder() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+    #[cfg(not(target_os = "windows"))]
+    let home = std::env::var_os("HOME");
+    home.filter(|value| !value.is_empty())
+        .map(|home| PathBuf::from(home).join("Downloads"))
+}
+
+/// A file's name with ` (your version)` before its ending.
+pub fn name_with_yours(name: &str) -> String {
+    if let Some((stem, ending)) = name.rsplit_once('.')
+        && !stem.is_empty()
+        && !ending.is_empty()
+    {
+        return format!("{stem} (your version).{ending}");
+    }
+    format!("{name} (your version)")
+}
+
+/// A name's next form with `n` before its ending.
+fn numbered(name: &str, n: u64) -> String {
+    if let Some((stem, ending)) = name.rsplit_once('.')
+        && !stem.is_empty()
+        && !ending.is_empty()
+    {
+        return format!("{stem} {n}.{ending}");
+    }
+    format!("{name} {n}")
+}
+
+/// Copies `source` into Downloads under `name`, taking the next free name when that one is
+/// taken. Writes into a file made anew, so two at once never share a name.
+pub fn put_in_downloads(source: &Path, name: &str) -> io::Result<PathBuf> {
+    let folder = downloads_folder().ok_or_else(|| io::Error::other("no Downloads folder"))?;
+    fs::create_dir_all(&folder)?;
+    let mut input = fs::File::open(source)?;
+    for n in 1..100_000u64 {
+        let candidate = if n == 1 {
+            name.to_string()
+        } else {
+            numbered(name, n)
+        };
+        let target = folder.join(&candidate);
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut output = match options.open(&target) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        let copied = io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
+        if let Err(error) = copied {
+            let _ = fs::remove_file(&target);
+            return Err(error);
+        }
+        return Ok(target);
+    }
+    Err(io::Error::other("no free name in Downloads"))
+}
+
+/// Puts the copy at `source` into Downloads with ` (your version)` before its ending.
+pub fn save_yours(source: &Path, name: &str) -> io::Result<PathBuf> {
+    put_in_downloads(source, &name_with_yours(name))
+}
