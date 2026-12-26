@@ -54,6 +54,9 @@ const SERVER_WAIT: Duration = Duration::from_secs(15 * 60);
 /// How long a part may go without a new byte reaching the machine.
 const COPY_STALL: Duration = Duration::from_secs(120);
 
+/// How long the machine may go without answering while it starts anew.
+const RESTART_WAIT: Duration = Duration::from_secs(3 * 60);
+
 /// A move of this computer's business to Cloud, as the windows see it.
 #[derive(Clone, Debug)]
 pub struct MoveRun {
@@ -648,6 +651,7 @@ async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
             MovingStep::StartingServer => step_starting_server(&this, cx, serial).await,
             MovingStep::CopyingData => step_copying_data(&this, cx, serial).await,
             MovingStep::CopyingFiles => step_copying_files(&this, cx, serial).await,
+            MovingStep::Checking => step_checking(&this, cx, serial).await,
             _ => return,
         };
         match result {
@@ -1207,4 +1211,118 @@ async fn step_copying_files(
     })
     .ok();
     Ok(StepEnd::Next(MovingStep::Checking))
+}
+
+fn refused_move(status: u16, code: &str) -> Option<MoveAnswer> {
+    if status == 507 || code == "full" {
+        Some(MoveAnswer::Full)
+    } else if status == 409 && code == "not_empty" {
+        Some(MoveAnswer::NotEmpty)
+    } else {
+        None
+    }
+}
+
+async fn step_checking(
+    this: &WeakEntity<Store>,
+    cx: &mut AsyncApp,
+    serial: u64,
+) -> Result<StepEnd, MovingFailure> {
+    let packed = ensure_packed(this, cx, serial).await?;
+    let machine = machine_for(this, cx, serial).ok_or(MovingFailure::Other)?;
+    let id = this
+        .update(cx, |store, _| {
+            store.moving_up.progress.as_ref()?.move_id.clone()
+        })
+        .ok()
+        .flatten();
+    let id = match id {
+        Some(id) => id,
+        None => match ask_move_in(&machine, packed.bytes, &packed.sha256).await {
+            MoveAnswer::Ready(id, _, _) => id,
+            MoveAnswer::NotEmpty => return Ok(StepEnd::NotEmpty),
+            MoveAnswer::Full => return Err(MovingFailure::Full),
+            _ => return Err(MovingFailure::Other),
+        },
+    };
+    let mut last_answer = Instant::now();
+    loop {
+        let open = Ask::post(&format!("/move-in/{id}/open")).query("protocol", "1");
+        match machine.ask(open).await {
+            Ok(_) => break,
+            Err(WebError::Refused { status, code }) => {
+                if let Some(answer) = refused_move(status, &code) {
+                    return match answer {
+                        MoveAnswer::NotEmpty => Ok(StepEnd::NotEmpty),
+                        MoveAnswer::Full => Err(MovingFailure::Full),
+                        _ => Err(MovingFailure::Other),
+                    };
+                }
+                if status == 409 && code == "failed" {
+                    break;
+                }
+                return Err(MovingFailure::Other);
+            }
+            Err(WebError::NoConnection | WebError::Starting { .. }) => {
+                if last_answer.elapsed() >= RESTART_WAIT {
+                    return Err(MovingFailure::Other);
+                }
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+            }
+            Err(_) => return Err(MovingFailure::Other),
+        }
+    }
+    this.update(cx, |store, cx| {
+        if let Some(progress) = &mut store.moving_up.progress {
+            progress.open_asked = true;
+        }
+        cx.notify();
+    })
+    .ok();
+    loop {
+        let ask = Ask::get(&format!("/move-in/{id}")).query("protocol", "1");
+        match machine.ask(ask).await {
+            Ok(answer) => {
+                last_answer = Instant::now();
+                let json = answer.json.as_ref();
+                let step = json
+                    .and_then(|json| json.get("step"))
+                    .and_then(Json::as_str)
+                    .unwrap_or("");
+                match step {
+                    "open" => return Ok(StepEnd::Next(MovingStep::Opening)),
+                    "failed" => {
+                        let code = json
+                            .and_then(|json| json.get("error"))
+                            .and_then(Json::as_str)
+                            .unwrap_or("");
+                        return match code {
+                            "full" => Err(MovingFailure::Full),
+                            "not_empty" => Ok(StepEnd::NotEmpty),
+                            _ => Err(MovingFailure::Other),
+                        };
+                    }
+                    "arriving" | "unpacking" | "checking" => {}
+                    _ => return Err(MovingFailure::Other),
+                }
+            }
+            Err(WebError::Refused { status, code }) => {
+                if let Some(answer) = refused_move(status, &code) {
+                    return match answer {
+                        MoveAnswer::NotEmpty => Ok(StepEnd::NotEmpty),
+                        MoveAnswer::Full => Err(MovingFailure::Full),
+                        _ => Err(MovingFailure::Other),
+                    };
+                }
+                return Err(MovingFailure::Other);
+            }
+            Err(WebError::NoConnection | WebError::Starting { .. }) => {
+                if last_answer.elapsed() >= RESTART_WAIT {
+                    return Err(MovingFailure::Other);
+                }
+            }
+            Err(_) => return Err(MovingFailure::Other),
+        }
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+    }
 }
