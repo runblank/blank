@@ -23,6 +23,16 @@ pub enum Arrival {
     /// The pass was made before the person it names left.
     Refused,
 }
+
+/// What Postgres says of one login of the workspace: whether it may open a handle, ask the
+/// AI and act as the workspace's admin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    pub login: String,
+    pub can_login: bool,
+    pub ai_allowed: bool,
+    pub admin: bool,
+}
 fn clean_email(raw: &str) -> anyhow::Result<String> {
     let email = raw.trim().to_lowercase();
     let mut parts = email.split('@');
@@ -236,6 +246,44 @@ async fn name_login(
 }
 
 impl Database {
+    /// What Postgres says of every login named, all asked in one question.
+    pub fn standings(
+        &self,
+        logins: &[String],
+    ) -> impl Future<Output = anyhow::Result<Vec<Standing>>> + Send + 'static {
+        let db = self.clone();
+        let logins = logins.to_vec();
+        self.run(async move {
+            let rows: Vec<(String, bool, bool, bool)> = sqlx::query_as(
+                "SELECT l, \
+                        r.rolname IS NOT NULL AND r.rolcanlogin \
+                            AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil > now()) \
+                            AND NOT r.rolsuper AND l NOT IN ('blank_core', 'org') \
+                            AND NOT EXISTS (SELECT 1 FROM blank_core.people p \
+                                             WHERE p.login = l AND p.left_at IS NOT NULL), \
+                        r.rolname IS NOT NULL \
+                            AND pg_has_role(r.rolname, 'ai', 'USAGE'), \
+                        r.rolname IS NOT NULL \
+                            AND pg_has_role(r.rolname, 'org', 'SET') \
+                   FROM unnest($1::text[]) AS l \
+                   LEFT JOIN pg_roles r ON r.rolname = l",
+            )
+            .bind(&logins)
+            .fetch_all(&db.inner.admin)
+            .await
+            .context("read where each login stands")?;
+            Ok(rows
+                .into_iter()
+                .map(|(login, can_login, ai_allowed, admin)| Standing {
+                    login,
+                    can_login,
+                    ai_allowed,
+                    admin,
+                })
+                .collect())
+        })
+    }
+
     /// The people of the workspace: the owner first, then the others in the order they
     /// were invited, each with their login, email, name and which kind of person they are.
     pub fn people(&self) -> impl Future<Output = anyhow::Result<Vec<Person>>> + Send + 'static {

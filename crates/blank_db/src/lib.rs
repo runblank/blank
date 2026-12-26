@@ -49,7 +49,7 @@ pub use looks::LookArranged;
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;
 pub use owner::{Account, OwnerClaim};
-pub use people::{Arrival, ComeInRefusal, Person, PersonState};
+pub use people::{Arrival, ComeInRefusal, Person, PersonState, Standing};
 pub use proposals::{NewProposal, Proposal, ProposalStatus};
 pub use turns::{NewTurn, Now, TurnEnd, TurnWork};
 pub use views::{
