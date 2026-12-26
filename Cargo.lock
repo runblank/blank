@@ -793,6 +793,7 @@ dependencies = [
  "blank_db",
  "blank_editors",
  "blank_protocol",
+ "ed25519-dalek",
  "rand 0.10.5",
  "reqwest",
  "serde",
