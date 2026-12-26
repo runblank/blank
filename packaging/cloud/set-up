@@ -140,3 +140,80 @@ restore="$(decode "$restore_b64")"
 port="$(decode "$port_b64")"
 state_dir="$(decode "$state_dir_b64")"
 install_dir="$(decode "$install_dir_b64")"
+
+changed=0
+
+ensure_group() {
+  if ! getent group "$1" >/dev/null 2>&1; then
+    groupadd --system "$1"
+    changed=1
+  fi
+}
+
+ensure_user() {
+  local user=$1 group=$2 home=$3 groups
+  if ! id -u "$user" >/dev/null 2>&1; then
+    useradd --system --gid "$group" --home-dir "$home" --shell /usr/sbin/nologin \
+      --no-create-home --password '!' "$user"
+    changed=1
+  fi
+  groups="$(id -nG "$user" 2>/dev/null || true)"
+  if [ "$groups" != "$group" ]; then
+    usermod -g "$group" -G '' "$user"
+    changed=1
+  fi
+}
+
+ensure_dir() {
+  local path=$1 owner=$2 group=$3 mode=$4
+  if [ ! -d "$path" ]; then
+    mkdir -p "$path"
+    changed=1
+  fi
+  chown "$owner:$group" "$path"
+  chmod "$mode" "$path"
+}
+
+write_content() {
+  local path=$1 mode=$2 owner=$3 group=$4 tmp="$1.tmp"
+  mkdir -p "$(dirname "$path")"
+  cat > "$tmp"
+  chown "$owner:$group" "$tmp"
+  chmod "$mode" "$tmp"
+  if [ -f "$path" ] && cmp -s "$tmp" "$path"; then
+    rm -f "$tmp"
+    chown "$owner:$group" "$path"
+    chmod "$mode" "$path"
+  else
+    mv -f "$tmp" "$path"
+    chown "$owner:$group" "$path"
+    chmod "$mode" "$path"
+    changed=1
+  fi
+}
+
+write_secret() {
+  local path=$1 owner=$2 group=$3 tmp="$1.tmp"
+  if [ -f "$path" ] && printf '%s' "$secret" | cmp -s - "$path"; then
+    chown "$owner:$group" "$path"
+    chmod 0640 "$path"
+    return
+  fi
+  rm -f "$tmp"
+  : > "$tmp"
+  chown "$owner:$group" "$tmp"
+  chmod 0640 "$tmp"
+  printf '%s' "$secret" > "$tmp"
+  mv -f "$tmp" "$path"
+  chown "$owner:$group" "$path"
+  chmod 0640 "$path"
+  changed=1
+}
+
+say "Creating the users."
+ensure_group blank
+ensure_group blank-ai
+ensure_user blank blank /home/blank
+ensure_user blank-ai blank-ai /home/blank-ai
+ensure_dir /home/blank blank blank 0700
+ensure_dir /home/blank-ai blank-ai blank-ai 0700
