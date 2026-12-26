@@ -524,6 +524,8 @@ async fn run(
     });
     let Some(mut session) = opened else {
         let error = format!("This copy of Blank cannot run the AI named {agent}.");
+        drop(pass);
+        sessions.lock().unwrap().release();
         end(
             shared,
             db,
@@ -532,8 +534,6 @@ async fn run(
             failed(TurnFailure::Agent, Some(error)),
         )
         .await;
-        drop(pass);
-        sessions.lock().unwrap().release();
         return;
     };
     let view = match view::write(db, &context, turn.id, workspace_folder, shared.on_machine()).await
@@ -542,6 +542,9 @@ async fn run(
         Err(error) => {
             let reason = format!("{error:#}");
             tracing::error!(turn = turn.id, %reason, "the workspace could not be read for the request");
+            drop(session);
+            drop(pass);
+            sessions.lock().unwrap().release();
             end(
                 shared,
                 db,
@@ -550,9 +553,6 @@ async fn run(
                 failed(TurnFailure::Agent, Some(reason)),
             )
             .await;
-            drop(session);
-            drop(pass);
-            sessions.lock().unwrap().release();
             return;
         }
     };
@@ -583,10 +583,10 @@ async fn run(
         Some(How::Completed) => !shared.ai_ready(),
         _ => false,
     };
-    // The turn is over, and so is the session's use of the tools.
+    // The turn is over, and so is the session's use of the tools. The session is kept or
+    // let go of before the turn is marked over, so no new request can outrun the count.
     pass.turn(None);
     let reusable = ending.as_ref().is_some_and(|ending| ending.reusable);
-    end(shared, db, person, turn, turn_end(ending)).await;
     if reusable {
         let kept = Kept {
             session,
@@ -602,6 +602,7 @@ async fn run(
         drop(pass);
         sessions.lock().unwrap().release();
     }
+    end(shared, db, person, turn, turn_end(ending)).await;
     if look_again {
         let shared = shared.clone();
         tokio::spawn(async move {
