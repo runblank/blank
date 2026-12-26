@@ -64,10 +64,10 @@ mod macos {
     const FIRST_RUN_WORKSPACE: &str = "first-run-workspace";
 
     /// Where the button `Set up` sits in the 1440 × 900 Settings window.
-    const SET_UP_CLICK: (f32, f32) = (1383.0, 210.0);
+    const SET_UP_CLICK: (f32, f32) = (1383.0, 306.0);
 
     /// Where the link `Cancel` sits in the 1440 × 900 Settings window.
-    const CANCEL_CLICK: (f32, f32) = (1394.0, 204.0);
+    const CANCEL_CLICK: (f32, f32) = (1394.0, 300.0);
 
     /// Where the button `Connect Stand-in` sits in the 1440 × 900 first-run choice.
     const FIRST_RUN_CONNECT_CLICK: (f32, f32) = (720.0, 590.0);
