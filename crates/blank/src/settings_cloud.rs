@@ -3,6 +3,7 @@
 use std::{
     fmt,
     path::PathBuf,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -1087,6 +1088,7 @@ pub struct CloudUi {
     seat_less: FocusHandle,
     seat_more: FocusHandle,
     seat_save: FocusHandle,
+    seat_cancel: FocusHandle,
 }
 
 impl CloudUi {
@@ -1105,6 +1107,7 @@ impl CloudUi {
             seat_less: cx.focus_handle().tab_stop(true),
             seat_more: cx.focus_handle().tab_stop(true),
             seat_save: cx.focus_handle().tab_stop(true),
+            seat_cancel: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -1469,22 +1472,28 @@ impl CloudUi {
             .child(step("cloud-seats-more", icons::PLUS, more_on, 1));
         let changed = self.seats_changed(form.seats);
         let save_on = changed && !form.saving;
-        let save = Button::new("cloud-seats-save", "Save")
-            .disabled(!save_on)
-            .working(form.saving)
-            .on_click(
-                cx.listener(|this: &mut crate::settings::SettingsView, _, _, cx| {
-                    this.cloud.save_seats(cx);
-                }),
-            );
-        let cancel = Button::new("cloud-seats-cancel", "Cancel")
-            .quiet()
-            .disabled(form.saving)
-            .on_click(
-                cx.listener(|this: &mut crate::settings::SettingsView, _, window, cx| {
-                    this.cloud.close_seats(window, cx);
-                }),
-            );
+        let save = focus_button(
+            Button::new("cloud-seats-save", "Save")
+                .disabled(!save_on)
+                .working(form.saving),
+            "cloud-seats-save",
+            &self.seat_save,
+            save_on,
+            window,
+            cx,
+            |this, _, cx| this.cloud.save_seats(cx),
+        );
+        let cancel = focus_button(
+            Button::new("cloud-seats-cancel", "Cancel")
+                .quiet()
+                .disabled(form.saving),
+            "cloud-seats-cancel",
+            &self.seat_cancel,
+            !form.saving,
+            window,
+            cx,
+            |this, window, cx| this.cloud.close_seats(window, cx),
+        );
         let problem = match self.seat_error {
             Some(SeatProblem::Card) => {
                 Some("Your card was declined. Check it under Billing, then try again.".to_string())
@@ -1609,6 +1618,54 @@ impl CloudUi {
                     )),
             )
     }
+}
+
+/// What a button in the Cloud parts of Settings does when pressed.
+type CloudClick = dyn Fn(
+    &mut crate::settings::SettingsView,
+    &mut Window,
+    &mut Context<crate::settings::SettingsView>,
+);
+
+/// Wraps a button so Tab reaches it and Enter or Space presses it.
+fn focus_button(
+    button: Button,
+    id: &'static str,
+    handle: &FocusHandle,
+    enabled: bool,
+    window: &Window,
+    cx: &mut Context<crate::settings::SettingsView>,
+    action: impl Fn(
+        &mut crate::settings::SettingsView,
+        &mut Window,
+        &mut Context<crate::settings::SettingsView>,
+    ) + 'static,
+) -> gpui::Stateful<Div> {
+    let colors = cx.theme().colors;
+    let handle = handle.clone().tab_stop(enabled);
+    let focused = handle.is_focused(window) && enabled;
+    let action: Rc<CloudClick> = Rc::new(action);
+    let click = action.clone();
+    let button = button.on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)));
+    div()
+        .id(id)
+        .track_focus(&handle)
+        .key_context("CloudControl")
+        .on_action(cx.listener(move |this, _: &FormActivate, window, cx| {
+            if enabled {
+                cx.stop_propagation();
+                action(this, window, cx);
+            }
+        }))
+        .m(px(-1.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(if focused {
+            colors.focus
+        } else {
+            gpui::transparent_black()
+        })
+        .child(button)
 }
 
 /// A Settings row on Cloud with its words and its controls.
