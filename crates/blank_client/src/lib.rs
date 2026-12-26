@@ -14,6 +14,7 @@ pub use sign_in::{Callback, Catcher, GiveUp, blank_sign_in, open_in_browser};
 pub use sign_in::{CameBack, PageCatcher};
 
 pub mod cloud;
+pub mod web;
 
 pub use blank_account::{
     AccessError, Account, AddedPerson, Billing, Broken, CallError, Checkout, Cloud, CloudError,
