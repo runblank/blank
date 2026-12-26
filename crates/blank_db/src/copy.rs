@@ -1644,16 +1644,117 @@ impl Tok {
     }
 }
 
+fn read_escape_string(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+) -> Result<String, CopyError> {
+    let mut out = String::new();
+    loop {
+        match chars.next() {
+            None => return Err(bad("a string never ends")),
+            Some('\'') if chars.peek() == Some(&'\'') => {
+                chars.next();
+                out.push('\'');
+            }
+            Some('\'') => break,
+            Some('\\') => {
+                let Some(escaped) = chars.next() else {
+                    return Err(bad("a string never ends"));
+                };
+                match escaped {
+                    'b' => out.push('\u{8}'),
+                    'f' => out.push('\u{c}'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'x' => {
+                        let mut value = 0u32;
+                        let mut count = 0;
+                        while count < 2
+                            && let Some(digit) = chars.peek().and_then(|ch| ch.to_digit(16))
+                        {
+                            chars.next();
+                            value = value * 16 + digit;
+                            count += 1;
+                        }
+                        if count == 0 {
+                            return Err(bad("a string has a bad escape"));
+                        }
+                        out.push(
+                            char::from_u32(value)
+                                .ok_or_else(|| bad("a string has a bad escape"))?,
+                        );
+                    }
+                    'u' | 'U' => {
+                        let digits = if escaped == 'u' { 4 } else { 8 };
+                        let mut value = 0u32;
+                        for _ in 0..digits {
+                            let digit = chars
+                                .next()
+                                .and_then(|ch| ch.to_digit(16))
+                                .ok_or_else(|| bad("a string has a bad escape"))?;
+                            value = value * 16 + digit;
+                        }
+                        out.push(
+                            char::from_u32(value)
+                                .ok_or_else(|| bad("a string has a bad escape"))?,
+                        );
+                    }
+                    '0'..='7' => {
+                        let mut value = escaped.to_digit(8).unwrap_or(0);
+                        let mut count = 1;
+                        while count < 3
+                            && let Some(digit) = chars.peek().and_then(|ch| ch.to_digit(8))
+                        {
+                            chars.next();
+                            value = value * 8 + digit;
+                            count += 1;
+                        }
+                        out.push(
+                            char::from_u32(value)
+                                .ok_or_else(|| bad("a string has a bad escape"))?,
+                        );
+                    }
+                    other => out.push(other),
+                }
+            }
+            Some(ch) => out.push(ch),
+        }
+    }
+    Ok(out)
+}
+
 fn sql_statements(sql: &str) -> Result<Vec<Vec<Tok>>, CopyError> {
     let mut out = Vec::new();
     let mut current = Vec::new();
     let mut chars = sql.chars().peekable();
+    let mut restricted: Option<String> = None;
     while let Some(&ch) = chars.peek() {
         if ch.is_whitespace() {
             chars.next();
         } else if ch == '-' && chars.clone().nth(1) == Some('-') {
             while chars.next().is_some_and(|c| c != '\n') {}
+        } else if ch == '/' && chars.clone().nth(1) == Some('*') {
+            chars.next();
+            chars.next();
+            let mut depth = 1;
+            while depth > 0 {
+                match chars.next() {
+                    Some('/') if chars.peek() == Some(&'*') => {
+                        chars.next();
+                        depth += 1;
+                    }
+                    Some('*') if chars.peek() == Some(&'/') => {
+                        chars.next();
+                        depth -= 1;
+                    }
+                    Some(_) => {}
+                    None => return Err(bad("a comment never ends")),
+                }
+            }
         } else if ch == '\\' {
+            if !current.is_empty() {
+                return Err(bad("roles.sql has a backslash line inside a statement"));
+            }
             chars.next();
             let mut line = String::new();
             while chars.peek().is_some_and(|c| *c != '\n') {
@@ -1661,12 +1762,29 @@ fn sql_statements(sql: &str) -> Result<Vec<Vec<Tok>>, CopyError> {
             }
             let mut parts = line.split_whitespace();
             let command = parts.next().unwrap_or("");
-            let okay = matches!(command, "restrict" | "unrestrict")
-                && parts.next().is_some()
-                && parts.next().is_none();
-            if !okay {
+            let key = parts.next().unwrap_or("");
+            if !matches!(command, "restrict" | "unrestrict")
+                || key.is_empty()
+                || parts.next().is_some()
+            {
                 return Err(bad("roles.sql has a backslash line that is not allowed"));
             }
+            if command == "restrict" {
+                if restricted.is_some() {
+                    return Err(bad("roles.sql has two restrict lines"));
+                }
+                restricted = Some(key.to_string());
+            } else {
+                if restricted.as_deref() != Some(key) {
+                    return Err(bad("roles.sql has an unrestrict line out of place"));
+                }
+                restricted = None;
+            }
+        } else if (ch == 'E' || ch == 'e') && chars.clone().nth(1) == Some('\'') {
+            chars.next();
+            chars.next();
+            let text = read_escape_string(&mut chars)?;
+            current.push(Tok::Str(text));
         } else if ch == '\'' {
             chars.next();
             let mut text = String::new();
@@ -1734,6 +1852,9 @@ fn sql_statements(sql: &str) -> Result<Vec<Vec<Tok>>, CopyError> {
     }
     if !current.is_empty() {
         return Err(bad("a statement in roles.sql has no end"));
+    }
+    if restricted.is_some() {
+        return Err(bad("roles.sql has an unterminated restrict line"));
     }
     Ok(out)
 }
