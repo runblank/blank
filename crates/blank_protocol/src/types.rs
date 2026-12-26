@@ -415,6 +415,30 @@ pub struct AiCode {
     pub code: String,
 }
 
+/// A fresh access token for the account the server keeps. It has no `Debug`, so that the
+/// token is never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountAccess {
+    /// The access token.
+    pub access: String,
+}
+
+/// The account the server keeps, handed to the app. It has no `Debug`, so that its refresh
+/// token, email and name are never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedAccount {
+    /// The token that keeps the person signed in.
+    pub refresh: String,
+    /// The account's id as the sign-in service gives it.
+    pub id: String,
+    /// The account's email address, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// The account's name, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use blank_core::{AiSetup, FailedSetup, SetupFailure, SetupStep};
@@ -473,28 +497,4 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<AiSetup>(written).unwrap(), setup);
     }
-}
-
-/// A fresh access token for the account the server keeps. It has no `Debug`, so that the
-/// token is never printed by accident.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AccountAccess {
-    /// The access token.
-    pub access: String,
-}
-
-/// The account the server keeps, handed to the app. It has no `Debug`, so that its refresh
-/// token, email and name are never printed by accident.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HandedAccount {
-    /// The token that keeps the person signed in.
-    pub refresh: String,
-    /// The account's id as the sign-in service gives it.
-    pub id: String,
-    /// The account's email address, when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub email: Option<String>,
-    /// The account's name, when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
 }
