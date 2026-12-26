@@ -1037,6 +1037,125 @@ fn save_entry<R: Read>(data: &mut R, dest: &Path, what: &str) -> Result<u64, Cop
     io::copy(data, &mut out).map_err(|error| bad(format!("{what} is cut or damaged: {error}")))
 }
 
+fn pg_bin_dir(install_dir: &Path) -> Result<PathBuf, CopyError> {
+    let version = crate::POSTGRESQL_VERSION.trim_start_matches('=');
+    let mut dirs = vec![
+        install_dir.join("bin"),
+        install_dir.join(version).join("bin"),
+    ];
+    if let Ok(entries) = fs::read_dir(install_dir) {
+        dirs.extend(entries.flatten().map(|entry| entry.path().join("bin")));
+    }
+    dirs.into_iter()
+        .find(|dir| dir.join("initdb").is_file())
+        .ok_or_else(|| {
+            CopyError::Failed(format!(
+                "find PostgreSQL programs in {}",
+                install_dir.display()
+            ))
+        })
+}
+
+fn why(out: &std::process::Output) -> String {
+    String::from_utf8_lossy(&out.stderr).trim().to_string()
+}
+
+/// A temporary PostgreSQL server for one restore, stopped when dropped.
+pub struct RestoreServer {
+    bin: PathBuf,
+    data: PathBuf,
+    running: bool,
+}
+
+impl RestoreServer {
+    /// Initializes and starts a database in `folder` from the programs in `install_dir`.
+    /// The superuser password is read from `folder/superuser.pwd`.
+    pub fn start(install_dir: &Path, folder: &Path) -> Result<(Self, u16), CopyError> {
+        let bin = pg_bin_dir(install_dir)?;
+        let data = folder.join("data");
+        let init = Command::new(bin.join("initdb"))
+            .arg("-D")
+            .arg(&data)
+            .args(["-U", "postgres", "--auth=password", "--pwfile"])
+            .arg(folder.join("superuser.pwd"))
+            .args(["-E", "UTF8"])
+            .output()
+            .map_err(|error| CopyError::Failed(format!("run initdb: {error}")))?;
+        if !init.status.success() {
+            return Err(CopyError::Failed(format!("initdb failed: {}", why(&init))));
+        }
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0")
+                .map_err(|error| CopyError::Failed(format!("find a port: {error}")))?;
+            listener
+                .local_addr()
+                .map_err(|error| CopyError::Failed(format!("read the port: {error}")))?
+                .port()
+        };
+        let log = folder.join(".copy").join("postgres.log");
+        let options =
+            format!("-F -p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories=");
+        let started = Command::new(bin.join("pg_ctl"))
+            .arg("-D")
+            .arg(&data)
+            .arg("-l")
+            .arg(&log)
+            .args(["-w", "-t", "60", "-o"])
+            .arg(&options)
+            .arg("start")
+            .output()
+            .map_err(|error| CopyError::Failed(format!("run pg_ctl: {error}")))?;
+        if !started.status.success() {
+            let log = fs::read_to_string(&log).unwrap_or_default();
+            return Err(CopyError::Failed(format!(
+                "start the temporary database: {}",
+                log.trim()
+            )));
+        }
+        Ok((
+            Self {
+                bin,
+                data,
+                running: true,
+            },
+            port,
+        ))
+    }
+
+    fn stop_now(&self) -> Result<(), CopyError> {
+        let out = Command::new(self.bin.join("pg_ctl"))
+            .arg("-D")
+            .arg(&self.data)
+            .args(["-m", "fast", "-w", "stop"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|error| CopyError::Failed(format!("run pg_ctl: {error}")))?;
+        if !out.status.success() {
+            return Err(CopyError::Failed(format!(
+                "stop the temporary database: {}",
+                why(&out)
+            )));
+        }
+        Ok(())
+    }
+
+    /// Stops the server and waits for it to go away.
+    pub fn stop(mut self) -> Result<(), CopyError> {
+        let result = self.stop_now();
+        self.running = false;
+        result
+    }
+}
+
+impl Drop for RestoreServer {
+    fn drop(&mut self) {
+        if self.running {
+            let _ = self.stop_now();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
