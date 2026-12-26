@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use crate::cloud_file::{self, CloudFile};
+use blank_client::web::{Ask, Fetch, Fetched, Method, WebError};
+use blank_core::SheetRef;
 use blank_editor_wire::{
     CursorShape, FileKind, Modifiers as WireModifiers, MouseButton as WireMouseButton, Position,
     ToBlank, ToEditor,
@@ -119,6 +122,8 @@ pub struct FileView {
     cursor: CursorShape,
     /// Whether this view makes an empty file before opening it.
     new_file: bool,
+    cloud: Option<CloudState>,
+    read_only: bool,
     focus_handle: FocusHandle,
     /// Whether the first look at the file has started.
     started: bool,
@@ -150,6 +155,11 @@ pub struct FileView {
     download_task: Option<Task<()>>,
     events_task: Option<Task<()>>,
     update_check: Option<Task<Option<PathBuf>>>,
+}
+
+struct CloudState {
+    file: Option<CloudFile>,
+    version: Option<String>,
 }
 
 /// What checking the file before opening it found.
@@ -184,6 +194,8 @@ impl FileView {
             seen_file: None,
             cursor: CursorShape::Arrow,
             new_file: false,
+            cloud: None,
+            read_only: false,
             focus_handle: cx.focus_handle(),
             started: false,
             area: (1.0, 1.0, 1.0),
@@ -228,6 +240,35 @@ impl FileView {
         view
     }
 
+    /// A view for the file `value` of the row `at` on Cloud.
+    pub fn cloud(
+        back: impl Into<SharedString>,
+        at: &SheetRef,
+        value: &str,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let file = cloud_file::file_for(at, value);
+        let name = cloud_file::name_of(value);
+        let path = file
+            .as_ref()
+            .map(|file| file.data.clone())
+            .unwrap_or_default();
+        let mut view = Self::new(back, &path, cx);
+        view.file_name = name.clone().into();
+        view.kind = FileKind::from_path(&name);
+        view.cloud = Some(CloudState {
+            file,
+            version: None,
+        });
+        view
+    }
+
+    /// The row and value of the Cloud file this view shows, when it is one.
+    pub fn row_file(&self) -> Option<(&SheetRef, &str)> {
+        let file = self.cloud.as_ref()?.file.as_ref()?;
+        Some((&file.at, &file.value))
+    }
+
     /// The path of the file this view shows.
     pub fn path(&self) -> &Path {
         &self.path
@@ -245,7 +286,7 @@ impl FileView {
 
     /// Whether this is a file Blank opens but never saves back.
     fn reads_only(&self) -> bool {
-        !FileKind::saves_path(&self.path)
+        !FileKind::saves_path(&self.path) || self.read_only
     }
 
     /// Whether the open file has changes that are not saved.
@@ -283,6 +324,10 @@ impl FileView {
 
     /// Looks at the file again: whether it is there and which editor opens it.
     fn prepare(&mut self, cx: &mut Context<Self>) {
+        if self.cloud.is_some() {
+            self.prepare_cloud(cx);
+            return;
+        }
         let Some(kind) = self.kind else {
             self.state = FileState::CouldNotOpen(OpenFailure::Unsupported);
             cx.notify();
@@ -314,6 +359,64 @@ impl FileView {
                 }
                 Prepared::Missing => view.start_download(cx),
                 Prepared::Installed(program) => view.open_with_editor(kind, program, true, cx),
+            })
+            .ok();
+        }));
+    }
+
+    /// Fetches the Cloud file from its machine, then opens it with its editor.
+    fn prepare_cloud(&mut self, cx: &mut Context<Self>) {
+        self.state = FileState::Starting;
+        self.save = SaveStatus::Clean;
+        cx.notify();
+        let Some(cloud) = &mut self.cloud else {
+            return;
+        };
+        let (Some(file), Some(kind)) = (cloud.file.clone(), self.kind) else {
+            self.state = FileState::CouldNotOpen(OpenFailure::NotFound);
+            cx.notify();
+            return;
+        };
+        cloud_file::send_unsent(&file);
+        let meta = cloud_file::read_meta(&file.data);
+        cloud.version = meta.version.clone();
+        let mut fetch = Fetch::new(&file.data, Duration::from_secs(60))
+            .path("/files")
+            .query("protocol", "1")
+            .query("sheet", &file.at.kind)
+            .query("key", &file.at.key)
+            .query("value", &file.value);
+        if file.data.is_file()
+            && let Some(version) = &meta.version
+        {
+            fetch = fetch.if_none_match(&format!("\"{version}\""));
+        }
+        let machine = file.machine.clone();
+        self.start_task = Some(cx.spawn(async move |this, cx| {
+            let result = machine.fetch(fetch).await;
+            let ready = cloud_after_fetch(&machine, &file, result).await;
+            this.update(cx, |view, cx| match ready {
+                Ok((version, may_change)) => {
+                    if let Some(cloud) = &mut view.cloud {
+                        cloud.version = Some(version);
+                    }
+                    view.read_only = !may_change;
+                    view.state = FileState::Starting;
+                    cx.notify();
+                    let check = cx.background_spawn(async move { fetch::installed(kind) });
+                    view.start_task = Some(cx.spawn(async move |this, cx| {
+                        let installed = check.await;
+                        this.update(cx, |view, cx| match installed {
+                            Some(program) => view.open_with_editor(kind, program, true, cx),
+                            None => view.start_download(cx),
+                        })
+                        .ok();
+                    }));
+                }
+                Err(failure) => {
+                    view.state = FileState::CouldNotOpen(failure);
+                    cx.notify();
+                }
             })
             .ok();
         }));
@@ -1051,6 +1154,11 @@ impl Render for FileView {
         if matches!(self.state, FileState::Open) {
             if self.ai_working {
                 header = header.child(status_words("Your AI is working on a file.", colors.soft));
+            } else if self.read_only {
+                header = header.child(status_words(
+                    "Reading only. You can't change this file.",
+                    colors.soft,
+                ));
             } else if self.reads_only() {
                 header = header.child(status_words(
                     "Reading only. Blank cannot save this kind of file.",
@@ -1284,6 +1392,46 @@ impl Render for FileView {
                     .child(picture_canvas),
             )
     }
+}
+
+/// Updates the copy's sidecar after a fetch and asks the machine whether this person may
+/// change the file. Answers the version and whether a change is allowed.
+async fn cloud_after_fetch(
+    machine: &blank_client::web::Machine,
+    file: &CloudFile,
+    result: Result<Fetched, WebError>,
+) -> Result<(String, bool), OpenFailure> {
+    let etag = match result {
+        Ok(Fetched::Saved { etag, .. }) | Ok(Fetched::Unchanged { etag }) => etag,
+        Err(WebError::Refused { status: 404, .. }) => return Err(OpenFailure::NotFound),
+        Err(_) => return Err(OpenFailure::Failed),
+    };
+    let version = etag
+        .unwrap_or_default()
+        .trim()
+        .trim_matches('"')
+        .to_string();
+    let mut meta = cloud_file::read_meta(&file.data);
+    meta.version = Some(version.clone());
+    meta.unsent = false;
+    meta.opened = cloud_file::now_secs();
+    meta.at = Some(file.at.clone());
+    let _ = cloud_file::write_meta(&file.data, &meta);
+    let ask = Ask::new(Method::Head, "/files")
+        .query("protocol", "1")
+        .query("sheet", &file.at.kind)
+        .query("key", &file.at.key)
+        .query("value", &file.value);
+    let may_change = match machine.ask(ask).await {
+        Ok(answer) => answer.allow.is_some_and(|allow| {
+            allow
+                .split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case("PUT"))
+        }),
+        Err(WebError::Refused { status: 404, .. }) => return Err(OpenFailure::NotFound),
+        Err(_) => false,
+    };
+    Ok((version, may_change))
 }
 
 fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
