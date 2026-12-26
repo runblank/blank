@@ -50,7 +50,7 @@ pub fn run_as(user: Option<&str>) {
         return;
     };
     let user = match ask_home(name) {
-        Ok(home) => {
+        Ok((home, _)) => {
             let folder = home.join("blank");
             match make_work_folder(name, &folder) {
                 Ok(()) => AiUser {
@@ -392,25 +392,29 @@ fn sudo(user: &str) -> Command {
     command
 }
 
-/// Asks the AI user's shell where its home folder is.
-fn ask_home(user: &str) -> Result<PathBuf, String> {
-    let script = "printf '%s\\n' \"$HOME\"";
+/// Asks the AI user's shell where its home folder is and which login id it has.
+fn ask_home(user: &str) -> Result<(PathBuf, u32), String> {
+    let script = "printf '%s\\n' \"$HOME\" \"$(/usr/bin/id -u)\"";
     let mut command = sudo(user);
-    command
-        .args(["/bin/sh", "-c", script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let (success, text) =
-        capture(command, PROBE_WAIT).map_err(|why| format!("sudo could not be run: {why}"))?;
+    command.args(["/bin/sh", "-c", script]);
+    let (success, text) = capture_as(user, command, PROBE_WAIT)
+        .map_err(|why| format!("sudo could not be run: {why}"))?;
     if !success {
         return Err("sudo refused or asked for a password".to_string());
     }
-    let home = text.trim_end_matches(['\r', '\n']);
-    if home.is_empty() || !std::path::Path::new(home).is_absolute() {
+    let text = text.trim_end_matches(['\r', '\n']);
+    let mut lines = text.lines();
+    let home = lines.next().unwrap_or_default();
+    let Some(uid) = lines
+        .next()
+        .and_then(|line| line.trim().parse::<u32>().ok())
+    else {
+        return Err("the login could not be read".to_string());
+    };
+    if home.is_empty() || !Path::new(home).is_absolute() {
         return Err("the home folder could not be read".to_string());
     }
-    Ok(PathBuf::from(home))
+    Ok((PathBuf::from(home), uid))
 }
 
 /// Makes the folder the AI's programs start in, as the AI user. A folder already there is
@@ -419,12 +423,9 @@ fn make_work_folder(user: &str, folder: &Path) -> Result<(), String> {
     let mut command = sudo(user);
     command
         .args(["/bin/mkdir", "-p", "-m", "700", "--"])
-        .arg(folder)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let (success, _) =
-        capture(command, PROBE_WAIT).map_err(|why| format!("sudo could not be run: {why}"))?;
+        .arg(folder);
+    let (success, _) = capture_as(user, command, PROBE_WAIT)
+        .map_err(|why| format!("sudo could not be run: {why}"))?;
     if success {
         Ok(())
     } else {
@@ -432,10 +433,27 @@ fn make_work_folder(user: &str, folder: &Path) -> Result<(), String> {
     }
 }
 
-/// Runs `command`, waiting at most `wait` for it to end, and gives whether it succeeded and
-/// what it wrote on standard output. Kills and reaps it when it takes too long.
-fn capture(mut command: Command, wait: Duration) -> Result<(bool, String), std::io::Error> {
-    let mut child = command.spawn()?;
+/// Runs `command` as the AI user, waiting at most `wait` for it to end, and gives whether it
+/// succeeded and what it wrote on standard output. Stops its group when it takes too long.
+fn capture_as(
+    user: &str,
+    mut command: Command,
+    wait: Duration,
+) -> Result<(bool, String), std::io::Error> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    let (mut child, group) = {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+        let child = command.spawn()?;
+        let group = child.id() as i32;
+        (child, Some(group))
+    };
+    #[cfg(not(unix))]
+    let (mut child, group) = (command.spawn()?, None::<i32>);
     let Some(mut stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
@@ -448,20 +466,83 @@ fn capture(mut command: Command, wait: Duration) -> Result<(bool, String), std::
         let _ = said.send(text);
     });
     let deadline = Instant::now() + wait;
-    let mut status = None;
-    while status.is_none() {
+    loop {
         match child.try_wait() {
-            Ok(Some(done)) => status = Some(done),
+            Ok(Some(done)) => {
+                let text = heard
+                    .recv_timeout(Duration::from_secs(1))
+                    .unwrap_or_default();
+                return Ok((done.success(), text));
+            }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(PROBE_STEP),
             _ => {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop_probe(user, &mut child, group);
                 return Ok((false, String::new()));
             }
         }
     }
-    let text = heard
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap_or_default();
-    Ok((status.is_some_and(|status| status.success()), text))
+}
+
+/// Stops a probe that took too long, first as this login and then as the AI user.
+#[cfg(unix)]
+fn stop_probe(user: &str, child: &mut Child, group: Option<i32>) {
+    if let Some(group) = group {
+        let _ = Command::new("/bin/kill")
+            .arg("-KILL")
+            .arg(format!("-{group}"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if wait_for_exit(child, Duration::from_millis(200)) {
+            return;
+        }
+        let mut command = sudo(user);
+        command
+            .arg("/bin/kill")
+            .arg("-KILL")
+            .arg(format!("-{group}"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Ok(mut killer) = command.spawn() {
+            let deadline = Instant::now() + Duration::from_millis(800);
+            loop {
+                match killer.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) if Instant::now() < deadline => std::thread::sleep(PROBE_STEP),
+                    _ => {
+                        let _ = killer.kill();
+                        let _ = killer.wait();
+                        break;
+                    }
+                }
+            }
+        }
+        if wait_for_exit(child, Duration::from_millis(800)) {
+            return;
+        }
+    }
+    let _ = child.kill();
+    let _ = wait_for_exit(child, Duration::from_millis(200));
+}
+
+/// Stops a probe that took too long, on systems without process groups.
+#[cfg(not(unix))]
+fn stop_probe(_user: &str, child: &mut Child, _group: Option<i32>) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Waits at most `wait` for `child` to end and be collected.
+fn wait_for_exit(child: &mut Child, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(PROBE_STEP),
+            Ok(None) => return false,
+            Err(_) => return true,
+        }
+    }
 }
