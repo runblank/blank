@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use blank_core::SheetRef;
+use blank_db::Database;
 use blank_editors::tools::{ToolAnswer, ToolClient, ToolError};
 use blank_editors::{FetchOutcome, FileKind};
 use blank_protocol::ContextItem;
@@ -29,9 +31,13 @@ pub(crate) enum FileError {
 
 /// The folders one request may use, its editor programs and whether it was told to stop.
 pub(crate) struct FileTurn {
-    folders: Vec<PathBuf>,
+    /// The workspace's folder, once the server has one.
+    workspace: Option<PathBuf>,
+    folders: Mutex<Vec<PathBuf>>,
     /// The folder of this request where new files and copies belong.
     fresh: Option<PathBuf>,
+    /// The files of rows the person had open, on a machine.
+    row_files: Vec<(SheetRef, String)>,
     stop: AtomicBool,
     starting: Mutex<()>,
     editors: Mutex<HashMap<FileKind, Arc<ToolClient>>>,
@@ -48,13 +54,17 @@ impl FileTurn {
     /// file the person had open. A path that is not absolute or whose folder is not there is
     /// dropped and logged.
     pub(crate) fn new(workspace: Option<&Path>, context: &str, turn: i64) -> FileTurn {
+        let machine = crate::files_web::on_machine();
         let mut folders = Vec::new();
         let mut fresh = None;
+        let mut row_files = Vec::new();
         if let Some(workspace) = workspace {
             let files = workspace.join(FILES_FOLDER);
             match fs::create_dir_all(&files) {
                 Ok(()) => {
-                    folders.push(files.clone());
+                    if !machine {
+                        folders.push(files.clone());
+                    }
                     fresh = new_folder(&files, turn);
                     if let Some(folder) = &fresh {
                         folders.push(folder.clone());
@@ -68,26 +78,26 @@ impl FileTurn {
         match serde_json::from_str::<Vec<ContextItem>>(context) {
             Ok(items) => {
                 for item in items {
-                    if crate::files_web::on_machine() {
-                        continue;
-                    }
-                    let ContextItem::File { path } = item else {
-                        continue;
-                    };
-                    match folder_of(&path) {
-                        Some(folder) => {
-                            if !folders.contains(&folder) {
-                                folders.push(folder);
+                    match item {
+                        ContextItem::File { path } if !machine => match folder_of(&path) {
+                            Some(folder) => {
+                                if !folders.contains(&folder) {
+                                    folders.push(folder);
+                                }
                             }
+                            None => {
+                                let reason = if Path::new(&path).is_absolute() {
+                                    "its folder is not there"
+                                } else {
+                                    "the path is not absolute"
+                                };
+                                tracing::warn!(turn, path = %path, reason, "a file in view was dropped");
+                            }
+                        },
+                        ContextItem::RowFile { at, value } if machine => {
+                            row_files.push((at, value));
                         }
-                        None => {
-                            let reason = if Path::new(&path).is_absolute() {
-                                "its folder is not there"
-                            } else {
-                                "the path is not absolute"
-                            };
-                            tracing::warn!(turn, path = %path, reason, "a file in view was dropped");
-                        }
+                        _ => {}
                     }
                 }
             }
@@ -96,17 +106,61 @@ impl FileTurn {
             }
         }
         FileTurn {
-            folders,
+            workspace: workspace.map(Path::to_path_buf),
+            folders: Mutex::new(folders),
             fresh,
+            row_files,
             stop: AtomicBool::new(false),
             starting: Mutex::new(()),
             editors: Mutex::new(HashMap::new()),
         }
     }
 
+    /// Adds what this person may reach on a machine: every file for the owner, and the
+    /// folders of the row files they had open for everybody else.
+    pub(crate) async fn prepare(&self, db: &Database, admin: bool) {
+        if !crate::files_web::on_machine() {
+            return;
+        }
+        let Some(workspace) = self.workspace.as_deref() else {
+            return;
+        };
+        if admin {
+            self.add_root(workspace.join(FILES_FOLDER));
+            return;
+        }
+        for (at, value) in &self.row_files {
+            if let Some(found) = crate::files_web::locate(db, workspace, at, value, admin).await
+                && let Some(folder) = found.path.parent()
+            {
+                self.add_root(folder.to_path_buf());
+            }
+        }
+    }
+
     /// The folders the editor programs of this request may use.
-    pub(crate) fn folders(&self) -> &[PathBuf] {
-        &self.folders
+    pub(crate) fn folders(&self) -> Vec<PathBuf> {
+        lock(&self.folders).clone()
+    }
+
+    /// Adds a folder this request may use, ending running editors so the next call starts
+    /// them anew with it. A folder inside one already given changes nothing.
+    pub(crate) fn add_root(&self, folder: PathBuf) {
+        let editors: Vec<Arc<ToolClient>> = {
+            let _starting = lock(&self.starting);
+            let mut folders = lock(&self.folders);
+            if folders.iter().any(|root| folder.starts_with(root)) {
+                return;
+            }
+            folders.push(folder);
+            lock(&self.editors)
+                .drain()
+                .map(|(_, client)| client)
+                .collect()
+        };
+        for client in editors {
+            client.end();
+        }
     }
 
     /// The folder of this request where new files and copies belong.
@@ -161,7 +215,8 @@ impl FileTurn {
         if self.stop.load(Ordering::SeqCst) {
             return Err(FileError::Stopped);
         }
-        let started = Arc::new(ToolClient::start(&program, &self.folders).map_err(error_of)?);
+        let roots = lock(&self.folders).clone();
+        let started = Arc::new(ToolClient::start(&program, &roots).map_err(error_of)?);
         let mut editors = lock(&self.editors);
         if self.stop.load(Ordering::SeqCst) {
             drop(editors);
@@ -187,18 +242,23 @@ impl FileTurn {
     /// nothing was written in it.
     pub(crate) fn end(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.end_editors();
+        if let Some(fresh) = &self.fresh
+            && let Err(error) = fs::remove_dir(fresh)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::debug!(%error, path = %fresh.display(), "a request's folder was left in place");
+        }
+    }
+
+    /// Ends every editor this request started and lets go of them.
+    fn end_editors(&self) {
         let editors: Vec<Arc<ToolClient>> = {
             let mut running = lock(&self.editors);
             running.drain().map(|(_, client)| client).collect()
         };
         for client in editors {
             client.end();
-        }
-        if let Some(fresh) = &self.fresh
-            && let Err(error) = fs::remove_dir(fresh)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::debug!(%error, path = %fresh.display(), "a request's folder was left in place");
         }
     }
 }

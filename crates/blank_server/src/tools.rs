@@ -324,8 +324,8 @@ pub(crate) async fn call(
         "propose_rows" => propose_rows(db, actor, given).await,
         "fact" => fact(db, actor, given).await,
         "look" => look(db, given, person).await,
-        "file_tools" => file_tools(given, shared, turn).await,
-        "file_tool" => file_tool(given, shared, turn).await,
+        "file_tools" => file_tools(db, given, shared, turn, person.admin()).await,
+        "file_tool" => file_tool(db, given, shared, turn, person.admin()).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
     }
 }
@@ -2365,7 +2365,13 @@ fn file_tools_takes() -> Value {
 }
 
 /// Lists the editor's tools for one kind of file, and the folders the AI may use.
-async fn file_tools(given: Value, shared: &Shared, turn: Option<i64>) -> Said {
+async fn file_tools(
+    db: &Database,
+    given: Value,
+    shared: &Shared,
+    turn: Option<i64>,
+    admin: bool,
+) -> Said {
     let asked: FileToolsAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -2377,6 +2383,7 @@ async fn file_tools(given: Value, shared: &Shared, turn: Option<i64>) -> Said {
     let Some(state) = turn.and_then(|id| shared.file_turn(id)) else {
         return Said::no(editor_stopped(kind));
     };
+    state.prepare(db, admin).await;
     let listing = tokio::task::spawn_blocking(move || {
         let tools = state.list_tools(kind)?;
         let folders: Vec<String> = state
@@ -2432,7 +2439,13 @@ fn file_tool_takes() -> Value {
 }
 
 /// Runs one tool of the editor for a kind of file and gives what it said.
-async fn file_tool(given: Value, shared: &Shared, turn: Option<i64>) -> Said {
+async fn file_tool(
+    db: &Database,
+    given: Value,
+    shared: &Shared,
+    turn: Option<i64>,
+    admin: bool,
+) -> Said {
     let asked: FileToolAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -2444,6 +2457,7 @@ async fn file_tool(given: Value, shared: &Shared, turn: Option<i64>) -> Said {
     let Some(state) = turn.and_then(|id| shared.file_turn(id)) else {
         return Said::no(editor_stopped(kind));
     };
+    state.prepare(db, admin).await;
     let answer =
         tokio::task::spawn_blocking(move || state.call_tool(kind, &asked.tool, asked.arguments))
             .await;
