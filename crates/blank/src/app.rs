@@ -125,6 +125,8 @@ struct PendingAsk {
     words: String,
     /// The number that tells this waiting ask from a later one.
     wait: u64,
+    /// Whether the open file waits for its changes to reach a Cloud machine.
+    cloud: bool,
 }
 
 /// What a toast this window showed said, as the live pictures read it. It has no `Debug`,
@@ -2120,14 +2122,24 @@ impl BlankWindow {
 
     /// Takes the editor's answer to a save that an ask or a restart waited for.
     fn file_save_finished(&mut self, saved: bool, cx: &mut Context<Self>) {
-        if self.pending_ask.is_some() {
+        if let Some(pending) = self.pending_ask.take() {
             if saved {
+                self.pending_ask = Some(pending);
                 self.send_waiting_ask(cx);
             } else {
-                self.pending_ask = None;
+                let cloud = pending.cloud;
                 cx.spawn(async move |this, cx| {
                     this.update_in(cx, |this, window, cx| {
-                        this.bar.update(cx, |bar, cx| bar.restore(window, cx));
+                        this.bar.update(cx, |bar, cx| {
+                            bar.restore(window, cx);
+                            if cloud {
+                                bar.set_failed(
+                                    "Blank could not save the open file. Try again in a moment.",
+                                    window,
+                                    cx,
+                                );
+                            }
+                        });
                     })
                     .ok();
                 })
@@ -2216,12 +2228,27 @@ impl BlankWindow {
     }
 
     /// Sends an ask that waited for a save when the editor took too long to answer.
-    fn ask_save_timeout(&mut self, wait: u64, cx: &mut Context<Self>) {
-        if self
+    fn ask_save_timeout(&mut self, wait: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self
             .pending_ask
             .as_ref()
-            .is_some_and(|pending| pending.wait == wait)
-        {
+            .filter(|pending| pending.wait == wait)
+        else {
+            return;
+        };
+        if pending.cloud {
+            self.pending_ask = None;
+            self.request = None;
+            self.request_words = None;
+            self.bar.update(cx, |bar, cx| {
+                bar.restore(window, cx);
+                bar.set_failed(
+                    "Blank could not save the open file. Try again in a moment.",
+                    window,
+                    cx,
+                );
+            });
+        } else {
             self.send_waiting_ask(cx);
         }
     }
@@ -2471,24 +2498,32 @@ impl BlankWindow {
         }
         let saving = self.file.as_ref().and_then(|open| {
             let view = open.view.read(cx);
-            (view.is_open() && view.needs_save()).then(|| open.view.clone())
+            let cloud = view.row_file().is_some();
+            (view.is_open() && (view.needs_save() || view.cloud_unsent()))
+                .then(|| (open.view.clone(), cloud))
         });
-        if let Some(view) = saving {
+        if let Some((view, cloud)) = saving {
             let wait = self.next_ask_wait;
             self.next_ask_wait = self.next_ask_wait.wrapping_add(1);
             self.pending_ask = Some(PendingAsk {
                 words: text.to_string(),
                 wait,
+                cloud,
             });
             view.update(cx, |view, cx| view.save_now(cx));
             self.bar.update(cx, |bar, cx| {
                 bar.set_text(text, cx);
                 bar.set_working("Thinking", window, cx);
             });
+            let seconds = if cloud { 10 } else { 3 };
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
-                this.update(cx, |this, cx| this.ask_save_timeout(wait, cx))
-                    .ok();
+                cx.background_executor()
+                    .timer(Duration::from_secs(seconds))
+                    .await;
+                this.update_in(cx, |this, window, cx| {
+                    this.ask_save_timeout(wait, window, cx);
+                })
+                .ok();
             })
             .detach();
             return Ok(());
@@ -2572,6 +2607,12 @@ impl BlankWindow {
         if let Some(open) = &self.file {
             let view = open.view.read(cx);
             if view.is_open() {
+                if let Some((at, value)) = view.row_file() {
+                    return vec![ContextItem::RowFile {
+                        at: at.clone(),
+                        value: value.to_string(),
+                    }];
+                }
                 return vec![ContextItem::File {
                     path: view.path().to_string_lossy().into_owned(),
                 }];
