@@ -363,3 +363,113 @@ if [ -d /home/user ] && id -u user >/dev/null 2>&1; then
 systemctl stop blank-server.service
 PRESTOP_TEXT
 fi
+
+say "Checking the editors' shared libraries."
+need_libs=0
+if command -v ldconfig >/dev/null 2>&1; then
+  libs="$(ldconfig -p 2>/dev/null || true)"
+else
+  libs=""
+fi
+for soname in libssl.so.3 libxkbcommon.so.0 libwayland-client.so.0 libwayland-cursor.so.0 \
+  libwayland-egl.so.1 libX11.so.6 libXcursor.so.1 libXrandr.so.2 libXi.so.6 \
+  libgtk-3.so.0 libfontconfig.so.1 libfreetype.so.6 libGL.so.1 libEGL.so.1 \
+  libvulkan.so.1; do
+  case "$libs" in
+    *"$soname"*) ;;
+    *) need_libs=1 ;;
+  esac
+done
+vulkan_driver=0
+for icd in /usr/share/vulkan/icd.d/*.json; do
+  if [ -f "$icd" ]; then
+    vulkan_driver=1
+  fi
+done
+[ "$vulkan_driver" = 1 ] || need_libs=1
+if [ "$need_libs" = 1 ]; then
+  say "Installing the editors' shared libraries."
+  gtk_pkg=libgtk-3-0
+  if [ -r /etc/os-release ]; then
+    codename="$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release | tr -d '"')"
+    case "$codename" in
+      noble | oracular | plucky | questing) gtk_pkg=libgtk-3-0t64 ;;
+    esac
+  fi
+  packages=(libssl3 libxkbcommon0 libwayland-client0 libwayland-cursor0 libwayland-egl1
+    libx11-6 libxcursor1 libxrandr2 libxi6 "$gtk_pkg" libfontconfig1 libfreetype6
+    libgl1 libegl1 libvulkan1 mesa-vulkan-drivers)
+  if DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 &&
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}" >/dev/null 2>&1; then
+    say "Installed the editors' shared libraries."
+  else
+    say "The editors' shared libraries could not be installed; the AI cannot work on files."
+  fi
+else
+  say "The editors' shared libraries are present."
+fi
+
+say "Preparing the workspace folder."
+ensure_dir "$state_dir" blank blank 0700
+
+say "Checking the service."
+active=0
+if systemctl is-active --quiet blank-server.service >/dev/null 2>&1; then
+  active=1
+fi
+if [ "$restore" = "true" ]; then
+  empty=0
+  if [ ! -d "$state_dir" ] || [ -z "$(ls -A "$state_dir" 2>/dev/null)" ]; then
+    empty=1
+  fi
+  if [ "$empty" = 1 ]; then
+    if [ "$active" = 1 ]; then
+      say "Stopping the service for the restore."
+      systemctl stop blank-server.service
+      active=0
+    fi
+    say "Restoring the newest copy."
+    if ! sudo -n -H -u blank -- /opt/blank/current/bin/blank-server restore /etc/blank/server.json; then
+      say "The newest copy could not be restored; the service was not started."
+      exit 1
+    fi
+  fi
+fi
+
+if [ "$changed" = 1 ] || [ "$active" = 0 ]; then
+  systemctl daemon-reload
+  systemctl enable blank-server.service >/dev/null 2>&1
+  if [ "$active" = 1 ]; then
+    say "Restarting the service."
+    systemctl restart blank-server.service
+  else
+    say "Starting the service."
+    systemctl start blank-server.service
+  fi
+else
+  say "The service is already running."
+fi
+if [ "$journal_changed" = 1 ]; then
+  systemctl restart systemd-journald.service >/dev/null 2>&1 || true
+fi
+
+say "Waiting for the server to answer."
+deadline=$((SECONDS + 90))
+ready=0
+while [ "$SECONDS" -le "$deadline" ]; do
+  body="$(curl --fail --silent --max-time 2 "http://127.0.0.1:$port/up" 2>/dev/null || true)"
+  if [ -n "$body" ] && printf '%s' "$body" | python3 -c 'import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(1)
+ok = isinstance(data, dict) and data.get("version") == sys.argv[1] and data.get("workspace") in ("opening", "open")
+raise SystemExit(0 if ok else 1)
+' "$version" 2>/dev/null; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+[ "$ready" = 1 ] || fail "The server did not answer with the new version."
+say "The server is ready."
