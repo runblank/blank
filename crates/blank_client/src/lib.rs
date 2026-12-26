@@ -11,3 +11,4 @@ pub use connection::{Connection, Notices};
 pub use line::{Line, PassAnswer, Passes, Place, Reason, Update, Updates, Waits};
 pub use local::{Ended, LocalServer, Restarts, Setup};
 pub use sign_in::{Callback, Catcher, GiveUp, blank_sign_in, open_in_browser};
+pub use sign_in::{CameBack, PageCatcher};

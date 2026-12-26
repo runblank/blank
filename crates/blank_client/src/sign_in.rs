@@ -249,6 +249,92 @@ impl Catcher {
     }
 }
 
+/// A listener on this computer only for the AI's own sign-in page to send the browser
+/// back to its port.
+pub struct PageCatcher {
+    listener: TcpListener,
+    stop: Arc<AtomicBool>,
+}
+
+/// One browser request the AI's sign-in page sent back, waiting for the answer to show.
+pub struct CameBack {
+    target: String,
+    stream: TcpStream,
+}
+
+impl PageCatcher {
+    /// Starts listening on `127.0.0.1` at `port`, the port the AI's sign-in page comes
+    /// back to. Fails when another program holds that port.
+    pub fn start(port: u16) -> anyhow::Result<PageCatcher> {
+        let listener = TcpListener::bind(("127.0.0.1", port))
+            .with_context(|| format!("listen on port {port} for the AI's sign-in"))?;
+        listener
+            .set_nonblocking(true)
+            .context("watch for the AI's sign-in")?;
+        tracing::info!(port, "the AI sign-in catcher listens");
+        Ok(PageCatcher {
+            listener,
+            stop: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    /// Gives a way to end the wait early from another thread.
+    pub fn give_up(&self) -> GiveUp {
+        GiveUp(self.stop.clone())
+    }
+
+    /// Waits for the browser to come back once with a path and query. Returns the request
+    /// to hand the server, or `None` when it was given up or took longer than ten minutes.
+    pub fn wait(self) -> Option<CameBack> {
+        let deadline = Instant::now() + WAIT_LIMIT;
+        loop {
+            if self.stop.load(Ordering::SeqCst) || Instant::now() >= deadline {
+                return None;
+            }
+            match self.listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_write_timeout(Some(READ_WAIT));
+                    let Some((method, target)) = read_request(&mut stream) else {
+                        respond(&mut stream, "400 Bad Request", "text/plain", "Bad request.");
+                        continue;
+                    };
+                    if method != "GET" {
+                        respond(&mut stream, "400 Bad Request", "text/plain", "Bad request.");
+                        continue;
+                    }
+                    if !target.contains('?') {
+                        respond(&mut stream, "404 Not Found", "text/plain", "Not found.");
+                        continue;
+                    }
+                    return Some(CameBack { target, stream });
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    std::thread::sleep(WAIT_STEP);
+                }
+                Err(_) => std::thread::sleep(WAIT_STEP),
+            }
+        }
+    }
+}
+
+impl CameBack {
+    /// The path and query the browser came back with.
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
+    /// Answers the browser with the good page when the server accepted it, or the other
+    /// one when it did not.
+    pub fn answer(mut self, accepted: bool) {
+        let words = if accepted {
+            SUCCESS_WORDS
+        } else {
+            FAILED_WORDS
+        };
+        respond(&mut self.stream, "200 OK", "text/html", &page(words));
+    }
+}
+
 /// Answers one request from the browser. `None` keeps waiting; `Some` ends the wait.
 fn answer(stream: &mut TcpStream) -> Option<Option<Callback>> {
     let Some((method, target)) = read_request(stream) else {
