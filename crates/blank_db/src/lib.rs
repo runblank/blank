@@ -524,6 +524,43 @@ fn quote_literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
+/// Checks that a login is a person who may open this workspace, without touching its
+/// password, and says why not in the same words at start and when opening another person.
+async fn check_person_role(admin: &PgPool, person: &str) -> anyhow::Result<()> {
+    let role: Option<(bool, bool, bool)> = sqlx::query_as(
+        "SELECT rolsuper, rolcanlogin, \
+                (rolvaliduntil IS NOT NULL AND rolvaliduntil < now()) \
+         FROM pg_catalog.pg_roles WHERE rolname = $1",
+    )
+    .bind(person)
+    .fetch_optional(admin)
+    .await
+    .context("look the person up")?;
+    let Some((is_super, can_login, expired)) = role else {
+        anyhow::bail!("There is no person called {person} in this workspace.");
+    };
+    if is_super || person == "blank_core" || person == "org" {
+        anyhow::bail!("There is no person called {person} in this workspace.");
+    }
+    if !can_login || expired {
+        anyhow::bail!("{person} can no longer open this workspace.");
+    }
+    Ok(())
+}
+
+/// Gives a login a new random password. The superuser's connection runs it.
+async fn set_person_password(admin: &PgPool, person: &str, password: &str) -> anyhow::Result<()> {
+    sqlx::query(AssertSqlSafe(format!(
+        "ALTER ROLE {} WITH PASSWORD {}",
+        quote_identifier(person),
+        quote_literal(password)
+    )))
+    .execute(admin)
+    .await
+    .context("set the person's password")?;
+    Ok(())
+}
+
 async fn prepare_roles_and_database(
     admin: &PgPool,
     core_password: &str,
@@ -578,32 +615,8 @@ async fn prepare_roles_and_database(
         .await
         .context("grant org to admin")?;
 
-    let role: Option<(bool, bool, bool)> = sqlx::query_as(
-        "SELECT rolsuper, rolcanlogin, \
-                (rolvaliduntil IS NOT NULL AND rolvaliduntil < now()) \
-         FROM pg_catalog.pg_roles WHERE rolname = $1",
-    )
-    .bind(person)
-    .fetch_optional(admin)
-    .await
-    .context("look the person up")?;
-    let Some((is_super, can_login, expired)) = role else {
-        anyhow::bail!("There is no person called {person} in this workspace.");
-    };
-    if is_super || person == "blank_core" || person == "org" {
-        anyhow::bail!("There is no person called {person} in this workspace.");
-    }
-    if !can_login || expired {
-        anyhow::bail!("{person} can no longer open this workspace.");
-    }
-    sqlx::query(AssertSqlSafe(format!(
-        "ALTER ROLE {} WITH PASSWORD {}",
-        quote_identifier(person),
-        quote_literal(person_password)
-    )))
-    .execute(admin)
-    .await
-    .context("set the person's password")?;
+    check_person_role(admin, person).await?;
+    set_person_password(admin, person, person_password).await?;
 
     let exists: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'blank')")
