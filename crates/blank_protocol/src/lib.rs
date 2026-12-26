@@ -52,4 +52,4 @@ pub fn ws_path_and_query() -> String {
     format!("{WS_PATH}?protocol={PROTOCOL_VERSION}")
 }
 
-pub use types::{AccountAccess, HandedAccount};
+pub use types::{AccountAccess, HandedAccount, Renew};

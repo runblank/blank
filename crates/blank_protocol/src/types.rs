@@ -384,6 +384,14 @@ impl Notice {
     }
 }
 
+/// A new pass for a line that is open on a machine. It has no `Debug`, so that the pass is
+/// never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Renew {
+    /// The new pass.
+    pub pass: String,
+}
+
 #[cfg(test)]
 mod tests {
     use blank_core::{AiSetup, FailedSetup, SetupFailure, SetupStep};

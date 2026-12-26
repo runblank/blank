@@ -348,3 +348,13 @@ impl Method for AccountHandOver {
     type Params = Nothing;
     type Answer = crate::HandedAccount;
 }
+
+/// Keeps a line open on a machine with a new pass for the same account. It is answered
+/// with nothing when the pass is accepted.
+pub struct Renew;
+
+impl Method for Renew {
+    const NAME: &'static str = "renew";
+    type Params = crate::Renew;
+    type Answer = crate::Nothing;
+}
