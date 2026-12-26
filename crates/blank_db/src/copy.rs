@@ -1387,7 +1387,8 @@ async fn check_memberships(conn: &mut PgConnection, roles_sql: &str) -> Result<(
          FROM pg_catalog.pg_auth_members am \
          JOIN pg_catalog.pg_roles r ON r.oid = am.roleid \
          JOIN pg_catalog.pg_roles m ON m.oid = am.member \
-         JOIN pg_catalog.pg_roles g ON g.oid = am.grantor",
+         JOIN pg_catalog.pg_roles g ON g.oid = am.grantor \
+         WHERE r.oid >= 16384 OR m.oid >= 16384",
     )
     .fetch_all(&mut *conn)
     .await
