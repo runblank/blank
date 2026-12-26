@@ -246,6 +246,8 @@ pub struct Store {
     server_setup: Setup,
     /// Where this computer opens its business with Cloud and the answers it last got.
     cloud: CloudState,
+    /// Counts changes of the business the windows show.
+    world: u64,
     /// Watches for the server's child ending without having been asked to stop. Stops when
     /// the store closes.
     _watching: Option<Task<()>>,
@@ -495,6 +497,8 @@ impl Store {
                 self.sign_in_problem = None;
                 self.sign_in_muted = false;
                 self.phase = Phase::Opening;
+                self.cloud.ended = None;
+                self.forget_workspace();
             }
             other => {
                 let owner = self
@@ -530,6 +534,43 @@ impl Store {
                 .ok();
         })
         .detach();
+    }
+
+    /// Forgets what the windows showed of the business they left.
+    fn forget_workspace(&mut self) {
+        self.reading = None;
+        self.looking = None;
+        self.picking_ai = None;
+        self.setting_up = None;
+        self.stopping_set_up = None;
+        self.approving_all = None;
+        self.setup = AiSetup::default();
+        self.asked_set_up = false;
+        self.set_up_stepped = false;
+        self.end_followed_page();
+        self.ai_allowed = true;
+        self.admin = true;
+        self.lists.clear();
+        self.pages.clear();
+        self.today.clear();
+        self.day = None;
+        self.date = None;
+        self.ai = None;
+        self.ais.clear();
+        self.chosen = None;
+        self.picked = false;
+        self.turns.clear();
+        self.following.clear();
+        self.conversation = None;
+        self.writes = 0;
+        self.ready = false;
+        self.link = None;
+        self.world += 1;
+    }
+
+    /// Counts changes of the business the windows show.
+    pub fn world(&self) -> u64 {
+        self.world
     }
 
     /// The folder the workspace and `cloud.json` live in, when one is known.
@@ -602,6 +643,7 @@ impl Store {
             folder: None,
             server_setup: Setup::default(),
             cloud: CloudState::new(),
+            world: 0,
             _watching: None,
             _hearing: None,
         }
@@ -616,6 +658,11 @@ impl Store {
         else {
             return;
         };
+        self.started_result(result, cx);
+    }
+
+    /// Takes the app's own server once it is started, or why it did not start.
+    fn started_result(&mut self, result: anyhow::Result<Started>, cx: &mut Context<Self>) {
         match result {
             Ok(Started {
                 server,
