@@ -582,6 +582,13 @@ impl BlankWindow {
         }
     }
 
+    /// Whether this window opens its business on Cloud.
+    pub fn is_on_cloud(&self, cx: &App) -> bool {
+        self.store
+            .as_ref()
+            .is_some_and(|store| store.read(cx).is_on_cloud())
+    }
+
     /// Puts `notice` on the top bar of a window without a store. The picture tool uses this.
     pub fn set_cloud_notice(&mut self, notice: CloudNotice, cx: &mut Context<Self>) {
         self.cloud_notice_preview = Some(notice);
@@ -1541,7 +1548,10 @@ impl BlankWindow {
         }
         tracing::info!("settings opened");
         if let Some(store) = &self.store {
-            store.update(cx, |store, cx| store.look_again(cx));
+            store.update(cx, |store, cx| {
+                store.look_again(cx);
+                store.ask_prices(cx);
+            });
         }
         let back = self.back_title(cx);
         let values = self.settings_values(cx);
