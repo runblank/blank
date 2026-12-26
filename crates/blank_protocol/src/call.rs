@@ -358,3 +358,21 @@ impl Method for Renew {
     type Params = crate::Renew;
     type Answer = crate::Nothing;
 }
+
+/// Hands the server what the AI's sign-in page sent the browser back to.
+pub struct AiCameBack;
+
+impl Method for AiCameBack {
+    const NAME: &'static str = "ai_came_back";
+    type Params = crate::AiBack;
+    type Answer = Nothing;
+}
+
+/// Hands the server the code a person pasted from the AI's sign-in page.
+pub struct AiCodeSubmit;
+
+impl Method for AiCodeSubmit {
+    const NAME: &'static str = "ai_code";
+    type Params = crate::AiCode;
+    type Answer = Nothing;
+}

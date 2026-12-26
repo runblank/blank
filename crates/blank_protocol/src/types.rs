@@ -392,6 +392,22 @@ pub struct Renew {
     pub pass: String,
 }
 
+/// The path and query the AI's sign-in page sent the browser back to. It has no `Debug`,
+/// so that the code and state it carries are never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiBack {
+    /// The path and query the browser came back with.
+    pub target: String,
+}
+
+/// The code a person pasted from the AI's sign-in page. It has no `Debug`, so that it is
+/// never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiCode {
+    /// The code the page showed.
+    pub code: String,
+}
+
 #[cfg(test)]
 mod tests {
     use blank_core::{AiSetup, FailedSetup, SetupFailure, SetupStep};

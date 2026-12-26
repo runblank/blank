@@ -39,6 +39,7 @@ pub use types::{
     SheetFound, SignInCode, SignInFailure, SignInRedirect, SignInUrl, Status, TodayRows,
     WorkspacePhase,
 };
+pub use types::{AiBack, AiCode};
 
 /// The version of the protocol this crate speaks. The app names it when it connects, and a
 /// server that speaks another one turns the app away.
