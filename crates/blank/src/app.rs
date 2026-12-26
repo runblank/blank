@@ -44,6 +44,7 @@ use crate::{
     moving::{MovingEvent, MovingFailure, MovingState, MovingStep, MovingView},
     page::{PageEvent, PageView},
     plan::{CloudPlan, PaymentState, Prices, UpgradeState},
+    restore::{CopyProblem, DataState},
     settings::{
         AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsValues, SettingsView,
         SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
@@ -151,6 +152,17 @@ struct PendingCompletion {
     /// Whether this was a turn during the first run's Build step, which only notifies the
     /// computer.
     first_run: bool,
+}
+
+/// What a copy being opened on this computer was asked for from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyOrigin {
+    /// `Open it on this computer` on the ended page of a business on Cloud.
+    EndedOpen,
+    /// The `Your data` part of Settings.
+    SettingsOpen,
+    /// A copy file that came from outside Blank.
+    Outside,
 }
 
 /// Root view for each `blank` application window.
@@ -284,6 +296,12 @@ pub struct BlankWindow {
     pending_restart: Option<u64>,
     /// The next number for a restart waiting for a save.
     next_restart_wait: u64,
+    /// A copy chosen in Settings that waits for the person to say yes.
+    waiting_copy: Option<PathBuf>,
+    /// What the copy being opened here was asked for from.
+    copy_origin: Option<CopyOrigin>,
+    /// Why the last copy chosen in Settings could not be opened.
+    settings_problem: Option<CopyProblem>,
     /// Counts changes of the business the window shows, so state from an earlier one goes.
     world: u64,
     /// The page shown when the Cloud workspace ended, when one is shown.
@@ -448,6 +466,9 @@ impl BlankWindow {
             restart_asked: false,
             pending_restart: None,
             next_restart_wait: 0,
+            waiting_copy: None,
+            copy_origin: None,
+            settings_problem: None,
             world: 0,
             ended: None,
             _ended_events: None,
@@ -497,7 +518,9 @@ impl BlankWindow {
         self.place = Place::Today;
         self.workspace = Workspace::default();
         self.sheets.clear();
-        self.settings = None;
+        if self.copy_origin.is_none() {
+            self.settings = None;
+        }
         self.upgrade = None;
         self.file = None;
         self.file_work = None;
@@ -1532,6 +1555,32 @@ impl BlankWindow {
         }
     }
 
+    /// What the `Your data` part of Settings shows, when the business is on this computer.
+    fn settings_data(&self, cx: &App) -> Option<DataState> {
+        let store = self.store.as_ref()?.read(cx);
+        if store.is_on_cloud() {
+            return None;
+        }
+        if let Some(path) = &self.waiting_copy {
+            let file = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("this file")
+                .to_string();
+            return Some(DataState::Asking { file });
+        }
+        if self
+            .copy_origin
+            .is_some_and(|origin| origin != CopyOrigin::EndedOpen)
+        {
+            return Some(DataState::Opening);
+        }
+        if let Some(problem) = self.settings_problem {
+            return Some(DataState::Problem(problem));
+        }
+        Some(DataState::Idle)
+    }
+
     /// Gives the open Settings view the values from the store again.
     fn refresh_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings.is_none() {
@@ -1567,6 +1616,8 @@ impl BlankWindow {
                 open.view
                     .update(cx, |view, cx| view.show_code_box(code_box, cx));
             }
+            let data = self.settings_data(cx);
+            open.view.update(cx, |view, cx| view.show_data(data, cx));
         }
         let needs_settings = self
             .settings
