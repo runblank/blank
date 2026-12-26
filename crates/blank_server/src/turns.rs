@@ -75,11 +75,11 @@ struct Pass {
 }
 
 impl Pass {
-    /// Makes a pass for a new session with the AI named `agent`.
-    fn open(shared: &Arc<Shared>, agent: &str) -> Pass {
+    /// Makes a pass for a new session working for `login` with the AI named `agent`.
+    fn open(shared: &Arc<Shared>, login: &str, agent: &str) -> Pass {
         Pass {
             shared: shared.clone(),
-            secret: shared.open_tools_for(agent),
+            secret: shared.open_tools_for(login, agent),
         }
     }
 
@@ -347,7 +347,7 @@ async fn run(
         .filter(|kept| kept.session.is_open() && kept.choice == choice && kept.agent == agent);
     let (kept, pass) = match kept {
         Some(Kept { session, pass, .. }) => (Some(session), pass),
-        None => (None, Pass::open(shared, &agent)),
+        None => (None, Pass::open(shared, person.login(), &agent)),
     };
     // From here on the tools answer the session, until this turn is over.
     pass.turn(Some(turn.id));

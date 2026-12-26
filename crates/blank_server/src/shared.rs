@@ -113,6 +113,8 @@ enum Workspace {
 struct ToolPass {
     /// What the session shows to be let in.
     secret: String,
+    /// The login of the person whose request the session works for.
+    login: String,
     /// The AI the session runs on, by the name of its adapter.
     agent: String,
     /// The turn the session works on. The tools can be used only while there is one.
@@ -1441,19 +1443,6 @@ impl Shared {
         }
     }
 
-    /// Keeps a turn as it stands now, for the app to be told.
-    pub(crate) fn keep(&self, turn: Turn) {
-        self.local.keep(turn);
-    }
-
-    /// Notes that a call to one of Blank's tools from the turn's session began.
-    pub(crate) fn tool_call_begins(&self, turn: i64) {
-        self.local.tool_call_begins(self, turn);
-    }
-    /// Notes that a call to one of Blank's tools from the turn's session ended.
-    pub(crate) fn tool_call_ends(&self, turn: i64) {
-        self.local.tool_call_ends(self, turn);
-    }
     /// Sets the plan of the turn with this id, keeping the tick of a step whose name was
     /// done before, and tells the app.
     pub(crate) fn set_plan(&self, id: i64, names: Vec<String>) {
@@ -1623,9 +1612,9 @@ impl Shared {
         let _ = self.nudges.send(nudge);
     }
 
-    /// Makes a pass to Blank's tools for one session with the AI named `agent`, and gives
-    /// the secret the session shows. The pass stands for no turn yet.
-    pub(crate) fn open_tools_for(&self, agent: &str) -> String {
+    /// Makes a pass to Blank's tools for one session working for `login` with the AI named
+    /// `agent`, and gives the secret the session shows. The pass stands for no turn yet.
+    pub(crate) fn open_tools_for(&self, login: &str, agent: &str) -> String {
         let secret: String = rand::rng()
             .sample_iter(&Alphanumeric)
             .take(32)
@@ -1633,6 +1622,7 @@ impl Shared {
             .collect();
         self.tool_passes.lock().unwrap().push(ToolPass {
             secret: secret.clone(),
+            login: login.to_string(),
             agent: agent.to_string(),
             turn: None,
         });
@@ -1647,6 +1637,16 @@ impl Shared {
             .iter()
             .find(|pass| same(shown.as_bytes(), pass.secret.as_bytes()))
             .map(|pass| format!("ai:{}", pass.agent))
+    }
+
+    /// The login the session showing this pass works for.
+    pub(crate) fn login_of_tools(&self, shown: &str) -> Option<String> {
+        self.tool_passes
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|pass| same(shown.as_bytes(), pass.secret.as_bytes()))
+            .map(|pass| pass.login.clone())
     }
 
     /// Takes a session's pass away.
@@ -1860,8 +1860,8 @@ mod tests {
             None,
             false,
         );
-        let first = shared.open_tools_for(blank_agent::SCRIPTED);
-        let second = shared.open_tools_for(blank_agent::SCRIPTED);
+        let first = shared.open_tools_for("admin", blank_agent::SCRIPTED);
+        let second = shared.open_tools_for("admin", blank_agent::SCRIPTED);
         assert!(first != second && first.len() == 32);
         // The app's secret is no pass, and a pass does not let in as the app.
         assert!(!shared.opens_tools("the-apps-own-secret") && !shared.lets_in(&first));

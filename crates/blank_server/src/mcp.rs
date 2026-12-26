@@ -14,6 +14,7 @@ use blank_protocol::Notice;
 use serde_json::{Value, json};
 
 use crate::{
+    person::Person,
     shared::Shared,
     tools::{self, Said},
 };
@@ -116,26 +117,41 @@ fn hello(params: &Value) -> Value {
 /// A call to one of Blank's tools that is open for its turn until it ends, however it ends.
 struct ToolCall<'a> {
     shared: &'a Shared,
+    person: &'a Person,
     turn: i64,
 }
 
 impl<'a> ToolCall<'a> {
     /// Opens the call for `turn`, if there is one.
-    fn begin(shared: &'a Shared, turn: Option<i64>) -> Option<ToolCall<'a>> {
+    fn begin(shared: &'a Shared, person: &'a Person, turn: Option<i64>) -> Option<ToolCall<'a>> {
         let turn = turn?;
-        shared.tool_call_begins(turn);
-        Some(ToolCall { shared, turn })
+        person.tool_call_begins(shared, turn);
+        Some(ToolCall {
+            shared,
+            person,
+            turn,
+        })
     }
 }
 
 impl Drop for ToolCall<'_> {
     fn drop(&mut self) {
-        self.shared.tool_call_ends(self.turn);
+        self.person.tool_call_ends(self.shared, self.turn);
     }
 }
 
 /// Runs the tool a call names, and gives what the tool says.
 async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i64, String)> {
+    let login = shared.login_of_tools(shown).ok_or((
+        INVALID_REQUEST,
+        "Blank could not tell whose session this is.".to_string(),
+    ))?;
+    let person = shared.person_for(&login, None, None).await.map_err(|_| {
+        (
+            INVALID_REQUEST,
+            "Blank could not reach the person's workspace.".to_string(),
+        )
+    })?;
     let name = params
         .get("name")
         .and_then(Value::as_str)
@@ -154,8 +170,8 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
         .actor_of_tools(shown)
         .unwrap_or_else(|| format!("ai:{}", shared.agent()));
     let said = {
-        let _call = ToolCall::begin(shared, turn);
-        match begin(shared, turn, name).await {
+        let _call = ToolCall::begin(shared, &person, turn);
+        match begin(shared, &person, turn, name).await {
             Ok(db) => tools::call(&db, &actor, name, given, shared.tried(), shared, turn).await,
             Err(why) => Said::no(why),
         }
@@ -186,13 +202,18 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
 /// Lets a tool begin. The workspace must be open, and the session must work on a turn that
 /// still runs: a turn that was stopped gets nothing more done. The app is told which tool
 /// the turn uses.
-async fn begin(shared: &Shared, turn: Option<i64>, tool: &str) -> Result<Database, &'static str> {
+async fn begin(
+    shared: &Shared,
+    person: &Person,
+    turn: Option<i64>,
+    tool: &str,
+) -> Result<Database, &'static str> {
     let turn = turn.ok_or(CLOSED)?;
-    let db = shared.database().ok_or("The workspace is not open.")?;
+    let db = person.database().ok_or("The workspace is not open.")?;
     match db.set_turn_activity(turn, Some(tool.to_string())).await {
         Ok(Some(now)) => {
-            shared.keep(now);
-            shared.tell_status();
+            person.keep(now);
+            shared.tell_person(person);
             Ok(db)
         }
         // The turn does not run any more.
