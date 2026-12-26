@@ -212,3 +212,30 @@ done
 RUNNER_SCRIPT
 chmod 0700 "$runner.tmp"
 mv -f "$runner.tmp" "$runner"
+
+unit=/etc/systemd/system/blank-set-up.service
+mkdir -p /etc/systemd/system
+cat > "$unit.tmp" <<'UNIT_TEXT'
+[Unit]
+Description=Set up Blank
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/blank/set-up-done
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/blank/blank-set-up-download
+Restart=no
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT_TEXT
+chmod 0644 "$unit.tmp"
+mv -f "$unit.tmp" "$unit"
+
+rm -f /var/lib/blank/set-up-done
+systemctl daemon-reload
+systemctl enable blank-set-up.service >/dev/null 2>&1
+systemctl restart --no-block blank-set-up.service
+printf '%s\n' "Blank set-up has started."
