@@ -124,9 +124,7 @@ pub(crate) async fn pack_up(shared: &Arc<Shared>, db: &Database) -> Result<Packe
         bytes,
         sha256,
         files: manifest.files.count,
-        // The copy's manifest does not report where its files start yet; the whole file is
-        // the answer until it does.
-        files_from: bytes,
+        files_from: manifest.files_from,
     })
 }
 
