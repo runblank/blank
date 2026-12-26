@@ -474,8 +474,6 @@ async fn put_file(
     if !allowed {
         return error(StatusCode::FORBIDDEN, "read_only");
     }
-    let writer = file_lock(&found.path);
-    let _writer = writer.lock().await;
     let Ok(old_meta) = fs::metadata(&found.path) else {
         return error(StatusCode::NOT_FOUND, "no_file");
     };
@@ -507,6 +505,9 @@ async fn put_file(
     {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
     }
+    // Only now, so that a slow upload keeps nobody else from saving.
+    let writer = file_lock(&found.path);
+    let _writer = writer.lock().await;
     let Ok(now_meta) = fs::metadata(&found.path) else {
         return error(StatusCode::NOT_FOUND, "no_file");
     };
