@@ -1,0 +1,146 @@
+//! The settings file a machine's server reads when it starts.
+
+use std::{collections::HashMap, fs::File, net::SocketAddr, path::PathBuf};
+
+use anyhow::{Context, bail};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde::Deserialize;
+
+/// What a machine's server needs to start.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    /// The address the public listener binds.
+    pub listen: SocketAddr,
+    /// This workspace's own folder.
+    pub state_dir: PathBuf,
+    /// Where the database's programs are kept.
+    pub install_dir: PathBuf,
+    /// The workspace's id.
+    pub workspace: String,
+    /// Who signs passes for this machine, and its public keys.
+    pub passes: Passes,
+    /// The service the machine talks to, when it has one.
+    pub service: Option<Service>,
+    /// The login the AI runs as, when it is named.
+    pub ai_user: Option<String>,
+}
+
+/// The issuer and public keys passes are checked against.
+#[derive(Clone, Debug)]
+pub struct Passes {
+    pub issuer: String,
+    pub keys: HashMap<String, [u8; 32]>,
+}
+
+/// The service that knows the accounts and the machines.
+#[derive(Clone, Debug)]
+pub struct Service {
+    pub address: String,
+    pub secret_file: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSettings {
+    listen: String,
+    state_dir: PathBuf,
+    install_dir: PathBuf,
+    workspace: String,
+    passes: RawPasses,
+    #[serde(default)]
+    service: Option<RawService>,
+    #[serde(default)]
+    ai_user: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPasses {
+    issuer: String,
+    keys: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawService {
+    address: String,
+    secret_file: PathBuf,
+}
+
+/// Reads and checks the settings file at `path`. The file's contents are never put in an
+/// error's words.
+pub fn read(path: &PathBuf) -> anyhow::Result<Settings> {
+    let text = std::fs::read_to_string(path).context("the settings file could not be read")?;
+    let raw: RawSettings = serde_json::from_str(&text).context("the settings file is not right")?;
+    let listen: SocketAddr = raw
+        .listen
+        .parse()
+        .with_context(|| "the field `listen` is not a valid address")?;
+    if raw.state_dir.as_os_str().is_empty() {
+        bail!("the field `state_dir` is empty");
+    }
+    if raw.install_dir.as_os_str().is_empty() {
+        bail!("the field `install_dir` is empty");
+    }
+    if !is_workspace(&raw.workspace) {
+        bail!("the field `workspace` must be w_ followed by 20 letters or digits");
+    }
+    if raw.passes.issuer.is_empty() {
+        bail!("the field `passes.issuer` is empty");
+    }
+    if raw.passes.keys.is_empty() {
+        bail!("the field `passes.keys` has no keys");
+    }
+    let mut keys = HashMap::new();
+    for (kid, shown) in &raw.passes.keys {
+        let key: [u8; 32] = URL_SAFE_NO_PAD
+            .decode(shown)
+            .ok()
+            .and_then(|bytes| bytes.try_into().ok())
+            .with_context(|| {
+                format!("the field `passes.keys.{kid}` is not 32 bytes in base64url")
+            })?;
+        keys.insert(kid.clone(), key);
+    }
+    let service = match raw.service {
+        None => None,
+        Some(service) => {
+            if !is_service_address(&service.address) {
+                bail!("the field `service.address` is not a valid address");
+            }
+            File::open(&service.secret_file)
+                .with_context(|| "the field `service.secret_file` is not readable")?;
+            Some(Service {
+                address: service.address,
+                secret_file: service.secret_file,
+            })
+        }
+    };
+    Ok(Settings {
+        listen,
+        state_dir: raw.state_dir,
+        install_dir: raw.install_dir,
+        workspace: raw.workspace,
+        passes: Passes {
+            issuer: raw.passes.issuer,
+            keys,
+        },
+        service,
+        ai_user: raw.ai_user,
+    })
+}
+
+fn is_workspace(id: &str) -> bool {
+    id.strip_prefix("w_").is_some_and(|rest| {
+        rest.len() == 20
+            && rest
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+    })
+}
+
+fn is_service_address(address: &str) -> bool {
+    address.starts_with("https://")
+        || address.starts_with("http://127.0.0.1")
+        || address.starts_with("http://localhost")
+}

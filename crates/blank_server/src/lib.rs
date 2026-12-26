@@ -5,6 +5,7 @@
 mod boot;
 mod calls;
 mod files;
+pub mod machine;
 mod manual;
 mod mcp;
 pub mod pass;
