@@ -1,6 +1,7 @@
 //! The account kept on disk between runs.
 
 use std::{
+    io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -77,6 +78,23 @@ impl KeptAccount {
         }
     }
 
+    /// Keeps the account and its refresh token in memory and in its file, writing the file
+    /// whole and privately. Answers any error writing the file.
+    pub fn keep(&self, refresh_token: String, account: Account) -> std::io::Result<()> {
+        let kept = Kept {
+            refresh_token,
+            id: account.id,
+            email: account.email,
+            name: account.name,
+        };
+        let written = match &self.path {
+            Some(path) => write_kept(path, &kept),
+            None => Ok(()),
+        };
+        *self.kept.lock().unwrap() = Some(kept);
+        written
+    }
+
     /// The kept account, when there is one.
     pub fn account(&self) -> Option<Account> {
         self.kept.lock().unwrap().as_ref().map(|kept| Account {
@@ -105,4 +123,38 @@ impl KeptAccount {
             tracing::warn!("the kept account file could not be removed");
         }
     }
+}
+
+/// Writes the kept account to `path` whole, through a file only its owner can read, and
+/// replaces any earlier one whole.
+fn write_kept(path: &Path, kept: &Kept) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(kept).map_err(std::io::Error::other)?;
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("sign_in.json");
+    std::fs::create_dir_all(folder)?;
+    let temp = folder.join(format!(".{name}.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&temp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = (|| {
+        let mut file = options.open(&temp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&temp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
 }
