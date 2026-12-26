@@ -28,8 +28,17 @@ const CANCEL_EVERY: Duration = Duration::from_secs(60);
 /// How long the app asks after a cancelled payment.
 const CANCEL_WAIT: Duration = Duration::from_secs(15 * 60);
 
-/// How long a check of what a machine holds waits before asking again.
-const PROBE_EVERY: Duration = Duration::from_secs(4);
+/// How long the first wait is after a machine could not say what it holds.
+const PROBE_FIRST: Duration = Duration::from_secs(5);
+
+/// The longest wait between tries at a machine that does not answer.
+const PROBE_MOST: Duration = Duration::from_secs(60);
+
+/// How long one try at a machine may take.
+const PROBE_ATTEMPT: Duration = Duration::from_secs(10);
+
+/// The least time between two checks of a machine that already answered.
+const PROBE_AGAIN: Duration = Duration::from_secs(5 * 60);
 
 /// How long the app waits for a machine to be ready to receive a business.
 const SERVER_WAIT: Duration = Duration::from_secs(15 * 60);
@@ -121,6 +130,8 @@ pub struct MovingUp {
     probe_serial: u64,
     /// The check of what the machine holds that is under way.
     probe: Option<Task<()>>,
+    /// When the machine was last asked what it holds.
+    probe_last: Option<Instant>,
     /// The move under way, if one is.
     run: Option<MoveRun>,
     /// How the last move ended, for the windows to close its screen.
@@ -149,6 +160,7 @@ impl MovingUp {
             held: None,
             probe_serial: 0,
             probe: None,
+            probe_last: None,
             run: None,
             finished: None,
             prepare: None,
@@ -235,6 +247,8 @@ impl Store {
         let Some(workspace) = self.moving_up.paid.clone() else {
             return;
         };
+        self.moving_up.probe_serial += 1;
+        self.moving_up.probe = None;
         self.moving_up.serial += 1;
         let serial = self.moving_up.serial;
         self.moving_up.finished = None;
@@ -438,9 +452,18 @@ impl Store {
             Some(workspace) => {
                 self.moving_up.payment = None;
                 self.moving_up.poll = None;
-                if self.moving_up.paid.as_ref() != Some(&workspace) {
+                let changed = self.moving_up.paid.as_ref() != Some(&workspace);
+                if changed {
                     self.moving_up.paid = Some(workspace.clone());
                     self.moving_up.held = None;
+                    self.start_probe(workspace, cx);
+                } else if self.moving_up.run.is_none()
+                    && self.moving_up.probe.is_none()
+                    && self
+                        .moving_up
+                        .probe_last
+                        .is_none_or(|at| at.elapsed() >= PROBE_AGAIN)
+                {
                     self.start_probe(workspace, cx);
                 }
             }
@@ -449,6 +472,7 @@ impl Store {
                 self.moving_up.held = None;
                 self.moving_up.probe_serial += 1;
                 self.moving_up.probe = None;
+                self.moving_up.probe_last = None;
             }
         }
         cx.notify();
@@ -459,47 +483,51 @@ impl Store {
     fn start_probe(&mut self, workspace: CloudWorkspace, cx: &mut Context<Self>) {
         self.moving_up.probe_serial += 1;
         let serial = self.moving_up.probe_serial;
+        self.moving_up.probe_last = Some(Instant::now());
         let config = self.sign_in_service();
         let kept = self.load_kept();
         let cloud = self.cloud.service.clone();
         let id = workspace.id.clone();
         self.moving_up.probe = Some(cx.spawn(async move |this, cx| {
+            let mut wait = PROBE_FIRST;
             loop {
+                let current = this
+                    .update(cx, |store, _| {
+                        store.moving_up.probe_serial == serial
+                            && store.moving_up.run.is_none()
+                            && store.moving_up.paid.as_ref().map(|paid| paid.id.as_str())
+                                == Some(id.as_str())
+                    })
+                    .unwrap_or(false);
+                if !current {
+                    return;
+                }
                 let service = Service::new(config.issuer.clone(), config.client.clone());
                 let passes = CloudPasses::new(id.clone(), kept.clone(), service, cloud.clone());
-                let holds = match Line::start(passes, Waits::default()) {
-                    Ok((line, mut updates)) => {
-                        let answer = loop {
-                            match updates.recv().await {
-                                Some(Update::Open { connection, .. }) => {
-                                    break connection.call::<call::Holds>(Nothing {}).await.ok();
-                                }
-                                Some(Update::Over(_)) | None => break None,
-                                Some(Update::Trying { .. } | Update::Lost) => {}
+                let deadline = Instant::now() + PROBE_ATTEMPT;
+                match open_and_holds(passes, deadline, cx).await {
+                    Ok(holds) => {
+                        this.update(cx, |store, cx| {
+                            if store.moving_up.probe_serial != serial
+                                || store.moving_up.paid.as_ref().map(|paid| paid.id.as_str())
+                                    != Some(id.as_str())
+                            {
+                                return;
                             }
-                        };
-                        drop(line);
-                        answer.map(|state| state.holds)
-                    }
-                    Err(_) => None,
-                };
-                this.update(cx, |store, cx| {
-                    if store.moving_up.probe_serial != serial
-                        || store.moving_up.paid.as_ref().map(|paid| paid.id.as_str())
-                            != Some(id.as_str())
-                    {
+                            let changed = store.moving_up.held != Some(holds);
+                            store.moving_up.held = Some(holds);
+                            if changed {
+                                cx.notify();
+                            }
+                        })
+                        .ok();
                         return;
                     }
-                    if let Some(holds) = holds {
-                        let changed = store.moving_up.held != Some(holds);
-                        store.moving_up.held = Some(holds);
-                        if changed {
-                            cx.notify();
-                        }
+                    Err(_) => {
+                        cx.background_executor().timer(wait).await;
+                        wait = (wait * 2).min(PROBE_MOST);
                     }
-                })
-                .ok();
-                cx.background_executor().timer(PROBE_EVERY).await;
+                }
             }
         }));
     }
@@ -512,6 +540,7 @@ impl Store {
         self.moving_up.held = None;
         self.moving_up.probe_serial += 1;
         self.moving_up.probe = None;
+        self.moving_up.probe_last = None;
     }
 
     /// Whether there is anything of a business in the workspace on this computer.
