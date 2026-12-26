@@ -1828,6 +1828,7 @@ impl Store {
                     .map_err(cloud_sign_in_broken)?;
                 let url = started.url.clone();
                 let verifier = started.verifier.clone();
+                let state = started.state.clone();
                 this.update(cx, |store: &mut Store, cx| {
                     store.sign_in_got_url(url.clone(), cx)
                 })
@@ -1848,6 +1849,9 @@ impl Store {
                 let traded = cx
                     .background_spawn(async move {
                         blank_client::block_on(async move {
+                            if callback.state != state {
+                                return Err(SignInProblem::DidNotFinish);
+                            }
                             let service = Service::new(config.issuer, config.client);
                             let tokens = service
                                 .trade_code(&callback.code, &redirect, &verifier)
