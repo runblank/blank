@@ -160,9 +160,6 @@ pub(crate) struct Shared {
     workspace: RwLock<Workspace>,
     /// The day the app was last told, as Today's title says it. `None` until it asked.
     day: Mutex<Option<String>>,
-    /// The work asked of the AI, as the app is told it: what is not over and the last of
-    /// what is, oldest first.
-    turns: Mutex<Vec<Turn>>,
     /// What the server knows of the signs of life of the turns that run, by turn id.
     signs: Mutex<HashMap<i64, Signs>>,
     /// How each offered AI stands, as the last look found it. An AI is missing until it
@@ -232,7 +229,6 @@ impl Shared {
             page_on_another_computer,
             workspace: RwLock::new(Workspace::Opening),
             day: Mutex::new(None),
-            turns: Mutex::new(Vec::new()),
             signs: Mutex::new(HashMap::new()),
             ais: Mutex::new(HashMap::new()),
             looking: Mutex::new(false),
@@ -583,6 +579,7 @@ impl Shared {
     /// Stops the turns that wait or run the way the server already stops turns.
     async fn stop_work(&self) {
         let active: Vec<i64> = self
+            .local
             .turns
             .lock()
             .unwrap()
@@ -724,7 +721,7 @@ impl Shared {
                 tracing::info!(ai_allowed, admin, "the workspace is open");
                 self.local.set_flags(ai_allowed, admin);
                 self.local.set_database(db.clone());
-                *self.turns.lock().unwrap() = turns;
+                self.local.replace_turns(turns);
                 Workspace::Open { db }
             }
             Err(error) => {
@@ -855,7 +852,7 @@ impl Shared {
         };
         Status {
             workspace,
-            turns: self.turns.lock().unwrap().clone(),
+            turns: self.local.turns(),
             ai: self.standing_of(&agent),
             ais: view.ais,
             chosen: Some(view.chosen),
@@ -1363,37 +1360,9 @@ impl Shared {
         }
     }
 
-    /// Keeps a turn as it stands now, for the app to be told. A turn never goes back: news
-    /// that is older than what is known is passed over. Of the turns that are over only the
-    /// last few are kept.
+    /// Keeps a turn as it stands now, for the app to be told.
     pub(crate) fn keep(&self, turn: Turn) {
-        let mut turns = self.turns.lock().unwrap();
-        let mut turn = turn;
-        let over = turn.state.is_over();
-        if over {
-            turn.quiet = None;
-        }
-        match turns.iter().position(|known| known.id >= turn.id) {
-            Some(at) if turns[at].id == turn.id => {
-                if rank(turn.state) >= rank(turns[at].state) {
-                    turn.keep_server_side(&turns[at]);
-                    if over {
-                        turn.quiet = None;
-                    }
-                    turns[at] = turn;
-                }
-            }
-            Some(at) => turns.insert(at, turn),
-            None => turns.push(turn),
-        }
-        let mut over = turns.iter().filter(|turn| turn.state.is_over()).count();
-        turns.retain(|turn| {
-            let goes = turn.state.is_over() && over > KEPT_TURNS as usize;
-            if goes {
-                over -= 1;
-            }
-            !goes
-        });
+        self.local.keep(turn);
     }
 
     /// Begins watching the silence of the turn with this id as it starts to run. Gives what
@@ -1437,7 +1406,7 @@ impl Shared {
     /// calls, and wakes whoever watches its silence.
     fn note_life(&self, turn: i64, change: impl FnOnce(&mut Signs)) {
         let was_quiet = {
-            let mut turns = self.turns.lock().unwrap();
+            let mut turns = self.local.turns.lock().unwrap();
             let Some(known) = turns.iter_mut().find(|known| known.id == turn) else {
                 return;
             };
@@ -1464,7 +1433,7 @@ impl Shared {
     /// When the running turn with this id is next to be judged quiet, or `None` while it is
     /// already quiet, has a call to Blank's tools open, or is not running.
     pub(crate) fn silence_deadline(&self, turn: i64) -> Option<Instant> {
-        let turns = self.turns.lock().unwrap();
+        let turns = self.local.turns.lock().unwrap();
         let known = turns.iter().find(|known| known.id == turn)?;
         if known.state != TurnState::Running || known.quiet.is_some() {
             return None;
@@ -1482,7 +1451,7 @@ impl Shared {
     /// and no call to Blank's tools is open, and tells the app.
     pub(crate) fn judge_quiet(&self, turn: i64) {
         let at = {
-            let mut turns = self.turns.lock().unwrap();
+            let mut turns = self.local.turns.lock().unwrap();
             let Some(known) = turns.iter_mut().find(|known| known.id == turn) else {
                 return;
             };
@@ -1508,7 +1477,7 @@ impl Shared {
     /// done before, and tells the app.
     pub(crate) fn set_plan(&self, id: i64, names: Vec<String>) {
         let found = {
-            let mut turns = self.turns.lock().unwrap();
+            let mut turns = self.local.turns.lock().unwrap();
             match turns.iter_mut().find(|turn| turn.id == id) {
                 Some(turn) => {
                     turn.set_plan(names);
@@ -1524,7 +1493,8 @@ impl Shared {
 
     /// The preview of the turn with this id, when it has one.
     pub(crate) fn turn_preview(&self, id: i64) -> Option<TurnPreview> {
-        self.turns
+        self.local
+            .turns
             .lock()
             .unwrap()
             .iter()
@@ -1535,7 +1505,7 @@ impl Shared {
     /// Puts `preview` on the turn with this id and tells the app.
     pub(crate) fn set_preview(&self, id: i64, preview: TurnPreview) {
         let found = {
-            let mut turns = self.turns.lock().unwrap();
+            let mut turns = self.local.turns.lock().unwrap();
             match turns.iter_mut().find(|turn| turn.id == id) {
                 Some(turn) => {
                     turn.preview = Some(Box::new(preview));
@@ -1556,7 +1526,7 @@ impl Shared {
             return StepTicked::NoPlan;
         };
         {
-            let mut turns = self.turns.lock().unwrap();
+            let mut turns = self.local.turns.lock().unwrap();
             let Some(turn) = turns.iter_mut().find(|turn| turn.id == id) else {
                 return StepTicked::NoPlan;
             };
@@ -1775,7 +1745,7 @@ fn unknown_standing(agent: &str) -> AiStanding {
 }
 
 /// How far along a turn is: it waits, it runs, it is over.
-fn rank(state: TurnState) -> u8 {
+pub(crate) fn rank(state: TurnState) -> u8 {
     match state {
         TurnState::Queued => 0,
         TurnState::Running => 1,

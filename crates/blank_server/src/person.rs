@@ -1,6 +1,8 @@
 //! One person's own part of what the server holds: their notices and the windows they
 //! have open.
+use crate::shared::{KEPT_TURNS, rank};
 use crate::tried::TriedChanges;
+use blank_core::Turn;
 use blank_db::Database;
 use blank_protocol::{LookAt, LookContent, LookSize, Notice, PictureAnswer, PictureAsked};
 use std::{
@@ -35,6 +37,9 @@ pub(crate) struct Person {
     pictures: Mutex<HashMap<u64, oneshot::Sender<PictureAnswer>>>,
     /// The number the next picture request gets. It counts up from 1.
     next_picture: AtomicU64,
+    /// The work asked of the AI, as the app is told it: what is not over and the last of
+    /// what is, oldest first.
+    pub(crate) turns: Mutex<Vec<Turn>>,
     /// The changes that passed their trial, kept for a short time.
     tried: TriedChanges,
 }
@@ -50,6 +55,7 @@ impl Person {
             notices,
             pictures: Mutex::new(HashMap::new()),
             next_picture: AtomicU64::new(1),
+            turns: Mutex::new(Vec::new()),
             tried: TriedChanges::new(),
         }
     }
@@ -78,6 +84,46 @@ impl Person {
         let was_allowed = self.ai_allowed.swap(ai_allowed, Ordering::AcqRel);
         let was_admin = self.admin.swap(admin, Ordering::AcqRel);
         was_allowed != ai_allowed || was_admin != admin
+    }
+    /// Keeps the work asked of the AI as the app is told it, oldest first.
+    pub(crate) fn replace_turns(&self, turns: Vec<Turn>) {
+        *self.turns.lock().unwrap() = turns;
+    }
+    /// The work asked of the AI, as the app is told it.
+    pub(crate) fn turns(&self) -> Vec<Turn> {
+        self.turns.lock().unwrap().clone()
+    }
+    /// Keeps a turn as it stands now, for the app to be told. A turn never goes back: news
+    /// that is older than what is known is passed over. Of the turns that are over only the
+    /// last few are kept.
+    pub(crate) fn keep(&self, turn: Turn) {
+        let mut turns = self.turns.lock().unwrap();
+        let mut turn = turn;
+        let over = turn.state.is_over();
+        if over {
+            turn.quiet = None;
+        }
+        match turns.iter().position(|known| known.id >= turn.id) {
+            Some(at) if turns[at].id == turn.id => {
+                if rank(turn.state) >= rank(turns[at].state) {
+                    turn.keep_server_side(&turns[at]);
+                    if over {
+                        turn.quiet = None;
+                    }
+                    turns[at] = turn;
+                }
+            }
+            Some(at) => turns.insert(at, turn),
+            None => turns.push(turn),
+        }
+        let mut over = turns.iter().filter(|turn| turn.state.is_over()).count();
+        turns.retain(|turn| {
+            let goes = turn.state.is_over() && over > KEPT_TURNS as usize;
+            if goes {
+                over -= 1;
+            }
+            !goes
+        });
     }
     /// The changes that passed their trial, kept for a short time.
     pub(crate) fn tried(&self) -> &TriedChanges {
