@@ -181,6 +181,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
         install_dir: settings.install_dir.clone(),
         state_dir: settings.state_dir.clone(),
         person: None,
+        on_machine: true,
     };
     let folder = Some(absolute(&settings.state_dir));
     let (nudges, nudged) = mpsc::unbounded_channel();
@@ -208,6 +209,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
                             install_dir: install_dir.clone(),
                             state_dir: state_dir.clone(),
                             person: None,
+                            on_machine: true,
                         };
                         let moved = open_workspace(old_config()).and_then(|(db, turns)| {
                             let account = blank_db::Account {

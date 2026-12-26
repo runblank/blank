@@ -88,6 +88,8 @@ pub struct DbConfig {
     pub state_dir: PathBuf,
     /// The login to open the workspace as. `None` is the first person, `admin`.
     pub person: Option<String>,
+    /// Whether this server runs on a machine of its own for a business.
+    pub on_machine: bool,
 }
 
 impl DbConfig {
@@ -100,6 +102,7 @@ impl DbConfig {
             install_dir: app_dir.join("postgres"),
             state_dir: app_dir.join("workspace"),
             person: None,
+            on_machine: false,
         })
     }
 }
@@ -183,6 +186,7 @@ impl Database {
             install_dir,
             state_dir,
             person,
+            on_machine,
         } = config;
         let person = person.unwrap_or_else(|| "admin".to_string());
         std::fs::create_dir_all(&state_dir)
@@ -195,7 +199,7 @@ impl Database {
         let password = load_or_create_password(&password_file)?;
         let data_dir = state_dir.join("data");
 
-        let settings = SettingsBuilder::new()
+        let mut builder = SettingsBuilder::new()
             .version(VersionReq::parse(POSTGRESQL_VERSION)?)
             .installation_dir(install_dir)
             .data_dir(&data_dir)
@@ -206,8 +210,11 @@ impl Database {
             .password(&password)
             .temporary(false)
             .config("listen_addresses", "127.0.0.1")
-            .config("max_connections", MAX_CONNECTIONS.to_string())
-            .build();
+            .config("max_connections", MAX_CONNECTIONS.to_string());
+        if on_machine {
+            builder = builder.config("temp_file_limit", "256MB");
+        }
+        let settings = builder.build();
 
         let superuser_password = password;
         let started = runtime.block_on(async move {

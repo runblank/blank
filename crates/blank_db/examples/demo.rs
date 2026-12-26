@@ -40,6 +40,7 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
         install_dir,
         state_dir: folder,
         person: None,
+        on_machine: false,
     })?;
 
     let work = db.block_on(async {
