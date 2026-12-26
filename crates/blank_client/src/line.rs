@@ -8,6 +8,7 @@ use std::{
 
 use anyhow::Context as _;
 use blank_protocol::{Method, Nothing};
+use rand::RngExt;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::connect_async_with_config;
@@ -127,6 +128,18 @@ impl Default for Waits {
     }
 }
 
+impl Waits {
+    fn backoff_wait(&self, failed: usize) -> Duration {
+        let index = failed.min(self.backoff.len() - 1);
+        self.jittered(self.backoff[index], rand::rng().random::<f64>())
+    }
+
+    fn jittered(&self, base: Duration, roll: f64) -> Duration {
+        let factor = 1.0 - self.spread + roll * 2.0 * self.spread;
+        base.mul_f64(factor.max(0.0))
+    }
+}
+
 /// What a line tells the app, in order.
 pub enum Update {
     /// The line is trying to connect, for the first time or again. `since` is when it has
@@ -149,12 +162,15 @@ pub type Updates = mpsc::UnboundedReceiver<Update>;
 /// A line to a machine that opens, renews its pass and comes back by itself. Dropping it
 /// closes its socket and ends its thread.
 pub struct Line {
+    tries: mpsc::UnboundedSender<()>,
     stop: Option<oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Line {
+    /// Starts a line that asks `passes` for its places and waits as `waits` says.
     pub fn start<P: Passes>(passes: P, waits: Waits) -> anyhow::Result<(Line, Updates)> {
+        let (tries, trying) = mpsc::unbounded_channel();
         let (stop, stopped) = oneshot::channel();
         let (updates, heard) = mpsc::unbounded_channel();
         let thread = std::thread::Builder::new()
@@ -170,16 +186,22 @@ impl Line {
                         return;
                     }
                 };
-                runtime.block_on(run(passes, waits, updates, stopped));
+                runtime.block_on(run(passes, waits, updates, trying, stopped));
             })
             .context("start the line's thread")?;
         Ok((
             Line {
+                tries,
                 stop: Some(stop),
                 thread: Some(thread),
             },
             heard,
         ))
+    }
+
+    /// Makes the line try at once instead of waiting before its next try.
+    pub fn try_now(&self) {
+        let _ = self.tries.send(());
     }
 }
 
@@ -198,12 +220,14 @@ async fn run<P: Passes>(
     mut passes: P,
     waits: Waits,
     updates: mpsc::UnboundedSender<Update>,
+    mut tries: mpsc::UnboundedReceiver<()>,
     mut stop: oneshot::Receiver<()>,
 ) {
     let start = Instant::now();
     if updates.send(Update::Trying { since: start }).is_err() {
         return;
     }
+    let mut failed = 0usize;
     let mut current: Option<Place> = None;
     loop {
         let place = match current.clone() {
@@ -219,13 +243,13 @@ async fn run<P: Passes>(
                         place
                     }
                     PassAnswer::Unreachable => {
-                        if !wait_for(waits.backoff[0], &mut stop).await {
+                        if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
                             return;
                         }
                         continue;
                     }
                     PassAnswer::Starting { seconds } => {
-                        if !wait_for(Duration::from_secs(seconds), &mut stop).await {
+                        if !wait_for(Duration::from_secs(seconds), &mut tries, &mut stop).await {
                             return;
                         }
                         continue;
@@ -242,7 +266,7 @@ async fn run<P: Passes>(
             connection::request(&address, &place.pass, place.cookie.as_deref()).ok()
         });
         let Some(request) = built else {
-            if !wait_for(waits.backoff[0], &mut stop).await {
+            if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
                 return;
             }
             continue;
@@ -258,7 +282,7 @@ async fn run<P: Passes>(
         let socket = match attempt {
             Ok(Ok((socket, _))) => socket,
             _ => {
-                if !wait_for(waits.backoff[0], &mut stop).await {
+                if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
                     return;
                 }
                 continue;
@@ -290,21 +314,64 @@ async fn run<P: Passes>(
             return;
         }
         let _close = close;
+        let opened = Instant::now();
         tokio::select! {
             _ = &mut stop => return,
             _ = &mut talker => {}
+        }
+        if opened.elapsed() >= waits.open_reset {
+            failed = 0;
         }
         let _ = updates.send(Update::Lost);
         let _ = updates.send(Update::Trying {
             since: Instant::now(),
         });
-        return;
+        if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
+            return;
+        }
     }
 }
 
-async fn wait_for(delay: Duration, stop: &mut oneshot::Receiver<()>) -> bool {
+async fn wait_backoff(
+    waits: &Waits,
+    failed: &mut usize,
+    tries: &mut mpsc::UnboundedReceiver<()>,
+    stop: &mut oneshot::Receiver<()>,
+) -> bool {
+    let delay = waits.backoff_wait(*failed);
+    *failed += 1;
+    wait_for(delay, tries, stop).await
+}
+
+async fn wait_for(
+    delay: Duration,
+    tries: &mut mpsc::UnboundedReceiver<()>,
+    stop: &mut oneshot::Receiver<()>,
+) -> bool {
     tokio::select! {
         _ = &mut *stop => false,
+        _ = tries.recv() => true,
         _ = tokio::time::sleep(delay) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_grow_and_spread() {
+        let waits = Waits::default();
+        let seconds = [1, 2, 4, 8, 15, 30];
+        for failed in 0..8 {
+            let base = Duration::from_secs(seconds[failed.min(seconds.len() - 1)]);
+            let wait = waits.backoff_wait(failed);
+            assert!(wait >= base.mul_f64(0.8));
+            assert!(wait <= base.mul_f64(1.2));
+        }
+        let base = Duration::from_secs(4);
+        assert_eq!(waits.jittered(base, 0.0), Duration::from_millis(3200));
+        assert_eq!(waits.jittered(base, 0.5), base);
+        assert_eq!(waits.jittered(base, 1.0), Duration::from_millis(4800));
     }
 }
