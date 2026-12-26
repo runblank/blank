@@ -1200,7 +1200,7 @@ fn pg_bin_dir(install_dir: &Path) -> Result<PathBuf, CopyError> {
         dirs.extend(entries.flatten().map(|entry| entry.path().join("bin")));
     }
     dirs.into_iter()
-        .find(|dir| dir.join("initdb").is_file())
+        .find(|dir| dir.join("initdb").is_file() || dir.join("initdb.exe").is_file())
         .ok_or_else(|| {
             CopyError::Failed(format!(
                 "find PostgreSQL programs in {}",
