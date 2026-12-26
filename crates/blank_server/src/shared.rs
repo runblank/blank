@@ -897,6 +897,7 @@ impl Shared {
                 can_sign_in: offered.sign_in,
                 step,
                 failed,
+                page: None,
             },
             ai_allowed,
             admin,

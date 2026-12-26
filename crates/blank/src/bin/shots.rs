@@ -1261,6 +1261,7 @@ mod macos {
             can_sign_in: true,
             step: None,
             failed: None,
+            page: None,
         }
     }
 

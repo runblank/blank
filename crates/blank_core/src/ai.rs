@@ -1,6 +1,8 @@
 //! How an AI stands on this computer: whether its program is installed and somebody is
 //! signed in.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 /// How an AI stands on this computer.
@@ -143,6 +145,28 @@ pub struct Settings {
     pub version: String,
 }
 
+/// The page a person signs the AI in at, when the AI's program runs on another computer.
+/// It has no `Debug` that prints the page, so that the link's state is never printed by
+/// accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInPage {
+    /// The page to open in the person's browser. It is always `https`.
+    pub open: String,
+    /// The port on the person's own computer the browser comes back to, when it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<u16>,
+    /// Another page for the same sign-in that ends by showing a code to paste, when there
+    /// is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
+}
+
+impl fmt::Debug for SignInPage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SignInPage")
+    }
+}
+
 /// How setting the AI up stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -158,4 +182,8 @@ pub struct AiSetup {
     /// stopped by the person, or there was none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed: Option<FailedSetup>,
+    /// The page the AI's sign-in waits at, when its program runs on another computer and
+    /// the sign-in waits for the person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<SignInPage>,
 }

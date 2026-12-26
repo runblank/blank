@@ -436,6 +436,7 @@ mod tests {
                 step: SetupStep::Installing,
                 why: SetupFailure::TookTooLong,
             }),
+            page: None,
         };
         let written = serde_json::to_value(&setup).unwrap();
         assert_eq!(

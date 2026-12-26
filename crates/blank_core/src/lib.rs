@@ -18,6 +18,7 @@ mod turn;
 
 use serde::{Deserialize, Serialize};
 
+pub use ai::SignInPage;
 pub use ai::{
     AiChoice, AiSettings, AiSetup, AiStanding, AiState, FailedSetup, Named, Settings, SetupFailure,
     SetupStep,
