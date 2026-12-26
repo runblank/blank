@@ -15,6 +15,7 @@ pub mod machine;
 mod manual;
 mod mcp;
 mod moving_in;
+mod night_ai_run;
 mod packing;
 pub mod pass;
 mod person;
