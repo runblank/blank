@@ -4,7 +4,10 @@ use std::{
     collections::VecDeque,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -101,6 +104,7 @@ pub(crate) struct Inner {
     pub(crate) newest: Mutex<NewestState>,
     pub(crate) exports: Exports,
     pub(crate) copy_stop: Mutex<Option<CopyStop>>,
+    making: AtomicBool,
     worker: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -358,6 +362,15 @@ pub(crate) fn room_for_export(state_dir: &Path) -> Result<(), String> {
     }
 }
 
+/// Marks that a copy is being made until it is dropped.
+struct Making<'a>(&'a AtomicBool);
+
+impl Drop for Making<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 impl Backups {
     /// Makes the job's folder empty and keeps the work one machine can ask for.
     pub(crate) fn start(
@@ -383,6 +396,7 @@ impl Backups {
             newest: Mutex::new(NewestState::Unknown),
             exports: Exports::default(),
             copy_stop: Mutex::new(None),
+            making: AtomicBool::new(false),
             worker: Mutex::new(None),
         });
         let backups = Arc::new(Backups { inner });
@@ -435,6 +449,11 @@ impl Backups {
             NewestState::Known(Some(copy)) => Some(copy.made_at),
             NewestState::Unknown | NewestState::Known(None) => None,
         }
+    }
+
+    /// Whether a copy is being made now.
+    pub(crate) fn is_making(&self) -> bool {
+        self.inner.making.load(Ordering::Acquire)
     }
 
     /// The exports the server keeps for the owner to download.
@@ -524,6 +543,8 @@ impl Backups {
     /// Makes a copy and sends it to the store, keeping what is known of the newest copy
     /// up to date.
     async fn make_and_upload(&self) -> Result<CopyInfo, String> {
+        self.inner.making.store(true, Ordering::Release);
+        let _making = Making(&self.inner.making);
         let started = Instant::now();
         let Some(store) = self.inner.store.as_ref() else {
             return Err("there is no copy store on this machine".to_string());
@@ -558,6 +579,8 @@ impl Backups {
 
     /// Makes a copy and keeps it for the owner to download.
     async fn make_export(&self) -> Result<ExportReady, String> {
+        self.inner.making.store(true, Ordering::Release);
+        let _making = Making(&self.inner.making);
         let started = Instant::now();
         let target = self.inner.copies_dir.join(random_name("export"));
         let result = async {

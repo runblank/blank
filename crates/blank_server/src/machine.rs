@@ -201,6 +201,9 @@ pub(crate) async fn is_quiet(shared: &Shared) -> bool {
     if crate::files_web::files_busy() {
         return false;
     }
+    if shared.backups().is_some_and(|backups| backups.is_making()) {
+        return false;
+    }
     let Some(db) = shared.database() else {
         return false;
     };
