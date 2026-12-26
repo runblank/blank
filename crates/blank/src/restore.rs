@@ -3,12 +3,14 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
 use blank_client::web::{Fetch, Stop, WebError};
 use blank_client::{CallError, Cloud, KeptAccount, Service};
+use rand::RngExt;
+use rand::distr::Alphanumeric;
 
 /// The file ending of a copy of a business.
 pub const COPY_EXT: &str = "blank";
@@ -214,4 +216,84 @@ fn web_problem(error: WebError) -> CopyProblem {
         WebError::WrongFile => CopyProblem::Damaged,
         _ => CopyProblem::DownloadStopped,
     }
+}
+
+/// What a download of a copy is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadPurpose {
+    /// Fetch the copy and open it on this computer.
+    OpenOnComputer,
+    /// Fetch the copy and save it in Downloads.
+    SaveToDownloads,
+}
+
+/// A download of a copy under way in a window.
+pub struct CopyDownload {
+    /// Tells this download from an earlier one in the same window.
+    pub id: u64,
+    /// What the download is for.
+    pub purpose: DownloadPurpose,
+    /// Asks the download to stop.
+    stop: Stop,
+    /// How many bytes are done and in all, as last reported.
+    progress: Arc<Mutex<(u64, u64)>>,
+}
+
+impl CopyDownload {
+    /// Starts a new download of a copy for `purpose`.
+    pub fn new(id: u64, purpose: DownloadPurpose) -> CopyDownload {
+        CopyDownload {
+            id,
+            purpose,
+            stop: Stop::new(),
+            progress: Arc::new(Mutex::new((0, 0))),
+        }
+    }
+
+    /// Asks the download to stop.
+    pub fn cancel(&self) {
+        self.stop.stop();
+    }
+
+    /// How many bytes are done and in all, as last reported.
+    pub fn progress(&self) -> (u64, u64) {
+        *self
+            .progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// What hears how far the download is.
+    pub fn reporter(&self) -> Arc<dyn Fn(u64, u64) + Send + Sync> {
+        let progress = self.progress.clone();
+        Arc::new(move |done, total| {
+            *progress
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = (done, total);
+        })
+    }
+}
+
+/// A fresh id for one wish to open a copy.
+pub fn new_wish() -> String {
+    rand::rng()
+        .sample_iter(&Alphanumeric)
+        .take(32)
+        .map(char::from)
+        .collect()
+}
+
+/// Where a temporary copy is downloaded before it opens, beside the workspace folder.
+pub fn temp_copy_path(workspace_folder: Option<&Path>) -> PathBuf {
+    let parent = workspace_folder
+        .and_then(Path::parent)
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir);
+    let suffix: String = rand::rng()
+        .sample_iter(&Alphanumeric)
+        .take(16)
+        .map(char::from)
+        .collect();
+    parent.join(format!(".blank-copy-{suffix}.{COPY_EXT}"))
 }
