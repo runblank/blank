@@ -95,6 +95,11 @@ enum Found {
         /// The file's full path.
         path: String,
     },
+    /// The person had a file open from their own computer while asking a machine.
+    OwnFile {
+        /// The file's name, without its folder.
+        name: String,
+    },
     /// The person had a file open that belongs to a row.
     RowFile {
         /// The sheet whose row shows the file.
@@ -310,10 +315,22 @@ pub(crate) async fn write(
                 }
             }
             ContextItem::File { path } => {
-                if machine || crate::files::folder_of(&path).is_none() {
+                if machine {
+                    let name = Path::new(&path)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or_default();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    Found::OwnFile {
+                        name: name.to_string(),
+                    }
+                } else if crate::files::folder_of(&path).is_some() {
+                    Found::File { path }
+                } else {
                     continue;
                 }
-                Found::File { path }
             }
             ContextItem::RowFile { at, value } => {
                 let path = match workspace {
@@ -481,6 +498,11 @@ fn line(found: &Found) -> String {
         Found::File { path } => {
             format!("The person had this file open: {}", flat(path))
         }
+        Found::OwnFile { name } => format!(
+            "The person has the file \"{}\" open from their own computer. You cannot read \
+             it here. If they ask about it, tell them to add it to a record first.",
+            flat(name)
+        ),
         Found::RowFile { at, path } => {
             let kind = flat(&at.kind);
             let key = flat(&at.key);

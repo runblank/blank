@@ -116,8 +116,15 @@ pub(crate) async fn say(
     mut ask: Ask,
 ) -> Result<Asked, Failure> {
     if shared.on_machine() {
-        ask.context
-            .retain(|item| !matches!(item, blank_protocol::ContextItem::File { .. }));
+        for item in &mut ask.context {
+            if let blank_protocol::ContextItem::File { path } = item {
+                *path = std::path::Path::new(path.as_str())
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default()
+                    .to_string();
+            }
+        }
     }
     if !is_request_id(&ask.request) {
         return Err(refused(
