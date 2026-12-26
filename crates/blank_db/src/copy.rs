@@ -393,6 +393,7 @@ async fn admin_pool(port: u16, database: &str, password: &str) -> Result<PgPool,
         .password(password)
         .database(database)
         .ssl_mode(PgSslMode::Disable)
+        .options([("search_path", "pg_catalog")])
         .disable_statement_logging();
     PgPoolOptions::new()
         .max_connections(1)

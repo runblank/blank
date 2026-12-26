@@ -540,6 +540,7 @@ async fn connect_superuser(
         .password(superuser_password)
         .database(database)
         .ssl_mode(PgSslMode::Disable)
+        .options([("search_path", "pg_catalog")])
         .disable_statement_logging();
     PgPoolOptions::new()
         .max_connections(1)
