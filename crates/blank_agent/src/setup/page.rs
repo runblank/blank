@@ -143,7 +143,7 @@ const MOST_CODE: usize = 4096;
 const LISTENER_WAIT: Duration = Duration::from_secs(5);
 
 /// Where a sign-in page that comes back to this computer returns, with its state.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Back {
     port: u16,
     path: String,
