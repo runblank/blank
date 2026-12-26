@@ -12,6 +12,9 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::service::{Account, Broken, Service};
 
+/// The file the kept account lives in, in a workspace's folder.
+pub const KEPT_FILE: &str = "sign_in.json";
+
 /// How long before an access token's stated life ends the kept account renews it.
 const RENEW_MARGIN: u64 = 60;
 

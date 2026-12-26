@@ -1,6 +1,9 @@
 //! Talking to Blank's Cloud service over HTTPS, or plain HTTP to a stand-in here.
 
-use crate::service::{REQUEST_WAIT, allowed};
+use crate::{
+    kept::{AccessError, KeptAccount},
+    service::{REQUEST_WAIT, Service, allowed},
+};
 use serde::{Deserialize, Serialize};
 
 /// The Cloud service's address when `BLANK_CLOUD_URL` names none.
@@ -163,6 +166,37 @@ impl Cloud {
         read(response).await
     }
 
+    /// The workspace this account is in, using the kept account's access token and renewing
+    /// once when the service refuses it with 401.
+    pub async fn me_kept(&self, kept: &KeptAccount, service: &Service) -> Result<Me, CloudError> {
+        let access = kept.access_token(service).await.map_err(access_error)?;
+        match self.me(&access).await {
+            Err(CloudError::SignInAgain) => {
+                let access = kept.renew_access(service).await.map_err(access_error)?;
+                self.me(&access).await
+            }
+            other => other,
+        }
+    }
+
+    /// Asks for a pass to `workspace`, using the kept account's access token and renewing
+    /// once when the service refuses it with 401.
+    pub async fn pass_kept(
+        &self,
+        kept: &KeptAccount,
+        service: &Service,
+        workspace: &str,
+    ) -> Result<Pass, CloudError> {
+        let access = kept.access_token(service).await.map_err(access_error)?;
+        match self.pass(&access, workspace).await {
+            Err(CloudError::SignInAgain) => {
+                let access = kept.renew_access(service).await.map_err(access_error)?;
+                self.pass(&access, workspace).await
+            }
+            other => other,
+        }
+    }
+
     /// Asks for a pass to `workspace` for this account.
     pub async fn pass(&self, access: &str, workspace: &str) -> Result<Pass, CloudError> {
         #[derive(Serialize)]
@@ -193,6 +227,14 @@ impl Cloud {
     /// The HTTP client, when it could be made.
     fn http(&self) -> Result<&reqwest::Client, CloudError> {
         self.http.as_ref().ok_or(CloudError::Unreachable)
+    }
+}
+
+/// What a refusal to hand out a token means for a call on the Cloud service.
+fn access_error(error: AccessError) -> CloudError {
+    match error {
+        AccessError::SignInAgain => CloudError::SignInAgain,
+        AccessError::Unreachable => CloudError::Unreachable,
     }
 }
 

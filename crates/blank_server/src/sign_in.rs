@@ -6,7 +6,7 @@ use blank_account::{Account, KeptAccount, Service, Started};
 use blank_protocol::{AccountStanding, Method, SignInService, call};
 
 /// The file the kept account lives in, in the workspace's folder.
-const KEPT_FILE: &str = "sign_in.json";
+const KEPT_FILE: &str = blank_account::KEPT_FILE;
 
 /// One sign-in attempt that waits for the browser to come back. It has no `Debug`, so that
 /// its secrets are never printed by accident.

@@ -5,6 +5,8 @@ mod cloud;
 mod kept;
 mod service;
 
+pub use kept::KEPT_FILE;
+
 pub use cloud::{
     CLOUD_ADDRESS, Cloud, CloudError, Me, Pass, Prices, Role, Workspace, WorkspaceState,
 };
