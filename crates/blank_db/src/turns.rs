@@ -228,15 +228,18 @@ impl Database {
         })
     }
 
-    /// Takes the turn that has waited longest and marks it running. `None` when none waits.
+    /// Takes the oldest turn that waits for a person who has none running, and marks it
+    /// running, while fewer than `most` turns run. `None` when none can be taken.
     pub fn claim_turn(
         &self,
+        most: usize,
     ) -> impl Future<Output = anyhow::Result<Option<TurnWork>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
             let row: Option<WorkDbRow> = sqlx::query_as(
-                "UPDATE blank_core.turns t SET status = 'running', started_at = now() FROM blank_core.threads th WHERE th.id = t.thread_id AND t.id = (SELECT id FROM blank_core.turns WHERE status = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING t.id, t.thread_id, t.status, t.activity, t.summary, t.failure, t.error, t.said, t.context::text, th.agent, th.session, th.person",
+                "UPDATE blank_core.turns t SET status = 'running', started_at = now() FROM blank_core.threads th WHERE th.id = t.thread_id AND (SELECT count(*) FROM blank_core.turns WHERE status = 'running') < $1 AND t.id = (SELECT c.id FROM blank_core.turns c JOIN blank_core.threads cth ON cth.id = c.thread_id WHERE c.status = 'queued' AND NOT EXISTS (SELECT 1 FROM blank_core.turns r JOIN blank_core.threads rth ON rth.id = r.thread_id WHERE r.status = 'running' AND rth.person = cth.person) ORDER BY c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED) RETURNING t.id, t.thread_id, t.status, t.activity, t.summary, t.failure, t.error, t.said, t.context::text, th.agent, th.session, th.person",
             )
+            .bind(most as i64)
             .fetch_optional(db.core())
             .await
             .context("take the next turn")?;

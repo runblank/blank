@@ -237,7 +237,7 @@ pub(crate) async fn work(
     loop {
         // Everything that waits is run before the worker rests.
         while let Some(root) = shared.database() {
-            match root.claim_turn().await {
+            match root.claim_turn(1).await {
                 Ok(Some(next)) => {
                     let login = next.person.clone();
                     let ready = shared
