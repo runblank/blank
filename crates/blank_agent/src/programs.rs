@@ -22,7 +22,7 @@ const PROBE_STEP: Duration = Duration::from_millis(10);
 const GROUP_PATIENCE: Duration = Duration::from_secs(3);
 
 /// How often a program's group is checked for having ended.
-const GROUP_STEP: Duration = Duration::from_millis(25);
+const GROUP_STEP: Duration = Duration::from_millis(50);
 
 /// How long a killed program's group gets to disappear.
 const KILL_PATIENCE: Duration = Duration::from_secs(2);
@@ -110,6 +110,9 @@ pub(crate) struct Running {
     exited: Option<ExitStatus>,
     #[cfg(unix)]
     group: i32,
+    #[cfg(unix)]
+    as_user: bool,
+    ended: bool,
 }
 
 /// The pipes a program is started with.
@@ -143,6 +146,9 @@ pub(crate) fn start(mut command: Command, pipes: Pipes) -> std::io::Result<Runni
         exited: None,
         #[cfg(unix)]
         group,
+        #[cfg(unix)]
+        as_user: false,
+        ended: false,
     })
 }
 
@@ -209,6 +215,9 @@ fn start_as_user(user: &AiUser, command: Command, pipes: Pipes) -> std::io::Resu
         exited: None,
         #[cfg(unix)]
         group,
+        #[cfg(unix)]
+        as_user: true,
+        ended: false,
     })
 }
 
@@ -271,18 +280,22 @@ impl Running {
     /// Ends the program and its whole group: politely first, then for good, and never waits
     /// for ever.
     pub(crate) fn end(&mut self) {
+        if self.ended {
+            return;
+        }
+        self.ended = true;
         #[cfg(unix)]
         {
             let _ = self.try_wait();
-            if self.exited.is_some() && !group_alive(self.group) {
+            if self.exited.is_some() && !self.group_alive() {
                 return;
             }
-            let _ = kill_group(self.group, "-TERM");
+            let _ = self.kill_group("-TERM");
             if self.wait_until_gone(GROUP_PATIENCE) {
                 return;
             }
-            let _ = kill_group(self.group, "-KILL");
-            if self.wait_until_gone(KILL_PATIENCE) || self.exited.is_some() {
+            let _ = self.kill_group("-KILL");
+            if self.wait_until_gone(KILL_PATIENCE) {
                 return;
             }
             let _ = self.child.kill();
@@ -294,11 +307,13 @@ impl Running {
         }
         #[cfg(not(unix))]
         {
-            crate::windows::end_program(&mut self.child);
-            let deadline = Instant::now() + KILL_PATIENCE;
-            while self.exited.is_none() && Instant::now() < deadline {
-                let _ = self.try_wait();
-                std::thread::sleep(GROUP_STEP);
+            if self.exited.is_none() {
+                crate::windows::end_program(&mut self.child);
+                let deadline = Instant::now() + KILL_PATIENCE;
+                while self.exited.is_none() && Instant::now() < deadline {
+                    let _ = self.try_wait();
+                    std::thread::sleep(GROUP_STEP);
+                }
             }
         }
     }
@@ -308,7 +323,7 @@ impl Running {
         let deadline = Instant::now() + patience;
         loop {
             let _ = self.try_wait();
-            if self.exited.is_some() && !group_alive(self.group) {
+            if self.exited.is_some() && !self.group_alive() {
                 return true;
             }
             if Instant::now() >= deadline {
@@ -317,26 +332,42 @@ impl Running {
             std::thread::sleep(GROUP_STEP);
         }
     }
+
+    /// Tells this program's group to end with `signal`, as its own login when it was started
+    /// as that login, or with `-0` asks whether it is still there.
+    #[cfg(unix)]
+    fn kill_group(&self, signal: &str) -> Option<bool> {
+        let mut command = if self.as_user {
+            let user = CONFIG.get()?.user.as_ref()?;
+            let mut command = sudo(&user.name);
+            command.arg("/bin/kill");
+            command
+        } else {
+            Command::new("/bin/kill")
+        };
+        command
+            .arg(signal)
+            .arg(format!("-{}", self.group))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .ok()
+            .map(|status| status.success())
+    }
+
+    #[cfg(unix)]
+    fn group_alive(&self) -> bool {
+        self.kill_group("-0") == Some(true)
+    }
 }
 
-/// Tells the process group `group` to end with `signal`, or with `-0` asks whether it is
-/// still there.
-#[cfg(unix)]
-fn kill_group(group: i32, signal: &str) -> Option<bool> {
-    Command::new("/bin/kill")
-        .arg(signal)
-        .arg(format!("-{group}"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok()
-        .map(|status| status.success())
-}
-
-#[cfg(unix)]
-fn group_alive(group: i32) -> bool {
-    kill_group(group, "-0") == Some(true)
+impl Drop for Running {
+    fn drop(&mut self) {
+        if !self.ended {
+            self.end();
+        }
+    }
 }
 
 /// A command that runs another program as `user` with no password and with that user's home.
