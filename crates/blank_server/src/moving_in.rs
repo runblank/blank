@@ -820,6 +820,9 @@ async fn start(
     if !valid_sha(&ask.sha256) {
         return error(StatusCode::BAD_REQUEST, "bad_request");
     }
+    if shared.database().is_none() {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "opening");
+    }
     let _start = moving.start_gate.lock().await;
     if let Some(meta) = moving.load().ok().flatten()
         && meta.bytes == ask.bytes
