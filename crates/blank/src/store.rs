@@ -35,6 +35,7 @@ use blank_core::Page;
 use blank_protocol::{PageRef, Pages};
 use blank_theme::ActiveTheme;
 
+use crate::cloud::CloudState;
 use crate::sign_in::{SignInProblem, SignInScreen};
 
 /// How many rows of a list a window reads at once.
@@ -235,6 +236,12 @@ pub struct Store {
     /// Which server connection the store follows, so that news from an earlier one is passed
     /// over once the server starts again.
     generation: u64,
+    /// The folder the workspace and cloud.json live in, when one is known.
+    folder: Option<PathBuf>,
+    /// What the app's own server is started with, both at first and when it is started again.
+    server_setup: Setup,
+    /// Where this computer opens its business with Cloud and the answers it last got.
+    cloud: CloudState,
     /// Watches for the server's child ending without having been asked to stop. Stops when
     /// the store closes.
     _watching: Option<Task<()>>,
@@ -289,28 +296,53 @@ impl Store {
         cx: &mut App,
     ) -> Entity<Store> {
         let fresh = workspace_is_new(state_dir.as_ref());
+        let folder = state_dir.clone().or_else(state_folder);
+        let setup = Setup {
+            state_dir,
+            agent,
+            offered,
+            sign_in,
+            ..Setup::default()
+        };
         cx.new(|cx| {
-            // The server is handed over through `starting`, so that quitting can wait for
-            // one that is still on its way and stop it.
-            let (started, starting) = mpsc::channel();
-            let start = cx.background_spawn(async move {
-                // With nobody left to take it, the server is dropped here and stops itself.
-                started
-                    .send(start_server(state_dir, agent, offered, sign_in))
-                    .ok();
-            });
-            cx.spawn(async move |this, cx| {
-                start.await;
-                this.update(cx, |store: &mut Store, cx| store.started(cx))
-                    .ok();
-            })
-            .detach();
-            Store {
-                starting: Some(starting),
+            let mut store = Store {
+                folder,
+                server_setup: setup,
                 fresh,
                 ..Store::empty(Phase::Opening)
-            }
+            };
+            store.begin_local(cx);
+            store
         })
+    }
+
+    /// Starts the app's own server on this computer and connects to it.
+    fn begin_local(&mut self, cx: &mut Context<Self>) {
+        // The server is handed over through `starting`, so that quitting can wait for one
+        // that is still on its way and stop it.
+        let (started, starting) = mpsc::channel();
+        self.starting = Some(starting);
+        let setup = self.server_setup.clone();
+        let start = cx.background_spawn(async move {
+            // With nobody left to take it, the server is dropped here and stops itself.
+            started.send(start_server(setup)).ok();
+        });
+        cx.spawn(async move |this, cx| {
+            start.await;
+            this.update(cx, |store: &mut Store, cx| store.started(cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// The folder the workspace and `cloud.json` live in, when one is known.
+    pub fn workspace_folder(&self) -> Option<&std::path::Path> {
+        self.folder.as_deref()
+    }
+
+    /// Whether this computer opens its business on Cloud.
+    pub fn is_on_cloud(&self) -> bool {
+        matches!(self.cloud.home, crate::cloud::Home::Cloud(_)) || self.cloud.workspace.is_some()
     }
 
     /// A store for a workspace that could not be opened.
@@ -370,6 +402,9 @@ impl Store {
             conversation: None,
             restarts: Restarts::new(),
             generation: 0,
+            folder: None,
+            server_setup: Setup::default(),
+            cloud: CloudState::new(),
             _watching: None,
             _hearing: None,
         }
@@ -2328,21 +2363,9 @@ fn new_request() -> String {
 }
 
 /// Starts the app's own server and connects to it. Blocks for a moment.
-fn start_server(
-    state_dir: Option<PathBuf>,
-    agent: Option<String>,
-    offered: Option<Vec<String>>,
-    sign_in: Option<SignInService>,
-) -> anyhow::Result<Started> {
+fn start_server(setup: Setup) -> anyhow::Result<Started> {
     // The server is this same program, started with another argument.
     let program = std::env::current_exe().context("find the Blank program")?;
-    let setup = Setup {
-        state_dir,
-        agent,
-        offered,
-        sign_in,
-        ..Setup::default()
-    };
     let server = LocalServer::start(&program, setup)?;
     let (link, notices) = server.connect()?;
     Ok(Started {
