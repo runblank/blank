@@ -376,7 +376,7 @@ if [ -d /home/user ] && id -u user >/dev/null 2>&1; then
   ensure_dir /home/user/.boat user user 0755
   write_content /home/user/.boat/pre-stop 0755 user user <<PRESTOP_TEXT
 #!/bin/bash
-systemctl stop blank-server.service
+sudo -n systemctl stop blank-server.service || true
 PRESTOP_TEXT
 fi
 

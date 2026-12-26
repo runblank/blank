@@ -82,7 +82,8 @@ starts the service. It installs the shared libraries the editors need with `apt-
 when they are missing; when that fails it prints a line and goes on.
 
 On a boat.dev machine it also writes `/etc/boat-exact-stop` and the pre-stop command
-`/home/user/.boat/pre-stop`, which stops the service before the machine is stopped.
+`/home/user/.boat/pre-stop`, which stops the service with `sudo` before the machine is
+stopped.
 
 ## Update
 
