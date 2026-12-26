@@ -321,6 +321,11 @@ fn error_of(error: ToolError) -> FileError {
     }
 }
 
+/// The file's name alone from a path on this computer or a Windows one.
+pub(crate) fn own_file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
 /// The folder that holds the file at `path`, when `path` is absolute and its folder is there.
 pub(crate) fn folder_of(path: &str) -> Option<PathBuf> {
     let path = Path::new(path);

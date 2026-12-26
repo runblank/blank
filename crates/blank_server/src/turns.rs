@@ -118,11 +118,8 @@ pub(crate) async fn say(
     if shared.on_machine() {
         for item in &mut ask.context {
             if let blank_protocol::ContextItem::File { path } = item {
-                *path = std::path::Path::new(path.as_str())
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or_default()
-                    .to_string();
+                let name = crate::files::own_file_name(path.as_str()).to_string();
+                *path = name;
             }
         }
     }

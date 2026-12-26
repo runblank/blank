@@ -316,10 +316,7 @@ pub(crate) async fn write(
             }
             ContextItem::File { path } => {
                 if machine {
-                    let name = Path::new(&path)
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or_default();
+                    let name = crate::files::own_file_name(&path);
                     if name.is_empty() {
                         continue;
                     }
