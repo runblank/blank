@@ -3,8 +3,8 @@ use std::fmt;
 use blank_core::{APP_VERSION, AiChoice, AiStanding, AiState, Named, Settings};
 use blank_theme::{ActiveTheme, ThemeColors, ThemeMode};
 use blank_ui::{
-    BackLink, Button, Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextStyles, Toast,
-    ToastHolder, ToastTone, WorkingRing, WorkingRingSize, sizes,
+    BackLink, Button, Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextInput,
+    TextInputEvent, TextStyles, Toast, ToastHolder, ToastTone, WorkingRing, WorkingRingSize, sizes,
 };
 use gpui::{
     Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement,
@@ -48,6 +48,19 @@ pub struct SetupFailure {
     pub reason: SetupFailureReason,
 }
 
+/// What the box under the AI's row shows for the AI's sign-in page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CodeBox {
+    /// Whether the sign-in page waits for a code to be pasted.
+    pub needed: bool,
+    /// Whether a pasted code is on its way to the server.
+    pub sending: bool,
+    /// Whether a pasted code was sent for this page.
+    pub sent: bool,
+    /// Whether the sign-in page's port is taken and there is no other page.
+    pub port_taken: bool,
+}
+
 /// What the Settings view tells the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsEvent {
@@ -59,6 +72,10 @@ pub enum SettingsEvent {
     OpenSetupPage(String),
     /// `Set up` or `Sign in` was clicked.
     SetUp,
+    /// A code was submitted in the AI's sign-in box. Carries the code.
+    Code(String),
+    /// `Try again` was clicked after the sign-in page's port was taken.
+    RetryPage,
     /// `Cancel` was clicked.
     Cancel,
     /// `Sign out` was clicked.
@@ -322,6 +339,11 @@ pub struct SettingsView {
     toasts: Entity<ToastHolder>,
     /// The next id to give a toast.
     next_toast: u64,
+    /// What the box under the AI's row shows for the AI's sign-in page.
+    code_box: CodeBox,
+    /// The field for a code the AI's sign-in page shows, once one is needed.
+    code_input: Option<Entity<TextInput>>,
+    _code_events: Option<Subscription>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -393,6 +415,9 @@ impl SettingsView {
             pick_failure: None,
             toasts,
             next_toast: 0,
+            code_box: CodeBox::default(),
+            code_input: None,
+            _code_events: None,
         }
     }
 
@@ -403,6 +428,100 @@ impl SettingsView {
         self.sync_model_control(cx);
         self.sync_effort_control(cx);
         cx.notify();
+    }
+
+    /// Puts `text` in the code field, for a picture.
+    pub fn set_code_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.ensure_code_input(window, cx);
+        input.update(cx, |input, cx| input.set_text(text, cx));
+        cx.notify();
+    }
+
+    /// Makes the code field once it is needed.
+    fn ensure_code_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInput> {
+        if let Some(input) = &self.code_input {
+            return input.clone();
+        }
+        let input = cx.new(|cx| TextInput::new(window, cx));
+        let events = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut SettingsView, _, event: &TextInputEvent, _window, cx| match event {
+                TextInputEvent::Changed => cx.notify(),
+                TextInputEvent::Submitted(text) => this.submit_code(text.clone(), cx),
+            },
+        );
+        self.code_input = Some(input.clone());
+        self._code_events = Some(events);
+        input
+    }
+
+    /// Asks the server to take `code` when the field holds one and the button is on.
+    fn submit_code(&mut self, code: String, cx: &mut Context<Self>) {
+        if code.is_empty() || self.code_box.sending || self.code_box.sent {
+            return;
+        }
+        cx.emit(SettingsEvent::Code(code));
+    }
+
+    /// The `Continue` button of the code box, off while the field is empty and after a
+    /// code was sent.
+    fn continue_button(&self, cx: &mut Context<Self>) -> Button {
+        let disabled = self.code_box.sending
+            || self.code_box.sent
+            || self
+                .code_input
+                .as_ref()
+                .is_none_or(|input| input.read(cx).is_empty());
+        Button::new("settings-code-continue", "Continue")
+            .disabled(disabled)
+            .working(self.code_box.sending)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let text = this
+                    .code_input
+                    .as_ref()
+                    .map(|input| input.read(cx).text().to_string())
+                    .unwrap_or_default();
+                this.submit_code(text, cx);
+            }))
+    }
+
+    /// The `Code` row under the AI's row: its label, field and `Continue` button.
+    pub fn code_box_row(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let input = self.code_input.as_ref()?.clone();
+        let colors = cx.theme().colors;
+        let field = div()
+            .flex_none()
+            .w(px(260.0))
+            .h(px(sizes::CONTROL_HEIGHT))
+            .px(px(9.0))
+            .flex()
+            .items_center()
+            .rounded(px(sizes::CORNER_CONTROL))
+            .border_1()
+            .border_color(colors.edge)
+            .bg(colors.field)
+            .child(input);
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(16.0))
+                .mt(px(12.0))
+                .child(self.choice_row_label("Code", cx))
+                .child(field)
+                .child(self.continue_button(cx)),
+        )
+    }
+
+    /// The `Try again` button shown when the sign-in page's port is taken.
+    pub fn retry_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("settings-code-try-again", "Try again")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RetryPage)))
     }
 
     /// Shows the AIs offered and which one is in use from the shared store, when there is
@@ -1234,8 +1353,7 @@ impl SettingsView {
                             .failure
                             .filter(|failure| failure.step == SetupStep::SigningIn);
                         if let Some(failure) = sign_in_failure {
-                            let line =
-                                failure_line(name, SetupStep::SigningIn, failure.reason);
+                            let line = failure_line(name, SetupStep::SigningIn, failure.reason);
                             let help = match sign_in {
                                 Some(sign_in) => self.help(
                                     "Try again. If it keeps happening, open the Terminal app, type the line below and press Return.",
@@ -1305,8 +1423,7 @@ impl SettingsView {
                             .failure
                             .filter(|failure| failure.step == SetupStep::Installing);
                         if let Some(failure) = install_failure {
-                            let line =
-                                failure_line(name, SetupStep::Installing, failure.reason);
+                            let line = failure_line(name, SetupStep::Installing, failure.reason);
                             let help = self.help(
                                 "Check your internet connection and try again.",
                                 None,

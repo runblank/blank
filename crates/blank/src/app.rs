@@ -1582,6 +1582,17 @@ impl BlankWindow {
                     store.update(cx, |store, cx| store.set_up(cx));
                 }
             }
+            SettingsEvent::Code(code) => {
+                if let Some(store) = self.store.clone() {
+                    let code = code.clone();
+                    store.update(cx, |store, cx| store.send_ai_code(code, cx));
+                }
+            }
+            SettingsEvent::RetryPage => {
+                if let Some(store) = self.store.clone() {
+                    store.update(cx, |store, cx| store.retry_setup_page(cx));
+                }
+            }
             SettingsEvent::Cancel => {
                 tracing::info!("asking to stop setting the AI up");
                 if let Some(store) = self.store.clone() {
