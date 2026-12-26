@@ -253,6 +253,7 @@ pub(crate) async fn serve(
     let public = tokio::net::TcpListener::bind(listen)
         .await
         .with_context(|| format!("listen on {listen}"))?;
+    let public = crate::limits::Limited::new(public);
     let tools = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .context("listen on this computer")?;

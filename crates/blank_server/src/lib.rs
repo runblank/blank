@@ -10,6 +10,7 @@ mod door;
 mod export;
 mod files;
 mod files_web;
+mod limits;
 pub mod machine;
 mod manual;
 mod mcp;
