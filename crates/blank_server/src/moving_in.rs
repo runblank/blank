@@ -619,7 +619,7 @@ fn recover_with(state_dir: &Path, local: bool) -> anyhow::Result<Option<Meta>> {
         }
         "placed" => Ok(Some(meta)),
         "rolling_back" => {
-            rollback_dirs(state_dir, &dir, &mut meta)?;
+            rollback_dirs_with(state_dir, &dir, &mut meta, local)?;
             Ok(None)
         }
         "open" | "failed" => {
@@ -650,8 +650,7 @@ fn swap_in_with(
             if old.exists() {
                 if state_dir.exists() {
                     crate::local_copy::take_over_app_files(state_dir, &old);
-                    remove_path(state_dir);
-                    sync_parent(state_dir);
+                    crate::local_copy::dispose_workspace(state_dir)?;
                 }
             } else if state_dir.exists() {
                 rename_wait(state_dir, &old)?;
@@ -677,7 +676,7 @@ fn swap_in_with(
         }
         if state_dir.exists() {
             crate::local_copy::take_over_app_files(state_dir, &old);
-            remove_path(state_dir);
+            crate::local_copy::dispose_workspace(state_dir)?;
         }
         rename_wait(&old, state_dir)?;
         sync_parent(state_dir);
@@ -704,7 +703,12 @@ fn swap_in_with(
     }
 }
 
-fn rollback_dirs(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Result<()> {
+fn rollback_dirs_with(
+    state_dir: &Path,
+    dir: &Path,
+    meta: &mut Meta,
+    local: bool,
+) -> anyhow::Result<()> {
     let old = dir.join("old");
     let bad = dir.join("bad");
     if meta.phase != "rolling_back" {
@@ -720,7 +724,20 @@ fn rollback_dirs(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Resul
         rename_wait(&old, state_dir)?;
         sync_parent(state_dir);
     }
-    remove_path(&bad);
+    if local && bad.exists() && bad.join("data").exists() {
+        let dest = crate::local_copy::unique_before(state_dir);
+        if let Some(parent) = dest.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match rename_wait(&bad, &dest) {
+            Ok(()) => sync_parent(&dest),
+            Err(error) => {
+                tracing::error!(%error, "the failed workspace could not be kept beside the old one");
+            }
+        }
+    } else {
+        remove_path(&bad);
+    }
     meta.phase = "failed".to_string();
     meta.error = Some("failed".to_string());
     save_meta(dir, meta)?;
@@ -807,19 +824,30 @@ pub(crate) fn rollback(state_dir: &Path, meta: &Meta) -> anyhow::Result<()> {
     if current.id != meta.id {
         return Ok(());
     }
-    rollback_dirs(state_dir, &dir, &mut current)
+    rollback_dirs_with(state_dir, &dir, &mut current, false)
+}
+
+/// Puts the old workspace back after a copy on a person's computer could not be opened, and
+/// marks the move failed.
+pub(crate) fn rollback_local(state_dir: &Path, meta: &Meta) -> anyhow::Result<()> {
+    let dir = moving_dir_of(state_dir);
+    let mut current = load_meta(&dir)?.unwrap_or_else(|| meta.clone());
+    if current.id != meta.id {
+        return Ok(());
+    }
+    rollback_dirs_with(state_dir, &dir, &mut current, true)
 }
 
 /// Puts an old workspace that is still waiting in the moving folder back into place when
 /// the workspace folder is missing, ending the move failed so no later start switches.
 pub(crate) fn restore_old(state_dir: &Path) -> anyhow::Result<()> {
     let dir = moving_dir_of(state_dir);
-    if !dir.join("old").exists() || state_dir.exists() {
+    if !dir.join("old").exists() || state_dir.join("data").exists() {
         return Ok(());
     }
     let mut meta =
         load_meta(&dir)?.ok_or_else(|| anyhow::anyhow!("the moved workspace has no state"))?;
-    rollback_dirs(state_dir, &dir, &mut meta)
+    rollback_dirs_with(state_dir, &dir, &mut meta, true)
 }
 
 /// Gives up on a move, removes what it unpacked and its copy, and says why it failed.

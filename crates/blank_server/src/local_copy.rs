@@ -35,6 +35,11 @@ fn before_path(state_dir: &Path) -> PathBuf {
     unique_path(parent.join(format!("{name} before {}", now_text())))
 }
 
+/// A free folder name beside the workspace for a folder that is moved aside.
+pub(crate) fn unique_before(state_dir: &Path) -> PathBuf {
+    unique_path(before_path(state_dir))
+}
+
 /// `path`, with a number added when another folder already has its name.
 fn unique_path(path: PathBuf) -> PathBuf {
     if !path.exists() {
@@ -149,6 +154,30 @@ pub(crate) fn rescue_old(state_dir: &Path) -> bool {
             false
         }
     }
+}
+
+/// Empties a folder the app made, or moves it aside under a free name when it holds a
+/// workspace database.
+pub(crate) fn dispose_workspace(state_dir: &Path) -> std::io::Result<()> {
+    if !state_dir.exists() {
+        return Ok(());
+    }
+    if state_dir.join("data").exists() {
+        let dest = unique_path(before_path(state_dir));
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        moving_in::rename_wait(state_dir, &dest)?;
+        moving_in::sync_parent(&dest);
+        return Ok(());
+    }
+    match fs::remove_dir_all(state_dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    moving_in::sync_parent(state_dir);
+    Ok(())
 }
 
 /// Copies the app's own files of a folder the app remade into the workspace folder.

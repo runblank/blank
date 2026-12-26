@@ -353,7 +353,7 @@ fn open_local_workspace(
                         reason = %format!("{error:#}"),
                         "the copied business could not be opened; putting the old one back"
                     );
-                    match crate::moving_in::rollback(&state_dir, &meta) {
+                    match crate::moving_in::rollback_local(&state_dir, &meta) {
                         Ok(()) => {
                             shared.set_copy_problem(Some("failed".to_string()));
                             open_workspace(old_config())
