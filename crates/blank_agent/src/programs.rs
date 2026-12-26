@@ -5,10 +5,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
-    sync::{
-        Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -27,6 +24,9 @@ const GROUP_STEP: Duration = Duration::from_millis(50);
 /// How long a killed program's group gets to disappear.
 const KILL_PATIENCE: Duration = Duration::from_secs(2);
 
+/// How long after a failed try the AI user may be asked for again.
+const RETRY_WAIT: Duration = Duration::from_secs(30);
+
 /// The login this server runs the AI's programs as, when it is a machine's server.
 static CONFIG: OnceLock<Config> = OnceLock::new();
 
@@ -39,10 +39,61 @@ struct Config {
 
 struct AiUser {
     name: String,
-    home: Option<PathBuf>,
-    folder: Option<PathBuf>,
-    uid: Option<u32>,
-    broken: AtomicBool,
+    state: Mutex<Learn>,
+}
+
+#[derive(Default)]
+struct Learn {
+    known: Option<(PathBuf, PathBuf, u32)>,
+    last_try: Option<Instant>,
+}
+
+impl AiUser {
+    /// Asks the machine about this login when it is needed, at most once every thirty
+    /// seconds after a failed try.
+    fn ensure(&self) -> bool {
+        {
+            let mut state = self.state();
+            if state.known.is_some() {
+                return true;
+            }
+            if state.last_try.is_some_and(|at| at.elapsed() < RETRY_WAIT) {
+                return false;
+            }
+            state.last_try = Some(Instant::now());
+        }
+        let learned = ask_home(&self.name).and_then(|(home, uid)| {
+            let folder = home.join("blank");
+            make_work_folder(&self.name, &folder).map(|()| (home, folder, uid))
+        });
+        match learned {
+            Ok(tuple) => {
+                self.state().known = Some(tuple);
+                true
+            }
+            Err(why) => {
+                complain(&self.name, &why);
+                false
+            }
+        }
+    }
+
+    fn failed(&self, why: &str) {
+        complain(&self.name, why);
+        let mut state = self.state();
+        state.known = None;
+        state.last_try = Some(Instant::now());
+    }
+
+    fn values(&self) -> Option<(PathBuf, PathBuf, u32)> {
+        self.state().known.clone()
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, Learn> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 /// Tells this process which login the AI's programs run as. Called once, when a machine's
@@ -53,51 +104,31 @@ pub fn run_as(user: Option<&str>) {
         let _ = CONFIG.set(Config { user: None });
         return;
     };
-    let user = match ask_home(name) {
-        Ok((home, uid)) => {
-            let folder = home.join("blank");
-            match make_work_folder(name, &folder) {
-                Ok(()) => AiUser {
-                    name: name.to_string(),
-                    home: Some(home),
-                    folder: Some(folder),
-                    uid: Some(uid),
-                    broken: AtomicBool::new(false),
-                },
-                Err(why) => {
-                    complain(name, &why);
-                    broken_user(name)
-                }
-            }
-        }
-        Err(why) => {
-            complain(name, &why);
-            broken_user(name)
-        }
-    };
-    let _ = CONFIG.set(Config { user: Some(user) });
-}
-
-fn broken_user(name: &str) -> AiUser {
-    AiUser {
+    let user = AiUser {
         name: name.to_string(),
-        home: None,
-        folder: None,
-        uid: None,
-        broken: AtomicBool::new(true),
-    }
+        state: Mutex::new(Learn::default()),
+    };
+    user.ensure();
+    let _ = CONFIG.set(Config { user: Some(user) });
 }
 
 /// The folder of the AI user's own where its programs start, when they run as that user.
 pub fn ai_folder() -> Option<PathBuf> {
-    CONFIG.get()?.user.as_ref()?.folder.clone()
+    let user = CONFIG.get()?.user.as_ref()?;
+    if !user.ensure() {
+        return None;
+    }
+    user.values().map(|(_, folder, _)| folder)
 }
 
 /// The home folder the AI's programs are started with: the AI user's on a machine, or the
 /// server's own on a person's computer.
 pub(crate) fn home() -> Option<PathBuf> {
     if let Some(user) = CONFIG.get().and_then(|config| config.user.as_ref()) {
-        return user.home.clone();
+        if !user.ensure() {
+            return None;
+        }
+        return user.values().map(|(home, _, _)| home);
     }
     std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
@@ -122,22 +153,20 @@ pub(crate) fn on_machine() -> bool {
 /// Asking the home costs a program of its own, so the answer is kept until an installation
 /// through Blank asks again.
 pub(crate) fn find_in_ai_home(name: &str, places: &[&str]) -> Option<PathBuf> {
-    if !on_machine() {
+    let user = CONFIG.get()?.user.as_ref()?;
+    if !user.ensure() {
         return None;
     }
     if let Some((_, found)) = found_lock().iter().find(|(key, _)| key == name) {
         return found.clone();
     }
-    let found = probe_home(places);
+    let found = probe_home(user, places);
     found_lock().push((name.to_string(), found.clone()));
     found
 }
 
-fn probe_home(places: &[&str]) -> Option<PathBuf> {
-    let user = CONFIG.get()?.user.as_ref()?;
-    if user.broken.load(Ordering::Acquire) || user.home.is_none() {
-        return None;
-    }
+fn probe_home(user: &AiUser, places: &[&str]) -> Option<PathBuf> {
+    user.values()?;
     let mut script = String::new();
     for place in places {
         script.push_str(&format!(
@@ -241,13 +270,13 @@ pub(crate) fn start(mut command: Command, pipes: Pipes) -> std::io::Result<Runni
 
 /// Starts `command` as the AI user, with only the environment that user's programs get.
 fn start_as_user(user: &AiUser, command: Command, pipes: Pipes) -> std::io::Result<Running> {
-    let (Some(home), Some(folder)) = (&user.home, &user.folder) else {
-        return Err(not_set_up());
-    };
-    if user.broken.load(Ordering::Acquire) {
+    if !user.ensure() {
         return Err(not_set_up());
     }
-    let folder = command.get_current_dir().unwrap_or(folder);
+    let Some((home, folder, _uid)) = user.values() else {
+        return Err(not_set_up());
+    };
+    let folder = command.get_current_dir().unwrap_or(&folder);
     let program = PathBuf::from(command.get_program());
     let args: Vec<OsString> = command.get_args().map(OsString::from).collect();
     let mut envs: Vec<OsString> = Vec::new();
@@ -272,7 +301,7 @@ fn start_as_user(user: &AiUser, command: Command, pipes: Pipes) -> std::io::Resu
         .arg("-C")
         .arg(folder)
         .arg(format!("HOME={}", home.display()))
-        .arg(format!("PATH={}", program_path(home, &program)))
+        .arg(format!("PATH={}", program_path(&home, &program)))
         .arg(format!("LANG={}", env_or("LANG", "C.UTF-8")))
         .arg(format!("TZ={}", env_or("TZ", "UTC")))
         .args(envs)
@@ -310,8 +339,7 @@ fn start_as_user(user: &AiUser, command: Command, pipes: Pipes) -> std::io::Resu
 
 /// Notes that the AI user's programs could not be started and gives the failure.
 fn start_failed(user: &AiUser, error: std::io::Error) -> std::io::Result<Running> {
-    user.broken.store(true, Ordering::Release);
-    complain(&user.name, &format!("sudo could not be started: {error}"));
+    user.failed(&format!("sudo could not be started: {error}"));
     Err(not_set_up())
 }
 
@@ -589,12 +617,12 @@ pub(crate) fn write_private(path: &Path, content: &[u8]) -> bool {
     let Some(user) = CONFIG.get().and_then(|config| config.user.as_ref()) else {
         return false;
     };
-    let Some(uid) = user.uid else {
-        return false;
-    };
-    if user.broken.load(Ordering::Acquire) {
+    if !user.ensure() {
         return false;
     }
+    let Some((_, _, uid)) = user.values() else {
+        return false;
+    };
     let mut command = sudo(&user.name);
     command
         .args([
