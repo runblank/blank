@@ -1611,6 +1611,55 @@ impl CloudUi {
             .child(buttons)
     }
 
+    /// The `Your data` part for an owner on Cloud: Backups and its open form.
+    pub fn your_data_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) -> Div {
+        let colors = cx.theme().colors;
+        let now = now_unix();
+        let zone = self.snapshot.time_zone.as_deref();
+        let words = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_strong().text_color(colors.ink).child("Backups"))
+            .child(
+                div()
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(backups_line(self.snapshot.backups.as_ref(), zone, now)),
+            );
+        let mut buttons = div().flex().flex_none().items_center();
+        if self.backups_form.is_none() {
+            buttons = buttons.child(focus_button(
+                Button::new("cloud-backup-change", "Change time").plain(),
+                "cloud-backup-change",
+                &self.backup_change,
+                true,
+                window,
+                cx,
+                |this, window, cx| this.cloud.open_backup(window, cx),
+            ));
+        }
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .child(heading("Your data", None, cx))
+            .child(row_base(cx).child(words).child(buttons));
+        if let Some(form) = &self.backups_form {
+            let form = BackupForm {
+                choice: form.choice,
+                hour: form.hour,
+                saving: form.saving,
+            };
+            section = section.child(self.backups_band(&form, window, cx));
+        }
+        section
+    }
+
     /// The `Plan` heading and row for an owner on Cloud.
     pub fn plan_section(
         &self,

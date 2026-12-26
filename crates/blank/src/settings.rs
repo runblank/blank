@@ -1902,7 +1902,10 @@ impl Render for SettingsView {
             .track_scroll(&self.scroll);
         if self.cloud.on_cloud() {
             if self.cloud.is_owner() {
-                body = body.child(self.cloud.plan_section(window, cx));
+                let plan = self.cloud.plan_section(window, cx);
+                body = body.child(plan);
+                let data = self.cloud.your_data_section(window, cx);
+                body = body.child(data);
             }
         } else if let Some(plan) = self.plan_section(cx) {
             body = body.child(plan);
