@@ -7,9 +7,8 @@ use std::{
 };
 
 use anyhow::Context as _;
-use blank_protocol::{Method, Nothing};
+use blank_protocol::{Renew, call};
 use rand::RngExt;
-use serde_json::{Value, json};
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
@@ -72,16 +71,6 @@ impl<T: Passes + ?Sized> Passes for Box<T> {
     fn next(&mut self) -> Pin<Box<dyn Future<Output = PassAnswer> + Send + '_>> {
         (**self).next()
     }
-}
-
-/// The call that renews the pass an open line shows. It is declared here until the
-/// protocol crate names it.
-pub struct Renew;
-
-impl Method for Renew {
-    const NAME: &'static str = "renew";
-    type Params = Value;
-    type Answer = Nothing;
 }
 
 /// How long the line waits between tries and how it looks after an open line. The normal
@@ -429,7 +418,9 @@ async fn run<P: Passes>(
                             close_talk(close.take(), talker).await;
                             break Left::Moved(new);
                         }
-                        let params = json!({"pass": &new.pass});
+                        let renew = Renew {
+                            pass: new.pass.clone(),
+                        };
                         let answered = tokio::select! {
                             _ = &mut stop => break Left::Stop,
                             done = &mut talker => break Left::Lost {
@@ -437,7 +428,7 @@ async fn run<P: Passes>(
                             },
                             answered = tokio::time::timeout(
                                 waits.renew_retry,
-                                connection.call::<Renew>(params),
+                                connection.call::<call::Renew>(renew),
                             ) => answered,
                         };
                         match answered {
