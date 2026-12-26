@@ -19862,6 +19862,61 @@ mod macos {
             .into()
     }
 
+    fn c11_seats(
+        window: &mut Window,
+        cx: &mut App,
+        snapshot: blank::settings_cloud::CloudSettingsView,
+        seats: u32,
+        problem: Option<&'static str>,
+    ) -> AnyView {
+        let (view, settings) = c11_window(window, cx, snapshot, claude_ready());
+        settings.update(cx, |settings, cx| {
+            settings.preview_seats_form(seats, problem, cx);
+        });
+        view.into()
+    }
+
+    fn c11_cloud_seats_more(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_seats(window, cx, c11_snapshot(), 4, None)
+    }
+
+    fn c11_cloud_seats_more_two(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_seats(window, cx, c11_snapshot(), 5, None)
+    }
+
+    fn c11_cloud_seats_fewer(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut snapshot = c11_snapshot();
+        if let Some(plan) = &mut snapshot.plan {
+            plan.used = 1;
+        }
+        c11_seats(window, cx, snapshot, 2, None)
+    }
+
+    fn c11_cloud_seats_in_use(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_seats(window, cx, c11_snapshot(), 2, None)
+    }
+
+    fn c11_cloud_seats_take_back(window: &mut Window, cx: &mut App) -> AnyView {
+        let mut snapshot = c11_snapshot();
+        if let Some(plan) = &mut snapshot.plan {
+            plan.next_seats = Some(2);
+            plan.month = 6100;
+        }
+        c11_seats(window, cx, snapshot, 3, None)
+    }
+
+    fn c11_cloud_seats_card(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_seats(window, cx, c11_snapshot(), 4, Some("card"))
+    }
+
+    fn c11_cloud_seats_in_use_problem(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_seats(window, cx, c11_snapshot(), 4, Some("inuse"))
+    }
+
+    fn c11_cloud_seats_failed(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_seats(window, cx, c11_snapshot(), 4, Some("failed"))
+    }
+
     fn c11_scenes() -> Vec<Scene> {
         vec![
             Scene {
@@ -20000,6 +20055,54 @@ mod macos {
                 name: "window-cloud-ai-not-signed-in",
                 size: (1440.0, 900.0),
                 build: c11_cloud_ai_not_signed_in,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-seats-more",
+                size: (1440.0, 900.0),
+                build: c11_cloud_seats_more,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-seats-more-two",
+                size: (1440.0, 900.0),
+                build: c11_cloud_seats_more_two,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-seats-fewer",
+                size: (1440.0, 900.0),
+                build: c11_cloud_seats_fewer,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-seats-in-use",
+                size: (1440.0, 900.0),
+                build: c11_cloud_seats_in_use,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-seats-take-back",
+                size: (1440.0, 900.0),
+                build: c11_cloud_seats_take_back,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-seats-card",
+                size: (1440.0, 900.0),
+                build: c11_cloud_seats_card,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-seats-in-use-problem",
+                size: (1440.0, 900.0),
+                build: c11_cloud_seats_in_use_problem,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-seats-failed",
+                size: (1440.0, 900.0),
+                build: c11_cloud_seats_failed,
                 hover: None,
             },
         ]
