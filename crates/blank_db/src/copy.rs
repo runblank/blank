@@ -6,7 +6,8 @@ use rand::RngExt;
 use rand::distr::Alphanumeric;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{AssertSqlSafe, PgConnection};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
+use sqlx::{AssertSqlSafe, ConnectOptions, PgConnection, PgPool};
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
@@ -367,6 +368,22 @@ fn finish_copy(mut writer: TarWriter, temp: &Path, dest: &Path) -> Result<(), Co
         let _ = dir.sync_all();
     }
     Ok(())
+}
+
+async fn admin_pool(port: u16, database: &str, password: &str) -> Result<PgPool, CopyError> {
+    let options = PgConnectOptions::new_without_pgpass()
+        .host("127.0.0.1")
+        .port(port)
+        .username(crate::SUPERUSER)
+        .password(password)
+        .database(database)
+        .ssl_mode(PgSslMode::Disable)
+        .disable_statement_logging();
+    PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .map_err(|error| CopyError::Failed(format!("connect to the {database} database: {error}")))
 }
 
 async fn table_counts(conn: &mut PgConnection) -> Result<BTreeMap<String, i64>, CopyError> {
@@ -757,9 +774,9 @@ impl Database {
         let file = create_private(&temp)?;
         let mut writer = tar::Builder::new(GzEncoder::new(file, Compression::default()));
         let manifest = self.block_on(async {
+            let admin = admin_pool(place.port, "blank", &place.password).await?;
             let _guard = self.inner.org_writes.lock().await;
-            let mut tx = self
-                .core()
+            let mut tx = admin
                 .begin_with("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                 .await
                 .map_err(|error| CopyError::Failed(format!("begin a snapshot: {error}")))?;
