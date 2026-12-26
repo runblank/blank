@@ -12,7 +12,12 @@ use std::{
 
 use blank_client::{People, Plan, Role};
 use blank_protocol::{BackupsState, Nothing, call};
-use gpui::{AppContext, Context};
+use gpui::{AppContext, Context, Div, FocusHandle, Window, div, prelude::*, px};
+
+use blank_theme::ActiveTheme;
+use blank_ui::{Button, TextStyles};
+
+use crate::actions::FormActivate;
 
 use crate::cloud_time::{clock_text, date_text, day_number, hour_text, local_time, parse_time};
 use crate::plan::money;
@@ -1059,15 +1064,19 @@ pub struct CloudUi {
     snapshot: CloudSettingsView,
     seen_outcome: Option<u64>,
     billing_error: bool,
+    plan_billing: FocusHandle,
+    plan_try_again: FocusHandle,
 }
 
 impl CloudUi {
     /// An empty Cloud part, ready to be given what the store knows.
-    pub fn new(_cx: &mut Context<crate::settings::SettingsView>) -> Self {
+    pub fn new(cx: &mut Context<crate::settings::SettingsView>) -> Self {
         Self {
             snapshot: CloudSettingsView::default(),
             seen_outcome: None,
             billing_error: false,
+            plan_billing: cx.focus_handle().tab_stop(true),
+            plan_try_again: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -1126,4 +1135,122 @@ impl CloudUi {
             _ => {}
         }
     }
+
+    /// The `Plan` heading and row for an owner on Cloud.
+    pub fn plan_section(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) -> Div {
+        let colors = cx.theme().colors;
+        let now = now_unix();
+        let zone = self.snapshot.time_zone.as_deref();
+        let mut words = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_strong().text_color(colors.ink).child("Cloud"));
+        let mut buttons = div().flex().flex_none().items_center().gap(px(12.0));
+        if let Some(plan) = &self.snapshot.plan {
+            words = words.child(
+                div()
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(plan_line(plan, zone, now)),
+            );
+            if self.billing_error {
+                words = words.child(
+                    div()
+                        .mt(px(2.0))
+                        .text_body()
+                        .text_color(colors.bad)
+                        .child("Blank could not open the billing page. Check your internet connection and try again."),
+                );
+            }
+            if plan.next_payment.is_some() {
+                buttons = buttons.child(self.plan_button(
+                    "cloud-plan-billing",
+                    "Billing",
+                    &self.plan_billing,
+                    window,
+                    CloudAction::Billing,
+                    cx,
+                ));
+            }
+        } else if self.snapshot.plan_failed {
+            words = words.child(div().text_body().text_color(colors.bad).child(
+                "Blank could not load your plan. Check your internet connection and try again.",
+            ));
+            buttons = buttons.child(self.plan_button(
+                "cloud-plan-try-again",
+                "Try again",
+                &self.plan_try_again,
+                window,
+                CloudAction::TryAgainPlan,
+                cx,
+            ));
+        }
+        row_base(cx).child(words).child(buttons)
+    }
+
+    /// A plain bordered button in the Plan row that keys and clicks can both press.
+    fn plan_button(
+        &self,
+        id: &'static str,
+        label: &str,
+        handle: &FocusHandle,
+        window: &Window,
+        action: CloudAction,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) -> gpui::Stateful<Div> {
+        let colors = cx.theme().colors;
+        let handle = handle.clone().tab_stop(true);
+        let focused = handle.is_focused(window);
+        let on_click = action.clone();
+        let button = Button::new(id, label)
+            .plain()
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(crate::settings::SettingsEvent::Cloud(on_click.clone()));
+            }));
+        div()
+            .id(id)
+            .track_focus(&handle)
+            .key_context("CloudControl")
+            .on_action(cx.listener(move |_, _: &FormActivate, _, cx| {
+                cx.stop_propagation();
+                cx.emit(crate::settings::SettingsEvent::Cloud(action.clone()));
+            }))
+            .m(px(-1.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(if focused {
+                colors.focus
+            } else {
+                gpui::transparent_black()
+            })
+            .child(button)
+    }
+}
+
+/// A Settings row on Cloud with its words and its controls.
+fn row_base(cx: &mut Context<crate::settings::SettingsView>) -> Div {
+    let colors = cx.theme().colors;
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .min_h(px(60.0))
+        .py(px(14.0))
+        .px(px(26.0))
+        .border_b_1()
+        .border_color(colors.line)
+}
+
+/// Seconds since 1970 now.
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs() as i64)
 }

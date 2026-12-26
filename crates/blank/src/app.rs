@@ -2082,6 +2082,12 @@ impl BlankWindow {
         match event {
             SettingsEvent::Back => self.close_settings(cx),
             SettingsEvent::Upgrade => self.open_upgrade(cx),
+            SettingsEvent::Cloud(action) => {
+                if let Some(store) = self.store.clone() {
+                    let action = action.clone();
+                    store.update(cx, |store, cx| store.cloud_action(action, cx));
+                }
+            }
             SettingsEvent::CheckForUpdates => self.check_for_updates(cx),
             SettingsEvent::Restart => self.restart_into_update(cx),
             SettingsEvent::CheckAgain => {

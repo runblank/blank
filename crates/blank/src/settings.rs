@@ -91,6 +91,8 @@ pub enum SettingsEvent {
     Restart,
     /// `Upgrade` was clicked.
     Upgrade,
+    /// A control in the Cloud part was used.
+    Cloud(crate::settings_cloud::CloudAction),
 }
 
 /// A small bordered label shown beside a name or version.
