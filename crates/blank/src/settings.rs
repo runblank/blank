@@ -195,7 +195,7 @@ impl fmt::Debug for AccountDetails {
 /// The values the Settings view shows, given again whenever the store changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsValues {
-    /// The prices for Cloud, when they are known and the upgrade is offered.
+    /// The prices for Cloud, when they are known.
     pub prices: Option<Prices>,
     /// Whether Blank is connected to its server.
     pub connected: bool,
@@ -1062,7 +1062,7 @@ impl SettingsView {
     }
 
     /// The `Plan` heading and row: what Cloud holds for somebody who pays, or the free
-    /// plan with its upgrade when prices are known and the upgrade is offered.
+    /// plan with its upgrade when prices are known.
     fn plan_section(&self, cx: &mut Context<Self>) -> Option<Div> {
         let colors = cx.theme().colors;
         if self.paid_cloud {
@@ -1098,10 +1098,7 @@ impl SettingsView {
                     ),
             );
         }
-        let prices = self.values.prices?;
-        if !prices.open {
-            return None;
-        }
+        self.values.prices?;
         let words = div()
             .flex()
             .flex_col()

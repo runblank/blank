@@ -2118,20 +2118,18 @@ impl BlankWindow {
     }
 
     /// Opens the upgrade page over Settings from the known prices. Does nothing when prices
-    /// are not known, the upgrade is not offered or Settings is not open.
+    /// are not known or Settings is not open.
     pub fn open_upgrade(&mut self, cx: &mut Context<Self>) {
         if self.upgrade.is_some() || self.settings.is_none() {
             return;
         }
-        let Some(prices) = self.prices.filter(|prices| prices.open) else {
+        let Some(prices) = self.prices else {
             return;
         };
-        let state = UpgradeState {
-            seats: self
-                .upgrade_seats
-                .map_or_else(|| prices.fewest_seats(), |seats| prices.clamp_seats(seats)),
-            ..UpgradeState::new(prices)
-        };
+        let mut state = UpgradeState::new(prices);
+        if let Some(seats) = self.upgrade_seats {
+            state.seats = prices.clamp_seats(seats);
+        }
         let view = cx.new(|cx| UpgradeView::new(prices, cx));
         view.update(cx, |view, cx| view.show(state, cx));
         let events = cx.subscribe(&view, |this, _, event: &UpgradeEvent, cx| {
@@ -2155,17 +2153,19 @@ impl BlankWindow {
         }
     }
 
-    /// Tells the window the prices for Cloud. Once they are known and the upgrade is
-    /// offered, Settings shows its Plan part and the upgrade page can open.
+    /// Tells the window the prices for Cloud. Once they are known, Settings shows its Plan
+    /// part and the upgrade page can open.
     pub fn set_prices(&mut self, prices: Prices, cx: &mut Context<Self>) {
         self.prices = Some(prices);
-        if !prices.open {
-            self.upgrade = None;
-        } else if let Some(open) = &self.upgrade {
+        if let Some(open) = &self.upgrade {
             let state = UpgradeState {
                 prices,
                 seats: prices.clamp_seats(open.state.seats),
-                payment: open.state.payment,
+                payment: if prices.open == open.state.prices.open {
+                    open.state.payment
+                } else {
+                    PaymentState::Ready
+                },
             };
             self.show_upgrade_state(state, cx);
         } else if let Some(seats) = self.upgrade_seats {
