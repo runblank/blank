@@ -1078,7 +1078,7 @@ fn why(out: &std::process::Output) -> String {
 }
 
 /// A temporary PostgreSQL server for one restore, stopped when dropped.
-pub struct RestoreServer {
+struct RestoreServer {
     bin: PathBuf,
     data: PathBuf,
     running: bool,
@@ -1087,7 +1087,7 @@ pub struct RestoreServer {
 impl RestoreServer {
     /// Initializes and starts a database in `folder` from the programs in `install_dir`.
     /// The superuser password is read from `folder/superuser.pwd`.
-    pub fn start(install_dir: &Path, folder: &Path) -> Result<(Self, u16), CopyError> {
+    fn start(install_dir: &Path, folder: &Path) -> Result<(Self, u16), CopyError> {
         let bin = pg_bin_dir(install_dir)?;
         let data = folder.join("data");
         let init = Command::new(bin.join("initdb"))
@@ -1157,8 +1157,7 @@ impl RestoreServer {
         Ok(())
     }
 
-    /// Stops the server and waits for it to go away.
-    pub fn stop(mut self) -> Result<(), CopyError> {
+    fn stop(mut self) -> Result<(), CopyError> {
         let result = self.stop_now();
         self.running = false;
         result
@@ -1191,7 +1190,7 @@ fn without_postgres_role(raw: &[u8]) -> Vec<u8> {
 }
 
 /// Brings the roles and database of an unpacked copy into a workspace folder.
-pub fn restore_database(
+fn restore_database(
     workspace: &Path,
     install_dir: &Path,
     manifest: &CopyManifest,
