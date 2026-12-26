@@ -260,7 +260,6 @@ impl Shared {
     }
 
     /// Makes this server run as a machine, letting people in with passes for `workspace`.
-    #[allow(dead_code)]
     pub(crate) fn run_as_machine(&mut self, passes: crate::machine::Passes, workspace: String) {
         self.machine = Some(Machine::new(passes, workspace));
     }
