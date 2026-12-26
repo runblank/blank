@@ -27,6 +27,10 @@ const PICTURE_WAIT: Duration = Duration::from_secs(15);
 const NO_WINDOW: &str = "No window of Blank is open, so there is no picture.";
 /// One person's part of the server.
 pub(crate) struct Person {
+    /// The login this person works as in Postgres.
+    login: String,
+    /// Whether the machine has turned this person away or their login is gone.
+    revoked: AtomicBool,
     /// The database handle that reads and changes as this person, once the workspace is open.
     db: RwLock<Option<Database>>,
     /// Whether this person is the workspace's owner.
@@ -53,9 +57,11 @@ pub(crate) struct Person {
 }
 impl Person {
     /// An empty part with its own notices.
-    pub(crate) fn new(owner: bool) -> Person {
+    pub(crate) fn new(login: &str, owner: bool) -> Person {
         let (notices, _) = broadcast::channel(NOTICE_ROOM);
         Person {
+            login: login.to_string(),
+            revoked: AtomicBool::new(false),
             db: RwLock::new(None),
             owner,
             ai_allowed: AtomicBool::new(true),
@@ -68,6 +74,18 @@ impl Person {
             signs: Mutex::new(HashMap::new()),
             tried: TriedChanges::new(),
         }
+    }
+    /// The login this person works as in Postgres.
+    pub(crate) fn login(&self) -> &str {
+        &self.login
+    }
+    /// Whether this person was turned away or their login is gone.
+    pub(crate) fn revoked(&self) -> bool {
+        self.revoked.load(Ordering::Acquire)
+    }
+    /// Marks this person as turned away. Says whether it changed.
+    pub(crate) fn revoke(&self) -> bool {
+        !self.revoked.swap(true, Ordering::AcqRel)
     }
     /// Whether this person is the workspace's owner.
     pub(crate) fn is_owner(&self) -> bool {

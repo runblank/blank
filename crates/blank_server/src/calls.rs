@@ -245,7 +245,7 @@ pub(crate) async fn answer(
                 let db = open(shared)?;
                 let person = db.person().to_string();
                 let outcome = db.approve_proposal(id, person).await;
-                decided(shared, "approve", id, outcome)
+                decided(shared, "approve", id, outcome).await
             })
             .await
         }
@@ -255,7 +255,7 @@ pub(crate) async fn answer(
                 let db = open(shared)?;
                 let person = db.person().to_string();
                 let outcome = db.undo_proposal(id, person).await;
-                decided(shared, "undo", id, outcome)
+                decided(shared, "undo", id, outcome).await
             })
             .await
         }
@@ -265,7 +265,7 @@ pub(crate) async fn answer(
                 let db = open(shared)?;
                 let person = db.person().to_string();
                 let outcome = db.withdraw_proposal(id, person).await;
-                decided(shared, "withdraw", id, outcome)
+                decided(shared, "withdraw", id, outcome).await
             })
             .await
         }
@@ -317,6 +317,7 @@ pub(crate) async fn answer(
                     }
                 };
                 if result.done {
+                    shared.recheck_people().await;
                     shared.tell(Notice::Changed);
                 } else {
                     tracing::warn!(
@@ -350,6 +351,7 @@ pub(crate) async fn answer(
                     }
                 };
                 if result.done {
+                    shared.recheck_people().await;
                     shared.tell(Notice::Changed);
                 } else {
                     tracing::warn!(
@@ -379,6 +381,7 @@ pub(crate) async fn answer(
                     }
                 };
                 if result.done {
+                    shared.recheck_people().await;
                     shared.tell(Notice::Changed);
                 } else {
                     tracing::warn!(
@@ -594,7 +597,7 @@ fn find_failed(error: anyhow::Error) -> Failure {
 }
 
 /// Says how a decision went, and tells every window that the workspace changed.
-fn decided(
+async fn decided(
     shared: &Shared,
     what: &'static str,
     id: i64,
@@ -612,6 +615,7 @@ fn decided(
             return Err(failed(error));
         }
     };
+    shared.recheck_people().await;
     shared.tell(Notice::Changed);
     Ok(Decided { done, refusal })
 }

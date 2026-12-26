@@ -236,7 +236,7 @@ impl Shared {
             look_stop: LookStop::new(),
             setup: Mutex::new(Setup::default()),
             sign_in: SignIn::new(sign_in, folder),
-            local: Arc::new(Person::new(true)),
+            local: Arc::new(Person::new("admin", true)),
             people: Mutex::new(HashMap::new()),
             nudges,
             tool_passes: Mutex::new(Vec::new()),
@@ -1449,11 +1449,73 @@ impl Shared {
     /// The parts of people who have a window open now.
     pub(crate) fn live_people(&self) -> Vec<Arc<Person>> {
         if !self.on_machine() {
-            return vec![self.local.clone()];
+            return if self.local.revoked() {
+                Vec::new()
+            } else {
+                vec![self.local.clone()]
+            };
         }
         let mut people = self.people.lock().unwrap();
         people.retain(|_, weak| weak.strong_count() > 0);
-        people.values().filter_map(Weak::upgrade).collect()
+        people
+            .values()
+            .filter_map(Weak::upgrade)
+            .filter(|person| !person.revoked())
+            .collect()
+    }
+
+    /// Asks Postgres again, for everybody with a part together, whether they may still log
+    /// in, ask the AI and act as the admin. Tells those whose standing changed, and turns
+    /// away those who may no longer log in.
+    pub(crate) async fn recheck_people(&self) {
+        let people = self.live_people();
+        if people.is_empty() {
+            return;
+        }
+        let Some(db) = self.database() else {
+            return;
+        };
+        let logins: Vec<String> = people
+            .iter()
+            .map(|person| person.login().to_string())
+            .collect();
+        let standings = match db.standings(&logins).await {
+            Ok(standings) => standings,
+            Err(error) => {
+                tracing::warn!(reason = %format!("{error:#}"), "could not ask how people stand");
+                return;
+            }
+        };
+        for person in people {
+            let Some(standing) = standings.iter().find(|known| known.login == person.login())
+            else {
+                self.revoke(&person);
+                continue;
+            };
+            if !standing.can_login {
+                self.revoke(&person);
+                continue;
+            }
+            if person.set_flags(standing.ai_allowed, standing.admin) {
+                self.tell_person(&person);
+            }
+        }
+    }
+
+    /// Turns one person away and lets go of their part, so their lines close and new lines
+    /// open a part anew.
+    fn revoke(&self, person: &Person) {
+        person.revoke();
+        if self.on_machine() {
+            let mut people = self.people.lock().unwrap();
+            if people
+                .get(person.login())
+                .and_then(Weak::upgrade)
+                .is_some_and(|known| std::ptr::eq(Arc::as_ptr(&known), person))
+            {
+                people.remove(person.login());
+            }
+        }
     }
 
     /// Tells the worker that runs the turns something. Once it is gone, nobody hears it.
