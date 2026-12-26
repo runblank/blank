@@ -448,6 +448,13 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.cloud.show_cloud(snapshot, cx);
+        if let Some(words) = self.cloud.take_toast() {
+            let id = self.next_toast;
+            self.next_toast = self.next_toast.wrapping_add(1);
+            self.toasts.update(cx, |holder, cx| {
+                holder.push(Toast::new(id, words).tone(ToastTone::Good), cx);
+            });
+        }
     }
 
     /// Shows what the box under the AI's row shows for the AI's sign-in page.

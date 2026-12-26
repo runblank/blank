@@ -20,7 +20,7 @@ use blank_ui::{Button, TextStyles};
 use crate::actions::FormActivate;
 
 use crate::cloud_time::{clock_text, date_text, day_number, hour_text, local_time, parse_time};
-use crate::plan::money;
+use crate::plan::{MAX_SEATS, money};
 use crate::store::Store;
 
 /// `count` seats written with `seat` or `seats`.
@@ -1059,13 +1059,34 @@ fn team_emails_of(people: &People) -> Vec<String> {
         .collect()
 }
 
+/// Why changing the seats did not get through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SeatProblem {
+    Card,
+    InUse,
+    Failed,
+}
+
+/// The open form for changing the plan's seats.
+struct SeatsForm {
+    seats: u32,
+    saving: bool,
+}
+
 /// The Settings view's state for the parts about a business on Cloud.
 pub struct CloudUi {
     snapshot: CloudSettingsView,
     seen_outcome: Option<u64>,
     billing_error: bool,
+    pending_toast: Option<String>,
+    plan_change: FocusHandle,
     plan_billing: FocusHandle,
     plan_try_again: FocusHandle,
+    seats_form: Option<SeatsForm>,
+    seat_error: Option<SeatProblem>,
+    seat_less: FocusHandle,
+    seat_more: FocusHandle,
+    seat_save: FocusHandle,
 }
 
 impl CloudUi {
@@ -1075,8 +1096,100 @@ impl CloudUi {
             snapshot: CloudSettingsView::default(),
             seen_outcome: None,
             billing_error: false,
+            pending_toast: None,
+            plan_change: cx.focus_handle().tab_stop(true),
             plan_billing: cx.focus_handle().tab_stop(true),
             plan_try_again: cx.focus_handle().tab_stop(true),
+            seats_form: None,
+            seat_error: None,
+            seat_less: cx.focus_handle().tab_stop(true),
+            seat_more: cx.focus_handle().tab_stop(true),
+            seat_save: cx.focus_handle().tab_stop(true),
+        }
+    }
+
+    /// Takes the toast a finished action asks for, when there is one.
+    pub fn take_toast(&mut self) -> Option<String> {
+        self.pending_toast.take()
+    }
+
+    /// The fewest seats the plan may have now.
+    fn seats_min(&self) -> u32 {
+        let used = self
+            .snapshot
+            .plan
+            .as_ref()
+            .map_or(0, |plan| u32::try_from(plan.used).unwrap_or(u32::MAX));
+        let fewest = self
+            .snapshot
+            .prices
+            .map_or(1, |prices| prices.fewest_seats());
+        used.max(fewest).max(1)
+    }
+
+    /// Opens the seats form at the plan's present number.
+    pub fn open_seats(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        let Some(plan) = &self.snapshot.plan else {
+            return;
+        };
+        let fewest = self.seats_min();
+        let seats = u32::try_from(plan.seats)
+            .unwrap_or(fewest)
+            .clamp(fewest, MAX_SEATS);
+        self.seats_form = Some(SeatsForm {
+            seats,
+            saving: false,
+        });
+        self.seat_error = None;
+        let target = if seats > fewest {
+            self.seat_less.clone()
+        } else if seats < MAX_SEATS {
+            self.seat_more.clone()
+        } else {
+            self.seat_save.clone()
+        };
+        window.focus(&target, cx);
+    }
+
+    /// Changes the seats chosen in the open form by `delta`.
+    pub fn step_seats(&mut self, delta: i32, cx: &mut Context<crate::settings::SettingsView>) {
+        let fewest = self.seats_min();
+        let Some(form) = &mut self.seats_form else {
+            return;
+        };
+        if form.saving {
+            return;
+        }
+        let next = (form.seats as i32 + delta).clamp(fewest as i32, MAX_SEATS as i32) as u32;
+        if next != form.seats {
+            form.seats = next;
+            self.seat_error = None;
+            cx.notify();
+        }
+    }
+
+    /// Closes the seats form without saving.
+    pub fn close_seats(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<crate::settings::SettingsView>,
+    ) {
+        self.seats_form = None;
+        self.seat_error = None;
+        let handle = self.plan_change.clone();
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// Shows a problem with saving the seats and lets the person try again.
+    fn seat_failed(&mut self, problem: SeatProblem) {
+        if let Some(form) = &mut self.seats_form {
+            form.saving = false;
+            self.seat_error = Some(problem);
         }
     }
 
@@ -1132,6 +1245,14 @@ impl CloudUi {
                     cx.open_url(&url);
                 }
             }
+            CloudOutcomeKind::SeatsSaved => {
+                self.seats_form = None;
+                self.seat_error = None;
+                self.pending_toast = Some("Seats saved.".to_string());
+            }
+            CloudOutcomeKind::SeatsCard => self.seat_failed(SeatProblem::Card),
+            CloudOutcomeKind::SeatsInUse => self.seat_failed(SeatProblem::InUse),
+            CloudOutcomeKind::SeatsFailed => self.seat_failed(SeatProblem::Failed),
             _ => {}
         }
     }
