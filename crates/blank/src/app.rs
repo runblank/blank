@@ -202,6 +202,8 @@ pub struct BlankWindow {
     moving: Option<ShownMoving>,
     /// The prices for Cloud, once the service has given them.
     prices: Option<Prices>,
+    /// The number of seats last chosen in the upgrade page, kept while the window is open.
+    upgrade_seats: Option<u32>,
     /// The file shown in the editor view, when one is.
     file: Option<ShownFile>,
     /// A file handed to the window on the sign-in screen, shown once the person is signed in.
@@ -388,6 +390,7 @@ impl BlankWindow {
             upgrade: None,
             moving: None,
             prices: None,
+            upgrade_seats: None,
             file: None,
             waiting_file: None,
             waiting_new_file: None,
@@ -1340,13 +1343,20 @@ impl BlankWindow {
         let Some(prices) = self.prices.filter(|prices| prices.open) else {
             return;
         };
+        let state = UpgradeState {
+            seats: self
+                .upgrade_seats
+                .map_or_else(|| prices.fewest_seats(), |seats| prices.clamp_seats(seats)),
+            ..UpgradeState::new(prices)
+        };
         let view = cx.new(|cx| UpgradeView::new(prices, cx));
+        view.update(cx, |view, cx| view.show(state, cx));
         let events = cx.subscribe(&view, |this, _, event: &UpgradeEvent, cx| {
             this.upgrade_event(event, cx);
         });
         self.upgrade = Some(ShownUpgrade {
             view,
-            state: UpgradeState::new(prices),
+            state,
             _events: events,
         });
         cx.notify();
@@ -1372,6 +1382,8 @@ impl BlankWindow {
                 payment: open.state.payment,
             };
             self.show_upgrade_state(state, cx);
+        } else if let Some(seats) = self.upgrade_seats {
+            self.upgrade_seats = Some(prices.clamp_seats(seats));
         }
         self.refresh_settings(cx);
         cx.notify();
@@ -1385,6 +1397,8 @@ impl BlankWindow {
                 ..open.state
             };
             self.show_upgrade_state(state, cx);
+        } else if let Some(prices) = self.prices {
+            self.upgrade_seats = Some(prices.clamp_seats(seats));
         }
     }
 
@@ -1427,6 +1441,7 @@ impl BlankWindow {
         if let Some(open) = &mut self.upgrade {
             open.state = state;
             open.view.update(cx, |view, cx| view.show(state, cx));
+            self.upgrade_seats = Some(state.seats);
             cx.notify();
         }
     }
@@ -1517,6 +1532,7 @@ impl BlankWindow {
             | UpgradeEvent::Cancel(state) => {
                 if let Some(open) = &mut self.upgrade {
                     open.state = *state;
+                    self.upgrade_seats = Some(state.seats);
                 }
                 cx.notify();
             }
