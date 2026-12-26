@@ -363,7 +363,7 @@ async fn run(
         let start = Start {
             session: named,
             tools: Some(tools),
-            folder: agent_folder(workspace_folder, &agent),
+            folder: blank_agent::ai_folder().or_else(|| agent_folder(workspace_folder, &agent)),
             briefing: manual::briefing().to_string(),
             program: None,
             model: choice.model.clone(),

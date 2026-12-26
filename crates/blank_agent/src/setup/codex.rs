@@ -268,7 +268,7 @@ pub(crate) fn install(installer: Option<&Path>, stop: &LookStop) -> SetupEnd {
     if stop.stopped() {
         return SetupEnd::Stopped;
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = crate::programs::home();
     match installer {
         Some(program) => run(program, &[], home.as_deref(), INSTALL_WAIT, stop, false),
         None => run(

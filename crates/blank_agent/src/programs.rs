@@ -22,6 +22,7 @@ struct Config {
 }
 
 struct AiUser {
+    home: PathBuf,
     folder: PathBuf,
 }
 
@@ -37,7 +38,7 @@ pub fn run_as(user: Option<&str>) {
         Ok(home) => {
             let folder = home.join("blank");
             match make_work_folder(name, &folder) {
-                Ok(()) => Some(AiUser { folder }),
+                Ok(()) => Some(AiUser { home, folder }),
                 Err(why) => {
                     complain(name, &why);
                     None
@@ -55,6 +56,17 @@ pub fn run_as(user: Option<&str>) {
 /// The folder of the AI user's own where its programs start, when they run as that user.
 pub fn ai_folder() -> Option<PathBuf> {
     CONFIG.get()?.user.as_ref().map(|user| user.folder.clone())
+}
+
+/// The home folder the AI's programs are started with: the AI user's on a machine, or the
+/// server's own on a person's computer.
+pub(crate) fn home() -> Option<PathBuf> {
+    if let Some(user) = CONFIG.get().and_then(|config| config.user.as_ref()) {
+        return Some(user.home.clone());
+    }
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Tells the server's log plainly that the machine is not set up right and which login
