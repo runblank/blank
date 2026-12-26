@@ -195,10 +195,14 @@ async fn start_program(
     let mut params = json!({
         "approvalPolicy": "on-request",
         "approvalsReviewer": "user",
-        "sandbox": "read-only",
         "model": model,
         "config": conversation_config(start, &config_read, Some(&effort)),
     });
+    if crate::programs::on_machine() {
+        params["permissions"] = json!(NO_FILES_PROFILE);
+    } else {
+        params["sandbox"] = json!("read-only");
+    }
     place_briefing(&mut params, &start.briefing);
     if let Some(folder) = &start.folder {
         params["cwd"] = json!(folder);
@@ -288,8 +292,12 @@ async fn ask(
         "threadId": program.thread,
         "input": [{"type": "text", "text": prompt_text(input)}],
         "approvalPolicy": "on-request",
-        "sandboxPolicy": {"type": "readOnly", "networkAccess": false},
     });
+    if crate::programs::on_machine() {
+        params["permissions"] = json!(NO_FILES_PROFILE);
+    } else {
+        params["sandboxPolicy"] = json!({"type": "readOnly", "networkAccess": false});
+    }
     if let Some(folder) = &start.folder {
         params["cwd"] = json!(folder);
     }
@@ -582,6 +590,11 @@ async fn stop(program: Option<Program>) {
     }
 }
 
+/// The permission profile that keeps Codex's tools from reading or changing any file of
+/// the machine or reaching its network, even when a newer Codex brings a tool this copy
+/// does not name.
+const NO_FILES_PROFILE: &str = "blank_no_files";
+
 /// The features of Codex's own tools that are switched off, so the AI works only through
 /// Blank's tools.
 const CODEX_TOOLS_OFF: &[&str] = &[
@@ -653,6 +666,25 @@ fn conversation_config(start: &Start, person: &Value, effort: Option<&str>) -> V
     }
     config["plugins"] = all_off(person, "plugins");
     config["apps"] = all_off(person, "apps");
+    if crate::programs::on_machine() {
+        config["default_permissions"] = json!(NO_FILES_PROFILE);
+        config["permissions"] = json!({
+            NO_FILES_PROFILE: {
+                "description": "No files or network",
+                "filesystem": {
+                    "/": "deny",
+                    ":minimal": "read",
+                    "/home": "deny",
+                    "/root": "deny",
+                    "/tmp": "deny",
+                    "/var/tmp": "deny",
+                    "/dev/shm": "deny",
+                    "/proc": "deny",
+                },
+                "network": {"enabled": false},
+            }
+        });
+    }
     if person
         .pointer("/config/instructions")
         .is_some_and(|value| !value.is_null())
