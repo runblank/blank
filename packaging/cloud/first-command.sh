@@ -25,6 +25,7 @@ input="$(cat)"
 [ -n "$input" ] || fail "The input is not valid JSON."
 validation="$(cat <<'PY'
 import json
+import os
 import re
 import sys
 
@@ -49,9 +50,12 @@ if set(data.keys()) != expected:
 if not isinstance(data["settings"], dict):
     stop("The settings are not a JSON object.")
 secret = data["secret"]
-if type(secret) is not str or not secret:
+if secret is None:
+    if not os.path.isfile("/etc/blank/machine-secret"):
+        stop("This machine has no secret yet; the request must include one.")
+elif type(secret) is not str or not secret:
     stop("The secret is not valid.")
-if any(c in secret for c in "\r\n\0") or any(ord(c) < 32 or ord(c) == 127 for c in secret):
+elif any(c in secret for c in "\r\n\0") or any(ord(c) < 32 or ord(c) == 127 for c in secret):
     stop("The secret is not valid.")
 time_zone = data["time_zone"]
 if type(time_zone) is not str or not time_zone or len(time_zone) > 64:

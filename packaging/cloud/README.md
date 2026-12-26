@@ -88,11 +88,13 @@ stopped.
 ## Update
 
 Send the first command again with the newer release's `PACKAGE_URL` and
-`PACKAGE_SHA256` and the same `secret` and settings. The new version is unpacked beside
-the old one before `/opt/blank/current` moves to it. The previous version stays; older
-versions are removed. The Postgres programs of the running version are not changed
-under it. When anything changed, the service is restarted once; when nothing changed,
-it is left alone.
+`PACKAGE_SHA256` and the same settings. `"secret"` may be `null` when the machine
+already has `/etc/blank/machine-secret`: that secret stays as it is. A machine with no
+secret yet refuses `null`. The new version is unpacked beside the old one before
+`/opt/blank/current` moves to it. The previous version stays; older versions are
+removed. The Postgres programs of the running version are not changed under it. When
+anything changed, the service is restarted once; when nothing changed, it is left
+alone.
 
 ## Look at the log
 

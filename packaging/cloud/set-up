@@ -38,6 +38,7 @@ input="$(cat)"
 validation="$(cat <<'PY'
 import base64
 import json
+import os
 import re
 import sys
 
@@ -63,10 +64,16 @@ settings = data["settings"]
 if not isinstance(settings, dict):
     stop("The settings are not a JSON object.")
 secret = data["secret"]
-if type(secret) is not str or not secret:
-    stop("The secret is not valid.")
-if any(c in secret for c in "\r\n\0") or any(ord(c) < 32 or ord(c) == 127 for c in secret):
-    stop("The secret is not valid.")
+keep_secret = secret is None
+if keep_secret:
+    if not os.path.isfile("/etc/blank/machine-secret"):
+        stop("This machine has no secret yet; the request must include one.")
+    secret = ""
+else:
+    if type(secret) is not str or not secret:
+        stop("The secret is not valid.")
+    if any(c in secret for c in "\r\n\0") or any(ord(c) < 32 or ord(c) == 127 for c in secret):
+        stop("The secret is not valid.")
 time_zone = data["time_zone"]
 if type(time_zone) is not str or not time_zone or len(time_zone) > 64:
     stop("The time zone is not valid.")
@@ -112,6 +119,7 @@ def encode(value):
 
 print(encode(json.dumps(settings, ensure_ascii=False, indent=2) + "\n"))
 print(encode(secret))
+print(encode("1" if keep_secret else "0"))
 print(encode(time_zone))
 print(encode("true" if restore else "false"))
 print(encode(port_text))
@@ -123,6 +131,7 @@ values="$(printf '%s' "$input" | python3 -c "$validation")" || exit 1
 {
   IFS= read -r settings_b64
   IFS= read -r secret_b64
+  IFS= read -r keep_secret_b64
   IFS= read -r time_zone_b64
   IFS= read -r restore_b64
   IFS= read -r port_b64
@@ -136,6 +145,7 @@ decode() {
 
 settings_json="$(decode "$settings_b64")"
 secret="$(decode "$secret_b64")"
+keep_secret="$(decode "$keep_secret_b64")"
 time_zone="$(decode "$time_zone_b64")"
 restore="$(decode "$restore_b64")"
 port="$(decode "$port_b64")"
@@ -305,7 +315,12 @@ fi
 say "Writing the settings."
 ensure_dir /etc/blank root blank 0750
 write_content /etc/blank/server.json 0640 root blank <<< "$settings_json"
-write_secret /etc/blank/machine-secret root blank
+if [ "$keep_secret" = 1 ]; then
+  chown root:blank /etc/blank/machine-secret
+  chmod 0640 /etc/blank/machine-secret
+else
+  write_secret /etc/blank/machine-secret root blank
+fi
 write_content /etc/blank/environment 0644 root root <<ENV_TEXT
 TZ=$time_zone
 LANG=C.UTF-8
