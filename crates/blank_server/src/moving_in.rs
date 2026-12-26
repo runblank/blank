@@ -6,20 +6,23 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use axum::{
     Extension, Router,
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{Path as AxumPath, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use blank_protocol::PROTOCOL_VERSION;
+use futures_util::StreamExt;
 use rand::{RngExt, distr::Alphanumeric};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
 
 use crate::{
     door,
@@ -32,6 +35,9 @@ pub(crate) const PART_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The room kept free on the disk around a move.
 const ROOM: u64 = 2 * 1024 * 1024 * 1024;
+
+/// How long a part may bring nothing before it is over.
+const STILL: Duration = Duration::from_secs(60);
 
 /// What a move is as this server keeps it between requests.
 #[derive(Clone, Serialize, Deserialize)]
@@ -53,6 +59,7 @@ pub(crate) struct Moving {
     pub(crate) state_dir: PathBuf,
     pub(crate) moving_dir: PathBuf,
     pub(crate) control: Mutex<()>,
+    pub(crate) upload: tokio::sync::Mutex<()>,
 }
 
 impl Moving {
@@ -64,6 +71,7 @@ impl Moving {
             state_dir,
             moving_dir: PathBuf::from(raw),
             control: Mutex::new(()),
+            upload: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -125,6 +133,8 @@ impl Moving {
 #[derive(Deserialize)]
 pub(crate) struct Asked {
     pub protocol: Option<u32>,
+    #[serde(default)]
+    pub from: Option<u64>,
 }
 
 /// The route's body that starts a move.
@@ -138,8 +148,110 @@ struct StartAsk {
 pub(crate) fn routes(moving: Arc<Moving>) -> Router<Arc<Shared>> {
     Router::new()
         .route("/move-in", post(start))
-        .route("/move-in/{id}", get(status_of))
+        .route("/move-in/{id}", get(status_of).put(upload))
         .layer(Extension(moving))
+}
+
+fn content_length(headers: &HeaderMap) -> Option<u64> {
+    headers
+        .get(header::CONTENT_LENGTH)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// Takes the next bytes of a move and keeps what arrived even when a part breaks off.
+async fn upload(
+    State(shared): State<Arc<Shared>>,
+    Extension(moving): Extension<Arc<Moving>>,
+    AxumPath(id): AxumPath<String>,
+    Query(asked): Query<Asked>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(response) = owner(&shared, &headers, asked.protocol).await {
+        return response;
+    }
+    if shared.database().is_none() {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "opening");
+    }
+    let Some(len) = content_length(&headers) else {
+        return error(StatusCode::LENGTH_REQUIRED, "length_required");
+    };
+    if len > PART_BYTES {
+        return error(StatusCode::PAYLOAD_TOO_LARGE, "too_large");
+    }
+    let Some(from) = asked.from else {
+        return error(StatusCode::BAD_REQUEST, "bad_request");
+    };
+    let _upload = moving.upload.lock().await;
+    let copy_path = moving.moving_dir.join("copy");
+    {
+        let _control = moving.lock();
+        let meta = match moving.load() {
+            Ok(Some(meta)) if meta.id == id => meta,
+            _ => return error(StatusCode::NOT_FOUND, "no_move"),
+        };
+        let have = copy_length(&copy_path);
+        if meta.phase != "arriving" || from != have {
+            return error_with(
+                StatusCode::CONFLICT,
+                json!({"error": "elsewhere", "have": have}),
+            );
+        }
+        if have.saturating_add(len) > meta.bytes {
+            return error(StatusCode::BAD_REQUEST, "bad_request");
+        }
+    }
+    let mut file = match tokio::fs::OpenOptions::new()
+        .write(true)
+        .append(true)
+        .open(&copy_path)
+        .await
+    {
+        Ok(file) => file,
+        Err(_) => return error(StatusCode::NOT_FOUND, "no_move"),
+    };
+    let mut stream = body.into_data_stream();
+    let mut total = 0u64;
+    loop {
+        let next = match tokio::time::timeout(STILL, stream.next()).await {
+            Ok(next) => next,
+            Err(_) => {
+                let _ = file.flush().await;
+                return error(StatusCode::REQUEST_TIMEOUT, "slow");
+            }
+        };
+        let Some(chunk) = next else {
+            break;
+        };
+        let Ok(chunk) = chunk else {
+            let _ = file.flush().await;
+            return error(StatusCode::BAD_REQUEST, "bad_body");
+        };
+        total = total.saturating_add(chunk.len() as u64);
+        if total > len {
+            let _ = file.flush().await;
+            return error(StatusCode::BAD_REQUEST, "bad_body");
+        }
+        if file.write_all(&chunk).await.is_err() {
+            let _ = file.flush().await;
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+        }
+    }
+    let _ = file.flush().await;
+    drop(file);
+    if total != len {
+        return error(StatusCode::BAD_REQUEST, "bad_body");
+    }
+    json_ok(json!({"have": copy_length(&copy_path)}))
+}
+
+fn error_with(status: StatusCode, value: Value) -> Response {
+    let body = value.to_string();
+    (status, [(header::CONTENT_TYPE, "application/json")], body).into_response()
 }
 
 /// Makes a file with mode 0600 and writes `bytes` to it.
