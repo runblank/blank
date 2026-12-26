@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use blank_client::web::{Machine, Method, SendFile, Stop, Timeouts, WebError};
+use blank_client::web::{Fetch, Fetched, Machine, Method, SendFile, Stop, Timeouts, WebError};
 use blank_core::file_field::file_parts;
 use blank_core::{Json, JsonMap, SheetRef, parse_json};
 use sha2::{Digest as _, Sha256};
@@ -791,6 +791,10 @@ fn upload_worker(file: CloudFile, epoch: u64, stop: Stop) {
             finish_failed(&file, UploadResult::Other);
             return;
         };
+        let Some(sent_hash) = file_digest(&file.data) else {
+            finish_failed(&file, UploadResult::Other);
+            return;
+        };
         let answer = blank_client::block_on(async { file.machine.send(request).await });
         if stop.is_stopped() {
             return;
@@ -807,30 +811,9 @@ fn upload_worker(file: CloudFile, epoch: u64, stop: Stop) {
                     finish_failed(&file, UploadResult::Other);
                     return;
                 };
-                let mut state = lock();
-                let revision = state.revisions.get(&file.value).copied().unwrap_or(0);
-                let newer = revision > sent_revision;
-                let mut next = read_meta(&file.data);
-                next.version = Some(new_version.clone());
-                next.opened = now_secs();
-                next.at = Some(file.at.clone());
-                next.value = Some(file.value.clone());
-                next.unsent = newer;
-                if write_meta(&file.data, &next).is_err() {
-                    finish_locked(&mut state, &file, UploadResult::Other);
-                    return;
-                }
-                if newer {
-                    drop(state);
+                if finish_ok(&file, new_version, sent_revision) {
                     continue;
                 }
-                finish_locked(
-                    &mut state,
-                    &file,
-                    UploadResult::Done {
-                        version: new_version,
-                    },
-                );
                 return;
             }
             Err(error) => match upload_failure(&error) {
@@ -858,12 +841,76 @@ fn upload_worker(file: CloudFile, epoch: u64, stop: Stop) {
                     }
                 }
                 Some(result) => {
+                    if matches!(&error, WebError::Refused { status: 412, .. })
+                        && let Some(version) = lost_answer(&file, sent_hash)
+                    {
+                        if finish_ok(&file, version, sent_revision) {
+                            continue;
+                        }
+                        return;
+                    }
                     finish_failed(&file, result);
                     return;
                 }
             },
         }
     }
+}
+
+/// Records that the machine accepted a save, or that another save came while it was under
+/// way. Answers true when the newest changes still need sending.
+fn finish_ok(file: &CloudFile, new_version: String, sent_revision: u64) -> bool {
+    let mut state = lock();
+    let revision = state.revisions.get(&file.value).copied().unwrap_or(0);
+    let newer = revision > sent_revision;
+    let mut next = read_meta(&file.data);
+    next.version = Some(new_version.clone());
+    next.opened = now_secs();
+    next.at = Some(file.at.clone());
+    next.value = Some(file.value.clone());
+    next.unsent = newer;
+    if write_meta(&file.data, &next).is_err() {
+        finish_locked(&mut state, file, UploadResult::Other);
+        return false;
+    }
+    if newer {
+        return true;
+    }
+    finish_locked(
+        &mut state,
+        file,
+        UploadResult::Done {
+            version: new_version,
+        },
+    );
+    false
+}
+
+/// After a 412, fetches the machine's present file beside the copy. When its bytes are the
+/// ones sent, answers the machine's version of them.
+fn lost_answer(file: &CloudFile, sent: [u8; 32]) -> Option<String> {
+    let target = fetch_target(file);
+    let fetch = Fetch::new(&target, Duration::from_secs(60))
+        .path("/files")
+        .query("protocol", "1")
+        .query("sheet", &file.at.kind)
+        .query("key", &file.at.key)
+        .query("value", &file.value)
+        .timeouts(Timeouts {
+            connect: Duration::from_secs(10),
+            silent: Duration::from_secs(60),
+        });
+    let result = blank_client::block_on(async { file.machine.fetch(fetch).await });
+    let version = match result {
+        Ok(Fetched::Saved { etag, .. }) => etag
+            .as_deref()
+            .map(|tag| tag.trim().trim_matches('"').to_string())
+            .filter(|version| !version.is_empty()),
+        _ => None,
+    };
+    let same = version.is_some() && file_digest(&target) == Some(sent);
+    let _ = fs::remove_file(&target);
+    if same { version } else { None }
 }
 
 /// Sets how one send ended while its state is held.
