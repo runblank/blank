@@ -14152,6 +14152,7 @@ mod macos {
         ]
         .into_iter()
         .chain(cloud_scenes())
+        .chain(c5_scenes())
         .collect()
     }
 
@@ -14363,6 +14364,100 @@ mod macos {
                 name: "window-moving-failed-other",
                 size: (1440.0, 900.0),
                 build: cloud_moving_failed_other,
+                hover: None,
+            },
+        ]
+    }
+
+    fn c5_cloud_window(window: &mut Window, cx: &mut App) -> Entity<BlankWindow> {
+        cx.new(|cx| BlankWindow::new(Workspace::default(), Vec::new(), window, cx))
+    }
+
+    fn c5_notice(notice: blank::cloud::CloudNotice, window: &mut Window, cx: &mut App) -> AnyView {
+        let view = blank_window_standing(claude_ready(), window, cx);
+        view.update(cx, |view, cx| view.set_cloud_notice(notice, cx));
+        view.into()
+    }
+
+    fn c5_opening(
+        opening: blank::cloud::CloudOpening,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let view = c5_cloud_window(window, cx);
+        view.update(cx, |view, cx| view.set_cloud_opening(opening, cx));
+        view.into()
+    }
+
+    fn c5_ended(
+        reason: blank::cloud::EndedReason,
+        update: UpdateStatus,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let view = c5_cloud_window(window, cx);
+        view.update(cx, |view, cx| view.set_ended_preview(reason, update, cx));
+        view.into()
+    }
+
+    fn c5_idle() -> UpdateStatus {
+        UpdateStatus {
+            phase: UpdatePhase::Idle,
+            restarting: false,
+        }
+    }
+
+    fn c5_reconnecting(window: &mut Window, cx: &mut App) -> AnyView {
+        c5_notice(blank::cloud::CloudNotice::Reconnecting, window, cx)
+    }
+
+    fn c5_no_connection(window: &mut Window, cx: &mut App) -> AnyView {
+        c5_notice(blank::cloud::CloudNotice::NoConnection, window, cx)
+    }
+
+    fn c5_unreachable(window: &mut Window, cx: &mut App) -> AnyView {
+        c5_opening(blank::cloud::CloudOpening::Unreachable, window, cx)
+    }
+
+    fn c5_starting(window: &mut Window, cx: &mut App) -> AnyView {
+        c5_opening(blank::cloud::CloudOpening::Starting, window, cx)
+    }
+
+    fn c5_no_seat(window: &mut Window, cx: &mut App) -> AnyView {
+        c5_ended(blank::cloud::EndedReason::NoSeat, c5_idle(), window, cx)
+    }
+
+    fn c5_scenes() -> Vec<Scene> {
+        let full = (1440.0, 900.0);
+        vec![
+            Scene {
+                name: "window-cloud-reconnecting",
+                size: full,
+                build: c5_reconnecting,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-no-connection",
+                size: full,
+                build: c5_no_connection,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-opening-unreachable",
+                size: full,
+                build: c5_unreachable,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-opening-starting",
+                size: full,
+                build: c5_starting,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-ended-no-seat",
+                size: full,
+                build: c5_no_seat,
                 hover: None,
             },
         ]
