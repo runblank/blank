@@ -18,16 +18,27 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async,
+    MaybeTlsStream, WebSocketStream, connect_async_with_config,
     tungstenite::{
         Error as WsError, Message as WsMessage,
         client::IntoClientRequest,
         http::{HeaderValue, StatusCode, header::AUTHORIZATION},
+        protocol::WebSocketConfig,
     },
 };
 
 /// How long connecting may take.
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
+
+/// The largest message or frame the socket accepts, so that a big answer fits in one.
+const MOST_MESSAGE: usize = 32 << 20;
+
+/// The socket settings that let a 32 MB answer through in one message.
+fn socket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MOST_MESSAGE))
+        .max_frame_size(Some(MOST_MESSAGE))
+}
 
 /// What a call ends with when the connection closes before its answer arrives.
 const CLOSED: &str = "The connection to the Blank server is closed.";
@@ -85,7 +96,13 @@ impl Connection {
                     }
                 };
                 runtime.block_on(async move {
-                    let socket = match connect_async(request).await {
+                    let socket = match connect_async_with_config(
+                        request,
+                        Some(socket_config()),
+                        false,
+                    )
+                    .await
+                    {
                         Ok((socket, _)) => socket,
                         Err(error) => {
                             connected.send(Err(turned_away(error))).ok();
