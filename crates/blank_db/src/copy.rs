@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -41,6 +41,9 @@ pub struct CopyManifest {
     pub tables: BTreeMap<String, i64>,
     /// How many files the workspace has and how many bytes they take.
     pub files: CopyFiles,
+    /// How many bytes of the copy file come before its first file under `files/`.
+    #[serde(skip)]
+    pub files_from: u64,
 }
 
 /// The number and total size of the files in a copy.
@@ -385,6 +388,18 @@ fn finish_copy(mut writer: TarWriter, temp: &Path, dest: &Path) -> Result<(), Co
     Ok(())
 }
 
+fn flush_copy(writer: &mut TarWriter) -> Result<u64, CopyError> {
+    writer
+        .get_mut()
+        .flush()
+        .map_err(|error| CopyError::Failed(format!("flush the copy: {error}")))?;
+    writer
+        .get_mut()
+        .get_mut()
+        .stream_position()
+        .map_err(|error| CopyError::Failed(format!("measure the copy: {error}")))
+}
+
 async fn admin_pool(port: u16, database: &str, password: &str) -> Result<PgPool, CopyError> {
     let options = PgConnectOptions::new_without_pgpass()
         .host("127.0.0.1")
@@ -455,6 +470,7 @@ async fn manifest_of(
         postgres,
         tables,
         files,
+        files_from: 0,
     })
 }
 
@@ -903,7 +919,7 @@ impl Database {
         let _dump_cleanup = RemoveOnDrop(dump.clone());
         let file = create_private(&temp)?;
         let mut writer = tar::Builder::new(GzEncoder::new(file, Compression::default()));
-        let (manifest, planned) = self.block_on(async {
+        let (mut manifest, planned, files_from) = self.block_on(async {
             let admin = admin_pool(place.port, "blank", &place.password).await?;
             let _guard = self.inner.org_writes.lock().await;
             let mut tx = admin
@@ -950,7 +966,12 @@ impl Database {
                 .map_err(|error| CopyError::Failed(format!("measure the database dump: {error}")))?
                 .len();
             append_file(&mut writer, "workspace.dump", &dump, size)?;
-            Ok::<_, CopyError>((manifest, planned))
+            let files_from = if planned.is_empty() {
+                None
+            } else {
+                Some(flush_copy(&mut writer)?)
+            };
+            Ok::<_, CopyError>((manifest, planned, files_from))
         })?;
         let total = planned.len() as u64;
         progress(CopyProgress::Files { done: 0, total });
@@ -975,6 +996,12 @@ impl Database {
             .map_err(|error| CopyError::Failed(format!("write files.json: {error}")))?;
         append_bytes(&mut writer, "files.json", &bytes)?;
         finish_copy(writer, &temp, path)?;
+        manifest.files_from = match files_from {
+            Some(at) => at,
+            None => fs::metadata(path)
+                .map_err(|error| CopyError::Failed(format!("measure the copy: {error}")))?
+                .len(),
+        };
         Ok(manifest)
     }
 }
