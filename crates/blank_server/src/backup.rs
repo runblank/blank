@@ -5,7 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use blank_db::{CopyError, CopyManifest, CopyStop, Database};
@@ -427,5 +427,70 @@ impl Backups {
     /// Wakes the job because the hour or what is known of the store changed.
     pub(crate) fn wake_job(&self) {
         self.inner.wake.notify_one();
+    }
+
+    /// Makes a copy and sends it to the store, keeping what is known of the newest copy
+    /// up to date.
+    async fn make_and_upload(&self) -> Result<CopyInfo, String> {
+        let started = Instant::now();
+        let Some(store) = self.inner.store.as_ref() else {
+            return Err("there is no copy store on this machine".to_string());
+        };
+        let target = self.inner.copies_dir.join(random_name("copy"));
+        let result = async {
+            let (manifest, _) = make_copy_file(&self.inner, &target).await?;
+            let info = upload_info(target.clone(), manifest.made_at).await?;
+            store
+                .upload(&self.inner.stop, &target, &info)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        .await;
+        match result {
+            Ok(copy) => {
+                self.set_newest(NewestState::Known(Some(copy.clone())));
+                tracing::info!(
+                    bytes = copy.bytes,
+                    ms = started.elapsed().as_millis() as u64,
+                    "a copy was sent to the store"
+                );
+                Ok(copy)
+            }
+            Err(why) => {
+                let _ = fs::remove_file(&target);
+                tracing::warn!(reason = %why, "a copy could not be sent to the store");
+                Err(why)
+            }
+        }
+    }
+
+    /// Makes a copy and keeps it for the owner to download.
+    async fn make_export(&self) -> Result<ExportReady, String> {
+        let started = Instant::now();
+        let target = self.inner.copies_dir.join(random_name("export"));
+        let result = async {
+            let (manifest, bytes) = make_copy_file(&self.inner, &target).await?;
+            Ok::<_, String>(
+                self.inner
+                    .exports
+                    .publish(target.clone(), bytes, manifest.made_at),
+            )
+        }
+        .await;
+        match result {
+            Ok(ready) => {
+                tracing::info!(
+                    bytes = ready.bytes,
+                    ms = started.elapsed().as_millis() as u64,
+                    "a copy was made for export"
+                );
+                Ok(ready)
+            }
+            Err(why) => {
+                let _ = fs::remove_file(&target);
+                tracing::warn!(reason = %why, "a copy could not be made for export");
+                Err(why)
+            }
+        }
     }
 }
