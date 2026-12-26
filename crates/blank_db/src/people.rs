@@ -11,10 +11,6 @@ use crate::{
 
 const LOGIN_LIMIT: usize = 40;
 
-/// The lock every change to the workspace's people takes, so two arrivals or two teams
-/// never race.
-const PEOPLE_LOCK: i64 = 0x0062_6c61_6e6b;
-
 /// How a good pass for a seat found the person it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Arrival {
@@ -166,8 +162,7 @@ fn person_from_row(row: PersonRow) -> anyhow::Result<Person> {
 
 /// Serializes every change to the workspace's people in one transaction.
 async fn lock_people(tx: &mut Transaction<'_, Postgres>) -> anyhow::Result<()> {
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(PEOPLE_LOCK)
+    sqlx::query("LOCK TABLE blank_core.people IN EXCLUSIVE MODE")
         .execute(&mut **tx)
         .await
         .context("lock the workspace's people")?;
