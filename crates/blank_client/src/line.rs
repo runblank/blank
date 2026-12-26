@@ -400,6 +400,7 @@ async fn run<P: Passes>(
                 break Left::Lost { fresh: true };
             }
             if now >= next_renew {
+                let attempt = SystemTime::now();
                 let answer = tokio::select! {
                     _ = &mut stop => break Left::Stop,
                     done = &mut talker => break Left::Lost {
@@ -422,7 +423,7 @@ async fn run<P: Passes>(
                         if new.address.trim_end_matches('/') != place.address.trim_end_matches('/')
                         {
                             if connection::websocket_address(&new.address).is_none() {
-                                next_renew = SystemTime::now() + waits.renew_retry;
+                                next_renew = attempt + waits.renew_retry;
                                 continue;
                             }
                             close_talk(close.take(), talker).await;
@@ -448,7 +449,7 @@ async fn run<P: Passes>(
                                 next_renew = waits.renew_at(place.ends, got);
                             }
                             _ => {
-                                next_renew = SystemTime::now() + waits.renew_retry;
+                                next_renew = attempt + waits.renew_retry;
                             }
                         }
                     }
@@ -457,7 +458,7 @@ async fn run<P: Passes>(
                         break Left::Ended(reason);
                     }
                     PassAnswer::Unreachable | PassAnswer::Starting { .. } => {
-                        next_renew = SystemTime::now() + waits.renew_retry;
+                        next_renew = attempt + waits.renew_retry;
                     }
                 }
                 continue;
