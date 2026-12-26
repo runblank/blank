@@ -14726,6 +14726,39 @@ mod macos {
         c17d_ended(blank::restore::CopyDisplay::Saved, c5_idle(), window, cx)
     }
 
+    fn c17d_ended_problem(
+        problem: blank::restore::CopyProblem,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        c17d_ended(
+            blank::restore::CopyDisplay::Problem(problem),
+            c5_idle(),
+            window,
+            cx,
+        )
+    }
+
+    fn c17d_ended_stopped(window: &mut Window, cx: &mut App) -> AnyView {
+        c17d_ended_problem(blank::restore::CopyProblem::DownloadStopped, window, cx)
+    }
+
+    fn c17d_ended_no_room(window: &mut Window, cx: &mut App) -> AnyView {
+        c17d_ended_problem(blank::restore::CopyProblem::NoRoom, window, cx)
+    }
+
+    fn c17d_ended_damaged(window: &mut Window, cx: &mut App) -> AnyView {
+        c17d_ended_problem(blank::restore::CopyProblem::Damaged, window, cx)
+    }
+
+    fn c17d_ended_newer(window: &mut Window, cx: &mut App) -> AnyView {
+        c17d_ended_problem(blank::restore::CopyProblem::Newer, window, cx)
+    }
+
+    fn c17d_ended_no_copy(window: &mut Window, cx: &mut App) -> AnyView {
+        c17d_ended_problem(blank::restore::CopyProblem::NoCopy, window, cx)
+    }
+
     fn c17d_scenes() -> Vec<Scene> {
         let full = (1440.0, 900.0);
         vec![
@@ -14757,6 +14790,36 @@ mod macos {
                 name: "window-cloud-copy-small",
                 size: (640.0, 420.0),
                 build: c17d_ended_idle,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-copy-stopped",
+                size: full,
+                build: c17d_ended_stopped,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-copy-no-room",
+                size: full,
+                build: c17d_ended_no_room,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-copy-damaged",
+                size: full,
+                build: c17d_ended_damaged,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-copy-newer",
+                size: full,
+                build: c17d_ended_newer,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-copy-no-copy",
+                size: full,
+                build: c17d_ended_no_copy,
                 hover: None,
             },
         ]
