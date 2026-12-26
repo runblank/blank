@@ -277,6 +277,25 @@ async fn close_login(tx: &mut Transaction<'_, Postgres>, login: &str) -> anyhow:
     }
     Ok(())
 }
+/// Lets every person run Blank's own functions that decide what the workspace shows, as
+/// themselves. Functions that run with the workspace's own rights are left as they are.
+async fn open_blank_functions(admin: &sqlx::PgPool) -> anyhow::Result<()> {
+    let sql = "DO $do$ DECLARE f regprocedure; BEGIN \
+        FOR f IN SELECT p.oid::regprocedure FROM pg_catalog.pg_proc p \
+          JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
+         WHERE n.nspname = 'blank' AND NOT p.prosecdef \
+           AND NOT EXISTS ( \
+             SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a \
+              WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') \
+        LOOP EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO PUBLIC', f); \
+        END LOOP; END $do$;";
+    sqlx::query(sql)
+        .execute(admin)
+        .await
+        .context("open Blank's own functions to the people")?;
+    Ok(())
+}
+
 impl Database {
     /// Makes the people besides the owner be exactly `emails`, and answers the logins taken off.
     pub fn set_team(
@@ -934,6 +953,7 @@ impl Database {
                 });
             }
         }
+        open_blank_functions(&inner.admin).await?;
         let password = crate::random_password();
         crate::set_person_password(&inner.admin, person, &password).await?;
         let pool = crate::connect_role(
