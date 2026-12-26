@@ -1038,7 +1038,7 @@ impl Shared {
     /// Runs one set-up on a thread of its own: looks how the AI stands now, installs its
     /// program when it is not installed, starts its sign-in when nobody is signed in, and
     /// tells the app each change. `stop` tells it to give up.
-    fn run_setup(&self, agent: String, stop: LookStop) {
+    fn run_setup(self: Arc<Self>, agent: String, stop: LookStop) {
         let offered = offers(&agent);
         tracing::info!(agent = %agent, "setting the AI up started");
         let mut outcome = SetupOutcome::Through;
@@ -1086,7 +1086,23 @@ impl Shared {
                     step = SetupStep::SigningIn.code(),
                     "a part of setting the AI up started"
                 );
-                let ended = blank_agent::sign_in_until(&agent, None, &stop);
+                let ended = if self.page_on_another_computer {
+                    let handback = Handback::new(agent.clone(), {
+                        let shared = Arc::clone(&self);
+                        move |page| shared.set_setup_page(page)
+                    });
+                    {
+                        let mut setup = self.setup.lock().unwrap();
+                        setup.handback = Some(handback.clone());
+                        setup.page = None;
+                    }
+                    let ended =
+                        blank_agent::sign_in_until_with_page(&agent, None, &stop, &handback);
+                    self.clear_setup_page();
+                    ended
+                } else {
+                    blank_agent::sign_in_until(&agent, None, &stop)
+                };
                 tracing::info!(
                     agent = %agent,
                     step = SetupStep::SigningIn.code(),
@@ -1159,6 +1175,53 @@ impl Shared {
         if changed {
             self.tell_status();
         }
+    }
+
+    /// Keeps `page` as the sign-in page the app opens, when it changed, and tells the app.
+    fn set_setup_page(&self, page: Option<SignInPage>) {
+        let changed = {
+            let mut setup = self.setup.lock().unwrap();
+            if setup.page == page {
+                false
+            } else {
+                setup.page = page;
+                true
+            }
+        };
+        if changed {
+            self.tell_status();
+        }
+    }
+
+    /// Forgets the sign-in page and its handback once the sign-in ended.
+    fn clear_setup_page(&self) {
+        let changed = {
+            let mut setup = self.setup.lock().unwrap();
+            let changed = setup.page.take().is_some();
+            setup.handback = None;
+            changed
+        };
+        if changed {
+            self.tell_status();
+        }
+    }
+
+    /// Hands the waiting AI's program what its browser came back with.
+    pub(crate) fn ai_came_back(&self, target: &str) -> Result<(), Failure> {
+        let handback = self.setup.lock().unwrap().handback.clone();
+        let Some(handback) = handback else {
+            return Err(ai_sign_in_failure());
+        };
+        handback.came_back(target).map_err(|_| ai_sign_in_failure())
+    }
+
+    /// Hands the waiting AI's program the code a person pasted.
+    pub(crate) fn ai_code(&self, code: &str) -> Result<(), Failure> {
+        let handback = self.setup.lock().unwrap().handback.clone();
+        let Some(handback) = handback else {
+            return Err(ai_sign_in_failure());
+        };
+        handback.code(code).map_err(|_| ai_sign_in_failure())
     }
 
     /// Ends the set-up with `failed` as what did not get through, and tells the app.
@@ -1689,6 +1752,14 @@ fn write_chosen(folder: &Path, adapter: &str) -> std::io::Result<()> {
     let _ = std::fs::remove_file(&temp);
     std::fs::write(&temp, &bytes)?;
     std::fs::rename(&temp, &path)
+}
+
+/// The failure when the AI's sign-in did not take what was handed back.
+fn ai_sign_in_failure() -> Failure {
+    Failure::new(
+        code::FAILED,
+        "The AI's sign-in did not take that.".to_string(),
+    )
 }
 
 /// The failure for a sign-in call when this server asks for no sign-in.

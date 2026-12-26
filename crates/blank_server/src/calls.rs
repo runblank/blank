@@ -459,6 +459,20 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::AiCameBack::NAME => {
+            reply::<call::AiCameBack, _, _>(params, |asked: blank_protocol::AiBack| async move {
+                shared.ai_came_back(&asked.target)?;
+                Ok(Nothing {})
+            })
+            .await
+        }
+        name if name == call::AiCodeSubmit::NAME => {
+            reply::<call::AiCodeSubmit, _, _>(params, |asked: blank_protocol::AiCode| async move {
+                shared.ai_code(&asked.code)?;
+                Ok(Nothing {})
+            })
+            .await
+        }
         name if name == call::SetUp::NAME => {
             reply::<call::SetUp, _, _>(params, |_: Nothing| async move { Ok(shared.set_up()) })
                 .await
