@@ -156,7 +156,7 @@ pub struct Store {
     /// The app's own server. It runs until the store closes.
     server: Option<LocalServer>,
     /// The connection to the server, once there is one.
-    link: Option<Connection>,
+    pub(crate) link: Option<Connection>,
     /// Where the server arrives while it is still starting, or starting again.
     starting: Option<mpsc::Receiver<anyhow::Result<Started>>>,
     /// Whether the server has the workspace open, so that it can be asked about it.

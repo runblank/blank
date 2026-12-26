@@ -5,7 +5,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use blank_client::{CloudError, CloudPasses, Line, Role, Service, Update, Waits, WorkspaceState};
+use blank_client::{
+    CloudError, CloudPasses, Line, Role, Service, Update, Waits, WorkspaceState,
+    web::{Ask, Machine, Method, SendFile, WebError},
+};
+use blank_core::{Json, JsonMap};
 use blank_protocol::{Nothing, call};
 use blank_ui::ToastTone;
 use gpui::{AppContext as _, AsyncApp, Context, Entity, EntityId, Task, WeakEntity, Window};
@@ -638,6 +642,11 @@ async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
             _ => return,
         };
         match result {
+            Ok(StepEnd::NotEmpty) => {
+                this.update(cx, |store, cx| store.abort_move_not_empty(serial, cx))
+                    .ok();
+                return;
+            }
             Ok(StepEnd::Next(next)) => {
                 let moved = this
                     .update(cx, |store, cx| {
@@ -657,11 +666,6 @@ async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
                 if !moved {
                     return;
                 }
-            }
-            Ok(StepEnd::NotEmpty) => {
-                this.update(cx, |store, cx| store.abort_move_not_empty(serial, cx))
-                    .ok();
-                return;
             }
             Err(failure) => {
                 this.update(cx, |store, cx| {
@@ -830,4 +834,131 @@ async fn open_and_holds(
     };
     drop(line);
     outcome
+}
+
+pub enum MoveAnswer {
+    Ready(String, u64, u64),
+    Have(u64),
+    NotEmpty,
+    Full,
+    Retry,
+    Other,
+}
+fn web_kind(error: WebError) -> MoveAnswer {
+    match error {
+        WebError::Refused { status, code } if status == 507 || code == "full" => MoveAnswer::Full,
+        WebError::Refused { status, code } if status == 409 && code == "not_empty" => {
+            MoveAnswer::NotEmpty
+        }
+        WebError::Refused { status: 409, .. }
+        | WebError::NoConnection
+        | WebError::Starting { .. } => MoveAnswer::Retry,
+        _ => MoveAnswer::Other,
+    }
+}
+
+pub async fn ask_move_in(machine: &Machine, bytes: u64, sha256: &str) -> MoveAnswer {
+    let mut body = JsonMap::new();
+    body.insert("bytes".to_string(), Json::from(bytes));
+    body.insert("sha256".to_string(), Json::String(sha256.to_string()));
+    let ask = Ask::post("/move-in")
+        .query("protocol", "1")
+        .json(Json::Object(body));
+    match machine.ask(ask).await {
+        Ok(answer) => {
+            let Some(json) = answer.json.as_ref() else {
+                return MoveAnswer::Other;
+            };
+            match (
+                json.get("move").and_then(Json::as_str),
+                json.get("have").and_then(Json::as_u64),
+                json.get("part_bytes").and_then(Json::as_u64),
+            ) {
+                (Some(id), Some(have), Some(part_bytes)) => {
+                    MoveAnswer::Ready(id.to_string(), have, part_bytes)
+                }
+                _ => MoveAnswer::Other,
+            }
+        }
+        Err(error) => web_kind(error),
+    }
+}
+
+pub async fn send_part(
+    machine: &Machine,
+    id: &str,
+    path: &str,
+    from: u64,
+    length: u64,
+) -> MoveAnswer {
+    let request = SendFile::new(Method::Put, &format!("/move-in/{id}"), path, from, length)
+        .query("protocol", "1");
+    match machine.send(request).await {
+        Ok(answer) => match answer
+            .json
+            .as_ref()
+            .and_then(|json| json.get("have"))
+            .and_then(Json::as_u64)
+        {
+            Some(have) => MoveAnswer::Have(have),
+            None => MoveAnswer::Retry,
+        },
+        Err(error) => web_kind(error),
+    }
+}
+pub async fn ensure_packed(
+    this: &WeakEntity<Store>,
+    cx: &mut AsyncApp,
+    serial: u64,
+) -> Result<blank_protocol::Packed, MovingFailure> {
+    let existing = this
+        .update(cx, |store, _| {
+            let run = store.moving_up.run.as_ref()?;
+            if run.serial != serial {
+                return None;
+            }
+            store.moving_up.progress.as_ref()?.packed.clone()
+        })
+        .ok()
+        .flatten();
+    if let Some(packed) = existing {
+        return Ok(packed);
+    }
+    let link = this
+        .update(cx, |store, _| store.link.clone())
+        .ok()
+        .flatten()
+        .ok_or(MovingFailure::Other)?;
+    let packed = link
+        .call::<call::PackUp>(Nothing {})
+        .await
+        .map_err(|_| MovingFailure::Other)?;
+    this.update(cx, |store, cx| {
+        if let Some(progress) = &mut store.moving_up.progress {
+            progress.packed = Some(packed.clone());
+        }
+        cx.notify();
+    })
+    .ok();
+    Ok(packed)
+}
+
+pub fn machine_for(this: &WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) -> Option<Machine> {
+    this.update(cx, |store, _| {
+        let run = store.moving_up.run.as_ref()?;
+        if run.serial != serial {
+            return None;
+        }
+        let config = store.sign_in_service();
+        let service = Service::new(config.issuer, config.client);
+        let passes = CloudPasses::new(
+            run.workspace.id.clone(),
+            store.load_kept(),
+            service,
+            store.cloud.service.clone(),
+        );
+        Some(Machine::new(passes))
+    })
+    .ok()
+    .flatten()
 }
