@@ -94,11 +94,6 @@ enum Workspace {
     Opening,
     Open {
         db: Database,
-        /// Whether the person may ask the AI, worked out once when the workspace opened.
-        ai_allowed: bool,
-        /// Whether the person is the workspace's admin, worked out once when the workspace
-        /// opened.
-        admin: bool,
     },
     /// It could not be opened. The text says why.
     Failed(String),
@@ -246,7 +241,7 @@ impl Shared {
             look_stop: LookStop::new(),
             setup: Mutex::new(Setup::default()),
             sign_in: SignIn::new(sign_in, folder),
-            local: Arc::new(Person::new()),
+            local: Arc::new(Person::new(true)),
             nudges,
             tool_passes: Mutex::new(Vec::new()),
             file_turns: Mutex::new(HashMap::new()),
@@ -727,12 +722,10 @@ impl Shared {
                     }
                 };
                 tracing::info!(ai_allowed, admin, "the workspace is open");
+                self.local.set_flags(ai_allowed, admin);
+                self.local.set_database(db.clone());
                 *self.turns.lock().unwrap() = turns;
-                Workspace::Open {
-                    db,
-                    ai_allowed,
-                    admin,
-                }
+                Workspace::Open { db }
             }
             Err(error) => {
                 let reason = format!("{error:#}");
@@ -810,19 +803,18 @@ impl Shared {
     /// Whether the person using Blank may ask the AI. True while the workspace is not
     /// open.
     pub(crate) fn ai_allowed(&self) -> bool {
-        match &*self.workspace.read().unwrap() {
-            Workspace::Open { ai_allowed, .. } => *ai_allowed,
-            Workspace::Opening | Workspace::Failed(_) | Workspace::Closed => true,
-        }
+        self.local.ai_allowed()
     }
 
     /// Where the server stands.
     pub(crate) fn status(&self) -> Status {
         let (workspace, ai_allowed, admin) = match &*self.workspace.read().unwrap() {
             Workspace::Opening => (WorkspacePhase::Opening, true, true),
-            Workspace::Open {
-                ai_allowed, admin, ..
-            } => (WorkspacePhase::Open, *ai_allowed, *admin),
+            Workspace::Open { .. } => (
+                WorkspacePhase::Open,
+                self.local.ai_allowed(),
+                self.local.admin(),
+            ),
             Workspace::Failed(reason) => (
                 WorkspacePhase::Failed {
                     reason: reason.clone(),
@@ -848,12 +840,14 @@ impl Shared {
                 .as_deref()
                 .is_none_or(|for_agent| for_agent == agent)
             {
-                let page =
-                    if setup.step == Some(SetupStep::SigningIn) && self.page_on_another_computer {
-                        setup.page.clone()
-                    } else {
-                        None
-                    };
+                let page = if setup.step == Some(SetupStep::SigningIn)
+                    && self.page_on_another_computer
+                    && self.local.is_owner()
+                {
+                    setup.page.clone()
+                } else {
+                    None
+                };
                 (setup.step, setup.failed, page)
             } else {
                 (None, None, None)
@@ -1358,8 +1352,13 @@ impl Shared {
 
     /// The database, once the workspace is open.
     pub(crate) fn database(&self) -> Option<Database> {
+        if !self.on_machine()
+            && let Some(db) = self.local.database()
+        {
+            return Some(db);
+        }
         match &*self.workspace.read().unwrap() {
-            Workspace::Open { db, .. } => Some(db.clone()),
+            Workspace::Open { db } => Some(db.clone()),
             _ => None,
         }
     }
@@ -1681,7 +1680,7 @@ impl Shared {
     pub(crate) fn close(&self) {
         self.end_file_turns();
         let workspace = std::mem::replace(&mut *self.workspace.write().unwrap(), Workspace::Closed);
-        if let Workspace::Open { db, .. } = workspace {
+        if let Workspace::Open { db } = workspace {
             match db.stop() {
                 Ok(()) => tracing::info!("the workspace is closed"),
                 Err(error) => {

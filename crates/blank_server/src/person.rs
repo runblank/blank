@@ -1,12 +1,13 @@
 //! One person's own part of what the server holds: their notices and the windows they
 //! have open.
 use crate::tried::TriedChanges;
+use blank_db::Database;
 use blank_protocol::{LookAt, LookContent, LookSize, Notice, PictureAnswer, PictureAsked};
 use std::{
     collections::HashMap,
     sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
+        Mutex, RwLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -20,6 +21,14 @@ const PICTURE_WAIT: Duration = Duration::from_secs(15);
 const NO_WINDOW: &str = "No window of Blank is open, so there is no picture.";
 /// One person's part of the server.
 pub(crate) struct Person {
+    /// The database handle that reads and changes as this person, once the workspace is open.
+    db: RwLock<Option<Database>>,
+    /// Whether this person is the workspace's owner.
+    owner: bool,
+    /// Whether this person may ask the AI.
+    ai_allowed: AtomicBool,
+    /// Whether this person is the workspace's admin.
+    admin: AtomicBool,
     /// What is said to this person's windows.
     notices: broadcast::Sender<Notice>,
     /// The pictures the server waits for one of their windows to draw, by request id.
@@ -31,14 +40,44 @@ pub(crate) struct Person {
 }
 impl Person {
     /// An empty part with its own notices.
-    pub(crate) fn new() -> Person {
+    pub(crate) fn new(owner: bool) -> Person {
         let (notices, _) = broadcast::channel(NOTICE_ROOM);
         Person {
+            db: RwLock::new(None),
+            owner,
+            ai_allowed: AtomicBool::new(true),
+            admin: AtomicBool::new(true),
             notices,
             pictures: Mutex::new(HashMap::new()),
             next_picture: AtomicU64::new(1),
             tried: TriedChanges::new(),
         }
+    }
+    /// Whether this person is the workspace's owner.
+    pub(crate) fn is_owner(&self) -> bool {
+        self.owner
+    }
+    /// The database handle that works as this person, once it is open.
+    pub(crate) fn database(&self) -> Option<Database> {
+        self.db.read().unwrap().clone()
+    }
+    /// Keeps `db` as the handle that works as this person.
+    pub(crate) fn set_database(&self, db: Database) {
+        *self.db.write().unwrap() = Some(db);
+    }
+    /// Whether this person may ask the AI.
+    pub(crate) fn ai_allowed(&self) -> bool {
+        self.ai_allowed.load(Ordering::Acquire)
+    }
+    /// Whether this person is the workspace's admin.
+    pub(crate) fn admin(&self) -> bool {
+        self.admin.load(Ordering::Acquire)
+    }
+    /// Keeps whether this person may ask the AI and is the admin, and says whether either changed.
+    pub(crate) fn set_flags(&self, ai_allowed: bool, admin: bool) -> bool {
+        let was_allowed = self.ai_allowed.swap(ai_allowed, Ordering::AcqRel);
+        let was_admin = self.admin.swap(admin, Ordering::AcqRel);
+        was_allowed != ai_allowed || was_admin != admin
     }
     /// The changes that passed their trial, kept for a short time.
     pub(crate) fn tried(&self) -> &TriedChanges {
