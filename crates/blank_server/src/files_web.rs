@@ -15,10 +15,11 @@ use blank_core::FieldKind;
 use blank_core::SheetRef;
 use blank_core::file_field::{self, FILES_FOLDER};
 use blank_db::Database;
-use blank_protocol::PROTOCOL_VERSION;
+use blank_protocol::{Notice, PROTOCOL_VERSION};
+use futures_util::StreamExt;
 use serde::Deserialize;
-use serde_json::json;
-use tokio::io::AsyncReadExt;
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::{door::Visitor, pass::Role, shared::Shared};
 /// The path of the files' address.
@@ -33,12 +34,21 @@ struct Asked {
 /// The routes for the files of a business on a machine.
 pub(crate) fn routes(folder: Option<PathBuf>) -> Router<Arc<Shared>> {
     Router::new()
-        .route(PATH, get(get_file).head(head_file))
+        .route(PATH, get(get_file).head(head_file).put(put_file))
         .layer(Extension(folder))
 }
 fn error(status: StatusCode, code: &str) -> Response {
     let body = json!({ "error": code }).to_string();
     (status, [(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+fn json_ok(body: Value) -> Response {
+    let text = body.to_string();
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        text,
+    )
+        .into_response()
 }
 fn refused(status: StatusCode) -> Response {
     let code = match status {
@@ -93,6 +103,13 @@ fn regular_file(workspace: &Path, value: &str) -> Option<PathBuf> {
     }
     Some(path)
 }
+/// A file that belongs to a row this person may see, and where its field sits.
+struct Located {
+    path: PathBuf,
+    table: String,
+    key: Value,
+    column: String,
+}
 /// A path from a file field of `at` that this person may see, or `None`.
 async fn locate(
     db: &Database,
@@ -100,23 +117,30 @@ async fn locate(
     at: &SheetRef,
     value: &str,
     admin: bool,
-) -> Option<PathBuf> {
+) -> Option<Located> {
     let sheet = db
         .sheet(at.kind.clone(), at.key.clone())
         .await
         .ok()
         .flatten()?;
-    let found = sheet.fields.iter().any(|field| {
+    let field = sheet.fields.iter().find(|field| {
         field.value == value
             && field
                 .edit
                 .as_ref()
                 .is_some_and(|edit| edit.kind == FieldKind::File)
-    });
-    if !found || (!admin && !file_field::has_private_folder(value)) {
+    })?;
+    let edit = field.edit.as_ref()?;
+    let row = sheet.row.as_ref()?;
+    if !admin && !file_field::has_private_folder(value) {
         return None;
     }
-    regular_file(workspace, value)
+    Some(Located {
+        path: regular_file(workspace, value)?,
+        table: row.table.clone(),
+        key: row.key.clone(),
+        column: edit.column.clone(),
+    })
 }
 /// The file's version, made from its change time and its size.
 fn version_of(meta: &fs::Metadata) -> String {
@@ -185,9 +209,10 @@ async fn read_file(
     };
     let at = SheetRef { kind: sheet, key };
     let admin = visitor.claims.role == Role::Admin;
-    let Some(path) = locate(&db, &workspace, &at, &value, admin).await else {
+    let Some(found) = locate(&db, &workspace, &at, &value, admin).await else {
         return error(StatusCode::NOT_FOUND, "no_file");
     };
+    let path = found.path;
     let Ok(meta) = fs::metadata(&path) else {
         return error(StatusCode::NOT_FOUND, "no_file");
     };
@@ -228,4 +253,93 @@ async fn read_file(
     });
     *response.body_mut() = Body::from_stream(stream);
     response
+}
+fn content_length(headers: &HeaderMap) -> Option<u64> {
+    headers
+        .get(header::CONTENT_LENGTH)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+async fn write_body(
+    body: Body,
+    expected: u64,
+    file: &mut tokio::fs::File,
+) -> Result<(), StatusCode> {
+    let mut stream = body.into_data_stream();
+    let mut total = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| StatusCode::BAD_REQUEST)?;
+        total = total
+            .checked_add(chunk.len() as u64)
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        if total > expected {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        file.write_all(&chunk)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    if total != expected {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(())
+}
+async fn put_file(
+    State(shared): State<Arc<Shared>>,
+    Extension(folder): Extension<Option<PathBuf>>,
+    Query(asked): Query<Asked>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let (visitor, db, workspace) = match open(&shared, &headers, folder, asked.protocol).await {
+        Ok(opened) => opened,
+        Err(response) => return response,
+    };
+    let Some(len) = content_length(&headers) else {
+        return error(StatusCode::LENGTH_REQUIRED, "length_required");
+    };
+    let (Some(sheet), Some(key), Some(value)) = (asked.sheet, asked.key, asked.value) else {
+        return error(StatusCode::NOT_FOUND, "no_file");
+    };
+    let at = SheetRef { kind: sheet, key };
+    let admin = visitor.claims.role == Role::Admin;
+    let Some(found) = locate(&db, &workspace, &at, &value, admin).await else {
+        return error(StatusCode::NOT_FOUND, "no_file");
+    };
+    let allowed = match db
+        .can_change_column(&found.table, found.key.clone(), &found.column)
+        .await
+    {
+        Ok(allowed) => allowed,
+        Err(failure) => {
+            tracing::error!(reason = %format!("{failure:#}"), "could not ask whether a file field may be changed");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+        }
+    };
+    if !allowed {
+        return error(StatusCode::FORBIDDEN, "read_only");
+    }
+    let Ok(mut file) = tokio::fs::File::create(&found.path).await else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+    };
+    if let Err(status) = write_body(body, len, &mut file).await {
+        let code = if status == StatusCode::BAD_REQUEST {
+            "bad_body"
+        } else {
+            "failed"
+        };
+        return error(status, code);
+    }
+    if file.sync_all().await.is_err() {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+    }
+    drop(file);
+    let Ok(new_meta) = fs::metadata(&found.path) else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+    };
+    shared.tell(Notice::Changed);
+    json_ok(json!({ "version": version_of(&new_meta) }))
 }
