@@ -2,7 +2,7 @@
 //! have open.
 use crate::shared::{KEPT_TURNS, rank};
 use crate::tried::TriedChanges;
-use blank_core::Turn;
+use blank_core::{Turn, TurnPreview};
 use blank_db::Database;
 use blank_protocol::{LookAt, LookContent, LookSize, Notice, PictureAnswer, PictureAsked};
 use std::{
@@ -92,6 +92,38 @@ impl Person {
     /// The work asked of the AI, as the app is told it.
     pub(crate) fn turns(&self) -> Vec<Turn> {
         self.turns.lock().unwrap().clone()
+    }
+    /// Sets the plan of the turn with this id, keeping the tick of a step whose name was
+    /// done before. Says whether such a turn was found.
+    pub(crate) fn set_plan(&self, id: i64, names: Vec<String>) -> bool {
+        let mut turns = self.turns.lock().unwrap();
+        match turns.iter_mut().find(|turn| turn.id == id) {
+            Some(turn) => {
+                turn.set_plan(names);
+                true
+            }
+            None => false,
+        }
+    }
+    /// The preview of the turn with this id, when it has one.
+    pub(crate) fn turn_preview(&self, id: i64) -> Option<TurnPreview> {
+        self.turns
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|turn| turn.id == id)
+            .and_then(|turn| turn.preview.as_deref().cloned())
+    }
+    /// Puts `preview` on the turn with this id. Says whether such a turn was found.
+    pub(crate) fn set_preview(&self, id: i64, preview: TurnPreview) -> bool {
+        let mut turns = self.turns.lock().unwrap();
+        match turns.iter_mut().find(|turn| turn.id == id) {
+            Some(turn) => {
+                turn.preview = Some(Box::new(preview));
+                true
+            }
+            None => false,
+        }
     }
     /// Keeps a turn as it stands now, for the app to be told. A turn never goes back: news
     /// that is older than what is known is passed over. Of the turns that are over only the

@@ -1476,49 +1476,20 @@ impl Shared {
     /// Sets the plan of the turn with this id, keeping the tick of a step whose name was
     /// done before, and tells the app.
     pub(crate) fn set_plan(&self, id: i64, names: Vec<String>) {
-        let found = {
-            let mut turns = self.local.turns.lock().unwrap();
-            match turns.iter_mut().find(|turn| turn.id == id) {
-                Some(turn) => {
-                    turn.set_plan(names);
-                    true
-                }
-                None => false,
-            }
-        };
-        if found {
+        if self.local.set_plan(id, names) {
             self.tell_status();
         }
     }
-
     /// The preview of the turn with this id, when it has one.
     pub(crate) fn turn_preview(&self, id: i64) -> Option<TurnPreview> {
-        self.local
-            .turns
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|turn| turn.id == id)
-            .and_then(|turn| turn.preview.as_deref().cloned())
+        self.local.turn_preview(id)
     }
-
     /// Puts `preview` on the turn with this id and tells the app.
     pub(crate) fn set_preview(&self, id: i64, preview: TurnPreview) {
-        let found = {
-            let mut turns = self.local.turns.lock().unwrap();
-            match turns.iter_mut().find(|turn| turn.id == id) {
-                Some(turn) => {
-                    turn.preview = Some(Box::new(preview));
-                    true
-                }
-                None => false,
-            }
-        };
-        if found {
+        if self.local.set_preview(id, preview) {
             self.tell_status();
         }
     }
-
     /// Marks step `step`, counted from 1, of the plan of the turn with this id done, and
     /// tells the app when one was ticked.
     pub(crate) fn tick_step(&self, id: Option<i64>, step: i64) -> StepTicked {
