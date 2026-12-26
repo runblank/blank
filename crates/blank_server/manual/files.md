@@ -21,29 +21,38 @@ is in the new file.
 
 - In the workspace. A list can have a file column (the topic `editing`). The person adds
   a file to a row, and Blank keeps a copy in the workspace's `files` folder. The column
-  holds the file's place inside that folder, such as `k3f9x2ab/Price list.xlsx`.
-  `file_tools` tells you the folder's full path: the file is at that folder, then the
-  column's value.
+  holds the file's place inside that folder: a folder of twelve letters and digits, then
+  the file's name, such as `k3f9x2abq7wz/Price list.xlsx`. To open a file on a row, pass
+  the row to `file_tools` or `file_tool` in `rows`, with the sheet's kind, the row's key
+  and the file column's value. The answer names the file's full path.
+- New files and copies. Every request has a new folder of its own under the workspace's
+  `files` folder; `file_tools` names it as `new`. Make every new file there, and make
+  every copy of a file there too, never beside the original. A file there is found by
+  nobody until its place is put in a row's file column.
 - On the person's computer. The person can open any Excel, Word or PDF file in Blank,
   from anywhere on their computer. When they had a file open as they typed, the request
   begins by naming it with its full path. "This file", "this sheet", "the document" and
   "here" mean that file.
 
 You may read and write in the workspace's `files` folder and in the folder of the file
-the person has open. Every other path is refused.
+the person has open. On a machine, the section at the end of this page says which files
+in the workspace you may reach. Every other path is refused.
 
 Other kinds of file, such as a photo or a PowerPoint file, can sit on a row, but you
 cannot open them. Say so in one plain sentence.
 
 ## The two tools
 
-- `file_tools` with `"kind"`: `"sheet"` for Excel, `"word"` for Word, `"pdf"` for PDF.
-  It answers with the tools of that editor: each tool's name, what it does and what it
-  takes, and the folders you may use. Call it once for a kind before you use that kind.
-  The first time a kind is used on a computer, Blank downloads its editor, which can
-  take a minute.
-- `file_tool` with `"kind"`, `"tool"` (a name from that list) and `"arguments"` (what
-  that tool takes). It runs the tool and gives you its answer.
+- `file_tools` with `"kind"`: `"sheet"` for Excel, `"word"` for Word, `"pdf"` for PDF,
+  and optionally `"rows"` to look up files on rows. It answers with the tools of that
+  editor: each tool's name, what it does and what it takes, the folders you may use, the
+  new folder of this request and the full path of each file on a row you named. Call it
+  once for a kind before you use that kind. The first time a kind is used on a computer,
+  Blank downloads its editor, which can take a minute. If a row or its file is not there
+  for this person, the answer is `There is no such file on that row.`
+- `file_tool` with `"kind"`, `"tool"` (a name from that list), `"arguments"` (what
+  that tool takes) and optionally `"rows"`. It runs the tool and gives you its answer,
+  with the full path of each file on a row you named.
 
 ```json
 {"kind": "sheet", "tool": "open_workbook",
@@ -88,9 +97,10 @@ appear inside one.
 ## Making a new file
 
 Make it with the kind's own tool for a new file (for Excel `new_workbook`), fill it,
-and save it into the workspace's `files` folder under a name no file there has yet:
-`<the files folder>/Price list 2027.xlsx`.
+and save it into the new folder `file_tools` named for this request, under a name no
+file there has yet: `<the new folder>/Price list 2027.xlsx`.
 
-To put it on a row, the row's file column takes the file's name alone, such as
-`Price list 2027.xlsx`. Prepare that with `propose_rows` like any other row change.
-This is the one case in which you write a file column's value yourself.
+To put it on a row, the row's file column takes the file's place inside the workspace's
+`files` folder: the folder's name, a slash, and the file's name, such as
+`k3f9x2abq7wz/Price list 2027.xlsx`. Prepare that with `propose_rows` like any other
+row change. This is the one case in which you write a file column's value yourself.
