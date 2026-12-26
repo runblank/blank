@@ -249,6 +249,8 @@ pub struct Store {
     server_setup: Setup,
     /// Where this computer opens its business with Cloud and the answers it last got.
     cloud: CloudState,
+    /// What the Settings view knows about a business on Cloud.
+    pub(crate) cloud_settings: crate::settings_cloud::CloudStore,
     /// Counts changes of the business the windows show.
     world: u64,
     /// Watches for the server's child ending without having been asked to stop. Stops when
@@ -1036,6 +1038,7 @@ impl Store {
             folder: None,
             server_setup: Setup::default(),
             cloud: CloudState::new(),
+            cloud_settings: crate::settings_cloud::CloudStore::default(),
             world: 0,
             _watching: None,
             _hearing: None,

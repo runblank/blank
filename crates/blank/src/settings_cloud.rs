@@ -2,11 +2,12 @@
 
 use std::fmt;
 
-use blank_client::{People, Plan};
+use blank_client::{People, Plan, Role};
 use blank_protocol::BackupsState;
 
 use crate::cloud_time::{clock_text, date_text, day_number, hour_text, local_time, parse_time};
 use crate::plan::money;
+use crate::store::Store;
 
 /// `count` seats written with `seat` or `seats`.
 pub fn seats_text(count: u64) -> String {
@@ -292,4 +293,43 @@ pub enum CloudAction {
         /// Whether they were still only invited.
         invited: bool,
     },
+}
+
+/// What the store holds for the Settings view on Cloud.
+#[derive(Default)]
+pub struct CloudStore {
+    pub(crate) plan: Option<Plan>,
+    pub(crate) plan_failed: bool,
+    pub(crate) people: Option<People>,
+    pub(crate) prices: Option<crate::plan::Prices>,
+    pub(crate) backups: Option<BackupsState>,
+    pub(crate) time_zone: Option<String>,
+    pub(crate) export: ExportState,
+    pub(crate) outcome: Option<CloudOutcome>,
+}
+
+impl Store {
+    /// Whether this business is on Cloud and this person owns it.
+    pub(crate) fn cloud_owner(&self) -> bool {
+        self.cloud_workspace()
+            .is_some_and(|workspace| workspace.role == Role::Admin)
+    }
+
+    /// What the Settings view knows about the business on Cloud.
+    pub fn cloud_snapshot(&self) -> CloudSettingsView {
+        let workspace = self.cloud_workspace();
+        let cloud = &self.cloud_settings;
+        CloudSettingsView {
+            on_cloud: workspace.is_some(),
+            is_owner: self.cloud_owner(),
+            plan: cloud.plan.clone(),
+            plan_failed: cloud.plan_failed,
+            people: cloud.people.clone(),
+            prices: cloud.prices,
+            backups: cloud.backups.clone(),
+            time_zone: cloud.time_zone.clone(),
+            export: cloud.export.clone(),
+            outcome: cloud.outcome.clone(),
+        }
+    }
 }
