@@ -1256,22 +1256,44 @@ impl Drop for Program {
         if self.cleaned {
             return;
         }
-        self.text_in.take();
-        {
-            let mut running = match self.running.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            running.end();
-        }
-        for handle in [self.reader.take(), self.writer.take(), self.waiter.take()]
-            .into_iter()
-            .flatten()
-        {
-            let _ = handle.join();
-        }
         self.cleaned = true;
+        self.text_in.take();
+        let running = Arc::clone(&self.running);
+        let reader = self.reader.take();
+        let writer = self.writer.take();
+        let waiter = self.waiter.take();
+        let cleanup = move || {
+            {
+                let mut running = match running.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                running.end();
+            }
+            for handle in [reader, writer, waiter].into_iter().flatten() {
+                let _ = handle.join();
+            }
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn_blocking(cleanup);
+            }
+            Err(_) => cleanup(),
+        }
     }
+}
+
+/// Ends a running program on a blocking thread, so a runtime worker is not held up.
+async fn end_running(running: &Arc<Mutex<crate::programs::Running>>) {
+    let running = Arc::clone(running);
+    let _ = tokio::task::spawn_blocking(move || {
+        let mut running = match running.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        running.end();
+    })
+    .await;
 }
 
 /// Ends a program: closes its input, waits up to `patience` for it to end by itself, ends it
@@ -1282,34 +1304,30 @@ async fn shutdown(mut program: Program, patience: Duration) {
         match tokio::time::timeout(patience, program.exited.recv()).await {
             Ok(_) => {}
             Err(_) => {
-                {
-                    let mut running = match program.running.lock() {
-                        Ok(guard) => guard,
-                        Err(poisoned) => poisoned.into_inner(),
-                    };
-                    running.end();
-                }
+                end_running(&program.running).await;
                 let _ = tokio::time::timeout(END_WAIT, program.exited.recv()).await;
             }
         }
     }
-    {
-        let mut running = match program.running.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        running.end();
-    }
-    for handle in [
+    let running = Arc::clone(&program.running);
+    let handles = [
         program.reader.take(),
         program.writer.take(),
         program.waiter.take(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let _ = handle.join();
-    }
+    ];
+    let _ = tokio::task::spawn_blocking(move || {
+        {
+            let mut running = match running.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            running.end();
+        }
+        for handle in handles.into_iter().flatten() {
+            let _ = handle.join();
+        }
+    })
+    .await;
     program.cleaned = true;
 }
 
