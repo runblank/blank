@@ -1,5 +1,5 @@
 //! The work people ask the AI for: taking a request, keeping it as a turn, and running the
-//! turns one at a time.
+//! turns, one at a time on a person's computer and a few people's side by side on a machine.
 
 use std::{
     collections::HashMap,
