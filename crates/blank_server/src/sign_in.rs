@@ -1,13 +1,9 @@
 //! How signing in to Blank stands, the attempts under way and the kept account.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+use std::{path::PathBuf, sync::Mutex};
 
-use blank_account::{KeptAccount, Service, Started};
+use blank_account::{Account, KeptAccount, Service, Started};
 use blank_protocol::{AccountStanding, Method, SignInService, call};
-use serde::{Deserialize, Serialize};
 
 /// The file the kept account lives in, in the workspace's folder.
 const KEPT_FILE: &str = "sign_in.json";
@@ -23,22 +19,6 @@ pub(crate) struct Attempt {
     pub(crate) redirect: String,
 }
 
-/// The account kept so that a person signs in once per computer. It has no `Debug`, so
-/// that the refresh token, email and name are never printed by accident.
-#[derive(Serialize, Deserialize)]
-struct Kept {
-    /// The token that keeps the person signed in.
-    refresh_token: String,
-    /// The account's id as the sign-in service gives it.
-    id: String,
-    /// The account's email address, when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    email: Option<String>,
-    /// The account's name, when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-}
-
 /// What the sign-in state holds now.
 struct State {
     /// How signing in stands now.
@@ -46,7 +26,7 @@ struct State {
     /// The attempt that waits for the browser, if one does.
     attempt: Option<Attempt>,
     /// The kept account, when someone is signed in and it was read or written.
-    kept: Option<Kept>,
+    kept: Option<KeptAccount>,
 }
 
 /// The server's sign-in state.
@@ -65,16 +45,17 @@ impl SignIn {
     pub(crate) fn new(service: Option<SignInService>, folder: Option<PathBuf>) -> SignIn {
         let service = service.map(|service| Service::new(service.issuer, service.client));
         let kept = match (&service, &folder) {
-            (Some(_), Some(folder)) => read_kept(folder),
+            (Some(_), Some(folder)) => KeptAccount::load(folder.join(KEPT_FILE)),
             _ => None,
         };
         let standing = if service.is_none() {
             AccountStanding::NotAsked
         } else if let Some(kept) = &kept {
-            AccountStanding::SignedIn {
-                email: kept.email.clone(),
-                name: kept.name.clone(),
-            }
+            let (email, name) = kept
+                .account()
+                .map(|account| (account.email, account.name))
+                .unwrap_or((None, None));
+            AccountStanding::SignedIn { email, name }
         } else {
             AccountStanding::SignedOut { failed: None }
         };
@@ -154,107 +135,54 @@ impl SignIn {
         state.attempt.take()
     }
 
+    /// The kept account, when there is one.
+    pub(crate) fn kept(&self) -> Option<KeptAccount> {
+        self.state.lock().unwrap().kept.clone()
+    }
+
     /// Keeps the account and its refresh token in memory and in the workspace's folder.
-    pub(crate) fn keep(
-        &self,
-        refresh_token: String,
-        account: blank_account::Account,
-    ) -> std::io::Result<()> {
-        let kept = Kept {
-            refresh_token,
-            id: account.id,
-            email: account.email,
-            name: account.name,
-        };
-        let written = match &self.folder {
-            Some(folder) => write_kept(folder, &kept),
-            None => Ok(()),
-        };
-        self.state.lock().unwrap().kept = Some(kept);
-        written
+    pub(crate) fn keep(&self, refresh_token: String, account: Account) -> std::io::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        let kept = state.kept.clone().unwrap_or_else(|| match &self.folder {
+            Some(folder) => KeptAccount::at(folder.join(KEPT_FILE)),
+            None => KeptAccount::in_memory(),
+        });
+        state.kept = Some(kept.clone());
+        kept.keep(refresh_token, account)
     }
 
     /// The kept account, when there is one.
     pub(crate) fn account(&self) -> Option<blank_db::Account> {
-        self.state
-            .lock()
-            .unwrap()
-            .kept
-            .as_ref()
-            .map(|kept| blank_db::Account {
-                id: kept.id.clone(),
-                email: kept.email.clone(),
-                name: kept.name.clone(),
+        self.kept()
+            .and_then(|kept| kept.account())
+            .map(|account| blank_db::Account {
+                id: account.id,
+                email: account.email,
+                name: account.name,
             })
     }
 
     /// The kept account's refresh token, when there is one.
     pub(crate) fn refresh_token(&self) -> Option<String> {
-        self.state
-            .lock()
-            .unwrap()
-            .kept
-            .as_ref()
-            .map(|kept| kept.refresh_token.clone())
+        self.kept().and_then(|kept| kept.refresh_token())
     }
 
     /// Replaces the kept refresh token with `next` and writes the kept account again.
     pub(crate) fn replace_refresh(&self, next: &str) {
-        let mut state = self.state.lock().unwrap();
-        let Some(kept) = state.kept.as_mut() else {
-            return;
-        };
-        if kept.refresh_token == next {
-            return;
-        }
-        kept.refresh_token = next.to_string();
-        if let Some(folder) = &self.folder
-            && write_kept(folder, kept).is_err()
-        {
-            tracing::warn!("the kept account could not be written");
+        if let Some(kept) = self.kept() {
+            kept.replace_refresh(next);
         }
     }
 
     /// Forgets the kept account and the attempt that waits, and removes the kept file.
     pub(crate) fn forget(&self) {
-        {
+        let kept = {
             let mut state = self.state.lock().unwrap();
-            state.kept.take();
             state.attempt.take();
-        }
-        if let Some(folder) = &self.folder {
-            let path = folder.join(KEPT_FILE);
-            if let Err(error) = std::fs::remove_file(&path)
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                tracing::warn!("the kept account file could not be removed");
-            }
+            state.kept.take()
+        };
+        if let Some(kept) = kept {
+            kept.forget();
         }
     }
-}
-
-/// Reads the kept account from `folder`, or `None` when there is none that can be read.
-fn read_kept(folder: &Path) -> Option<Kept> {
-    let kept = KeptAccount::load(folder.join(KEPT_FILE))?;
-    let account = kept.account()?;
-    Some(Kept {
-        refresh_token: kept.refresh_token()?,
-        id: account.id,
-        email: account.email,
-        name: account.name,
-    })
-}
-
-/// Writes the kept account to `folder` whole, through a file only its owner can read, and
-/// replaces any earlier one whole.
-fn write_kept(folder: &Path, kept: &Kept) -> std::io::Result<()> {
-    let store = KeptAccount::at(folder.join(KEPT_FILE));
-    store.keep(
-        kept.refresh_token.clone(),
-        blank_account::Account {
-            id: kept.id.clone(),
-            email: kept.email.clone(),
-            name: kept.name.clone(),
-        },
-    )
 }
