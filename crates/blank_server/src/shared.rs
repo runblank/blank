@@ -46,15 +46,15 @@ pub(crate) const KEPT_TURNS: u32 = 8;
 const QUIET_AFTER: Duration = Duration::from_secs(180);
 
 /// What the server knows of a running turn's signs of life.
-struct Signs {
+pub(crate) struct Signs {
     /// When the AI last showed a sign of life, on a clock that cannot jump.
-    last: Instant,
+    pub(crate) last: Instant,
     /// The same time on the wall clock, in seconds since 1970 (UTC).
-    at: u64,
+    pub(crate) at: u64,
     /// How many calls to Blank's tools from the turn's session are open now.
-    open: usize,
+    pub(crate) open: usize,
     /// Wakes whoever judges the turn's silence when a sign of life comes.
-    woken: Arc<Notify>,
+    pub(crate) woken: Arc<Notify>,
 }
 
 /// Whether a turn that last showed life at `last` is quiet at `now`, with `open` calls to
@@ -160,8 +160,6 @@ pub(crate) struct Shared {
     workspace: RwLock<Workspace>,
     /// The day the app was last told, as Today's title says it. `None` until it asked.
     day: Mutex<Option<String>>,
-    /// What the server knows of the signs of life of the turns that run, by turn id.
-    signs: Mutex<HashMap<i64, Signs>>,
     /// How each offered AI stands, as the last look found it. An AI is missing until it
     /// was looked at.
     ais: Mutex<HashMap<String, AiStanding>>,
@@ -229,7 +227,6 @@ impl Shared {
             page_on_another_computer,
             workspace: RwLock::new(Workspace::Opening),
             day: Mutex::new(None),
-            signs: Mutex::new(HashMap::new()),
             ais: Mutex::new(HashMap::new()),
             looking: Mutex::new(false),
             look_cond: Condvar::new(),
@@ -1375,13 +1372,13 @@ impl Shared {
             open: 0,
             woken: woken.clone(),
         };
-        self.signs.lock().unwrap().insert(turn, signs);
+        self.local.signs.lock().unwrap().insert(turn, signs);
         woken
     }
 
     /// Stops watching the silence of the turn with this id once it is over.
     pub(crate) fn end_silence(&self, turn: i64) {
-        self.signs.lock().unwrap().remove(&turn);
+        self.local.signs.lock().unwrap().remove(&turn);
     }
 
     /// Notes a sign of life from the turn's AI: every event its session tells, and every
@@ -1413,7 +1410,7 @@ impl Shared {
             if known.state != TurnState::Running {
                 return;
             }
-            let mut all = self.signs.lock().unwrap();
+            let mut all = self.local.signs.lock().unwrap();
             let Some(signs) = all.get_mut(&turn) else {
                 return;
             };
@@ -1438,7 +1435,7 @@ impl Shared {
         if known.state != TurnState::Running || known.quiet.is_some() {
             return None;
         }
-        let signs = self.signs.lock().unwrap();
+        let signs = self.local.signs.lock().unwrap();
         let signs = signs.get(&turn)?;
         if signs.open > 0 {
             None
@@ -1458,7 +1455,7 @@ impl Shared {
             if known.state != TurnState::Running || known.quiet.is_some() {
                 return;
             }
-            let all = self.signs.lock().unwrap();
+            let all = self.local.signs.lock().unwrap();
             let Some(signs) = all.get(&turn) else {
                 return;
             };

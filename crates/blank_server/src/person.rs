@@ -40,6 +40,8 @@ pub(crate) struct Person {
     /// The work asked of the AI, as the app is told it: what is not over and the last of
     /// what is, oldest first.
     pub(crate) turns: Mutex<Vec<Turn>>,
+    /// What the server knows of the signs of life of the turns that run, by turn id.
+    pub(crate) signs: Mutex<HashMap<i64, crate::shared::Signs>>,
     /// The changes that passed their trial, kept for a short time.
     tried: TriedChanges,
 }
@@ -56,6 +58,7 @@ impl Person {
             pictures: Mutex::new(HashMap::new()),
             next_picture: AtomicU64::new(1),
             turns: Mutex::new(Vec::new()),
+            signs: Mutex::new(HashMap::new()),
             tried: TriedChanges::new(),
         }
     }
