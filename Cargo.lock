@@ -715,6 +715,7 @@ name = "blank_client"
 version = "0.1.0-beta.1"
 dependencies = [
  "anyhow",
+ "blank_account",
  "blank_protocol",
  "futures-util",
  "rand 0.10.5",
