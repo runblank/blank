@@ -22,8 +22,9 @@ use gpui::{
 
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Button, PickChoice, PickList, PickListEvent, RowMenu, RowMenuEvent, RowMenuItem, Segmented,
-    SegmentedEvent, TextInput, TextInputEvent, TextStyles, WorkingRing, WorkingRingSize, icons,
+    Button, Mark, MarkKind, PickChoice, PickList, PickListEvent, RowMenu, RowMenuEvent,
+    RowMenuItem, Segmented, SegmentedEvent, TextInput, TextInputEvent, TextStyles, WorkingRing,
+    WorkingRingSize, icons,
 };
 
 use crate::actions::{FormActivate, MoveDown, MoveUp};
@@ -2789,4 +2790,99 @@ fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs() as i64)
+}
+
+impl crate::settings::SettingsView {
+    /// The `Your AI` row a teammate on Cloud sees: the AI's name and one line, with no
+    /// buttons and no choices.
+    pub fn teammate_ai_row(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let base = || {
+            div()
+                .flex_none()
+                .flex()
+                .items_start()
+                .gap(px(12.0))
+                .min_h(px(68.0))
+                .py(px(14.0))
+                .px(px(26.0))
+                .border_b_1()
+                .border_color(colors.line)
+        };
+        if !self.values().connected {
+            return base().child(
+                div()
+                    .pl(px(24.0))
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child("Blank is not connected to its workspace, so it cannot check your AI."),
+            );
+        }
+        let Some(ai) = self.values().ai.as_ref() else {
+            return base()
+                .child(WorkingRing::new(WorkingRingSize::Small))
+                .child(
+                    div()
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child("Checking your AI."),
+                );
+        };
+        let ready = ai.state == AiState::Ready;
+        let line = if ready {
+            "Connected and ready.".to_string()
+        } else {
+            "Not connected yet. The owner can connect it.".to_string()
+        };
+        let mark = if ready {
+            Mark::new(MarkKind::Check)
+        } else {
+            Mark::new(MarkKind::Look)
+        };
+        let mut line1 = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_strong()
+                    .text_color(colors.ink)
+                    .child(ai.name.clone()),
+            );
+        if let Some(version) = ai.version.as_deref().filter(|version| !version.is_empty()) {
+            line1 = line1.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(format!("Version {version}")),
+            );
+        }
+        base()
+            .child(crate::ai_logo::ai_logo(
+                self.in_use_adapter().unwrap_or_default(),
+                px(22.0),
+                colors,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(line1)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(mark)
+                            .child(div().text_body().text_color(colors.ink).child(line)),
+                    ),
+            )
+    }
 }

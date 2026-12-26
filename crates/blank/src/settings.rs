@@ -706,7 +706,7 @@ impl SettingsView {
     }
 
     /// The adapter name of the AI in use.
-    fn in_use_adapter(&self) -> Option<&str> {
+    pub(crate) fn in_use_adapter(&self) -> Option<&str> {
         self.chosen
             .as_deref()
             .or_else(|| self.offered.first().map(|ai| ai.adapter.as_str()))
@@ -1351,6 +1351,9 @@ impl SettingsView {
                 .border_color(colors.line)
         };
 
+        if self.cloud.on_cloud() && !self.cloud.is_owner() {
+            return self.teammate_ai_row(cx);
+        }
         if !self.values.connected {
             return base().child(
                 div()
