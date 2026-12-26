@@ -333,6 +333,18 @@ fn create_private(path: &Path) -> Result<File, CopyError> {
         .map_err(|error| CopyError::Failed(format!("create a temporary file: {error}")))
 }
 
+fn create_private_dir(path: &Path) -> Result<(), CopyError> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(path)
+        .map_err(|error| CopyError::Failed(format!("create a temporary folder: {error}")))
+}
+
 struct RemoveOnDrop(PathBuf);
 
 impl Drop for RemoveOnDrop {
@@ -980,20 +992,13 @@ pub fn unpack_copy(
 ) -> Result<CopyManifest, CopyError> {
     let manifest = read_copy_manifest(copy_path)?;
     check_stop(stop)?;
-    fs::create_dir(folder).map_err(|error| {
-        CopyError::Failed(format!(
-            "create the building folder {}: {error}",
-            folder.display()
-        ))
-    })?;
+    create_private_dir(folder)?;
     let result = (|| {
         let file = File::open(copy_path).map_err(|error| bad(format!("open the copy: {error}")))?;
         let mut archive = tar::Archive::new(GzDecoder::new(file));
         let meta = folder.join(".copy");
-        fs::create_dir(&meta)
-            .map_err(|e| CopyError::Failed(format!("make the building folder: {e}")))?;
-        fs::create_dir(folder.join("files"))
-            .map_err(|e| CopyError::Failed(format!("make the building folder: {e}")))?;
+        create_private_dir(&meta)?;
+        create_private_dir(&folder.join("files"))?;
         let total = manifest.files.count;
         progress(CopyProgress::Files { done: 0, total });
         let mut phase = 0u8;
@@ -1662,6 +1667,88 @@ fn check_destination(workspace: &Path) -> Result<(), CopyError> {
     }
 }
 
+/// Flushes every file under `root` to disk, except the database's own folder, which
+/// `initdb --sync-only` flushes.
+fn sync_files(root: &Path, stop: &CopyStop) -> Result<(), CopyError> {
+    fn sync_dir(dir: &Path, stop: &CopyStop) -> Result<(), CopyError> {
+        check_stop(stop)?;
+        let mut entries = fs::read_dir(dir)
+            .and_then(|listing| listing.collect::<Result<Vec<_>, _>>())
+            .map_err(|error| CopyError::Failed(format!("read the restored files: {error}")))?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let kind = entry
+                .file_type()
+                .map_err(|error| CopyError::Failed(format!("look at a restored file: {error}")))?;
+            if kind.is_dir() {
+                sync_dir(&path, stop)?;
+            } else if kind.is_file() {
+                let file = File::open(&path).map_err(|error| {
+                    CopyError::Failed(format!("open a restored file to flush it: {error}"))
+                })?;
+                file.sync_all().map_err(|error| {
+                    CopyError::Failed(format!("flush a restored file to disk: {error}"))
+                })?;
+            }
+        }
+        if let Ok(dir) = File::open(dir) {
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    }
+    let entries = fs::read_dir(root)
+        .and_then(|listing| listing.collect::<Result<Vec<_>, _>>())
+        .map_err(|error| CopyError::Failed(format!("read the restored folder: {error}")))?;
+    for entry in entries {
+        check_stop(stop)?;
+        let kind = entry
+            .file_type()
+            .map_err(|error| CopyError::Failed(format!("look at the restored folder: {error}")))?;
+        if kind.is_dir() {
+            if entry.file_name() == "data" {
+                continue;
+            }
+            sync_dir(&entry.path(), stop)?;
+        } else if kind.is_file() {
+            let file = File::open(entry.path()).map_err(|error| {
+                CopyError::Failed(format!("open a restored file to flush it: {error}"))
+            })?;
+            file.sync_all().map_err(|error| {
+                CopyError::Failed(format!("flush a restored file to disk: {error}"))
+            })?;
+        }
+    }
+    if let Ok(dir) = File::open(root) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+fn flush_restored(staging: &Path, install_dir: &Path, stop: &CopyStop) -> Result<(), CopyError> {
+    let bin = pg_bin_dir(install_dir)?;
+    let mut sync = Command::new(bin.join("initdb"));
+    sync.arg("--sync-only")
+        .arg("-D")
+        .arg(staging.join("data"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = run_program(sync, Some(stop), "flush the restored database")?;
+    if !out.status.success() {
+        return Err(CopyError::Failed(format!(
+            "flush the restored database failed: {}",
+            why(&out)
+        )));
+    }
+    sync_files(staging, stop)?;
+    if let Some(parent) = staging.parent().filter(|p| !p.as_os_str().is_empty())
+        && let Ok(dir) = File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
 /// Brings a copy back into a workspace folder that does not exist or is empty.
 pub fn restore_copy(
     copy_path: &Path,
@@ -1681,6 +1768,8 @@ pub fn restore_copy(
     check_stop(stop)?;
     fs::remove_dir_all(staging.join(".copy"))
         .map_err(|error| CopyError::Failed(format!("clean the building folder: {error}")))?;
+    flush_restored(&staging, install_dir, stop)?;
+    check_stop(stop)?;
     check_destination(workspace)?;
     if workspace.exists() {
         fs::remove_dir(workspace)
@@ -1688,6 +1777,11 @@ pub fn restore_copy(
     }
     fs::rename(&staging, workspace)
         .map_err(|error| CopyError::Failed(format!("move the workspace into place: {error}")))?;
+    if let Some(parent) = workspace.parent().filter(|p| !p.as_os_str().is_empty())
+        && let Ok(dir) = File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
     Ok(manifest)
 }
 
