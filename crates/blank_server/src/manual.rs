@@ -18,6 +18,13 @@ const PEOPLE_CLOUD: &str = concat!(
     "\n",
     include_str!("../manual/people_cloud.md")
 );
+/// The page about files: the same wherever Blank runs, then what is different on a machine.
+const FILES_HERE: &str = include_str!("../manual/files.md");
+const FILES_CLOUD: &str = concat!(
+    include_str!("../manual/files.md"),
+    "\n",
+    include_str!("../manual/files_cloud.md")
+);
 /// The manual's topics, by name.
 const TOPICS: [(&str, &str); 12] = [
     ("lists", include_str!("../manual/lists.md")),
@@ -31,7 +38,7 @@ const TOPICS: [(&str, &str); 12] = [
     ("pages", include_str!("../manual/pages.md")),
     ("actions", include_str!("../manual/actions.md")),
     ("people", include_str!("../manual/people.md")),
-    ("files", include_str!("../manual/files.md")),
+    ("files", FILES_HERE),
 ];
 
 /// Where the manual begins.
@@ -52,6 +59,9 @@ pub(crate) fn topic(name: &str, on_machine: bool) -> Option<&'static str> {
         } else {
             PEOPLE_HERE
         });
+    }
+    if name.eq_ignore_ascii_case("files") {
+        return Some(if on_machine { FILES_CLOUD } else { FILES_HERE });
     }
     TOPICS
         .iter()
