@@ -413,6 +413,12 @@ static STATE: LazyLock<Mutex<Global>> = LazyLock::new(|| {
     })
 });
 static CHANGED: AtomicU64 = AtomicU64::new(0);
+static WAKE: AtomicU64 = AtomicU64::new(0);
+
+/// Wakes sends waiting on a broken line to try again now.
+pub fn retry_now() {
+    WAKE.fetch_add(1, Ordering::SeqCst);
+}
 
 /// Locks the shared state even when a panic left it poisoned.
 fn lock() -> MutexGuard<'static, Global> {
@@ -633,11 +639,7 @@ struct Upload {
 /// Records how one send ended.
 pub fn finish_upload(file: &CloudFile, result: UploadResult) {
     let mut state = lock();
-    let upload = state.uploads.entry(file.value.clone()).or_default();
-    upload.seq = upload.seq.wrapping_add(1);
-    upload.result = Some(result);
-    upload.offline_since = None;
-    upload.running = false;
+    finish_locked(&mut state, file, result);
 }
 
 /// Starts sending an opened copy that still has unsent changes.
@@ -696,8 +698,9 @@ fn upload_failure(error: &WebError) -> Option<UploadResult> {
 
 /// Runs one file's send until the machine has the newest copy or the attempt fails.
 fn upload_worker(file: CloudFile, epoch: u64, stop: Stop) {
+    let mut attempts = 0usize;
     loop {
-        {
+        let (meta, sent_revision) = {
             let state = lock();
             let still = !stop.is_stopped()
                 && state.epoch == epoch
@@ -708,19 +711,25 @@ fn upload_worker(file: CloudFile, epoch: u64, stop: Stop) {
             if !still {
                 return;
             }
-        }
-        let meta = read_meta(&file.data);
-        let Some(version) = meta.version.clone().filter(|_| meta.unsent) else {
+            (
+                read_meta(&file.data),
+                state.revisions.get(&file.value).copied().unwrap_or(0),
+            )
+        };
+        if !meta.unsent {
             finish_upload(&file, UploadResult::Other);
+            return;
+        }
+        let Some(version) = meta.version.clone() else {
+            finish_failed(&file, UploadResult::Other);
             return;
         };
         let Some(request) =
             upload_request(&file, &version).map(|request| request.stop(stop.clone()))
         else {
-            finish_upload(&file, UploadResult::Other);
+            finish_failed(&file, UploadResult::Other);
             return;
         };
-        let sent_revision = revision_of(&file.value);
         let answer = blank_client::block_on(async { file.machine.send(request).await });
         if stop.is_stopped() {
             return;
@@ -734,23 +743,28 @@ fn upload_worker(file: CloudFile, epoch: u64, stop: Stop) {
                     .and_then(|value| value.as_str())
                     .map(str::to_string)
                 else {
-                    finish_upload(&file, UploadResult::Other);
+                    finish_failed(&file, UploadResult::Other);
                     return;
                 };
-                let newer = revision_of(&file.value) > sent_revision;
+                let mut state = lock();
+                let revision = state.revisions.get(&file.value).copied().unwrap_or(0);
+                let newer = revision > sent_revision;
                 let mut next = read_meta(&file.data);
                 next.version = Some(new_version.clone());
                 next.opened = now_secs();
                 next.at = Some(file.at.clone());
+                next.value = Some(file.value.clone());
                 next.unsent = newer;
                 if write_meta(&file.data, &next).is_err() {
-                    finish_upload(&file, UploadResult::Other);
+                    finish_locked(&mut state, &file, UploadResult::Other);
                     return;
                 }
                 if newer {
+                    drop(state);
                     continue;
                 }
-                finish_upload(
+                finish_locked(
+                    &mut state,
                     &file,
                     UploadResult::Done {
                         version: new_version,
@@ -760,14 +774,25 @@ fn upload_worker(file: CloudFile, epoch: u64, stop: Stop) {
             }
             Err(error) => match upload_failure(&error) {
                 None => {
+                    let wake = WAKE.load(Ordering::SeqCst);
+                    let wait = match &error {
+                        WebError::Starting { retry_after } => {
+                            Duration::from_secs((*retry_after).max(1))
+                        }
+                        _ => {
+                            const RETRY_SECS: [u64; 4] = [1, 2, 5, 15];
+                            let wait = RETRY_SECS[attempts.min(RETRY_SECS.len() - 1)];
+                            attempts = attempts.saturating_add(1);
+                            Duration::from_secs(wait)
+                        }
+                    };
                     lock()
                         .uploads
                         .entry(file.value.clone())
                         .or_default()
                         .offline_since
                         .get_or_insert_with(Instant::now);
-                    sleep_watching(&stop, Duration::from_secs(1));
-                    if stop.is_stopped() {
+                    if sleep_watching(&stop, wait, wake) {
                         return;
                     }
                 }
@@ -780,11 +805,21 @@ fn upload_worker(file: CloudFile, epoch: u64, stop: Stop) {
     }
 }
 
+/// Sets how one send ended while its state is held.
+fn finish_locked(state: &mut Global, file: &CloudFile, result: UploadResult) {
+    let upload = state.uploads.entry(file.value.clone()).or_default();
+    upload.seq = upload.seq.wrapping_add(1);
+    upload.result = Some(result);
+    upload.offline_since = None;
+    upload.running = false;
+}
+
 /// Puts a copy whose save failed into Downloads with ` (your version)` and stops sending
 /// it. When Downloads cannot take it, the copy stays marked unsent.
 fn finish_failed(file: &CloudFile, result: UploadResult) {
+    let mut state = lock();
     if save_yours(&file.data, &file.name).is_err() {
-        finish_upload(file, UploadResult::Other);
+        finish_locked(&mut state, file, UploadResult::Other);
         return;
     }
     let mut next = read_meta(&file.data);
@@ -792,19 +827,28 @@ fn finish_failed(file: &CloudFile, result: UploadResult) {
     next.unsent = false;
     next.opened = now_secs();
     next.at = Some(file.at.clone());
-    if write_meta(&file.data, &next).is_err() {
-        finish_upload(file, UploadResult::Other);
-        return;
-    }
-    finish_upload(file, result);
+    next.value = Some(file.value.clone());
+    let result = if write_meta(&file.data, &next).is_err() {
+        UploadResult::Other
+    } else {
+        result
+    };
+    finish_locked(&mut state, file, result);
 }
 
-/// Sleeps for `wait`, stopping early when `stop` is asked.
-fn sleep_watching(stop: &Stop, wait: Duration) {
+/// Sleeps for `wait`, stopping early when `stop` is asked or `retry_now` wakes the line.
+fn sleep_watching(stop: &Stop, wait: Duration, wake: u64) -> bool {
     let end = Instant::now() + wait;
-    while Instant::now() < end && !stop.is_stopped() {
+    while Instant::now() < end {
+        if stop.is_stopped() {
+            return true;
+        }
+        if WAKE.load(Ordering::SeqCst) != wake {
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
+    stop.is_stopped()
 }
 
 /// Stops every send and forgets it, leaving each unsent copy as it is.
