@@ -1399,3 +1399,90 @@ impl Machine {
         }
     }
 }
+
+/// Asks a plain address with no pass and no cookie, for the store. It resumes after a
+/// break and checks the SHA-256 when the caller knows it.
+pub async fn fetch_plain(address: &str, request: Fetch) -> Result<Fetched, WebError> {
+    let stop = request.stop.clone();
+    let mut guard = StopGuard::new(stop);
+    let address = address.to_string();
+    let result = in_thread("blank-web", move || {
+        let runtime = runtime()?;
+        let url = reqwest::Url::parse(&address).map_err(|_| WebError::NoConnection)?;
+        if !allowed(url.as_str()) {
+            return Err(WebError::NoConnection);
+        }
+        runtime.block_on(fetch_plain_async(url, request))
+    })
+    .await;
+    guard.disarm();
+    result.unwrap_or(Err(WebError::Other))
+}
+
+/// Fetches a plain address with no pass and no cookie, resuming after a break.
+async fn fetch_plain_async(url: reqwest::Url, request: Fetch) -> Result<Fetched, WebError> {
+    let client = async_client(request.timeouts)?;
+    let stop = request.stop.clone();
+    let mut download = Download::new(&request);
+    'tries: loop {
+        if stop.is_stopped() {
+            return Err(WebError::Stopped);
+        }
+        if download.last_gain.elapsed() >= download.stall {
+            return Err(WebError::NoConnection);
+        }
+        let before = download.best;
+        let mut builder = client.get(url.clone());
+        if download.offset > 0 {
+            builder = builder.header(RANGE, format!("bytes={}-", download.offset));
+        } else if let Some(tag) = &download.if_none_match {
+            builder = builder.header(IF_NONE_MATCH, tag);
+        }
+        let response = match wait_future(&stop, request.timeouts.silent, builder.send()).await {
+            Step::Done(Ok(response)) => response,
+            Step::Done(Err(_)) | Step::TimedOut => {
+                after_break(&mut download, &stop, before).await?;
+                continue 'tries;
+            }
+            Step::Stopped => return Err(WebError::Stopped),
+        };
+        let status = response.status().as_u16();
+        let usable = matches!(status, 200 | 206)
+            || (status == 304 && download.offset == 0)
+            || (status == 416 && download.offset > 0);
+        if !usable {
+            match read_answer(response, &stop, request.timeouts.silent).await {
+                Ok(_) => {
+                    return Err(WebError::Refused {
+                        status,
+                        code: String::new(),
+                    });
+                }
+                Err(error) => {
+                    recover_fetch(&mut download, &stop, before, error).await?;
+                    continue 'tries;
+                }
+            }
+        }
+        let plan = download.prepare(status, response.headers())?;
+        let outcome = match plan {
+            Prepare::Unchanged { etag } => return Ok(Fetched::Unchanged { etag }),
+            Prepare::Again => continue 'tries,
+            Prepare::Whole { total } => download.take_body(response, total).await?,
+            Prepare::Part { bytes } => download.take_body(response, bytes).await?,
+        };
+        match outcome {
+            Try::Done => {
+                return Ok(Fetched::Saved {
+                    etag: download.etag.clone(),
+                    bytes: download.total.unwrap_or(download.offset),
+                });
+            }
+            Try::Continue => continue 'tries,
+            Try::Break => {
+                after_break(&mut download, &stop, before).await?;
+                continue 'tries;
+            }
+        }
+    }
+}
