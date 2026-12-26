@@ -295,3 +295,33 @@ impl Database {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn taken(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|name| (*name).to_string()).collect()
+    }
+
+    #[test]
+    fn login_names_come_from_the_email() {
+        let none = taken(&[]);
+        assert_eq!(login_name("Sam@x.co", &none), "sam");
+        assert_eq!(login_name("o'neil+test@x.co", &none), "o_neil_test");
+        assert_eq!(login_name("123@x.co", &none), "u_123");
+        assert_eq!(login_name("!!!@x.co", &none), "u____");
+        assert_eq!(login_name("admin@x.co", &none), "admin_2");
+        assert_eq!(login_name("ai@x.co", &none), "ai_2");
+        assert_eq!(login_name("pg_x@x.co", &none), "u_pg_x");
+        assert_eq!(login_name("blanky@x.co", &none), "u_blanky");
+        assert_eq!(login_name("public@x.co", &taken(&["public"])), "public_2");
+        assert_eq!(login_name("sam@x.co", &taken(&["sam"])), "sam_2");
+        assert_eq!(login_name("sam@x.co", &taken(&["sam", "sam_2"])), "sam_3");
+        let long = format!("{}@x.co", "a".repeat(80));
+        assert_eq!(login_name(&long, &none), "a".repeat(40));
+        let mut names = HashSet::new();
+        names.insert("a".repeat(40));
+        assert_eq!(login_name(&long, &names), format!("{}_2", "a".repeat(38)));
+    }
+}
