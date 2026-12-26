@@ -1,10 +1,14 @@
 //! Starting and ending the AI's programs, and the login they run as on a machine.
 
 use std::{
+    ffi::OsString,
     io::Read,
     path::{Path, PathBuf},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -31,8 +35,10 @@ struct Config {
 }
 
 struct AiUser {
-    home: PathBuf,
-    folder: PathBuf,
+    name: String,
+    home: Option<PathBuf>,
+    folder: Option<PathBuf>,
+    broken: AtomicBool,
 }
 
 /// Tells this process which login the AI's programs run as. Called once, when a machine's
@@ -47,31 +53,45 @@ pub fn run_as(user: Option<&str>) {
         Ok(home) => {
             let folder = home.join("blank");
             match make_work_folder(name, &folder) {
-                Ok(()) => Some(AiUser { home, folder }),
+                Ok(()) => AiUser {
+                    name: name.to_string(),
+                    home: Some(home),
+                    folder: Some(folder),
+                    broken: AtomicBool::new(false),
+                },
                 Err(why) => {
                     complain(name, &why);
-                    None
+                    broken_user(name)
                 }
             }
         }
         Err(why) => {
             complain(name, &why);
-            None
+            broken_user(name)
         }
     };
-    let _ = CONFIG.set(Config { user });
+    let _ = CONFIG.set(Config { user: Some(user) });
+}
+
+fn broken_user(name: &str) -> AiUser {
+    AiUser {
+        name: name.to_string(),
+        home: None,
+        folder: None,
+        broken: AtomicBool::new(true),
+    }
 }
 
 /// The folder of the AI user's own where its programs start, when they run as that user.
 pub fn ai_folder() -> Option<PathBuf> {
-    CONFIG.get()?.user.as_ref().map(|user| user.folder.clone())
+    CONFIG.get()?.user.as_ref()?.folder.clone()
 }
 
 /// The home folder the AI's programs are started with: the AI user's on a machine, or the
 /// server's own on a person's computer.
 pub(crate) fn home() -> Option<PathBuf> {
     if let Some(user) = CONFIG.get().and_then(|config| config.user.as_ref()) {
-        return Some(user.home.clone());
+        return user.home.clone();
     }
     std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
@@ -101,6 +121,9 @@ pub(crate) struct Pipes {
 
 /// Starts `command`, which leads a group of its own on Unix.
 pub(crate) fn start(mut command: Command, pipes: Pipes) -> std::io::Result<Running> {
+    if let Some(user) = CONFIG.get().and_then(|config| config.user.as_ref()) {
+        return start_as_user(user, command, pipes);
+    }
     command
         .stdin(pipes.stdin)
         .stdout(pipes.stdout)
@@ -121,6 +144,104 @@ pub(crate) fn start(mut command: Command, pipes: Pipes) -> std::io::Result<Runni
         #[cfg(unix)]
         group,
     })
+}
+
+/// Starts `command` as the AI user, with only the environment that user's programs get.
+fn start_as_user(user: &AiUser, command: Command, pipes: Pipes) -> std::io::Result<Running> {
+    let (Some(home), Some(folder)) = (&user.home, &user.folder) else {
+        return Err(not_set_up());
+    };
+    if user.broken.load(Ordering::Acquire) {
+        return Err(not_set_up());
+    }
+    let folder = command.get_current_dir().unwrap_or(folder);
+    let program = PathBuf::from(command.get_program());
+    let args: Vec<OsString> = command.get_args().map(OsString::from).collect();
+    let mut envs: Vec<OsString> = Vec::new();
+    for (name, value) in command.get_envs() {
+        let Some(value) = value else {
+            continue;
+        };
+        let name_text = name.to_string_lossy();
+        if matches!(name_text.as_ref(), "HOME" | "PATH" | "LANG" | "TZ") {
+            continue;
+        }
+        let mut assignment = OsString::new();
+        assignment.push(name);
+        assignment.push("=");
+        assignment.push(value);
+        envs.push(assignment);
+    }
+    let mut wrapped = sudo(&user.name);
+    wrapped
+        .arg("/usr/bin/env")
+        .arg("-i")
+        .arg("-C")
+        .arg(folder)
+        .arg(format!("HOME={}", home.display()))
+        .arg(format!("PATH={}", program_path(home, &program)))
+        .arg(format!("LANG={}", env_or("LANG", "C.UTF-8")))
+        .arg(format!("TZ={}", env_or("TZ", "UTC")))
+        .args(envs)
+        .arg(&program)
+        .args(args)
+        .stdin(pipes.stdin)
+        .stdout(pipes.stdout)
+        .stderr(pipes.stderr);
+    #[cfg(unix)]
+    let (child, group) = {
+        use std::os::unix::process::CommandExt;
+        wrapped.process_group(0);
+        let child = match wrapped.spawn() {
+            Ok(child) => child,
+            Err(error) => return start_failed(user, error),
+        };
+        let group = child.id() as i32;
+        (child, group)
+    };
+    #[cfg(not(unix))]
+    let child = match wrapped.spawn() {
+        Ok(child) => child,
+        Err(error) => return start_failed(user, error),
+    };
+    Ok(Running {
+        child,
+        exited: None,
+        #[cfg(unix)]
+        group,
+    })
+}
+
+/// Notes that the AI user's programs could not be started and gives the failure.
+fn start_failed(user: &AiUser, error: std::io::Error) -> std::io::Result<Running> {
+    user.broken.store(true, Ordering::Release);
+    complain(&user.name, &format!("sudo could not be started: {error}"));
+    Err(not_set_up())
+}
+
+fn not_set_up() -> std::io::Error {
+    std::io::Error::other("the machine is not set up right")
+}
+
+/// The plain search path an AI user's program gets: its own `.local/bin` first, then the
+/// program's own folder, then the places for everybody.
+fn program_path(home: &Path, program: &Path) -> String {
+    let mut folders = vec![home.join(".local/bin")];
+    if let Some(folder) = program.parent() {
+        folders.push(folder.to_path_buf());
+    }
+    for place in ["/usr/local/bin", "/usr/bin", "/bin"] {
+        folders.push(PathBuf::from(place));
+    }
+    folders
+        .iter()
+        .map(|folder| folder.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+fn env_or(name: &str, fallback: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| fallback.to_string())
 }
 
 impl Running {
