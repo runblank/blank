@@ -864,7 +864,7 @@ impl Store {
 
     /// Goes where the Cloud service says this account belongs, when it belongs on Cloud.
     fn consider_me(&mut self, cx: &mut Context<Self>) {
-        if self.is_on_cloud() || self.cloud.switching {
+        if self.is_on_cloud() || self.cloud.switching || self.has_move_run() {
             return;
         }
         let Some(me) = self.cloud.me_answer.clone() else {
