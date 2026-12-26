@@ -1544,7 +1544,6 @@ fn restore_database(
     Ok(())
 }
 
-#[allow(dead_code)]
 enum Tok {
     Word(String),
     Str(String),
@@ -1661,6 +1660,92 @@ fn sql_statements(sql: &str) -> Result<Vec<Vec<Tok>>, CopyError> {
     Ok(out)
 }
 
+fn role_bad() -> CopyError {
+    bad("roles.sql is not a copy this Blank reads")
+}
+
+fn check_role_name(name: &str) -> Result<(), CopyError> {
+    if name.to_ascii_lowercase().starts_with("pg_") || name == "blank_restore" {
+        Err(role_bad())
+    } else {
+        Ok(())
+    }
+}
+
+fn take_word(tokens: &[Tok], at: &mut usize, word: &str) -> Result<(), CopyError> {
+    if tokens.get(*at).is_some_and(|token| token.keyword(word)) {
+        *at += 1;
+        Ok(())
+    } else {
+        Err(role_bad())
+    }
+}
+
+fn take_string(tokens: &[Tok], at: &mut usize) -> Result<String, CopyError> {
+    if let Some(Tok::Str(text)) = tokens.get(*at) {
+        *at += 1;
+        Ok(text.clone())
+    } else {
+        Err(role_bad())
+    }
+}
+
+fn role_attrs(tokens: &[Tok], at: &mut usize, allow_super: bool) -> Result<String, CopyError> {
+    let mut out = Vec::new();
+    while *at < tokens.len() {
+        if matches!(tokens[*at], Tok::Punct(',')) {
+            *at += 1;
+            continue;
+        }
+        let Tok::Word(word) = &tokens[*at] else {
+            return Err(role_bad());
+        };
+        let word = word.to_ascii_uppercase();
+        *at += 1;
+        match word.as_str() {
+            "NOSUPERUSER" | "NOCREATEDB" | "NOCREATEROLE" | "NOREPLICATION" | "INHERIT"
+            | "NOINHERIT" | "CREATEROLE" | "LOGIN" | "NOLOGIN" | "BYPASSRLS" | "NOBYPASSRLS" => {
+                out.push(word);
+            }
+            "SUPERUSER" | "CREATEDB" | "REPLICATION" if allow_super => out.push(word),
+            "CONNECTION" => {
+                take_word(tokens, at, "LIMIT")?;
+                let Some(Tok::Num(limit)) = tokens.get(*at) else {
+                    return Err(role_bad());
+                };
+                *at += 1;
+                out.push(format!("CONNECTION LIMIT {limit}"));
+            }
+            "VALID" => {
+                take_word(tokens, at, "UNTIL")?;
+                let until = take_string(tokens, at)?;
+                out.push(format!("VALID UNTIL {}", crate::quote_literal(&until)));
+            }
+            _ => return Err(role_bad()),
+        }
+    }
+    if out.is_empty() {
+        return Err(role_bad());
+    }
+    Ok(out.join(" "))
+}
+
+fn check_role_attributes(statements: &[Vec<Tok>]) -> Result<(), CopyError> {
+    for tokens in statements {
+        if tokens.len() > 3 && tokens[0].keyword("ALTER") && tokens[1].keyword("ROLE") {
+            let name = tokens[2].ident().ok_or_else(role_bad)?;
+            if name != "postgres" {
+                check_role_name(&name)?;
+            }
+            if tokens.get(3).is_some_and(|token| token.keyword("WITH")) {
+                let mut at = 4;
+                role_attrs(tokens, &mut at, name == "postgres")?;
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn verify_restored(
     port: u16,
     password: &str,
@@ -1677,6 +1762,7 @@ async fn verify_restored(
     let text = std::str::from_utf8(roles)
         .map_err(|_| CopyError::Mismatch("roles.sql is not UTF-8".to_string()))?;
     let statements = sql_statements(text)?;
+    check_role_attributes(&statements)?;
     let expected = parse_role_names(&statements)?;
     let actual: BTreeSet<String> =
         sqlx::query_scalar("SELECT rolname FROM pg_catalog.pg_roles WHERE oid >= 16384")
