@@ -4,10 +4,17 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use blank_db::{CopyError, CopyProgress, CopyStop, restore_copy};
 use sha2::{Digest, Sha256};
+
+use crate::moving_in::{self, Meta};
 
 /// The room kept free on the disk while a copy opens on a person's computer.
 pub const LOCAL_ROOM: u64 = 32 * 1024 * 1024;
@@ -179,5 +186,105 @@ pub fn update_phase_at(dir: &Path, id: &str, phase: &str) {
     {
         meta.phase = phase.to_string();
         let _ = crate::moving_in::save_meta(dir, &meta);
+    }
+}
+
+/// What came of getting a copy ready to open in place of the workspace on this computer.
+pub enum LocalOpen {
+    /// No copy is opening here.
+    None,
+    /// A copy is already open here.
+    Open,
+    /// The new workspace is in place and must be opened; the old one waits beside it.
+    Placed(Box<Meta>),
+    /// The copy could not be opened, with the code the app shows.
+    Failed(&'static str),
+}
+
+/// Unpacks the copy beside the workspace and puts it in the workspace's place.
+pub fn restore_local(
+    state_dir: &Path,
+    install_dir: &Path,
+    dir: &Path,
+    mut meta: Meta,
+) -> LocalOpen {
+    let copy = dir.join("copy");
+    if let Err(code) = moving_in::check_copy_file(&copy, &meta) {
+        moving_in::fail_meta(dir, &mut meta, code);
+        return LocalOpen::Failed(code);
+    }
+    let free = moving_in::free_bytes(dir).unwrap_or(u64::MAX);
+    if free <= LOCAL_ROOM {
+        moving_in::fail_meta(dir, &mut meta, "full");
+        return LocalOpen::Failed("full");
+    }
+    let stop = CopyStop::new();
+    let low = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicBool::new(false));
+    let monitor = {
+        let dir = dir.to_path_buf();
+        let stop = stop.clone();
+        let low = low.clone();
+        let done = done.clone();
+        std::thread::spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                if moving_in::free_bytes(&dir).is_some_and(|free| free < LOCAL_ROOM) {
+                    low.store(true, Ordering::SeqCst);
+                    stop.stop();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        })
+    };
+    let id = meta.id.clone();
+    let restored = restore_copy(
+        &copy,
+        &dir.join("prepared"),
+        install_dir,
+        free - LOCAL_ROOM,
+        &stop,
+        |progress| {
+            if matches!(progress, CopyProgress::Checking) {
+                update_phase_at(dir, &id, "checking");
+            }
+        },
+    );
+    done.store(true, Ordering::SeqCst);
+    let _ = monitor.join();
+    if let Err(error) = restored {
+        let code = if low.load(Ordering::SeqCst)
+            && matches!(error, CopyError::Stopped | CopyError::Failed(_))
+        {
+            "full"
+        } else {
+            moving_in::error_code(&error)
+        };
+        moving_in::fail_meta(dir, &mut meta, code);
+        return LocalOpen::Failed(code);
+    }
+    meta.phase = "ready".to_string();
+    meta.error = None;
+    if moving_in::save_meta(dir, &meta).is_err() {
+        return LocalOpen::Failed("failed");
+    }
+    match moving_in::recover(state_dir) {
+        Ok(Some(placed)) => {
+            ensure_app_files(dir, state_dir);
+            LocalOpen::Placed(Box::new(placed))
+        }
+        Ok(None) => {
+            let code = moving_in::load_meta(dir)
+                .ok()
+                .flatten()
+                .and_then(|current| current.error)
+                .map(|code| problem_code(&code))
+                .unwrap_or("failed");
+            LocalOpen::Failed(code)
+        }
+        Err(error) => {
+            tracing::error!(reason = %format!("{error:#}"), "a copy could not be put in place");
+            LocalOpen::Failed("failed")
+        }
     }
 }

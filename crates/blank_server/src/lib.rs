@@ -15,7 +15,7 @@ pub mod local_copy;
 pub mod machine;
 mod manual;
 mod mcp;
-mod moving_in;
+pub mod moving_in;
 mod night_ai;
 mod night_ai_run;
 mod packing;
