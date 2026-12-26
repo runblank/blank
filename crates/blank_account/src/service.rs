@@ -351,7 +351,7 @@ fn text_field(document: &serde_json::Value, name: &str) -> Result<String, Broken
 
 /// Whether an address may be spoken to: HTTPS, or plain HTTP to a stand-in on this
 /// computer.
-pub(crate) fn allowed(address: &str) -> bool {
+pub fn allowed(address: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(address) else {
         return false;
     };
