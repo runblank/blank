@@ -278,28 +278,28 @@ pub(crate) fn run(
     for name in crate::claude::STRIPPED {
         command.env_remove(name);
     }
-    if keep_input_open {
-        command.stdin(Stdio::piped());
-    } else {
-        command.stdin(Stdio::null());
-    }
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    command.process_group(0);
     crate::setup::add_program_folder(&mut command, program);
-    let mut child = match command.spawn() {
+    let stdin = if keep_input_open {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
+    let mut child = match crate::programs::start(
+        command,
+        crate::programs::Pipes {
+            stdin,
+            stdout: Stdio::piped(),
+            stderr: Stdio::piped(),
+        },
+    ) {
         Ok(child) => child,
         Err(_) => return SetupEnd::NotStarted,
     };
-    let group = child.id() as i32;
-    let held = if keep_input_open {
-        child.stdin.take()
-    } else {
-        None
-    };
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
+    let held = if keep_input_open { child.stdin() } else { None };
+    let stdout = child.stdout();
+    let stderr = child.stderr();
     if (keep_input_open && held.is_none()) || stdout.is_none() || stderr.is_none() {
-        end_group(&mut child, group);
+        child.end();
         return SetupEnd::NotStarted;
     }
     let _held = held;
@@ -312,7 +312,7 @@ pub(crate) fn run(
     let deadline = Instant::now() + wait;
     loop {
         if stop.stopped() {
-            end_group(&mut child, group);
+            child.end();
             return SetupEnd::Stopped;
         }
         match child.try_wait() {
@@ -325,12 +325,12 @@ pub(crate) fn run(
             }
             Ok(None) => {}
             Err(_) => {
-                end_group(&mut child, group);
+                child.end();
                 return SetupEnd::Failed;
             }
         }
         if Instant::now() >= deadline {
-            end_group(&mut child, group);
+            child.end();
             return SetupEnd::TookTooLong;
         }
         std::thread::sleep(STEP);

@@ -3,7 +3,7 @@
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    process::{Child, ChildStdout, Command, ExitStatus, Stdio},
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -13,6 +13,15 @@ const PROBE_WAIT: Duration = Duration::from_secs(5);
 
 /// How often asking waits for its program to end.
 const PROBE_STEP: Duration = Duration::from_millis(10);
+
+/// How long a program's group gets to end after it is asked politely.
+const GROUP_PATIENCE: Duration = Duration::from_secs(3);
+
+/// How often a program's group is checked for having ended.
+const GROUP_STEP: Duration = Duration::from_millis(25);
+
+/// How long a killed program's group gets to disappear.
+const KILL_PATIENCE: Duration = Duration::from_secs(2);
 
 /// The login this server runs the AI's programs as, when it is a machine's server.
 static CONFIG: OnceLock<Config> = OnceLock::new();
@@ -79,6 +88,8 @@ fn complain(user: &str, why: &str) {
 pub(crate) struct Running {
     child: Child,
     exited: Option<ExitStatus>,
+    #[cfg(unix)]
+    group: i32,
 }
 
 /// The pipes a program is started with.
@@ -88,21 +99,41 @@ pub(crate) struct Pipes {
     pub(crate) stderr: Stdio,
 }
 
-/// Starts `command`.
+/// Starts `command`, which leads a group of its own on Unix.
 pub(crate) fn start(mut command: Command, pipes: Pipes) -> std::io::Result<Running> {
     command
         .stdin(pipes.stdin)
         .stdout(pipes.stdout)
         .stderr(pipes.stderr);
+    #[cfg(unix)]
+    let (child, group) = {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+        let child = command.spawn()?;
+        let group = child.id() as i32;
+        (child, group)
+    };
+    #[cfg(not(unix))]
+    let child = command.spawn()?;
     Ok(Running {
-        child: command.spawn()?,
+        child,
         exited: None,
+        #[cfg(unix)]
+        group,
     })
 }
 
 impl Running {
+    pub(crate) fn stdin(&mut self) -> Option<ChildStdin> {
+        self.child.stdin.take()
+    }
+
     pub(crate) fn stdout(&mut self) -> Option<ChildStdout> {
         self.child.stdout.take()
+    }
+
+    pub(crate) fn stderr(&mut self) -> Option<ChildStderr> {
+        self.child.stderr.take()
     }
 
     pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
@@ -116,18 +147,75 @@ impl Running {
         Ok(status)
     }
 
-    /// Ends the program and waits a little for it to be collected.
+    /// Ends the program and its whole group: politely first, then for good, and never waits
+    /// for ever.
     pub(crate) fn end(&mut self) {
-        if self.exited.is_some() {
-            return;
-        }
-        let _ = self.child.kill();
-        let deadline = Instant::now() + PROBE_WAIT;
-        while self.exited.is_none() && Instant::now() < deadline {
+        #[cfg(unix)]
+        {
             let _ = self.try_wait();
-            std::thread::sleep(PROBE_STEP);
+            if self.exited.is_some() && !group_alive(self.group) {
+                return;
+            }
+            let _ = kill_group(self.group, "-TERM");
+            if self.wait_until_gone(GROUP_PATIENCE) {
+                return;
+            }
+            let _ = kill_group(self.group, "-KILL");
+            if self.wait_until_gone(KILL_PATIENCE) || self.exited.is_some() {
+                return;
+            }
+            let _ = self.child.kill();
+            let deadline = Instant::now() + KILL_PATIENCE;
+            while self.exited.is_none() && Instant::now() < deadline {
+                let _ = self.try_wait();
+                std::thread::sleep(GROUP_STEP);
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            crate::windows::end_program(&mut self.child);
+            let deadline = Instant::now() + KILL_PATIENCE;
+            while self.exited.is_none() && Instant::now() < deadline {
+                let _ = self.try_wait();
+                std::thread::sleep(GROUP_STEP);
+            }
         }
     }
+
+    #[cfg(unix)]
+    fn wait_until_gone(&mut self, patience: Duration) -> bool {
+        let deadline = Instant::now() + patience;
+        loop {
+            let _ = self.try_wait();
+            if self.exited.is_some() && !group_alive(self.group) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(GROUP_STEP);
+        }
+    }
+}
+
+/// Tells the process group `group` to end with `signal`, or with `-0` asks whether it is
+/// still there.
+#[cfg(unix)]
+fn kill_group(group: i32, signal: &str) -> Option<bool> {
+    Command::new("/bin/kill")
+        .arg(signal)
+        .arg(format!("-{group}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()
+        .map(|status| status.success())
+}
+
+#[cfg(unix)]
+fn group_alive(group: i32) -> bool {
+    kill_group(group, "-0") == Some(true)
 }
 
 /// A command that runs another program as `user` with no password and with that user's home.
