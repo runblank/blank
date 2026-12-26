@@ -9,6 +9,11 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use blank_account::allowed;
+use reqwest::{
+    Method as HttpMethod,
+    header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderName},
+};
 use serde_json::Value;
 
 use tokio::sync::Mutex as AsyncMutex;
@@ -456,4 +461,94 @@ fn pass_error(answer: PassAnswer) -> WebError {
         PassAnswer::Stop(reason) => WebError::Over(reason),
         PassAnswer::Place(_) => WebError::Other,
     }
+}
+
+impl Method {
+    pub fn reqwest(self) -> HttpMethod {
+        match self {
+            Method::Get => HttpMethod::GET,
+            Method::Post => HttpMethod::POST,
+            Method::Put => HttpMethod::PUT,
+            Method::Delete => HttpMethod::DELETE,
+            Method::Head => HttpMethod::HEAD,
+        }
+    }
+}
+
+/// The HTTP client for small questions and fetches.
+pub fn async_client(timeouts: Timeouts) -> Result<reqwest::Client, WebError> {
+    reqwest::Client::builder()
+        .connect_timeout(timeouts.connect)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| WebError::Other)
+}
+
+/// The address of `path` on `base`, with `query` pairs percent-encoded.
+pub fn join_url(
+    base: &str,
+    path: &str,
+    query: &[(String, String)],
+) -> Result<reqwest::Url, WebError> {
+    let mut url = reqwest::Url::parse(base).map_err(|_| WebError::NoConnection)?;
+    if !allowed(url.as_str()) {
+        return Err(WebError::NoConnection);
+    }
+    url.set_path(path);
+    url.set_query(None);
+    if !query.is_empty() {
+        let mut pairs = url.query_pairs_mut();
+        for (name, value) in query {
+            pairs.append_pair(name, value);
+        }
+    }
+    Ok(url)
+}
+
+/// Whether a header asks for something only the caller may set.
+pub fn reserved_header(name: &str) -> bool {
+    ["origin", "authorization", "cookie", "host"]
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+}
+
+/// Adds a caller's headers and, for a machine, its pass and cookie, and never an Origin.
+pub fn add_headers(
+    mut builder: reqwest::RequestBuilder,
+    headers: &[(String, String)],
+    place: Option<&Place>,
+) -> reqwest::RequestBuilder {
+    for (name, value) in headers {
+        if !reserved_header(name) {
+            builder = builder.header(name, value);
+        }
+    }
+    if let Some(place) = place {
+        builder = builder.header(AUTHORIZATION, format!("Bearer {}", place.pass));
+        if let Some(cookie) = &place.cookie {
+            builder = builder.header(COOKIE, cookie);
+        }
+    }
+    builder
+}
+
+/// One header as text, when present and readable.
+pub fn header_text(headers: &HeaderMap, name: HeaderName) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string)
+}
+
+/// A whole number in one header, when present and whole.
+pub fn header_u64(headers: &HeaderMap, name: HeaderName) -> Option<u64> {
+    header_text(headers, name).and_then(|text| text.trim().parse::<u64>().ok())
+}
+
+/// The code an error answer names, when it names one.
+pub fn code_of(json: Option<&Value>) -> String {
+    json.and_then(|value| value.get("error"))
+        .and_then(|code| code.as_str())
+        .map(str::to_string)
+        .unwrap_or_default()
 }
