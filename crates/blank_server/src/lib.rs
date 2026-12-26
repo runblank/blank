@@ -352,11 +352,21 @@ fn open_local_workspace(
                         reason = %format!("{error:#}"),
                         "the copied business could not be opened; putting the old one back"
                     );
-                    if let Err(why) = crate::moving_in::rollback(&state_dir, &meta) {
-                        tracing::error!(reason = %format!("{why:#}"), "the old workspace could not be put back");
+                    match crate::moving_in::rollback(&state_dir, &meta) {
+                        Ok(()) => {
+                            shared.set_copy_problem(Some("failed".to_string()));
+                            open_workspace(old_config())
+                        }
+                        Err(why) => {
+                            tracing::error!(
+                                reason = %format!("{why:#}"),
+                                "the old workspace could not be put back"
+                            );
+                            Err(anyhow::anyhow!(
+                                "the old workspace could not be put back: {why:#}"
+                            ))
+                        }
                     }
-                    shared.set_copy_problem(Some("failed".to_string()));
-                    open_workspace(old_config())
                 }
             }
         }
