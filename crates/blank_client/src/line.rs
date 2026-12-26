@@ -1,6 +1,6 @@
 //! A line to a Blank machine: opens over TLS, shows a pass, renews it and comes back.
 
-use std::{future::Future, pin::Pin};
+use std::{future::Future, pin::Pin, time::Duration};
 
 use blank_protocol::{Method, Nothing};
 use serde_json::Value;
@@ -66,4 +66,54 @@ impl Method for Renew {
     const NAME: &'static str = "renew";
     type Params = Value;
     type Answer = Nothing;
+}
+
+/// How long the line waits between tries and how it looks after an open line. The normal
+/// values are the ones a line uses; a check may set smaller ones.
+#[derive(Clone, Debug)]
+pub struct Waits {
+    /// How long to wait after failed tries, in order; the last one repeats.
+    pub backoff: [Duration; 6],
+    /// How much of a wait chance may add or take, as a fraction such as `0.2`.
+    pub spread: f64,
+    /// How long a line must stay open before waits begin at the first one again.
+    pub open_reset: Duration,
+    /// How long without hearing anything before the line sends a ping.
+    pub ping_after: Duration,
+    /// How long without hearing anything before the line is lost.
+    pub dead_after: Duration,
+    /// How often the line looks at the wall clock while open.
+    pub look_every: Duration,
+    /// How long before a pass ends the line renews it.
+    pub renew_before: Duration,
+    /// A pass shorter than this is renewed halfway through.
+    pub short_pass: Duration,
+    /// How long to wait before trying to renew again after a failure.
+    pub renew_retry: Duration,
+    /// How long connecting may take.
+    pub connect: Duration,
+}
+
+impl Default for Waits {
+    fn default() -> Waits {
+        Waits {
+            backoff: [
+                Duration::from_secs(1),
+                Duration::from_secs(2),
+                Duration::from_secs(4),
+                Duration::from_secs(8),
+                Duration::from_secs(15),
+                Duration::from_secs(30),
+            ],
+            spread: 0.2,
+            open_reset: Duration::from_secs(60),
+            ping_after: Duration::from_secs(25),
+            dead_after: Duration::from_secs(60),
+            look_every: Duration::from_secs(1),
+            renew_before: Duration::from_secs(5 * 60),
+            short_pass: Duration::from_secs(10 * 60),
+            renew_retry: Duration::from_secs(30),
+            connect: Duration::from_secs(10),
+        }
+    }
 }

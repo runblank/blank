@@ -8,6 +8,6 @@ mod sign_in;
 
 pub use blank_protocol::SignInService;
 pub use connection::{Connection, Notices};
-pub use line::{PassAnswer, Passes, Place, Reason, Renew};
+pub use line::{PassAnswer, Passes, Place, Reason, Renew, Waits};
 pub use local::{Ended, LocalServer, Restarts, Setup};
 pub use sign_in::{Callback, Catcher, GiveUp, blank_sign_in, open_in_browser};
