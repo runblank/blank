@@ -78,6 +78,18 @@ pub(crate) async fn answer(
             )
             .await
         }
+        name if name == call::AccountToken::NAME => {
+            reply::<call::AccountToken, _, _>(params, |_: Nothing| async move {
+                shared.account_token().await
+            })
+            .await
+        }
+        name if name == call::AccountHandOver::NAME => {
+            reply::<call::AccountHandOver, _, _>(params, |_: Nothing| async move {
+                shared.account_hand_over()
+            })
+            .await
+        }
         name if name == call::Today::NAME => {
             reply::<call::Today, _, _>(params, |_: Nothing| async move {
                 let db = open(shared)?;

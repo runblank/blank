@@ -509,6 +509,57 @@ impl Shared {
         Ok(self.status())
     }
 
+    /// Gives the app a fresh access token for the account this server keeps.
+    pub(crate) async fn account_token(&self) -> Result<blank_protocol::AccountAccess, Failure> {
+        let Some(service) = self.sign_in.service() else {
+            return Err(no_sign_in());
+        };
+        let Some(kept) = self.sign_in.kept() else {
+            return Err(Failure::new(
+                code::NOT_SIGNED_IN,
+                "Sign in to Blank first.".to_string(),
+            ));
+        };
+        match kept.access_token(service).await {
+            Ok(access) => Ok(blank_protocol::AccountAccess { access }),
+            Err(blank_account::AccessError::SignInAgain) => {
+                if kept.refresh_token().is_none() {
+                    self.sign_in.forget();
+                    self.put_standing(AccountStanding::SignedOut { failed: None });
+                }
+                Err(Failure::new(
+                    code::NOT_SIGNED_IN,
+                    "Sign in to Blank first.".to_string(),
+                ))
+            }
+            Err(blank_account::AccessError::Unreachable) => Err(Failure::new(
+                code::FAILED,
+                "The sign-in service could not be reached.".to_string(),
+            )),
+        }
+    }
+
+    /// Hands the app the account this server keeps, without forgetting it here.
+    pub(crate) fn account_hand_over(&self) -> Result<blank_protocol::HandedAccount, Failure> {
+        if self.sign_in.service().is_none() {
+            return Err(no_sign_in());
+        }
+        let refresh = self.sign_in.refresh_token();
+        let account = self.sign_in.account();
+        match (refresh, account) {
+            (Some(refresh), Some(account)) => Ok(blank_protocol::HandedAccount {
+                refresh,
+                id: account.id,
+                email: account.email,
+                name: account.name,
+            }),
+            _ => Err(Failure::new(
+                code::NOT_SIGNED_IN,
+                "Sign in to Blank first.".to_string(),
+            )),
+        }
+    }
+
     /// Stops the turns that wait or run the way the server already stops turns.
     async fn stop_work(&self) {
         let active: Vec<i64> = self
