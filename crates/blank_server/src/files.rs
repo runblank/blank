@@ -138,6 +138,32 @@ impl FileTurn {
         }
     }
 
+    /// Looks up each row the AI named as this person, adds the folder of each file found
+    /// and gives their full paths. `None` when any is not there for this person.
+    pub(crate) async fn row_paths(
+        &self,
+        db: &Database,
+        admin: bool,
+        rows: &[(String, String, String)],
+    ) -> Option<Vec<PathBuf>> {
+        let workspace = self.workspace.as_deref()?;
+        let mut found = Vec::with_capacity(rows.len());
+        for (sheet, key, value) in rows {
+            let at = SheetRef {
+                kind: sheet.clone(),
+                key: key.clone(),
+            };
+            let located = crate::files_web::locate(db, workspace, &at, value, admin).await?;
+            found.push(located.path);
+        }
+        for path in &found {
+            if let Some(folder) = path.parent() {
+                self.add_root(folder.to_path_buf());
+            }
+        }
+        Some(found)
+    }
+
     /// The folders the editor programs of this request may use.
     pub(crate) fn folders(&self) -> Vec<PathBuf> {
         lock(&self.folders).clone()

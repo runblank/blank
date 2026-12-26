@@ -264,8 +264,9 @@ const TOOLS: &[Tool] = &[
         name: "file_tools",
         description: "Lists the tools of the editor for one kind of file: sheet for Excel, \
                       word for Word, pdf for PDF. Each comes with its name, what it does and \
-                      what it takes, and the answer names the folders you may read and write \
-                      in. Call it once for a kind before you use file_tool with that kind. \
+                      what it takes, and the answer names the folders you may use, the new \
+                      folder of this request and the full path of each row you give in rows. \
+                      Call it once for a kind before you use file_tool with that kind. \
                       Read the guide on files first. The first use of a kind on a computer \
                       downloads its editor, which can take a minute.",
         takes: file_tools_takes,
@@ -276,7 +277,8 @@ const TOOLS: &[Tool] = &[
                       file_tools gave, with the arguments that tool takes. Open the file \
                       by its full path, read before you change, and save: nothing is in the \
                       file until you save, and what you save is in the file at once, without \
-                      waiting on Today. Older kinds can be read but not saved in place: to \
+                      waiting on Today. With rows it looks up each row's file first and \
+                      names its full path. Older kinds can be read but not saved in place: to \
                       change one, save a copy as .xlsx or .docx beside it and say so.",
         takes: file_tool_takes,
     },
@@ -2342,11 +2344,52 @@ fn counted(count: usize, noun: &str) -> String {
 /// What file_tools says about a kind of file Blank has no editor for.
 const UNKNOWN_KIND: &str = "Blank has editors for three kinds of file: sheet, word and pdf.";
 
+/// A row whose file field the AI names, so Blank can check it and name the file's path.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RowAsked {
+    sheet: String,
+    key: String,
+    value: String,
+}
+
+/// The optional `rows` argument of the two file tools.
+fn file_rows_takes() -> Value {
+    json!({
+        "type": "array",
+        "description": "Rows whose file fields you need, each with the sheet's kind, the \
+                        row's key and the file field's value. Blank looks each up as the \
+                        person and names its full path.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "sheet": {
+                    "type": "string",
+                    "description": "The sheet's kind, as the workspace names it.",
+                },
+                "key": {
+                    "type": "string",
+                    "description": "The row's key.",
+                },
+                "value": {
+                    "type": "string",
+                    "description": "The file field's value, such as \
+                                    k3f9x2abq7wz/Quote.pdf.",
+                },
+            },
+            "required": ["sheet", "key", "value"],
+            "additionalProperties": false,
+        },
+    })
+}
+
 /// What the `file_tools` tool takes.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileToolsAsked {
     kind: String,
+    #[serde(default)]
+    rows: Vec<RowAsked>,
 }
 
 fn file_tools_takes() -> Value {
@@ -2358,6 +2401,7 @@ fn file_tools_takes() -> Value {
                 "enum": ["sheet", "word", "pdf"],
                 "description": "The kind of file: sheet for Excel, word for Word, pdf for PDF.",
             },
+            "rows": file_rows_takes(),
         },
         "required": ["kind"],
         "additionalProperties": false,
@@ -2383,7 +2427,24 @@ async fn file_tools(
     let Some(state) = turn.and_then(|id| shared.file_turn(id)) else {
         return Said::no(editor_stopped(kind));
     };
+    let rows: Vec<(String, String, String)> = asked
+        .rows
+        .into_iter()
+        .map(|row| (row.sheet, row.key, row.value))
+        .collect();
     state.prepare(db, admin).await;
+    let paths = if rows.is_empty() {
+        Vec::new()
+    } else {
+        match state.row_paths(db, admin, &rows).await {
+            Some(paths) => paths,
+            None => return Said::no("There is no such file on that row."),
+        }
+    };
+    let paths: Vec<String> = paths
+        .into_iter()
+        .map(|path| path.display().to_string())
+        .collect();
     let listing = tokio::task::spawn_blocking(move || {
         let tools = state.list_tools(kind)?;
         let folders: Vec<String> = state
@@ -2392,7 +2453,12 @@ async fn file_tools(
             .map(|folder| folder.display().to_string())
             .collect();
         let fresh = state.fresh().map(|folder| folder.display().to_string());
-        Ok::<_, FileError>(json!({ "folders": folders, "new": fresh, "tools": tools }))
+        Ok::<_, FileError>(json!({
+            "folders": folders,
+            "new": fresh,
+            "paths": paths,
+            "tools": tools,
+        }))
     })
     .await;
     match listing {
