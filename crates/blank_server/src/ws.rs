@@ -19,7 +19,7 @@ use tokio::sync::{broadcast::error::RecvError, mpsc};
 use crate::{
     calls,
     pass::{Claims, Role},
-    shared::{self, Shared},
+    shared::{self, Caller, Shared},
 };
 
 /// What the app says in the address it connects to.
@@ -80,6 +80,14 @@ struct Line {
 
 /// Account, calls and notices for one line.
 async fn talk(mut socket: WebSocket, shared: Arc<Shared>, claims: Option<Claims>) {
+    let caller = Caller {
+        person: if shared.on_machine() {
+            None
+        } else {
+            Some(shared.local.clone())
+        },
+        claims: claims.clone(),
+    };
     let mut line = claims.map(|claims| Line {
         sub: claims.sub,
         exp: claims.exp,
@@ -97,7 +105,7 @@ async fn talk(mut socket: WebSocket, shared: Arc<Shared>, claims: Option<Claims>
                     {
                         vec![frame]
                     } else {
-                        hear(text.as_str(), &shared, &answers);
+                        hear(text.as_str(), &shared, caller.clone(), &answers);
                         continue;
                     }
                 }
@@ -202,7 +210,7 @@ fn renew(text: &str, shared: &Shared, line: &mut Line) -> Option<Frame> {
 }
 
 /// Works on one message from the app, and has the answer sent when it is a call.
-fn hear(text: &str, shared: &Arc<Shared>, answers: &mpsc::UnboundedSender<Frame>) {
+fn hear(text: &str, shared: &Arc<Shared>, caller: Caller, answers: &mpsc::UnboundedSender<Frame>) {
     let call = Frame::from_text(text).ok().and_then(Frame::into_message);
     let Some(Message::Call { id, method, params }) = call else {
         tracing::warn!("the app sent something that is not a call");
@@ -211,7 +219,7 @@ fn hear(text: &str, shared: &Arc<Shared>, answers: &mpsc::UnboundedSender<Frame>
     let shared = shared.clone();
     let answers = answers.clone();
     tokio::spawn(async move {
-        let result = calls::answer(&shared, &method, params).await;
+        let result = calls::answer(&shared, caller, &method, params).await;
         // The app may have left while this was worked out.
         let _ = answers.send(Frame::answer(id, result));
     });

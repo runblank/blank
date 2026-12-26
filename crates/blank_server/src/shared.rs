@@ -29,6 +29,14 @@ use crate::{
     tried::TriedChanges,
 };
 
+/// Who asked one call of the server: their part, and the pass they came in with on a
+/// machine before their part is made.
+#[derive(Clone)]
+pub(crate) struct Caller {
+    pub(crate) person: Option<Arc<Person>>,
+    pub(crate) claims: Option<Claims>,
+}
+
 /// How long a look that waits for another look to end may wait.
 const LOOK_FRESH_WAIT: Duration = Duration::from_secs(60);
 
@@ -176,7 +184,7 @@ pub(crate) struct Shared {
     /// How signing in to Blank stands.
     sign_in: SignIn,
     /// The one person of a server that is not a machine.
-    local: Arc<Person>,
+    pub(crate) local: Arc<Person>,
     /// On a machine, the parts of people who have a line or a request under way.
     people: Mutex<HashMap<String, Weak<Person>>>,
     /// Where the worker that runs the turns is told of work.
@@ -336,12 +344,6 @@ impl Shared {
         size: Option<LookSize>,
     ) -> Result<PictureAnswer, String> {
         self.local.ask_picture(screen, content, size).await
-    }
-
-    /// Takes a window's answer to a picture the server asked for. An answer to a request
-    /// that already gave up is dropped.
-    pub(crate) fn picture_answer(&self, answer: PictureAnswer) {
-        self.local.picture_answer(answer);
     }
 
     /// Begins signing in: answers where the browser should go, or fails plainly when this
@@ -784,12 +786,6 @@ impl Shared {
                 );
             }
         }
-    }
-
-    /// Whether the person using Blank may ask the AI. True while the workspace is not
-    /// open.
-    pub(crate) fn ai_allowed(&self) -> bool {
-        self.local.ai_allowed()
     }
 
     /// Where the server stands for one person, or for a line that waits for the workspace

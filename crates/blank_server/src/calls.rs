@@ -15,13 +15,17 @@ use blank_protocol::{
     ChangeRef, Changed, Choice, HandChange, Options, OptionsOf, RowOf, RowValues,
 };
 
-use crate::{shared::Shared, turns};
+use crate::{
+    shared::{Caller, Shared},
+    turns,
+};
 use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{PageFound, PageRef, Pages};
 
 /// Answers one call.
 pub(crate) async fn answer(
     shared: &Arc<Shared>,
+    caller: Caller,
     method: &str,
     params: Value,
 ) -> Result<Value, Failure> {
@@ -33,28 +37,33 @@ pub(crate) async fn answer(
     }
     match method {
         name if name == call::Status::NAME => {
-            reply::<call::Status, _, _>(params, |_: Nothing| async move { Ok(shared.status()) })
-                .await
+            reply::<call::Status, _, _>(params, |_: Nothing| async move {
+                Ok(shared.status_for(caller.person.as_deref(), caller.claims.as_ref()))
+            })
+            .await
         }
         name if name == call::Ais::NAME => {
             reply::<call::Ais, _, _>(params, |_: Nothing| async move { Ok(shared.ais()) }).await
         }
         name if name == call::PickAi::NAME => {
             reply::<call::PickAi, _, _>(params, |asked: blank_protocol::AiPick| async move {
-                shared.pick(&asked.adapter)
+                let _ = shared.pick(&asked.adapter)?;
+                Ok(shared.status_for(caller.person.as_deref(), caller.claims.as_ref()))
             })
             .await
         }
         name if name == call::Look::NAME => {
             reply::<call::Look, _, _>(params, |_: Nothing| async move {
                 shared.look_again().await;
-                Ok(shared.status())
+                Ok(shared.status_for(caller.person.as_deref(), caller.claims.as_ref()))
             })
             .await
         }
         name if name == call::Picture::NAME => {
             reply::<call::Picture, _, _>(params, |answer: PictureAnswer| async move {
-                shared.picture_answer(answer);
+                if let Some(person) = &caller.person {
+                    person.picture_answer(answer);
+                }
                 Ok(Nothing {})
             })
             .await
@@ -92,7 +101,7 @@ pub(crate) async fn answer(
         }
         name if name == call::Today::NAME => {
             reply::<call::Today, _, _>(params, |_: Nothing| async move {
-                let db = open(shared)?;
+                let db = open(&caller)?;
                 let items = db.today().await.map_err(failed)?;
                 // The day is one line of the title: Today is shown without it.
                 let (day, date) = match db.day_and_date().await {
@@ -111,14 +120,14 @@ pub(crate) async fn answer(
         }
         name if name == call::Lists::NAME => {
             reply::<call::Lists, _, _>(params, |_: Nothing| async move {
-                let lists = open(shared)?.lists().await.map_err(failed)?;
+                let lists = open(&caller)?.lists().await.map_err(failed)?;
                 Ok(Lists { lists })
             })
             .await
         }
         name if name == call::Rows::NAME => {
             reply::<call::Rows, _, _>(params, |asked: RowsOf| async move {
-                let db = open(shared)?;
+                let db = open(&caller)?;
                 if asked.sort.is_none() && asked.search.is_none() && asked.filters.is_empty() {
                     db.list_page(asked.list, asked.scope, asked.limit, asked.offset)
                         .await
@@ -141,7 +150,7 @@ pub(crate) async fn answer(
         }
         name if name == call::Board::NAME => {
             reply::<call::Board, _, _>(params, |asked: BoardOf| async move {
-                open(shared)?
+                open(&caller)?
                     .board(blank_db::BoardNarrow {
                         list: asked.list,
                         scope: asked.scope,
@@ -169,7 +178,7 @@ pub(crate) async fn answer(
         }
         name if name == call::Timeline::NAME => {
             reply::<call::Timeline, _, _>(params, |asked: TimelineOf| async move {
-                open(shared)?
+                open(&caller)?
                     .timeline(
                         blank_db::ListNarrow {
                             list: asked.list,
@@ -188,7 +197,7 @@ pub(crate) async fn answer(
         }
         name if name == call::Calendar::NAME => {
             reply::<call::Calendar, _, _>(params, |asked: CalendarOf| async move {
-                open(shared)?
+                open(&caller)?
                     .calendar(
                         blank_db::CalendarNarrow {
                             list: asked.list,
@@ -220,21 +229,24 @@ pub(crate) async fn answer(
         }
         name if name == call::Sheet::NAME => {
             reply::<call::Sheet, _, _>(params, |at: SheetRef| async move {
-                let sheet = open(shared)?.sheet(at.kind, at.key).await.map_err(failed)?;
+                let sheet = open(&caller)?
+                    .sheet(at.kind, at.key)
+                    .await
+                    .map_err(failed)?;
                 Ok(SheetFound { sheet })
             })
             .await
         }
         name if name == call::Pages::NAME => {
             reply::<call::Pages, _, _>(params, |_: Nothing| async move {
-                let pages = open(shared)?.pages().await.map_err(failed)?;
+                let pages = open(&caller)?.pages().await.map_err(failed)?;
                 Ok(Pages { pages })
             })
             .await
         }
         name if name == call::Page::NAME => {
             reply::<call::Page, _, _>(params, |at: PageRef| async move {
-                let page = open(shared)?.page(at.page).await.map_err(failed)?;
+                let page = open(&caller)?.page(at.page).await.map_err(failed)?;
                 Ok(PageFound { page })
             })
             .await
@@ -242,7 +254,7 @@ pub(crate) async fn answer(
         name if name == call::Approve::NAME => {
             reply::<call::Approve, _, _>(params, |decision: Decision| async move {
                 let id = decision.proposal;
-                let db = open(shared)?;
+                let db = open(&caller)?;
                 let person = db.person().to_string();
                 let outcome = db.approve_proposal(id, person).await;
                 decided(shared, "approve", id, outcome).await
@@ -252,7 +264,7 @@ pub(crate) async fn answer(
         name if name == call::Undo::NAME => {
             reply::<call::Undo, _, _>(params, |decision: Decision| async move {
                 let id = decision.proposal;
-                let db = open(shared)?;
+                let db = open(&caller)?;
                 let person = db.person().to_string();
                 let outcome = db.undo_proposal(id, person).await;
                 decided(shared, "undo", id, outcome).await
@@ -262,7 +274,7 @@ pub(crate) async fn answer(
         name if name == call::Withdraw::NAME => {
             reply::<call::Withdraw, _, _>(params, |decision: Decision| async move {
                 let id = decision.proposal;
-                let db = open(shared)?;
+                let db = open(&caller)?;
                 let person = db.person().to_string();
                 let outcome = db.withdraw_proposal(id, person).await;
                 decided(shared, "withdraw", id, outcome).await
@@ -271,7 +283,7 @@ pub(crate) async fn answer(
         }
         name if name == call::Row::NAME => {
             reply::<call::Row, _, _>(params, |asked: RowOf| async move {
-                let values = open(shared)?
+                let values = open(&caller)?
                     .row(asked.from, asked.row)
                     .await
                     .map_err(failed)?;
@@ -281,7 +293,7 @@ pub(crate) async fn answer(
         }
         name if name == call::Options::NAME => {
             reply::<call::Options, _, _>(params, |asked: OptionsOf| async move {
-                let offered = open(shared)?
+                let offered = open(&caller)?
                     .options(
                         asked.from,
                         asked.table,
@@ -308,7 +320,7 @@ pub(crate) async fn answer(
         }
         name if name == call::Change::NAME => {
             reply::<call::Change, _, _>(params, |asked: HandChange| async move {
-                let outcome = open(shared)?.change(asked.from, asked.changes).await;
+                let outcome = open(&caller)?.change(asked.from, asked.changes).await;
                 let result = match outcome {
                     Ok(result) => result,
                     Err(error) => {
@@ -338,7 +350,7 @@ pub(crate) async fn answer(
         name if name == call::UndoChange::NAME => {
             reply::<call::UndoChange, _, _>(params, |asked: ChangeRef| async move {
                 let id = asked.change;
-                let outcome = open(shared)?.undo_change(id).await;
+                let outcome = open(&caller)?.undo_change(id).await;
                 let result = match outcome {
                     Ok(result) => result,
                     Err(error) => {
@@ -372,7 +384,7 @@ pub(crate) async fn answer(
         }
         name if name == call::Act::NAME => {
             reply::<call::Act, _, _>(params, |asked: Act| async move {
-                let outcome = open(shared)?.act(asked.from, asked.act, asked.input).await;
+                let outcome = open(&caller)?.act(asked.from, asked.act, asked.input).await;
                 let result = match outcome {
                     Ok(result) => result,
                     Err(error) => {
@@ -402,7 +414,7 @@ pub(crate) async fn answer(
         name if name == call::Arrange::NAME => {
             reply::<call::Arrange, _, _>(params, |asked: blank_protocol::Arrange| async move {
                 let list = asked.list;
-                let outcome = open(shared)?
+                let outcome = open(&caller)?
                     .arrange(list.clone(), asked.look)
                     .await
                     .map_err(failed)?;
@@ -424,7 +436,7 @@ pub(crate) async fn answer(
         }
         name if name == call::Values::NAME => {
             reply::<call::Values, _, _>(params, |asked: ValuesOf| async move {
-                let found = open(shared)?
+                let found = open(&caller)?
                     .column_values(asked.list, asked.column, asked.scope, asked.limit)
                     .await
                     .map_err(find_failed)?;
@@ -437,7 +449,7 @@ pub(crate) async fn answer(
         }
         name if name == call::History::NAME => {
             reply::<call::History, _, _>(params, |asked: blank_protocol::HistoryOf| async move {
-                open(shared)?
+                open(&caller)?
                     .history(asked.from, asked.row, asked.limit, asked.offset)
                     .await
                     .map_err(failed)
@@ -446,19 +458,23 @@ pub(crate) async fn answer(
         }
         name if name == call::Say::NAME => {
             reply::<call::Say, _, _>(params, |ask: Ask| async move {
-                if !shared.ai_allowed() {
+                if caller
+                    .person
+                    .as_ref()
+                    .is_some_and(|person| !person.ai_allowed())
+                {
                     return Err(Failure::new(
                         code::INVALID_PARAMS,
                         "You can't ask the AI in this workspace.".to_string(),
                     ));
                 }
-                turns::say(shared, &open(shared)?, ask).await
+                turns::say(shared, &open(&caller)?, ask).await
             })
             .await
         }
         name if name == call::Stop::NAME => {
             reply::<call::Stop, _, _>(params, |halt: Halt| async move {
-                turns::stop(shared, &open(shared)?, halt.turn).await
+                turns::stop(shared, &open(&caller)?, halt.turn).await
             })
             .await
         }
@@ -477,23 +493,28 @@ pub(crate) async fn answer(
             .await
         }
         name if name == call::SetUp::NAME => {
-            reply::<call::SetUp, _, _>(params, |_: Nothing| async move { Ok(shared.set_up()) })
-                .await
+            reply::<call::SetUp, _, _>(params, |_: Nothing| async move {
+                let _ = shared.set_up();
+                Ok(shared.status_for(caller.person.as_deref(), caller.claims.as_ref()))
+            })
+            .await
         }
         name if name == call::StopSetUp::NAME => {
             let shared = Arc::clone(shared);
             reply::<call::StopSetUp, _, _>(params, |_: Nothing| async move {
-                tokio::task::spawn_blocking(move || shared.stop_set_up())
+                let stopping = shared.clone();
+                tokio::task::spawn_blocking(move || stopping.stop_set_up())
                     .await
                     .map_err(|_| {
                         Failure::new(code::FAILED, "The set-up could not be stopped.".to_string())
-                    })
+                    })?;
+                Ok(shared.status_for(caller.person.as_deref(), caller.claims.as_ref()))
             })
             .await
         }
         name if name == call::Settings::NAME => {
             reply::<call::Settings, _, _>(params, |_: Nothing| async move {
-                let db = open(shared)?;
+                let db = open(&caller)?;
                 let agent = shared.agent();
                 let choice = db.ai_choice(&agent).await.map_err(failed)?;
                 let offered = ai_choices(agent).await?;
@@ -521,7 +542,7 @@ pub(crate) async fn answer(
                         "That effort is not one this AI offers.".to_string(),
                     ));
                 }
-                let db = open(shared)?;
+                let db = open(&caller)?;
                 let kept = db.set_ai_choice(&agent, choice).await.map_err(failed)?;
                 tracing::info!(
                     model = kept.model.as_deref().unwrap_or("none"),
@@ -574,10 +595,13 @@ fn settings_of(
     }
 }
 
-/// The database, or the failure that says the workspace is not open.
-fn open(shared: &Shared) -> Result<Database, Failure> {
-    shared
-        .database()
+/// The database that works as the person who asked, or the failure that says the
+/// workspace is not open.
+fn open(caller: &Caller) -> Result<Database, Failure> {
+    caller
+        .person
+        .as_ref()
+        .and_then(|person| person.database())
         .ok_or_else(|| Failure::new(code::NOT_OPEN, "The workspace is not open."))
 }
 
