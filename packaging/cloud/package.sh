@@ -46,7 +46,9 @@ sha256_of() {
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-curl --fail --location --silent --show-error --retry 3 --output "$work/postgres.tar.gz" "$postgres_url"
+curl --fail --location --silent --show-error --retry 3 --retry-delay 2 \
+  --connect-timeout 20 --speed-limit 1024 --speed-time 30 \
+  --output "$work/postgres.tar.gz" "$postgres_url"
 actual="$(sha256_of "$work/postgres.tar.gz")"
 if [[ $actual != "$postgres_sha256" ]]; then
   echo "wrong SHA-256 for $postgres_url: got $actual" >&2
