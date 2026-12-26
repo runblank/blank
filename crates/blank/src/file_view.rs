@@ -166,6 +166,11 @@ struct CloudState {
     fetch_started: Option<Instant>,
     fetch_progress: Arc<Mutex<(u64, u64)>>,
     poll_started: bool,
+    save_waiting: bool,
+    unsent: bool,
+    last_seq: u64,
+    offline_since: Option<Instant>,
+    offline_said: bool,
 }
 
 /// What checking the file before opening it found.
@@ -269,6 +274,11 @@ impl FileView {
             fetch_started: None,
             fetch_progress: Arc::new(Mutex::new((0, 0))),
             poll_started: false,
+            save_waiting: false,
+            unsent: false,
+            last_seq: 0,
+            offline_since: None,
+            offline_said: false,
         });
         view
     }
@@ -311,9 +321,23 @@ impl FileView {
         if !self.is_open() || self.reads_only() {
             return;
         }
+        if let Some(file) = self.cloud.as_ref().and_then(|cloud| cloud.file.clone())
+            && !matches!(self.save, SaveStatus::Dirty | SaveStatus::Failed)
+        {
+            cloud_file::send_unsent(&file);
+            cx.notify();
+            return;
+        }
         self.save = SaveStatus::Dirty;
         self.send_input(ToEditor::Save);
         cx.notify();
+    }
+
+    /// Whether the open Cloud file has changes the machine does not have yet.
+    pub fn cloud_unsent(&self) -> bool {
+        self.cloud
+            .as_ref()
+            .is_some_and(|cloud| cloud.unsent || cloud.save_waiting)
     }
 
     /// Whether the editor has the keyboard in `window`.
@@ -390,6 +414,8 @@ impl FileView {
         cloud_file::send_unsent(&file);
         let meta = cloud_file::read_meta(&file.data);
         cloud.version = meta.version.clone();
+        cloud.unsent = meta.unsent;
+        cloud.last_seq = cloud_file::upload_status(&file.value).seq;
         cloud.fetch_started = Some(Instant::now());
         let progress = cloud.fetch_progress.clone();
         *progress.lock().unwrap_or_else(|p| p.into_inner()) = (0, 0);
@@ -491,6 +517,7 @@ impl FileView {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         let mut changed = false;
+        let mut finished: Option<Result<String, ()>> = None;
         if matches!(self.state, FileState::Starting)
             && cloud
                 .fetch_started
@@ -508,8 +535,42 @@ impl FileView {
             *shown_of = of;
             changed = true;
         }
+        if let Some(value) = cloud.file.as_ref().map(|file| file.value.clone()) {
+            let status = cloud_file::upload_status(&value);
+            if status.seq > cloud.last_seq {
+                cloud.last_seq = status.seq;
+                changed = true;
+                if let Some(result) = status.result {
+                    match result {
+                        cloud_file::UploadResult::Done { version } => {
+                            cloud.version = Some(version);
+                            cloud.unsent = false;
+                            cloud.save_waiting = false;
+                            finished = Some(Ok(String::new()));
+                        }
+                        _ => {
+                            finished = Some(Err(()));
+                            cloud.save_waiting = false;
+                        }
+                    }
+                }
+            }
+            cloud.offline_since = status.offline_since;
+            let said = cloud
+                .offline_since
+                .is_some_and(|since| since.elapsed() >= Duration::from_secs(3));
+            if said != cloud.offline_said {
+                cloud.offline_said = said;
+                changed = true;
+            }
+        }
         if changed {
             cx.notify();
+        }
+        if let Some(result) = finished {
+            cx.emit(FileEvent::SaveFinished {
+                saved: result.is_ok(),
+            });
         }
     }
 
@@ -1115,6 +1176,20 @@ impl FileView {
             Event::Message(ToBlank::Saved) => {
                 self.save = SaveStatus::Saved;
                 self.remember_file();
+                if let Some(file) = self.cloud.as_ref().and_then(|cloud| cloud.file.clone()) {
+                    if cloud_file::mark_unsent(&file) {
+                        cloud_file::start_sending(&file);
+                        if let Some(cloud) = &mut self.cloud {
+                            cloud.unsent = true;
+                            cloud.save_waiting = true;
+                            cloud.offline_since = None;
+                        }
+                    } else if let Some(cloud) = &mut self.cloud {
+                        cloud.save_waiting = true;
+                    }
+                    cx.notify();
+                    return;
+                }
                 cx.notify();
                 cx.emit(FileEvent::SaveFinished { saved: true });
             }
@@ -1242,6 +1317,21 @@ impl Render for FileView {
                     "Reading only. Blank cannot save this kind of file.",
                     colors.soft,
                 ));
+            } else if let Some(cloud) = &self.cloud {
+                if cloud.offline_said
+                    && cloud
+                        .offline_since
+                        .is_some_and(|since| since.elapsed() >= Duration::from_secs(3))
+                {
+                    header = header.child(status_words(
+                        "Not saved to Cloud yet. Blank keeps trying.",
+                        colors.soft,
+                    ));
+                } else if cloud.unsent || cloud.save_waiting || self.save == SaveStatus::Dirty {
+                    header = header.child(status_words("Saving.", colors.soft));
+                } else if self.save == SaveStatus::Saved {
+                    header = header.child(status_words("Saved.", colors.soft));
+                }
             } else {
                 match self.save {
                     SaveStatus::Clean => {}
