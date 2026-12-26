@@ -330,9 +330,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
     let mut over_limit = false;
     loop {
         if stop.stopped() {
-            if status.is_none() {
-                child.end();
-            }
+            child.end();
             // Leave the thread that reads the output to end by itself when the output
             // closes. Joining it could wait forever if the program left a child behind.
             return None;
@@ -361,9 +359,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
             }
         }
         if over_limit {
-            if status.is_none() {
-                child.end();
-            }
+            child.end();
             let _ = reader.join();
             return None;
         }
@@ -375,9 +371,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         }
         std::thread::sleep(LOOK_STEP);
     }
-    if status.is_none() {
-        child.end();
-    }
+    child.end();
     if stop.stopped() {
         // Leave the thread that reads the output to end by itself when the output closes.
         // Joining it could wait forever if the program left a child behind.

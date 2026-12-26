@@ -143,17 +143,20 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         return None;
     }
     let mut command = Command::new(path);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(args);
     super::add_program_folder(&mut command, path);
     super::hide_console(&mut command);
-    let mut child = command.spawn().ok()?;
-    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        crate::setup::end_program(&mut child);
-        let _ = child.wait();
+    let mut child = crate::programs::start(
+        command,
+        crate::programs::Pipes {
+            stdin: Stdio::null(),
+            stdout: Stdio::piped(),
+            stderr: Stdio::piped(),
+        },
+    )
+    .ok()?;
+    let (Some(stdout), Some(stderr)) = (child.stdout(), child.stderr()) else {
+        child.end();
         return None;
     };
     let out = reading(stdout);
@@ -164,10 +167,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
     let mut got_err: Option<Option<String>> = None;
     loop {
         if stop.stopped() {
-            if status.is_none() {
-                crate::setup::end_program(&mut child);
-                let _ = child.wait();
-            }
+            child.end();
             // Leave the threads that read the outputs to end by themselves when the
             // outputs close. Joining them could wait forever if the program left a child
             // behind.
@@ -176,10 +176,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         poll(&out, &mut got_out);
         poll(&err, &mut got_err);
         if matches!(&got_out, Some(None)) || matches!(&got_err, Some(None)) {
-            if status.is_none() {
-                crate::setup::end_program(&mut child);
-                let _ = child.wait();
-            }
+            child.end();
             return None;
         }
         if status.is_none() {
@@ -187,8 +184,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
                 Ok(Some(done)) => status = Some(done),
                 Ok(None) => {}
                 Err(_) => {
-                    crate::setup::end_program(&mut child);
-                    let _ = child.wait();
+                    child.end();
                     return None;
                 }
             }
@@ -201,10 +197,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         }
         std::thread::sleep(LOOK_STEP);
     }
-    if status.is_none() {
-        crate::setup::end_program(&mut child);
-        let _ = child.wait();
-    }
+    child.end();
     if stop.stopped() {
         return None;
     }

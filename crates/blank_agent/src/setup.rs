@@ -3,7 +3,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::Command,
     sync::atomic::{AtomicU8, Ordering},
     time::{Duration, Instant},
 };
@@ -26,15 +26,6 @@ pub(crate) fn hide_console(command: &mut Command) {
 /// Starts `command` normally on systems without a console window flag.
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn hide_console(_command: &mut Command) {}
-
-/// Ends a started program. On Windows a program started through a `.cmd` script is ended
-/// together with every program the script started.
-pub(crate) fn end_program(child: &mut Child) {
-    #[cfg(windows)]
-    crate::windows::end_program(child);
-    #[cfg(not(windows))]
-    let _ = child.kill();
-}
 
 /// Puts the folder that holds `program` at the front of `command`'s search path, so a
 /// program that starts its interpreter or another program by name finds it even when Blank
