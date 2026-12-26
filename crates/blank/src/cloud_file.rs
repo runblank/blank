@@ -349,6 +349,37 @@ fn staged_copies(folder: &Path, out: &mut Vec<Staged>) {
     }
 }
 
+/// Removes leftover `.blankpart` files older than a day.
+fn remove_old_parts(folder: &Path, now: u64) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            remove_old_parts(&path, now);
+            continue;
+        }
+        if !name.ends_with(".blankpart") {
+            continue;
+        }
+        let age = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+            .map(|since| now.saturating_sub(since.as_secs()))
+            .unwrap_or(0);
+        if age >= 24 * 60 * 60 {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 /// Removes a copy, its sidecar and the empty folder it stood in, stopping at `folder`.
 fn remove_copy(data: &Path, folder: &Path) {
     let _ = fs::remove_file(data);
@@ -368,6 +399,7 @@ pub fn cleanup(folder: &Path) {
     let mut copies = Vec::new();
     staged_copies(folder, &mut copies);
     let now = now_secs();
+    remove_old_parts(folder, now);
     let mut left = Vec::new();
     for copy in copies {
         let opened = if copy.meta.opened == 0 {
@@ -410,10 +442,17 @@ pub fn flush_and_remove(folder: &Path) -> usize {
     for copy in copies {
         if copy.meta.unsent {
             let name = copy
-                .data
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .meta
+                .value
+                .as_deref()
+                .map(name_of)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| {
+                    copy.data
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                });
             if !name.is_empty() && put_in_downloads(&copy.data, &name).is_ok() {
                 saved += 1;
                 remove_copy(&copy.data, folder);
