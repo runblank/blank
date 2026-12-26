@@ -1,6 +1,7 @@
 //! Carrying files and small questions over HTTPS to a machine, or to the store.
 
 use std::{
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -174,4 +175,93 @@ impl Ask {
         self.stop = stop;
         self
     }
+}
+
+/// Sending a file, or a stretch of one, from disk as it goes.
+#[derive(Clone)]
+pub struct SendFile {
+    /// The method to send with.
+    pub method: Method,
+    /// The path on the machine, beginning with a slash.
+    pub path: String,
+    /// The query pairs, which the call percent-encodes.
+    pub query: Vec<(String, String)>,
+    /// Extra headers such as `If-Match`.
+    pub headers: Vec<(String, String)>,
+    /// The file to read from.
+    pub file: PathBuf,
+    /// Where the stretch begins in the file.
+    pub from: u64,
+    /// The exact number of bytes to send.
+    pub length: u64,
+    /// How long connecting and waiting for a byte may take.
+    pub timeouts: Timeouts,
+    /// A way to stop the send.
+    pub stop: Stop,
+    /// Called with bytes done and bytes in all, at most ten times a second and once at
+    /// the end.
+    pub progress: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
+}
+
+impl SendFile {
+    /// A send of `length` bytes of `file`, beginning at `from`.
+    pub fn new(
+        method: Method,
+        path: &str,
+        file: impl Into<PathBuf>,
+        from: u64,
+        length: u64,
+    ) -> SendFile {
+        SendFile {
+            method,
+            path: path.to_string(),
+            query: Vec::new(),
+            headers: Vec::new(),
+            file: file.into(),
+            from,
+            length,
+            timeouts: Timeouts::default(),
+            stop: Stop::new(),
+            progress: None,
+        }
+    }
+
+    /// Adds one query pair, which the call percent-encodes.
+    pub fn query(mut self, name: &str, value: &str) -> SendFile {
+        self.query.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    /// Adds one header such as `If-Match`.
+    pub fn header(mut self, name: &str, value: &str) -> SendFile {
+        self.headers.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    /// Sets how long connecting and waiting for a byte may take.
+    pub fn timeouts(mut self, timeouts: Timeouts) -> SendFile {
+        self.timeouts = timeouts;
+        self
+    }
+
+    /// Sets the handle that stops the send.
+    pub fn stop(mut self, stop: Stop) -> SendFile {
+        self.stop = stop;
+        self
+    }
+
+    /// Sets what hears how far the send is.
+    pub fn progress(mut self, report: impl Fn(u64, u64) + Send + Sync + 'static) -> SendFile {
+        self.progress = Some(Arc::new(report));
+        self
+    }
+}
+
+/// What fetching a file answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fetched {
+    /// The file was fetched whole and moved into place.
+    Saved { etag: Option<String>, bytes: u64 },
+    /// The file the caller had was still the one the server had.
+    Unchanged { etag: Option<String> },
 }
