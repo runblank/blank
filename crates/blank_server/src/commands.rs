@@ -169,9 +169,7 @@ async fn download_copy(
             .truncate(true)
             .open(path)
             .map_err(|_| DownloadError::Disk)?;
-        let mut soft_errors = 0u32;
-        let mut cut_ends = 0u32;
-        let mut responses = 0u32;
+        let mut stalled = 0u32;
         loop {
             if stop.is_stopped() {
                 return Err(DownloadError::Stopped);
@@ -182,10 +180,6 @@ async fn download_copy(
             }
             if offset == expected_bytes {
                 break;
-            }
-            responses += 1;
-            if responses > 64 {
-                return Err(DownloadError::BadCopy);
             }
             let mut request = client.get(url);
             if offset > 0 {
@@ -198,8 +192,8 @@ async fn download_copy(
             let mut response = match sent {
                 Ok(response) => response,
                 Err(_) => {
-                    soft_errors += 1;
-                    if soft_errors >= 10 {
+                    stalled += 1;
+                    if stalled >= 10 {
                         return Err(DownloadError::Network);
                     }
                     wait_download(stop, Duration::from_millis(100)).await?;
@@ -210,9 +204,12 @@ async fn download_copy(
             if status == 416 && offset == expected_bytes {
                 break;
             }
+            if status == 416 {
+                return Err(DownloadError::BadCopy);
+            }
             if !(200..300).contains(&status) {
-                soft_errors += 1;
-                if soft_errors >= 10 {
+                stalled += 1;
+                if stalled >= 10 {
                     return Err(DownloadError::Network);
                 }
                 wait_download(stop, Duration::from_millis(100)).await?;
@@ -225,6 +222,10 @@ async fn download_copy(
                     .open(path)
                     .map_err(|_| DownloadError::Disk)?;
                 offset = 0;
+                stalled += 1;
+                if stalled >= 10 {
+                    return Err(DownloadError::Network);
+                }
             }
             let mut file = OpenOptions::new()
                 .append(true)
@@ -254,18 +255,17 @@ async fn download_copy(
             }
             drop(file);
             if current > offset {
-                soft_errors = 0;
-                cut_ends = 0;
+                stalled = 0;
             } else if failed_midway {
-                soft_errors += 1;
-                if soft_errors >= 10 {
+                stalled += 1;
+                if stalled >= 10 {
                     return Err(DownloadError::Network);
                 }
                 wait_download(stop, Duration::from_millis(100)).await?;
             } else {
-                cut_ends += 1;
-                if cut_ends >= 6 {
-                    return Err(DownloadError::BadCopy);
+                stalled += 1;
+                if stalled >= 10 {
+                    return Err(DownloadError::Network);
                 }
             }
         }
