@@ -19,7 +19,7 @@ use reqwest::{
     Method as HttpMethod,
     header::{
         ALLOW, AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, COOKIE, ETAG, HeaderMap,
-        HeaderName, RETRY_AFTER,
+        HeaderName, IF_NONE_MATCH, RANGE, RETRY_AFTER,
     },
 };
 use serde_json::Value;
@@ -1274,5 +1274,128 @@ pub async fn recover_fetch(
         }
         WebError::NoConnection if download.received => after_break(download, stop, before).await,
         other => Err(other),
+    }
+}
+
+impl Machine {
+    /// Fetches a file from the machine into `request.to`.
+    pub async fn fetch(&self, request: Fetch) -> Result<Fetched, WebError> {
+        let stop = request.stop.clone();
+        let mut guard = StopGuard::new(stop);
+        let machine = self.clone();
+        let result = in_thread("blank-web", move || machine.fetch_here(request)).await;
+        guard.disarm();
+        result.unwrap_or(Err(WebError::Other))
+    }
+
+    fn fetch_here(&self, request: Fetch) -> Result<Fetched, WebError> {
+        let runtime = runtime()?;
+        runtime.block_on(self.fetch_async(request))
+    }
+}
+
+impl Machine {
+    async fn fetch_async(&self, request: Fetch) -> Result<Fetched, WebError> {
+        let client = async_client(request.timeouts)?;
+        let stop = request.stop.clone();
+        let mut download = Download::new(&request);
+        'tries: loop {
+            if stop.is_stopped() {
+                return Err(WebError::Stopped);
+            }
+            if download.last_gain.elapsed() >= download.stall {
+                return Err(WebError::NoConnection);
+            }
+            let before = download.best;
+            let place = tokio::select! {
+                _ = wait_stopped(&stop) => return Err(WebError::Stopped),
+                place = self.place() => place,
+            };
+            let mut place = match place {
+                Ok(place) => place,
+                Err(error) => {
+                    recover_fetch(&mut download, &stop, before, error).await?;
+                    continue 'tries;
+                }
+            };
+            let mut fresh = false;
+            let mut failed = String::new();
+            let response = loop {
+                if fresh {
+                    let answer = tokio::select! {
+                        _ = wait_stopped(&stop) => return Err(WebError::Stopped),
+                        place = self.fresh_after(&failed) => place,
+                    };
+                    place = match answer {
+                        Ok(place) => place,
+                        Err(error) => {
+                            recover_fetch(&mut download, &stop, before, error).await?;
+                            continue 'tries;
+                        }
+                    };
+                }
+                let url = join_url(&place.address, &request.path, &request.query)?;
+                let mut builder = client.get(url);
+                builder = add_headers(builder, &[], Some(&place));
+                if download.offset > 0 {
+                    builder = builder.header(RANGE, format!("bytes={}-", download.offset));
+                } else if let Some(tag) = &download.if_none_match {
+                    builder = builder.header(IF_NONE_MATCH, tag);
+                }
+                let sent = wait_future(&stop, request.timeouts.silent, builder.send()).await;
+                let response = match sent {
+                    Step::Done(Ok(response)) => response,
+                    Step::Done(Err(_)) | Step::TimedOut => {
+                        after_break(&mut download, &stop, before).await?;
+                        continue 'tries;
+                    }
+                    Step::Stopped => return Err(WebError::Stopped),
+                };
+                if response.status().as_u16() == 401 && !fresh {
+                    fresh = true;
+                    failed = place.pass.clone();
+                    continue;
+                }
+                break response;
+            };
+            let status = response.status().as_u16();
+            let usable = matches!(status, 200 | 206)
+                || (status == 304 && download.offset == 0)
+                || (status == 416 && download.offset > 0);
+            if !usable {
+                match read_answer(response, &stop, request.timeouts.silent).await {
+                    Ok(_) => {
+                        return Err(WebError::Refused {
+                            status,
+                            code: String::new(),
+                        });
+                    }
+                    Err(error) => {
+                        recover_fetch(&mut download, &stop, before, error).await?;
+                        continue 'tries;
+                    }
+                }
+            }
+            let plan = download.prepare(status, response.headers())?;
+            let outcome = match plan {
+                Prepare::Unchanged { etag } => return Ok(Fetched::Unchanged { etag }),
+                Prepare::Again => continue 'tries,
+                Prepare::Whole { total } => download.take_body(response, total).await?,
+                Prepare::Part { bytes } => download.take_body(response, bytes).await?,
+            };
+            match outcome {
+                Try::Done => {
+                    return Ok(Fetched::Saved {
+                        etag: download.etag.clone(),
+                        bytes: download.total.unwrap_or(download.offset),
+                    });
+                }
+                Try::Continue => continue 'tries,
+                Try::Break => {
+                    after_break(&mut download, &stop, before).await?;
+                    continue 'tries;
+                }
+            }
+        }
     }
 }
