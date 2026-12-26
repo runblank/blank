@@ -2,6 +2,10 @@
 
 use std::{
     collections::HashSet,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -889,9 +893,19 @@ async fn ask_move_in(machine: &Machine, bytes: u64, sha256: &str) -> MoveAnswer 
     }
 }
 
-async fn send_part(machine: &Machine, id: &str, path: &str, from: u64, length: u64) -> MoveAnswer {
-    let request = SendFile::new(Method::Put, &format!("/move-in/{id}"), path, from, length)
+async fn send_part(
+    machine: &Machine,
+    id: &str,
+    path: &str,
+    from: u64,
+    length: u64,
+    progress: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
+) -> MoveAnswer {
+    let mut request = SendFile::new(Method::Put, &format!("/move-in/{id}"), path, from, length)
         .query("protocol", "1");
+    if let Some(report) = progress {
+        request = request.progress(move |done, total| report(done, total));
+    }
     match machine.send(request).await {
         Ok(answer) => match answer
             .json
@@ -990,7 +1004,7 @@ async fn step_copying_data(
     let mut wait = Duration::from_millis(300);
     while have < end {
         let length = part_bytes.min(end - have);
-        match send_part(&machine, &id, &packed.path, have, length).await {
+        match send_part(&machine, &id, &packed.path, have, length, None).await {
             MoveAnswer::Have(next) => {
                 let next = next.min(end).max(have);
                 if next > have {
@@ -1069,6 +1083,42 @@ async fn step_copying_files(
             MoveAnswer::Full => return Err(MovingFailure::Full),
             _ => return Err(MovingFailure::Other),
         };
+    let done = Arc::new(AtomicU64::new(have));
+    let sending = Arc::new(AtomicBool::new(true));
+    let watched = packed.clone();
+    let bytes = done.clone();
+    let sending_watch = sending.clone();
+    this.update(cx, |_, cx| {
+        cx.spawn(async move |this, cx| {
+            let mut last = u64::MAX;
+            loop {
+                let copied = files_copied(&watched, bytes.load(Ordering::Relaxed));
+                if copied != last {
+                    last = copied;
+                    this.update(cx, |store, cx| {
+                        if let Some(run) = store
+                            .moving_up
+                            .run
+                            .as_mut()
+                            .filter(|run| run.serial == serial)
+                        {
+                            run.state.set_files(copied, watched.files);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                }
+                if !sending_watch.load(Ordering::Relaxed) {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+            }
+        })
+        .detach();
+    })
+    .ok();
     let end = packed.bytes;
     let mut last_gain = Instant::now();
     let mut wait = Duration::from_millis(300);
@@ -1089,7 +1139,12 @@ async fn step_copying_files(
             })
             .ok();
             let length = part_bytes.min(end - have);
-            match send_part(&machine, &id, &packed.path, have, length).await {
+            let base = have;
+            let count = done.clone();
+            let report: Arc<dyn Fn(u64, u64) + Send + Sync> = Arc::new(move |sent, _| {
+                count.store(base.saturating_add(sent), Ordering::Relaxed);
+            });
+            match send_part(&machine, &id, &packed.path, have, length, Some(report)).await {
                 MoveAnswer::Have(next) => {
                     let next = next.min(end).max(have);
                     if next > have {
@@ -1131,10 +1186,12 @@ async fn step_copying_files(
                     }
                 }
             }
+            done.store(have, Ordering::Relaxed);
         }
         Ok(())
     }
     .await;
+    sending.store(false, Ordering::Relaxed);
     outcome?;
     if not_empty {
         return Ok(StepEnd::NotEmpty);
