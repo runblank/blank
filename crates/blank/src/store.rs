@@ -9,9 +9,9 @@ use std::{
 
 use anyhow::Context as _;
 use blank_client::{
-    Account, Catcher, CloudPasses, Connection, GiveUp, KEPT_FILE, KeptAccount, Line, LocalServer,
-    Me, Notices, PageCatcher, Reason, Restarts, Role, Service, Setup, SignInService, Update, Waits,
-    Workspace, WorkspaceState, open_in_browser,
+    Account, Broken, Catcher, CloudError, CloudPasses, Connection, GiveUp, KEPT_FILE, KeptAccount,
+    Line, LocalServer, Me, Notices, PageCatcher, Reason, Restarts, Role, Service, Setup,
+    SignInService, Update, Waits, Workspace, WorkspaceState, open_in_browser,
 };
 use blank_core::ListLook;
 use blank_core::ListQuery;
@@ -334,6 +334,7 @@ impl Store {
         match self.cloud.home.clone() {
             Home::Local => self.begin_local(cx),
             Home::Cloud(None) => {
+                self.cloud.kept = Some(self.load_kept());
                 self.account = AccountStanding::SignedOut { failed: None };
             }
             Home::Cloud(Some(workspace)) => self.open_cloud(workspace, cx),
@@ -1549,6 +1550,10 @@ impl Store {
         if self.sign_in_attempt.is_some() {
             return;
         }
+        if self.is_on_cloud() {
+            self.sign_in_cloud(cx);
+            return;
+        }
         let Some(link) = self.link.clone() else {
             return;
         };
@@ -1668,6 +1673,105 @@ impl Store {
             self.forget_workspace();
             self.start_line(cx);
         }
+        cx.notify();
+    }
+
+    /// Signs in with the Cloud account without any server of this computer. The attempt
+    /// keeps the account in `sign_in.json` and asks the Cloud service where it belongs.
+    fn sign_in_cloud(&mut self, cx: &mut Context<Self>) {
+        let Some(kept) = self.cloud.kept.clone() else {
+            return;
+        };
+        let config = self.sign_in_service();
+        let cloud = self.cloud.service.clone();
+        self.sign_in_problem = None;
+        self.sign_in_muted = false;
+        tracing::info!("a sign-in attempt was asked for");
+        let task = cx.spawn(async move |this, cx| {
+            let result: Result<(), SignInProblem> = async {
+                let catcher = cx
+                    .background_spawn(async move { Catcher::start() })
+                    .await
+                    .map_err(|_| SignInProblem::DidNotFinish)?;
+                let give_up = catcher.give_up();
+                let redirect = catcher.address().to_string();
+                this.update(cx, |store: &mut Store, cx| {
+                    store.sign_in_got_catcher(give_up, cx)
+                })
+                .map_err(|_| SignInProblem::DidNotFinish)?;
+                let issuer = config.issuer.clone();
+                let client = config.client.clone();
+                let begin_redirect = redirect.clone();
+                let started = cx
+                    .background_spawn(async move {
+                        blank_client::block_on(async move {
+                            Service::new(issuer, client).begin(&begin_redirect).await
+                        })
+                    })
+                    .await
+                    .map_err(cloud_sign_in_broken)?;
+                let url = started.url.clone();
+                let verifier = started.verifier.clone();
+                this.update(cx, |store: &mut Store, cx| {
+                    store.sign_in_got_url(url.clone(), cx)
+                })
+                .map_err(|_| SignInProblem::DidNotFinish)?;
+                cx.background_spawn(async move { open_in_browser(&url) })
+                    .await
+                    .map_err(|_| SignInProblem::Browser)?;
+                let Some(callback) = cx
+                    .background_spawn(async move {
+                        blank_client::block_on(async move {
+                            blank_client::wait_for_browser(catcher).await
+                        })
+                    })
+                    .await
+                else {
+                    return Err(SignInProblem::DidNotFinish);
+                };
+                let traded = cx
+                    .background_spawn(async move {
+                        blank_client::block_on(async move {
+                            let service = Service::new(config.issuer, config.client);
+                            let tokens = service
+                                .trade_code(&callback.code, &redirect, &verifier)
+                                .await
+                                .map_err(cloud_sign_in_broken)?;
+                            let account = service
+                                .userinfo(&tokens.access)
+                                .await
+                                .map_err(cloud_sign_in_broken)?;
+                            if kept.keep(tokens.refresh, account.clone()).is_err() {
+                                return Err(SignInProblem::DidNotFinish);
+                            }
+                            let me = cloud
+                                .me_kept(&kept, &service)
+                                .await
+                                .map_err(cloud_sign_in_error)?;
+                            Ok::<_, SignInProblem>((account, me))
+                        })
+                    })
+                    .await?;
+                let (account, me) = traded;
+                this.update(cx, |store: &mut Store, cx| {
+                    store.cloud_signed_in(account, me, cx)
+                })
+                .map_err(|_| SignInProblem::DidNotFinish)?;
+                Ok(())
+            }
+            .await;
+            if let Err(problem) = result {
+                this.update(cx, |store: &mut Store, cx| {
+                    store.sign_in_failed(problem, cx)
+                })
+                .ok();
+            }
+        });
+        self.sign_in_attempt = Some(SignInAttempt {
+            give_up: None,
+            url: None,
+            task,
+        });
         cx.notify();
     }
 
@@ -2902,6 +3006,27 @@ fn new_request() -> String {
         .take(32)
         .map(char::from)
         .collect()
+}
+
+/// Why a Cloud sign-in attempt did not get through, from the sign-in service's refusal.
+fn cloud_sign_in_broken(broken: Broken) -> SignInProblem {
+    match broken {
+        Broken::Unreachable => SignInProblem::Unreachable,
+        Broken::Refused | Broken::InvalidGrant => SignInProblem::DidNotFinish,
+    }
+}
+
+/// Why a Cloud sign-in attempt could not ask the Cloud service about the account.
+fn cloud_sign_in_error(error: CloudError) -> SignInProblem {
+    match error {
+        CloudError::Unreachable
+        | CloudError::Starting { .. }
+        | CloudError::SlowDown { .. }
+        | CloudError::Other => SignInProblem::Unreachable,
+        CloudError::SignInAgain | CloudError::NoWorkspace | CloudError::Closed => {
+            SignInProblem::DidNotFinish
+        }
+    }
 }
 
 /// Starts the app's own server and connects to it. Blocks for a moment.
