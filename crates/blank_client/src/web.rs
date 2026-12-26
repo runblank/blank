@@ -16,7 +16,7 @@ use reqwest::{
 };
 use serde_json::Value;
 
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, oneshot};
 
 use crate::line::{PassAnswer, Passes, Place, Reason, Waits};
 
@@ -551,4 +551,88 @@ pub fn code_of(json: Option<&Value>) -> String {
         .and_then(|code| code.as_str())
         .map(str::to_string)
         .unwrap_or_default()
+}
+
+/// Sets the stop on drop unless disarmed, so a dropped future also stops its work.
+pub struct StopGuard {
+    stop: Stop,
+    armed: bool,
+}
+
+impl StopGuard {
+    pub fn new(stop: Stop) -> StopGuard {
+        StopGuard { stop, armed: true }
+    }
+
+    pub fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for StopGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.stop.stop();
+        }
+    }
+}
+
+/// The runtime one call runs on, on a thread of its own.
+pub fn runtime() -> Result<tokio::runtime::Runtime, WebError> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| WebError::Other)
+}
+
+/// Runs `work` on a thread of its own and waits for what it returns.
+pub async fn in_thread<T: Send + 'static>(
+    name: &'static str,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (said, heard) = oneshot::channel();
+    let thread = std::thread::Builder::new()
+        .name(name.to_string())
+        .spawn(move || {
+            let _ = said.send(work());
+        })
+        .ok()?;
+    let result = heard.await.ok()?;
+    let _ = thread.join();
+    Some(result)
+}
+
+/// Waits until `stop` is asked, looking every 25 milliseconds.
+pub async fn wait_stopped(stop: &Stop) {
+    if stop.is_stopped() {
+        return;
+    }
+    loop {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        if stop.is_stopped() {
+            return;
+        }
+    }
+}
+
+/// What waiting for one step of work ended with.
+pub enum Step<T> {
+    Done(T),
+    TimedOut,
+    Stopped,
+}
+
+/// Waits for `future`, at most `limit`, unless `stop` is asked first.
+pub async fn wait_future<F: std::future::Future>(
+    stop: &Stop,
+    limit: Duration,
+    future: F,
+) -> Step<F::Output> {
+    tokio::select! {
+        _ = wait_stopped(stop) => Step::Stopped,
+        result = tokio::time::timeout(limit, future) => match result {
+            Ok(value) => Step::Done(value),
+            Err(_) => Step::TimedOut,
+        },
+    }
 }
