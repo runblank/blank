@@ -346,6 +346,7 @@ impl FileView {
         }
         if let Some(file) = self.cloud.as_ref().and_then(|cloud| cloud.file.clone())
             && !matches!(self.save, SaveStatus::Dirty | SaveStatus::Failed)
+            && self.cloud_unsent()
         {
             cloud_file::send_unsent(&file);
             cx.notify();
