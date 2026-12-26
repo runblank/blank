@@ -7,10 +7,12 @@ use rand::distr::Alphanumeric;
 use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, PgConnection};
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -422,6 +424,132 @@ async fn manifest_of(
     })
 }
 
+struct WorkspacePlace {
+    state_dir: PathBuf,
+    bin_dir: PathBuf,
+    port: u16,
+    password: String,
+}
+
+impl Clone for WorkspacePlace {
+    fn clone(&self) -> Self {
+        Self {
+            state_dir: self.state_dir.clone(),
+            bin_dir: self.bin_dir.clone(),
+            port: self.port,
+            password: self.password.clone(),
+        }
+    }
+}
+
+impl Database {
+    fn place(&self) -> Result<WorkspacePlace, CopyError> {
+        let settings = {
+            let guard = self
+                .inner
+                .postgresql
+                .lock()
+                .map_err(|_| CopyError::Failed("the database handle is closed".to_string()))?;
+            let postgres = guard
+                .as_ref()
+                .ok_or_else(|| CopyError::Failed("the database is not running".to_string()))?;
+            postgres.settings().clone()
+        };
+        let state_dir = settings
+            .data_dir
+            .parent()
+            .ok_or_else(|| CopyError::Failed("the workspace folder is unknown".to_string()))?
+            .to_path_buf();
+        let password = fs::read_to_string(state_dir.join("superuser.pwd"))
+            .map_err(|error| CopyError::Failed(format!("read the database password: {error}")))?
+            .trim()
+            .to_string();
+        Ok(WorkspacePlace {
+            state_dir,
+            bin_dir: settings.installation_dir.join("bin"),
+            port: settings.port,
+            password,
+        })
+    }
+}
+
+fn pg_command(program: PathBuf, args: Vec<OsString>, password: &str) -> Command {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .env("PGPASSWORD", password)
+        .env("PGCLIENTENCODING", "UTF8")
+        .stdin(Stdio::null());
+    for name in [
+        "PGHOST",
+        "PGPORT",
+        "PGUSER",
+        "PGDATABASE",
+        "PGPASSFILE",
+        "PGOPTIONS",
+    ] {
+        command.env_remove(name);
+    }
+    command
+}
+
+fn pg_args(port: u16, extra: &[&str]) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "-h",
+        "127.0.0.1",
+        "-p",
+        &port.to_string(),
+        "-U",
+        "postgres",
+        "--no-password",
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
+    args.extend(extra.iter().map(OsString::from));
+    args
+}
+
+fn capture(
+    program: PathBuf,
+    args: Vec<OsString>,
+    password: &str,
+    what: &str,
+) -> Result<Vec<u8>, CopyError> {
+    let output = pg_command(program, args, password)
+        .output()
+        .map_err(|error| CopyError::Failed(format!("{what}: {error}")))?;
+    if !output.status.success() {
+        let why = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(CopyError::Failed(format!("{what} failed: {why}")));
+    }
+    Ok(output.stdout)
+}
+
+fn dump_roles(place: &WorkspacePlace) -> Result<Vec<u8>, CopyError> {
+    let raw = capture(
+        place.bin_dir.join("pg_dumpall"),
+        pg_args(place.port, &["--roles-only", "--no-role-passwords"]),
+        &place.password,
+        "read the workspace's roles",
+    )?;
+    let mut out = Vec::with_capacity(raw.len());
+    for line in raw.split_inclusive(|&byte| byte == b'\n') {
+        let mut body = line;
+        while let Some((last, rest)) = body.split_last() {
+            if *last == b'\n' || *last == b'\r' {
+                body = rest;
+            } else {
+                break;
+            }
+        }
+        if body != b"CREATE ROLE postgres;" {
+            out.extend_from_slice(line);
+        }
+    }
+    Ok(out)
+}
+
 impl Database {
     /// Writes a copy of this open workspace to `path`.
     pub fn make_copy(
@@ -432,6 +560,7 @@ impl Database {
     ) -> Result<CopyManifest, CopyError> {
         check_stop(stop)?;
         progress(CopyProgress::Records);
+        let place = self.place()?;
         let temp = temp_beside(path, "copy")?;
         let _cleanup = RemoveOnDrop(temp.clone());
         let file = create_private(&temp)?;
@@ -447,12 +576,20 @@ impl Database {
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(|error| CopyError::Failed(format!("take a snapshot: {error}")))?;
+            let roles_place = place.clone();
+            let roles = tokio::task::spawn_blocking(move || dump_roles(&roles_place))
+                .await
+                .map_err(|error| CopyError::Failed(format!("read the roles: {error}")))??;
+            drop(_guard);
             let tables = table_counts(&mut tx).await?;
-            manifest_of(self, &mut tx, tables, CopyFiles { count: 0, bytes: 0 }).await
+            let manifest =
+                manifest_of(self, &mut tx, tables, CopyFiles { count: 0, bytes: 0 }).await?;
+            let bytes = serde_json::to_vec(&manifest)
+                .map_err(|error| CopyError::Failed(format!("write the manifest: {error}")))?;
+            append_bytes(&mut writer, "manifest.json", &bytes)?;
+            append_bytes(&mut writer, "roles.sql", &roles)?;
+            Ok::<_, CopyError>(manifest)
         })?;
-        let bytes = serde_json::to_vec(&manifest)
-            .map_err(|error| CopyError::Failed(format!("write the manifest: {error}")))?;
-        append_bytes(&mut writer, "manifest.json", &bytes)?;
         finish_copy(writer, &temp, path)?;
         Ok(manifest)
     }
