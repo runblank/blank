@@ -73,6 +73,140 @@ pub(crate) fn sign_in(program: Option<&Path>, stop: &LookStop) -> SetupEnd {
     ended
 }
 
+/// Starts Claude Code's own sign-in for a person whose browser is on another computer,
+/// and reads the page its program prints into `handback`. Removes its folder when the run
+/// is over however it ended. Blocks.
+pub fn sign_in_with_page(
+    program: Option<&Path>,
+    stop: &LookStop,
+    handback: &crate::setup::page::Handback,
+) -> SetupEnd {
+    if stop.stopped() {
+        handback.finish();
+        return SetupEnd::Stopped;
+    }
+    let Some(path) = crate::claude::find_program(program) else {
+        handback.finish();
+        return SetupEnd::NotStarted;
+    };
+    let Some(folder) = new_run_folder("claude-sign-in") else {
+        handback.finish();
+        return SetupEnd::NotStarted;
+    };
+    let ended = run_page(
+        &path,
+        &["auth", "login"],
+        &folder,
+        SIGN_IN_WAIT,
+        stop,
+        handback,
+    );
+    handback.finish();
+    let _ = std::fs::remove_dir_all(&folder);
+    ended
+}
+
+/// Starts `program` with `args` in `folder` for an AI whose browser is on another computer.
+/// Both outputs are read for sign-in links and dropped, and the program's input stays open
+/// for a pasted code. Blocks until the program ends, the group is ended, `wait` is up, or
+/// `stop` says to give up.
+pub(crate) fn run_page(
+    program: &Path,
+    args: &[&str],
+    folder: &Path,
+    wait: Duration,
+    stop: &LookStop,
+    handback: &crate::setup::page::Handback,
+) -> SetupEnd {
+    if stop.stopped() {
+        return SetupEnd::Stopped;
+    }
+    let mut command = Command::new(program);
+    command.args(args).current_dir(folder);
+    for name in crate::claude::STRIPPED {
+        command.env_remove(name);
+    }
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command.process_group(0);
+    crate::setup::add_program_folder(&mut command, program);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(_) => return SetupEnd::NotStarted,
+    };
+    let group = child.id() as i32;
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        end_group(&mut child, group);
+        return SetupEnd::NotStarted;
+    };
+    handback.input(stdin);
+    reading_links(stdout, handback.clone());
+    reading_links(stderr, handback.clone());
+    let deadline = Instant::now() + wait;
+    loop {
+        if stop.stopped() {
+            end_group(&mut child, group);
+            return SetupEnd::Stopped;
+        }
+        handback.maybe_publish();
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return if status.success() {
+                    SetupEnd::Done
+                } else {
+                    SetupEnd::Failed
+                };
+            }
+            Ok(None) => {}
+            Err(_) => {
+                end_group(&mut child, group);
+                return SetupEnd::Failed;
+            }
+        }
+        if Instant::now() >= deadline {
+            end_group(&mut child, group);
+            return SetupEnd::TookTooLong;
+        }
+        std::thread::sleep(STEP);
+    }
+}
+
+/// Reads `stream` line by line, handing every line to `handback` for sign-in links, and
+/// throws the rest away. Very long lines are dropped.
+fn reading_links(mut stream: impl Read + Send + 'static, handback: crate::setup::page::Handback) {
+    const MOST_LINE: usize = 64 * 1024;
+    drop(std::thread::spawn(move || {
+        let mut line = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    for &byte in &chunk[..read] {
+                        if byte == b'\n' {
+                            if !line.is_empty() {
+                                handback.note_line(&String::from_utf8_lossy(&line));
+                                line.clear();
+                            }
+                        } else if line.len() < MOST_LINE {
+                            line.push(byte);
+                        } else {
+                            line.clear();
+                        }
+                    }
+                }
+            }
+        }
+        if !line.is_empty() {
+            handback.note_line(&String::from_utf8_lossy(&line));
+        }
+    }));
+}
+
 /// Makes a new empty folder named for `kind` under the system's folder for temporary files.
 /// `None` when it cannot.
 pub(crate) fn new_run_folder(kind: &str) -> Option<PathBuf> {

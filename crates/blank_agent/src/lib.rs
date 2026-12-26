@@ -23,6 +23,8 @@ mod setup;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(unix)]
+pub use claude_setup::sign_in_with_page;
 pub use session::{Ending, Event, How, Session, Start, Tools, TurnInput};
 pub use setup::page::{Handback, Refused, links_in_line};
 pub use setup::{Offers, SetupEnd, install_until, offers, sign_in_until};
