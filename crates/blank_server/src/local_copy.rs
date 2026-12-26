@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use blank_db::{CopyError, CopyProgress, CopyStop, restore_copy};
+use blank_db::{CopyError, CopyProgress, CopyStop, Database, DbConfig, restore_copy};
 use sha2::{Digest, Sha256};
 
 use crate::moving_in::{self, Meta};
@@ -285,6 +285,90 @@ pub fn restore_local(
         Err(error) => {
             tracing::error!(reason = %format!("{error:#}"), "a copy could not be put in place");
             LocalOpen::Failed("failed")
+        }
+    }
+}
+
+/// Copies a person's chosen copy file beside the workspace and starts opening it there.
+pub fn begin_local(state_dir: &Path, install_dir: &Path, dir: &Path, source: &Path) -> LocalOpen {
+    reset_private_dir(dir).ok();
+    let copy = dir.join("copy");
+    let (bytes, sha256) = match copy_private(source, &copy) {
+        Ok(measured) => measured,
+        Err(code) => {
+            let _ = fs::remove_dir_all(dir);
+            return LocalOpen::Failed(code);
+        }
+    };
+    let (sub, email, name) = kept_account(state_dir);
+    let before = old_workspace_holds(state_dir, install_dir).then(|| before_path(state_dir));
+    let meta = Meta {
+        id: moving_in::fresh_id(),
+        bytes,
+        sha256,
+        sub,
+        email,
+        name,
+        phase: "unpacking".to_string(),
+        error: None,
+        before: before.map(|path| path.to_string_lossy().into_owned()),
+        source: source.to_str().map(str::to_string),
+    };
+    if moving_in::save_meta(dir, &meta).is_err() {
+        let _ = fs::remove_dir_all(dir);
+        return LocalOpen::Failed("failed");
+    }
+    restore_local(state_dir, install_dir, dir, meta)
+}
+
+/// Remembers that the copy is the business open here now, and puts the old workspace aside
+/// or removes it when it held nothing.
+pub fn opened_local(state_dir: &Path, meta: &Meta) -> anyhow::Result<()> {
+    let dir = moving_in::moving_dir_of(state_dir);
+    let mut current = moving_in::load_meta(&dir)?.unwrap_or_else(|| meta.clone());
+    if current.id != meta.id {
+        return Ok(());
+    }
+    let old = dir.join("old");
+    if old.exists() {
+        if let Some(before) = current.before.clone() {
+            let dest = unique_path(PathBuf::from(before));
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::rename(&old, &dest)?;
+            moving_in::sync_parent(&dest);
+        } else {
+            moving_in::remove_path(&old);
+        }
+    }
+    current.phase = "open".to_string();
+    current.error = None;
+    moving_in::save_meta(&dir, &current)?;
+    moving_in::cleanup_unused(&dir);
+    Ok(())
+}
+
+/// Whether the workspace holds anything the person would miss if it were removed.
+pub fn old_workspace_holds(state_dir: &Path, install_dir: &Path) -> bool {
+    if !state_dir.exists() {
+        return false;
+    }
+    let config = DbConfig {
+        install_dir: install_dir.to_path_buf(),
+        state_dir: state_dir.to_path_buf(),
+        person: None,
+        on_machine: false,
+    };
+    match Database::start(config) {
+        Ok(db) => {
+            let holds = crate::packing::workspace_holds_blocking(state_dir, &db).unwrap_or(true);
+            let _ = db.stop();
+            holds
+        }
+        Err(error) => {
+            tracing::warn!(reason = %format!("{error:#}"), "the old workspace could not be checked");
+            true
         }
     }
 }
