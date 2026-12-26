@@ -979,8 +979,10 @@ async fn send_part(
     length: u64,
     progress: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
 ) -> MoveAnswer {
+    let from_text = from.to_string();
     let mut request = SendFile::new(Method::Put, &format!("/move-in/{id}"), path, from, length)
-        .query("protocol", "1");
+        .query("protocol", "1")
+        .query("from", &from_text);
     if let Some(report) = progress {
         request = request.progress(move |done, total| report(done, total));
     }
