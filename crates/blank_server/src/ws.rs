@@ -139,17 +139,15 @@ async fn talk(
                             person: line.person.clone(),
                             claims: line.claims.clone(),
                         };
-                        match hear(
+                        hear(
                             text.as_str(),
                             &shared,
                             caller,
                             &answers,
                             &in_flight,
                             &freed,
-                        ) {
-                            Some(frame) => vec![frame],
-                            None => continue,
-                        }
+                        );
+                        continue;
                     }
                 }
                 Some(Ok(WsMessage::Close(_))) | Some(Err(_)) | None => break None,
@@ -272,6 +270,8 @@ fn renew(text: &str, shared: &Shared, line: &mut Line) -> Option<Frame> {
     }
     Some(Frame::answer(id, Ok(serde_json::json!({}))))
 }
+
+/// Works out one call beside the line, so that a slow one keeps no other waiting.
 fn hear(
     text: &str,
     shared: &Arc<Shared>,
@@ -279,15 +279,15 @@ fn hear(
     answers: &mpsc::Sender<Frame>,
     in_flight: &Arc<Semaphore>,
     freed: &Arc<Notify>,
-) -> Option<Frame> {
+) {
     let call = Frame::from_text(text).ok().and_then(Frame::into_message);
     let Some(Message::Call { id, method, params }) = call else {
         tracing::warn!("the app sent something that is not a call");
-        return None;
+        return;
     };
     let Ok(permit) = in_flight.clone().try_acquire_owned() else {
         tracing::warn!("a call arrived with no room on its line");
-        return None;
+        return;
     };
     let shared = shared.clone();
     let answers = answers.clone();
@@ -299,5 +299,4 @@ fn hear(
         // The app may have left while this was worked out.
         let _ = answers.send(Frame::answer(id, result)).await;
     });
-    None
 }
