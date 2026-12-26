@@ -191,8 +191,6 @@ pub(crate) struct Shared {
     nudges: mpsc::UnboundedSender<Nudge>,
     /// The passes to Blank's tools: one for each session with an AI.
     tool_passes: Mutex<Vec<ToolPass>>,
-    /// The changes that passed their trial, kept for a short time.
-    tried: TriedChanges,
     /// The folders and editors each running request holds.
     file_turns: Mutex<HashMap<i64, Arc<FileTurn>>>,
     /// How a machine lets people in, when this server runs as one.
@@ -251,7 +249,6 @@ impl Shared {
             local: Arc::new(Person::new()),
             nudges,
             tool_passes: Mutex::new(Vec::new()),
-            tried: TriedChanges::new(),
             file_turns: Mutex::new(HashMap::new()),
             machine: None,
         }
@@ -311,7 +308,7 @@ impl Shared {
 
     /// The changes that passed their trial, kept for a short time.
     pub(crate) fn tried(&self) -> &TriedChanges {
-        &self.tried
+        self.local.tried()
     }
 
     /// Begins keeping the files and editors for the request with this id.

@@ -1,5 +1,6 @@
 //! One person's own part of what the server holds: their notices and the windows they
 //! have open.
+use crate::tried::TriedChanges;
 use blank_protocol::{LookAt, LookContent, LookSize, Notice, PictureAnswer, PictureAsked};
 use std::{
     collections::HashMap,
@@ -25,6 +26,8 @@ pub(crate) struct Person {
     pictures: Mutex<HashMap<u64, oneshot::Sender<PictureAnswer>>>,
     /// The number the next picture request gets. It counts up from 1.
     next_picture: AtomicU64,
+    /// The changes that passed their trial, kept for a short time.
+    tried: TriedChanges,
 }
 impl Person {
     /// An empty part with its own notices.
@@ -34,7 +37,12 @@ impl Person {
             notices,
             pictures: Mutex::new(HashMap::new()),
             next_picture: AtomicU64::new(1),
+            tried: TriedChanges::new(),
         }
+    }
+    /// The changes that passed their trial, kept for a short time.
+    pub(crate) fn tried(&self) -> &TriedChanges {
+        &self.tried
     }
     /// Says something to this person's windows. With none open, nobody hears it.
     pub(crate) fn tell(&self, notice: Notice) {
