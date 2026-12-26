@@ -5,7 +5,7 @@ use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{ChildStdin, ChildStdout, Command, Stdio},
     sync::{Arc, Mutex},
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -589,23 +589,25 @@ impl Adapter {
         for name in STRIPPED {
             command.env_remove(name);
         }
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
         crate::setup::hide_console(&mut command);
         #[cfg(windows)]
         crate::setup::add_program_folder(&mut command, &path);
-        let mut child = match command.spawn() {
-            Ok(child) => child,
+        let mut running = match crate::programs::start(
+            command,
+            crate::programs::Pipes {
+                stdin: Stdio::piped(),
+                stdout: Stdio::piped(),
+                stderr: Stdio::null(),
+            },
+        ) {
+            Ok(running) => running,
             Err(_) => return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED)),
         };
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            crate::setup::end_program(&mut child);
-            let _ = child.wait();
+        let (Some(stdin), Some(stdout)) = (running.stdin(), running.stdout()) else {
+            running.end();
             return StartResult::Failed(failed_closed(TurnFailure::Agent, NOT_STARTED));
         };
-        let mut program = Program::start(child, stdin, stdout);
+        let mut program = Program::start(running, stdin, stdout);
         match greet(&mut program, &self.start, commands).await {
             Greet::Ready => {
                 self.program = Some(program);
@@ -1140,8 +1142,9 @@ fn new_uuid() -> String {
 
 /// A started program and the threads that talk to it.
 struct Program {
-    /// The child, shared so it can be killed while the waiter watches it.
-    child: Arc<Mutex<Child>>,
+    /// The running program and its group, shared so they can be ended while the waiter
+    /// watches it.
+    running: Arc<Mutex<crate::programs::Running>>,
     /// Where lines for its standard input go. `None` once its input is closed.
     text_in: Option<std::sync::mpsc::Sender<String>>,
     /// The lines it writes to its standard output, in order.
@@ -1161,9 +1164,13 @@ struct Program {
 }
 
 impl Program {
-    /// Wraps a started child with the threads that talk to it.
-    fn start(child: Child, mut stdin: ChildStdin, stdout: ChildStdout) -> Program {
-        let child = Arc::new(Mutex::new(child));
+    /// Wraps a started program with the threads that talk to it.
+    fn start(
+        running: crate::programs::Running,
+        mut stdin: ChildStdin,
+        stdout: ChildStdout,
+    ) -> Program {
+        let running = Arc::new(Mutex::new(running));
         let (to_stdin, from_stdin) = std::sync::mpsc::channel::<String>();
         let writer = std::thread::spawn(move || {
             for line in from_stdin {
@@ -1193,11 +1200,11 @@ impl Program {
         });
         let (exit_tx, exited) = mpsc::unbounded_channel::<()>();
         let waiter = {
-            let child = child.clone();
+            let running = running.clone();
             std::thread::spawn(move || {
                 loop {
                     let status = {
-                        let mut guard = match child.lock() {
+                        let mut guard = match running.lock() {
                             Ok(guard) => guard,
                             Err(poisoned) => poisoned.into_inner(),
                         };
@@ -1218,7 +1225,7 @@ impl Program {
             })
         };
         Program {
-            child,
+            running,
             text_in: Some(to_stdin),
             lines,
             exited,
@@ -1248,17 +1255,11 @@ impl Drop for Program {
         }
         self.text_in.take();
         {
-            let mut child = match self.child.lock() {
+            let mut running = match self.running.lock() {
                 Ok(guard) => guard,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            match child.try_wait() {
-                Ok(Some(_)) => {}
-                _ => {
-                    crate::setup::end_program(&mut child);
-                    let _ = child.wait();
-                }
-            }
+            running.end();
         }
         for handle in [self.reader.take(), self.writer.take(), self.waiter.take()]
             .into_iter()
@@ -1270,8 +1271,8 @@ impl Drop for Program {
     }
 }
 
-/// Ends a program: closes its input, waits up to `patience` for it to end by itself, kills
-/// it when it lingers, and joins its threads.
+/// Ends a program: closes its input, waits up to `patience` for it to end by itself, ends it
+/// when it lingers, and joins its threads.
 async fn shutdown(mut program: Program, patience: Duration) {
     program.text_in.take();
     if !program.gone {
@@ -1279,15 +1280,22 @@ async fn shutdown(mut program: Program, patience: Duration) {
             Ok(_) => {}
             Err(_) => {
                 {
-                    let mut child = match program.child.lock() {
+                    let mut running = match program.running.lock() {
                         Ok(guard) => guard,
                         Err(poisoned) => poisoned.into_inner(),
                     };
-                    crate::setup::end_program(&mut child);
+                    running.end();
                 }
                 let _ = tokio::time::timeout(END_WAIT, program.exited.recv()).await;
             }
         }
+    }
+    {
+        let mut running = match program.running.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        running.end();
     }
     for handle in [
         program.reader.take(),
