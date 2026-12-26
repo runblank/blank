@@ -179,6 +179,9 @@ struct CloudState {
     last_seq: u64,
     offline_since: Option<Instant>,
     offline_said: bool,
+    seen_changed: u64,
+    last_quiet: Option<Instant>,
+    quiet_running: bool,
 }
 
 /// What checking the file before opening it found.
@@ -288,6 +291,9 @@ impl FileView {
             last_seq: 0,
             offline_since: None,
             offline_said: false,
+            seen_changed: cloud_file::changed_generation(),
+            last_quiet: None,
+            quiet_running: false,
         });
         view
     }
@@ -580,15 +586,38 @@ impl FileView {
         if changed {
             cx.notify();
         }
+        let mut quiet = false;
+        if let Some(cloud) = &mut self.cloud {
+            let generation = cloud_file::changed_generation();
+            let clean = matches!(self.state, FileState::Open)
+                && !self.read_only
+                && !cloud.unsent
+                && !cloud.save_waiting
+                && !cloud.quiet_running
+                && !matches!(self.save, SaveStatus::Dirty | SaveStatus::Failed)
+                && cloud
+                    .last_quiet
+                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
+                && generation > cloud.seen_changed;
+            if clean {
+                cloud.seen_changed = generation;
+                cloud.last_quiet = Some(Instant::now());
+                cloud.quiet_running = true;
+                quiet = true;
+            }
+        }
         if let Some(saved) = finished {
             if !saved {
                 cx.emit(FileEvent::SaveFinished { saved: false });
-            } else if !self.cloud.as_ref().is_some_and(|c| c.save_waiting) {
+            } else {
                 cx.emit(FileEvent::SaveFinished { saved: true });
             }
         }
         if let Some(result) = failed {
             self.cloud_upload_failed(result, cx);
+        }
+        if quiet {
+            self.cloud_refetch(false, cx);
         }
     }
 
@@ -655,6 +684,9 @@ impl FileView {
         outcome: Result<(String, bool, bool), OpenFailure>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(cloud) = &mut self.cloud {
+            cloud.quiet_running = false;
+        }
         match outcome {
             Ok((version, may_change, changed)) => {
                 if let Some(cloud) = &mut self.cloud {
