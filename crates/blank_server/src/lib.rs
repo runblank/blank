@@ -7,7 +7,6 @@ mod calls;
 mod files;
 mod manual;
 mod mcp;
-mod service;
 mod shared;
 mod sign_in;
 mod tools;

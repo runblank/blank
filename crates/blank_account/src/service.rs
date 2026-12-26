@@ -9,14 +9,14 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
 /// How long one request to the service may take.
-const REQUEST_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const REQUEST_WAIT: Duration = Duration::from_secs(10);
 
 /// The scope Blank asks the service for.
 const SCOPE: &str = "openid profile email offline_access";
 
 /// Why work with the service did not get through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Broken {
+pub enum Broken {
     /// The service could not be reached.
     Unreachable,
     /// The service answered, and refused.
@@ -27,7 +27,7 @@ pub(crate) enum Broken {
 
 impl Broken {
     /// The failure a sign-in attempt reports for this.
-    pub(crate) fn failure(self) -> SignInFailure {
+    pub fn failure(self) -> SignInFailure {
         match self {
             Broken::Unreachable => SignInFailure::Unreachable,
             Broken::Refused | Broken::InvalidGrant => SignInFailure::Refused,
@@ -37,22 +37,34 @@ impl Broken {
 
 /// One sign-in attempt: where the browser goes, and the secrets to remember until it
 /// comes back. It has no `Debug`, so that the secrets are never printed by accident.
-pub(crate) struct Started {
+pub struct Started {
     /// The browser's sign-in address.
-    pub(crate) url: String,
+    pub url: String,
     /// The PKCE verifier the token trade needs.
-    pub(crate) verifier: String,
+    pub verifier: String,
     /// The state the callback must bring back.
-    pub(crate) state: String,
+    pub state: String,
 }
 
 /// The tokens the service gives for a code. It has no `Debug`, so that they are never
 /// printed by accident.
-pub(crate) struct Tokens {
+pub struct Tokens {
     /// The token that asks who signed in.
-    pub(crate) access: String,
+    pub access: String,
     /// The token that keeps the person signed in.
-    pub(crate) refresh: String,
+    pub refresh: String,
+}
+
+/// A Blank account, as the sign-in service names it. It has no `Debug`, so that the email
+/// and name are never printed by accident.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Account {
+    /// The account's id as the sign-in service gives it, such as `user_...`.
+    pub id: String,
+    /// The account's email address, when known.
+    pub email: Option<String>,
+    /// The account's name, when known.
+    pub name: Option<String>,
 }
 
 /// What the service's settings document says that Blank uses.
@@ -68,7 +80,7 @@ struct Settings {
 }
 
 /// The client for one sign-in service.
-pub(crate) struct Service {
+pub struct Service {
     issuer: String,
     client: String,
     http: Option<reqwest::Client>,
@@ -78,7 +90,7 @@ pub(crate) struct Service {
 
 impl Service {
     /// A client for the service at `issuer`, as the app `client`.
-    pub(crate) fn new(issuer: String, client: String) -> Service {
+    pub fn new(issuer: String, client: String) -> Service {
         let http = reqwest::Client::builder()
             .timeout(REQUEST_WAIT)
             .redirect(reqwest::redirect::Policy::none())
@@ -94,7 +106,7 @@ impl Service {
 
     /// Begins an attempt that returns to `redirect`: makes fresh attempt secrets and
     /// answers the browser's address with what to remember until it comes back.
-    pub(crate) async fn begin(&self, redirect: &str) -> Result<Started, Broken> {
+    pub async fn begin(&self, redirect: &str) -> Result<Started, Broken> {
         let settings = self.settings().await?;
         let verifier = random_text(64);
         let state = random_text(48);
@@ -117,7 +129,7 @@ impl Service {
 
     /// Trades `code` at the token endpoint, as the attempt that returns to `redirect` and
     /// holds `verifier`, and answers its tokens.
-    pub(crate) async fn trade_code(
+    pub async fn trade_code(
         &self,
         code: &str,
         redirect: &str,
@@ -144,7 +156,7 @@ impl Service {
 
     /// Trades `refresh_token` for new tokens, and answers the new refresh token when the
     /// service gives one.
-    pub(crate) async fn refresh(&self, refresh_token: &str) -> Result<Option<String>, Broken> {
+    pub async fn refresh(&self, refresh_token: &str) -> Result<Option<String>, Broken> {
         let settings = self.settings().await?;
         let answer = self
             .post_form(
@@ -164,7 +176,7 @@ impl Service {
     }
 
     /// Tells the service that `refresh_token` is no longer wanted.
-    pub(crate) async fn revoke(&self, refresh_token: &str) -> Result<(), Broken> {
+    pub async fn revoke(&self, refresh_token: &str) -> Result<(), Broken> {
         let settings = self.settings().await?;
         let Some(address) = &settings.revoke else {
             return Ok(());
@@ -197,7 +209,7 @@ impl Service {
     }
 
     /// Asks the service who `access` belongs to.
-    pub(crate) async fn userinfo(&self, access: &str) -> Result<blank_db::Account, Broken> {
+    pub async fn userinfo(&self, access: &str) -> Result<Account, Broken> {
         let settings = self.settings().await?;
         let http = self.http.as_ref().ok_or(Broken::Unreachable)?;
         if !allowed(&settings.userinfo) {
@@ -221,7 +233,7 @@ impl Service {
                 .filter(|text| !text.is_empty())
                 .map(str::to_string)
         };
-        Ok(blank_db::Account {
+        Ok(Account {
             id,
             email: optional("email"),
             name: optional("name"),
@@ -324,7 +336,7 @@ fn text_field(document: &serde_json::Value, name: &str) -> Result<String, Broken
 
 /// Whether an address may be spoken to: HTTPS, or plain HTTP to a stand-in on this
 /// computer.
-fn allowed(address: &str) -> bool {
+pub(crate) fn allowed(address: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(address) else {
         return false;
     };

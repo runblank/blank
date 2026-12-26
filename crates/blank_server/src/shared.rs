@@ -371,7 +371,7 @@ impl Shared {
                     });
                 }
                 let why = match broken {
-                    crate::service::Broken::Unreachable => {
+                    blank_account::Broken::Unreachable => {
                         "The sign-in service could not be reached."
                     }
                     _ => "The sign-in service refused the request.",
@@ -403,7 +403,7 @@ impl Shared {
                 tracing::info!("the kept account was renewed");
             }
             Ok(None) => tracing::info!("the kept account was renewed without a new refresh token"),
-            Err(crate::service::Broken::InvalidGrant) => {
+            Err(blank_account::Broken::InvalidGrant) => {
                 tracing::warn!("the kept account is no longer accepted");
                 self.sign_in.forget();
                 self.put_standing(AccountStanding::SignedOut { failed: None });
@@ -421,7 +421,7 @@ impl Shared {
             return Err(no_sign_in());
         };
         let Some(attempt) = self.sign_in.take_attempt(&asked.state) else {
-            return Ok(self.attempt_failed(crate::service::Broken::Refused));
+            return Ok(self.attempt_failed(blank_account::Broken::Refused));
         };
         let tokens = match service
             .trade_code(&asked.code, &attempt.redirect, &attempt.verifier)
@@ -434,8 +434,13 @@ impl Shared {
             Ok(account) => account,
             Err(broken) => return Ok(self.attempt_failed(broken)),
         };
+        let db_account = blank_db::Account {
+            id: account.id.clone(),
+            email: account.email.clone(),
+            name: account.name.clone(),
+        };
         if let Some(db) = self.database() {
-            match self.claim(&db, &account).await {
+            match self.claim(&db, &db_account).await {
                 Ok(OwnerClaim::OtherOwner { email }) => return Ok(self.other_owner(email)),
                 Ok(OwnerClaim::Claimed(_) | OwnerClaim::Updated(_)) => {}
                 Err(error) => {
@@ -477,7 +482,7 @@ impl Shared {
     }
 
     /// Keeps a failed attempt's reason in the standing and answers the status.
-    fn attempt_failed(&self, broken: crate::service::Broken) -> Status {
+    fn attempt_failed(&self, broken: blank_account::Broken) -> Status {
         let failure = broken.failure();
         tracing::warn!(?failure, "signing in did not finish");
         self.put_standing(AccountStanding::SignedOut {

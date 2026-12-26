@@ -686,6 +686,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "blank_account"
+version = "0.1.0-beta.1"
+dependencies = [
+ "base64 0.22.1",
+ "blank_protocol",
+ "rand 0.10.5",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
 name = "blank_agent"
 version = "0.1.0-beta.1"
 dependencies = [
@@ -771,6 +785,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "blank_account",
  "blank_agent",
  "blank_client",
  "blank_core",

@@ -6,10 +6,9 @@ use std::{
     sync::Mutex,
 };
 
+use blank_account::{Service, Started};
 use blank_protocol::{AccountStanding, Method, SignInService, call};
 use serde::{Deserialize, Serialize};
-
-use crate::service::{Service, Started};
 
 /// The file the kept account lives in, in the workspace's folder.
 const KEPT_FILE: &str = "sign_in.json";
@@ -160,7 +159,7 @@ impl SignIn {
     pub(crate) fn keep(
         &self,
         refresh_token: String,
-        account: blank_db::Account,
+        account: blank_account::Account,
     ) -> std::io::Result<()> {
         let kept = Kept {
             refresh_token,

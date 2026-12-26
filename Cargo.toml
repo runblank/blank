@@ -13,6 +13,7 @@ publish = false
 
 [workspace.dependencies]
 # Internal workspace crates
+blank_account = { path = "crates/blank_account" }
 blank_agent = { path = "crates/blank_agent" }
 blank_client = { path = "crates/blank_client" }
 blank_core = { path = "crates/blank_core" }

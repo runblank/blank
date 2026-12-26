@@ -1,0 +1,6 @@
+//! Blank's account with the sign-in service: its client, the kept account and the
+//! Cloud service's own client.
+
+mod service;
+
+pub use service::{Account, Broken, Service, Started, Tokens};
