@@ -14,6 +14,7 @@ use tokio::runtime::Runtime;
 
 mod acts;
 mod audit;
+mod backup;
 mod dry_run;
 mod edits;
 mod facts;
@@ -38,6 +39,7 @@ mod workspace;
 
 pub use acts::ActChanged;
 pub use audit::AuditEntry;
+pub use backup::backup_minute;
 pub use dry_run::{
     ChangeKind, CheckOutcome, CheckResult, DryRun, DryRunCheck, DryRunFailure, DryRunStep,
     SchemaChange, Screen, ScreenContent, ScreenProblem, ScreenView, ScreenWorkspace,
