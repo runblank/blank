@@ -1636,6 +1636,24 @@ async fn step_opening(
     Ok(StepEnd::Next(MovingStep::Opening))
 }
 
+/// Tells the Cloud service that this person wants `seats` seats once Cloud opens. Gives
+/// back whether it arrived.
+pub fn register_interest(
+    store: &Entity<Store>,
+    seats: u32,
+    cx: &mut Context<BlankWindow>,
+) -> Task<bool> {
+    let store = store.read(cx);
+    let config = store.sign_in_service();
+    let service = Service::new(config.issuer, config.client);
+    let cloud = store.cloud.service.clone();
+    let kept = store.load_kept();
+    cx.background_spawn(async move {
+        let told = cloud.interest_kept(&kept, &service, u64::from(seats));
+        blank_client::block_on(told).is_ok()
+    })
+}
+
 /// What asking for the payment page ended with.
 pub enum CheckoutResult {
     /// The payment page was opened in the browser.

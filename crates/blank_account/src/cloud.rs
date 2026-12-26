@@ -456,6 +456,35 @@ impl Cloud {
         .await
     }
 
+    /// Tells the service that this account wants `seats` seats once Cloud opens.
+    pub async fn interest(&self, access: &str, seats: u64) -> Result<(), CallError> {
+        #[derive(Serialize)]
+        struct Ask {
+            seats: u64,
+        }
+        let response = self
+            .builder(reqwest::Method::POST, "/v1/interest", Some(access))?
+            .json(&Ask { seats })
+            .send()
+            .await
+            .map_err(|_| CallError::Unreachable)?;
+        let _: serde_json::Value = read_call(response).await?;
+        Ok(())
+    }
+
+    /// Tells the service the same, renewing the kept account's access token once on 401.
+    pub async fn interest_kept(
+        &self,
+        kept: &KeptAccount,
+        service: &Service,
+        seats: u64,
+    ) -> Result<(), CallError> {
+        kept_answer(kept, service, |access| async move {
+            self.interest(&access, seats).await
+        })
+        .await
+    }
+
     /// What this account's plan is now.
     pub async fn plan(&self, access: &str) -> Result<Plan, CallError> {
         let response = self
