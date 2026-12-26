@@ -135,16 +135,19 @@ impl Default for Waits {
 }
 
 impl Waits {
+    /// How long to wait after `failed` tries in a row, with chance's spread.
     fn backoff_wait(&self, failed: usize) -> Duration {
         let index = failed.min(self.backoff.len() - 1);
         self.jittered(self.backoff[index], rand::rng().random::<f64>())
     }
 
+    /// `base` made shorter or longer by `spread`, with `roll` between 0 and 1.
     fn jittered(&self, base: Duration, roll: f64) -> Duration {
         let factor = 1.0 - self.spread + roll * 2.0 * self.spread;
         base.mul_f64(factor.max(0.0))
     }
 
+    /// When to renew a pass that ends at `ends`, seen at `now`.
     fn renew_at(&self, ends: u64, now: SystemTime) -> SystemTime {
         let end = UNIX_EPOCH + Duration::from_secs(ends);
         let remaining = end.duration_since(now).unwrap_or(Duration::ZERO);
@@ -184,7 +187,8 @@ pub struct Line {
 }
 
 impl Line {
-    /// Starts a line that asks `passes` for its places and waits as `waits` says.
+    /// Starts a line with what gives its passes and how long it waits. The line starts
+    /// trying at once and tells the app through the returned [`Updates`].
     pub fn start<P: Passes>(passes: P, waits: Waits) -> anyhow::Result<(Line, Updates)> {
         let (tries, trying) = mpsc::unbounded_channel();
         let (stop, stopped) = oneshot::channel();
@@ -232,13 +236,29 @@ impl Drop for Line {
     }
 }
 
+/// How an open line ended.
 enum Left {
+    /// The line was dropped.
     Stop,
+    /// The socket ended or the pass ended; `fresh` says the next try needs a new pass.
     Lost { fresh: bool },
+    /// The pass is for another address; the line moves there at once.
     Moved(Place),
+    /// Waiting does not heal why the line ended.
     Ended(Reason),
 }
 
+/// Why a connect attempt did not open.
+enum Failed {
+    /// The machine refused the pass; the next try asks for a new one.
+    Fresh,
+    /// The machine could not be reached now.
+    Unreachable,
+    /// Waiting does not heal this.
+    Over(Reason),
+}
+
+/// Runs one line until it is dropped or over.
 async fn run<P: Passes>(
     mut passes: P,
     waits: Waits,
@@ -295,6 +315,7 @@ async fn run<P: Passes>(
             },
         };
 
+        // An address or pass that cannot be written is refused without a network try.
         let built = connection::websocket_address(&place.address).and_then(|address| {
             connection::request(&address, &place.pass, place.cookie.as_deref()).ok()
         });
@@ -495,6 +516,7 @@ async fn run<P: Passes>(
     }
 }
 
+/// Asks the open line to close and waits a moment for it.
 async fn close_talk(close: Option<oneshot::Sender<()>>, mut talker: JoinHandle<TalkEnd>) {
     drop(close);
     if tokio::time::timeout(Duration::from_millis(500), &mut talker)
@@ -505,6 +527,7 @@ async fn close_talk(close: Option<oneshot::Sender<()>>, mut talker: JoinHandle<T
     }
 }
 
+/// Waits before the next try, unless the line is dropped or the app asks for a try now.
 async fn wait_backoff(
     waits: &Waits,
     failed: &mut usize,
@@ -516,6 +539,7 @@ async fn wait_backoff(
     wait_for(delay, tries, stop).await
 }
 
+/// Waits for `delay`, unless the line is dropped or the app asks for a try now.
 async fn wait_for(
     delay: Duration,
     tries: &mut mpsc::UnboundedReceiver<()>,
@@ -528,12 +552,7 @@ async fn wait_for(
     }
 }
 
-enum Failed {
-    Fresh,
-    Unreachable,
-    Over(Reason),
-}
-
+/// Why a connect attempt failed, from the HTTP answer when there was one.
 fn connect_failure(error: &WsError) -> Failed {
     match status_of(error) {
         Some(StatusCode::UNAUTHORIZED) => Failed::Fresh,
