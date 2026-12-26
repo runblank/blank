@@ -1544,6 +1544,105 @@ fn restore_database(
     Ok(())
 }
 
+#[allow(dead_code)]
+enum Tok {
+    Word(String),
+    Quoted(String),
+    Punct(char),
+}
+
+impl Tok {
+    fn keyword(&self, word: &str) -> bool {
+        matches!(self, Self::Word(text) if text.eq_ignore_ascii_case(word))
+    }
+
+    fn ident(&self) -> Option<String> {
+        match self {
+            Self::Word(text) => Some(text.to_ascii_lowercase()),
+            Self::Quoted(text) => Some(text.clone()),
+            _ => None,
+        }
+    }
+}
+
+fn sql_statements(sql: &str) -> Result<Vec<Vec<Tok>>, CopyError> {
+    let mut out = Vec::new();
+    let mut current = Vec::new();
+    let mut chars = sql.chars().peekable();
+    while let Some(&ch) = chars.peek() {
+        if ch.is_whitespace() {
+            chars.next();
+        } else if ch == '-' && chars.clone().nth(1) == Some('-') {
+            while chars.next().is_some_and(|c| c != '\n') {}
+        } else if ch == '\\' {
+            chars.next();
+            let mut line = String::new();
+            while chars.peek().is_some_and(|c| *c != '\n') {
+                line.extend(chars.next());
+            }
+            let mut parts = line.split_whitespace();
+            let command = parts.next().unwrap_or("");
+            let okay = matches!(command, "restrict" | "unrestrict")
+                && parts.next().is_some()
+                && parts.next().is_none();
+            if !okay {
+                return Err(bad("roles.sql has a backslash line that is not allowed"));
+            }
+        } else if ch == '\'' {
+            chars.next();
+            loop {
+                match chars.next() {
+                    Some('\'') if chars.peek() == Some(&'\'') => {
+                        chars.next();
+                    }
+                    Some('\'') => break,
+                    Some(_) => {}
+                    None => return Err(bad("a string never ends")),
+                }
+            }
+        } else if ch == '"' {
+            chars.next();
+            let mut text = String::new();
+            loop {
+                match chars.next() {
+                    Some('"') if chars.peek() == Some(&'"') => {
+                        chars.next();
+                        text.push('"');
+                    }
+                    Some('"') => break,
+                    Some(c) => text.push(c),
+                    None => return Err(bad("a quoted name never ends")),
+                }
+            }
+            current.push(Tok::Quoted(text));
+        } else if ch == ';' || ch == ',' || ch == '(' || ch == ')' || ch == '=' || ch == '.' {
+            chars.next();
+            if ch == ';' {
+                if !current.is_empty() {
+                    out.push(std::mem::take(&mut current));
+                }
+            } else {
+                current.push(Tok::Punct(ch));
+            }
+        } else if ch.is_alphabetic() || ch == '_' || !ch.is_ascii() {
+            let mut word = String::new();
+            while chars
+                .peek()
+                .is_some_and(|c| c.is_alphanumeric() || *c == '_' || *c == '$' || !c.is_ascii())
+            {
+                word.extend(chars.next());
+            }
+            current.push(Tok::Word(word));
+        } else {
+            return Err(bad(format!("roles.sql has an unexpected character {ch:?}")));
+        }
+    }
+    if !current.is_empty() {
+        return Err(bad("a statement in roles.sql has no end"));
+    }
+    Ok(out)
+}
+
 async fn verify_restored(
     port: u16,
     password: &str,
@@ -1559,7 +1658,8 @@ async fn verify_restored(
     check_tables(&manifest.tables, &actual)?;
     let text = std::str::from_utf8(roles)
         .map_err(|_| CopyError::Mismatch("roles.sql is not UTF-8".to_string()))?;
-    let expected = parse_role_names(text)?;
+    let statements = sql_statements(text)?;
+    let expected = parse_role_names(&statements)?;
     let actual: BTreeSet<String> =
         sqlx::query_scalar("SELECT rolname FROM pg_catalog.pg_roles WHERE oid >= 16384")
             .fetch_all(&mut *conn)
@@ -1708,49 +1808,17 @@ async fn check_memberships(conn: &mut PgConnection, roles_sql: &str) -> Result<(
     Ok(())
 }
 
-fn parse_role_names(sql: &str) -> Result<BTreeSet<String>, CopyError> {
+fn parse_role_names(statements: &[Vec<Tok>]) -> Result<BTreeSet<String>, CopyError> {
     let mut names = BTreeSet::new();
-    for line in sql.lines() {
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("CREATE ROLE ") else {
-            continue;
-        };
-        let body = rest.strip_suffix(';').ok_or_else(|| {
-            CopyError::Mismatch("roles.sql has a role statement without an end".to_string())
-        })?;
-        let name = parse_identifier(body).ok_or_else(|| {
-            CopyError::Mismatch("roles.sql has a role name it cannot read".to_string())
-        })?;
-        names.insert(name);
+    for tokens in statements {
+        if tokens.len() >= 3 && tokens[0].keyword("CREATE") && tokens[1].keyword("ROLE") {
+            let name = tokens[2].ident().ok_or_else(|| {
+                CopyError::Mismatch("roles.sql has a role name it cannot read".to_string())
+            })?;
+            names.insert(name);
+        }
     }
     Ok(names)
-}
-
-fn parse_identifier(text: &str) -> Option<String> {
-    let text = text.trim();
-    if let Some(after) = text.strip_prefix('"') {
-        let mut name = String::new();
-        let mut chars = after.chars();
-        loop {
-            match chars.next()? {
-                '"' if chars.as_str().starts_with('"') => {
-                    chars.next();
-                    name.push('"');
-                }
-                '"' => break,
-                ch => name.push(ch),
-            }
-        }
-        return chars.as_str().trim().is_empty().then_some(name);
-    }
-    let mut out = String::new();
-    for ch in text.chars() {
-        if ch.is_whitespace() || ch == ';' {
-            break;
-        }
-        out.extend(ch.to_lowercase());
-    }
-    (!out.is_empty()).then_some(out)
 }
 
 fn check_tables(
