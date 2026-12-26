@@ -1341,9 +1341,14 @@ impl Shared {
         true
     }
 
-    /// Looks again how the offered AIs stand when the app asks, chosen one first. While a
-    /// look is under way, waits for that one instead of starting another. Blocks on a
-    /// thread of its own, not a runtime's.
+    /// How many looks at how the offered AIs stand have finished.
+    pub(crate) fn looks_done(&self) -> u64 {
+        *self.looks.borrow()
+    }
+
+    /// Looks how the offered AIs stand when the app asks, chosen one first. While a look is
+    /// under way, waits for that one instead of starting another. Blocks on a thread of its
+    /// own, not a runtime's.
     pub(crate) async fn look_again(&self) {
         if !self.begin_look() {
             let mut finished = self.looks.subscribe();
@@ -1358,6 +1363,39 @@ impl Shared {
             }
             return;
         }
+        self.look_now().await;
+    }
+
+    /// Looks how the offered AIs stand when no look has finished since `since`: while
+    /// another look is under way, waits for it instead. A look that ended after the work
+    /// began already says how the AI stands.
+    pub(crate) async fn look_after_work(&self, since: u64) {
+        loop {
+            let mut finished = self.looks.subscribe();
+            let start = {
+                let mut looking = self.looking.lock().unwrap();
+                if *self.looks.borrow() > since {
+                    return;
+                }
+                if *looking {
+                    false
+                } else {
+                    *looking = true;
+                    true
+                }
+            };
+            if start {
+                self.look_now().await;
+                return;
+            }
+            if finished.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Looks how the offered AIs stand, chosen one first, and lets waiters know it ended.
+    async fn look_now(&self) {
         let stop = self.look_stop.clone();
         for agent in self.look_order() {
             if stop.stopped() {
@@ -1381,10 +1419,10 @@ impl Shared {
     fn finish_look(&self) {
         {
             let mut looking = self.looking.lock().unwrap();
+            self.looks.send_modify(|count| *count += 1);
             *looking = false;
         }
         self.look_cond.notify_all();
-        self.looks.send_modify(|count| *count += 1);
     }
 
     /// Tells a look at how the AI stands to give up, so that it ends the program it

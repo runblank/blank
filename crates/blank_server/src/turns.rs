@@ -313,6 +313,7 @@ async fn run(
     let Some(db) = person.database() else {
         return;
     };
+    let looked = shared.looks_done();
     let db = &db;
     let TurnWork {
         mut turn,
@@ -441,7 +442,7 @@ async fn run(
     if look_again {
         let shared = shared.clone();
         tokio::spawn(async move {
-            shared.look_again().await;
+            shared.look_after_work(looked).await;
         });
     }
 }
