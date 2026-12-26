@@ -44,7 +44,9 @@ use crate::{
     moving::{MovingEvent, MovingFailure, MovingState, MovingStep, MovingView},
     page::{PageEvent, PageView},
     plan::{CloudPlan, PaymentState, Prices, UpgradeState},
-    restore::{CopyDisplay, CopyProblem, DataState},
+    restore::{
+        self, CopyDisplay, CopyDownload, CopyProblem, CopyTarget, DataState, DownloadPurpose,
+    },
     settings::{
         AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsValues, SettingsView,
         SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
@@ -304,6 +306,10 @@ pub struct BlankWindow {
     settings_problem: Option<CopyProblem>,
     /// A temporary copy downloaded for opening, removed when opening ends.
     copy_temp: Option<PathBuf>,
+    /// A download of a copy under way in this window.
+    copy_download: Option<CopyDownload>,
+    /// The next number to give a copy download.
+    next_copy_download: u64,
     /// Counts changes of the business the window shows, so state from an earlier one goes.
     world: u64,
     /// The page shown when the Cloud workspace ended, when one is shown.
@@ -472,6 +478,8 @@ impl BlankWindow {
             copy_origin: None,
             settings_problem: None,
             copy_temp: None,
+            copy_download: None,
+            next_copy_download: 0,
             world: 0,
             ended: None,
             _ended_events: None,
@@ -597,6 +605,125 @@ impl BlankWindow {
         }
     }
 
+    /// Starts fetching the newest copy on the ended page, to open it or save it.
+    fn start_ended_download(&mut self, purpose: DownloadPurpose, cx: &mut Context<Self>) {
+        if self.copy_download.is_some() || self.copy_origin.is_some() {
+            return;
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let (cloud, kept, service, folder) = {
+            let store = store.read(cx);
+            let config = store.sign_in_service();
+            (
+                store.cloud_service(),
+                store.kept_account(),
+                blank_client::Service::new(config.issuer, config.client),
+                store.workspace_folder().map(Path::to_path_buf),
+            )
+        };
+        let Some(kept) = kept else {
+            self.ended_download_problem(CopyProblem::NoCopy, cx);
+            return;
+        };
+        let target = match purpose {
+            DownloadPurpose::OpenOnComputer => {
+                CopyTarget::Temporary(restore::temp_copy_path(folder.as_deref()))
+            }
+            DownloadPurpose::SaveToDownloads => match restore::downloads_folder() {
+                Some(folder) => CopyTarget::Downloads(folder),
+                None => {
+                    self.ended_download_problem(CopyProblem::DownloadStopped, cx);
+                    return;
+                }
+            },
+        };
+        let id = self.next_copy_download;
+        self.next_copy_download = self.next_copy_download.wrapping_add(1);
+        let job = CopyDownload::new(id, purpose);
+        let report = job.reporter();
+        let stop = job.stopper();
+        self.copy_download = Some(job);
+        if let Some(view) = &self.ended {
+            view.update(cx, |view, cx| {
+                view.set_copy(CopyDisplay::Loading { done: 0, total: 0 }, cx);
+            });
+        }
+        let fetched = cx.background_spawn(async move {
+            blank_client::block_on(async move {
+                restore::fetch_newest_copy(cloud, kept, service, target, stop, report).await
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let result = fetched.await;
+            this.update(cx, |this, cx| {
+                this.copy_download_finished(id, purpose, result, cx)
+            })
+            .ok();
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let active = this
+                    .update(cx, |this, cx| {
+                        let Some(job) = this.copy_download.as_ref().filter(|job| job.id == id)
+                        else {
+                            return false;
+                        };
+                        let (done, total) = job.progress();
+                        if let Some(view) = &this.ended {
+                            view.update(cx, |view, cx| {
+                                view.set_copy(CopyDisplay::Loading { done, total }, cx);
+                            });
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !active {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Shows a problem before a download of a copy could start.
+    fn ended_download_problem(&mut self, problem: CopyProblem, cx: &mut Context<Self>) {
+        if let Some(view) = &self.ended {
+            view.update(cx, |view, cx| {
+                view.set_copy(CopyDisplay::Problem(problem), cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// Takes a download of a copy that ended, starting the opening when it was for that.
+    fn copy_download_finished(
+        &mut self,
+        id: u64,
+        _purpose: DownloadPurpose,
+        result: Result<restore::SavedCopy, CopyProblem>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.copy_download.as_ref().is_none_or(|job| job.id != id) {
+            return;
+        }
+        self.copy_download = None;
+        match result {
+            Ok(_) => {
+                if let Some(view) = &self.ended {
+                    view.update(cx, |view, cx| view.set_copy(CopyDisplay::Saved, cx));
+                }
+                cx.notify();
+            }
+            Err(problem) => self.ended_download_problem(problem, cx),
+        }
+    }
+
     /// Takes the end of opening a copy: shows the toast or the problem in the place it
     /// came from, and removes the temporary copy when there was one.
     fn copy_opened(&mut self, result: Result<(), CopyProblem>, cx: &mut Context<Self>) {
@@ -657,7 +784,18 @@ impl BlankWindow {
             EndedEvent::CheckForUpdates => self.check_for_updates(cx),
             EndedEvent::Restart => self.restart_into_update(cx),
             EndedEvent::Extra => {}
-            EndedEvent::OpenOnComputer | EndedEvent::DownloadCopy | EndedEvent::CancelCopy => {}
+            EndedEvent::OpenOnComputer => {}
+            EndedEvent::DownloadCopy => {
+                self.start_ended_download(DownloadPurpose::SaveToDownloads, cx);
+            }
+            EndedEvent::CancelCopy => {
+                if let Some(job) = self.copy_download.take() {
+                    job.cancel();
+                }
+                if let Some(view) = &self.ended {
+                    view.update(cx, |view, cx| view.set_copy(CopyDisplay::Idle, cx));
+                }
+            }
         }
     }
 

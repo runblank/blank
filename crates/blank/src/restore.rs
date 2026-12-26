@@ -255,6 +255,11 @@ impl CopyDownload {
         self.stop.stop();
     }
 
+    /// A handle that asks the download to stop.
+    pub fn stopper(&self) -> Stop {
+        self.stop.clone()
+    }
+
     /// How many bytes are done and in all, as last reported.
     pub fn progress(&self) -> (u64, u64) {
         *self
