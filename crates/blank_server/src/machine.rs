@@ -242,6 +242,26 @@ pub(crate) async fn serve(
         workspace.clone(),
     )?;
     shared.set_backups(backups.clone());
+    if shared.take_backup_after_move() {
+        let waiting = shared.clone();
+        tokio::spawn(async move {
+            let mut watch = waiting.workspace_watch();
+            loop {
+                if waiting.database().is_some() {
+                    break;
+                }
+                if waiting.up_phase() == "failed" || watch.changed().await.is_err() {
+                    return;
+                }
+            }
+            match crate::backup::copy_now(&waiting).await {
+                Ok(()) => tracing::info!("the copy after a move in was sent"),
+                Err(why) => {
+                    tracing::warn!(reason = %why, "the copy after a move in could not be sent")
+                }
+            }
+        });
+    }
     let moving = Arc::new(crate::moving_in::Moving::new(
         shared.clone(),
         state_dir,

@@ -642,6 +642,20 @@ fn sync_parent(path: &Path) {
     }
 }
 
+/// Remembers that the prepared workspace is now the business that is open here.
+pub(crate) fn opened(state_dir: &Path, meta: &Meta) -> anyhow::Result<()> {
+    let dir = moving_dir_of(state_dir);
+    let mut current = load_meta(&dir)?.unwrap_or_else(|| meta.clone());
+    if current.id != meta.id {
+        return Ok(());
+    }
+    current.phase = "open".to_string();
+    current.error = None;
+    save_meta(&dir, &current)?;
+    cleanup_unused(&dir);
+    Ok(())
+}
+
 /// Gives up on a move, removes what it unpacked and its copy, and says why it failed.
 fn fail_move(moving: &Moving, id: &str, code: &str) {
     let _control = moving.lock();

@@ -208,6 +208,8 @@ pub(crate) struct Shared {
     stop_requested: AtomicBool,
     /// Wakes whoever waits for the server to end after a business moved in.
     stop_notify: Notify,
+    /// Whether a backup is to be asked for once the moved-in business is open.
+    backup_after_move: AtomicBool,
 }
 
 impl Shared {
@@ -271,6 +273,7 @@ impl Shared {
             packing: tokio::sync::Mutex::new(()),
             stop_requested: AtomicBool::new(false),
             stop_notify: Notify::new(),
+            backup_after_move: AtomicBool::new(false),
         }
     }
 
@@ -338,6 +341,16 @@ impl Shared {
             }
             self.stop_notify.notified().await;
         }
+    }
+
+    /// Asks for a backup right after the moved-in business opens.
+    pub(crate) fn mark_backup_after_move(&self) {
+        self.backup_after_move.store(true, Ordering::SeqCst);
+    }
+
+    /// Takes whether a backup was asked for after a move in.
+    pub(crate) fn take_backup_after_move(&self) -> bool {
+        self.backup_after_move.swap(false, Ordering::SeqCst)
     }
 
     /// Checks a pass at `now`, in seconds since 1970, against the machine's keys.

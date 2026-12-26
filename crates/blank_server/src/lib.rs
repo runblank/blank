@@ -175,13 +175,13 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let settings = machine::read(settings_path)?;
-    let _recovery = crate::moving_in::recover(&settings.state_dir)?;
+    let recovery = crate::moving_in::recover(&settings.state_dir)?;
     blank_agent::run_as(settings.ai_user.as_deref());
-    let config = Ok(DbConfig {
+    let config = DbConfig {
         install_dir: settings.install_dir.clone(),
         state_dir: settings.state_dir.clone(),
         person: None,
-    });
+    };
     let folder = Some(absolute(&settings.state_dir));
     let (nudges, nudged) = mpsc::unbounded_channel();
     let mut shared = Shared::new(String::new(), None, None, nudges, None, folder, true);
@@ -196,10 +196,32 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
     };
     let starting = {
         let shared = shared.clone();
+        let install_dir = settings.install_dir.clone();
+        let state_dir = settings.state_dir.clone();
         std::thread::Builder::new()
             .name("blank-db-start".to_string())
             .spawn(move || {
-                let started = config.and_then(open_workspace);
+                let started = match recovery {
+                    None => open_workspace(config),
+                    Some(meta) => open_workspace(DbConfig {
+                        install_dir,
+                        state_dir: state_dir.clone(),
+                        person: None,
+                    })
+                    .and_then(|(db, turns)| {
+                        let account = blank_db::Account {
+                            id: meta.sub.clone(),
+                            email: Some(meta.email.clone()),
+                            name: meta.name.clone(),
+                        };
+                        db.block_on(db.set_owner(account))?;
+                        if let Err(error) = crate::moving_in::opened(&state_dir, &meta) {
+                            tracing::error!(reason = %format!("{error:#}"), "the moved business could not be marked open");
+                        }
+                        shared.mark_backup_after_move();
+                        Ok((db, turns))
+                    }),
+                };
                 shared.opened(started)
             })
             .context("start the thread that opens the workspace")?
