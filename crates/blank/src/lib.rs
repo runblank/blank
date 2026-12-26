@@ -117,4 +117,5 @@ pub fn run(opening: Option<PathBuf>) {
 }
 
 pub mod cloud;
+pub mod cloud_time;
 pub mod ended;
