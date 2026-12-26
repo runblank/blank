@@ -439,6 +439,36 @@ impl Store {
         }
     }
 
+    /// Sends a copy file to the store and answers the copy the service now lists. A part
+    /// that fails is sent again, and an upload the service lost is begun again from the
+    /// start a few times.
+    pub(crate) async fn upload(
+        &self,
+        stop: &Stop,
+        path: &Path,
+        info: &UploadInfo,
+    ) -> Result<CopyInfo, StoreError> {
+        let mut last = StoreError::Refused;
+        for whole in 0..4u32 {
+            if stop.is_stopped() {
+                return Err(StoreError::Stopped);
+            }
+            match self.upload_once(stop, path, info).await {
+                Ok(copy) => return Ok(copy),
+                Err(error @ (StoreError::Stopped | StoreError::TimedOut | StoreError::Local)) => {
+                    return Err(error);
+                }
+                Err(error) => {
+                    last = error;
+                    if whole < 3 {
+                        pause(stop, Duration::from_millis(200 << (whole + 1))).await?;
+                    }
+                }
+            }
+        }
+        Err(last)
+    }
+
     /// Sends every part of one upload and says it is done. It checks the list when the
     /// answer to done is lost, before it calls the upload lost.
     async fn upload_once(
