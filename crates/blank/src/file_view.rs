@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::cloud_file::{self, CloudFile};
 use blank_client::web::{Ask, Fetch, Fetched, Method, WebError};
@@ -80,6 +80,8 @@ pub enum FileState {
     Downloading { done: u64, of: u64 },
     /// The editor program could not be downloaded.
     DownloadFailed(DownloadFailure),
+    /// The Cloud file is being downloaded, with bytes done and bytes in all.
+    Fetching { done: u64, of: u64 },
     /// The editor is open.
     Open,
     /// The file could not be opened.
@@ -155,11 +157,15 @@ pub struct FileView {
     download_task: Option<Task<()>>,
     events_task: Option<Task<()>>,
     update_check: Option<Task<Option<PathBuf>>>,
+    cloud_task: Option<Task<()>>,
 }
 
 struct CloudState {
     file: Option<CloudFile>,
     version: Option<String>,
+    fetch_started: Option<Instant>,
+    fetch_progress: Arc<Mutex<(u64, u64)>>,
+    poll_started: bool,
 }
 
 /// What checking the file before opening it found.
@@ -215,6 +221,7 @@ impl FileView {
             download_task: None,
             events_task: None,
             update_check: None,
+            cloud_task: None,
         }
     }
 
@@ -259,6 +266,9 @@ impl FileView {
         view.cloud = Some(CloudState {
             file,
             version: None,
+            fetch_started: None,
+            fetch_progress: Arc::new(Mutex::new((0, 0))),
+            poll_started: false,
         });
         view
     }
@@ -380,12 +390,20 @@ impl FileView {
         cloud_file::send_unsent(&file);
         let meta = cloud_file::read_meta(&file.data);
         cloud.version = meta.version.clone();
+        cloud.fetch_started = Some(Instant::now());
+        let progress = cloud.fetch_progress.clone();
+        *progress.lock().unwrap_or_else(|p| p.into_inner()) = (0, 0);
+        self.start_cloud_poll(cx);
+        let report = progress.clone();
         let mut fetch = Fetch::new(&file.data, Duration::from_secs(60))
             .path("/files")
             .query("protocol", "1")
             .query("sheet", &file.at.kind)
             .query("key", &file.at.key)
-            .query("value", &file.value);
+            .query("value", &file.value)
+            .progress(move |done, total| {
+                *report.lock().unwrap_or_else(|p| p.into_inner()) = (done, total);
+            });
         if file.data.is_file()
             && let Some(version) = &meta.version
         {
@@ -399,6 +417,7 @@ impl FileView {
                 Ok((version, may_change)) => {
                     if let Some(cloud) = &mut view.cloud {
                         cloud.version = Some(version);
+                        cloud.fetch_started = None;
                     }
                     view.read_only = !may_change;
                     view.state = FileState::Starting;
@@ -433,6 +452,65 @@ impl FileView {
             })
             .ok();
         }));
+    }
+
+    /// Starts looking at the Cloud file's download and send while this view lives.
+    fn start_cloud_poll(&mut self, cx: &mut Context<Self>) {
+        let Some(cloud) = &mut self.cloud else {
+            return;
+        };
+        if cloud.poll_started {
+            return;
+        }
+        cloud.poll_started = true;
+        self.cloud_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let alive = this
+                    .update(cx, |view, cx| {
+                        view.cloud_tick(cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Takes the download's progress and slow start into the shown state.
+    fn cloud_tick(&mut self, cx: &mut Context<Self>) {
+        let Some(cloud) = &mut self.cloud else {
+            return;
+        };
+        let (done, of) = *cloud
+            .fetch_progress
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let mut changed = false;
+        if matches!(self.state, FileState::Starting)
+            && cloud
+                .fetch_started
+                .is_some_and(|started| started.elapsed() >= Duration::from_secs(1))
+        {
+            self.state = FileState::Fetching { done, of };
+            changed = true;
+        } else if let FileState::Fetching {
+            done: shown_done,
+            of: shown_of,
+        } = &mut self.state
+            && (*shown_done, *shown_of) != (done, of)
+        {
+            *shown_done = done;
+            *shown_of = of;
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
     }
 
     /// Opens the file with its editor, or makes the empty file first for a new file.
@@ -1207,6 +1285,16 @@ impl Render for FileView {
                             .text_color(colors.soft)
                             .child("Opening the file."),
                     ),
+            ),
+            FileState::Fetching { done, of } => centered(
+                div().w_full().max_w(px(480.0)).child(
+                    ProgressBar::new(
+                        "Downloading the file.",
+                        *done as f64 / 1_048_576.0,
+                        (*of).max(1) as f64 / 1_048_576.0,
+                    )
+                    .unit("MB"),
+                ),
             ),
             FileState::Downloading { done, of } => centered(
                 div().w_full().max_w(px(480.0)).child(
