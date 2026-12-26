@@ -9,7 +9,7 @@ use std::{
 use anyhow::Context as _;
 use blank_protocol::{Method, Nothing};
 use rand::RngExt;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
@@ -144,6 +144,16 @@ impl Waits {
         let factor = 1.0 - self.spread + roll * 2.0 * self.spread;
         base.mul_f64(factor.max(0.0))
     }
+
+    fn renew_at(&self, ends: u64, now: SystemTime) -> SystemTime {
+        let end = UNIX_EPOCH + Duration::from_secs(ends);
+        let remaining = end.duration_since(now).unwrap_or(Duration::ZERO);
+        if remaining < self.short_pass {
+            now + remaining / 2
+        } else {
+            end.checked_sub(self.renew_before).unwrap_or(now)
+        }
+    }
 }
 
 /// What a line tells the app, in order.
@@ -225,6 +235,7 @@ impl Drop for Line {
 enum Left {
     Stop,
     Lost { fresh: bool },
+    Ended(Reason),
 }
 
 async fn run<P: Passes>(
@@ -239,38 +250,48 @@ async fn run<P: Passes>(
         return;
     }
     let mut failed = 0usize;
-    let mut current: Option<Place> = None;
+    let mut current: Option<(Place, SystemTime)> = None;
+    let mut pending: Option<Place> = None;
     loop {
-        let place = match current.clone() {
-            Some(place) => place,
-            None => {
-                let answer = tokio::select! {
-                    _ = &mut stop => return,
-                    answer = passes.next() => answer,
-                };
-                match answer {
-                    PassAnswer::Place(place) => {
-                        current = Some(place.clone());
-                        place
-                    }
-                    PassAnswer::Unreachable => {
-                        if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
+        let (mut place, mut got) = match pending.take() {
+            Some(place) => {
+                let now = SystemTime::now();
+                current = Some((place.clone(), now));
+                (place, now)
+            }
+            None => match current.clone() {
+                Some(held) => held,
+                None => {
+                    let answer = tokio::select! {
+                        _ = &mut stop => return,
+                        answer = passes.next() => answer,
+                    };
+                    match answer {
+                        PassAnswer::Place(place) => {
+                            let now = SystemTime::now();
+                            current = Some((place.clone(), now));
+                            (place, now)
+                        }
+                        PassAnswer::Unreachable => {
+                            if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
+                                return;
+                            }
+                            continue;
+                        }
+                        PassAnswer::Starting { seconds } => {
+                            if !wait_for(Duration::from_secs(seconds), &mut tries, &mut stop).await
+                            {
+                                return;
+                            }
+                            continue;
+                        }
+                        PassAnswer::Stop(reason) => {
+                            let _ = updates.send(Update::Over(reason));
                             return;
                         }
-                        continue;
-                    }
-                    PassAnswer::Starting { seconds } => {
-                        if !wait_for(Duration::from_secs(seconds), &mut tries, &mut stop).await {
-                            return;
-                        }
-                        continue;
-                    }
-                    PassAnswer::Stop(reason) => {
-                        let _ = updates.send(Update::Over(reason));
-                        return;
                     }
                 }
-            }
+            },
         };
 
         let built = connection::websocket_address(&place.address).and_then(|address| {
@@ -347,18 +368,80 @@ async fn run<P: Passes>(
         }
         let mut close = Some(close);
         let opened = Instant::now();
-        current = Some(place.clone());
-        let end_at = UNIX_EPOCH + Duration::from_secs(place.ends);
+        current = Some((place.clone(), got));
+        let mut end_at = UNIX_EPOCH + Duration::from_secs(place.ends);
+        let mut next_renew = waits.renew_at(place.ends, got);
         let left = loop {
             let now = SystemTime::now();
             if now >= end_at {
                 close_talk(close.take(), talker).await;
                 break Left::Lost { fresh: true };
             }
+            if now >= next_renew {
+                let answer = tokio::select! {
+                    _ = &mut stop => break Left::Stop,
+                    done = &mut talker => break Left::Lost {
+                        fresh: matches!(done, Ok(TalkEnd::PassEnded)) || SystemTime::now() >= end_at,
+                    },
+                    answer = tokio::time::timeout(
+                        end_at.duration_since(now).unwrap_or(Duration::ZERO),
+                        passes.next(),
+                    ) => answer,
+                };
+                let answer = match answer {
+                    Ok(answer) => answer,
+                    Err(_) => {
+                        close_talk(close.take(), talker).await;
+                        break Left::Lost { fresh: true };
+                    }
+                };
+                match answer {
+                    PassAnswer::Place(new) => {
+                        if new.address.trim_end_matches('/') != place.address.trim_end_matches('/')
+                        {
+                            next_renew = SystemTime::now() + waits.renew_retry;
+                            continue;
+                        }
+                        let params = json!({"pass": &new.pass});
+                        let answered = tokio::select! {
+                            _ = &mut stop => break Left::Stop,
+                            done = &mut talker => break Left::Lost {
+                                fresh: matches!(done, Ok(TalkEnd::PassEnded)) || SystemTime::now() >= end_at,
+                            },
+                            answered = tokio::time::timeout(
+                                waits.renew_retry,
+                                connection.call::<Renew>(params),
+                            ) => answered,
+                        };
+                        match answered {
+                            Ok(Ok(_)) => {
+                                place = new;
+                                got = SystemTime::now();
+                                current = Some((place.clone(), got));
+                                end_at = UNIX_EPOCH + Duration::from_secs(place.ends);
+                                next_renew = waits.renew_at(place.ends, got);
+                            }
+                            _ => {
+                                next_renew = SystemTime::now() + waits.renew_retry;
+                            }
+                        }
+                    }
+                    PassAnswer::Stop(reason) => {
+                        close_talk(close.take(), talker).await;
+                        break Left::Ended(reason);
+                    }
+                    PassAnswer::Unreachable | PassAnswer::Starting { .. } => {
+                        next_renew = SystemTime::now() + waits.renew_retry;
+                    }
+                }
+                continue;
+            }
             let until_end = end_at.duration_since(now).unwrap_or(Duration::ZERO);
+            let until_renew = next_renew.duration_since(now).unwrap_or(Duration::ZERO);
             let look = waits
                 .look_every
                 .min(until_end)
+                .min(until_renew)
                 .max(Duration::from_millis(1));
             tokio::select! {
                 _ = &mut stop => break Left::Stop,
@@ -385,6 +468,13 @@ async fn run<P: Passes>(
                 if !wait_backoff(&waits, &mut failed, &mut tries, &mut stop).await {
                     return;
                 }
+            }
+            Left::Ended(reason) => {
+                if updates.send(Update::Lost).is_err() {
+                    return;
+                }
+                let _ = updates.send(Update::Over(reason));
+                return;
             }
         }
     }
