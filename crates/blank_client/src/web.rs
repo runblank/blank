@@ -281,9 +281,16 @@ impl SendFile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetched {
     /// The file was fetched whole and moved into place.
-    Saved { etag: Option<String>, bytes: u64 },
+    Saved {
+        etag: Option<String>,
+        bytes: u64,
+        allow: Option<String>,
+    },
     /// The file the caller had was still the one the server had.
-    Unchanged { etag: Option<String> },
+    Unchanged {
+        etag: Option<String>,
+        allow: Option<String>,
+    },
 }
 
 /// Fetching a file into `to`, beside it first and moved in when it is whole.
@@ -940,6 +947,7 @@ struct Download {
     best: u64,
     total: Option<u64>,
     pub etag: Option<String>,
+    allow: Option<String>,
     hash: Option<Sha256>,
     last_gain: Instant,
     failed: usize,
@@ -963,6 +971,7 @@ impl Download {
             best: 0,
             total: None,
             etag: None,
+            allow: None,
             hash: request.sha256.as_ref().map(|_| Sha256::new()),
             last_gain: Instant::now(),
             failed: 0,
@@ -1044,6 +1053,7 @@ enum Prepare {
 
 impl Download {
     fn prepare(&mut self, status: u16, headers: &HeaderMap) -> Result<Prepare, WebError> {
+        self.allow = header_text(headers, ALLOW);
         let new_etag = header_text(headers, ETAG);
         match status {
             304 => {
@@ -1375,7 +1385,12 @@ impl Machine {
             }
             let plan = download.prepare(status, response.headers())?;
             let outcome = match plan {
-                Prepare::Unchanged { etag } => return Ok(Fetched::Unchanged { etag }),
+                Prepare::Unchanged { etag } => {
+                    return Ok(Fetched::Unchanged {
+                        etag,
+                        allow: download.allow.clone(),
+                    });
+                }
                 Prepare::Again => continue 'tries,
                 Prepare::Whole { total } => download.take_body(response, total).await?,
                 Prepare::Part { bytes } => download.take_body(response, bytes).await?,
@@ -1385,6 +1400,7 @@ impl Machine {
                     return Ok(Fetched::Saved {
                         etag: download.etag.clone(),
                         bytes: download.total.unwrap_or(download.offset),
+                        allow: download.allow.clone(),
                     });
                 }
                 Try::Continue => continue 'tries,
@@ -1463,7 +1479,12 @@ async fn fetch_plain_async(url: reqwest::Url, request: Fetch) -> Result<Fetched,
         }
         let plan = download.prepare(status, response.headers())?;
         let outcome = match plan {
-            Prepare::Unchanged { etag } => return Ok(Fetched::Unchanged { etag }),
+            Prepare::Unchanged { etag } => {
+                return Ok(Fetched::Unchanged {
+                    etag,
+                    allow: download.allow.clone(),
+                });
+            }
             Prepare::Again => continue 'tries,
             Prepare::Whole { total } => download.take_body(response, total).await?,
             Prepare::Part { bytes } => download.take_body(response, bytes).await?,
@@ -1473,6 +1494,7 @@ async fn fetch_plain_async(url: reqwest::Url, request: Fetch) -> Result<Fetched,
                 return Ok(Fetched::Saved {
                     etag: download.etag.clone(),
                     bytes: download.total.unwrap_or(download.offset),
+                    allow: download.allow.clone(),
                 });
             }
             Try::Continue => continue 'tries,

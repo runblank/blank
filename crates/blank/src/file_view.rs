@@ -1716,7 +1716,7 @@ async fn cloud_after_fetch(
 ) -> Result<(String, bool, bool), OpenFailure> {
     let (etag, changed) = match result {
         Ok(Fetched::Saved { etag, .. }) => (etag, true),
-        Ok(Fetched::Unchanged { etag }) => (etag, false),
+        Ok(Fetched::Unchanged { etag, .. }) => (etag, false),
         Err(WebError::Refused { status: 404, .. }) => return Err(OpenFailure::NotFound),
         Err(_) => return Err(OpenFailure::Failed),
     };
