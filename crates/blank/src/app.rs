@@ -695,7 +695,7 @@ impl BlankWindow {
         match action {
             CopyPending::CheckHolds { path, origin } => self.check_copy_holds(path, origin, cx),
             CopyPending::OpenEnded { path } => {
-                self.begin_open_copy(path, true, CopyOrigin::EndedOpen, cx)
+                self.begin_open_copy(path, CopyOrigin::EndedOpen, cx)
             }
         }
     }
@@ -774,18 +774,12 @@ impl BlankWindow {
             self.refresh_settings(cx);
             cx.notify();
         } else {
-            self.begin_open_copy(path, false, origin, cx);
+            self.begin_open_copy(path, origin, cx);
         }
     }
 
     /// Starts opening `path` in place of the workspace and shows that it is opening.
-    fn begin_open_copy(
-        &mut self,
-        path: PathBuf,
-        from_cloud: bool,
-        origin: CopyOrigin,
-        cx: &mut Context<Self>,
-    ) {
+    fn begin_open_copy(&mut self, path: PathBuf, origin: CopyOrigin, cx: &mut Context<Self>) {
         self.waiting_copy = None;
         self.settings_problem = None;
         self.copy_origin = Some(origin);
@@ -800,7 +794,7 @@ impl BlankWindow {
             self.refresh_settings(cx);
         }
         if let Some(store) = self.store.clone() {
-            store.update(cx, |store, cx| store.open_copy(path, from_cloud, cx));
+            store.update(cx, |store, cx| store.open_copy(path, cx));
         }
         cx.notify();
     }
@@ -2861,7 +2855,7 @@ impl BlankWindow {
             SettingsEvent::ConfirmCopy => {
                 if let Some(path) = self.waiting_copy.take() {
                     let origin = self.copy_origin.take().unwrap_or(CopyOrigin::SettingsOpen);
-                    self.begin_open_copy(path, false, origin, cx);
+                    self.begin_open_copy(path, origin, cx);
                 }
             }
             SettingsEvent::CancelCopy => {

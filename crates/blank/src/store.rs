@@ -116,12 +116,6 @@ pub enum FirstRunStep {
     Ready,
 }
 
-/// A copy of a business being opened at the next start of the app's own server.
-struct OpeningCopy {
-    /// Whether the copy is opened from the ended page of a business on Cloud.
-    from_cloud: bool,
-}
-
 /// The app's own server once it runs, and the connection to it.
 struct Started {
     server: LocalServer,
@@ -267,8 +261,8 @@ pub struct Store {
     pub(crate) cloud_settings: crate::settings_cloud::CloudStore,
     /// What the store knows about moving this business to Cloud.
     pub(crate) moving_up: crate::moving_up::MovingUp,
-    /// A copy of a business being opened at the next start of the server, when one is.
-    opening_copy: Option<OpeningCopy>,
+    /// Whether a copy of a business is being opened at the next start of the server.
+    opening_copy: bool,
     /// Counts changes of the business the windows show.
     world: u64,
     /// Watches for the server's child ending without having been asked to stop. Stops when
@@ -799,19 +793,18 @@ impl Store {
 
     /// Whether a copy is being opened in place of the workspace on this computer.
     pub(crate) fn opens_copy(&self) -> bool {
-        self.opening_copy.is_some()
+        self.opening_copy
     }
 
     /// Opens `path` in place of the workspace at the next start of the app's own server.
-    /// `from_cloud` is for a copy taken from the ended page of a business on Cloud.
-    pub fn open_copy(&mut self, path: PathBuf, from_cloud: bool, cx: &mut Context<Self>) {
-        if self.opening_copy.is_some() || self.cloud.switching {
+    pub fn open_copy(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.opening_copy || self.cloud.switching {
             return;
         }
         let id = new_request();
         self.server_setup.open_copy = Some(path);
         self.server_setup.open_copy_id = Some(id);
-        self.opening_copy = Some(OpeningCopy { from_cloud });
+        self.opening_copy = true;
         self.cloud.switching = true;
         self.stop_all(cx);
         let server = self.server.take();
@@ -829,7 +822,6 @@ impl Store {
         self.fresh = false;
         self.forget_workspace();
         let setup = self.server_setup.clone();
-        let folder = self.folder.clone();
         let started = cx.background_spawn(async move {
             if let Some(mut server) = server
                 && !server.stop()
@@ -837,12 +829,6 @@ impl Store {
                 tracing::error!("the Blank server did not stop by itself");
             }
             drop(line);
-            if from_cloud
-                && let Some(folder) = folder
-                && let Err(error) = cloud::forget(&folder)
-            {
-                tracing::warn!(reason = %error, "cloud.json could not be removed");
-            }
             start_server(setup)
         });
         cx.spawn(async move |this, cx| {
@@ -857,41 +843,31 @@ impl Store {
         cx.notify();
     }
 
-    /// Takes a copy that stopped opening: keeps `cloud.json` when it was from Cloud and
-    /// lets every window know why. On success this computer is where the business is.
+    /// Takes the end of opening a copy: on success this computer is where the business is
+    /// and `cloud.json` goes, and every window is told how it ended.
     fn copy_finished(&mut self, result: Result<(), CopyProblem>, cx: &mut Context<Self>) {
-        let Some(opening) = self.opening_copy.take() else {
+        if !self.opening_copy {
             return;
-        };
+        }
+        self.opening_copy = false;
         self.server_setup.open_copy = None;
         self.server_setup.open_copy_id = None;
         if let Some(server) = self.server.as_mut() {
             server.forget_open_copy();
         }
         self.cloud.switching = false;
-        match &result {
-            Ok(()) => {
-                self.cloud.ended = None;
-                self.cloud.home = Home::Local;
-                self.cloud.workspace = None;
-                self.cloud.kept = None;
-                self.fresh = false;
-                if let Some(folder) = &self.folder
-                    && let Err(error) = cloud::forget(folder)
-                {
-                    tracing::warn!(reason = %error, "cloud.json could not be removed");
-                }
-                self.ask_prices(cx);
+        if result.is_ok() {
+            self.cloud.ended = None;
+            self.cloud.home = Home::Local;
+            self.cloud.workspace = None;
+            self.cloud.kept = None;
+            self.fresh = false;
+            if let Some(folder) = &self.folder
+                && let Err(error) = cloud::forget(folder)
+            {
+                tracing::warn!(reason = %error, "cloud.json could not be removed");
             }
-            Err(_) => {
-                if opening.from_cloud
-                    && let (Some(folder), Some(workspace)) =
-                        (&self.folder, self.cloud.workspace.clone())
-                    && let Err(error) = cloud::remember(folder, Some(&workspace))
-                {
-                    tracing::warn!(reason = %error, "cloud.json could not be written");
-                }
-            }
+            self.ask_prices(cx);
         }
         cx.emit(StoreEvent::CopyOpened { result });
         cx.notify();
@@ -1213,7 +1189,7 @@ impl Store {
             cloud: CloudState::new(),
             cloud_settings: crate::settings_cloud::CloudStore::default(),
             moving_up: crate::moving_up::MovingUp::new(),
-            opening_copy: None,
+            opening_copy: false,
             world: 0,
             _watching: None,
             _hearing: None,
@@ -1253,7 +1229,7 @@ impl Store {
             Err(error) => {
                 let reason = format!("{error:#}");
                 tracing::error!(%reason, "the Blank server could not be started");
-                if self.opening_copy.is_some() {
+                if self.opening_copy {
                     self.copy_finished(Err(CopyProblem::Damaged), cx);
                 }
                 self.phase = Phase::Failed(reason);
@@ -1370,7 +1346,7 @@ impl Store {
                 cx.notify();
             }
         }
-        let finishing_copy = if self.opening_copy.is_some() {
+        let finishing_copy = if self.opening_copy {
             match &workspace {
                 WorkspacePhase::Open => Some(match &copy_problem {
                     Some(code) => Err(CopyProblem::from_code(code)),
@@ -1515,7 +1491,7 @@ impl Store {
         if !self.restarts.allow(Instant::now()) {
             self.server = None;
             self.phase = Phase::Failed(SERVER_GONE.to_string());
-            if self.opening_copy.is_some() {
+            if self.opening_copy {
                 self.copy_finished(Err(CopyProblem::Damaged), cx);
             }
             cx.notify();
