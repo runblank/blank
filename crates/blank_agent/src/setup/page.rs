@@ -124,6 +124,9 @@ pub fn links_in_line(line: &str, agent: &str) -> Vec<String> {
     links
 }
 use std::{
+    io::{Read, Write},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
+    process::ChildStdin,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -132,6 +135,12 @@ use blank_core::SignInPage;
 
 /// How long to wait for the second kind of sign-in page once one was found.
 const SECOND_WAIT: Duration = Duration::from_secs(1);
+/// The most a browser's way back may be, in bytes.
+const MOST_TARGET: usize = 8 * 1024;
+/// The most characters a pasted code may be.
+const MOST_CODE: usize = 4096;
+/// How long asking the program's own listener may take.
+const LISTENER_WAIT: Duration = Duration::from_secs(5);
 
 /// Where a sign-in page that comes back to this computer returns, with its state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,13 +222,19 @@ struct Run {
     back_link: Option<String>,
     code_link: Option<String>,
     wait_until: Option<Instant>,
+    input: Option<ChildStdin>,
     waiting: bool,
+    came_back: bool,
+    code: bool,
 }
 struct Inner {
     agent: String,
     run: Mutex<Run>,
     changed: Box<dyn Fn(Option<SignInPage>) + Send + Sync>,
 }
+/// Why a handback refused what was handed to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refused;
 /// One sign-in's page, and the way what the browser brings back reaches its program.
 #[derive(Clone)]
 pub struct Handback {
@@ -241,7 +256,10 @@ impl Handback {
                     back_link: None,
                     code_link: None,
                     wait_until: None,
+                    input: None,
                     waiting: true,
+                    came_back: false,
+                    code: false,
                 }),
                 changed: Box::new(changed),
             }),
@@ -301,6 +319,54 @@ impl Handback {
         };
         (self.inner.changed)(Some(page));
     }
+    /// Tells the handback what to write a pasted code to once the program is started.
+    pub fn input(&self, stdin: ChildStdin) {
+        let mut run = self.inner.run.lock().unwrap();
+        if run.waiting {
+            run.input = Some(stdin);
+        }
+    }
+    /// Hands the program what the browser came back with, once it checks out. A failure
+    /// says it did not, or the program's listener did not take it.
+    pub fn came_back(&self, target: &str) -> Result<(), Refused> {
+        let port = {
+            let mut run = self.inner.run.lock().unwrap();
+            if !run.waiting || run.page.is_none() || run.came_back {
+                return Err(Refused);
+            }
+            let Some(back) = &run.back else {
+                return Err(Refused);
+            };
+            if !takes_back_target(target, &back.path, &back.state) {
+                return Err(Refused);
+            }
+            let port = back.port;
+            run.came_back = true;
+            port
+        };
+        if asks_listener(port, target) {
+            Ok(())
+        } else {
+            Err(Refused)
+        }
+    }
+    /// Writes a code a person pasted and a line end to the program's input, once.
+    pub fn code(&self, code: &str) -> Result<(), Refused> {
+        let mut run = self.inner.run.lock().unwrap();
+        if !run.waiting || run.page.is_none() || run.code || !takes_code(code) {
+            return Err(Refused);
+        }
+        if run.input.is_none() {
+            return Err(Refused);
+        }
+        run.code = true;
+        let input = run.input.as_mut().unwrap();
+        input
+            .write_all(code.as_bytes())
+            .and_then(|_| input.write_all(b"\n"))
+            .and_then(|_| input.flush())
+            .map_err(|_| Refused)
+    }
     /// Ends the wait and tells that the page is gone.
     pub fn finish(&self) {
         let had = {
@@ -311,10 +377,85 @@ impl Handback {
             run.back_link = None;
             run.code_link = None;
             run.wait_until = None;
+            run.input = None;
+            run.came_back = false;
+            run.code = false;
             had
         };
         if had {
             (self.inner.changed)(None);
         }
     }
+}
+/// Whether `target` is the way back to `path` with the link's `state`.
+fn takes_back_target(target: &str, path: &str, state: &str) -> bool {
+    if target.is_empty()
+        || target.len() > MOST_TARGET
+        || target.contains('#')
+        || !target.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+    {
+        return false;
+    }
+    let (got_path, query) = target.split_once('?').unwrap_or((target, ""));
+    if got_path != path {
+        return false;
+    }
+    let Some(got_state) = query_value(query, "state") else {
+        return false;
+    };
+    same(got_state.as_bytes(), state.as_bytes())
+}
+/// Whether `code` may be handed to the program's input.
+fn takes_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.chars().count() <= MOST_CODE
+        && !code
+            .chars()
+            .any(|letter| letter.is_whitespace() || letter.is_control())
+}
+/// Compares two secrets without stopping at the first byte that differs.
+fn same(shown: &[u8], secret: &[u8]) -> bool {
+    shown.len() == secret.len()
+        && shown
+            .iter()
+            .zip(secret)
+            .fold(0u8, |differs, (a, b)| differs | (a ^ b))
+            == 0
+}
+/// Asks the program's own listener at `port` for `target`, on this computer only, and says
+/// whether it answered with a 2xx or 3xx status. Follows nothing.
+fn asks_listener(port: u16, target: &str) -> bool {
+    let connect = |address: SocketAddr| TcpStream::connect_timeout(&address, LISTENER_WAIT);
+    let address4 = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let address6 = SocketAddr::from((Ipv6Addr::LOCALHOST, port));
+    let Ok(mut stream) = connect(address4).or_else(|_| connect(address6)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(LISTENER_WAIT));
+    let _ = stream.set_write_timeout(Some(LISTENER_WAIT));
+    let request =
+        format!("GET {target} HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(request.as_bytes()).is_err() || stream.flush().is_err() {
+        return false;
+    }
+    let mut answer = Vec::new();
+    let mut chunk = [0u8; 256];
+    while answer.len() < 1024 {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                answer.extend_from_slice(&chunk[..read]);
+                if answer.contains(&b'\n') {
+                    break;
+                }
+            }
+        }
+    }
+    let text = String::from_utf8_lossy(&answer);
+    let status = text
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|status| status.parse::<u16>().ok());
+    status.is_some_and(|status| (200..400).contains(&status))
 }
