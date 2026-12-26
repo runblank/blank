@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use sqlx::{AssertSqlSafe, ConnectOptions, PgConnection, PgPool};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -1249,7 +1249,7 @@ pub fn restore_database(
         .enable_all()
         .build()
         .map_err(|error| CopyError::Failed(format!("start the check runtime: {error}")))?;
-    runtime.block_on(verify_restored(port, &password, manifest))?;
+    runtime.block_on(verify_restored(port, &password, manifest, &roles))?;
     check_stop(stop)?;
     server.stop()?;
     Ok(())
@@ -1259,6 +1259,7 @@ async fn verify_restored(
     port: u16,
     password: &str,
     manifest: &CopyManifest,
+    roles: &[u8],
 ) -> Result<(), CopyError> {
     let pool = admin_pool(port, "blank", password).await?;
     let mut conn = pool
@@ -1266,7 +1267,69 @@ async fn verify_restored(
         .await
         .map_err(|error| CopyError::Failed(format!("take a check connection: {error}")))?;
     let actual = table_counts(&mut conn).await?;
-    check_tables(&manifest.tables, &actual)
+    check_tables(&manifest.tables, &actual)?;
+    let text = std::str::from_utf8(roles)
+        .map_err(|_| CopyError::Mismatch("roles.sql is not UTF-8".to_string()))?;
+    let expected = parse_role_names(text)?;
+    let actual: BTreeSet<String> =
+        sqlx::query_scalar("SELECT rolname FROM pg_catalog.pg_roles WHERE oid >= 16384")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|error| CopyError::Failed(format!("read the restored roles: {error}")))?
+            .into_iter()
+            .collect();
+    if let Some(missing) = expected.difference(&actual).next() {
+        return Err(CopyError::Mismatch(format!("role {missing} is missing")));
+    }
+    if let Some(extra) = actual.difference(&expected).next() {
+        return Err(CopyError::Mismatch(format!("role {extra} is extra")));
+    }
+    Ok(())
+}
+
+fn parse_role_names(sql: &str) -> Result<BTreeSet<String>, CopyError> {
+    let mut names = BTreeSet::new();
+    for line in sql.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("CREATE ROLE ") else {
+            continue;
+        };
+        let body = rest.strip_suffix(';').ok_or_else(|| {
+            CopyError::Mismatch("roles.sql has a role statement without an end".to_string())
+        })?;
+        let name = parse_identifier(body).ok_or_else(|| {
+            CopyError::Mismatch("roles.sql has a role name it cannot read".to_string())
+        })?;
+        names.insert(name);
+    }
+    Ok(names)
+}
+
+fn parse_identifier(text: &str) -> Option<String> {
+    let text = text.trim();
+    if let Some(after) = text.strip_prefix('"') {
+        let mut name = String::new();
+        let mut chars = after.chars();
+        loop {
+            match chars.next()? {
+                '"' if chars.as_str().starts_with('"') => {
+                    chars.next();
+                    name.push('"');
+                }
+                '"' => break,
+                ch => name.push(ch),
+            }
+        }
+        return chars.as_str().trim().is_empty().then_some(name);
+    }
+    let mut out = String::new();
+    for ch in text.chars() {
+        if ch.is_whitespace() || ch == ';' {
+            break;
+        }
+        out.extend(ch.to_lowercase());
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 fn check_tables(
