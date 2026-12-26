@@ -15,6 +15,7 @@ pub mod machine;
 mod manual;
 mod mcp;
 mod moving_in;
+mod night_ai;
 mod night_ai_run;
 mod packing;
 pub mod pass;
@@ -255,6 +256,11 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("start the server's runtime")?;
+    runtime.spawn(crate::night_ai::work(
+        shared.clone(),
+        settings.state_dir.clone(),
+        settings.ai_user.clone(),
+    ));
     let served = runtime.block_on(machine::serve(
         shared.clone(),
         nudged,
