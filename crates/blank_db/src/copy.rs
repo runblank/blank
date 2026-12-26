@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -442,6 +442,72 @@ impl Clone for WorkspacePlace {
     }
 }
 
+struct ExactReader<R> {
+    inner: R,
+    left: u64,
+}
+
+impl<R: Read> Read for ExactReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.left == 0 {
+            return Ok(0);
+        }
+        let most = buf.len().min(self.left as usize);
+        let read = self.inner.read(&mut buf[..most])?;
+        if read == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "a file ended before its size",
+            ));
+        }
+        self.left -= read as u64;
+        Ok(read)
+    }
+}
+
+fn append_file(
+    writer: &mut TarWriter,
+    name: &str,
+    path: &Path,
+    size: u64,
+) -> Result<(), CopyError> {
+    let file =
+        File::open(path).map_err(|error| CopyError::Failed(format!("open {name}: {error}")))?;
+    let mut header = tar::Header::new_gnu();
+    header.set_size(size);
+    header.set_mode(0o644);
+    header.set_mtime(0);
+    header.set_entry_type(tar::EntryType::Regular);
+    writer
+        .append_data(
+            &mut header,
+            name,
+            ExactReader {
+                inner: file,
+                left: size,
+            },
+        )
+        .map_err(|error| CopyError::Failed(format!("write {name} into the copy: {error}")))
+}
+
+fn run_pg_dump(place: &WorkspacePlace, snapshot: &str, out: &Path) -> Result<(), CopyError> {
+    let file = create_private(out)?;
+    let args = pg_args(
+        place.port,
+        &["-d", "blank", "-Fc", &format!("--snapshot={snapshot}")],
+    );
+    let mut command = pg_command(place.bin_dir.join("pg_dump"), args, &place.password);
+    command.stdout(Stdio::from(file)).stderr(Stdio::piped());
+    let output = command
+        .output()
+        .map_err(|error| CopyError::Failed(format!("run pg_dump: {error}")))?;
+    if !output.status.success() {
+        let why = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(CopyError::Failed(format!("pg_dump failed: {why}")));
+    }
+    Ok(())
+}
+
 impl Database {
     fn place(&self) -> Result<WorkspacePlace, CopyError> {
         let settings = {
@@ -563,6 +629,8 @@ impl Database {
         let place = self.place()?;
         let temp = temp_beside(path, "copy")?;
         let _cleanup = RemoveOnDrop(temp.clone());
+        let dump = temp_beside(path, "dump")?;
+        let _dump_cleanup = RemoveOnDrop(dump.clone());
         let file = create_private(&temp)?;
         let mut writer = tar::Builder::new(GzEncoder::new(file, Compression::default()));
         let manifest = self.block_on(async {
@@ -572,7 +640,7 @@ impl Database {
                 .begin_with("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                 .await
                 .map_err(|error| CopyError::Failed(format!("begin a snapshot: {error}")))?;
-            let _snapshot: String = sqlx::query_scalar("SELECT pg_export_snapshot()")
+            let snapshot: String = sqlx::query_scalar("SELECT pg_export_snapshot()")
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(|error| CopyError::Failed(format!("take a snapshot: {error}")))?;
@@ -588,6 +656,18 @@ impl Database {
                 .map_err(|error| CopyError::Failed(format!("write the manifest: {error}")))?;
             append_bytes(&mut writer, "manifest.json", &bytes)?;
             append_bytes(&mut writer, "roles.sql", &roles)?;
+            let dump_place = place.clone();
+            let dump_snapshot = snapshot.clone();
+            let dump_path = dump.clone();
+            tokio::task::spawn_blocking(move || {
+                run_pg_dump(&dump_place, &dump_snapshot, &dump_path)
+            })
+            .await
+            .map_err(|error| CopyError::Failed(format!("dump the database: {error}")))??;
+            let size = fs::metadata(&dump)
+                .map_err(|error| CopyError::Failed(format!("measure the database dump: {error}")))?
+                .len();
+            append_file(&mut writer, "workspace.dump", &dump, size)?;
             Ok::<_, CopyError>(manifest)
         })?;
         finish_copy(writer, &temp, path)?;
