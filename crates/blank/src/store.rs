@@ -36,7 +36,9 @@ use blank_core::Page;
 use blank_protocol::{PageRef, Pages};
 use blank_theme::ActiveTheme;
 
-use crate::cloud::{self, CloudState, CloudWorkspace, EndedReason, Home};
+use crate::cloud::{
+    self, CloudNotice, CloudOpening, CloudState, CloudWorkspace, EndedReason, Home,
+};
 use crate::sign_in::{SignInProblem, SignInScreen};
 
 /// How many rows of a list a window reads at once.
@@ -365,7 +367,8 @@ impl Store {
         }
     }
 
-    fn sign_in_service(&self) -> SignInService {
+    /// The sign-in service the app uses: the one it was given, or Blank's own.
+    pub fn sign_in_service(&self) -> SignInService {
         self.server_setup
             .sign_in
             .clone()
@@ -808,6 +811,91 @@ impl Store {
                 {
                     self.go_to_cloud(workspace, cx);
                 }
+            }
+        }
+    }
+
+    /// The prices for Cloud, when they are known.
+    pub fn prices(&self) -> Option<crate::plan::Prices> {
+        self.cloud.prices
+    }
+
+    /// What the Cloud service last said about this account's workspace.
+    pub fn cloud_me(&self) -> Option<&Me> {
+        self.cloud.me_answer.as_ref()
+    }
+
+    /// Why the business on Cloud ended for good, when it did.
+    pub fn ended(&self) -> Option<EndedReason> {
+        self.cloud.ended
+    }
+
+    /// The workspace on Cloud this computer opens, when it opens one.
+    pub fn cloud_workspace(&self) -> Option<&CloudWorkspace> {
+        self.cloud.workspace.as_ref()
+    }
+
+    /// The account this computer keeps while its business is on Cloud.
+    pub fn kept_account(&self) -> Option<KeptAccount> {
+        self.cloud.kept.clone()
+    }
+
+    /// The client for Blank's Cloud service.
+    pub fn cloud_service(&self) -> blank_client::Cloud {
+        self.cloud.service.clone()
+    }
+
+    /// What the top bar says while the line to a Cloud machine is down.
+    pub fn cloud_notice(&self) -> Option<CloudNotice> {
+        if !self.cloud.line_ever_open {
+            return None;
+        }
+        let elapsed = self.cloud.line_down_since?.elapsed();
+        if elapsed >= Duration::from_secs(30) {
+            Some(CloudNotice::NoConnection)
+        } else if elapsed >= Duration::from_secs(3) {
+            Some(CloudNotice::Reconnecting)
+        } else {
+            None
+        }
+    }
+
+    /// What a window shows while its Cloud workspace was never open yet.
+    pub fn cloud_opening(&self) -> Option<CloudOpening> {
+        if self.cloud.line_ever_open || self.cloud.workspace.is_none() {
+            return None;
+        }
+        if self.cloud.line_starting {
+            Some(CloudOpening::Starting)
+        } else if self
+            .cloud
+            .line_trying_since
+            .is_some_and(|since| since.elapsed() >= Duration::from_secs(8))
+        {
+            Some(CloudOpening::Unreachable)
+        } else {
+            None
+        }
+    }
+
+    /// Makes a waiting line to a machine try again at once.
+    pub fn try_line_now(&self) {
+        if let Some(line) = &self.cloud.line {
+            line.try_now();
+        }
+    }
+
+    /// Takes a window coming to the front: a waiting line tries at once, and `me` is asked
+    /// again when the last answer is ten minutes old.
+    pub fn came_to_front(&mut self, cx: &mut Context<Self>) {
+        self.try_line_now();
+        if !self.is_on_cloud() && matches!(self.account, AccountStanding::SignedIn { .. }) {
+            let stale = self
+                .cloud
+                .me_at
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(10 * 60));
+            if stale {
+                self.ask_me(cx);
             }
         }
     }
