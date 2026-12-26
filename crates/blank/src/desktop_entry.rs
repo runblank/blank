@@ -12,6 +12,9 @@ use blank_editor_wire::FileKind;
 /// Blank's icon as the menu shows it.
 const ICON: &[u8] = include_bytes!("../assets/brand/icon_512x512.png");
 
+/// The MIME type of a copy of a business.
+const COPY_MIME: &str = "application/x-blank-copy";
+
 /// Puts Blank's menu entry and icon in the person's own folders for the AppImage at
 /// `APPIMAGE`. Does nothing outside an AppImage; a failure is logged and never stops Blank
 /// from starting.
@@ -28,6 +31,9 @@ pub fn install() {
     };
     if let Err(error) = write_icon(&data) {
         tracing::warn!(%error, "could not add Blank's icon to the application menu");
+    }
+    if let Err(error) = write_copy_mime(&data) {
+        tracing::warn!(%error, "could not add Blank copy's MIME type");
     }
     if let Err(error) = write_entry(&data, &appimage) {
         tracing::warn!(%error, "could not add Blank to the application menu");
@@ -56,6 +62,23 @@ fn write_icon(data_home: &Path) -> Result<()> {
     write_if_changed(&path, ICON).with_context(|| format!("writing {}", path.display()))
 }
 
+/// Writes Blank copy's MIME type when it differs from what is there.
+fn write_copy_mime(data_home: &Path) -> Result<()> {
+    let path = data_home
+        .join("mime/packages")
+        .join(format!("{APP_ID}.xml"));
+    let text = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n\
+         \x20 <mime-type type=\"{COPY_MIME}\">\n\
+         \x20   <comment>Blank copy</comment>\n\
+         \x20   <glob pattern=\"*.blank\"/>\n\
+         \x20 </mime-type>\n\
+         </mime-info>\n"
+    );
+    write_if_changed(&path, text.as_bytes()).with_context(|| format!("writing {}", path.display()))
+}
+
 /// Writes Blank's menu entry for the AppImage at `appimage` when it differs from what is
 /// there.
 fn write_entry(data_home: &Path, appimage: &Path) -> Result<()> {
@@ -82,6 +105,9 @@ fn entry_text(appimage: &Path) -> String {
                 None => tracing::warn!(%extension, "no MIME type for an ending Blank opens"),
             }
         }
+    }
+    if !types.contains(&COPY_MIME) {
+        types.push(COPY_MIME);
     }
     format!(
         "[Desktop Entry]\n\

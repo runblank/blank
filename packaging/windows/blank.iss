@@ -70,6 +70,11 @@ Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; Va
 Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".dotm"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".mht"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".mhtml"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\blank.exe\SupportedTypes"; ValueType: string; ValueName: ".blank"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.blank"; ValueType: string; ValueName: ""; ValueData: "BlankCopy"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\BlankCopy"; ValueType: string; ValueName: ""; ValueData: "Blank copy"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\BlankCopy\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\blank.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\BlankCopy\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\blank.exe"" ""%1"""
 
 [Run]
 Filename: "{app}\blank.exe"; Description: "Launch Blank"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
