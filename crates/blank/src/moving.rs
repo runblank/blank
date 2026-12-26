@@ -1,1 +1,130 @@
 //! The moving screen shown while a business moves to Cloud.
+
+/// The six steps of a move, in the order they happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MovingStep {
+    /// Checking that the payment arrived.
+    CheckingPayment,
+    /// Starting the server the business will run on.
+    StartingServer,
+    /// Copying the lists, pages and rules.
+    CopyingData,
+    /// Copying the files.
+    CopyingFiles,
+    /// Checking that nothing is missing.
+    Checking,
+    /// Opening Blank on Cloud.
+    Opening,
+}
+
+impl MovingStep {
+    /// Every step, in order.
+    pub const ALL: [MovingStep; 6] = [
+        MovingStep::CheckingPayment,
+        MovingStep::StartingServer,
+        MovingStep::CopyingData,
+        MovingStep::CopyingFiles,
+        MovingStep::Checking,
+        MovingStep::Opening,
+    ];
+
+    /// Where this step sits among the six, from 0 to 5.
+    pub fn index(self) -> usize {
+        match self {
+            MovingStep::CheckingPayment => 0,
+            MovingStep::StartingServer => 1,
+            MovingStep::CopyingData => 2,
+            MovingStep::CopyingFiles => 3,
+            MovingStep::Checking => 4,
+            MovingStep::Opening => 5,
+        }
+    }
+}
+
+/// Why a step of the move failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MovingFailure {
+    /// The internet could not be reached.
+    Internet,
+    /// Something else went wrong.
+    Other,
+}
+
+/// What the moving screen shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MovingState {
+    /// The step under way now.
+    pub step: MovingStep,
+    /// How many files have been copied.
+    pub files: u64,
+    /// How many files there are in all, or 0 while that is not known yet.
+    pub total_files: u64,
+    /// Why the step under way stopped, when it did.
+    pub failure: Option<MovingFailure>,
+    /// How far the bar is filled, from 0 to 1, which never goes back.
+    pub bar: f32,
+}
+
+impl Default for MovingState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MovingState {
+    /// The screen at its first step, with the bar empty.
+    pub fn new() -> Self {
+        Self {
+            step: MovingStep::CheckingPayment,
+            files: 0,
+            total_files: 0,
+            failure: None,
+            bar: 0.0,
+        }
+    }
+
+    /// Moves to `step` with nothing failed and raises the bar if needed.
+    pub fn set_step(&mut self, step: MovingStep) {
+        self.step = step;
+        self.failure = None;
+        self.raise_bar();
+    }
+
+    /// Shows `copied` of `total` files copied and raises the bar if needed.
+    pub fn set_files(&mut self, copied: u64, total: u64) {
+        self.files = copied;
+        self.total_files = total;
+        self.raise_bar();
+    }
+
+    /// Stops the current step with `reason`.
+    pub fn fail(&mut self, reason: MovingFailure) {
+        self.failure = Some(reason);
+    }
+
+    /// Lets the current step go on again.
+    pub fn retry(&mut self) {
+        self.failure = None;
+    }
+
+    /// Raises the bar to where the state now is, never lowering it.
+    fn raise_bar(&mut self) {
+        let bar = moving_fraction(self.step.index(), self.files, self.total_files);
+        self.bar = self.bar.max(bar);
+    }
+}
+
+/// How far the bar is filled when `step` is under way and `files` of `total` are copied.
+pub(crate) fn moving_fraction(step: usize, files: u64, total: u64) -> f32 {
+    let step = step.min(6);
+    let within = if step == MovingStep::CopyingFiles.index() {
+        if total == 0 {
+            0.0
+        } else {
+            (files as f32 / total as f32).clamp(0.0, 1.0)
+        }
+    } else {
+        0.0
+    };
+    ((step as f32 + within) / 6.0).clamp(0.0, 1.0)
+}
