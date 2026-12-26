@@ -56,6 +56,12 @@ pub(crate) struct Meta {
     pub phase: String,
     #[serde(default)]
     pub error: Option<String>,
+    /// Where the old workspace is kept beside this one on a person's computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// The copy file this move was made from on a person's computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 /// One unpacking still under way.
@@ -84,7 +90,7 @@ pub(crate) fn moving_dir_of(state_dir: &Path) -> PathBuf {
     PathBuf::from(raw)
 }
 
-fn load_meta(moving_dir: &Path) -> std::io::Result<Option<Meta>> {
+pub(crate) fn load_meta(moving_dir: &Path) -> std::io::Result<Option<Meta>> {
     match fs::read(moving_dir.join("state.json")) {
         Ok(bytes) => {
             let meta = serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
@@ -95,7 +101,7 @@ fn load_meta(moving_dir: &Path) -> std::io::Result<Option<Meta>> {
     }
 }
 
-fn save_meta(moving_dir: &Path, meta: &Meta) -> std::io::Result<()> {
+pub(crate) fn save_meta(moving_dir: &Path, meta: &Meta) -> std::io::Result<()> {
     let bytes = serde_json::to_vec(meta).map_err(std::io::Error::other)?;
     let temp = moving_dir.join("state.json.tmp");
     let _ = fs::remove_file(&temp);
@@ -482,7 +488,7 @@ fn update_phase(moving: &Moving, id: &str, phase: &str) {
     }
 }
 
-fn error_code(error: &CopyError) -> &'static str {
+pub(crate) fn error_code(error: &CopyError) -> &'static str {
     match error {
         CopyError::NewerFormat { .. } | CopyError::NewerBlank { .. } => "newer",
         CopyError::TooLarge { .. } => "full",
@@ -492,12 +498,15 @@ fn error_code(error: &CopyError) -> &'static str {
 }
 
 fn check_copy(moving: &Moving, meta: &Meta) -> Result<(), &'static str> {
-    let copy = moving.moving_dir.join("copy");
-    let length = fs::metadata(&copy).map(|meta| meta.len()).unwrap_or(0);
+    check_copy_file(&moving.moving_dir.join("copy"), meta)
+}
+
+pub(crate) fn check_copy_file(copy: &Path, meta: &Meta) -> Result<(), &'static str> {
+    let length = fs::metadata(copy).map(|meta| meta.len()).unwrap_or(0);
     if length != meta.bytes {
         return Err("damaged");
     }
-    let Ok(mut file) = fs::File::open(&copy) else {
+    let Ok(mut file) = fs::File::open(copy) else {
         return Err("damaged");
     };
     let mut hasher = Sha256::new();
@@ -654,7 +663,7 @@ fn rollback_dirs(state_dir: &Path, dir: &Path, meta: &mut Meta) -> anyhow::Resul
     Ok(())
 }
 
-fn cleanup_unused(dir: &Path) {
+pub(crate) fn cleanup_unused(dir: &Path) {
     remove_path(&dir.join("old"));
     remove_path(&dir.join("bad"));
     remove_path(&dir.join("prepared"));
@@ -677,7 +686,7 @@ fn clean_temps(dir: &Path) {
     }
 }
 
-fn remove_path(path: &Path) {
+pub(crate) fn remove_path(path: &Path) {
     if path.is_dir() {
         let _ = fs::remove_dir_all(path);
     } else {
@@ -685,7 +694,7 @@ fn remove_path(path: &Path) {
     }
 }
 
-fn sync_parent(path: &Path) {
+pub(crate) fn sync_parent(path: &Path) {
     if let Some(parent) = path.parent().filter(|path| !path.as_os_str().is_empty()) {
         sync_dir(parent);
     }
@@ -735,9 +744,14 @@ fn fail_move_locked(moving: &Moving, meta: &mut Meta, code: &str) {
     ) {
         return;
     }
-    let _ = fs::remove_dir_all(moving.moving_dir.join("prepared"));
-    let _ = fs::remove_file(moving.moving_dir.join("copy"));
-    if let Ok(entries) = fs::read_dir(&moving.moving_dir) {
+    fail_meta(&moving.moving_dir, meta, code);
+}
+
+/// Gives up on a move in `dir`, removes what it unpacked and its copy, and says why.
+pub(crate) fn fail_meta(dir: &Path, meta: &mut Meta, code: &str) {
+    let _ = fs::remove_dir_all(dir.join("prepared"));
+    let _ = fs::remove_file(dir.join("copy"));
+    if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             if entry
                 .file_name()
@@ -750,7 +764,7 @@ fn fail_move_locked(moving: &Moving, meta: &mut Meta, code: &str) {
     }
     meta.phase = "failed".to_string();
     meta.error = Some(code.to_string());
-    let _ = moving.save(meta);
+    let _ = save_meta(dir, meta);
 }
 
 /// Makes a file with mode 0600 and writes `bytes` to it.
@@ -775,7 +789,7 @@ fn sync_dir(path: &Path) {
 }
 
 /// How many bytes are free on the disk at `path`.
-fn free_bytes(path: &Path) -> Option<u64> {
+pub(crate) fn free_bytes(path: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
         let stat = rustix::fs::statvfs(path).ok()?;
@@ -792,7 +806,7 @@ fn has_room(state_dir: &Path, bytes: u64) -> bool {
     free_bytes(state_dir).is_none_or(|free| free >= bytes.saturating_mul(2).saturating_add(ROOM))
 }
 
-fn fresh_id() -> String {
+pub(crate) fn fresh_id() -> String {
     rand::rng()
         .sample_iter(&Alphanumeric)
         .take(32)
@@ -930,6 +944,8 @@ async fn start(
         name: claims.name,
         phase: "arriving".to_string(),
         error: None,
+        before: None,
+        source: None,
     };
     if moving.save(&meta).is_err() {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "failed");
