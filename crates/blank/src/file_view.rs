@@ -17,7 +17,9 @@ use blank_editor_wire::{
 use blank_editors::fetch::{self, FetchOutcome};
 use blank_editors::session::{Ending, Event, Events, OpenOptions, Refusal, Session};
 use blank_theme::ActiveTheme;
-use blank_ui::{BackLink, Button, ProgressBar, TextStyles, WorkingRing, WorkingRingSize};
+use blank_ui::{
+    BackLink, Button, ProgressBar, TextStyles, ToastTone, WorkingRing, WorkingRingSize,
+};
 use gpui::{
     ClipboardItem, Context, Corners, CursorStyle, Div, EventEmitter, FocusHandle, Focusable, Hsla,
     IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseExitEvent,
@@ -34,6 +36,11 @@ pub enum FileEvent {
     SaveFinished { saved: bool },
     /// A new file could not be made before it opened.
     MakeFailed,
+    /// A sentence the window should show in a toast.
+    Toast {
+        words: &'static str,
+        tone: ToastTone,
+    },
 }
 
 /// Why downloading an editor program did not finish.
@@ -158,6 +165,7 @@ pub struct FileView {
     events_task: Option<Task<()>>,
     update_check: Option<Task<Option<PathBuf>>>,
     cloud_task: Option<Task<()>>,
+    cloud_pull: Option<Task<()>>,
 }
 
 struct CloudState {
@@ -227,6 +235,7 @@ impl FileView {
             events_task: None,
             update_check: None,
             cloud_task: None,
+            cloud_pull: None,
         }
     }
 
@@ -440,7 +449,7 @@ impl FileView {
             let result = machine.fetch(fetch).await;
             let ready = cloud_after_fetch(&machine, &file, result).await;
             this.update(cx, |view, cx| match ready {
-                Ok((version, may_change)) => {
+                Ok((version, may_change, _)) => {
                     if let Some(cloud) = &mut view.cloud {
                         cloud.version = Some(version);
                         cloud.fetch_started = None;
@@ -517,7 +526,8 @@ impl FileView {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         let mut changed = false;
-        let mut finished: Option<Result<String, ()>> = None;
+        let mut finished: Option<bool> = None;
+        let mut failed: Option<cloud_file::UploadResult> = None;
         if matches!(self.state, FileState::Starting)
             && cloud
                 .fetch_started
@@ -546,11 +556,14 @@ impl FileView {
                             cloud.version = Some(version);
                             cloud.unsent = false;
                             cloud.save_waiting = false;
-                            finished = Some(Ok(String::new()));
+                            finished = Some(true);
                         }
-                        _ => {
-                            finished = Some(Err(()));
+                        other => {
                             cloud.save_waiting = false;
+                            cloud.unsent = false;
+                            cloud.version = None;
+                            finished = Some(false);
+                            failed = Some(other);
                         }
                     }
                 }
@@ -567,10 +580,100 @@ impl FileView {
         if changed {
             cx.notify();
         }
-        if let Some(result) = finished {
-            cx.emit(FileEvent::SaveFinished {
-                saved: result.is_ok(),
+        if let Some(saved) = finished {
+            if !saved {
+                cx.emit(FileEvent::SaveFinished { saved: false });
+            } else if !self.cloud.as_ref().is_some_and(|c| c.save_waiting) {
+                cx.emit(FileEvent::SaveFinished { saved: true });
+            }
+        }
+        if let Some(result) = failed {
+            self.cloud_upload_failed(result, cx);
+        }
+    }
+
+    /// Takes a Cloud save that did not land: puts the toast up and fetches the machine's
+    /// version in place.
+    fn cloud_upload_failed(&mut self, result: cloud_file::UploadResult, cx: &mut Context<Self>) {
+        use cloud_file::UploadResult;
+        let words = match result {
+            UploadResult::Changed => Some(
+                "Someone else changed this file while you had it open. Your version is in Downloads.",
+            ),
+            UploadResult::ReadOnly => {
+                Some("You can't change this file. Your version is in Downloads.")
+            }
+            UploadResult::NoFile => {
+                Some("This file is no longer in Blank. Your version is in Downloads.")
+            }
+            UploadResult::Full => Some(
+                "There isn't enough room on the server for this file. Your version is in Downloads.",
+            ),
+            UploadResult::Done { .. } | UploadResult::Other => None,
+        };
+        if let Some(words) = words {
+            cx.emit(FileEvent::Toast {
+                words,
+                tone: ToastTone::Bad,
             });
+        }
+        self.save = SaveStatus::Clean;
+        self.cloud_refetch(true, cx);
+    }
+
+    /// Fetches the machine's current file into the working copy and has the editor read it
+    /// again when it changed.
+    fn cloud_refetch(&mut self, force: bool, cx: &mut Context<Self>) {
+        let Some(file) = self.cloud.as_ref().and_then(|cloud| cloud.file.clone()) else {
+            return;
+        };
+        let version = self.cloud.as_ref().and_then(|cloud| cloud.version.clone());
+        let mut fetch = Fetch::new(&file.data, Duration::from_secs(60))
+            .path("/files")
+            .query("protocol", "1")
+            .query("sheet", &file.at.kind)
+            .query("key", &file.at.key)
+            .query("value", &file.value);
+        if !force
+            && file.data.is_file()
+            && let Some(version) = &version
+        {
+            fetch = fetch.if_none_match(&format!("\"{version}\""));
+        }
+        let machine = file.machine.clone();
+        self.cloud_pull = Some(cx.spawn(async move |this, cx| {
+            let result = machine.fetch(fetch).await;
+            let outcome = cloud_after_fetch(&machine, &file, result).await;
+            this.update(cx, |view, cx| view.cloud_pull_done(outcome, cx))
+                .ok();
+        }));
+    }
+
+    /// Takes the result of fetching a newer version of the open Cloud file.
+    fn cloud_pull_done(
+        &mut self,
+        outcome: Result<(String, bool, bool), OpenFailure>,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok((version, may_change, changed)) => {
+                if let Some(cloud) = &mut self.cloud {
+                    cloud.version = Some(version);
+                    cloud.unsent = false;
+                }
+                self.read_only = !may_change;
+                if changed && matches!(self.state, FileState::Open) {
+                    self.save = SaveStatus::Clean;
+                    self.reloading = self.send_input(ToEditor::Reload);
+                }
+                cx.notify();
+            }
+            Err(failure) => {
+                if failure == OpenFailure::NotFound || matches!(self.state, FileState::Open) {
+                    self.state = FileState::CouldNotOpen(failure);
+                }
+                cx.notify();
+            }
         }
     }
 
@@ -1578,9 +1681,10 @@ async fn cloud_after_fetch(
     machine: &blank_client::web::Machine,
     file: &CloudFile,
     result: Result<Fetched, WebError>,
-) -> Result<(String, bool), OpenFailure> {
-    let etag = match result {
-        Ok(Fetched::Saved { etag, .. }) | Ok(Fetched::Unchanged { etag }) => etag,
+) -> Result<(String, bool, bool), OpenFailure> {
+    let (etag, changed) = match result {
+        Ok(Fetched::Saved { etag, .. }) => (etag, true),
+        Ok(Fetched::Unchanged { etag }) => (etag, false),
         Err(WebError::Refused { status: 404, .. }) => return Err(OpenFailure::NotFound),
         Err(_) => return Err(OpenFailure::Failed),
     };
@@ -1609,7 +1713,7 @@ async fn cloud_after_fetch(
         Err(WebError::Refused { status: 404, .. }) => return Err(OpenFailure::NotFound),
         Err(_) => false,
     };
-    Ok((version, may_change))
+    Ok((version, may_change, changed))
 }
 
 fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {

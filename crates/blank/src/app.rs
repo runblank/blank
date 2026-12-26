@@ -2086,6 +2086,9 @@ impl BlankWindow {
                 self.close_file(cx);
                 self.show_toast(crate::new_file::COULD_NOT_MAKE, ToastTone::Bad, None, cx);
             }
+            FileEvent::Toast { words, tone } => {
+                self.show_toast(*words, *tone, None, cx);
+            }
         }
     }
 
