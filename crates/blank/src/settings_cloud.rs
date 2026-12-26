@@ -609,6 +609,53 @@ impl Store {
         })
         .detach();
     }
+
+    /// Saves the plan with `seats` seats and reads the plan and people again.
+    pub fn cloud_set_seats(&mut self, seats: u32, cx: &mut Context<Self>) {
+        if !self.cloud_owner() {
+            return;
+        }
+        let Some((cloud, kept, service)) = self.cloud_parts() else {
+            self.cloud_record(CloudOutcomeKind::SeatsFailed);
+            cx.notify();
+            return;
+        };
+        let asked = cx.background_spawn(async move {
+            blank_client::block_on(async move {
+                cloud.seats_kept(&kept, &service, u64::from(seats)).await
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |store, cx| {
+                if !store.cloud_owner() {
+                    return;
+                }
+                match result {
+                    Ok(plan) => {
+                        let plan_seats = plan.seats;
+                        store.cloud_settings.plan = Some(plan);
+                        store.cloud_settings.plan_failed = false;
+                        if let Some(people) = &mut store.cloud_settings.people {
+                            people.seats = plan_seats;
+                        }
+                        store.cloud_record(CloudOutcomeKind::SeatsSaved);
+                        store.cloud_refresh(cx);
+                    }
+                    Err(blank_client::CallError::Card) => {
+                        store.cloud_record(CloudOutcomeKind::SeatsCard);
+                    }
+                    Err(blank_client::CallError::SeatsInUse) => {
+                        store.cloud_record(CloudOutcomeKind::SeatsInUse);
+                    }
+                    Err(_) => store.cloud_record(CloudOutcomeKind::SeatsFailed),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
 }
 
 /// The email addresses of everybody with a seat except the owner.
