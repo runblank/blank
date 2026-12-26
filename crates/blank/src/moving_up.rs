@@ -312,6 +312,9 @@ impl Store {
                             return true;
                         };
                         if prepare.failed {
+                            tracing::info!(
+                                "a move did not begin because an open file could not be saved"
+                            );
                             store.moving_up.run = None;
                             store.moving_up.prepare = None;
                             store.moving_up.progress = None;
@@ -325,6 +328,7 @@ impl Store {
                             run.preparing = false;
                             run.screen = true;
                         }
+                        tracing::info!("a move to Cloud begins");
                         store.moving_up.prepare = None;
                         let task = cx.spawn(async move |this, cx| {
                             drive_move(this, cx, serial).await;
@@ -726,6 +730,7 @@ async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
             Ok(Some(step)) => step,
             _ => return,
         };
+        tracing::info!(?step, "a step of the move begins");
         let result = match step {
             MovingStep::CheckingPayment => step_checking_payment(&this, cx, serial).await,
             MovingStep::StartingServer => step_starting_server(&this, cx, serial).await,
@@ -734,6 +739,9 @@ async fn drive_move(this: WeakEntity<Store>, cx: &mut AsyncApp, serial: u64) {
             MovingStep::Checking => step_checking(&this, cx, serial).await,
             MovingStep::Opening => step_opening(&this, cx, serial).await,
         };
+        if let Err(failure) = &result {
+            tracing::info!(?failure, ?step, "a step of the move stopped");
+        }
         match result {
             Ok(StepEnd::NotEmpty) => {
                 this.update(cx, |store, cx| store.abort_move_not_empty(serial, cx))
