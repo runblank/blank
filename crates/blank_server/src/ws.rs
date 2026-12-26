@@ -1,23 +1,25 @@
 //! The connection the app makes to the server.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     extract::{
         Query, State, WebSocketUpgrade,
-        ws::{Message as WsMessage, WebSocket},
+        ws::{CloseFrame, Message as WsMessage, WebSocket},
     },
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use blank_db::{Account, OwnerClaim};
-use blank_protocol::{Frame, Message, Notice, PROTOCOL_VERSION};
+use blank_protocol::{
+    Failure, Frame, Message, Method, Notice, PROTOCOL_VERSION, Renew, call, code,
+};
 use serde::Deserialize;
 use tokio::sync::{broadcast::error::RecvError, mpsc};
 
 use crate::{
     calls,
-    pass::Role,
+    pass::{Claims, Role},
     shared::{self, Shared},
 };
 
@@ -103,20 +105,36 @@ fn speaks_another() -> (StatusCode, String) {
     (StatusCode::UPGRADE_REQUIRED, speaks)
 }
 
-/// Talks to the app until it leaves: answers its calls and passes on what the server says
-/// unasked.
-async fn talk(mut socket: WebSocket, shared: Arc<Shared>, _claims: Option<crate::pass::Claims>) {
+/// A line open on a machine: the account it belongs to and when its pass ends.
+struct Line {
+    sub: String,
+    exp: i64,
+}
+
+/// Account, calls and notices for one line.
+async fn talk(mut socket: WebSocket, shared: Arc<Shared>, claims: Option<Claims>) {
+    let mut line = claims.map(|claims| Line {
+        sub: claims.sub,
+        exp: claims.exp,
+    });
     let mut notices = shared.notices();
     // Calls are worked on side by side. Each answer comes back here to be sent.
     let (answers, mut answered) = mpsc::unbounded_channel::<Frame>();
-    loop {
+    let close = loop {
         let frames = tokio::select! {
             heard = socket.recv() => match heard {
                 Some(Ok(WsMessage::Text(text))) => {
-                    hear(text.as_str(), &shared, &answers);
-                    continue;
+                    if let Some(frame) = line
+                        .as_mut()
+                        .and_then(|line| renew(text.as_str(), &shared, line))
+                    {
+                        vec![frame]
+                    } else {
+                        hear(text.as_str(), &shared, &answers);
+                        continue;
+                    }
                 }
-                Some(Ok(WsMessage::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(WsMessage::Close(_))) | Some(Err(_)) | None => break None,
                 // The socket answers pings itself, and the app sends nothing else.
                 Some(Ok(_)) => continue,
             },
@@ -129,8 +147,15 @@ async fn talk(mut socket: WebSocket, shared: Arc<Shared>, _claims: Option<crate:
                     Frame::notice(&Notice::Status(Box::new(shared.status()))),
                     Frame::notice(&Notice::Changed),
                 ],
-                Err(RecvError::Closed) => break,
+                Err(RecvError::Closed) => break None,
             },
+            ending = line_ends(
+                shared.clone(),
+                line.as_ref().map(|line| (line.exp, line.sub.clone())),
+            ) => break Some(match ending {
+                Ending::Expired => 4401,
+                Ending::Refused => 4403,
+            }),
         };
         for frame in frames {
             if socket
@@ -141,7 +166,72 @@ async fn talk(mut socket: WebSocket, shared: Arc<Shared>, _claims: Option<crate:
                 return;
             }
         }
+    };
+    if let Some(code) = close {
+        let frame = WsMessage::Close(Some(CloseFrame {
+            code,
+            reason: "".into(),
+        }));
+        let _ = socket.send(frame).await;
     }
+}
+
+/// Why a machine's line has to close.
+enum Ending {
+    Expired,
+    Refused,
+}
+
+/// Waits until a machine's line passes its end or its account is turned away. It judges by
+/// the wall clock, and looks again at least once a second.
+async fn line_ends(shared: Arc<Shared>, line: Option<(i64, String)>) -> Ending {
+    let Some((exp, sub)) = line else {
+        return std::future::pending().await;
+    };
+    loop {
+        if shared.machine_denied(&sub) {
+            return Ending::Refused;
+        }
+        if shared::unix_secs() as i64 >= exp {
+            return Ending::Expired;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Answers a renew call on a machine's line, or `None` when the text is another call.
+fn renew(text: &str, shared: &Shared, line: &mut Line) -> Option<Frame> {
+    let Message::Call { id, method, params } = Frame::from_text(text).ok()?.into_message()? else {
+        return None;
+    };
+    if method != call::Renew::NAME {
+        return None;
+    }
+    let refused = || {
+        Frame::answer(
+            id,
+            Err(Failure::new(code::FAILED, "The new pass was refused.")),
+        )
+    };
+    let Ok(asked) = serde_json::from_value::<Renew>(params) else {
+        return Some(Frame::answer(
+            id,
+            Err(Failure::new(
+                code::INVALID_PARAMS,
+                "The renew call needs a pass.",
+            )),
+        ));
+    };
+    let now = shared::unix_secs() as i64;
+    let Some(next) = shared.machine_pass(&asked.pass, now) else {
+        return Some(refused());
+    };
+    if next.sub != line.sub || next.role != Role::Admin {
+        return Some(refused());
+    }
+    line.exp = next.exp;
+    shared.machine_signed_in(&next);
+    Some(Frame::answer(id, Ok(serde_json::json!({}))))
 }
 
 /// Works on one message from the app, and has the answer sent when it is a call.
