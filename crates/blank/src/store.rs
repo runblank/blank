@@ -2952,6 +2952,15 @@ impl Store {
     /// for a few more when the server is still starting: it is waited for, so that it is not
     /// left running.
     pub fn close(&mut self) {
+        self.cloud.line_epoch += 1;
+        self.cloud.line_updates = None;
+        self.cloud.line_notes = None;
+        if let Some(line) = self.cloud.line.take() {
+            std::thread::Builder::new()
+                .name("blank-line-close".to_string())
+                .spawn(move || drop(line))
+                .ok();
+        }
         self.reading = None;
         self.looking = None;
         self.picking_ai = None;
