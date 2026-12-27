@@ -27,6 +27,7 @@
 <p align="center">
   <a href="https://runblank.com">Website</a> ·
   <a href="https://runblank.com/docs">Docs</a> ·
+  <a href="https://www.youtube.com/@runblank">YouTube</a> ·
   <a href="https://runblank.com/calculator">SaaS Cost Calculator</a> ·
   <a href="https://runblank.com/blog">SMB Research</a> ·
   <a href="https://runblank.com/#pricing">Pricing</a> ·
@@ -34,8 +35,29 @@
 </p>
 
 <p align="center">
-  <img src=".github/assets/blank-window.png" alt="A list of leads in the Blank window" width="900">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/blank-overview-dark.png">
+    <img src=".github/assets/blank-overview-light.png" alt="Overview page in Blank showing key numbers, bar and line charts, stage share, and upcoming work" width="900">
+  </picture>
 </p>
+
+<p align="center">
+  <a href="https://youtu.be/iLq6ePMeW38">
+    <img src=".github/assets/blank-film-poster.png" alt="Watch the 1:44 Blank launch film on YouTube" width="900">
+  </a><br>
+  <sub><a href="https://youtu.be/iLq6ePMeW38">Watch the launch film on YouTube (1:44)</a> · Animated overview of Blank's workflow</sub>
+</p>
+
+<details>
+  <summary>More views: Gantt timeline and charts</summary>
+  <br>
+  <p align="center">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/blank-timeline-dark.png">
+      <img src=".github/assets/blank-timeline-light.png" alt="Overview page in Blank showing a Gantt timeline with job dependencies alongside a monthly bar chart" width="900">
+    </picture>
+  </p>
+</details>
 
 > **Early beta.** Blank is under active development. Expect rough edges, and keep a copy
 > of anything you cannot afford to lose.
