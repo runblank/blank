@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -145,12 +145,30 @@ impl fmt::Display for CopyError {
 
 impl std::error::Error for CopyError {}
 
+/// The tables that hold one person's own conversations and mail, and the condition that
+/// keeps only the owner's rows, in the order their foreign keys need.
+const OWNED_TABLES: [(&str, &str); 6] = [
+    ("blank_core.threads", "t.person = 'admin'"),
+    (
+        "blank_core.turns",
+        "EXISTS (SELECT 1 FROM blank_core.threads th WHERE th.id = t.thread_id AND th.person = 'admin')",
+    ),
+    ("blank_core.mail_accounts", "t.person = 'admin'"),
+    ("blank_core.mail_threads", "t.person = 'admin'"),
+    ("blank_core.mail_messages", "t.person = 'admin'"),
+    (
+        "blank_core.mail_attachments",
+        "EXISTS (SELECT 1 FROM blank_core.mail_messages m WHERE m.id = t.message_id AND m.person = 'admin')",
+    ),
+];
+
 /// One entry that belongs in a copy file.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum CopyEntry {
     Manifest,
     Roles,
     Dump,
+    OwnerRows(String),
     File(String),
     FilesJson,
 }
@@ -165,19 +183,61 @@ pub(crate) fn parse_entry_name(name: &str) -> Result<CopyEntry, CopyError> {
         "roles.sql" => Ok(CopyEntry::Roles),
         "workspace.dump" => Ok(CopyEntry::Dump),
         "files.json" => Ok(CopyEntry::FilesJson),
-        _ => match name.strip_prefix("files/") {
-            Some(path)
-                if !path.is_empty()
-                    && !path.ends_with('/')
-                    && path.split('/').all(|part| !part.is_empty() && part != ".") =>
-            {
-                Ok(CopyEntry::File(path.to_string()))
+        _ => {
+            if let Some(table) = name.strip_prefix("owner/") {
+                return if OWNED_TABLES
+                    .iter()
+                    .any(|(known, _)| known.strip_prefix("blank_core.") == Some(table))
+                {
+                    Ok(CopyEntry::OwnerRows(table.to_string()))
+                } else {
+                    Err(CopyError::BadCopy(format!(
+                        "the owner's rows are not for the table {table}"
+                    )))
+                };
             }
-            _ => Err(CopyError::BadCopy(format!(
-                "the entry {name} does not belong in a copy"
-            ))),
-        },
+            match name.strip_prefix("files/") {
+                Some(path)
+                    if !path.is_empty()
+                        && !path.ends_with('/')
+                        && path.split('/').all(|part| !part.is_empty() && part != ".") =>
+                {
+                    Ok(CopyEntry::File(path.to_string()))
+                }
+                _ => Err(CopyError::BadCopy(format!(
+                    "the entry {name} does not belong in a copy"
+                ))),
+            }
+        }
     }
+}
+
+fn owner_columns(line: &str) -> Result<Vec<String>, CopyError> {
+    let columns: Vec<String> = serde_json::from_str(line)
+        .map_err(|_| bad("the owner's rows have unreadable column names"))?;
+    let unique: HashSet<&str> = columns.iter().map(String::as_str).collect();
+    if columns.is_empty()
+        || columns.iter().any(|column| column.is_empty())
+        || unique.len() != columns.len()
+    {
+        return Err(bad("the owner's rows have bad column names"));
+    }
+    Ok(columns)
+}
+
+/// Checks the first line of a copy's owner rows: a JSON list of column names.
+fn check_owner_file(path: &Path) -> Result<(), CopyError> {
+    let file = File::open(path)
+        .map_err(|error| CopyError::Failed(format!("open the owner's rows: {error}")))?;
+    let mut line = String::new();
+    BufReader::new(file)
+        .read_line(&mut line)
+        .map_err(|error| CopyError::Failed(format!("read the owner's rows: {error}")))?;
+    if !line.ends_with('\n') {
+        return Err(bad("the owner's rows have no column names"));
+    }
+    owner_columns(&line)?;
+    Ok(())
 }
 
 /// Reads what a copy says about itself without unpacking it.
@@ -1154,6 +1214,7 @@ pub fn unpack_copy(
         let mut used = 0u64;
         let mut done = 0u64;
         let mut extracted = BTreeMap::new();
+        let mut owner_seen = BTreeSet::new();
         let mut listed: Option<CopyFileList> = None;
         {
             let mut entries = archive
@@ -1202,14 +1263,26 @@ pub fn unpack_copy(
                         save_entry(&mut entry, &meta.join("workspace.dump"), "workspace.dump")?;
                         phase = 3;
                     }
+                    CopyEntry::OwnerRows(table) => {
+                        if !(3..=4).contains(&phase) {
+                            return Err(bad("the owner's rows are out of place"));
+                        }
+                        if !owner_seen.insert(table.clone()) {
+                            return Err(bad(format!("owner/{table} appears too often")));
+                        }
+                        let dest = meta.join(format!("owner-{table}"));
+                        save_entry(&mut entry, &dest, "the owner's rows")?;
+                        check_owner_file(&dest)?;
+                        phase = 4;
+                    }
                     CopyEntry::File(rel) => {
-                        if !(2..=3).contains(&phase) {
+                        if !(3..=5).contains(&phase) {
                             return Err(bad(format!("files/{rel} is out of place")));
                         }
                         if done >= manifest.files.count {
                             return Err(bad(format!("files/{rel} appears too often")));
                         }
-                        phase = 3;
+                        phase = 5;
                         let dest = folder.join("files").join(&rel);
                         if let Some(parent) = dest.parent() {
                             fs::create_dir_all(parent).map_err(|error| {
@@ -1236,17 +1309,17 @@ pub fn unpack_copy(
                         progress(CopyProgress::Files { done, total });
                     }
                     CopyEntry::FilesJson => {
-                        if !(2..=3).contains(&phase) {
+                        if !(3..=5).contains(&phase) {
                             return Err(bad("files.json is out of place"));
                         }
                         save_entry(&mut entry, &meta.join("files.json"), "files.json")?;
                         listed = Some(read_file_list(&meta.join("files.json"))?);
-                        phase = 4;
+                        phase = 6;
                     }
                 }
             }
         }
-        if phase != 4 {
+        if phase != 6 {
             return Err(bad("the copy ends before files.json"));
         }
         check_files(
@@ -2517,6 +2590,16 @@ mod tests {
             parse_entry_name("workspace.dump"),
             Ok(CopyEntry::Dump)
         ));
+        assert!(matches!(
+            parse_entry_name("owner/threads"),
+            Ok(CopyEntry::OwnerRows(table)) if table == "threads"
+        ));
+        for bad in ["owner.sql", "owner/", "owner/foreign", "owner/Threads"] {
+            assert!(
+                matches!(parse_entry_name(bad), Err(CopyError::BadCopy(_))),
+                "{bad}"
+            );
+        }
         assert!(matches!(
             parse_entry_name("files.json"),
             Ok(CopyEntry::FilesJson)
