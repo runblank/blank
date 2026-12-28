@@ -184,6 +184,10 @@ pub struct TopBar {
     steps: Vec<TopBarStep>,
     notice: Option<TopBarNotice>,
     aside: Option<SharedString>,
+    email: bool,
+    email_unread: u64,
+    email_active: bool,
+    on_email_click: Option<ClickHandler>,
     settings: bool,
     settings_active: bool,
     on_settings_click: Option<ClickHandler>,
@@ -227,6 +231,24 @@ impl TopBar {
         self
     }
 
+    /// Shows the Email button beside Settings, marked as the current place while `active`
+    /// is true, with `unread` beside its icon when there are any unread threads.
+    pub fn email(mut self, unread: u64, active: bool) -> Self {
+        self.email = true;
+        self.email_unread = unread;
+        self.email_active = active;
+        self
+    }
+
+    /// Registers a click handler for the Email button.
+    pub fn on_email_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_email_click = Some(Box::new(handler));
+        self
+    }
+
     /// Shows the Settings button at the far right of the bar, marked as the current place
     /// while `active` is true.
     pub fn settings(mut self, active: bool) -> Self {
@@ -265,6 +287,10 @@ impl RenderOnce for TopBar {
             steps,
             notice,
             aside,
+            email,
+            email_unread,
+            email_active,
+            on_email_click,
             settings,
             settings_active,
             on_settings_click,
@@ -395,6 +421,40 @@ impl RenderOnce for TopBar {
                                 .map(|(index, step)| step.number(index + 1)),
                         ),
                 )
+            })
+            .when(email, |this| {
+                let button = Button::new("top-bar-email-button", "")
+                    .quiet()
+                    .icon_only(icons::MAIL);
+                let mut wrapper = div()
+                    .id("top-bar-email")
+                    .with_tooltip("Email")
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h_full()
+                    .ml(px(8.0))
+                    .cursor_pointer()
+                    .when(email_active, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .left(px(4.0))
+                                .right(px(4.0))
+                                .bottom(px(-1.0))
+                                .h(px(2.0))
+                                .bg(colors.ink),
+                        )
+                    })
+                    .child(button)
+                    .when(email_unread > 0, |this| {
+                        this.child(Badge::new(email_unread).prepared())
+                    });
+                if let Some(handler) = on_email_click {
+                    wrapper = wrapper.on_click(move |event, window, cx| handler(event, window, cx));
+                }
+                this.child(wrapper)
             })
             .when(settings, |this| {
                 let mut button = Button::new("top-bar-settings-button", "")
