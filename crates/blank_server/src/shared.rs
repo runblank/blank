@@ -311,8 +311,12 @@ impl Shared {
     }
 
     /// Lets the business work again after a pack was given up.
-    pub(crate) fn stop_moving(&self) {
+    pub(crate) fn stop_moving(self: &Arc<Self>) {
         self.moving.store(false, Ordering::SeqCst);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let shared = self.clone();
+            handle.spawn(async move { crate::mail::start_all(&shared).await });
+        }
     }
 
     /// Takes the next request for the AI while fewer than `most` run, unless the business

@@ -198,19 +198,24 @@ pub(crate) async fn start_on_open(shared: Arc<Shared>) {
             return;
         }
     }
+    start_all(&shared).await;
+}
+
+/// Starts the fetch of every person who has a connected mailbox.
+pub(crate) async fn start_all(shared: &Arc<Shared>) {
     let Some(db) = shared.database() else {
         return;
     };
     match db.mail_accounts().await {
         Ok(accounts) => {
             for account in accounts {
-                start_runner(&shared, &account.person);
+                start_runner(shared, &account.person);
             }
         }
         Err(error) => {
             tracing::warn!(
                 reason = %format!("{error:#}"),
-                "the mail accounts could not be read at start"
+                "the mail accounts could not be read"
             );
         }
     }
