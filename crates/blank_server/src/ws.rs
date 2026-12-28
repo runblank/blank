@@ -30,8 +30,9 @@ pub(crate) struct Asked {
     protocol: Option<u32>,
 }
 
-/// The most bytes one message from the app may have.
-const MOST_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
+/// The most bytes one message from the app may have: a mail with 20 MB of attachments,
+/// base64 encoded, and the rest of the call around it.
+const MOST_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
 
 /// The most calls one line may have being worked out at once.
 const MOST_IN_FLIGHT: usize = 64;
