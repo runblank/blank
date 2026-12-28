@@ -38,8 +38,8 @@ pub(crate) const EFFORTS: &[(&str, &str)] = &[
     ("low", "Low"),
     ("medium", "Medium"),
     ("high", "High"),
-    ("xhigh", "Extra high"),
-    ("max", "Maximum"),
+    ("xhigh", "Xhigh"),
+    ("max", "Max"),
 ];
 
 /// The models and efforts Claude Code offers.
