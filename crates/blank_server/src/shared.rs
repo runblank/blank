@@ -106,7 +106,6 @@ enum Workspace {
 }
 
 /// How a reading made by the AI stands, as its tools leave it.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReadingOutcome {
     /// The reading has not ended yet.
@@ -119,7 +118,6 @@ pub(crate) enum ReadingOutcome {
 
 /// What a reading's pass to the tools carries besides the secret: the thread it reads and
 /// what its tools have done so far.
-#[allow(dead_code)]
 #[derive(Clone)]
 pub(crate) struct ReadingPassInfo {
     /// The login whose mailbox is read.
@@ -128,19 +126,15 @@ pub(crate) struct ReadingPassInfo {
     pub(crate) thread_id: i64,
     /// The fingerprints of every email in the thread.
     pub(crate) fingerprints: Vec<String>,
-    /// An address to add to a record, when the button asked for one.
-    pub(crate) add: Option<String>,
     state: Arc<Mutex<ReadingToolState>>,
 }
 
-#[allow(dead_code)]
 struct ReadingToolState {
     outcome: ReadingOutcome,
     /// The logins whose windows are to read Today again.
     tell: Vec<String>,
 }
 
-#[allow(dead_code)]
 impl ReadingPassInfo {
     fn add_tell(&self, people: impl IntoIterator<Item = String>) {
         let mut state = self.state.lock().unwrap();
@@ -179,7 +173,6 @@ impl ReadingPassInfo {
 }
 
 /// A reading's pass to Blank's tools, which ends when it is closed or dropped by its holder.
-#[allow(dead_code)]
 pub(crate) struct ReadingPass {
     pub(crate) secret: String,
     pub(crate) info: ReadingPassInfo,
@@ -1798,21 +1791,18 @@ impl Shared {
     }
 
     /// Makes a pass to Blank's tools for one reading of `thread` in `login`'s mailbox.
-    #[allow(dead_code)]
     pub(crate) fn open_reading_tools(
         &self,
         login: &str,
         agent: &str,
         thread_id: i64,
         fingerprints: Vec<String>,
-        add: Option<String>,
     ) -> ReadingPass {
         let secret = tools_secret();
         let info = ReadingPassInfo {
             person: login.to_string(),
             thread_id,
             fingerprints,
-            add,
             state: Arc::new(Mutex::new(ReadingToolState {
                 outcome: ReadingOutcome::Open,
                 tell: Vec::new(),
@@ -1829,7 +1819,6 @@ impl Shared {
     }
 
     /// What a reading's pass to the tools carries, when the pass belongs to a reading.
-    #[allow(dead_code)]
     pub(crate) fn reading_of_tools(&self, shown: &str) -> Option<ReadingPassInfo> {
         self.tool_passes
             .lock()
@@ -1840,7 +1829,6 @@ impl Shared {
     }
 
     /// Where a session with an AI reaches Blank's tools, once the server listens.
-    #[allow(dead_code)]
     pub(crate) fn tools_url(&self) -> Option<String> {
         self.tools_url.lock().unwrap().clone()
     }
