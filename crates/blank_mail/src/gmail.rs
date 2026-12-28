@@ -31,6 +31,8 @@ const MAX_BATCH: usize = 25;
 const UID_WINDOW: u32 = 128;
 
 mod read;
+#[allow(dead_code)]
+mod send;
 mod state;
 mod wait;
 
