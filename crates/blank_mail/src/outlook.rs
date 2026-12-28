@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use reqwest::StatusCode;
+use reqwest::{Method, StatusCode};
 
 use crate::Error;
 
@@ -20,6 +20,9 @@ const TOKEN: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
 
 /// How long one request to Microsoft may take.
 const REQUEST_WAIT: Duration = Duration::from_secs(120);
+
+/// How long Outlook waits between looks at the mailbox when nothing wakes it sooner.
+const LOOK_EVERY: Duration = Duration::from_secs(60);
 
 /// The access token Outlook holds now and the refresh token it renews with.
 struct Tokens {
@@ -151,9 +154,66 @@ impl Outlook {
         Ok(access)
     }
 
+    /// Sends one request to Graph with the sign-in on it, renewing the token once when
+    /// Microsoft says it is no longer good and waiting out a slow-down.
+    async fn graph(
+        &self,
+        method: Method,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&serde_json::Value>,
+    ) -> Result<reqwest::Response, Error> {
+        let mut refreshed = false;
+        let mut throttles = 0;
+        loop {
+            let token = self.access_token(refreshed).await?;
+            let mut request = self.http.request(method.clone(), url).bearer_auth(&token);
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            if let Some(body) = body {
+                request = request.json(body);
+            }
+            let response = request.send().await.map_err(|_| Error::Unreachable)?;
+            let status = response.status();
+            if status == StatusCode::UNAUTHORIZED && !refreshed {
+                refreshed = true;
+                continue;
+            }
+            if (status == StatusCode::TOO_MANY_REQUESTS
+                || status == StatusCode::SERVICE_UNAVAILABLE)
+                && throttles < 4
+            {
+                let wait = retry_after(response.headers()).unwrap_or(1);
+                tokio::time::sleep(Duration::from_secs(wait.min(300))).await;
+                throttles += 1;
+                continue;
+            }
+            if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+                return Err(Error::Refused);
+            }
+            if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+                return Err(Error::Unreachable);
+            }
+            return Ok(response);
+        }
+    }
+
     /// Checks that the sign-in works now.
     pub async fn verify(&self) -> Result<(), Error> {
-        self.access_token(true).await.map(|_| ())
+        let url = format!("{}/me?$select=id", self.graph);
+        let response = self.graph(Method::GET, &url, &[], None).await?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(answer_error(response.status()))
+        }
+    }
+
+    /// Waits until something in the mailbox may have changed, looking about once a minute.
+    pub async fn wait_for_change(&self, at_most: Duration) -> Result<(), Error> {
+        tokio::time::sleep(at_most.min(LOOK_EVERY)).await;
+        Ok(())
     }
 }
 
@@ -173,4 +233,12 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
         .trim()
         .parse()
         .ok()
+}
+
+/// Why Microsoft's answer did not work.
+fn answer_error(status: StatusCode) -> Error {
+    match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Error::Refused,
+        _ => Error::Other(format!("Microsoft Graph answered {status}")),
+    }
 }
