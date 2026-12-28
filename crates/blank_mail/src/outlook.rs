@@ -7,7 +7,7 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::Error;
+use crate::{Email, Error, Folder, Party, html_to_text};
 
 /// The app id Blank signs in to Microsoft with. The owner fills it in.
 pub const CLIENT_ID: &str = "";
@@ -30,11 +30,53 @@ const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// Asks Microsoft to name something by an id that stays the same when it moves.
 const PREFER_ID: &str = "IdType=\"ImmutableId\"";
 
+/// Asks for immutable ids and the text of a message's body.
+const PREFER_MESSAGE: &str = "IdType=\"ImmutableId\", outlook.body-content-type=\"text\"";
+
+/// The message fields Blank keeps.
+const MESSAGE_SELECT: &str = "id,conversationId,parentFolderId,subject,body,from,\
+toRecipients,ccRecipients,bccRecipients,sentDateTime,receivedDateTime,isRead,hasAttachments";
+
 /// Where one attachment of one email is fetched from.
 #[derive(Serialize, Deserialize)]
 struct AttachmentPlace {
     message: String,
     attachment: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphMessage {
+    id: Option<String>,
+    conversation_id: Option<String>,
+    subject: Option<String>,
+    body: Option<GraphBody>,
+    from: Option<GraphRecipient>,
+    to_recipients: Option<Vec<GraphRecipient>>,
+    cc_recipients: Option<Vec<GraphRecipient>>,
+    bcc_recipients: Option<Vec<GraphRecipient>>,
+    sent_date_time: Option<String>,
+    received_date_time: Option<String>,
+    is_read: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphBody {
+    content_type: Option<String>,
+    content: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphRecipient {
+    email_address: Option<GraphEmailAddress>,
+}
+
+#[derive(Deserialize)]
+struct GraphEmailAddress {
+    name: Option<String>,
+    address: Option<String>,
 }
 
 /// The access token Outlook holds now and the refresh token it renews with.
@@ -333,13 +375,193 @@ impl Outlook {
     fn message_url(&self, id: &str, tail: &str) -> String {
         format!("{}/me/messages/{}{}", self.graph, encode_segment(id), tail)
     }
+
+    /// Fetches one email by its provider id, as it stands in `folder`.
+    pub async fn fetch_message(&self, id: &str, folder: Folder) -> Result<Option<Email>, Error> {
+        let url = format!(
+            "{}?{}",
+            self.message_url(id, ""),
+            query_pairs(&[("$select", MESSAGE_SELECT)])
+        );
+        let response = self
+            .graph(Method::GET, &url, &[("Prefer", PREFER_MESSAGE)], None)
+            .await?;
+        let status = response.status();
+        if status == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(answer_error(status));
+        }
+        let value: serde_json::Value = response.json().await.map_err(|_| bad_answer())?;
+        self.email_of_item(value, folder).await
+    }
+
+    /// Reads one message as Graph gave it into an email, or nothing when it cannot be read.
+    async fn email_of_item(
+        &self,
+        value: serde_json::Value,
+        folder: Folder,
+    ) -> Result<Option<Email>, Error> {
+        let Ok(message) = serde_json::from_value::<GraphMessage>(value) else {
+            return Ok(None);
+        };
+        let Some(id) = message
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+        else {
+            return Ok(None);
+        };
+        let thread = message
+            .conversation_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .unwrap_or(&id)
+            .to_string();
+        let subject = message.subject.unwrap_or_default();
+        let text = match message.body {
+            Some(body) => {
+                let content = body.content.unwrap_or_default();
+                if body
+                    .content_type
+                    .as_deref()
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("html"))
+                {
+                    html_to_text(&content)
+                } else {
+                    normalize_text(&content)
+                }
+            }
+            None => String::new(),
+        };
+        let time = message
+            .sent_date_time
+            .as_deref()
+            .and_then(parse_graph_time)
+            .or_else(|| {
+                message
+                    .received_date_time
+                    .as_deref()
+                    .and_then(parse_graph_time)
+            })
+            .unwrap_or(0);
+        let from = message
+            .from
+            .and_then(party_of)
+            .unwrap_or_else(|| Party::new(None, ""));
+        Ok(Some(Email {
+            provider_id: id,
+            provider_thread_id: thread,
+            message_id: None,
+            in_reply_to: None,
+            references: None,
+            folder,
+            from,
+            to: parties_of(message.to_recipients),
+            cc: parties_of(message.cc_recipients),
+            bcc: parties_of(message.bcc_recipients),
+            subject,
+            text,
+            time,
+            read: message.is_read.unwrap_or(false),
+            attachments: Vec::new(),
+        }))
+    }
 }
 
 /// The query pair encoding of a form body.
 fn form_body(pairs: &[(&str, &str)]) -> String {
+    query_pairs(pairs)
+}
+
+/// The query string of `pairs`, without the question mark.
+fn query_pairs(pairs: &[(&str, &str)]) -> String {
     let mut url = reqwest::Url::parse("http://localhost/").expect("a fixed address parses");
     url.query_pairs_mut().extend_pairs(pairs);
     url.query().unwrap_or("").to_string()
+}
+
+fn party_of(recipient: GraphRecipient) -> Option<Party> {
+    let email = recipient.email_address?;
+    let address = email.address.unwrap_or_default();
+    if address.trim().is_empty() {
+        return None;
+    }
+    Some(Party::new(email.name.as_deref(), &address))
+}
+
+fn parties_of(recipients: Option<Vec<GraphRecipient>>) -> Vec<Party> {
+    recipients
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(party_of)
+        .collect()
+}
+
+fn normalize_text(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// The time of a Graph date-time in seconds since 1970 (UTC).
+fn parse_graph_time(text: &str) -> Option<i64> {
+    let text = text.trim();
+    if text.len() < 19 {
+        return None;
+    }
+    if text.as_bytes().get(4) != Some(&b'-')
+        || text.as_bytes().get(7) != Some(&b'-')
+        || !matches!(text.as_bytes().get(10), Some(b'T' | b't' | b' '))
+        || text.as_bytes().get(13) != Some(&b':')
+        || text.as_bytes().get(16) != Some(&b':')
+    {
+        return None;
+    }
+    let year: i64 = text.get(0..4)?.parse().ok()?;
+    let month: u32 = text.get(5..7)?.parse().ok()?;
+    let day: u32 = text.get(8..10)?.parse().ok()?;
+    let hour: i64 = text.get(11..13)?.parse().ok()?;
+    let minute: i64 = text.get(14..16)?.parse().ok()?;
+    let second: i64 = text.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    let mut rest = &text[19..];
+    if let Some(stripped) = rest.strip_prefix('.') {
+        let digits = stripped
+            .bytes()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        rest = &stripped[digits..];
+    }
+    let offset = match rest.as_bytes().first() {
+        None | Some(b'Z' | b'z') => 0,
+        Some(sign @ (b'+' | b'-')) => {
+            let body = &rest[1..];
+            let (hours, minutes) = body.split_once(':')?;
+            let hours: i64 = hours.parse().ok()?;
+            let minutes: i64 = minutes.parse().ok()?;
+            let amount = hours * 3600 + minutes * 60;
+            if *sign == b'-' { -amount } else { amount }
+        }
+        _ => return None,
+    };
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_from_march = (i64::from(month) + 9) % 12;
+    let day_of_year = (153 * month_from_march + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146097 + day_of_era - 719468;
+    Some(days * 86400 + hour * 3600 + minute * 60 + second - offset)
 }
 
 /// Seconds Microsoft asks Blank to wait, when it says so.
