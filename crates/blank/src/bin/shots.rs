@@ -14179,6 +14179,7 @@ mod macos {
         .into_iter()
         .chain(cloud_scenes())
         .chain(c11_scenes())
+        .chain(reading_scenes())
         .chain(c17c_scenes())
         .chain(c5_scenes())
         .chain(c17d_scenes())
@@ -15433,6 +15434,7 @@ mod macos {
             blank_ui::bind_field_keys(cx);
             blank::board_view::bind_board_keys(cx);
             blank::calendar_view::bind_calendar_keys(cx);
+            blank::mail_thread_text::bind_mail_text_keys(cx);
             Ok::<(), anyhow::Error>(())
         })?;
 
@@ -19721,6 +19723,7 @@ mod macos {
             blank_ui::bind_field_keys(cx);
             blank::board_view::bind_board_keys(cx);
             blank::calendar_view::bind_calendar_keys(cx);
+            blank::mail_thread_text::bind_mail_text_keys(cx);
             Ok::<(), anyhow::Error>(())
         })?;
         cx.update(|cx| cx.set_global(Theme::for_mode(ThemeMode::Light)));
@@ -20416,6 +20419,104 @@ mod macos {
             settings.preview_cloud_errors(false, true, cx);
         });
         view.into()
+    }
+
+    struct MailThreadScene {
+        view: Entity<blank::mail_thread::MailThreadView>,
+    }
+
+    impl Render for MailThreadScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+            div()
+                .size_full()
+                .bg(colors.bg)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(self.view.clone())
+        }
+    }
+
+    fn reading_thread_scene(cx: &mut App) -> AnyView {
+        use blank_protocol::{
+            MailAttachment, MailFolder, MailKind, MailMessage, MailParty, MailStanding,
+            MailThreadFound, Mailbox,
+        };
+        let view = cx.new(blank::mail_thread::MailThreadView::new);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0);
+        let alex = MailParty {
+            name: Some("Alex Morgan".to_string()),
+            address: "alex@example.com".to_string(),
+        };
+        let sam = MailParty {
+            name: Some("Sam Carter".to_string()),
+            address: "sam@example.com".to_string(),
+        };
+        let found = MailThreadFound {
+            id: 1,
+            subject: "Roof job".to_string(),
+            people: vec![alex.clone(), sam.clone()],
+            messages: vec![
+                MailMessage {
+                    id: 1,
+                    folder: MailFolder::Sent,
+                    from: alex.clone(),
+                    to: vec![sam.clone()],
+                    cc: Vec::new(),
+                    bcc: Vec::new(),
+                    subject: "Roof job".to_string(),
+                    text: "Hi Sam,\n\nWe can start the roof on Thursday, January 7. The quote is attached."
+                        .to_string(),
+                    time: now - 24 * 60 * 60,
+                    read: true,
+                    attachments: vec![MailAttachment {
+                        id: 1,
+                        name: "Roof quote.pdf".to_string(),
+                        mime_type: "application/pdf".to_string(),
+                        size: 84 * 1024,
+                    }],
+                },
+                MailMessage {
+                    id: 2,
+                    folder: MailFolder::Inbox,
+                    from: sam,
+                    to: vec![alex],
+                    cc: Vec::new(),
+                    bcc: Vec::new(),
+                    subject: "Re: Roof job".to_string(),
+                    text: "Can we move it to Friday? The rest looks good.\n\nSam\n\nOn Mon, Dec 28, 2026 at 4:20 PM Alex Morgan <alex@example.com> wrote:\n> Hi Sam,\n>\n> We can start the roof on Thursday, January 7. The quote is attached."
+                        .to_string(),
+                    time: now - 60 * 60,
+                    read: true,
+                    attachments: Vec::new(),
+                },
+            ],
+        };
+        let mailbox = Mailbox::Connected {
+            kind: MailKind::Gmail,
+            address: "alex@example.com".to_string(),
+            unread: 1,
+            standing: MailStanding::Connected,
+        };
+        view.update(cx, |view, cx| view.preview(found, mailbox, cx));
+        cx.new(|_| MailThreadScene { view }).into()
+    }
+
+    fn reading_scenes() -> Vec<Scene> {
+        vec![Scene {
+            name: "mail-thread",
+            size: (1100.0, 858.0),
+            build: |_window, cx| reading_thread_scene(cx),
+            hover: None,
+        }]
     }
 
     fn c11_scenes() -> Vec<Scene> {
