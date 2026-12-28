@@ -24,6 +24,12 @@ use crate::mail_thread_format::{
 use crate::mail_thread_text::MailText;
 use crate::store::Store;
 
+/// The room left and right of an open email.
+const SIDE_ROOM: f32 = 26.0;
+
+/// How wide an email's text runs at most, so its lines stay easy to read in a wide window.
+const READING_WIDTH: f32 = 720.0;
+
 /// What the thread view tells whoever shows it.
 #[derive(Clone, PartialEq, Eq)]
 pub enum MailThreadEvent {
@@ -479,7 +485,8 @@ impl Render for MailThreadView {
             .flex()
             .flex_col()
             .w_full()
-            .px(px(26.0))
+            .max_w(px(READING_WIDTH + 2.0 * SIDE_ROOM))
+            .px(px(SIDE_ROOM))
             .pt(px(18.0))
             .pb(px(32.0));
         if let Some(thread) = &self.thread {
@@ -507,7 +514,8 @@ impl Render for MailThreadView {
                     .gap(px(8.0))
                     .child(
                         div()
-                            .flex_none()
+                            .min_w_0()
+                            .truncate()
                             .text_name()
                             .text_color(colors.ink)
                             .child(message.sender.clone()),
@@ -593,6 +601,7 @@ impl Render for MailThreadView {
                                 .id(("mail-attachment", id as usize))
                                 .flex()
                                 .flex_none()
+                                .max_w_full()
                                 .items_center()
                                 .gap(px(7.0))
                                 .h(px(32.0))
@@ -618,12 +627,15 @@ impl Render for MailThreadView {
                                 )
                                 .child(
                                     div()
+                                        .min_w_0()
+                                        .truncate()
                                         .text_strong()
                                         .text_color(colors.ink)
                                         .child(attachment.name.clone()),
                                 )
                                 .child(
                                     div()
+                                        .flex_none()
                                         .text_meta()
                                         .text_color(colors.soft)
                                         .child(attachment_size(attachment.size)),
@@ -685,7 +697,7 @@ impl Render for MailThreadView {
                     .justify_between()
                     .gap(px(16.0))
                     .h(px(54.0))
-                    .px(px(26.0))
+                    .px(px(SIDE_ROOM))
                     .border_b_1()
                     .border_color(colors.line)
                     .child(

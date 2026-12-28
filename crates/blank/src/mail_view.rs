@@ -1460,6 +1460,6 @@ impl Render for MailView {
                     .when_some(status, |this, line| this.child(line))
                     .child(body),
             )
-            .child(self.thread.clone())
+            .child(div().flex_1().min_w_0().h_full().child(self.thread.clone()))
     }
 }

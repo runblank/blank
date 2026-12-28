@@ -661,6 +661,59 @@ mod macos {
         )
     }
 
+    /// An open email whose subject, sender, address and file name are all longer than their
+    /// room.
+    fn mail_long(_window: &mut Window, cx: &mut App) -> AnyView {
+        let link = format!(
+            "https://billing.example.com/manage?token={}",
+            "a1b2c3d4".repeat(24)
+        );
+        let from = MailParty {
+            name: Some("Harbor Plumbing and Heating Supplies Customer Billing Team".to_string()),
+            address: "no-reply-billing-notifications@harborplumbing.test".to_string(),
+        };
+        let own = MailParty {
+            name: None,
+            address: "owner@marlowbakery.test".to_string(),
+        };
+        let found = blank_protocol::MailThreadFound {
+            id: 1,
+            subject: "Your payment for the yearly plan was processed and your receipt is ready to download from your account".to_string(),
+            people: vec![from.clone(), own.clone()],
+            messages: vec![blank_protocol::MailMessage {
+                id: 1,
+                folder: MailFolder::Inbox,
+                from,
+                to: vec![own],
+                cc: Vec::new(),
+                bcc: Vec::new(),
+                subject: "Your payment".to_string(),
+                text: format!("Your payment for the yearly plan has been processed. Click here to manage your plan, change the card we charge or download every receipt from the last twelve months.\n\n{link}\n\nThank you."),
+                time: mail_now() - 900,
+                read: true,
+                attachments: vec![blank_protocol::MailAttachment {
+                    id: 1,
+                    name: format!("{}.pdf", "Receipt for the yearly plan ".repeat(6).trim()),
+                    mime_type: "application/pdf".to_string(),
+                    size: 84 * 1024,
+                }],
+            }],
+        };
+        let view = cx.new(MailView::new);
+        view.update(cx, |view, cx| {
+            view.show_for_scene(
+                sample_mailbox(MailStanding::Connected),
+                MailFolder::Inbox,
+                sample_mail_lines(mail_now()),
+                7,
+                Some(1),
+                cx,
+            );
+            view.preview_thread(found, cx);
+        });
+        cx.new(|_| MailScene { view }).into()
+    }
+
     fn mail_getting(_window: &mut Window, cx: &mut App) -> AnyView {
         let lines = sample_mail_lines(mail_now());
         mail_scene(
@@ -12323,6 +12376,18 @@ mod macos {
                 name: "mail-inbox",
                 size: (1440.0, 900.0),
                 build: mail_inbox,
+                hover: None,
+            },
+            Scene {
+                name: "mail-long",
+                size: (1440.0, 900.0),
+                build: mail_long,
+                hover: None,
+            },
+            Scene {
+                name: "mail-long-small",
+                size: (900.0, 620.0),
+                build: mail_long,
                 hover: None,
             },
             Scene {
