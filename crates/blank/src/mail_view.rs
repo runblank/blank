@@ -9,14 +9,14 @@ use blank_protocol::{
     MailFolder, MailMarkReadOf, MailThreadLine, MailThreadPage, MailThreadsOf, Mailbox,
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles, icons, sizes::CORNER_CONTROL};
+use blank_ui::{Button, TextInput, TextStyles, field_box, icons, sizes::CORNER_CONTROL};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement, Render,
-    ScrollEvent, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div, point,
-    prelude::*, px, uniform_list,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
+    Render, ScrollEvent, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div,
+    point, prelude::*, px, svg, uniform_list,
 };
 
-use crate::actions::{MoveDown, MoveUp};
+use crate::actions::{Dismiss, MoveDown, MoveUp};
 use crate::mail_list_text::{people_line, thread_time};
 use crate::mail_thread::{MailThreadEvent, MailThreadView};
 use crate::mail_write::{MailDraft, forward_draft, reply_all_draft, reply_draft};
@@ -71,6 +71,10 @@ pub struct MailView {
     refresh_wanted: bool,
     /// The thread chosen in the list.
     selected: Option<i64>,
+    /// Whether the search field is open.
+    search_open: bool,
+    /// The search field.
+    search_input: Option<Entity<TextInput>>,
     /// Counts list reads so late answers for an older list are ignored.
     generation: u64,
     /// Where the threads are scrolled to.
@@ -101,6 +105,8 @@ impl MailView {
             refresh_task: None,
             refresh_wanted: false,
             selected: None,
+            search_open: false,
+            search_input: None,
             generation: 0,
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
@@ -142,6 +148,10 @@ impl MailView {
                 self.refresh_task = None;
                 self.refresh_wanted = false;
                 self.selected = None;
+                self.search_open = false;
+                if let Some(input) = self.search_input.clone() {
+                    input.update(cx, |input, cx| input.clear(cx));
+                }
                 self.scroll = UniformListScrollHandle::new();
                 cx.notify();
             }
@@ -394,17 +404,68 @@ impl MailView {
     }
 
     /// Lists the other folder.
-    fn choose_folder(&mut self, folder: MailFolder, cx: &mut Context<Self>) {
-        if self.folder == folder {
+    /// Lists the other folder, closing the search field when it is open.
+    fn choose_folder(&mut self, folder: MailFolder, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.search_open && self.folder == folder {
             return;
         }
+        self.search_open = false;
+        if let Some(input) = self.search_input.clone() {
+            input.update(cx, |input, cx| input.clear(cx));
+        }
         self.folder = folder;
+        window.focus(&self.focus_handle, cx);
         self.start_reload(cx);
     }
 
     /// Opens the writing window with an empty email.
     fn write_new(&mut self, cx: &mut Context<Self>) {
         cx.emit(MailViewEvent::Write(MailDraft::default()));
+    }
+
+    /// The search field, made the first time it is shown.
+    fn ensure_search_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextInput> {
+        if let Some(input) = &self.search_input {
+            return input.clone();
+        }
+        let input = cx.new(|cx| TextInput::new(window, cx).with_placeholder("Search email"));
+        self.search_input = Some(input.clone());
+        input
+    }
+
+    /// Opens the search field with the keyboard in it.
+    fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_open {
+            return;
+        }
+        self.search_open = true;
+        let input = self.ensure_search_input(window, cx);
+        input.update(cx, |input, cx| input.clear(cx));
+        window.focus(&input.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Closes the search field and gives the keyboard back to the list.
+    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = false;
+        if let Some(input) = self.search_input.clone() {
+            input.update(cx, |input, cx| input.clear(cx));
+        }
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    /// Esc closes the search field first and lets the window close the mail screen
+    /// when there is no search.
+    fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_open {
+            self.close_search(window, cx);
+            cx.stop_propagation();
+        }
     }
 
     /// Chooses the thread with `id`, marks it read and shows it on the right.
@@ -664,7 +725,7 @@ impl Render for MailView {
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| elapsed.as_secs() as i64)
             .unwrap_or(0);
-        let header = div()
+        let mut header = div()
             .flex()
             .flex_none()
             .items_center()
@@ -672,27 +733,49 @@ impl Render for MailView {
             .pt(px(14.0))
             .pb(px(8.0))
             .pl(px(18.0))
-            .pr(px(12.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_title()
-                    .text_color(colors.ink)
-                    .child("Email"),
-            )
-            .child(
-                Button::new("mail-search-open", "")
-                    .text()
-                    .icon_only(icons::SEARCH),
-            )
-            .child(
-                Button::new("mail-new-email", "New email")
-                    .plain()
-                    .icon(icons::SQUARE_PEN)
-                    .on_click(cx.listener(|this, _, _, cx| this.write_new(cx))),
-            );
+            .pr(px(12.0));
+        if self.search_open {
+            let input = self.ensure_search_input(window, cx);
+            let focused = input.focus_handle(cx).is_focused(window);
+            let field = field_box(cx)
+                .flex_1()
+                .min_w_0()
+                .when(focused, |this| this.border_color(colors.focus))
+                .child(
+                    svg()
+                        .data(icons::SEARCH)
+                        .flex_none()
+                        .size(px(14.0))
+                        .text_color(colors.soft),
+                )
+                .child(input);
+            header = header.child(field);
+        } else {
+            header = header
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_title()
+                        .text_color(colors.ink)
+                        .child("Email"),
+                )
+                .child(
+                    Button::new("mail-search-open", "")
+                        .text()
+                        .icon_only(icons::SEARCH)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_search(window, cx);
+                        })),
+                );
+        }
+        let header = header.child(
+            Button::new("mail-new-email", "New email")
+                .plain()
+                .icon(icons::SQUARE_PEN)
+                .on_click(cx.listener(|this, _, _, cx| this.write_new(cx))),
+        );
         let mut tabs = div()
             .relative()
             .flex()
@@ -737,8 +820,8 @@ impl Render for MailView {
                                 .bg(colors.ink),
                         )
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.choose_folder(folder, cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose_folder(folder, window, cx);
                     }))
                     .child(label),
             );
@@ -781,6 +864,7 @@ impl Render for MailView {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_move_down))
             .on_action(cx.listener(Self::on_move_up))
+            .on_action(cx.listener(Self::on_dismiss))
             .flex()
             .flex_row()
             .flex_1()
