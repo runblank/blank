@@ -416,6 +416,11 @@ const FILES: &[(i32, &str, &str)] = &[
         "0099_private_conversations.sql",
         include_str!("../sql/0099_private_conversations.sql"),
     ),
+    (
+        100,
+        "0100_mail_suggestions.sql",
+        include_str!("../sql/0100_mail_suggestions.sql"),
+    ),
 ];
 
 /// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.
