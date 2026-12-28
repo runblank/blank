@@ -650,6 +650,9 @@ impl Database {
         let actor = actor.into();
         let db = self.clone();
         self.run(async move {
+            if crate::mail_suggestions::is_suggestion(&db, id).await? {
+                return crate::mail_suggestions::withdraw(&db, id).await;
+            }
             let person = db.person().to_string();
             let _guard = db.inner.org_writes.lock().await;
             let mut tx = db

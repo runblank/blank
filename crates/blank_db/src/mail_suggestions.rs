@@ -564,3 +564,97 @@ pub(crate) async fn undo(
         }
     }
 }
+
+/// Says no to a waiting mail suggestion for one person. When everybody on it has said no,
+/// it is withdrawn. Returns the logins whose windows should read Today again.
+pub(crate) async fn withdraw(db: &Database, id: i64) -> anyhow::Result<crate::DecisionOutcome> {
+    use crate::DecisionOutcome;
+    let person = db.person().to_string();
+    let _guard = db.inner.org_writes.lock().await;
+    let membership: Option<(String, bool)> = sqlx::query_as(
+        "SELECT s.status, mp.declined_at IS NOT NULL \
+           FROM blank_core.mail_suggestions s \
+           JOIN blank_core.mail_suggestion_people mp \
+             ON mp.suggestion_id = s.id AND mp.person = $2 \
+          WHERE s.id = $1",
+    )
+    .bind(id)
+    .bind(&person)
+    .fetch_optional(db.core())
+    .await
+    .context("read the person's place on a mail suggestion")?;
+    let Some((status, declined)) = membership else {
+        return Ok(DecisionOutcome::failed(not_found(id), vec![person]));
+    };
+    let tell = people_logins(db, id).await?;
+    if declined {
+        return Ok(DecisionOutcome::failed(
+            format!("Row {id} was already withdrawn."),
+            tell,
+        ));
+    }
+    if visible_status(db, id, &person).await?.is_none() {
+        return Ok(DecisionOutcome::failed(not_found(id), vec![person]));
+    }
+    match status.as_str() {
+        "approved" => {
+            return Ok(DecisionOutcome::failed(
+                format!("Row {id} is approved. The person undoes approved rows themselves."),
+                tell,
+            ));
+        }
+        "withdrawn" => {
+            return Ok(DecisionOutcome::failed(
+                format!("Row {id} was already withdrawn."),
+                tell,
+            ));
+        }
+        "waiting" | "failed" => {}
+        _ => {
+            return Ok(DecisionOutcome::failed(
+                format!("Row {id} cannot be withdrawn."),
+                tell,
+            ));
+        }
+    }
+    let mut tx = db
+        .core()
+        .begin()
+        .await
+        .context("begin withdrawing a mail suggestion for one person")?;
+    sqlx::query(
+        "UPDATE blank_core.mail_suggestion_people \
+            SET declined_at = now() \
+          WHERE suggestion_id = $1 AND person = $2 AND declined_at IS NULL",
+    )
+    .bind(id)
+    .bind(&person)
+    .execute(&mut *tx)
+    .await
+    .context("record the person saying no")?;
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM blank_core.mail_suggestion_people \
+          WHERE suggestion_id = $1 AND declined_at IS NULL",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .context("count who is still on the suggestion")?;
+    if left == 0 {
+        sqlx::query(
+            "UPDATE blank_core.mail_suggestions \
+                SET status = 'withdrawn', withdrawn_at = now(), \
+                    token = NULL, token_actor = NULL \
+              WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .context("mark the suggestion withdrawn")?;
+    }
+    tx.commit()
+        .await
+        .context("commit withdrawing a mail suggestion")?;
+    let tell = people_logins(db, id).await?;
+    Ok(DecisionOutcome::done(tell))
+}
