@@ -1402,6 +1402,8 @@ impl Store {
                 self.read(cx)
             }
             Notice::Picture(asked) => self.draw_picture(*asked, cx),
+            // Nothing shows mail yet.
+            Notice::Mail(_) => {}
         }
     }
 

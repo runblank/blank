@@ -257,7 +257,7 @@ async fn follow(notices: &mut Notices, turn: i64, shown: &mut Shown) -> anyhow::
                 }
                 shown.show(&now);
             }
-            Some(Notice::Changed | Notice::Picture(_)) => {}
+            Some(Notice::Changed | Notice::Picture(_) | Notice::Mail(_)) => {}
             None => anyhow::bail!("the connection closed while the turn was followed"),
         }
     }
@@ -269,7 +269,7 @@ async fn opened(link: &Connection, notices: &mut Notices) -> anyhow::Result<Stat
     while status.workspace == WorkspacePhase::Opening {
         match notices.recv().await {
             Some(Notice::Status(next)) => status = *next,
-            Some(Notice::Changed | Notice::Picture(_)) => {}
+            Some(Notice::Changed | Notice::Picture(_) | Notice::Mail(_)) => {}
             None => anyhow::bail!("the connection closed while the workspace was opening"),
         }
     }

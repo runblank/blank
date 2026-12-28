@@ -365,6 +365,8 @@ pub enum Notice {
     Status(Box<Status>),
     /// The server asks a window to draw a picture of a screen.
     Picture(Box<crate::PictureAsked>),
+    /// Something in this person's mailbox changed: how the mailbox stands now.
+    Mail(Box<crate::Mailbox>),
 }
 
 impl Notice {
@@ -374,6 +376,7 @@ impl Notice {
             Notice::Changed => "changed",
             Notice::Status(_) => "status",
             Notice::Picture(_) => "picture",
+            Notice::Mail(_) => "mail",
         }
     }
 
@@ -383,6 +386,7 @@ impl Notice {
             Notice::Changed => None,
             Notice::Status(status) => serde_json::to_value(status).ok(),
             Notice::Picture(asked) => serde_json::to_value(asked).ok(),
+            Notice::Mail(mailbox) => serde_json::to_value(mailbox).ok(),
         }
     }
 
@@ -396,6 +400,9 @@ impl Notice {
             "picture" => serde_json::from_value(params)
                 .ok()
                 .map(|asked| Notice::Picture(Box::new(asked))),
+            "mail" => serde_json::from_value(params)
+                .ok()
+                .map(|mailbox| Notice::Mail(Box::new(mailbox))),
             _ => None,
         }
     }
