@@ -2,15 +2,15 @@
 
 use std::{
     ops::Range,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use blank_protocol::{MailFolder, MailThreadLine, MailThreadPage, MailThreadsOf, Mailbox};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles, icons, sizes::CORNER_CONTROL};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, ScrollEvent,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, ScrollEvent, Task,
+    UniformListScrollHandle, Window, div, point, prelude::*, px, uniform_list,
 };
 
 use crate::mail_list_text::{people_line, thread_time};
@@ -29,6 +29,9 @@ const PAGE_LIMIT: u32 = 50;
 
 /// How close to the end of the list, in pixels, the next page is asked for.
 const LOAD_MORE_PX: f32 = 240.0;
+
+/// How long after the mailbox last changed its list is read again.
+const REFRESH_PAUSE: Duration = Duration::from_millis(300);
 
 /// What the mail screen tells the window.
 pub enum MailViewEvent {
@@ -56,6 +59,10 @@ pub struct MailView {
     loaded: bool,
     /// Whether a page is being read now.
     loading: bool,
+    /// The wait before the list is read again after the mailbox changed.
+    refresh_task: Option<Task<()>>,
+    /// Whether the list still needs reading again once the page under way lands.
+    refresh_wanted: bool,
     /// The thread chosen in the list.
     selected: Option<i64>,
     /// Counts list reads so late answers for an older list are ignored.
@@ -77,6 +84,8 @@ impl MailView {
             total: 0,
             loaded: false,
             loading: false,
+            refresh_task: None,
+            refresh_wanted: false,
             selected: None,
             generation: 0,
             scroll: UniformListScrollHandle::new(),
@@ -101,9 +110,10 @@ impl MailView {
         self.mailbox = Some(mailbox.clone());
         match mailbox {
             Mailbox::Connected { .. } => {
-                if self.threads.is_empty() && self.selected.is_none() {
+                if !self.loaded && !self.loading {
                     self.start_reload(cx);
                 } else {
+                    self.schedule_refresh(cx);
                     cx.notify();
                 }
             }
@@ -113,11 +123,120 @@ impl MailView {
                 self.total = 0;
                 self.loaded = false;
                 self.loading = false;
+                self.refresh_task = None;
+                self.refresh_wanted = false;
                 self.selected = None;
                 self.scroll = UniformListScrollHandle::new();
                 cx.notify();
             }
         }
+    }
+
+    /// Reads the list again after a pause, so a run of notices asks once.
+    fn schedule_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.refresh_task.is_some() {
+            return;
+        }
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REFRESH_PAUSE).await;
+            this.update(cx, |this, cx| {
+                this.refresh_task = None;
+                this.start_refresh(cx);
+            })
+            .ok();
+        });
+        self.refresh_task = Some(task);
+    }
+
+    /// Reads the threads read so far again, keeping the chosen thread and its place.
+    fn start_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            self.refresh_wanted = true;
+            return;
+        }
+        if !self.loaded || self.store.is_none() {
+            return;
+        }
+        let limit = u32::try_from(self.threads.len().max(PAGE_LIMIT as usize)).unwrap_or(u32::MAX);
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let asked = store.read(cx).mail_threads(
+            MailThreadsOf {
+                folder: self.folder,
+                search: String::new(),
+                offset: 0,
+                limit,
+            },
+            cx,
+        );
+        let Some(task) = asked else {
+            return;
+        };
+        self.loading = true;
+        self.refresh_wanted = false;
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| this.refresh_page(generation, result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Replaces the list with a fresh read, anchored to the thread that was at the
+    /// top of the list before.
+    fn refresh_page(
+        &mut self,
+        generation: u64,
+        result: anyhow::Result<MailThreadPage>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.generation {
+            return;
+        }
+        self.loading = false;
+        if let Ok(page) = result {
+            let base = self.scroll.0.borrow().base_handle.clone();
+            let scrolled = -f32::from(base.offset().y);
+            let anchor_index = (scrolled / ROW_HEIGHT).floor().max(0.0) as usize;
+            let within = scrolled - anchor_index as f32 * ROW_HEIGHT;
+            let anchor_id = self.threads.get(anchor_index).map(|line| line.id);
+            let old_selected = self.selected;
+            let old_selected_index =
+                old_selected.and_then(|id| self.threads.iter().position(|line| line.id == id));
+            self.threads = page.threads;
+            self.total = page.total;
+            self.loaded = true;
+            if let Some(anchor_id) = anchor_id
+                && let Some(new_index) = self.threads.iter().position(|line| line.id == anchor_id)
+            {
+                let offset = -(new_index as f32 * ROW_HEIGHT + within);
+                base.set_offset(point(px(offset), px(0.0)));
+            }
+            if let Some(id) = old_selected
+                && !self.threads.iter().any(|line| line.id == id)
+            {
+                self.selected = None;
+                let next = old_selected_index.and_then(|index| {
+                    if index < self.threads.len() {
+                        Some(self.threads[index].id)
+                    } else {
+                        self.threads.last().map(|line| line.id)
+                    }
+                });
+                if let Some(next_id) = next {
+                    self.selected = Some(next_id);
+                    self.thread
+                        .update(cx, |thread, cx| thread.show(next_id, cx));
+                }
+            }
+        }
+        if self.refresh_wanted {
+            self.refresh_wanted = false;
+            self.start_refresh(cx);
+        }
+        cx.notify();
     }
 
     /// Starts the open folder again from its first page.
@@ -172,6 +291,10 @@ impl MailView {
         if let Ok(page) = result {
             self.threads = page.threads;
             self.total = page.total;
+        }
+        if self.refresh_wanted {
+            self.refresh_wanted = false;
+            self.start_refresh(cx);
         }
         cx.notify();
     }
@@ -229,6 +352,10 @@ impl MailView {
             } else {
                 self.threads.extend(page.threads);
                 self.total = page.total;
+            }
+            if self.refresh_wanted {
+                self.refresh_wanted = false;
+                self.start_refresh(cx);
             }
             cx.notify();
         }
