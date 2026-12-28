@@ -10,7 +10,7 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Attachment, Batch, Email, Error, Folder, Party, Place, html_to_text};
+use crate::{Attachment, Batch, Email, Error, Folder, Outgoing, Party, Place, Sent, html_to_text};
 
 /// The app id Blank signs in to Microsoft with. The owner fills it in.
 pub const CLIENT_ID: &str = "";
@@ -223,6 +223,12 @@ enum Resolved {
     Email(Box<Email>),
     Gone(String),
     Skip,
+}
+
+/// The draft Outlook holds while one email is sent.
+struct Draft {
+    id: String,
+    thread: String,
 }
 
 /// The access token Outlook holds now and the refresh token it renews with.
@@ -634,6 +640,135 @@ impl Outlook {
             .map(str::trim)
             .filter(|id| !id.is_empty())
             .map(str::to_string))
+    }
+
+    /// Sends one email and answers the ids of the copy in Sent Items.
+    pub async fn send_email(&self, email: &Outgoing) -> Result<Sent, Error> {
+        if !email.attachments.is_empty() {
+            return Err(Error::Other("attachments cannot be sent yet".to_string()));
+        }
+        let draft = match email.reply_to.as_deref() {
+            Some(reply_to) => self.begin_reply(reply_to).await?,
+            None => self.create_draft(email).await?,
+        };
+        let sent = async {
+            if email.reply_to.is_some() {
+                self.update_draft(&draft.id, email).await?;
+            }
+            self.send_draft(&draft.id).await
+        }
+        .await;
+        if let Err(error) = sent {
+            let _ = self.delete_draft(&draft.id).await;
+            return Err(error);
+        }
+        let (provider_id, provider_thread_id) = match self.sent_copy(&draft).await {
+            Some((id, thread)) => (id, thread),
+            None => (draft.id, draft.thread),
+        };
+        Ok(Sent {
+            provider_id,
+            provider_thread_id,
+        })
+    }
+
+    /// Finds the copy of a just-sent email in Sent Items, which may have a new id.
+    async fn sent_copy(&self, draft: &Draft) -> Option<(String, String)> {
+        let url = format!(
+            "{}/me/mailFolders/sentitems/messages?{}",
+            self.graph,
+            query_pairs(&[
+                ("$top", "10"),
+                ("$orderby", "sentDateTime desc"),
+                ("$select", "id,conversationId"),
+            ])
+        );
+        let response = self
+            .graph(Method::GET, &url, &[("Prefer", PREFER_ID)], None)
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let page: MessagePage = response.json().await.ok()?;
+        for item in page.value {
+            let Some(id) = item.get("id").and_then(|value| value.as_str()) else {
+                continue;
+            };
+            let Some(thread) = item.get("conversationId").and_then(|value| value.as_str()) else {
+                continue;
+            };
+            if thread == draft.thread && !id.is_empty() {
+                return Some((id.to_string(), thread.to_string()));
+            }
+        }
+        None
+    }
+
+    /// Makes a draft email in the Drafts folder.
+    async fn create_draft(&self, email: &Outgoing) -> Result<Draft, Error> {
+        let url = format!("{}/me/messages", self.graph);
+        let body = draft_body(email);
+        let response = self
+            .graph(Method::POST, &url, &[("Prefer", PREFER_ID)], Some(&body))
+            .await?;
+        if !response.status().is_success() {
+            return Err(answer_error(response.status()));
+        }
+        let value: serde_json::Value = response.json().await.map_err(|_| bad_answer())?;
+        parse_draft(&value)
+    }
+
+    /// Makes a reply draft in the conversation of the email with this provider id.
+    async fn begin_reply(&self, reply_to: &str) -> Result<Draft, Error> {
+        let url = self.message_url(reply_to, "/createReply");
+        let response = self
+            .graph(Method::POST, &url, &[("Prefer", PREFER_ID)], None)
+            .await?;
+        if !response.status().is_success() {
+            return Err(answer_error(response.status()));
+        }
+        let value: serde_json::Value = response.json().await.map_err(|_| bad_answer())?;
+        parse_draft(&value)
+    }
+
+    /// Puts what the person wrote on a reply draft.
+    async fn update_draft(&self, draft_id: &str, email: &Outgoing) -> Result<(), Error> {
+        let url = self.message_url(draft_id, "");
+        let body = draft_body(email);
+        let response = self
+            .graph(Method::PATCH, &url, &[("Prefer", PREFER_ID)], Some(&body))
+            .await?;
+        if !response.status().is_success() {
+            return Err(answer_error(response.status()));
+        }
+        Ok(())
+    }
+
+    /// Sends a draft, which moves its copy to Sent Items.
+    async fn send_draft(&self, draft_id: &str) -> Result<(), Error> {
+        let url = self.message_url(draft_id, "/send");
+        let response = self
+            .graph(Method::POST, &url, &[("Prefer", PREFER_ID)], None)
+            .await?;
+        if !response.status().is_success() {
+            return Err(answer_error(response.status()));
+        }
+        Ok(())
+    }
+
+    /// Removes a draft that will not be sent.
+    async fn delete_draft(&self, draft_id: &str) -> Result<(), Error> {
+        let url = self.message_url(draft_id, "");
+        let response = self
+            .graph(Method::DELETE, &url, &[("Prefer", PREFER_ID)], None)
+            .await?;
+        let status = response.status();
+        if status.is_success() || status == StatusCode::NOT_FOUND {
+            Ok(())
+        } else {
+            Err(answer_error(status))
+        }
     }
 
     /// Gives the next batch of changes from `place`. With no place it starts from the
@@ -1212,6 +1347,51 @@ fn now_secs() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|since| since.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// The fields of a draft email, as Graph takes them.
+fn draft_body(email: &Outgoing) -> serde_json::Value {
+    json!({
+        "subject": email.subject.as_str(),
+        "body": { "contentType": "text", "content": email.text.as_str() },
+        "toRecipients": recipients(&email.to),
+        "ccRecipients": recipients(&email.cc),
+        "bccRecipients": recipients(&email.bcc),
+    })
+}
+
+/// Recipients as Graph names them.
+fn recipients(parties: &[Party]) -> Vec<serde_json::Value> {
+    parties
+        .iter()
+        .map(|party| {
+            json!({
+                "emailAddress": {
+                    "name": party.name.as_deref().unwrap_or(""),
+                    "address": party.address,
+                }
+            })
+        })
+        .collect()
+}
+
+/// Reads the draft's id and conversation from the answer.
+fn parse_draft(document: &serde_json::Value) -> Result<Draft, Error> {
+    let id = document
+        .get("id")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::Other("Microsoft Graph gave no draft id".to_string()))?
+        .to_string();
+    let thread = document
+        .get("conversationId")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| id.clone());
+    Ok(Draft { id, thread })
 }
 
 /// The query pair encoding of a form body.
