@@ -143,6 +143,8 @@ pub enum Error {
     Unreachable,
     /// The place a fetch was to go on from is too old; fetch again from no place.
     PlaceTooOld,
+    /// The email may have been sent, and nobody can tell. Never send it again without asking.
+    MaybeSent,
     /// Something else, in words for Blank's own log and never for a person.
     Other(String),
 }
@@ -153,6 +155,7 @@ impl fmt::Display for Error {
             Self::Refused => f.write_str("the provider refused the sign-in"),
             Self::Unreachable => f.write_str("the provider could not be reached"),
             Self::PlaceTooOld => f.write_str("the place is too old"),
+            Self::MaybeSent => f.write_str("the email may have been sent"),
             Self::Other(why) => f.write_str(why),
         }
     }
