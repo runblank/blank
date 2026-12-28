@@ -6,11 +6,13 @@ use std::{
 };
 
 use blank_protocol::{
-    MailFolder, MailMarkReadOf, MailThreadLine, MailThreadPage, MailThreadsOf, Mailbox,
+    MailFolder, MailKind, MailMarkReadOf, MailStanding, MailThreadLine, MailThreadPage,
+    MailThreadsOf, Mailbox,
 };
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Button, TextInput, TextInputEvent, TextStyles, field_box, icons, sizes::CORNER_CONTROL,
+    Button, EmptyState, TextInput, TextInputEvent, TextStyles, field_box, icons,
+    sizes::CORNER_CONTROL,
 };
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
@@ -444,6 +446,67 @@ impl MailView {
         cx.emit(MailViewEvent::Write(MailDraft::default()));
     }
 
+    /// Shows the connect screen again so the person can connect their mailbox.
+    fn connect_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(store) = self.store.clone() {
+            store.update(cx, |store, cx| store.mail_changed(Mailbox::None, cx));
+        }
+    }
+
+    /// The quiet line above the list about how the mailbox stands.
+    fn status_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let colors = cx.theme().colors;
+        let Some(Mailbox::Connected { kind, standing, .. }) = &self.mailbox else {
+            return None;
+        };
+        let name = kind_word(*kind);
+        let line = match standing {
+            MailStanding::Fetching { fetched, total } => {
+                let words = match total {
+                    Some(total) => {
+                        format!(
+                            "Getting your email, {} of {}",
+                            grouped(*fetched),
+                            grouped(*total)
+                        )
+                    }
+                    None => format!("Getting your email, {} so far", grouped(*fetched)),
+                };
+                div()
+                    .flex_none()
+                    .px(px(18.0))
+                    .py(px(8.0))
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(words)
+            }
+            MailStanding::Offline => div()
+                .flex_none()
+                .px(px(18.0))
+                .py(px(8.0))
+                .text_meta()
+                .text_color(colors.soft)
+                .child(format!("Can't reach {name}. Trying again.")),
+            MailStanding::Refused => div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(18.0))
+                .py(px(6.0))
+                .text_meta()
+                .text_color(colors.soft)
+                .child(format!("{name} needs you to connect again."))
+                .child(
+                    Button::new("mail-connect-again", "Connect")
+                        .plain()
+                        .on_click(cx.listener(|this, _, _, cx| this.connect_again(cx))),
+                ),
+            MailStanding::Connected => return None,
+        };
+        Some(line.into_any_element())
+    }
+
     /// The search field, made the first time it is shown.
     fn ensure_search_input(
         &mut self,
@@ -771,6 +834,27 @@ impl MailView {
     }
 }
 
+/// What the provider is called on screen.
+fn kind_word(kind: MailKind) -> &'static str {
+    match kind {
+        MailKind::Gmail => "Gmail",
+        MailKind::Outlook => "Outlook",
+    }
+}
+
+/// A count written the way people write it: 1,284.
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
 impl Render for MailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.focus_placed {
@@ -884,12 +968,29 @@ impl Render for MailView {
             );
         }
         let body: AnyElement = if self.threads.is_empty() {
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .into_any_element()
+            if self.loaded {
+                let words = if !self.query.is_empty() {
+                    "Nothing found."
+                } else if self.folder == MailFolder::Sent {
+                    "Nothing sent yet."
+                } else {
+                    "No email yet."
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(EmptyState::new("mail-empty", words).centered())
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .into_any_element()
+            }
         } else {
             let rows = uniform_list(
                 "mail-threads",
@@ -916,6 +1017,7 @@ impl Render for MailView {
                 )
                 .into_any_element()
         };
+        let status = self.status_line(cx);
         div()
             .id("mail-screen")
             .track_focus(&self.focus_handle)
@@ -938,6 +1040,7 @@ impl Render for MailView {
                     .border_color(colors.line)
                     .child(header)
                     .child(tabs)
+                    .when_some(status, |this, line| this.child(line))
                     .child(body),
             )
             .child(self.thread.clone())
