@@ -48,6 +48,8 @@ const SEARCH_PAUSE: Duration = Duration::from_millis(250);
 pub enum MailViewEvent {
     /// Write an email with what is filled in already.
     Write(MailDraft),
+    /// Show the connect screen, because the mailbox no longer lets Blank in.
+    ConnectAgain,
 }
 
 impl EventEmitter<MailViewEvent> for MailView {}
@@ -480,9 +482,7 @@ impl MailView {
 
     /// Shows the connect screen again so the person can connect their mailbox.
     fn connect_again(&mut self, cx: &mut Context<Self>) {
-        if let Some(store) = self.store.clone() {
-            store.update(cx, |store, cx| store.mail_changed(Mailbox::None, cx));
-        }
+        cx.emit(MailViewEvent::ConnectAgain);
     }
 
     /// The quiet line above the list about how the mailbox stands.

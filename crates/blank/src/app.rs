@@ -109,6 +109,8 @@ struct ShownSettings {
 struct ShownMail {
     view: Entity<MailView>,
     connect: Entity<MailConnectView>,
+    /// Whether the person asked to connect a refused mailbox again.
+    connecting_again: bool,
     _events: Subscription,
 }
 
@@ -2181,6 +2183,7 @@ impl BlankWindow {
         self.mail = Some(ShownMail {
             view,
             connect,
+            connecting_again: false,
             _events: events,
         });
         self.refresh_mail(cx);
@@ -2225,6 +2228,12 @@ impl BlankWindow {
     fn mail_view_event(&mut self, event: &MailViewEvent, cx: &mut Context<Self>) {
         match event {
             MailViewEvent::Write(draft) => self.open_mail_write(draft.clone(), cx),
+            MailViewEvent::ConnectAgain => {
+                if let Some(open) = &mut self.mail {
+                    open.connecting_again = true;
+                    cx.notify();
+                }
+            }
         }
     }
 
@@ -5399,10 +5408,9 @@ impl Render for BlankWindow {
             Some(Mailbox::Connected {
                 standing: MailStanding::Refused,
                 ..
-            })
-            | Some(Mailbox::None) => open.connect.clone().into_any_element(),
+            }) if open.connecting_again => open.connect.clone().into_any_element(),
             Some(Mailbox::Connected { .. }) => open.view.clone().into_any_element(),
-            None => open.connect.clone().into_any_element(),
+            Some(Mailbox::None) | None => open.connect.clone().into_any_element(),
         });
         let mail_open = mail.is_some();
         let bar_showing = first_run_step.is_none() && ai_allowed && !moving_open && !mail_open;
