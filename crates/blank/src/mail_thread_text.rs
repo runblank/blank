@@ -1,31 +1,125 @@
-//! Text inside a thread's emails.
+//! Selectable text inside a thread's emails.
+
+use std::ops::Range;
 
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use gpui::{
-    App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, Render, SharedString, Style, TextAlign, TextRun, Window, WrappedLine, div,
-    prelude::*, px, relative,
+    Bounds, ContentMask, Context, CursorStyle, Element, ElementId, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, SharedString, Style, TextAlign, TextRun, Window,
+    WrappedLine, div, point, prelude::*, px, relative,
 };
 
-/// Text that wraps at the width it is given and keeps its own line breaks.
+/// Text a person can select, keeping its line breaks and wrapping.
 pub struct MailText {
     content: SharedString,
+    anchor: usize,
+    head: usize,
+    selecting: bool,
+    last_lines: Option<Vec<WrappedLine>>,
+    last_text: SharedString,
+    last_bounds: Option<Bounds<Pixels>>,
+    last_line_height: Pixels,
 }
 
 impl MailText {
-    /// Text showing `text`.
+    /// Selectable text showing `text`.
     pub fn new(text: impl Into<String>, _cx: &mut Context<Self>) -> Self {
         Self {
             content: text.into().into(),
+            anchor: 0,
+            head: 0,
+            selecting: false,
+            last_lines: None,
+            last_text: SharedString::default(),
+            last_bounds: None,
+            last_line_height: px(18.0),
         }
     }
 
-    /// Changes the text shown.
+    /// Changes the text shown, clearing any selection.
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         let text: SharedString = text.into().into();
         if self.content != text {
             self.content = text;
+            self.anchor = 0;
+            self.head = 0;
+            self.selecting = false;
+            self.last_lines = None;
+            cx.notify();
+        }
+    }
+
+    fn selection(&self) -> Range<usize> {
+        let (start, end) = if self.anchor <= self.head {
+            (self.anchor, self.head)
+        } else {
+            (self.head, self.anchor)
+        };
+        start.min(self.content.len())..end.min(self.content.len())
+    }
+
+    fn index_at(&self, position: Point<Pixels>) -> usize {
+        let (Some(lines), Some(bounds)) = (self.last_lines.as_ref(), self.last_bounds.as_ref())
+        else {
+            return 0;
+        };
+        if self.last_text != self.content {
+            return 0;
+        }
+        offset_for_point(
+            lines,
+            self.content.as_ref(),
+            position.x - bounds.left(),
+            position.y - bounds.top(),
+            self.last_line_height,
+        )
+    }
+
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = self.index_at(event.position);
+        if event.modifiers.shift {
+            self.head = index;
+            self.selecting = true;
+        } else {
+            self.anchor = index;
+            self.head = index;
+            self.selecting = true;
+        }
+        cx.notify();
+    }
+
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selecting && event.dragging() {
+            let index = self.index_at(event.position);
+            if self.head != index {
+                self.head = index;
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.selecting {
+            self.selecting = false;
+            cx.notify();
+        }
+    }
+
+    fn on_mouse_up_out(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.selecting {
+            self.selecting = false;
             cx.notify();
         }
     }
@@ -41,6 +135,11 @@ impl Render for MailText {
             .min_w_0()
             .text_body()
             .text_color(colors.ink)
+            .cursor(CursorStyle::IBeam)
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up_out))
             .child(
                 div()
                     .w_full()
@@ -68,6 +167,7 @@ struct Prepaint {
     lines: Vec<WrappedLine>,
     bounds: Bounds<Pixels>,
     line_height: Pixels,
+    text: SharedString,
 }
 
 impl Element for MailTextElement {
@@ -104,7 +204,10 @@ impl Element for MailTextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let text = self.text.read(cx).content.clone();
+        let (text, selection) = {
+            let state = self.text.read(cx);
+            (state.content.clone(), state.selection())
+        };
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = window.pixel_snap(
@@ -113,14 +216,29 @@ impl Element for MailTextElement {
                 .to_pixels(font_size.into(), window.rem_size()),
         );
         let colors = cx.theme().colors;
-        let runs = [TextRun {
-            len: text.len(),
-            font: style.font(),
-            color: colors.ink,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        }];
+        let mut breaks = vec![0, text.len()];
+        if !selection.is_empty() {
+            breaks.push(selection.start);
+            breaks.push(selection.end);
+        }
+        breaks.sort_unstable();
+        breaks.dedup();
+        let mut runs = Vec::new();
+        for pair in breaks.windows(2) {
+            let len = pair[1] - pair[0];
+            if len == 0 {
+                continue;
+            }
+            let selected = selection.start <= pair[0] && pair[0] < selection.end;
+            runs.push(TextRun {
+                len,
+                font: style.font(),
+                color: colors.ink,
+                background_color: selected.then_some(colors.pick),
+                underline: None,
+                strikethrough: None,
+            });
+        }
         let lines = window
             .text_system()
             .shape_text(
@@ -136,6 +254,7 @@ impl Element for MailTextElement {
             lines,
             bounds,
             line_height,
+            text,
         }
     }
 
@@ -152,11 +271,12 @@ impl Element for MailTextElement {
         let lines = std::mem::take(&mut prepaint.lines);
         let bounds = prepaint.bounds;
         let line_height = prepaint.line_height;
-        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        let text = prepaint.text.clone();
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
             let mut y = bounds.top();
             for line in &lines {
                 line.paint(
-                    gpui::point(bounds.left(), y),
+                    point(bounds.left(), y),
                     line_height,
                     TextAlign::Left,
                     Some(bounds),
@@ -167,5 +287,85 @@ impl Element for MailTextElement {
                 y += line_height * ((line.wrap_boundaries().len() + 1) as f32);
             }
         });
+        self.text.update(cx, |state, _| {
+            state.last_lines = Some(lines);
+            state.last_bounds = Some(bounds);
+            state.last_line_height = line_height;
+            state.last_text = text;
+        });
     }
+}
+
+/// The start offset and length of each paragraph, split on `\n`.
+fn paragraph_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut start = 0usize;
+    for (index, _) in text.match_indices('\n') {
+        ranges.push((start, index - start));
+        start = index + 1;
+    }
+    ranges.push((start, text.len() - start));
+    ranges
+}
+
+/// The byte offsets within one paragraph at which its wrapped rows start.
+fn row_starts(line: &WrappedLine) -> Vec<usize> {
+    let len = line.len();
+    let mut starts = vec![0usize];
+    let runs = line.runs();
+    for boundary in line.wrap_boundaries() {
+        if let Some(run) = runs.get(boundary.run_ix)
+            && let Some(glyph) = run.glyphs.get(boundary.glyph_ix)
+        {
+            let index = glyph.index.min(len);
+            if index > *starts.last().unwrap() && index < len {
+                starts.push(index);
+            }
+        }
+    }
+    starts
+}
+
+fn offset_for_point(
+    lines: &[WrappedLine],
+    text: &str,
+    x: Pixels,
+    y: Pixels,
+    line_height: Pixels,
+) -> usize {
+    let paras = paragraph_ranges(text);
+    if paras.len() != lines.len() || line_height <= px(0.0) {
+        return 0;
+    }
+    let rows: usize = lines.iter().map(|line| row_starts(line).len()).sum();
+    if rows == 0 {
+        return 0;
+    }
+    let row = ((y / line_height) as isize).clamp(0, rows as isize - 1) as usize;
+    let mut base = 0usize;
+    for (p, (para_start, para_len)) in paras.iter().enumerate() {
+        let starts = row_starts(&lines[p]);
+        if row < base + starts.len() {
+            let local_row = row - base;
+            let row_start = starts[local_row];
+            let row_end = starts.get(local_row + 1).copied().unwrap_or(*para_len);
+            let local_pos = point(x.max(px(0.0)), line_height * local_row as f32);
+            let local = match lines[p].index_for_position(local_pos, line_height) {
+                Ok(index) | Err(index) => index,
+            };
+            let local = local.clamp(row_start, row_end);
+            let offset = (*para_start + local).min(text.len());
+            return clamp_to_boundary(text, offset);
+        }
+        base += starts.len();
+    }
+    0
+}
+
+fn clamp_to_boundary(text: &str, mut offset: usize) -> usize {
+    offset = offset.min(text.len());
+    while offset > 0 && !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
 }
