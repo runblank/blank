@@ -529,6 +529,7 @@ impl Runner {
                     announced = false;
                 }
                 Err(MailError::Refused) => return PassEnd::Refused,
+                Err(MailError::MaybeSent) => return PassEnd::Offline,
                 Err(MailError::Unreachable) => return PassEnd::Offline,
                 Err(MailError::Other(why)) => {
                     tracing::warn!(reason = %why, "a mailbox fetch failed");
@@ -999,13 +1000,28 @@ async fn connect_gmail(
         let why = match error {
             MailError::Refused => MailConnectFailure::WrongPassword,
             MailError::Unreachable => MailConnectFailure::NotReached,
-            MailError::PlaceTooOld | MailError::Other(_) => MailConnectFailure::Other,
+            MailError::PlaceTooOld | MailError::MaybeSent | MailError::Other(_) => {
+                MailConnectFailure::Other
+            }
         };
         return Ok(MailConnect::Failed { why });
     }
-    shared.mail.stop(&login);
+    finish_connect(shared, &db, &login, DbMailKind::Gmail, &address, &secret).await
+}
+
+/// Keeps a checked mailbox's secret and account, starts its fetch and answers how it
+/// stands.
+async fn finish_connect(
+    shared: &Arc<Shared>,
+    db: &Database,
+    login: &str,
+    kind: DbMailKind,
+    address: &str,
+    secret: &MailSecret,
+) -> Result<MailConnect, Failure> {
+    shared.mail.stop(login);
     let folder = shared.folder().ok_or_else(not_open)?;
-    mail_secrets::keep(folder, &login, &secret).map_err(|error| {
+    mail_secrets::keep(folder, login, secret).map_err(|error| {
         tracing::warn!(reason = %error, "a mail secret could not be kept");
         Failure::new(
             code::FAILED,
@@ -1013,18 +1029,18 @@ async fn connect_gmail(
         )
     })?;
     let account = db
-        .set_mail_account(&login, DbMailKind::Gmail, &address, Value::Null)
+        .set_mail_account(login, kind, address, Value::Null)
         .await
         .map_err(failed)?;
-    start_runner(shared, &login);
+    start_runner(shared, login);
     let standing = shared
         .mail
-        .standing(&login)
+        .standing(login)
         .unwrap_or(MailStanding::Fetching {
             fetched: 0,
             total: None,
         });
-    let unread = db.mail_unread_count(&login).await.map_err(failed)?;
+    let unread = db.mail_unread_count(login).await.map_err(failed)?;
     Ok(MailConnect::Connected {
         mailbox: Mailbox::Connected {
             kind: protocol_kind(account.kind),
@@ -1195,18 +1211,14 @@ async fn send_mail(
     };
     let sent = match provider.send(&outgoing).await {
         Ok(sent) => sent,
-        Err(MailError::Refused) => {
-            return Err(provider_failure(shared, &login, &db, &account, MailError::Refused).await);
+        Err(MailError::MaybeSent) => {
+            return Err(Failure::new(
+                code::MAYBE_SENT,
+                "The email may have been sent, so it was not tried again.".to_string(),
+            ));
         }
         Err(error) => {
-            if let MailError::Other(why) = &error {
-                tracing::warn!(reason = %why, "a sent email's outcome is unknown");
-            }
-            return Err(Failure::new(
-                code::FAILED,
-                "It is not known whether the email went out, so it was not tried again."
-                    .to_string(),
-            ));
+            return Err(provider_failure(shared, &login, &db, &account, error).await);
         }
     };
     let time = crate::shared::unix_secs() as i64;
@@ -1373,6 +1385,10 @@ async fn provider_failure(
         MailError::PlaceTooOld => {
             Failure::new(code::FAILED, "The mailbox is out of date.".to_string())
         }
+        MailError::MaybeSent => Failure::new(
+            code::MAYBE_SENT,
+            "The email may have been sent, so it was not tried again.".to_string(),
+        ),
         MailError::Other(why) => {
             tracing::warn!(reason = %why, "a mailbox call failed");
             Failure::new(code::FAILED, "The mailbox could not do that.".to_string())

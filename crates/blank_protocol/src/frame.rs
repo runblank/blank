@@ -50,6 +50,8 @@ pub mod code {
     pub const NOT_SIGNED_IN: i64 = -32001;
     /// Only the owner can do this.
     pub const NOT_YOURS: i64 = -32002;
+    /// The email may have been sent, and the app must ask before trying again.
+    pub const MAYBE_SENT: i64 = -32003;
 }
 
 /// One message on the wire.
