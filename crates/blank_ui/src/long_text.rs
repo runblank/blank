@@ -1440,6 +1440,7 @@ impl Render for LongTextInput {
                         .w_full()
                         .min_w_0()
                         .max_h(px(max_lines as f32 * LINE_HEIGHT))
+                        .line_height(px(LINE_HEIGHT))
                         .overflow_hidden()
                         .opacity(0.0)
                         .child(sizer_text),
