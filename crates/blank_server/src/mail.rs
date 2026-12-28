@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     path::Path,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use blank_db::{
@@ -259,6 +259,15 @@ async fn tell_mail(shared: &Shared, login: &str, db: &Database, account: &MailAc
     }
 }
 
+/// How long the first wait for a change lets the provider go without answering.
+const WAIT_STEP: Duration = Duration::from_secs(30);
+
+/// How long to wait before trying an unreachable mailbox again.
+const INITIAL_BACKOFF: Duration = Duration::from_secs(5);
+
+/// The longest wait between tries while a mailbox is unreachable.
+const MAX_BACKOFF: Duration = Duration::from_secs(240);
+
 /// The most often a person's windows are told that their mailbox changed.
 const NOTICE_EVERY: Duration = Duration::from_secs(1);
 
@@ -268,6 +277,12 @@ enum PassEnd {
     Refused,
     Offline,
     Stopped,
+}
+
+enum OfflineWake {
+    Stopped,
+    Slept,
+    Woke,
 }
 
 struct FetchState {
@@ -301,6 +316,25 @@ impl Runner {
             force,
         )
         .await;
+    }
+
+    async fn begin_resync(&mut self) -> bool {
+        match self.db.begin_mail_resync(&self.login).await {
+            Ok(()) => {
+                self.state.resync = true;
+                self.state.place = None;
+                self.state.fetched = 0;
+                self.state.total = None;
+                true
+            }
+            Err(error) => {
+                tracing::warn!(
+                    reason = %format!("{error:#}"),
+                    "a full mail pass could not begin"
+                );
+                false
+            }
+        }
     }
 
     /// Fetches batches until one says no more waits, or the provider cannot be reached
@@ -382,12 +416,121 @@ impl Runner {
                         dirty = false;
                     }
                 }
-                Err(MailError::PlaceTooOld) => return PassEnd::Offline,
+                Err(MailError::PlaceTooOld) => {
+                    if !self.begin_resync().await {
+                        return PassEnd::Offline;
+                    }
+                    announced = false;
+                }
                 Err(MailError::Refused) => return PassEnd::Refused,
                 Err(MailError::Unreachable) => return PassEnd::Offline,
                 Err(MailError::Other(why)) => {
                     tracing::warn!(reason = %why, "a mailbox fetch failed");
                     return PassEnd::Offline;
+                }
+            }
+        }
+    }
+
+    /// Waits a while before trying an unreachable mailbox again, and sooner if the computer
+    /// woke from sleep.
+    async fn wait_offline(&mut self, wait: Duration) -> OfflineWake {
+        let wall_start = SystemTime::now();
+        let mono_start = Instant::now();
+        let deadline = mono_start + wait;
+        loop {
+            if *self.stop.borrow() {
+                return OfflineWake::Stopped;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return OfflineWake::Slept;
+            }
+            let step = (deadline - now).min(Duration::from_secs(5));
+            tokio::select! {
+                _ = self.stop.changed() => return OfflineWake::Stopped,
+                _ = tokio::time::sleep(step) => {}
+            }
+            let mono_elapsed = Instant::now().duration_since(mono_start);
+            if let Ok(wall_elapsed) = wall_start.elapsed()
+                && wall_elapsed > mono_elapsed + Duration::from_secs(30)
+            {
+                return OfflineWake::Woke;
+            }
+        }
+    }
+
+    async fn sleep_backoff(&mut self, backoff: &mut Duration) -> bool {
+        match self.wait_offline(*backoff).await {
+            OfflineWake::Stopped => false,
+            OfflineWake::Woke => {
+                *backoff = INITIAL_BACKOFF;
+                true
+            }
+            OfflineWake::Slept => {
+                *backoff = (*backoff * 2).min(MAX_BACKOFF);
+                true
+            }
+        }
+    }
+
+    async fn run(mut self) {
+        let mut backoff = INITIAL_BACKOFF;
+        let mut fetch_now = true;
+        loop {
+            if *self.stop.borrow() {
+                return;
+            }
+            if fetch_now {
+                match self.fetch_pass().await {
+                    PassEnd::Stopped => return,
+                    PassEnd::Refused => {
+                        self.publish(MailStanding::Refused, false).await;
+                        return;
+                    }
+                    PassEnd::Offline => {
+                        self.publish(MailStanding::Offline, false).await;
+                        if !self.sleep_backoff(&mut backoff).await {
+                            return;
+                        }
+                    }
+                    PassEnd::Synced => {
+                        backoff = INITIAL_BACKOFF;
+                        fetch_now = false;
+                    }
+                }
+            } else {
+                let waited = tokio::select! {
+                    _ = self.stop.changed() => return,
+                    result = self.provider.wait(WAIT_STEP) => result,
+                };
+                match waited {
+                    Ok(()) => fetch_now = true,
+                    Err(MailError::Refused) => {
+                        self.publish(MailStanding::Refused, false).await;
+                        return;
+                    }
+                    Err(MailError::PlaceTooOld) => {
+                        if self.begin_resync().await {
+                            fetch_now = true;
+                        } else {
+                            self.publish(MailStanding::Offline, false).await;
+                            if !self.sleep_backoff(&mut backoff).await {
+                                return;
+                            }
+                            fetch_now = true;
+                        }
+                    }
+                    Err(error) => {
+                        if let MailError::Other(why) = &error {
+                            tracing::warn!(reason = %why, "a mailbox wait failed");
+                        }
+                        self.publish(MailStanding::Offline, false).await;
+                        if !self.sleep_backoff(&mut backoff).await {
+                            return;
+                        }
+                        fetch_now = true;
+                    }
                 }
             }
         }
@@ -513,7 +656,7 @@ async fn run_runner(
         fetched: 0,
         total: None,
     };
-    let mut runner = Runner {
+    Runner {
         shared,
         login,
         generation,
@@ -522,8 +665,9 @@ async fn run_runner(
         provider,
         stop,
         state,
-    };
-    let _ = runner.fetch_pass().await;
+    }
+    .run()
+    .await;
 }
 
 /// Whether `method` is one of the mail calls.
