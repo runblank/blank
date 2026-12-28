@@ -1,16 +1,28 @@
 //! The mail screen: the thread list on the left and the open thread on the right.
 
+use std::{
+    ops::Range,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
 use blank_protocol::{MailFolder, MailThreadLine, MailThreadPage, MailThreadsOf, Mailbox};
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
-use gpui::{Context, Entity, EventEmitter, IntoElement, Render, Window, div, prelude::*, px};
+use blank_ui::{TextStyles, sizes::CORNER_CONTROL};
+use gpui::{
+    AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+};
 
+use crate::mail_list_text::{people_line, thread_time};
 use crate::mail_thread::MailThreadView;
 use crate::mail_write::MailDraft;
 use crate::store::Store;
 
 /// The width of the thread list on the left of the mail screen.
 pub const LIST_WIDTH: f32 = 340.0;
+
+/// The height of one thread line in the list.
+const ROW_HEIGHT: f32 = 77.0;
 
 /// How many threads one page holds.
 const PAGE_LIMIT: u32 = 50;
@@ -39,6 +51,8 @@ pub struct MailView {
     selected: Option<i64>,
     /// Counts list reads so late answers for an older list are ignored.
     generation: u64,
+    /// Where the threads are scrolled to.
+    scroll: UniformListScrollHandle,
 }
 
 impl MailView {
@@ -53,6 +67,7 @@ impl MailView {
             threads: Vec::new(),
             selected: None,
             generation: 0,
+            scroll: UniformListScrollHandle::new(),
         }
     }
 
@@ -84,6 +99,7 @@ impl MailView {
                 self.generation = self.generation.wrapping_add(1);
                 self.threads.clear();
                 self.selected = None;
+                self.scroll = UniformListScrollHandle::new();
                 cx.notify();
             }
         }
@@ -94,6 +110,7 @@ impl MailView {
         self.generation = self.generation.wrapping_add(1);
         self.threads.clear();
         self.selected = None;
+        self.scroll = UniformListScrollHandle::new();
         let Some(store) = self.store.clone() else {
             cx.notify();
             return;
@@ -139,11 +156,155 @@ impl MailView {
         self.folder = folder;
         self.start_reload(cx);
     }
+
+    /// One line of the thread list.
+    fn render_row(&self, index: usize, now: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let line = self.threads.get(index)?;
+        let colors = cx.theme().colors;
+        let selected = self.selected == Some(line.id);
+        let next_selected = self
+            .threads
+            .get(index + 1)
+            .is_some_and(|next| self.selected == Some(next.id));
+        let own = match &self.mailbox {
+            Some(Mailbox::Connected { address, .. }) => address.as_str(),
+            _ => "",
+        };
+        let who = people_line(line, own);
+        let time = thread_time(line.time, now);
+        let subject = line.subject.clone();
+        let preview = line.preview.clone();
+        let name_weight = if line.unread {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        };
+        let subject_weight = if line.unread {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        };
+        let dot = div()
+            .flex_none()
+            .w(px(7.0))
+            .h(px(7.0))
+            .mt(px(15.0))
+            .when(line.unread, |this| this.rounded(px(2.0)).bg(colors.main));
+        let text = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .justify_center()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_body()
+                            .font_weight(name_weight)
+                            .text_color(colors.ink)
+                            .child(who),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child(time),
+                    ),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_body()
+                    .font_weight(subject_weight)
+                    .text_color(colors.ink)
+                    .child(subject),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(preview),
+            );
+        let inner = div()
+            .id(("mail-row", line.id as u64))
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .px(px(10.0))
+            .gap(px(8.0))
+            .rounded(px(CORNER_CONTROL))
+            .when(selected, |this| this.bg(colors.pick))
+            .when(!selected, |this| {
+                this.hover(move |style| style.bg(colors.hover))
+            })
+            .when(!selected && !next_selected, |this| {
+                this.border_b_1().border_color(colors.line)
+            })
+            .child(dot)
+            .child(text);
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .h(px(ROW_HEIGHT))
+                .px(px(8.0))
+                .child(inner)
+                .into_any_element(),
+        )
+    }
 }
 
 impl Render for MailView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0);
+        let body: AnyElement = if self.threads.is_empty() {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .into_any_element()
+        } else {
+            let rows = uniform_list(
+                "mail-threads",
+                self.threads.len(),
+                cx.processor(move |this, range: Range<usize>, _window, cx| {
+                    range
+                        .filter_map(|index| this.render_row(index, now, cx))
+                        .collect::<Vec<_>>()
+                }),
+            );
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .pt(px(6.0))
+                .child(rows.track_scroll(&self.scroll).flex_1().min_h_0().min_w_0())
+                .into_any_element()
+        };
         div()
             .flex()
             .flex_row()
@@ -159,11 +320,17 @@ impl Render for MailView {
                     .min_h_0()
                     .border_r_1()
                     .border_color(colors.line)
-                    .pt(px(14.0))
-                    .pl(px(18.0))
-                    .text_title()
-                    .text_color(colors.ink)
-                    .child("Email"),
+                    .child(
+                        div()
+                            .flex_none()
+                            .pt(px(14.0))
+                            .pl(px(18.0))
+                            .pb(px(8.0))
+                            .text_title()
+                            .text_color(colors.ink)
+                            .child("Email"),
+                    )
+                    .child(body),
             )
             .child(self.thread.clone())
     }
