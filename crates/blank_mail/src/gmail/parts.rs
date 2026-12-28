@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use async_imap::imap_proto::{BodyContentCommon, BodyStructure, ContentEncoding};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 
 use super::read::unquote;
 
@@ -150,4 +151,80 @@ pub(super) fn plan(structure: &BodyStructure<'_>) -> Plan {
         bodies,
         attachments,
     }
+}
+
+/// Decodes one fetched part's transfer encoding.
+pub(super) fn decode_part(bytes: &[u8], encoding: &str) -> Vec<u8> {
+    match encoding.to_ascii_lowercase().as_str() {
+        "base64" => {
+            let mut clean: Vec<u8> = bytes
+                .iter()
+                .copied()
+                .filter(|byte| !byte.is_ascii_whitespace())
+                .collect();
+            while !clean.len().is_multiple_of(4) {
+                clean.push(b'=');
+            }
+            BASE64.decode(clean).unwrap_or_default()
+        }
+        "quoted-printable" => decode_quoted_printable(bytes),
+        _ => bytes.to_vec(),
+    }
+}
+
+fn decode_quoted_printable(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'=' {
+            if bytes.get(at + 1) == Some(&b'\r') && bytes.get(at + 2) == Some(&b'\n') {
+                at += 3;
+                continue;
+            }
+            if bytes.get(at + 1) == Some(&b'\n') {
+                at += 2;
+                continue;
+            }
+            if let (Some(high), Some(low)) = (
+                bytes.get(at + 1).and_then(|byte| hex(*byte)),
+                bytes.get(at + 2).and_then(|byte| hex(*byte)),
+            ) {
+                out.push(high * 16 + low);
+                at += 3;
+                continue;
+            }
+        }
+        out.push(bytes[at]);
+        at += 1;
+    }
+    out
+}
+
+fn hex(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Wraps one fetched text part as a small message so mail-parser can decode its
+/// charset and turn HTML into text the same way it does for a whole email.
+pub(super) fn text_message(leaf: &Leaf, raw: &[u8]) -> Vec<u8> {
+    let content_type = match &leaf.charset {
+        Some(charset) => format!(
+            "{}; charset=\"{}\"",
+            leaf.mime_type,
+            charset.replace(['\r', '\n', '"'], "")
+        ),
+        None => leaf.mime_type.clone(),
+    };
+    let header = format!(
+        "MIME-Version: 1.0\r\nContent-Type: {content_type}\r\nContent-Transfer-Encoding: {}\r\n\r\n",
+        leaf.encoding.replace(['\r', '\n'], "")
+    );
+    let mut out = header.into_bytes();
+    out.extend_from_slice(raw);
+    out
 }
