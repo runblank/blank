@@ -56,6 +56,8 @@ pub enum TourEvent {
 pub enum Spot {
     /// A mark in the top bar: Today is 0, then the pages, then the lists.
     Tab(usize),
+    /// The email mark at the right end of the top bar.
+    Email,
     /// The one-line field at the bottom of the window.
     BarField,
     /// The plus in the bar, or its field when the plus gives no bounds.
@@ -91,10 +93,14 @@ impl TourCard {
     }
 }
 
-/// Blank's own cards at the end of every tour. The first two are left out when the bar
+/// Blank's own cards at the end of every tour. The two about the bar are left out when it
 /// is not on screen.
 pub fn own_cards(bar_shown: bool) -> Vec<TourCard> {
-    let mut cards = Vec::new();
+    let mut cards = vec![TourCard::new(
+        Spot::Email,
+        "Read and answer your email",
+        "Press the envelope to open your Gmail or Outlook email here. Only you can see it.",
+    )];
     if bar_shown {
         cards.push(TourCard::new(
             Spot::BarField,
@@ -488,6 +494,17 @@ impl Render for Tour {
                 }
                 _ => None,
             },
+            Spot::Email => match (self.tabs.email(), self.tabs.bar()) {
+                (Some(mark), Some(bar)) => {
+                    let lit = inside_window(mark_box(mark, bar), viewport);
+                    bright = Some(lit);
+                    Some(Placement::Tab {
+                        left: f32::from(lit.left()),
+                        top: f32::from(bar.bottom()) + TAB_CARD_GAP,
+                    })
+                }
+                _ => None,
+            },
             Spot::BarField | Spot::Plus => {
                 let raw = if card.spot == Spot::Plus {
                     self.bar
@@ -537,6 +554,15 @@ fn tab_box(tab: Bounds<Pixels>, bar: Bounds<Pixels>) -> Bounds<Pixels> {
     Bounds::new(
         point(tab.left() - px(TAB_BOX_SIDE), top),
         size(tab.size.width + px(TAB_BOX_SIDE * 2.0), height),
+    )
+}
+
+/// The email mark's box: as wide as the mark, as tall as a tab's box.
+fn mark_box(mark: Bounds<Pixels>, bar: Bounds<Pixels>) -> Bounds<Pixels> {
+    let tab = tab_box(mark, bar);
+    Bounds::new(
+        point(mark.left(), tab.top()),
+        size(mark.size.width, tab.size.height),
     )
 }
 
@@ -734,17 +760,18 @@ mod tests {
             ),
         ];
         let cards = first_run_cards(&workspace, &today, true);
-        assert_eq!(cards.len(), 5);
+        assert_eq!(cards.len(), 6);
         assert_eq!(cards[0].spot, Spot::Tab(0));
         assert_eq!(cards[0].title, "Start on Today");
         assert_eq!(cards[1].spot, Spot::Tab(2));
         assert_eq!(cards[1].title, "Jobs");
-        assert_eq!(cards[2].spot, Spot::BarField);
-        assert_eq!(cards[4].spot, Spot::Middle);
-        assert_eq!(cards[4].button(), "Done");
+        assert_eq!(cards[2].spot, Spot::Email);
+        assert_eq!(cards[3].spot, Spot::BarField);
+        assert_eq!(cards[5].spot, Spot::Middle);
+        assert_eq!(cards[5].button(), "Done");
 
         let without_today = first_run_cards(&workspace, &today[..1], true);
-        assert_eq!(without_today.len(), 5);
+        assert_eq!(without_today.len(), 6);
         assert_eq!(without_today[0].spot, Spot::Tab(0));
         assert_eq!(without_today[0].title, "Approve what waits here");
         assert_eq!(

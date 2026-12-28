@@ -131,6 +131,7 @@ struct TopBarBoundsState {
     bar: Option<Bounds<Pixels>>,
     row: Option<Bounds<Pixels>>,
     marks: Vec<Option<Bounds<Pixels>>>,
+    email: Option<Bounds<Pixels>>,
 }
 
 impl TopBarBounds {
@@ -152,6 +153,15 @@ impl TopBarBounds {
     /// Where the mark at `index` in the bar was drawn.
     pub fn mark(&self, index: usize) -> Option<Bounds<Pixels>> {
         self.inner.borrow().marks.get(index).copied().flatten()
+    }
+
+    /// Where the email mark was drawn.
+    pub fn email(&self) -> Option<Bounds<Pixels>> {
+        self.inner.borrow().email
+    }
+
+    fn set_email(&self, bounds: Bounds<Pixels>) {
+        self.inner.borrow_mut().email = Some(bounds);
     }
 
     fn set_bar(&self, bounds: Bounds<Pixels>) {
@@ -451,6 +461,16 @@ impl RenderOnce for TopBar {
                     .when(email_unread > 0, |this| {
                         this.child(Badge::new(email_unread).prepared())
                     });
+                if let Some(bounds) = bounds.as_ref() {
+                    let cell = bounds.clone();
+                    wrapper = wrapper.child(
+                        canvas(move |bounds, _, _| cell.set_email(bounds), |_, _, _, _| {})
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                    );
+                }
                 if let Some(handler) = on_email_click {
                     wrapper = wrapper.on_click(move |event, window, cx| handler(event, window, cx));
                 }

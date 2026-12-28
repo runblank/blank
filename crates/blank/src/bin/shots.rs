@@ -1194,12 +1194,16 @@ mod macos {
         blank_window_tour(2, window, cx)
     }
 
+    fn blank_window_tour_email(window: &mut Window, cx: &mut App) -> AnyView {
+        blank_window_tour(4, window, cx)
+    }
+
     fn blank_window_tour_files(window: &mut Window, cx: &mut App) -> AnyView {
-        blank_window_tour(5, window, cx)
+        blank_window_tour(6, window, cx)
     }
 
     fn blank_window_tour_last(window: &mut Window, cx: &mut App) -> AnyView {
-        blank_window_tour(6, window, cx)
+        blank_window_tour(7, window, cx)
     }
 
     /// A window whose mailbox is open on the connect screen, for pictures.
@@ -12248,6 +12252,12 @@ mod macos {
                 name: "window-tour-tab",
                 size: (1440.0, 900.0),
                 build: blank_window_tour_tab,
+                hover: None,
+            },
+            Scene {
+                name: "window-tour-email",
+                size: (1440.0, 900.0),
+                build: blank_window_tour_email,
                 hover: None,
             },
             Scene {
