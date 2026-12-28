@@ -1,10 +1,14 @@
 //! Reading Gmail's messages, labels and details over IMAP.
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
 
 use async_imap::imap_proto::{AttributeValue, Response, Status};
 use mail_parser::MessageParser;
 
+use super::parts::{self, Plan};
 use super::{ImapSession, map_imap};
-use crate::{Email, Error, Folder, Party, Place, parse_raw};
+use crate::{Attachment, Email, Error, Folder, Party, Place, parse_raw};
 
 /// What one fetch of a message's Gmail details gives.
 #[derive(Clone, Debug)]
@@ -118,6 +122,152 @@ pub(super) fn unquote(text: &str) -> String {
         }
     }
     out
+}
+
+/// Headers, structure and sizes of one email, without its body or files.
+#[derive(Clone, Debug)]
+pub(super) struct Detail {
+    pub meta: Meta,
+    pub header: Vec<u8>,
+    pub plan: Plan,
+    pub size: u32,
+}
+
+/// Fetches the headers, structure and size of every message in `set` with one command.
+pub(super) async fn fetch_details(
+    session: &mut ImapSession,
+    set: &str,
+) -> Result<Vec<Detail>, Error> {
+    let id = session
+        .run_command(format!(
+            "UID FETCH {set} (UID FLAGS INTERNALDATE X-GM-MSGID X-GM-THRID X-GM-LABELS MODSEQ RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER])"
+        ))
+        .await
+        .map_err(map_imap)?;
+    let mut details = Vec::new();
+    loop {
+        let Some(resp) = session
+            .read_response()
+            .await
+            .map_err(|_| Error::Unreachable)?
+        else {
+            return Err(Error::Unreachable);
+        };
+        match resp.parsed() {
+            Response::Fetch(_, attrs) => {
+                let Some(meta) = read_attrs(attrs) else {
+                    continue;
+                };
+                let mut header = Vec::new();
+                let mut size = 0u32;
+                let mut plan = None;
+                for attr in attrs {
+                    match attr {
+                        AttributeValue::Rfc822Size(value) => size = *value,
+                        AttributeValue::BodyStructure(structure) => {
+                            plan = Some(parts::plan(structure));
+                        }
+                        AttributeValue::BodySection {
+                            data: Some(data), ..
+                        } => header = data.to_vec(),
+                        _ => {}
+                    }
+                }
+                details.push(Detail {
+                    meta,
+                    header,
+                    plan: plan.unwrap_or(Plan {
+                        bodies: Vec::new(),
+                        attachments: Vec::new(),
+                    }),
+                    size,
+                });
+            }
+            Response::Done { tag, status, .. } if *tag == id => {
+                if *status != Status::Ok {
+                    return Err(Error::Other("the mailbox refused a fetch".to_string()));
+                }
+                break;
+            }
+            _ => {}
+        }
+    }
+    Ok(details)
+}
+
+pub(super) fn uid_set(uids: &[u32]) -> String {
+    uids.iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Fetches whole messages, keeping them small enough to be safe.
+pub(super) async fn fetch_whole(
+    session: &mut ImapSession,
+    uids: &[u32],
+) -> Result<BTreeMap<u32, Vec<u8>>, Error> {
+    fetch_bodies(
+        session,
+        &format!("UID FETCH {} (UID BODY.PEEK[])", uid_set(uids)),
+    )
+    .await
+}
+
+/// Fetches one section (a text body or one attachment) for many emails at once.
+pub(super) async fn fetch_section(
+    session: &mut ImapSession,
+    uids: &[u32],
+    section: &str,
+) -> Result<BTreeMap<u32, Vec<u8>>, Error> {
+    fetch_bodies(
+        session,
+        &format!("UID FETCH {} (UID BODY.PEEK[{section}])", uid_set(uids)),
+    )
+    .await
+}
+
+async fn fetch_bodies(
+    session: &mut ImapSession,
+    command: &str,
+) -> Result<BTreeMap<u32, Vec<u8>>, Error> {
+    let id = session.run_command(command).await.map_err(map_imap)?;
+    let mut bodies = BTreeMap::new();
+    loop {
+        let Some(resp) = session
+            .read_response()
+            .await
+            .map_err(|_| Error::Unreachable)?
+        else {
+            return Err(Error::Unreachable);
+        };
+        match resp.parsed() {
+            Response::Fetch(_, attrs) => {
+                let mut uid = None;
+                let mut data = None;
+                for attr in attrs {
+                    match attr {
+                        AttributeValue::Uid(value) => uid = Some(*value),
+                        AttributeValue::BodySection {
+                            data: Some(bytes), ..
+                        } => data = Some(bytes.to_vec()),
+                        _ => {}
+                    }
+                }
+                if let (Some(uid), Some(bytes)) = (uid, data) {
+                    bodies.insert(uid, bytes);
+                }
+            }
+            Response::Done { tag, status, .. } if *tag == id => {
+                if *status != Status::Ok {
+                    return Err(Error::Other("the mailbox refused a fetch".to_string()));
+                }
+                break;
+            }
+            _ => {}
+        }
+    }
+    Ok(bodies)
 }
 
 /// Which folder Blank keeps this email in, or nothing for drafts, spam and trash.
