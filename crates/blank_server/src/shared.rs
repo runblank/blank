@@ -214,6 +214,8 @@ pub(crate) struct Shared {
     copy_problem: Mutex<Option<String>>,
     /// How each person's mail fetch stands, and the tasks that keep them up to date.
     pub(crate) mail: crate::mail::Runners,
+    /// The one worker that reads threads for the AI.
+    pub(crate) mail_readings: crate::mail_readings::Worker,
 }
 
 impl Shared {
@@ -280,6 +282,7 @@ impl Shared {
             backup_after_move: AtomicBool::new(false),
             copy_problem: Mutex::new(None),
             mail: crate::mail::Runners::new(),
+            mail_readings: crate::mail_readings::Worker::new(),
         }
     }
 
@@ -308,6 +311,7 @@ impl Shared {
         let _gate = self.moving_gate.lock().await;
         self.moving.store(true, Ordering::SeqCst);
         self.mail.stop_all();
+        self.mail_readings.stop();
     }
 
     /// Lets the business work again after a pack was given up.
@@ -315,7 +319,10 @@ impl Shared {
         self.moving.store(false, Ordering::SeqCst);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let shared = self.clone();
-            handle.spawn(async move { crate::mail::start_all(&shared).await });
+            handle.spawn(async move {
+                crate::mail::start_all(&shared).await;
+                shared.mail_readings.start(shared.clone());
+            });
         }
     }
 
@@ -1787,9 +1794,10 @@ impl Shared {
         }
     }
 
-    /// Stops every person's mail fetch.
+    /// Stops every person's mail fetch and the reading worker.
     pub(crate) fn stop_mail(&self) {
         self.mail.stop_all();
+        self.mail_readings.stop();
     }
 
     /// Watches for the workspace opening, failing or closing.

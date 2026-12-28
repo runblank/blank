@@ -20,10 +20,11 @@ use blank_mail::{
 };
 use blank_mail::{Outgoing, OutgoingAttachment};
 use blank_protocol::{
-    Failure, GmailConnect, MOST_ATTACHMENT_BYTES, MailAttachment as ProtocolAttachment,
-    MailAttachmentFile, MailAttachmentOf, MailConnect, MailConnectFailure, MailDeleteOf,
-    MailFolder as ProtocolMailFolder, MailKind as ProtocolMailKind, MailMarkReadOf,
-    MailMessage as ProtocolMessage, MailParty as ProtocolParty, MailSendOf, MailSent, MailStanding,
+    Failure, GmailConnect, MOST_ATTACHMENT_BYTES, MailAiAddressOf,
+    MailAttachment as ProtocolAttachment, MailAttachmentFile, MailAttachmentOf, MailBesideOf,
+    MailConnect, MailConnectFailure, MailDeleteOf, MailFolder as ProtocolMailFolder,
+    MailKind as ProtocolMailKind, MailMarkReadOf, MailMessage as ProtocolMessage, MailOfRecordOf,
+    MailParty as ProtocolParty, MailReadByAiOf, MailSendOf, MailSent, MailStanding,
     MailThreadFound, MailThreadLine, MailThreadOf, MailThreadPage, MailThreadsOf, MailUrl, Mailbox,
     Method, Nothing, Notice, OutlookBegin, OutlookFinish, call, code,
 };
@@ -526,6 +527,9 @@ impl Runner {
                     if outcome.changed {
                         dirty = true;
                     }
+                    if outcome.stored > 0 {
+                        self.shared.mail_readings.wake();
+                    }
                     self.state.fetched = self.state.fetched.saturating_add(count);
                     self.state.place = Some(place);
                     if !more {
@@ -829,6 +833,10 @@ pub(crate) fn is_call(method: &str) -> bool {
         call::MailDelete::NAME,
         call::MailSend::NAME,
         call::MailAttachment::NAME,
+        call::MailBeside::NAME,
+        call::MailReadByAi::NAME,
+        call::MailOfRecord::NAME,
+        call::MailAiAddress::NAME,
     ]
     .contains(&method)
 }
@@ -978,6 +986,34 @@ pub(crate) async fn answer(
                     mime_type: source.mime_type,
                     bytes: STANDARD.encode(bytes),
                 })
+            })
+            .await
+        }
+        name if name == call::MailBeside::NAME => {
+            reply::<call::MailBeside, _, _>(params, |asked: MailBesideOf| async move {
+                let (person, db) = mail_person(&caller)?;
+                crate::mail_readings::beside(&db, person.login(), asked.thread).await
+            })
+            .await
+        }
+        name if name == call::MailReadByAi::NAME => {
+            reply::<call::MailReadByAi, _, _>(params, |asked: MailReadByAiOf| async move {
+                let (person, db) = mail_person(&caller)?;
+                crate::mail_readings::read_by_ai(shared, &db, person.login(), asked).await
+            })
+            .await
+        }
+        name if name == call::MailOfRecord::NAME => {
+            reply::<call::MailOfRecord, _, _>(params, |asked: MailOfRecordOf| async move {
+                let (person, db) = mail_person(&caller)?;
+                crate::mail_readings::of_record(&db, person.login(), asked).await
+            })
+            .await
+        }
+        name if name == call::MailAiAddress::NAME => {
+            reply::<call::MailAiAddress, _, _>(params, |asked: MailAiAddressOf| async move {
+                let (person, db) = mail_person(&caller)?;
+                crate::mail_readings::ai_address(shared, &db, person.login(), asked).await
             })
             .await
         }
@@ -1361,6 +1397,7 @@ async fn send_mail(
             "The email was sent, but it could not be saved.".to_string(),
         )
     })?;
+    shared.mail_readings.wake();
     tell_mail(shared, &login, &db, &account).await;
     Ok(MailSent { thread })
 }

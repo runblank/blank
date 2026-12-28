@@ -15,6 +15,8 @@ mod local_copy;
 pub mod machine;
 mod mail;
 pub mod mail_outlook;
+mod mail_reader;
+mod mail_readings;
 mod mail_secrets;
 mod manual;
 mod mcp;
@@ -153,6 +155,7 @@ fn run() -> anyhow::Result<()> {
         runtime.spawn(async move { shared.refresh_at_start().await });
     }
     runtime.spawn(crate::mail::start_on_open(shared.clone()));
+    runtime.spawn(crate::mail_readings::start_on_open(shared.clone()));
     let served = runtime.block_on(serve(shared.clone(), nudged, app_gone, folder));
     // The app is gone, so a look that is still under way ends the program it started.
     shared.stop_looking();
@@ -278,6 +281,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
         settings.ai_user.clone(),
     ));
     runtime.spawn(crate::mail::start_on_open(shared.clone()));
+    runtime.spawn(crate::mail_readings::start_on_open(shared.clone()));
     let served = runtime.block_on(machine::serve(
         shared.clone(),
         nudged,
