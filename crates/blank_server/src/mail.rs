@@ -8,16 +8,20 @@ use std::{
 };
 
 use blank_db::{
-    Database, MailAccount, MailFolder as DbMailFolder, MailKind as DbMailKind,
-    MailParty as DbMailParty, NewAttachment, NewMail, NewMailBatch,
+    Database, MailAccount, MailAttachment as DbAttachment, MailFolder as DbMailFolder,
+    MailKind as DbMailKind, MailMessage as DbMessage, MailParty as DbMailParty,
+    MailThreadFound as DbThreadFound, MailThreadLine as DbThreadLine,
+    MailThreadPage as DbThreadPage, NewAttachment, NewMail, NewMailBatch,
 };
 use blank_mail::{
     Attachment, Batch, Email, Error as MailError, Folder as ProviderFolder, Party as ProviderParty,
     Place, Provider,
 };
 use blank_protocol::{
-    Failure, GmailConnect, MailConnect, MailConnectFailure, MailKind as ProtocolMailKind,
-    MailStanding, Mailbox, Method, Nothing, Notice, call, code,
+    Failure, GmailConnect, MailAttachment as ProtocolAttachment, MailConnect, MailConnectFailure,
+    MailFolder as ProtocolMailFolder, MailKind as ProtocolMailKind, MailMessage as ProtocolMessage,
+    MailParty as ProtocolParty, MailStanding, MailThreadFound, MailThreadLine, MailThreadOf,
+    MailThreadPage, MailThreadsOf, Mailbox, Method, Nothing, Notice, call, code,
 };
 use serde_json::Value;
 use tokio::sync::watch;
@@ -208,6 +212,91 @@ fn protocol_kind(kind: DbMailKind) -> ProtocolMailKind {
     match kind {
         DbMailKind::Gmail => ProtocolMailKind::Gmail,
         DbMailKind::Outlook => ProtocolMailKind::Outlook,
+    }
+}
+
+fn protocol_folder(folder: DbMailFolder) -> ProtocolMailFolder {
+    match folder {
+        DbMailFolder::Inbox => ProtocolMailFolder::Inbox,
+        DbMailFolder::Sent => ProtocolMailFolder::Sent,
+        DbMailFolder::Archive => ProtocolMailFolder::Archive,
+    }
+}
+
+fn db_folder(folder: ProtocolMailFolder) -> DbMailFolder {
+    match folder {
+        ProtocolMailFolder::Inbox => DbMailFolder::Inbox,
+        ProtocolMailFolder::Sent => DbMailFolder::Sent,
+        ProtocolMailFolder::Archive => DbMailFolder::Archive,
+    }
+}
+
+fn protocol_party(party: DbMailParty) -> ProtocolParty {
+    ProtocolParty {
+        name: party.name,
+        address: party.address,
+    }
+}
+
+fn protocol_parties(parties: Vec<DbMailParty>) -> Vec<ProtocolParty> {
+    parties.into_iter().map(protocol_party).collect()
+}
+
+fn protocol_attachment(attachment: DbAttachment) -> ProtocolAttachment {
+    ProtocolAttachment {
+        id: attachment.id,
+        name: attachment.name,
+        mime_type: attachment.mime_type,
+        size: attachment.size,
+    }
+}
+
+fn protocol_message(message: DbMessage) -> ProtocolMessage {
+    ProtocolMessage {
+        id: message.id,
+        folder: protocol_folder(message.folder),
+        from: protocol_party(message.from),
+        to: protocol_parties(message.to),
+        cc: protocol_parties(message.cc),
+        bcc: protocol_parties(message.bcc),
+        subject: message.subject,
+        text: message.text,
+        time: message.time,
+        read: message.read,
+        attachments: message
+            .attachments
+            .into_iter()
+            .map(protocol_attachment)
+            .collect(),
+    }
+}
+
+fn thread_line(line: DbThreadLine) -> MailThreadLine {
+    MailThreadLine {
+        id: line.id,
+        people: protocol_parties(line.people),
+        subject: line.subject,
+        preview: line.preview,
+        time: line.time,
+        unread: line.unread,
+        count: line.count,
+        attachments: line.attachments,
+    }
+}
+
+fn thread_page(page: DbThreadPage) -> MailThreadPage {
+    MailThreadPage {
+        threads: page.threads.into_iter().map(thread_line).collect(),
+        total: page.total,
+    }
+}
+
+fn thread_found(found: DbThreadFound) -> MailThreadFound {
+    MailThreadFound {
+        id: found.id,
+        subject: found.subject,
+        people: protocol_parties(found.people),
+        messages: found.messages.into_iter().map(protocol_message).collect(),
     }
 }
 
@@ -537,7 +626,7 @@ impl Runner {
     }
 }
 
-fn db_folder(folder: ProviderFolder) -> DbMailFolder {
+fn folder_from_provider(folder: ProviderFolder) -> DbMailFolder {
     match folder {
         ProviderFolder::Inbox => DbMailFolder::Inbox,
         ProviderFolder::Sent => DbMailFolder::Sent,
@@ -569,7 +658,7 @@ fn new_mail(email: Email) -> NewMail {
         message_id: email.message_id,
         in_reply_to: email.in_reply_to,
         references: email.references,
-        folder: db_folder(email.folder),
+        folder: folder_from_provider(email.folder),
         from: db_party(email.from),
         to: email.to.into_iter().map(db_party).collect(),
         cc: email.cc.into_iter().map(db_party).collect(),
@@ -712,6 +801,45 @@ pub(crate) async fn answer(
             reply::<call::MailDisconnect, _, _>(params, |_: Nothing| async move {
                 disconnect(shared, &caller).await?;
                 Ok(Nothing {})
+            })
+            .await
+        }
+        name if name == call::MailThreads::NAME => {
+            reply::<call::MailThreads, _, _>(params, |asked: MailThreadsOf| async move {
+                let (person, db) = mail_person(&caller)?;
+                let login = person.login();
+                if db.mail_account(login).await.map_err(failed)?.is_none() {
+                    return Err(not_connected());
+                }
+                let page = db
+                    .mail_threads(
+                        login,
+                        db_folder(asked.folder),
+                        &asked.search,
+                        asked.offset,
+                        asked.limit,
+                    )
+                    .await
+                    .map_err(failed)?;
+                Ok(thread_page(page))
+            })
+            .await
+        }
+        name if name == call::MailThread::NAME => {
+            reply::<call::MailThread, _, _>(params, |asked: MailThreadOf| async move {
+                let (person, db) = mail_person(&caller)?;
+                let login = person.login();
+                if db.mail_account(login).await.map_err(failed)?.is_none() {
+                    return Err(not_connected());
+                }
+                let found = db
+                    .mail_thread(login, asked.thread)
+                    .await
+                    .map_err(failed)?
+                    .ok_or_else(|| {
+                        Failure::new(code::FAILED, "There is no such thread.".to_string())
+                    })?;
+                Ok(thread_found(found))
             })
             .await
         }
