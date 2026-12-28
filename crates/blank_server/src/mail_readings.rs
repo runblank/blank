@@ -8,11 +8,11 @@ use std::{
 };
 
 use blank_db::{
-    Database, MailKind as DbMailKind, MailRecordThreads, MailThreadLine as DbThreadLine,
+    Database, MailAddressThreads, MailKind as DbMailKind, MailThreadLine as DbThreadLine,
 };
 use blank_protocol::{
     Failure, MailAddressPermission as ProtocolAddressPermission, MailAiAddressOf, MailBeside,
-    MailOfRecord, MailOfRecordOf, MailParty as ProtocolParty, MailReadByAiOf, MailStanding,
+    MailOfAddresses, MailOfAddressesOf, MailParty as ProtocolParty, MailReadByAiOf, MailStanding,
     MailThreadLine, Mailbox, Nothing, Notice, code,
 };
 use tokio::{sync::Notify, task::AbortHandle};
@@ -24,6 +24,9 @@ use crate::{
 
 /// How many threads one press of the button may ask for.
 const MOST_BUTTON_THREADS: usize = 100;
+
+/// How many addresses one read of threads may ask for.
+const MOST_QUERY_ADDRESSES: usize = 50;
 
 /// How often the worker looks again even with nothing to wake it.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
@@ -422,21 +425,27 @@ pub(crate) async fn read_by_ai(
     Ok(Nothing {})
 }
 
-/// The thread lines of one record and whether each address may be read.
-pub(crate) async fn of_record(
+/// The thread lines of these addresses and whether each address may be read.
+pub(crate) async fn of_addresses(
     db: &Database,
     person: &str,
-    asked: MailOfRecordOf,
-) -> Result<MailOfRecord, Failure> {
+    asked: MailOfAddressesOf,
+) -> Result<MailOfAddresses, Failure> {
+    if asked.addresses.len() > MOST_QUERY_ADDRESSES {
+        return Err(Failure::new(
+            code::INVALID_PARAMS,
+            format!("At most {MOST_QUERY_ADDRESSES} addresses may be asked for."),
+        ));
+    }
     let found = db
-        .mail_of_record(person, &asked.list, asked.key, asked.offset, asked.limit)
+        .mail_of_addresses(person, asked.addresses, asked.offset, asked.limit)
         .await
         .map_err(failed)?;
-    Ok(mail_of_record(found))
+    Ok(mail_of_addresses(found))
 }
 
-fn mail_of_record(found: MailRecordThreads) -> MailOfRecord {
-    MailOfRecord {
+fn mail_of_addresses(found: MailAddressThreads) -> MailOfAddresses {
+    MailOfAddresses {
         threads: found.threads.into_iter().map(thread_line).collect(),
         total: found.total,
         addresses: found

@@ -57,7 +57,7 @@ pub use mail::{
     MailThreadPage, NewAttachment, NewMail, NewMailBatch,
 };
 pub use mail_readings::{
-    MailAddressPermission, MailBesideInfo, MailReadingHolder, MailReadingQueued, MailRecordThreads,
+    MailAddressPermission, MailAddressThreads, MailBesideInfo, MailReadingHolder, MailReadingQueued,
 };
 pub use mail_suggestions::{MailSuggestion, MailSuggestionAdded, MailSuggestionStatus};
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};

@@ -561,13 +561,13 @@ impl Method for MailReadByAi {
     type Answer = crate::Nothing;
 }
 
-/// Reads the threads of one record that hold one of its addresses.
-pub struct MailOfRecord;
+/// Reads the threads with any of these addresses on an email.
+pub struct MailOfAddresses;
 
-impl Method for MailOfRecord {
-    const NAME: &'static str = "mail_of_record";
-    type Params = crate::mail::MailOfRecordOf;
-    type Answer = crate::mail::MailOfRecord;
+impl Method for MailOfAddresses {
+    const NAME: &'static str = "mail_of_addresses";
+    type Params = crate::mail::MailOfAddressesOf;
+    type Answer = crate::mail::MailOfAddresses;
 }
 
 /// Turns an address on or off for the person's own mailbox.

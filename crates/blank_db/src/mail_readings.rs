@@ -4,9 +4,8 @@
 use std::collections::HashSet;
 
 use anyhow::Context;
-use blank_core::{FieldKind, Json, TodayItem};
-use serde_json::Value;
-use sqlx::{AssertSqlSafe, PgConnection, Postgres, Transaction};
+use blank_core::TodayItem;
+use sqlx::{Postgres, Transaction};
 
 use crate::{Database, MailParty, MailThreadLine};
 
@@ -23,16 +22,16 @@ pub struct MailBesideInfo {
     pub suggestion: Option<TodayItem>,
 }
 
-/// One address of a record and whether the AI may read its mail by itself.
+/// One address and whether the AI may read its mail by itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailAddressPermission {
     pub address: String,
     pub may_read: bool,
 }
 
-/// One page of a person's threads with an address that stands on a record.
+/// One page of a person's threads with any of these addresses on an email.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MailRecordThreads {
+pub struct MailAddressThreads {
     pub threads: Vec<MailThreadLine>,
     pub total: u64,
     pub addresses: Vec<MailAddressPermission>,
@@ -266,104 +265,6 @@ async fn waiting_again(
     Ok(())
 }
 
-async fn record_addresses(
-    conn: &mut PgConnection,
-    list_id: &str,
-    key: &Value,
-) -> anyhow::Result<Vec<String>> {
-    let Some(declaration) = crate::edits::list_declaration(&mut *conn, list_id).await? else {
-        return Ok(Vec::new());
-    };
-    let email_columns: Vec<String> = declaration
-        .columns
-        .iter()
-        .filter(|column| column.spec.kind == FieldKind::Email)
-        .filter_map(|column| column.view_column.clone())
-        .filter(|name| !name.is_empty())
-        .collect();
-    if email_columns.is_empty() {
-        return Ok(Vec::new());
-    }
-    let map_text: Option<String> = sqlx::query_scalar("SELECT blank.list_row_key_map($1)::text")
-        .bind(list_id)
-        .fetch_one(&mut *conn)
-        .await
-        .context("read the list's row key")?;
-    let Some(Json::Object(map)) = map_text.as_deref().and_then(blank_core::parse_json) else {
-        return Ok(Vec::new());
-    };
-    if map.is_empty() {
-        return Ok(Vec::new());
-    }
-    let key_object = match key.as_object() {
-        Some(object) => object.clone(),
-        None => match key
-            .as_str()
-            .and_then(blank_core::parse_json)
-            .and_then(|value| match value {
-                Json::Object(object) => Some(object),
-                _ => None,
-            }) {
-            Some(object) => object,
-            None => return Ok(Vec::new()),
-        },
-    };
-    let mut where_parts = Vec::new();
-    let mut binds = Vec::new();
-    for (table_column, view_column) in map {
-        let Json::String(view_column) = view_column else {
-            return Ok(Vec::new());
-        };
-        let Some(value) = key_object
-            .get(&table_column)
-            .or_else(|| key_object.get(&view_column))
-        else {
-            return Ok(Vec::new());
-        };
-        let text = match value {
-            Value::String(text) => text.clone(),
-            Value::Number(number) => number.to_string(),
-            Value::Bool(flag) => flag.to_string(),
-            _ => return Ok(Vec::new()),
-        };
-        binds.push(text);
-        where_parts.push(format!(
-            "v.{}::text = ${}",
-            crate::quote_identifier(&view_column),
-            binds.len()
-        ));
-    }
-    let columns_sql = email_columns
-        .iter()
-        .map(|column| format!("v.{}::text", crate::quote_identifier(column)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let sql = format!(
-        "SELECT ARRAY[{columns_sql}]::text[] FROM org.{} v WHERE {} LIMIT 1",
-        crate::quote_identifier(list_id),
-        where_parts.join(" AND ")
-    );
-    let mut query = sqlx::query_scalar::<_, Vec<Option<String>>>(AssertSqlSafe(sql));
-    for value in binds {
-        query = query.bind(value);
-    }
-    let row = query
-        .fetch_optional(&mut *conn)
-        .await
-        .context("read the record's email addresses")?;
-    let Some(values) = row else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::new();
-    for value in values.into_iter().flatten() {
-        let address = clean_address(&value);
-        if !address.is_empty() && !out.contains(&address) {
-            out.push(address);
-        }
-    }
-    Ok(out)
-}
-
 impl Database {
     /// What stands beside one of this person's threads for the AI. `None` when the thread
     /// is not theirs.
@@ -512,27 +413,21 @@ impl Database {
         })
     }
 
-    /// One page of this person's threads with an address that stands on a record, newest
-    /// first, and each address of the record with whether the AI may read it.
-    pub fn mail_of_record(
+    /// One page of this person's threads with any of these addresses on an email,
+    /// newest first, and each address with whether the AI may read it.
+    pub fn mail_of_addresses(
         &self,
         person: &str,
-        list: &str,
-        key: Value,
+        addresses: Vec<String>,
         offset: u32,
         limit: u32,
-    ) -> impl Future<Output = anyhow::Result<MailRecordThreads>> + Send + 'static {
+    ) -> impl Future<Output = anyhow::Result<MailAddressThreads>> + Send + 'static {
         let db = self.clone();
         let person = person.to_string();
-        let list = list.to_string();
+        let addresses = normalize_addresses(&addresses);
         self.run(async move {
-            let addresses = crate::lists::read_only(&db, async |conn| {
-                record_addresses(&mut *conn, &list, &key).await
-            })
-            .await
-            .context("read the email addresses of a record")?;
             if addresses.is_empty() {
-                return Ok(MailRecordThreads {
+                return Ok(MailAddressThreads {
                     threads: Vec::new(),
                     total: 0,
                     addresses: Vec::new(),
@@ -546,7 +441,7 @@ impl Database {
             .bind(&addresses)
             .fetch_all(db.core())
             .await
-            .context("read which of the record's addresses are switched off")?;
+            .context("read which of the addresses are switched off")?;
             let off: HashSet<String> = off.into_iter().collect();
             let permissions = addresses
                 .iter()
@@ -575,7 +470,7 @@ impl Database {
             .bind(offset)
             .fetch_all(db.core())
             .await
-            .context("read the threads of a record")?;
+            .context("read the threads of the addresses")?;
             let total: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM blank_core.mail_threads t \
                   WHERE t.person = $1 \
@@ -587,7 +482,7 @@ impl Database {
             .bind(&addresses)
             .fetch_one(db.core())
             .await
-            .context("count the threads of a record")?;
+            .context("count the threads of the addresses")?;
             let threads = rows
                 .into_iter()
                 .map(
@@ -605,7 +500,7 @@ impl Database {
                     },
                 )
                 .collect();
-            Ok(MailRecordThreads {
+            Ok(MailAddressThreads {
                 threads,
                 total: u64::try_from(total).unwrap_or(0),
                 addresses: permissions,
@@ -771,7 +666,7 @@ impl Database {
             type DueRow = (i64, String, i64, String, bool, Option<String>, i64, i64);
             let row: Option<DueRow> = sqlx::query_as(
                 "SELECT r.id, r.person, r.thread_id, r.fingerprint, r.manual, \
-                        r.add_address, r.later_count, r.fail_count \
+                        r.add_address, r.later_count::bigint, r.fail_count::bigint \
                    FROM blank_core.mail_readings r \
                   WHERE r.status = 'waiting' AND r.wait_until <= now() \
                     AND (r.person = 'admin' OR EXISTS ( \

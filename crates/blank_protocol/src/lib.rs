@@ -63,7 +63,7 @@ pub use mail::{
     GmailConnect, MOST_ATTACHMENT_BYTES, MailAddressPermission, MailAiAddressOf, MailAttachment,
     MailAttachmentFile, MailAttachmentOf, MailBeside, MailBesideOf, MailConnect,
     MailConnectFailure, MailDeleteOf, MailFolder, MailKind, MailMarkReadOf, MailMessage,
-    MailOfRecord, MailOfRecordOf, MailOutAttachment, MailParty, MailReadByAiOf, MailSendOf,
+    MailOfAddresses, MailOfAddressesOf, MailOutAttachment, MailParty, MailReadByAiOf, MailSendOf,
     MailSent, MailStanding, MailThreadFound, MailThreadLine, MailThreadOf, MailThreadPage,
     MailThreadsOf, MailUrl, Mailbox, OutlookBegin, OutlookFinish,
 };

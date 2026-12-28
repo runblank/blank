@@ -23,10 +23,10 @@ use blank_protocol::{
     Failure, GmailConnect, MOST_ATTACHMENT_BYTES, MailAiAddressOf,
     MailAttachment as ProtocolAttachment, MailAttachmentFile, MailAttachmentOf, MailBesideOf,
     MailConnect, MailConnectFailure, MailDeleteOf, MailFolder as ProtocolMailFolder,
-    MailKind as ProtocolMailKind, MailMarkReadOf, MailMessage as ProtocolMessage, MailOfRecordOf,
-    MailParty as ProtocolParty, MailReadByAiOf, MailSendOf, MailSent, MailStanding,
-    MailThreadFound, MailThreadLine, MailThreadOf, MailThreadPage, MailThreadsOf, MailUrl, Mailbox,
-    Method, Nothing, Notice, OutlookBegin, OutlookFinish, call, code,
+    MailKind as ProtocolMailKind, MailMarkReadOf, MailMessage as ProtocolMessage,
+    MailOfAddressesOf, MailParty as ProtocolParty, MailReadByAiOf, MailSendOf, MailSent,
+    MailStanding, MailThreadFound, MailThreadLine, MailThreadOf, MailThreadPage, MailThreadsOf,
+    MailUrl, Mailbox, Method, Nothing, Notice, OutlookBegin, OutlookFinish, call, code,
 };
 use rand::{RngExt, distr::Alphanumeric};
 use serde_json::Value;
@@ -835,7 +835,7 @@ pub(crate) fn is_call(method: &str) -> bool {
         call::MailAttachment::NAME,
         call::MailBeside::NAME,
         call::MailReadByAi::NAME,
-        call::MailOfRecord::NAME,
+        call::MailOfAddresses::NAME,
         call::MailAiAddress::NAME,
     ]
     .contains(&method)
@@ -1003,10 +1003,10 @@ pub(crate) async fn answer(
             })
             .await
         }
-        name if name == call::MailOfRecord::NAME => {
-            reply::<call::MailOfRecord, _, _>(params, |asked: MailOfRecordOf| async move {
+        name if name == call::MailOfAddresses::NAME => {
+            reply::<call::MailOfAddresses, _, _>(params, |asked: MailOfAddressesOf| async move {
                 let (person, db) = mail_person(&caller)?;
-                crate::mail_readings::of_record(&db, person.login(), asked).await
+                crate::mail_readings::of_addresses(&db, person.login(), asked).await
             })
             .await
         }

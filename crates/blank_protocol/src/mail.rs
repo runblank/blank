@@ -297,19 +297,17 @@ pub struct MailReadByAiOf {
     pub add: Option<String>,
 }
 
-/// Asks for the threads of one record that hold one of its addresses.
+/// Asks for the person's threads with any of these addresses on an email. It has no
+/// `Debug`, so that no address is printed by accident.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MailOfRecordOf {
-    /// The list the record belongs to.
-    pub list: String,
-    /// The record's key object.
-    pub key: serde_json::Value,
+pub struct MailOfAddressesOf {
+    pub addresses: Vec<String>,
     #[serde(default)]
     pub offset: u32,
     pub limit: u32,
 }
 
-/// One address of a record and whether the AI may read its mail by itself.
+/// One address and whether the AI may read its mail by itself.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MailAddressPermission {
     pub address: String,
@@ -317,11 +315,11 @@ pub struct MailAddressPermission {
     pub may_read: bool,
 }
 
-/// One page of a person's threads with an address on a record, and each address with
-/// whether the AI may read it. It has no `Debug`, so that no address is printed by
-/// accident.
+/// One page of a person's threads with any of these addresses on an email, and each
+/// address with whether the AI may read it. It has no `Debug`, so that no address is
+/// printed by accident.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MailOfRecord {
+pub struct MailOfAddresses {
     pub threads: Vec<MailThreadLine>,
     pub total: u64,
     #[serde(default)]
