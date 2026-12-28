@@ -4,10 +4,17 @@ use std::{
     collections::HashMap,
     path::Path,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
-use blank_db::{Database, MailAccount, MailKind as DbMailKind};
-use blank_mail::Provider;
+use blank_db::{
+    Database, MailAccount, MailFolder as DbMailFolder, MailKind as DbMailKind,
+    MailParty as DbMailParty, NewAttachment, NewMail, NewMailBatch,
+};
+use blank_mail::{
+    Attachment, Batch, Email, Error as MailError, Folder as ProviderFolder, Party as ProviderParty,
+    Place, Provider,
+};
 use blank_protocol::{
     Failure, MailKind as ProtocolMailKind, MailStanding, Mailbox, Method, Nothing, Notice, call,
     code,
@@ -252,7 +259,141 @@ async fn tell_mail(shared: &Shared, login: &str, db: &Database, account: &MailAc
     }
 }
 
-#[allow(dead_code)]
+/// The most often a person's windows are told that their mailbox changed.
+const NOTICE_EVERY: Duration = Duration::from_secs(1);
+
+/// How a fetch pass ended.
+enum PassEnd {
+    Synced,
+    Refused,
+    Offline,
+    Stopped,
+}
+
+struct FetchState {
+    place: Option<Place>,
+    resync: bool,
+    fetched: u64,
+    total: Option<u64>,
+}
+
+/// One person's mailbox fetch.
+struct Runner {
+    shared: Arc<Shared>,
+    login: String,
+    generation: u64,
+    db: Database,
+    account: MailAccount,
+    provider: Box<dyn Provider>,
+    stop: watch::Receiver<bool>,
+    state: FetchState,
+}
+
+impl Runner {
+    async fn publish(&self, standing: MailStanding, force: bool) {
+        publish_standing(
+            &self.shared,
+            &self.login,
+            self.generation,
+            &self.db,
+            &self.account,
+            standing,
+            force,
+        )
+        .await;
+    }
+
+    /// Fetches batches until one says no more waits, or the provider cannot be reached
+    /// or refused the sign-in.
+    async fn fetch_pass(&mut self) -> PassEnd {
+        let mut dirty = false;
+        let mut last_notice = Instant::now() - NOTICE_EVERY;
+        let mut announced = false;
+        loop {
+            if *self.stop.borrow() {
+                return PassEnd::Stopped;
+            }
+            if !announced && (self.state.resync || self.state.place.is_none()) {
+                let standing = MailStanding::Fetching {
+                    fetched: self.state.fetched,
+                    total: self.state.total,
+                };
+                self.publish(standing, false).await;
+                announced = true;
+                last_notice = Instant::now();
+            }
+            let result = tokio::select! {
+                _ = self.stop.changed() => return PassEnd::Stopped,
+                result = self.provider.changes(self.state.place.as_ref()) => result,
+            };
+            match result {
+                Ok(batch) => {
+                    if let Some(total) = batch.total {
+                        self.state.total = Some(total);
+                    }
+                    let count = batch.emails.len() as u64;
+                    let more = batch.more;
+                    let place = batch.place.clone();
+                    let db_batch = new_batch(batch);
+                    let outcome = match self.db.store_mail_batch(&self.login, db_batch).await {
+                        Ok(outcome) => outcome,
+                        Err(error) => {
+                            tracing::warn!(
+                                reason = %format!("{error:#}"),
+                                "a mail batch could not be kept"
+                            );
+                            return PassEnd::Offline;
+                        }
+                    };
+                    if outcome.changed {
+                        dirty = true;
+                    }
+                    self.state.fetched = self.state.fetched.saturating_add(count);
+                    self.state.place = Some(place);
+                    if !more {
+                        if self.state.resync {
+                            match self.db.finish_mail_resync(&self.login).await {
+                                Ok(changed) => dirty |= changed,
+                                Err(error) => {
+                                    tracing::warn!(
+                                        reason = %format!("{error:#}"),
+                                        "a full mail pass could not end"
+                                    );
+                                    return PassEnd::Offline;
+                                }
+                            }
+                            self.state.resync = false;
+                        }
+                        self.publish(MailStanding::Connected, dirty).await;
+                        return PassEnd::Synced;
+                    }
+                    let standing = MailStanding::Fetching {
+                        fetched: self.state.fetched,
+                        total: self.state.total,
+                    };
+                    let changed =
+                        self.shared
+                            .mail
+                            .set_standing(&self.login, self.generation, standing);
+                    let now = Instant::now();
+                    if (changed || dirty) && now.duration_since(last_notice) >= NOTICE_EVERY {
+                        tell_mail(&self.shared, &self.login, &self.db, &self.account).await;
+                        last_notice = now;
+                        dirty = false;
+                    }
+                }
+                Err(MailError::PlaceTooOld) => return PassEnd::Offline,
+                Err(MailError::Refused) => return PassEnd::Refused,
+                Err(MailError::Unreachable) => return PassEnd::Offline,
+                Err(MailError::Other(why)) => {
+                    tracing::warn!(reason = %why, "a mailbox fetch failed");
+                    return PassEnd::Offline;
+                }
+            }
+        }
+    }
+}
+
 fn db_folder(folder: ProviderFolder) -> DbMailFolder {
     match folder {
         ProviderFolder::Inbox => DbMailFolder::Inbox,
@@ -261,7 +402,6 @@ fn db_folder(folder: ProviderFolder) -> DbMailFolder {
     }
 }
 
-#[allow(dead_code)]
 fn db_party(party: ProviderParty) -> DbMailParty {
     DbMailParty {
         name: party.name,
@@ -269,7 +409,6 @@ fn db_party(party: ProviderParty) -> DbMailParty {
     }
 }
 
-#[allow(dead_code)]
 fn new_attachment(attachment: Attachment) -> NewAttachment {
     NewAttachment {
         name: attachment.name,
@@ -279,7 +418,6 @@ fn new_attachment(attachment: Attachment) -> NewAttachment {
     }
 }
 
-#[allow(dead_code)]
 fn new_mail(email: Email) -> NewMail {
     let fingerprint = email.fingerprint();
     NewMail {
@@ -302,7 +440,6 @@ fn new_mail(email: Email) -> NewMail {
     }
 }
 
-#[allow(dead_code)]
 fn new_batch(batch: Batch) -> NewMailBatch {
     NewMailBatch {
         emails: batch.emails.into_iter().map(new_mail).collect(),
@@ -366,17 +503,27 @@ async fn run_runner(
         .await;
         return;
     };
-    let _ = provider;
-    publish_standing(
-        &shared,
-        &login,
+    let state = FetchState {
+        place: if account.place.is_null() {
+            None
+        } else {
+            Some(Place(account.place.clone()))
+        },
+        resync: account.resync,
+        fetched: 0,
+        total: None,
+    };
+    let mut runner = Runner {
+        shared,
+        login,
         generation,
-        &db,
-        &account,
-        MailStanding::Connected,
-        true,
-    )
-    .await;
+        db,
+        account,
+        provider,
+        stop,
+        state,
+    };
+    let _ = runner.fetch_pass().await;
 }
 
 /// Whether `method` is one of the mail calls.
