@@ -264,3 +264,75 @@ pub struct MailAttachmentFile {
     /// The bytes, base64 encoded.
     pub bytes: String,
 }
+
+/// Asks what stands beside one thread for the AI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailBesideOf {
+    pub thread: i64,
+}
+
+/// What stands beside one thread for the AI. It has no `Debug`, so that no address or
+/// email words are printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailBeside {
+    /// A reading of this thread is waiting or under way.
+    pub reading: bool,
+    /// The newest email of the thread was read.
+    pub read: bool,
+    /// The other side of the thread, when it is not a teammate and is on no record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stranger: Option<MailParty>,
+    /// The row this thread has on Today, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<blank_core::TodayItem>,
+}
+
+/// Asks the AI to read the newest email of these threads straight away. It has no `Debug`,
+/// so that the address to add is never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailReadByAiOf {
+    pub threads: Vec<i64>,
+    /// An address to add to a record, when one was named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add: Option<String>,
+}
+
+/// Asks for the threads of one record that hold one of its addresses.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailOfRecordOf {
+    /// The list the record belongs to.
+    pub list: String,
+    /// The record's key object.
+    pub key: serde_json::Value,
+    #[serde(default)]
+    pub offset: u32,
+    pub limit: u32,
+}
+
+/// One address of a record and whether the AI may read its mail by itself.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailAddressPermission {
+    pub address: String,
+    #[serde(alias = "allowed", alias = "read")]
+    pub may_read: bool,
+}
+
+/// One page of a person's threads with an address on a record, and each address with
+/// whether the AI may read it. It has no `Debug`, so that no address is printed by
+/// accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailOfRecord {
+    pub threads: Vec<MailThreadLine>,
+    pub total: u64,
+    #[serde(default)]
+    pub addresses: Vec<MailAddressPermission>,
+}
+
+/// Turns one address on or off for the person's own mailbox. It has no `Debug`, so that
+/// the address is never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailAiAddressOf {
+    pub address: String,
+    #[serde(alias = "allowed", alias = "read")]
+    pub may_read: bool,
+}

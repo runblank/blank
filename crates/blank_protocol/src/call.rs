@@ -542,3 +542,39 @@ impl Method for MailAttachment {
     type Params = crate::mail::MailAttachmentOf;
     type Answer = crate::mail::MailAttachmentFile;
 }
+
+/// What stands beside one thread for the AI.
+pub struct MailBeside;
+
+impl Method for MailBeside {
+    const NAME: &'static str = "mail_beside";
+    type Params = crate::mail::MailBesideOf;
+    type Answer = crate::mail::MailBeside;
+}
+
+/// Asks the AI to read the newest email of these threads.
+pub struct MailReadByAi;
+
+impl Method for MailReadByAi {
+    const NAME: &'static str = "mail_read_by_ai";
+    type Params = crate::mail::MailReadByAiOf;
+    type Answer = crate::Nothing;
+}
+
+/// Reads the threads of one record that hold one of its addresses.
+pub struct MailOfRecord;
+
+impl Method for MailOfRecord {
+    const NAME: &'static str = "mail_of_record";
+    type Params = crate::mail::MailOfRecordOf;
+    type Answer = crate::mail::MailOfRecord;
+}
+
+/// Turns an address on or off for the person's own mailbox.
+pub struct MailAiAddress;
+
+impl Method for MailAiAddress {
+    const NAME: &'static str = "mail_ai_address";
+    type Params = crate::mail::MailAiAddressOf;
+    type Answer = crate::Nothing;
+}
