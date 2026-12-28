@@ -414,6 +414,7 @@ impl MailThreadView {
             Some(Mailbox::None) => {
                 self.thread = None;
                 self.asking = None;
+                self.read_marked = false;
                 self.load_seq += 1;
                 cx.notify();
             }
