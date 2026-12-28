@@ -1,14 +1,20 @@
 //! One thread with all its emails.
 
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use blank_protocol::{MailMarkReadOf, MailMessage, MailThreadFound, MailThreadOf, Mailbox};
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use gpui::{
-    Context, Entity, EventEmitter, IntoElement, Render, Subscription, Window, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, IntoElement, Render, ScrollHandle, Subscription, Window,
+    div, prelude::*, px,
 };
 
+use crate::mail_thread_format::{recipient_summary, sender_name, time_text};
+use crate::mail_thread_text::MailText;
 use crate::store::Store;
 
 /// What the thread view tells whoever shows it.
@@ -28,15 +34,24 @@ impl EventEmitter<MailThreadEvent> for MailThreadView {}
 
 /// One loaded thread as the view keeps it.
 struct ShownThread {
-    id: i64,
     subject: String,
-    messages: Vec<MailMessage>,
+    messages: Vec<ShownMessage>,
+}
+
+/// One email of a loaded thread with what the thread shows beside its text.
+struct ShownMessage {
+    text_view: Entity<MailText>,
+    sender: String,
+    recipients: String,
+    time: String,
 }
 
 /// One thread with all its emails.
 pub struct MailThreadView {
     /// The workspace's store, once the window has handed it over.
     store: Option<Entity<Store>>,
+    /// The mailbox a preview shows, when the view was filled without a store.
+    preview_mailbox: Option<Mailbox>,
     /// The thread asked to be shown, until its last email has been read.
     thread_id: Option<i64>,
     /// The thread as it was last read from the server.
@@ -51,6 +66,8 @@ pub struct MailThreadView {
     marked_read: HashSet<i64>,
     /// Tells when the workspace's mailbox changed.
     observation: Option<Subscription>,
+    /// Where the thread's emails are scrolled.
+    scroll: ScrollHandle,
 }
 
 impl MailThreadView {
@@ -58,6 +75,7 @@ impl MailThreadView {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         Self {
             store: None,
+            preview_mailbox: None,
             thread_id: None,
             thread: None,
             seen_mailbox: None,
@@ -65,6 +83,7 @@ impl MailThreadView {
             asking: None,
             marked_read: HashSet::new(),
             observation: None,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -103,6 +122,23 @@ impl MailThreadView {
             self.fetch(thread, cx);
         }
         cx.notify();
+    }
+
+    /// The mailbox the view shows: a preview's, or the store's.
+    fn mailbox(&self, cx: &App) -> Option<Mailbox> {
+        self.preview_mailbox.clone().or_else(|| {
+            self.store
+                .as_ref()
+                .and_then(|store| store.read(cx).mailbox().cloned())
+        })
+    }
+
+    /// The person's own address in the mailbox shown, when known.
+    fn own_address(&self, cx: &App) -> String {
+        match self.mailbox(cx) {
+            Some(Mailbox::Connected { address, .. }) => address,
+            _ => String::new(),
+        }
     }
 
     /// Reads the thread with `id` from the server.
@@ -155,11 +191,30 @@ impl MailThreadView {
             })
             .detach();
         }
+        let first_load = self.thread.is_none();
+        let own = self.own_address(cx);
+        let now = now_unix();
+        let messages = found
+            .messages
+            .into_iter()
+            .map(|message| {
+                let text = normalize_newlines(&message.text);
+                let text_view = cx.new(|cx| MailText::new(text.clone(), cx));
+                ShownMessage {
+                    sender: sender_name(&message.from, &own),
+                    recipients: recipient_summary(&message, &own),
+                    time: time_text(message.time, now),
+                    text_view,
+                }
+            })
+            .collect();
         self.thread = Some(ShownThread {
-            id,
             subject: found.subject,
-            messages: found.messages,
+            messages,
         });
+        if first_load {
+            self.scroll.scroll_to_bottom();
+        }
         cx.notify();
     }
 
@@ -192,11 +247,55 @@ impl Render for MailThreadView {
             .as_ref()
             .map(|thread| thread.subject.clone())
             .unwrap_or_default();
-        let messages = self
-            .thread
-            .as_ref()
-            .map(|thread| thread.messages.clone())
-            .unwrap_or_default();
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .px(px(26.0))
+            .pt(px(18.0))
+            .pb(px(32.0));
+        if let Some(thread) = &self.thread {
+            for (index, message) in thread.messages.iter().enumerate() {
+                if index > 0 {
+                    content = content.child(div().w_full().h(px(1.0)).bg(colors.line).my(px(16.0)));
+                }
+                let meta = div()
+                    .flex()
+                    .flex_row()
+                    .items_baseline()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_name()
+                            .text_color(colors.ink)
+                            .child(message.sender.clone()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child(message.recipients.clone()),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child(message.time.clone()),
+                    );
+                content = content.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .child(meta)
+                        .child(div().mt(px(8.0)).child(message.text_view.clone())),
+                );
+            }
+        }
         div()
             .size_full()
             .flex()
@@ -236,14 +335,34 @@ impl Render for MailThreadView {
                             .min_w_0()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .px(px(26.0))
-                            .py(px(16.0))
-                            .gap(px(16.0))
-                            .children(messages.into_iter().map(|message| {
-                                div().text_body().text_color(colors.ink).child(message.text)
-                            })),
+                            .track_scroll(&self.scroll)
+                            .child(content),
                     )
-                    .child(div().flex_none().w(px(318.0)).h_full()),
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(318.0))
+                            .h_full()
+                            .border_l_1()
+                            .border_color(colors.line),
+                    ),
             )
     }
+}
+
+/// Makes line breaks the same everywhere: `\r\n` and `\r` become `\n`.
+fn normalize_newlines(text: &str) -> String {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.to_string()
+    }
+}
+
+/// The current time in seconds since 1970.
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0)
 }
