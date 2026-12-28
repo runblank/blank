@@ -1119,13 +1119,34 @@ async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLi
                     .iter()
                     .filter_map(|(column, raw)| Some((column.clone(), resolve_ref(raw, &named)?)))
                     .collect();
-                let record = filled
-                    .iter()
-                    .filter_map(|(_, value)| match value {
-                        Value::String(text) if !text.is_empty() => Some(text.clone()),
-                        _ => None,
+                let record = list
+                    .as_ref()
+                    .and_then(|list| {
+                        list.shape.iter().filter(|(_, shown, _)| *shown).find_map(
+                            |(view_column, _, _)| {
+                                let column = list
+                                    .edits
+                                    .iter()
+                                    .find(|(_, label)| *label == view_column)?
+                                    .0;
+                                let value = filled
+                                    .iter()
+                                    .find(|(name, _)| name == column)
+                                    .map(|(_, value)| value)?;
+                                let text = scalar_text(value);
+                                (!text.is_empty()).then_some(text)
+                            },
+                        )
                     })
-                    .next()
+                    .or_else(|| {
+                        filled
+                            .iter()
+                            .filter_map(|(_, value)| match value {
+                                Value::String(text) if !text.is_empty() => Some(text.clone()),
+                                _ => None,
+                            })
+                            .next()
+                    })
                     .or_else(|| filled.first().map(|(_, value)| scalar_text(value)))
                     .unwrap_or_default();
                 for (column, value) in filled {
