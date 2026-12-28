@@ -831,6 +831,7 @@ name = "blank_mail"
 version = "0.2.0-beta.1"
 dependencies = [
  "async-imap",
+ "base64 0.22.1",
  "mail-parser",
  "serde",
  "serde_json",

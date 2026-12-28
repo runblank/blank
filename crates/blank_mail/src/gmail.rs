@@ -19,6 +19,9 @@ const IMAP_PORT: u16 = 993;
 const SMTP_HOST: &str = "smtp.gmail.com";
 const SMTP_PORT: u16 = 465;
 
+#[allow(dead_code)]
+mod state;
+
 type ImapStream = TlsStream<TcpStream>;
 type ImapSession = Session<ImapStream>;
 
