@@ -13,6 +13,7 @@ mod files_web;
 mod limits;
 mod local_copy;
 pub mod machine;
+mod mail_secrets;
 mod manual;
 mod mcp;
 mod moving_in;
