@@ -1,9 +1,35 @@
 //! The writing window that floats at the bottom right over the app.
 
-use blank_protocol::{MailAttachment, MailMessage, MailParty};
-use gpui::{Context, Entity, EventEmitter, IntoElement, Render, Window, div};
+#![allow(dead_code, unused_imports)]
+use std::path::PathBuf;
 
+use blank_protocol::{
+    Failure, MOST_ATTACHMENT_BYTES, MailAttachment, MailMessage, MailOutAttachment, MailParty,
+    MailSendOf, MailSent, code,
+};
+use blank_theme::ActiveTheme;
+use blank_ui::{
+    Button, LongTextInput, LongTextInputEvent, TextInput, TextInputEvent, TextStyles, TooltipExt,
+    icons, sizes,
+};
+use gpui::{
+    AnyElement, App, BoxShadow, ClickEvent, Context, Entity, EventEmitter, ExternalPaths,
+    FocusHandle, Focusable, IntoElement, KeyBinding, PathPromptOptions, Render, Subscription,
+    Window, div, prelude::*, px, svg,
+};
+
+use crate::actions::{Dismiss, FormActivate, FormNext, FormPrev};
+use crate::cloud_time::{clock_text, full_date_text, local_time};
 use crate::store::Store;
+
+/// The width of the writing window.
+const WIDTH: f32 = 520.0;
+/// The width of the column the labels of the fields sit in.
+const LABEL_WIDTH: f32 = 60.0;
+/// The shortest height of the body of a letter.
+const BODY_MIN_HEIGHT: f32 = 120.0;
+/// The most lines the body shows before it scrolls.
+const BODY_MAX_LINES: usize = 12;
 
 /// What is already filled in when the writing window opens. Every part may be empty.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -22,93 +48,8 @@ pub struct MailDraft {
     pub reply_to: Option<i64>,
     /// The email in Blank this one forwards.
     pub forward: Option<i64>,
-    /// What a forwarded email takes along with it.
+    /// The attachments of a forwarded email: shown by name, not removable.
     pub files: Vec<MailAttachment>,
-}
-
-/// Whether `party` is the mailbox at `own_address`.
-fn is_own(party: &MailParty, own_address: &str) -> bool {
-    party.address.eq_ignore_ascii_case(own_address.trim())
-}
-
-/// Adds `party` to `list` unless it is the mailbox itself or already there.
-fn add_party(list: &mut Vec<MailParty>, party: &MailParty, own_address: &str) {
-    if is_own(party, own_address)
-        || list
-            .iter()
-            .any(|there| there.address.eq_ignore_ascii_case(&party.address))
-    {
-        return;
-    }
-    list.push(party.clone());
-}
-
-/// `subject` with `prefix` in front, unless it already has it.
-fn prefixed_subject(subject: &str, prefix: &str) -> String {
-    let trimmed = subject.trim_start();
-    let head = trimmed.get(..prefix.len()).unwrap_or("");
-    if head.eq_ignore_ascii_case(prefix) {
-        return subject.to_string();
-    }
-    if subject.trim().is_empty() {
-        return prefix.trim_end().to_string();
-    }
-    format!("{prefix}{subject}")
-}
-
-/// What a reply to `message` starts with, written from `own_address`.
-pub fn reply_draft(message: &MailMessage, own_address: &str) -> MailDraft {
-    let mut to = Vec::new();
-    add_party(&mut to, &message.from, own_address);
-    if let Some(party) = message.to.iter().find(|party| !is_own(party, own_address)) {
-        add_party(&mut to, party, own_address);
-    }
-    if to.is_empty() {
-        to.push(message.from.clone());
-    }
-    MailDraft {
-        to,
-        subject: prefixed_subject(&message.subject, "Re: "),
-        reply_to: Some(message.id),
-        ..MailDraft::default()
-    }
-}
-
-/// What a reply to all on `message` starts with, written from `own_address`.
-pub fn reply_all_draft(message: &MailMessage, own_address: &str) -> MailDraft {
-    let mut to = Vec::new();
-    add_party(&mut to, &message.from, own_address);
-    for party in &message.to {
-        add_party(&mut to, party, own_address);
-    }
-    let mut cc = Vec::new();
-    for party in &message.cc {
-        add_party(&mut cc, party, own_address);
-        cc.retain(|party| {
-            !to.iter()
-                .any(|there| there.address.eq_ignore_ascii_case(&party.address))
-        });
-    }
-    if to.is_empty() {
-        to.push(message.from.clone());
-    }
-    MailDraft {
-        to,
-        cc,
-        subject: prefixed_subject(&message.subject, "Re: "),
-        reply_to: Some(message.id),
-        ..MailDraft::default()
-    }
-}
-
-/// What a forward of `message` starts with, with its attachments along.
-pub fn forward_draft(message: &MailMessage) -> MailDraft {
-    MailDraft {
-        subject: prefixed_subject(&message.subject, "Fwd: "),
-        forward: Some(message.id),
-        files: message.attachments.clone(),
-        ..MailDraft::default()
-    }
 }
 
 /// What the writing window tells the window that holds it.
@@ -151,5 +92,175 @@ impl MailWriteView {
 impl Render for MailWriteView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
+    }
+}
+
+/// Whether `party` is the person whose mailbox this is.
+fn is_own(party: &MailParty, own_address: &str) -> bool {
+    let own = own_address.trim();
+    !own.is_empty() && party.address.trim().eq_ignore_ascii_case(own)
+}
+
+/// Adds `party` to `list` unless someone at that address is already there.
+fn push_unique(list: &mut Vec<MailParty>, party: &MailParty) {
+    let address = party.address.trim();
+    if address.is_empty()
+        || list
+            .iter()
+            .any(|other| other.address.trim().eq_ignore_ascii_case(address))
+    {
+        return;
+    }
+    list.push(MailParty {
+        name: party
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string),
+        address: address.to_string(),
+    });
+}
+
+/// The subject of a reply: one `Re: ` before it.
+fn reply_subject(subject: &str) -> String {
+    without_prefix(subject, &["re:"])
+}
+
+/// The subject of a forward: one `Fwd: ` before it.
+fn forward_subject(subject: &str) -> String {
+    without_prefix(subject, &["fwd:"])
+}
+
+/// Puts one prefix before `subject`, taking away earlier ones of the same kind.
+fn without_prefix(subject: &str, prefixes: &[&str]) -> String {
+    let label = if prefixes
+        .first()
+        .is_some_and(|prefix| prefix.starts_with("fwd"))
+    {
+        "Fwd"
+    } else {
+        "Re"
+    };
+    let mut rest = subject.trim_start();
+    loop {
+        let lowered = rest.to_ascii_lowercase();
+        let Some(prefix) = prefixes.iter().find(|prefix| lowered.starts_with(**prefix)) else {
+            break;
+        };
+        rest = rest[prefix.len()..].trim_start();
+    }
+    format!("{label}: {rest}")
+}
+
+/// A person as a forwarded header line shows them.
+fn party_text(party: &MailParty) -> String {
+    match party
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        Some(name) => format!("{name} <{}>", party.address),
+        None => party.address.clone(),
+    }
+}
+
+/// A moment as a forwarded header line shows it.
+fn moment_text(unix: i64) -> String {
+    let local = local_time(unix, None);
+    format!(
+        "{} at {}",
+        full_date_text(local.day),
+        clock_text(local.hour, local.minute)
+    )
+}
+
+/// A reply to `message`, sent from `own_address`.
+pub fn reply_draft(message: &MailMessage, own_address: &str) -> MailDraft {
+    let mut to = Vec::new();
+    if is_own(&message.from, own_address) {
+        for party in &message.to {
+            if !is_own(party, own_address) {
+                push_unique(&mut to, party);
+            }
+        }
+        if to.is_empty() {
+            for party in &message.cc {
+                if !is_own(party, own_address) {
+                    push_unique(&mut to, party);
+                }
+            }
+        }
+    } else {
+        push_unique(&mut to, &message.from);
+    }
+    MailDraft {
+        to,
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: reply_subject(&message.subject),
+        text: String::new(),
+        reply_to: Some(message.id),
+        forward: None,
+        files: Vec::new(),
+    }
+}
+
+/// A reply to everyone on `message`, sent from `own_address`.
+pub fn reply_all_draft(message: &MailMessage, own_address: &str) -> MailDraft {
+    let mut to = Vec::new();
+    let mut cc = Vec::new();
+    if !is_own(&message.from, own_address) {
+        push_unique(&mut to, &message.from);
+    }
+    for party in &message.to {
+        if !is_own(party, own_address) {
+            push_unique(&mut to, party);
+        }
+    }
+    for party in &message.cc {
+        if is_own(party, own_address)
+            || to.iter().any(|other| {
+                other
+                    .address
+                    .trim()
+                    .eq_ignore_ascii_case(party.address.trim())
+            })
+        {
+            continue;
+        }
+        push_unique(&mut cc, party);
+    }
+    MailDraft {
+        to,
+        cc,
+        bcc: Vec::new(),
+        subject: reply_subject(&message.subject),
+        text: String::new(),
+        reply_to: Some(message.id),
+        forward: None,
+        files: Vec::new(),
+    }
+}
+
+/// A forward of `message`, with its words, who wrote it, when and its attachments.
+pub fn forward_draft(message: &MailMessage) -> MailDraft {
+    let text = format!(
+        "From: {}\nDate: {}\nSubject: {}\n\n{}",
+        party_text(&message.from),
+        moment_text(message.time),
+        message.subject,
+        message.text
+    );
+    MailDraft {
+        to: Vec::new(),
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: forward_subject(&message.subject),
+        text,
+        reply_to: None,
+        forward: Some(message.id),
+        files: message.attachments.clone(),
     }
 }
