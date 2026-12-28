@@ -301,13 +301,57 @@ pub struct AskField {
     pub choices: Vec<String>,
 }
 
-/// A button on a sheet, behind which an action stands.
+/// What an email action already fills in. Every part may be missing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionEmail {
+    /// Who the email goes to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<String>,
+    /// The subject line.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub subject: String,
+    /// The words of the email.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
+
+impl ActionEmail {
+    /// Reads `"email"` from an action leniently. Parts of the wrong kind are left out.
+    pub(crate) fn from_value(value: &Value) -> Option<ActionEmail> {
+        let object = value.as_object()?;
+        let to = match object.get("to") {
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| match item {
+                    Value::String(address) => Some(address.trim().to_string()),
+                    _ => None,
+                })
+                .filter(|address| !address.is_empty())
+                .collect(),
+            _ => Vec::new(),
+        };
+        let subject = match object.get("subject") {
+            Some(Value::String(subject)) => subject.clone(),
+            _ => String::new(),
+        };
+        let text = match object.get("text") {
+            Some(Value::String(text)) => text.clone(),
+            _ => String::new(),
+        };
+        Some(ActionEmail { to, subject, text })
+    }
+}
+
+/// A button on a sheet, behind which an action stands or an email is written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionButton {
     /// What the button says.
     pub label: String,
-    /// The action's name without `act_`.
+    /// The action's name without `act_`. Empty when the button writes an email.
     pub act: String,
+    /// What the email starts with, when the button writes an email instead of acting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<ActionEmail>,
     /// What the button asks for first. Empty when it asks nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ask: Vec<AskField>,
@@ -530,12 +574,15 @@ pub enum Block {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<String>,
     },
-    /// A button behind which an action stands.
+    /// A button behind which an action stands, or that writes an email.
     Action {
         /// What the button says.
         label: String,
-        /// The action's name without `act_`.
+        /// The action's name without `act_`. Empty when the button writes an email.
         act: String,
+        /// What the email starts with, when the button writes an email instead of acting.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        email: Option<ActionEmail>,
         /// What the button asks for first. Empty when it asks nothing.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ask: Vec<AskField>,
@@ -543,17 +590,30 @@ pub enum Block {
 }
 
 impl ActionButton {
-    /// Reads one action button from JSON, leniently. `None` when it has no label or no
-    /// valid act name.
+    /// Reads one action button from JSON, leniently. `None` when it has no label, or
+    /// neither a valid act name nor an email.
     pub(crate) fn from_value(value: &Value) -> Option<ActionButton> {
         let object = value.as_object()?;
         let label = text(object.get("label"))?;
         let act = match object.get("act") {
-            Some(Value::String(act)) if valid_act(act) => act.clone(),
-            _ => return None,
+            Some(Value::String(act)) if valid_act(act) => Some(act.clone()),
+            _ => None,
         };
-        let ask = ask_fields(object.get("ask"));
-        Some(ActionButton { label, act, ask })
+        if let Some(act) = act {
+            return Some(ActionButton {
+                label,
+                act,
+                email: None,
+                ask: ask_fields(object.get("ask")),
+            });
+        }
+        let email = ActionEmail::from_value(object.get("email")?)?;
+        Some(ActionButton {
+            label,
+            act: String::new(),
+            email: Some(email),
+            ask: Vec::new(),
+        })
     }
 }
 
@@ -698,6 +758,7 @@ impl Block {
                 Some(Block::Action {
                     label: button.label,
                     act: button.act,
+                    email: button.email,
                     ask: button.ask,
                 })
             }
@@ -1662,6 +1723,7 @@ mod tests {
             Some(Block::Action {
                 label: "New lead".to_string(),
                 act: "new_lead".to_string(),
+                email: None,
                 ask: vec![
                     AskField {
                         name: "name".to_string(),

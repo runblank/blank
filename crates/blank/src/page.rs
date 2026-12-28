@@ -865,7 +865,12 @@ fn block_cell(
                 None => frame(div()).h(px(height)).into_any_element(),
             }
         }
-        Block::Action { label, act, ask } => {
+        Block::Action {
+            label,
+            act,
+            email: _,
+            ask,
+        } => {
             if !ask.is_empty() {
                 let button = Button::new(("page-action", index), label.clone()).disabled(true);
                 return frame(div().flex().flex_row().w_full().min_w_0().child(button))

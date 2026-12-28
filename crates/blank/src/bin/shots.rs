@@ -8734,6 +8734,7 @@ mod macos {
                 blank_core::Block::Action {
                     label: "Add a lead".to_string(),
                     act: "add_lead".to_string(),
+                    email: None,
                     ask: Vec::new(),
                 },
             ]],
@@ -10599,6 +10600,7 @@ mod macos {
         ActionButton {
             label: label.to_string(),
             act: act.to_string(),
+            email: None,
             ask,
         }
     }

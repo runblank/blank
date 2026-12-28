@@ -40,8 +40,9 @@ pub use list::{ListLook, LookRefusal};
 pub use sheet::{GroupAdd, Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
 
 pub use block::{
-    ActionButton, AskField, Block, BlockRow, BoardCard, BoardColumn, BoardMove, CalendarItem,
-    ChartColor, ChartPeriod, ChartSeries, ChartShape, ChartTarget, Open, TimelineBar, Tone,
+    ActionButton, ActionEmail, AskField, Block, BlockRow, BoardCard, BoardColumn, BoardMove,
+    CalendarItem, ChartColor, ChartPeriod, ChartSeries, ChartShape, ChartTarget, Open, TimelineBar,
+    Tone,
 };
 pub use page::{Page, PageSummary};
 
