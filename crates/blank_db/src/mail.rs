@@ -461,6 +461,33 @@ impl Database {
             Ok(!removed.is_empty())
         })
     }
+
+    /// Keeps an email this person just sent in its thread and answers that thread's id.
+    pub fn store_sent_mail(
+        &self,
+        person: &str,
+        email: NewMail,
+    ) -> impl Future<Output = anyhow::Result<i64>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let mut tx = db
+                .core()
+                .begin()
+                .await
+                .context("begin keeping a sent email")?;
+            let pass = lock_account(&mut tx, &person).await?;
+            let (thread_id, old_thread, _) = store_one(&mut tx, &person, &email, pass).await?;
+            let mut affected = HashSet::new();
+            affected.insert(thread_id);
+            if let Some(old) = old_thread {
+                affected.insert(old);
+            }
+            refresh_threads(&mut tx, &person, &affected).await?;
+            tx.commit().await.context("commit keeping a sent email")?;
+            Ok(thread_id)
+        })
+    }
 }
 
 fn account_from_row(
@@ -480,6 +507,179 @@ fn account_from_row(
 
 fn parse_parties(text: &str) -> Vec<MailParty> {
     serde_json::from_str::<Vec<MailParty>>(text).unwrap_or_default()
+}
+
+/// Replaces byte zero, which Postgres refuses in text, and keeps the rest.
+fn clean(text: &str) -> String {
+    if text.contains('\0') {
+        text.replace('\0', "")
+    } else {
+        text.to_string()
+    }
+}
+
+fn clean_opt(text: Option<&String>) -> Option<String> {
+    text.and_then(|text| {
+        let cleaned = clean(text);
+        (!cleaned.is_empty()).then_some(cleaned)
+    })
+}
+
+fn clean_party(party: &MailParty) -> MailParty {
+    let name = party
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(clean);
+    let address = clean(party.address.trim()).to_lowercase();
+    MailParty { name, address }
+}
+
+fn clean_parties(parties: &[MailParty]) -> Vec<MailParty> {
+    parties
+        .iter()
+        .map(clean_party)
+        .filter(|party| !party.address.is_empty())
+        .collect()
+}
+
+async fn lock_account(tx: &mut Transaction<'_, Postgres>, person: &str) -> anyhow::Result<i64> {
+    let row: Option<(i64,)> =
+        sqlx::query_as("SELECT pass FROM blank_core.mail_accounts WHERE person = $1 FOR UPDATE")
+            .bind(person)
+            .fetch_optional(&mut **tx)
+            .await
+            .context("read the mailbox's pass")?;
+    row.map(|(pass,)| pass)
+        .ok_or_else(|| anyhow::anyhow!("there is no mailbox for this person"))
+}
+
+/// Keeps one email in its thread, giving the thread's id, its earlier thread and whether it changed.
+async fn store_one(
+    tx: &mut Transaction<'_, Postgres>,
+    person: &str,
+    email: &NewMail,
+    pass: i64,
+) -> anyhow::Result<(i64, Option<i64>, bool)> {
+    let provider_id = clean(&email.provider_id);
+    let provider_thread_id = clean(&email.provider_thread_id);
+    let thread_id: i64 = match sqlx::query_as(
+        "INSERT INTO blank_core.mail_threads (person, provider_thread_id, newest_at) \
+         VALUES ($1, $2, to_timestamp($3::double precision)) \
+         ON CONFLICT (person, provider_thread_id) DO NOTHING RETURNING id",
+    )
+    .bind(person)
+    .bind(&provider_thread_id)
+    .bind(email.time as f64)
+    .fetch_optional(&mut **tx)
+    .await
+    .context("keep the email's thread")?
+    {
+        Some((id,)) => id,
+        None => sqlx::query_scalar(
+            "SELECT id FROM blank_core.mail_threads \
+              WHERE person = $1 AND provider_thread_id = $2",
+        )
+        .bind(person)
+        .bind(&provider_thread_id)
+        .fetch_one(&mut **tx)
+        .await
+        .context("find the email's thread")?,
+    };
+    let existing: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT id, thread_id FROM blank_core.mail_messages \
+          WHERE person = $1 AND provider_id = $2",
+    )
+    .bind(person)
+    .bind(&provider_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .context("look for an earlier copy of the email")?;
+    let from = clean_party(&email.from);
+    let to = clean_parties(&email.to);
+    let cc = clean_parties(&email.cc);
+    let bcc = clean_parties(&email.bcc);
+    let message_id = clean_opt(email.message_id.as_ref());
+    let in_reply_to = clean_opt(email.in_reply_to.as_ref());
+    let references = clean_opt(email.references.as_ref());
+    let subject = clean(&email.subject);
+    let text = clean(&email.text);
+    let fingerprint = clean(&email.fingerprint);
+    let to_json = serde_json::to_string(&to).context("write the recipients")?;
+    let cc_json = serde_json::to_string(&cc).context("write the copied recipients")?;
+    let bcc_json = serde_json::to_string(&bcc).context("write the hidden recipients")?;
+    let upserted: Option<(i64,)> = sqlx::query_as(
+        "INSERT INTO blank_core.mail_messages ( \
+             person, thread_id, provider_id, provider_thread_id, message_id, in_reply_to, \
+             references_header, folder, from_name, from_address, to_people, cc_people, \
+             bcc_people, subject, text, time, read, fingerprint, seen_pass) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, \
+                 $13::jsonb, $14, $15, to_timestamp($16::double precision), $17, $18, $19) \
+         ON CONFLICT (person, provider_id) DO UPDATE SET \
+             thread_id = EXCLUDED.thread_id, \
+             provider_thread_id = EXCLUDED.provider_thread_id, \
+             message_id = EXCLUDED.message_id, \
+             in_reply_to = EXCLUDED.in_reply_to, \
+             references_header = EXCLUDED.references_header, \
+             folder = EXCLUDED.folder, \
+             from_name = EXCLUDED.from_name, \
+             from_address = EXCLUDED.from_address, \
+             to_people = EXCLUDED.to_people, \
+             cc_people = EXCLUDED.cc_people, \
+             bcc_people = EXCLUDED.bcc_people, \
+             subject = EXCLUDED.subject, \
+             text = EXCLUDED.text, \
+             time = EXCLUDED.time, \
+             read = EXCLUDED.read, \
+             fingerprint = EXCLUDED.fingerprint, \
+             seen_pass = EXCLUDED.seen_pass \
+         WHERE mail_messages.thread_id IS DISTINCT FROM EXCLUDED.thread_id \
+            OR mail_messages.provider_thread_id IS DISTINCT FROM EXCLUDED.provider_thread_id \
+            OR mail_messages.message_id IS DISTINCT FROM EXCLUDED.message_id \
+            OR mail_messages.in_reply_to IS DISTINCT FROM EXCLUDED.in_reply_to \
+            OR mail_messages.references_header IS DISTINCT FROM EXCLUDED.references_header \
+            OR mail_messages.folder IS DISTINCT FROM EXCLUDED.folder \
+            OR mail_messages.from_name IS DISTINCT FROM EXCLUDED.from_name \
+            OR mail_messages.from_address IS DISTINCT FROM EXCLUDED.from_address \
+            OR mail_messages.to_people IS DISTINCT FROM EXCLUDED.to_people \
+            OR mail_messages.cc_people IS DISTINCT FROM EXCLUDED.cc_people \
+            OR mail_messages.bcc_people IS DISTINCT FROM EXCLUDED.bcc_people \
+            OR mail_messages.subject IS DISTINCT FROM EXCLUDED.subject \
+            OR mail_messages.text IS DISTINCT FROM EXCLUDED.text \
+            OR mail_messages.time IS DISTINCT FROM EXCLUDED.time \
+            OR mail_messages.read IS DISTINCT FROM EXCLUDED.read \
+            OR mail_messages.fingerprint IS DISTINCT FROM EXCLUDED.fingerprint \
+            OR mail_messages.seen_pass IS DISTINCT FROM EXCLUDED.seen_pass \
+         RETURNING id",
+    )
+    .bind(person)
+    .bind(thread_id)
+    .bind(&provider_id)
+    .bind(&provider_thread_id)
+    .bind(&message_id)
+    .bind(&in_reply_to)
+    .bind(&references)
+    .bind(email.folder.as_str())
+    .bind(&from.name)
+    .bind(&from.address)
+    .bind(&to_json)
+    .bind(&cc_json)
+    .bind(&bcc_json)
+    .bind(&subject)
+    .bind(&text)
+    .bind(email.time as f64)
+    .bind(email.read)
+    .bind(&fingerprint)
+    .bind(pass)
+    .fetch_optional(&mut **tx)
+    .await
+    .context("keep the email")?;
+    let old_thread = existing.map(|(_, thread)| thread);
+    if upserted.is_none() && existing.is_none() {
+        anyhow::bail!("the email vanished while it was kept");
+    }
+    Ok((thread_id, old_thread, upserted.is_some()))
 }
 
 /// Brings the list line of every thread named up to date, and drops threads with no emails.
