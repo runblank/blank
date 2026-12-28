@@ -43,6 +43,7 @@ use crate::{
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
     mail_connect::MailConnectView,
     mail_view::{MailView, MailViewEvent},
+    mail_write::{MailDraft, MailWriteEvent, MailWriteView},
     moving::{MovingEvent, MovingFailure, MovingState, MovingStep, MovingView},
     page::{PageEvent, PageView},
     plan::{CloudPlan, PaymentState, Prices, UpgradeState},
@@ -242,6 +243,9 @@ pub struct BlankWindow {
     settings: Option<ShownSettings>,
     /// The mailbox, when it is open as a view of its own.
     mail: Option<ShownMail>,
+    /// The writing window that floats at the bottom right over every view.
+    mail_write: Entity<MailWriteView>,
+    _mail_write_events: Subscription,
     /// The upgrade page, when it is open over Settings.
     upgrade: Option<ShownUpgrade>,
     /// The moving screen, when it is open over everything else.
@@ -436,6 +440,10 @@ impl BlankWindow {
         let toast_events = cx.subscribe(&toasts, |this, _, event: &ToastEvent, cx| {
             this.toast_event(event, cx);
         });
+        let mail_write = cx.new(MailWriteView::new);
+        let mail_write_events = cx.subscribe(&mail_write, |this, _, event: &MailWriteEvent, cx| {
+            this.mail_write_event(event, cx)
+        });
         Self {
             workspace,
             place: Place::Today,
@@ -466,6 +474,8 @@ impl BlankWindow {
             sheets: Vec::new(),
             settings: None,
             mail: None,
+            mail_write,
+            _mail_write_events: mail_write_events,
             upgrade: None,
             moving: None,
             prices: None,
@@ -1198,6 +1208,8 @@ impl BlankWindow {
                 cx.notify();
             }));
         this.store = Some(store.clone());
+        this.mail_write
+            .update(cx, |view, cx| view.set_store(store.clone(), cx));
         this.refresh_sign_in(cx);
         this.refresh_first_run(window, cx);
         this.refresh_ended(cx);
@@ -2191,15 +2203,35 @@ impl BlankWindow {
     }
 
     /// Takes what the mail screen asks the window to do.
-    fn mail_view_event(&mut self, event: &MailViewEvent, _cx: &mut Context<Self>) {
+    fn mail_view_event(&mut self, event: &MailViewEvent, cx: &mut Context<Self>) {
         match event {
-            MailViewEvent::Write(_) => {}
+            MailViewEvent::Write(draft) => self.open_mail_write(draft.clone(), cx),
+        }
+    }
+
+    /// Opens the writing window with `draft` filled in.
+    pub fn open_mail_write(&mut self, draft: MailDraft, cx: &mut Context<Self>) {
+        self.mail_write.update(cx, |view, cx| view.open(draft, cx));
+        cx.notify();
+    }
+
+    /// Takes what the writing window says.
+    fn mail_write_event(&mut self, event: &MailWriteEvent, _cx: &mut Context<Self>) {
+        match event {
+            MailWriteEvent::Closed => {}
+            // The mail notice brings a sent email into the mailbox.
+            MailWriteEvent::Sent(_) => {}
         }
     }
 
     /// The mailbox view, when it is open.
     pub fn mail(&self) -> Option<&Entity<MailView>> {
         self.mail.as_ref().map(|open| &open.view)
+    }
+
+    /// The writing window that floats over every view of the window.
+    pub fn mail_write(&self) -> &Entity<MailWriteView> {
+        &self.mail_write
     }
 
     /// Opens the upgrade page over Settings from the known prices. Does nothing when prices
@@ -5522,6 +5554,13 @@ impl Render for BlankWindow {
                         ),
                 )
             });
+        root = root.child(
+            div()
+                .absolute()
+                .right(px(16.0))
+                .bottom(px(16.0))
+                .child(self.mail_write.clone()),
+        );
         if let Some(tour) = self.tour.clone() {
             root = root.child(deferred(tour).with_priority(200));
         }
