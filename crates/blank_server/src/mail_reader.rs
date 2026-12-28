@@ -16,8 +16,7 @@ pub(crate) struct ReadingWork {
     pub add: Option<String>,
 }
 
-/// How a reading ended. The worker handles every end; the reader fills them in.
-#[allow(dead_code)]
+/// How a reading ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReadingEnd {
     /// A row was suggested, with this id.
@@ -32,13 +31,13 @@ pub(crate) enum ReadingEnd {
 
 /// Reads one thread for the AI.
 pub(crate) async fn read(shared: &Arc<Shared>, work: ReadingWork) -> ReadingEnd {
+    let _ = shared;
     let ReadingWork {
-        id,
-        person,
-        thread_id,
-        fingerprints,
-        add,
+        id: _,
+        person: _,
+        thread_id: _,
+        fingerprints: _,
+        add: _,
     } = work;
-    let _ = (id, person, thread_id, fingerprints, add, shared);
     ReadingEnd::Later
 }
