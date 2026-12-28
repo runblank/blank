@@ -376,6 +376,8 @@ pub struct SheetView {
     pub(crate) actions: crate::sheet_actions::SheetActions,
     /// The new-row form a group of the sheet can open.
     pub(crate) group_add: crate::sheet_group_add::SheetGroupAdd,
+    /// The person's emails with the record's addresses.
+    pub(crate) emails: crate::sheet_emails::SheetEmails,
 }
 
 impl EventEmitter<SheetEvent> for SheetView {}
@@ -402,6 +404,7 @@ impl SheetView {
             field_errors: HashMap::new(),
             actions: crate::sheet_actions::SheetActions::new(),
             group_add: crate::sheet_group_add::SheetGroupAdd::new(),
+            emails: crate::sheet_emails::SheetEmails::new(cx),
         }
     }
 
@@ -553,9 +556,11 @@ impl SheetView {
         }
         let row = sheet.row.clone();
         let offered = sheet.actions.clone();
+        let emails = sheet.emails.clone();
         self.actions.sync(&offered, cx);
         self.group_add.sync(&sheet.groups, cx);
         self.state = State::Shown(Box::new(sheet));
+        self.emails.sync(emails, self.store.clone(), cx);
         if !flag_reads.is_empty()
             && let (Some(store), Some(at), Some(row)) =
                 (self.store.clone(), self.origin.clone(), row)
