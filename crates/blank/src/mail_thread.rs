@@ -1,18 +1,19 @@
 //! One thread with all its emails.
 
+use blank_protocol::MailMessage;
 use gpui::{Context, Entity, EventEmitter, IntoElement, Render, Window, div};
 
 use crate::store::Store;
 
 /// What the thread view tells whoever shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum MailThreadEvent {
-    /// Reply was chosen. Carries the id of the email it is about.
-    Reply(i64),
-    /// Reply to all was chosen. Carries the id of the email it is about.
-    ReplyAll(i64),
-    /// Forward was chosen. Carries the id of the email it is about.
-    Forward(i64),
+    /// Reply was chosen. Carries the email it is about.
+    Reply(Box<MailMessage>),
+    /// Reply to all was chosen. Carries the email it is about.
+    ReplyAll(Box<MailMessage>),
+    /// Forward was chosen. Carries the email it is about.
+    Forward(Box<MailMessage>),
     /// The thread was deleted.
     Deleted,
 }
