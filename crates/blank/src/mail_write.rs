@@ -418,6 +418,120 @@ impl MailWriteView {
         }
     }
 
+    /// Shows the Cc field and gives it the keyboard.
+    fn show_cc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.reveal_field(AddressField::Cc, cx);
+        if let Some(handle) = handle {
+            window.focus(&handle, cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows the Bcc field and gives it the keyboard.
+    fn show_bcc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.reveal_field(AddressField::Bcc, cx);
+        if let Some(handle) = handle {
+            window.focus(&handle, cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows one of the two quiet address fields.
+    fn reveal_field(&mut self, field: AddressField, cx: &App) -> Option<FocusHandle> {
+        let state = self.state.as_mut()?;
+        match field {
+            AddressField::Cc => state.show_cc = true,
+            AddressField::Bcc => state.show_bcc = true,
+            AddressField::To => {}
+        }
+        state.input(field).map(|input| input.focus_handle(cx))
+    }
+
+    /// The fields the keyboard moves through with Tab, in order.
+    fn tab_order(&self, cx: &App) -> Vec<FocusHandle> {
+        let Some(state) = &self.state else {
+            return Vec::new();
+        };
+        let Some(controls) = &state.controls else {
+            return Vec::new();
+        };
+        let mut handles = vec![controls.to.focus_handle(cx)];
+        if state.show_cc {
+            handles.push(controls.cc.focus_handle(cx));
+        }
+        if state.show_bcc {
+            handles.push(controls.bcc.focus_handle(cx));
+        }
+        handles.push(controls.subject.focus_handle(cx));
+        handles.push(controls.body.focus_handle(cx));
+        handles
+    }
+
+    /// Moves the keyboard to the next or the previous field, wrapping round.
+    fn move_focus(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_all_addresses(cx);
+        let handles = self.tab_order(cx);
+        if handles.is_empty() {
+            return;
+        }
+        let current = handles.iter().position(|handle| handle.is_focused(window));
+        let next = match (current, backwards) {
+            (Some(index), false) => (index + 1) % handles.len(),
+            (Some(index), true) => (index + handles.len() - 1) % handles.len(),
+            (None, false) => 0,
+            (None, true) => handles.len() - 1,
+        };
+        window.focus(&handles[next], cx);
+    }
+
+    /// Tab moves to the next field.
+    fn on_next_focus(&mut self, _: &FormNext, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .state
+            .as_ref()
+            .is_some_and(|state| state.confirm.is_none())
+        {
+            self.move_focus(false, window, cx);
+        }
+        cx.stop_propagation();
+    }
+
+    /// Shift+Tab moves to the field before.
+    fn on_prev_focus(&mut self, _: &FormPrev, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .state
+            .as_ref()
+            .is_some_and(|state| state.confirm.is_none())
+        {
+            self.move_focus(true, window, cx);
+        }
+        cx.stop_propagation();
+    }
+
+    /// Cmd+Enter or Ctrl+Enter sends the email.
+    fn on_activate(&mut self, _: &FormActivate, _window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .state
+            .as_ref()
+            .is_some_and(|state| state.confirm.is_none())
+        {
+            self.send(cx);
+        }
+        cx.stop_propagation();
+    }
+
+    /// Esc keeps writing when asked, or asks before closing.
+    fn on_dismiss(&mut self, _: &Dismiss, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(state) = self.state.as_mut()
+            && state.confirm.take().is_some()
+        {
+            cx.notify();
+        } else {
+            self.request_close(cx);
+        }
+        cx.stop_propagation();
+    }
+
     /// Sends the email if its addresses and attachments are in order.
     fn send(&mut self, cx: &mut Context<Self>) {
         if self
@@ -545,6 +659,42 @@ impl MailWriteView {
             state.confirm = None;
             cx.notify();
         }
+    }
+
+    /// Gives the keyboard to the first empty field of a newly opened draft.
+    fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        if !state.focus_first {
+            return;
+        }
+        state.focus_first = false;
+        let Some(controls) = &state.controls else {
+            return;
+        };
+        let empty_to = state.to.is_empty() && controls.to.read(cx).text().trim().is_empty();
+        let empty_cc =
+            state.show_cc && state.cc.is_empty() && controls.cc.read(cx).text().trim().is_empty();
+        let empty_bcc = state.show_bcc
+            && state.bcc.is_empty()
+            && controls.bcc.read(cx).text().trim().is_empty();
+        let empty_subject = controls.subject.read(cx).text().trim().is_empty();
+        let empty_body = controls.body.read(cx).text().trim().is_empty();
+        let handle = if empty_to {
+            controls.to.focus_handle(cx)
+        } else if empty_cc {
+            controls.cc.focus_handle(cx)
+        } else if empty_bcc {
+            controls.bcc.focus_handle(cx)
+        } else if empty_subject {
+            controls.subject.focus_handle(cx)
+        } else if empty_body {
+            controls.body.focus_handle(cx)
+        } else {
+            controls.to.focus_handle(cx)
+        };
+        window.focus(&handle, cx);
     }
 }
 
