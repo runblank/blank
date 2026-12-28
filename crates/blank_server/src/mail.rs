@@ -1119,9 +1119,65 @@ async fn send_mail(
     let (person, db) = mail_person(caller)?;
     let login = person.login().to_string();
     let (account, provider) = provider_of(shared, &db, &login).await?;
+    let mut reply_source = None;
+    let mut reply_thread = None;
+    let mut forward_attachments = Vec::new();
+    if let Some(message) = asked.reply_to {
+        let source = db
+            .mail_reply_source(&login, message)
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| {
+                Failure::new(code::INVALID_PARAMS, "There is no such email.".to_string())
+            })?;
+        reply_thread = Some(source.provider_thread_id.clone());
+        reply_source = Some(source);
+    } else if let Some(message) = asked.forward {
+        let sources = db
+            .mail_forward_attachments(&login, message)
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| {
+                Failure::new(code::INVALID_PARAMS, "There is no such email.".to_string())
+            })?;
+        for source in &sources {
+            total = total.saturating_add(source.size);
+        }
+        if total > MOST_ATTACHMENT_BYTES {
+            return Err(Failure::new(
+                code::INVALID_PARAMS,
+                "The attachments are too large.".to_string(),
+            ));
+        }
+        for source in sources {
+            let bytes = match provider.attachment(&Place(source.provider)).await {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    return Err(provider_failure(shared, &login, &db, &account, error).await);
+                }
+            };
+            total = total.saturating_add(bytes.len() as u64);
+            if total > MOST_ATTACHMENT_BYTES {
+                return Err(Failure::new(
+                    code::INVALID_PARAMS,
+                    "The attachments are too large.".to_string(),
+                ));
+            }
+            forward_attachments.push(OutgoingAttachment {
+                name: clean_text(&source.name),
+                bytes,
+            });
+        }
+    }
+    attachments.extend(forward_attachments);
     let message_id = make_message_id();
-    let in_reply_to: Option<String> = None;
-    let references: Option<String> = None;
+    let (in_reply_to, references) = match &reply_source {
+        Some(source) => reply_headers(source),
+        None => (None, None),
+    };
+    let _outlook_reply_to = reply_source
+        .as_ref()
+        .map(|source| source.provider_id.clone());
     let subject = clean_text(&asked.subject);
     let text = clean_text(&asked.text);
     let outgoing = Outgoing {
@@ -1165,7 +1221,7 @@ async fn send_mail(
             provider: Value::Null,
         })
         .collect();
-    let thread_provider = sent.provider_thread_id;
+    let thread_provider = reply_thread.unwrap_or(sent.provider_thread_id);
     let mail = NewMail {
         provider_id: clean_text(&sent.provider_id),
         provider_thread_id: clean_text(&thread_provider),
@@ -1257,6 +1313,23 @@ fn make_message_id() -> String {
         .map(char::from)
         .collect();
     format!("<{token}@blank>")
+}
+
+fn reply_headers(source: &blank_db::MailReplySource) -> (Option<String>, Option<String>) {
+    let in_reply_to = source.message_id.clone();
+    let references = match (&source.references, &source.message_id) {
+        (Some(refs), Some(id)) => {
+            if refs.split_whitespace().any(|part| part == id) {
+                Some(refs.clone())
+            } else {
+                Some(format!("{refs} {id}"))
+            }
+        }
+        (Some(refs), None) => Some(refs.clone()),
+        (None, Some(id)) => Some(id.clone()),
+        (None, None) => None,
+    };
+    (in_reply_to, references)
 }
 
 /// The person's mailbox account and a provider built from its kept secret.
