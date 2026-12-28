@@ -447,6 +447,102 @@ impl MailWriteView {
         state.input(field).map(|input| input.focus_handle(cx))
     }
 
+    /// Asks the system for files to attach.
+    fn choose_files(&mut self, cx: &mut Context<Self>) {
+        let asked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: None,
+        });
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = asked.await {
+                this.update(cx, |this, cx| {
+                    if this.generation == generation {
+                        this.add_paths(paths, cx);
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Takes files dropped on the window.
+    fn files_dropped(
+        &mut self,
+        paths: &ExternalPaths,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        if self.state.is_none() {
+            return;
+        }
+        self.add_paths(paths.paths().to_vec(), cx);
+    }
+
+    /// Reads files from disk and adds them when they fit.
+    fn add_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let generation = self.generation;
+        let read = cx.background_spawn(async move {
+            paths
+                .into_iter()
+                .filter_map(|path| {
+                    let name = path.file_name()?.to_string_lossy().into_owned();
+                    let bytes = std::fs::read(&path).ok()?;
+                    Some((name, bytes))
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let loaded = read.await;
+            this.update(cx, |this, cx| {
+                if this.generation == generation {
+                    this.add_loaded_files(loaded, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Adds the files read from disk while they fit under the limit.
+    fn add_loaded_files(&mut self, loaded: Vec<(String, Vec<u8>)>, cx: &mut Context<Self>) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        let mut too_big = false;
+        let mut added = false;
+        for (name, bytes) in loaded {
+            let total = state.attachment_bytes().saturating_add(bytes.len() as u64);
+            if total > MOST_ATTACHMENT_BYTES {
+                too_big = true;
+                continue;
+            }
+            state.files.push(AttachedFile { name, bytes });
+            added = true;
+        }
+        if too_big {
+            state.notice = Some(TOO_BIG);
+        } else if added {
+            state.notice = None;
+        }
+        cx.notify();
+    }
+
+    /// Takes one file the person added away.
+    fn remove_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(state) = self.state.as_mut()
+            && index < state.files.len()
+        {
+            state.files.remove(index);
+            state.notice = None;
+            cx.notify();
+        }
+    }
+
     /// The fields the keyboard moves through with Tab, in order.
     fn tab_order(&self, cx: &App) -> Vec<FocusHandle> {
         let Some(state) = &self.state else {
