@@ -1,11 +1,20 @@
 //! The connect screen for the person's own mailbox.
 
 use blank_protocol::{MailStanding, Mailbox};
-use blank_theme::ActiveTheme;
-use blank_ui::{TextInput, TextStyles};
-use gpui::{Context, Entity, Focusable, IntoElement, Render, Window, div, prelude::*, px};
+use blank_theme::{ActiveTheme, ThemeColors};
+use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL};
+use blank_ui::{Button, TextInput, TextStyles};
+use gpui::{
+    BoxShadow, Context, Div, Entity, Focusable, IntoElement, Render, Window, div, prelude::*, px,
+};
 
 use crate::store::Store;
+
+/// Where Gmail explains how to get an app password.
+const HELP_URL: &str = "https://support.google.com/accounts/answer/185833";
+
+/// The width of one connect card.
+const CARD_WIDTH: f32 = 392.0;
 
 /// The screen that connects a Gmail or Outlook mailbox.
 pub struct MailConnectView {
@@ -86,17 +95,123 @@ impl MailConnectView {
             self.password.clone().expect("the password field was made"),
         )
     }
+
+    /// The Gmail card, with its fields, the app-password note and its button.
+    fn gmail_card(
+        &self,
+        address: &Entity<TextInput>,
+        address_focused: bool,
+        password: &Entity<TextInput>,
+        password_focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let colors = cx.theme().colors;
+        let button = Button::new("mail-connect-gmail", "Connect Gmail");
+        let mut help = div()
+            .flex()
+            .flex_wrap()
+            .gap_x(px(4.0))
+            .text_meta()
+            .text_color(colors.soft_on);
+        for word in [
+            "Use", "an", "app", "password", "here.", "Your", "normal", "Gmail", "password",
+            "won't", "work.",
+        ] {
+            help = help.child(div().flex_none().child(word));
+        }
+        help = help.child(
+            div()
+                .id("mail-connect-help")
+                .flex_none()
+                .cursor_pointer()
+                .text_color(colors.main)
+                .hover(|style| style.underline())
+                .on_click(cx.listener(|_, _, _, cx| cx.open_url(HELP_URL)))
+                .child("See how to get one"),
+        );
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .w(px(CARD_WIDTH))
+            .pt(px(16.0))
+            .px(px(18.0))
+            .pb(px(18.0))
+            .rounded(px(CORNER_CONTAINER))
+            .border_1()
+            .border_color(colors.line)
+            .child(div().text_strong().text_color(colors.ink).child("Gmail"))
+            .child(
+                div()
+                    .mt(px(12.0))
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child("Email address"),
+            )
+            .child(
+                div()
+                    .mt(px(4.0))
+                    .child(field_box(address, address_focused, colors)),
+            )
+            .child(
+                div()
+                    .mt(px(11.0))
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child("App password"),
+            )
+            .child(
+                div()
+                    .mt(px(4.0))
+                    .child(field_box(password, password_focused, colors)),
+            )
+            .child(
+                div()
+                    .mt(px(11.0))
+                    .px(px(12.0))
+                    .py(px(9.0))
+                    .rounded(px(CORNER_CONTROL))
+                    .bg(colors.fill)
+                    .child(help),
+            )
+            .child(div().mt(px(14.0)).flex().child(button))
+    }
+}
+
+/// The small box a field sits in, with a focus line and halo while it holds the keyboard.
+fn field_box(input: &Entity<TextInput>, focused: bool, colors: ThemeColors) -> Div {
+    let mut field = div()
+        .flex()
+        .items_center()
+        .w_full()
+        .h(px(CONTROL_HEIGHT))
+        .px(px(9.0))
+        .rounded(px(CORNER_CONTROL))
+        .border_1()
+        .border_color(if focused { colors.focus } else { colors.edge })
+        .bg(colors.field)
+        .overflow_hidden()
+        .child(input.clone());
+    if focused {
+        field = field.shadow(vec![
+            BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+        ]);
+    }
+    field
 }
 
 impl Render for MailConnectView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let (address, _password) = self.ensure_inputs(window, cx);
+        let (address, password) = self.ensure_inputs(window, cx);
         if !self.focus_placed {
             self.focus_placed = true;
             let handle = address.focus_handle(cx);
             window.focus(&handle, cx);
         }
+        let address_focused = address.focus_handle(cx).is_focused(window);
+        let password_focused = password.focus_handle(cx).is_focused(window);
+        let gmail = self.gmail_card(&address, address_focused, &password, password_focused, cx);
         div()
             .id("mail-connect")
             .size_full()
@@ -120,6 +235,16 @@ impl Render for MailConnectView {
                     .text_meta()
                     .text_color(colors.soft)
                     .child("Only you can see your email."),
+            )
+            .child(
+                div()
+                    .mt(px(20.0))
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_stretch()
+                    .gap(px(16.0))
+                    .child(gmail),
             )
     }
 }
