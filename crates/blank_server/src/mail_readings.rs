@@ -173,7 +173,6 @@ async fn step(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<bool> {
         };
         let tell_fingerprints = fingerprints.clone();
         let work = ReadingWork {
-            id: queued.id,
             person: queued.person.clone(),
             thread_id: queued.thread_id,
             fingerprints,
@@ -263,7 +262,6 @@ async fn step(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<bool> {
                 tell_fingerprints.push(queued.fingerprint.clone());
             }
             let work = ReadingWork {
-                id: queued.id,
                 person: holder.person.clone(),
                 thread_id: holder.thread_id,
                 fingerprints,

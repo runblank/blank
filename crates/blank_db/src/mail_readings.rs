@@ -982,7 +982,7 @@ impl Database {
                     .begin()
                     .await
                     .context("begin trying the reading again")?;
-                waiting_again(&mut tx, id, 0, None, Some(fail_count)).await?;
+                waiting_again(&mut tx, id, 120 * fail_count, None, Some(fail_count)).await?;
                 tx.commit()
                     .await
                     .context("commit trying the reading again")?;

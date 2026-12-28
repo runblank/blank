@@ -50,11 +50,10 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// One reading handed to the reader: the reading's id, the person whose mailbox is read,
+/// One reading handed to the reader: the person whose mailbox is read,
 /// their thread's id, the fingerprints of the thread's emails, and an address to add when
 /// the button asked for one.
 pub(crate) struct ReadingWork {
-    pub id: i64,
     pub person: String,
     pub thread_id: i64,
     pub fingerprints: Vec<String>,
