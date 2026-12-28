@@ -4641,7 +4641,11 @@ impl BlankWindow {
             cx.stop_propagation();
             return;
         }
-        if self.upgrade.is_some() || self.moving.is_some() || self.mail.is_some() {
+        if self.upgrade.is_some()
+            || self.moving.is_some()
+            || self.mail.is_some()
+            || self.settings.is_some()
+        {
             return;
         }
         let keystroke = &event.keystroke;
@@ -4679,6 +4683,7 @@ impl BlankWindow {
             || self.bar.read(cx).has_keyboard(window, cx)
             || Self::text_field_has_keys(window)
             || self.mail.is_some()
+            || self.settings.is_some()
         {
             return;
         }
@@ -5507,7 +5512,8 @@ impl Render for BlankWindow {
                 .into_any_element()
         });
         let mail_open = mail.is_some();
-        let bar_showing = first_run_step.is_none() && ai_allowed && !moving_open && !mail_open;
+        let bar_showing =
+            first_run_step.is_none() && ai_allowed && !moving_open && !mail_open && !settings_open;
 
         root = root
             .child(top_bar)
