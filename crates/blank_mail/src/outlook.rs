@@ -34,8 +34,9 @@ const PREFER_ID: &str = "IdType=\"ImmutableId\"";
 const PREFER_MESSAGE: &str = "IdType=\"ImmutableId\", outlook.body-content-type=\"text\"";
 
 /// The message fields Blank keeps.
-const MESSAGE_SELECT: &str = "id,conversationId,parentFolderId,subject,body,from,\
-toRecipients,ccRecipients,bccRecipients,sentDateTime,receivedDateTime,isRead,hasAttachments";
+const MESSAGE_SELECT: &str = "id,conversationId,internetMessageId,internetMessageHeaders,\
+parentFolderId,subject,body,from,toRecipients,ccRecipients,bccRecipients,sentDateTime,\
+receivedDateTime,isRead,hasAttachments";
 
 /// Where one attachment of one email is fetched from.
 #[derive(Serialize, Deserialize)]
@@ -49,6 +50,8 @@ struct AttachmentPlace {
 struct GraphMessage {
     id: Option<String>,
     conversation_id: Option<String>,
+    internet_message_id: Option<String>,
+    internet_message_headers: Option<Vec<GraphHeader>>,
     subject: Option<String>,
     body: Option<GraphBody>,
     from: Option<GraphRecipient>,
@@ -58,6 +61,14 @@ struct GraphMessage {
     sent_date_time: Option<String>,
     received_date_time: Option<String>,
     is_read: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct GraphHeader {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    value: String,
 }
 
 #[derive(Deserialize)]
@@ -422,6 +433,12 @@ impl Outlook {
             .filter(|id| !id.is_empty())
             .unwrap_or(&id)
             .to_string();
+        let headers = message.internet_message_headers.unwrap_or_default();
+        let message_id = header_value(&headers, "message-id")
+            .and_then(angle_id)
+            .or_else(|| message.internet_message_id.as_deref().and_then(angle_id));
+        let in_reply_to = header_value(&headers, "in-reply-to").and_then(angle_ids);
+        let references = header_value(&headers, "references").and_then(angle_ids);
         let subject = message.subject.unwrap_or_default();
         let text = match message.body {
             Some(body) => {
@@ -456,9 +473,9 @@ impl Outlook {
         Ok(Some(Email {
             provider_id: id,
             provider_thread_id: thread,
-            message_id: None,
-            in_reply_to: None,
-            references: None,
+            message_id,
+            in_reply_to,
+            references,
             folder,
             from,
             to: parties_of(message.to_recipients),
@@ -483,6 +500,44 @@ fn query_pairs(pairs: &[(&str, &str)]) -> String {
     let mut url = reqwest::Url::parse("http://localhost/").expect("a fixed address parses");
     url.query_pairs_mut().extend_pairs(pairs);
     url.query().unwrap_or("").to_string()
+}
+
+/// The value of one internet header, compared without care for its case.
+fn header_value<'a>(headers: &'a [GraphHeader], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|header| header.name.eq_ignore_ascii_case(name))
+        .map(|header| header.value.trim())
+        .filter(|value| !value.is_empty())
+}
+
+/// One Message-ID in angle brackets.
+fn angle_id(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with('<') && trimmed.ends_with('>') {
+        Some(trimmed.to_string())
+    } else {
+        Some(format!("<{trimmed}>"))
+    }
+}
+
+/// Message-IDs as an In-Reply-To or References header holds them, in angle brackets.
+fn angle_ids(text: &str) -> Option<String> {
+    let ids: Vec<String> = text
+        .split_whitespace()
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            if part.starts_with('<') && part.ends_with('>') {
+                part.to_string()
+            } else {
+                format!("<{part}>")
+            }
+        })
+        .collect();
+    (!ids.is_empty()).then(|| ids.join(" "))
 }
 
 fn party_of(recipient: GraphRecipient) -> Option<Party> {
