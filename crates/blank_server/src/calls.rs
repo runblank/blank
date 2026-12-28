@@ -95,6 +95,9 @@ pub(crate) async fn answer(
             "Your business is moving to Cloud. Try again in a moment.".to_string(),
         ));
     }
+    if crate::mail::is_call(method) {
+        return crate::mail::answer(shared, caller, method, params).await;
+    }
     match method {
         name if name == call::Team::NAME => {
             reply::<call::Team, _, _>(params, |asked: blank_protocol::TeamAsk| async move {
