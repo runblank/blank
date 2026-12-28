@@ -3528,6 +3528,8 @@ mod tests {
             refused: None,
             proof: None,
             tour: Vec::new(),
+            email: None,
+            lines: Vec::new(),
         }
     }
 

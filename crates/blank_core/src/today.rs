@@ -58,6 +58,12 @@ pub struct TodayItem {
     pub refused: Option<String>,
     /// What the row is based on.
     pub proof: Option<Proof>,
+    /// The email this row came from, for rows made from a person's own mailbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<TodayEmail>,
+    /// What each changed record says now and would become, for rows made from email.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<TodayLine>,
     /// The tour steps the row brings, in order.
     #[serde(default)]
     pub tour: Vec<TourStep>,
@@ -202,6 +208,8 @@ impl TodayItem {
             approved,
             refused,
             proof,
+            email: None,
+            lines: Vec::new(),
             tour,
         }
     }
@@ -418,6 +426,8 @@ mod tests {
                     }],
                     more: Some("8 more".to_string()),
                 }),
+                email: None,
+                lines: Vec::new(),
                 tour: Vec::new(),
             }
         );
@@ -455,6 +465,8 @@ mod tests {
                 approved: None,
                 refused: None,
                 proof: None,
+                email: None,
+                lines: Vec::new(),
                 tour: Vec::new(),
             }
         );
@@ -712,6 +724,8 @@ mod tests {
             approved: None,
             refused: None,
             proof: None,
+            email: None,
+            lines: Vec::new(),
             tour: Vec::new(),
         };
         let shown = vec![
@@ -740,6 +754,30 @@ mod tests {
             Some(ItemState::Approved)
         );
     }
+}
+
+/// The email thread a row made from email belongs to for the person reading it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodayEmail {
+    /// The id of the person's own thread.
+    pub thread: i64,
+    /// Who the newest email in the thread is from.
+    pub from: String,
+    /// The time of that email, in seconds since 1970 (UTC).
+    pub time: i64,
+}
+
+/// One record change read with the rights of the person looking at it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodayLine {
+    /// The record's name.
+    pub record: String,
+    /// The field's label.
+    pub field: String,
+    /// What the field says at this moment.
+    pub now: String,
+    /// What the field would become.
+    pub then: String,
 }
 
 /// What a row is based on, shown when the row is opened.

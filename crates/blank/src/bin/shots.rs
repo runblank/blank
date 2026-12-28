@@ -266,6 +266,8 @@ mod macos {
                     more: None,
                 }),
                 tour: Vec::new(),
+                email: None,
+                lines: Vec::new(),
             },
             TodayItem {
                 id: 2,
@@ -324,6 +326,8 @@ mod macos {
                     more: None,
                 }),
                 tour: Vec::new(),
+                email: None,
+                lines: Vec::new(),
             },
             TodayItem {
                 id: 3,
@@ -358,6 +362,8 @@ mod macos {
                     more: None,
                 }),
                 tour: Vec::new(),
+                email: None,
+                lines: Vec::new(),
             },
             TodayItem {
                 id: 4,
@@ -412,6 +418,8 @@ mod macos {
                     ),
                 }),
                 tour: Vec::new(),
+                email: None,
+                lines: Vec::new(),
             },
             TodayItem {
                 id: 5,
@@ -467,6 +475,8 @@ mod macos {
                     more: None,
                 }),
                 tour: Vec::new(),
+                email: None,
+                lines: Vec::new(),
             },
             TodayItem {
                 id: 6,
@@ -482,6 +492,8 @@ mod macos {
                 refused: None,
                 proof: None,
                 tour: Vec::new(),
+                email: None,
+                lines: Vec::new(),
             },
         ]
     }
@@ -2787,6 +2799,8 @@ mod macos {
                     refused: None,
                     proof: None,
                     tour: Vec::new(),
+                    email: None,
+                    lines: Vec::new(),
                 },
                 TodayItem {
                     id: 2,
@@ -2802,6 +2816,8 @@ mod macos {
                     refused: None,
                     proof: None,
                     tour: Vec::new(),
+                    email: None,
+                    lines: Vec::new(),
                 },
                 TodayItem {
                     id: 3,
@@ -2817,6 +2833,8 @@ mod macos {
                     refused: None,
                     proof: None,
                     tour: Vec::new(),
+                    email: None,
+                    lines: Vec::new(),
                 },
                 TodayItem {
                     id: 4,
@@ -2835,6 +2853,8 @@ mod macos {
                     ),
                     proof: None,
                     tour: Vec::new(),
+                    email: None,
+                    lines: Vec::new(),
                 },
                 TodayItem {
                     id: 5,
@@ -2851,6 +2871,8 @@ mod macos {
                     refused: None,
                     proof: None,
                     tour: Vec::new(),
+                    email: None,
+                    lines: Vec::new(),
                 },
                 TodayItem {
                     id: 6,
@@ -2866,6 +2888,8 @@ mod macos {
                     refused: None,
                     proof: None,
                     tour: Vec::new(),
+                    email: None,
+                    lines: Vec::new(),
                 },
             ])
         });
@@ -7318,6 +7342,8 @@ mod macos {
                 refused: None,
                 proof: None,
                 tour: Vec::new(),
+                email: None,
+                lines: Vec::new(),
             })
             .collect()
     }

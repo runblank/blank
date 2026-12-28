@@ -680,6 +680,8 @@ mod tests {
             refused: None,
             proof: None,
             tour,
+            email: None,
+            lines: Vec::new(),
         }
     }
 
