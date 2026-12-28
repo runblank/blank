@@ -7,7 +7,7 @@ use std::{
 
 use blank_protocol::{MailFolder, MailThreadLine, MailThreadPage, MailThreadsOf, Mailbox};
 use blank_theme::ActiveTheme;
-use blank_ui::{TextStyles, sizes::CORNER_CONTROL};
+use blank_ui::{Button, TextStyles, icons, sizes::CORNER_CONTROL};
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
@@ -157,6 +157,11 @@ impl MailView {
         self.start_reload(cx);
     }
 
+    /// Opens the writing window with an empty email.
+    fn write_new(&mut self, cx: &mut Context<Self>) {
+        cx.emit(MailViewEvent::Write(MailDraft::default()));
+    }
+
     /// One line of the thread list.
     fn render_row(&self, index: usize, now: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
         let line = self.threads.get(index)?;
@@ -278,6 +283,85 @@ impl Render for MailView {
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| elapsed.as_secs() as i64)
             .unwrap_or(0);
+        let header = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .pt(px(14.0))
+            .pb(px(8.0))
+            .pl(px(18.0))
+            .pr(px(12.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_title()
+                    .text_color(colors.ink)
+                    .child("Email"),
+            )
+            .child(
+                Button::new("mail-search-open", "")
+                    .text()
+                    .icon_only(icons::SEARCH),
+            )
+            .child(
+                Button::new("mail-new-email", "New email")
+                    .plain()
+                    .icon(icons::SQUARE_PEN)
+                    .on_click(cx.listener(|this, _, _, cx| this.write_new(cx))),
+            );
+        let mut tabs = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(19.0))
+            .px(px(18.0))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(1.0))
+                    .bg(colors.line),
+            );
+        for (index, folder, label) in [
+            (0, MailFolder::Inbox, "Inbox"),
+            (1, MailFolder::Sent, "Sent"),
+        ] {
+            let active = self.folder == folder;
+            tabs = tabs.child(
+                div()
+                    .id(("mail-tab", index as usize))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .pt(px(3.0))
+                    .pb(px(8.0))
+                    .cursor_pointer()
+                    .text_button()
+                    .text_color(if active { colors.ink } else { colors.soft })
+                    .hover(move |style| style.text_color(colors.ink))
+                    .when(active, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(px(2.0))
+                                .bg(colors.ink),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose_folder(folder, cx);
+                    }))
+                    .child(label),
+            );
+        }
         let body: AnyElement = if self.threads.is_empty() {
             div()
                 .flex()
@@ -320,16 +404,8 @@ impl Render for MailView {
                     .min_h_0()
                     .border_r_1()
                     .border_color(colors.line)
-                    .child(
-                        div()
-                            .flex_none()
-                            .pt(px(14.0))
-                            .pl(px(18.0))
-                            .pb(px(8.0))
-                            .text_title()
-                            .text_color(colors.ink)
-                            .child("Email"),
-                    )
+                    .child(header)
+                    .child(tabs)
                     .child(body),
             )
             .child(self.thread.clone())
