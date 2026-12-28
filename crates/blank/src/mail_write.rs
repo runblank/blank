@@ -303,6 +303,7 @@ impl MailWriteView {
             LongTextInput::new(window, cx)
                 .with_text(text)
                 .with_max_lines(BODY_MAX_LINES)
+                .unboxed(px(BODY_MIN_HEIGHT))
         });
         subject.update(cx, |input, cx| input.set_text(subject_text, cx));
         let mut events = Vec::new();
@@ -1086,9 +1087,8 @@ impl MailWriteView {
             div()
                 .flex()
                 .flex_col()
-                .min_h(px(BODY_MIN_HEIGHT))
                 .px(px(16.0))
-                .py(px(10.0))
+                .py(px(12.0))
                 .child(body_input),
         );
         if let Some(files) = self.files(state, cx) {
