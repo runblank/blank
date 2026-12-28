@@ -1,8 +1,8 @@
 //! Outlook's provider: Microsoft Graph with the refresh token from Microsoft sign-in.
 
 use std::{
-    collections::VecDeque,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    collections::{BTreeSet, VecDeque},
+    time::{Duration, Instant},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    Attachment, Batch, BoxFuture, Email, Error, Folder, Outgoing, OutgoingAttachment, Party, Place,
-    Provider, Sent, html_to_text,
+    Attachment, Batch, BoxFuture, Email, Error, Folder, NEWEST, Outgoing, OutgoingAttachment,
+    Party, Place, Provider, Sent, html_to_text,
 };
 
 /// The app id Blank signs in to Microsoft with. The owner fills it in.
@@ -50,6 +50,15 @@ const MESSAGE_SELECT: &str = "id,conversationId,internetMessageId,internetMessag
 parentFolderId,subject,body,from,toRecipients,ccRecipients,bccRecipients,sentDateTime,\
 receivedDateTime,isRead,hasAttachments";
 
+/// The fields a delta link keeps for each changed email.
+const DELTA_SELECT: &str = "id,receivedDateTime,conversationId";
+
+/// The most emails one delta page asks for.
+const DELTA_PAGE: &str = "500";
+
+/// The shape of a kept place, so one from an older version starts over.
+const VERSION: u8 = 2;
+
 /// Where one attachment of one email is fetched from.
 #[derive(Serialize, Deserialize)]
 struct AttachmentPlace {
@@ -64,18 +73,11 @@ pub struct KnownFolder {
     pub folder: Folder,
 }
 
-/// The folders Outlook keeps and, when known, how many emails they hold in all.
-pub struct Folders {
-    pub folders: Vec<KnownFolder>,
-    pub total: Option<u64>,
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GraphFolder {
     id: Option<String>,
     child_folder_count: Option<u32>,
-    total_item_count: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -159,14 +161,23 @@ struct MessagePage {
     delta: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize)]
 struct StoredPlace {
+    version: u8,
+    /// Emails received at or after this time belong to the first look and after.
+    cutoff: String,
+    /// Whether the first look at the mailbox has not finished yet.
+    initial: bool,
     #[serde(default)]
     folders: Vec<FolderSync>,
     #[serde(default)]
     scan: Option<ScanState>,
+    /// Provider ids of emails Blank has from the first look onwards.
     #[serde(default)]
-    total: Option<u64>,
+    known: BTreeSet<String>,
+    /// Conversations Blank has taken an email from.
+    #[serde(default)]
+    conversations: BTreeSet<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -205,16 +216,8 @@ impl FolderKind {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case")]
 enum SyncState {
-    Pass {
-        #[serde(default)]
-        next: Option<String>,
-        started: i64,
-    },
-    Prime {
-        #[serde(default)]
-        next: Option<String>,
-        started: i64,
-    },
+    /// No delta link yet: the folder's first look with the cutoff filter.
+    Prime,
     Delta {
         link: String,
     },
@@ -538,7 +541,7 @@ impl Outlook {
     }
 
     /// Lists every folder Outlook keeps, leaving out drafts, outbox, junk and Deleted Items.
-    pub async fn list_folders(&self) -> Result<Folders, Error> {
+    pub async fn list_folders(&self) -> Result<Vec<KnownFolder>, Error> {
         let inbox = self.well_known_folder("inbox").await?;
         let sent = self.well_known_folder("sentitems").await?;
         let excluded = [
@@ -550,10 +553,7 @@ impl Outlook {
         let mut queue: VecDeque<Option<String>> = VecDeque::new();
         queue.push_back(None);
         let mut discovered: Vec<GraphFolder> = Vec::new();
-        let select = query_pairs(&[
-            ("$top", "100"),
-            ("$select", "id,childFolderCount,totalItemCount"),
-        ]);
+        let select = query_pairs(&[("$top", "100"), ("$select", "id,childFolderCount")]);
         while let Some(parent) = queue.pop_front() {
             let mut url = match &parent {
                 None => format!("{}/me/mailFolders?{select}", self.graph),
@@ -596,7 +596,6 @@ impl Outlook {
             }
         }
         let mut folders = Vec::new();
-        let mut total = Some(0u64);
         for folder in discovered {
             let Some(id) = folder
                 .id
@@ -616,13 +615,9 @@ impl Outlook {
             } else {
                 Folder::Archive
             };
-            total = match (total, folder.total_item_count) {
-                (Some(sum), Some(count)) => Some(sum + count),
-                _ => None,
-            };
             folders.push(KnownFolder { id, folder: kind });
         }
-        Ok(Folders { folders, total })
+        Ok(folders)
     }
 
     /// The id of one well-known folder, when the mailbox has it.
@@ -963,86 +958,38 @@ impl Outlook {
         }
     }
 
-    /// Gives the next batch of changes from `place`. With no place it starts from the
-    /// beginning, newest emails first.
+    /// Gives the next batch of changes from `place`. With no place it starts with the newest
+    /// `NEWEST` emails and the rest of their conversations.
     pub async fn fetch_batches(&self, place: Option<&Place>) -> Result<Batch, Error> {
         let mut state = match load_place(place)? {
             Some(state) => state,
             None => self.fresh_place().await?,
         };
-        if let Some(index) = state
-            .folders
-            .iter()
-            .position(|folder| !matches!(folder.sync, SyncState::Delta { .. }))
-        {
-            let emails = self.advance_first_pass(&mut state, index).await?;
-            let more = state
-                .folders
-                .iter()
-                .any(|folder| !matches!(folder.sync, SyncState::Delta { .. }));
-            return Ok(Batch {
-                emails,
-                gone: Vec::new(),
-                place: place_of(&state)?,
-                more,
-                total: state.total,
-            });
+        if state.initial {
+            return self.first_look(&mut state).await;
         }
         if state.scan.is_none() {
             self.refresh_folders(&mut state).await?;
-            if let Some(index) = state
-                .folders
-                .iter()
-                .position(|folder| !matches!(folder.sync, SyncState::Delta { .. }))
-            {
-                let emails = self.advance_first_pass(&mut state, index).await?;
-                let more = state
-                    .folders
-                    .iter()
-                    .any(|folder| !matches!(folder.sync, SyncState::Delta { .. }));
-                return Ok(Batch {
-                    emails,
-                    gone: Vec::new(),
-                    place: place_of(&state)?,
-                    more,
-                    total: state.total,
-                });
+            if state.folders.is_empty() {
+                return batch_at(&state, Vec::new(), Vec::new(), false);
             }
             state.scan = Some(ScanState {
                 index: 0,
                 next: None,
             });
         }
-        if state.folders.is_empty() {
-            state.scan = None;
-            return Ok(Batch {
-                emails: Vec::new(),
-                gone: Vec::new(),
-                place: place_of(&state)?,
-                more: false,
-                total: state.total,
-            });
-        }
         let (emails, gone) = self.advance_delta(&mut state).await?;
         let more = state.scan.is_some();
-        Ok(Batch {
-            emails,
-            gone,
-            place: place_of(&state)?,
-            more,
-            total: state.total,
-        })
+        batch_at(&state, emails, gone, more)
     }
 
     /// Finds folders that were made since the last look and drops ones that are gone.
     async fn refresh_folders(&self, state: &mut StoredPlace) -> Result<(), Error> {
         let listed = self.list_folders().await?;
-        let now = now_secs();
-        state.total = listed.total;
         state
             .folders
-            .retain(|folder| listed.folders.iter().any(|known| known.id == folder.id));
-        for known in listed.folders {
+            .retain(|folder| listed.iter().any(|known| known.id == folder.id));
+        for known in listed {
             if let Some(existing) = state
                 .folders
                 .iter_mut()
@@ -1053,11 +1000,249 @@ impl Outlook {
                 state.folders.push(FolderSync {
                     id: known.id,
                     folder: FolderKind::of(known.folder),
-                    sync: SyncState::Pass {
-                        next: None,
-                        started: now,
-                    },
+                    sync: SyncState::Prime,
                 });
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads the newest emails of the whole mailbox and answers the time of the `NEWEST`
+    /// newest among the folders Blank keeps.
+    async fn newest_cutoff(&self, folders: &[KnownFolder]) -> Result<String, Error> {
+        let kept: BTreeSet<&str> = folders.iter().map(|folder| folder.id.as_str()).collect();
+        let mut times = Vec::new();
+        let top = NEWEST.to_string();
+        let mut url = format!(
+            "{}/me/messages?{}",
+            self.graph,
+            query_pairs(&[
+                ("$top", top.as_str()),
+                ("$orderby", "receivedDateTime desc"),
+                ("$select", "receivedDateTime,parentFolderId"),
+            ])
+        );
+        loop {
+            let response = self
+                .graph(Method::GET, &url, &[("Prefer", PREFER_ID)], None)
+                .await?;
+            let status = response.status();
+            if !status.is_success() {
+                return Err(answer_error(status));
+            }
+            let page: MessagePage = response.json().await.map_err(|_| bad_answer())?;
+            let before = page.value.len();
+            for item in page.value {
+                if times.len() >= NEWEST {
+                    break;
+                }
+                let parent = item.get("parentFolderId").and_then(|value| value.as_str());
+                if !parent.is_some_and(|parent| kept.contains(parent.trim())) {
+                    continue;
+                }
+                if let Some(received) = item
+                    .get("receivedDateTime")
+                    .and_then(|value| value.as_str())
+                {
+                    times.push(received.to_string());
+                }
+            }
+            if times.len() >= NEWEST {
+                break;
+            }
+            match page.next {
+                Some(next) if before > 0 => url = next,
+                _ => break,
+            }
+        }
+        if times.len() >= NEWEST {
+            Ok(times[NEWEST - 1].clone())
+        } else if let Some(oldest) = times.last() {
+            Ok(oldest.clone())
+        } else {
+            Ok("1970-01-01T00:00:00Z".to_string())
+        }
+    }
+
+    /// The place a mailbox starts from: every folder Blank keeps and the cutoff of its
+    /// newest `NEWEST` emails.
+    async fn fresh_place(&self) -> Result<StoredPlace, Error> {
+        let listed = self.list_folders().await?;
+        let cutoff = self.newest_cutoff(&listed).await?;
+        let folders = listed
+            .into_iter()
+            .map(|known| FolderSync {
+                id: known.id,
+                folder: FolderKind::of(known.folder),
+                sync: SyncState::Prime,
+            })
+            .collect();
+        Ok(StoredPlace {
+            version: VERSION,
+            cutoff,
+            initial: true,
+            folders,
+            scan: None,
+            known: BTreeSet::new(),
+            conversations: BTreeSet::new(),
+        })
+    }
+
+    /// The first look at a mailbox: its newest emails, with the conversations they are in.
+    async fn first_look(&self, state: &mut StoredPlace) -> Result<Batch, Error> {
+        let cutoff = state.cutoff.clone();
+        let mut seen = BTreeSet::new();
+        let mut emails = Vec::new();
+        let mut expand = BTreeSet::new();
+        for index in 0..state.folders.len() {
+            let folder_id = state.folders[index].id.clone();
+            let folder = state.folders[index].folder.to_folder();
+            let mut next = None;
+            loop {
+                let url = match next {
+                    Some(next) => next,
+                    None => delta_url(&self.graph, &folder_id, &cutoff),
+                };
+                let response = self
+                    .graph(Method::GET, &url, &[("Prefer", PREFER_MESSAGE)], None)
+                    .await?;
+                let status = response.status();
+                if status == StatusCode::GONE {
+                    return Err(Error::PlaceTooOld);
+                }
+                if !status.is_success() {
+                    return Err(answer_error(status));
+                }
+                let page: MessagePage = response.json().await.map_err(|_| bad_answer())?;
+                for item in page.value {
+                    if item.get("@removed").is_some() {
+                        continue;
+                    }
+                    let Some(id) = message_id_of(&item) else {
+                        continue;
+                    };
+                    let received = item
+                        .get("receivedDateTime")
+                        .and_then(|value| value.as_str());
+                    if !on_or_after(received, &cutoff) {
+                        continue;
+                    }
+                    if state.known.contains(&id) || !seen.insert(id.clone()) {
+                        continue;
+                    }
+                    match self.fetch_message(&id, folder).await {
+                        Ok(Some(email)) => {
+                            state.known.insert(id);
+                            state.conversations.insert(email.provider_thread_id.clone());
+                            expand.insert(email.provider_thread_id.clone());
+                            emails.push(email);
+                        }
+                        Ok(None) => {
+                            seen.remove(&id);
+                        }
+                        Err(
+                            error @ (Error::Refused
+                            | Error::Unreachable
+                            | Error::PlaceTooOld
+                            | Error::MaybeSent),
+                        ) => return Err(error),
+                        Err(_) => {
+                            seen.remove(&id);
+                        }
+                    }
+                }
+                if let Some(link) = page.next {
+                    next = Some(link);
+                } else if let Some(link) = page.delta {
+                    state.folders[index].sync = SyncState::Delta { link };
+                    break;
+                } else {
+                    return Err(bad_answer());
+                }
+            }
+        }
+        for conversation in expand {
+            self.add_conversation(state, &conversation, &mut seen, &mut emails)
+                .await?;
+        }
+        state.initial = false;
+        batch_at(state, emails, Vec::new(), false)
+    }
+
+    /// Adds the emails of one conversation that Blank does not have yet, from any folder
+    /// Blank keeps.
+    async fn add_conversation(
+        &self,
+        state: &mut StoredPlace,
+        conversation: &str,
+        seen: &mut BTreeSet<String>,
+        emails: &mut Vec<Email>,
+    ) -> Result<(), Error> {
+        let filter = format!("conversationId eq '{}'", conversation.replace('\'', "''"));
+        let mut url = format!(
+            "{}/me/messages?{}",
+            self.graph,
+            query_pairs(&[
+                ("$top", "100"),
+                ("$select", "id,parentFolderId"),
+                ("$filter", filter.as_str()),
+            ])
+        );
+        let folders: Vec<(String, FolderKind)> = state
+            .folders
+            .iter()
+            .map(|folder| (folder.id.clone(), folder.folder))
+            .collect();
+        loop {
+            let response = self
+                .graph(Method::GET, &url, &[("Prefer", PREFER_ID)], None)
+                .await?;
+            let status = response.status();
+            if !status.is_success() {
+                return Err(answer_error(status));
+            }
+            let page: MessagePage = response.json().await.map_err(|_| bad_answer())?;
+            for item in page.value {
+                let Some(id) = message_id_of(&item) else {
+                    continue;
+                };
+                if state.known.contains(&id) || seen.contains(&id) {
+                    continue;
+                }
+                let Some(parent) = item
+                    .get("parentFolderId")
+                    .and_then(|value| value.as_str())
+                    .map(str::trim)
+                else {
+                    continue;
+                };
+                let Some((_, folder)) = folders.iter().find(|(folder, _)| folder == parent) else {
+                    continue;
+                };
+                seen.insert(id.clone());
+                match self.fetch_message(&id, folder.to_folder()).await {
+                    Ok(Some(email)) => {
+                        state.known.insert(id);
+                        state.conversations.insert(conversation.to_string());
+                        emails.push(email);
+                    }
+                    Ok(None) => {
+                        seen.remove(&id);
+                    }
+                    Err(
+                        error @ (Error::Refused
+                        | Error::Unreachable
+                        | Error::PlaceTooOld
+                        | Error::MaybeSent),
+                    ) => return Err(error),
+                    Err(_) => {
+                        seen.remove(&id);
+                    }
+                }
+            }
+            match page.next {
+                Some(next) => url = next,
+                None => break,
             }
         }
         Ok(())
@@ -1078,16 +1263,26 @@ impl Outlook {
         }
         let next = scan.next.clone();
         let folder_kind = state.folders[index].folder;
-        let link = match &state.folders[index].sync {
-            SyncState::Delta { link } => link.clone(),
-            _ => return Err(bad_answer()),
+        let cutoff = state.cutoff.clone();
+        let mut prime = false;
+        let url = match (&state.folders[index].sync, next) {
+            (SyncState::Delta { .. }, Some(next)) => next,
+            (SyncState::Delta { link }, None) => link.clone(),
+            (SyncState::Prime, Some(next)) => {
+                prime = true;
+                next
+            }
+            (SyncState::Prime, None) => {
+                prime = true;
+                let folder_id = state.folders[index].id.clone();
+                delta_url(&self.graph, &folder_id, &cutoff)
+            }
         };
-        let known: Vec<(String, FolderKind)> = state
+        let folders: Vec<(String, FolderKind)> = state
             .folders
             .iter()
             .map(|folder| (folder.id.clone(), folder.folder))
             .collect();
-        let url = next.unwrap_or(link);
         let response = self
             .graph(Method::GET, &url, &[("Prefer", PREFER_MESSAGE)], None)
             .await?;
@@ -1101,20 +1296,28 @@ impl Outlook {
         let page: MessagePage = response.json().await.map_err(|_| bad_answer())?;
         let mut emails = Vec::new();
         let mut gone = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut expand = BTreeSet::new();
         for item in page.value {
             if item.get("@removed").is_some() {
-                let Some(id) = item
-                    .get("id")
-                    .and_then(|value| value.as_str())
-                    .map(str::trim)
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_string)
-                else {
+                let Some(id) = message_id_of(&item) else {
                     continue;
                 };
-                match self.resolve_removed(&id, &known).await {
-                    Ok(Resolved::Email(email)) => emails.push(*email),
-                    Ok(Resolved::Gone(id)) => gone.push(id),
+                if !state.known.contains(&id) {
+                    continue;
+                }
+                match self.resolve_removed(&id, &folders).await {
+                    Ok(Resolved::Email(email)) => {
+                        if seen.insert(email.provider_id.clone()) {
+                            emails.push(*email);
+                        }
+                    }
+                    Ok(Resolved::Gone(id)) => {
+                        state.known.remove(&id);
+                        if seen.insert(id.clone()) {
+                            gone.push(id);
+                        }
+                    }
                     Ok(Resolved::Skip) => {}
                     Err(error @ (Error::Refused | Error::Unreachable | Error::PlaceTooOld)) => {
                         return Err(error);
@@ -1123,28 +1326,49 @@ impl Outlook {
                 }
                 continue;
             }
-            let Some(id) = item
-                .get("id")
-                .and_then(|value| value.as_str())
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .map(str::to_string)
-            else {
+            let Some(id) = message_id_of(&item) else {
                 continue;
             };
+            let received = item
+                .get("receivedDateTime")
+                .and_then(|value| value.as_str());
+            let in_window = on_or_after(received, &cutoff);
+            let known = state.known.contains(&id);
+            if prime && (known || !in_window) {
+                continue;
+            }
+            let conversation = item.get("conversationId").and_then(|value| value.as_str());
+            let in_known_conversation =
+                conversation.is_some_and(|conversation| state.conversations.contains(conversation));
+            if !known && !in_window && !in_known_conversation {
+                continue;
+            }
+            if seen.contains(&id) {
+                continue;
+            }
             match self.fetch_message(&id, folder_kind.to_folder()).await {
-                Ok(Some(email)) => emails.push(email),
+                Ok(Some(email)) => {
+                    seen.insert(id.clone());
+                    state.known.insert(id);
+                    state.conversations.insert(email.provider_thread_id.clone());
+                    if !known {
+                        expand.insert(email.provider_thread_id.clone());
+                    }
+                    emails.push(email);
+                }
                 Ok(None) => {}
                 Err(
                     error @ (Error::Refused
                     | Error::Unreachable
                     | Error::PlaceTooOld
                     | Error::MaybeSent),
-                ) => {
-                    return Err(error);
-                }
+                ) => return Err(error),
                 Err(_) => {}
             }
+        }
+        for conversation in expand {
+            self.add_conversation(state, &conversation, &mut seen, &mut emails)
+                .await?;
         }
         let len = state.folders.len();
         if let Some(next) = page.next {
@@ -1207,147 +1431,6 @@ impl Outlook {
             Err(error @ (Error::Refused | Error::Unreachable | Error::PlaceTooOld)) => Err(error),
             Err(_) => Ok(Resolved::Skip),
         }
-    }
-
-    /// The place a mailbox starts from: every folder Blank keeps, newest first.
-    async fn fresh_place(&self) -> Result<StoredPlace, Error> {
-        let listed = self.list_folders().await?;
-        let started = now_secs();
-        let folders = listed
-            .folders
-            .into_iter()
-            .map(|known| FolderSync {
-                id: known.id,
-                folder: FolderKind::of(known.folder),
-                sync: SyncState::Pass {
-                    next: None,
-                    started,
-                },
-            })
-            .collect();
-        Ok(StoredPlace {
-            folders,
-            scan: None,
-            total: listed.total,
-        })
-    }
-
-    /// Moves the first pass of one folder on by one page of emails.
-    async fn advance_first_pass(
-        &self,
-        state: &mut StoredPlace,
-        index: usize,
-    ) -> Result<Vec<Email>, Error> {
-        let folder_id = state.folders[index].id.clone();
-        let folder = state.folders[index].folder.to_folder();
-        let stage = state.folders[index].sync.clone();
-        let mut emails = Vec::new();
-        match stage {
-            SyncState::Pass { next, started } => {
-                let url = match next {
-                    Some(next) => next,
-                    None => format!(
-                        "{}/me/mailFolders/{}/messages?{}",
-                        self.graph,
-                        encode_segment(&folder_id),
-                        query_pairs(&[
-                            ("$top", "50"),
-                            ("$orderby", "receivedDateTime desc"),
-                            ("$select", MESSAGE_SELECT),
-                        ])
-                    ),
-                };
-                let response = self
-                    .graph(Method::GET, &url, &[("Prefer", PREFER_MESSAGE)], None)
-                    .await?;
-                if !response.status().is_success() {
-                    return Err(answer_error(response.status()));
-                }
-                let page: MessagePage = response.json().await.map_err(|_| bad_answer())?;
-                for item in page.value {
-                    if item.get("@removed").is_some() {
-                        continue;
-                    }
-                    if let Some(email) = self.email_of_item(item, folder).await? {
-                        emails.push(email);
-                    }
-                }
-                state.folders[index].sync = match page.next {
-                    Some(next) => SyncState::Pass {
-                        next: Some(next),
-                        started,
-                    },
-                    None => SyncState::Prime {
-                        next: None,
-                        started,
-                    },
-                };
-            }
-            SyncState::Prime { next, started } => {
-                let url = match next {
-                    Some(next) => next,
-                    None => format!(
-                        "{}/me/mailFolders/{}/messages/delta?{}",
-                        self.graph,
-                        encode_segment(&folder_id),
-                        query_pairs(&[("$top", "500"), ("$select", "id,lastModifiedDateTime"),])
-                    ),
-                };
-                let response = self
-                    .graph(Method::GET, &url, &[("Prefer", PREFER_ID)], None)
-                    .await?;
-                let status = response.status();
-                if status == StatusCode::GONE {
-                    return Err(Error::PlaceTooOld);
-                }
-                if !status.is_success() {
-                    return Err(answer_error(status));
-                }
-                let page: MessagePage = response.json().await.map_err(|_| bad_answer())?;
-                for item in page.value {
-                    if item.get("@removed").is_some() {
-                        continue;
-                    }
-                    let Some(id) = item
-                        .get("id")
-                        .and_then(|value| value.as_str())
-                        .map(str::trim)
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_string)
-                    else {
-                        continue;
-                    };
-                    let changed = item
-                        .get("lastModifiedDateTime")
-                        .and_then(|value| value.as_str())
-                        .and_then(parse_graph_time)
-                        .unwrap_or(i64::MAX);
-                    if changed < started {
-                        continue;
-                    }
-                    match self.fetch_message(&id, folder).await {
-                        Ok(Some(email)) => emails.push(email),
-                        Ok(None) => {}
-                        Err(error @ (Error::Refused | Error::Unreachable | Error::PlaceTooOld)) => {
-                            return Err(error);
-                        }
-                        Err(_) => {}
-                    }
-                }
-                state.folders[index].sync = if let Some(next) = page.next {
-                    SyncState::Prime {
-                        next: Some(next),
-                        started,
-                    }
-                } else if let Some(link) = page.delta {
-                    SyncState::Delta { link }
-                } else {
-                    return Err(bad_answer());
-                };
-            }
-            SyncState::Delta { .. } => {}
-        }
-        Ok(emails)
     }
 
     /// Fetches one email by its provider id, as it stands in `folder`.
@@ -1513,6 +1596,54 @@ impl Outlook {
     }
 }
 
+/// A batch that carries the place it goes on from and no total.
+fn batch_at(
+    state: &StoredPlace,
+    emails: Vec<Email>,
+    gone: Vec<String>,
+    more: bool,
+) -> Result<Batch, Error> {
+    Ok(Batch {
+        emails,
+        gone,
+        place: place_of(state)?,
+        more,
+        total: None,
+    })
+}
+
+/// The first delta call for one folder, keeping only emails newer than the cutoff.
+fn delta_url(graph: &str, folder_id: &str, cutoff: &str) -> String {
+    let filter = format!("receivedDateTime ge {cutoff}");
+    format!(
+        "{}/me/mailFolders/{}/messages/delta?{}",
+        graph,
+        encode_segment(folder_id),
+        query_pairs(&[
+            ("$top", DELTA_PAGE),
+            ("$select", DELTA_SELECT),
+            ("$filter", filter.as_str()),
+        ])
+    )
+}
+
+/// The provider id of a message in a Graph answer, when it has one.
+fn message_id_of(item: &serde_json::Value) -> Option<String> {
+    item.get("id")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
+/// Whether a Graph time is at or after the cutoff time.
+fn on_or_after(received: Option<&str>, cutoff: &str) -> bool {
+    let (Some(received), Some(cutoff_time)) = (received, parse_graph_time(cutoff)) else {
+        return false;
+    };
+    parse_graph_time(received).is_some_and(|time| time >= cutoff_time)
+}
+
 /// The place a mailbox's next fetch goes on from, or starts from when it was not kept.
 fn load_place(place: Option<&Place>) -> Result<Option<StoredPlace>, Error> {
     let Some(place) = place else {
@@ -1521,9 +1652,12 @@ fn load_place(place: Option<&Place>) -> Result<Option<StoredPlace>, Error> {
     if place.0.is_null() || place.0.as_object().is_some_and(|object| object.is_empty()) {
         return Ok(None);
     }
-    serde_json::from_value(place.0.clone())
-        .map(Some)
-        .map_err(|_| Error::PlaceTooOld)
+    let state: StoredPlace =
+        serde_json::from_value(place.0.clone()).map_err(|_| Error::PlaceTooOld)?;
+    if state.version != VERSION {
+        return Err(Error::PlaceTooOld);
+    }
+    Ok(Some(state))
 }
 
 /// The place a mailbox's next fetch goes on from.
@@ -1531,14 +1665,6 @@ fn place_of(state: &StoredPlace) -> Result<Place, Error> {
     serde_json::to_value(state)
         .map(Place)
         .map_err(|_| Error::Other("the mail place could not be kept".to_string()))
-}
-
-/// The wall clock's time now, in seconds since 1970 (UTC).
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|since| since.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 impl Provider for Outlook {
