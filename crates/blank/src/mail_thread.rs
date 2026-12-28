@@ -10,7 +10,7 @@ use blank_protocol::{
     MailThreadOf, Mailbox,
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles, Toast, ToastHolder, ToastTone, TooltipExt, icons};
+use blank_ui::{Button, Scrollbar, TextStyles, Toast, ToastHolder, ToastTone, TooltipExt, icons};
 use gpui::{
     App, Context, Entity, EventEmitter, IntoElement, Render, ScrollHandle, Subscription, Window,
     div, prelude::*, px,
@@ -701,6 +701,18 @@ impl Render for MailThreadView {
                                     .left(px(16.0))
                                     .right(px(16.0))
                                     .child(self.toasts.clone()),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .right_0()
+                                    .top_0()
+                                    .bottom_0()
+                                    .w(px(10.0))
+                                    .child(Scrollbar::vertical(
+                                        "mail-thread-scrollbar",
+                                        &self.scroll,
+                                    )),
                             ),
                     )
                     .child(
