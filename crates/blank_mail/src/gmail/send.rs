@@ -49,7 +49,7 @@ impl Gmail {
 impl Gmail {
     pub(super) fn build_message(&self, email: &Outgoing) -> Result<Message, Error> {
         let mut builder = Message::builder()
-            .from(mailbox(None, &self.address)?)
+            .from(mailbox(email.from_name.as_deref(), &self.address)?)
             .subject(email.subject.clone())
             .message_id(Some(email.message_id.clone()));
         for party in &email.to {

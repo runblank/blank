@@ -112,6 +112,8 @@ pub struct Outgoing {
     pub to: Vec<Party>,
     pub cc: Vec<Party>,
     pub bcc: Vec<Party>,
+    /// The name beside the person's own address in `From`, when one was given.
+    pub from_name: Option<String>,
     pub subject: String,
     pub text: String,
     pub attachments: Vec<OutgoingAttachment>,
