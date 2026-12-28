@@ -10,7 +10,7 @@ use blank_ui::{
 };
 use gpui::{
     Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement,
-    Render, ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
+    Render, ScrollHandle, SharedString, Stateful, Subscription, Window, div, point, prelude::*, px,
 };
 
 use crate::ai_logo::ai_logo;
@@ -19,9 +19,13 @@ use crate::restore::DataState;
 use crate::store::Store;
 use crate::update::{UpdatePhase, UpdateStatus};
 
-/// The width of the column every Settings row's label fills, wide enough for the longest
-/// label Settings has.
-const LABEL_COLUMN_WIDTH: f32 = 52.0;
+/// The width of the Settings side list, and the narrowest it may shrink to in a narrow
+/// window.
+const SIDE_WIDTH: f32 = 216.0;
+const SIDE_MIN_WIDTH: f32 = 120.0;
+
+/// The widest a part's column of rows gets.
+const COLUMN_WIDTH: f32 = 560.0;
 
 /// A part of setting the AI up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,6 +187,24 @@ impl SettingsPart {
             Self::Data => "Your data",
             Self::About => "About",
         }
+    }
+
+    /// Which group of the side list the part belongs to. A line sits between groups only when
+    /// a part shows on both sides of it.
+    fn group(self) -> u8 {
+        match self {
+            Self::Account | Self::Email | Self::Look => 0,
+            Self::Ai | Self::Plan | Self::People | Self::Data => 1,
+            Self::About => 2,
+        }
+    }
+
+    /// The part's place in [`SettingsPart::ALL`].
+    fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|part| *part == self)
+            .unwrap_or_default()
     }
 }
 
@@ -403,7 +425,8 @@ pub struct SettingsView {
     /// The part Settings was opened on, while it waits to show.
     opening: Option<SettingsPart>,
     values: SettingsValues,
-    scroll: ScrollHandle,
+    side_scroll: ScrollHandle,
+    part_scroll: ScrollHandle,
     /// The server's choices for the AI, once they have been read.
     choices: Option<SettingsChoices>,
     /// The choice sent to the server and not answered yet.
@@ -500,7 +523,8 @@ impl SettingsView {
                 cancelling: false,
                 update: UpdateStatus::default(),
             },
-            scroll: ScrollHandle::new(),
+            side_scroll: ScrollHandle::new(),
+            part_scroll: ScrollHandle::new(),
             choices: None,
             saving: None,
             failed: None,
@@ -581,6 +605,7 @@ impl SettingsView {
         self.shown_part = chosen;
         self.opening = opening;
         if changed {
+            self.part_scroll.set_offset(point(px(0.0), px(0.0)));
             cx.notify();
         }
     }
@@ -589,6 +614,18 @@ impl SettingsView {
     pub fn open_on(&mut self, part: SettingsPart, cx: &mut Context<Self>) {
         self.opening = Some(part);
         self.sync_chosen(cx);
+    }
+
+    /// Chooses the part shown, when it has something to show.
+    fn choose_part(&mut self, part: SettingsPart, cx: &mut Context<Self>) {
+        if self.part_available(part) {
+            self.opening = None;
+            if self.shown_part != part {
+                self.shown_part = part;
+                self.part_scroll.set_offset(point(px(0.0), px(0.0)));
+            }
+            cx.notify();
+        }
     }
 
     /// Shows freshly given values.
@@ -728,7 +765,7 @@ impl SettingsView {
         let colors = cx.theme().colors;
         let field = div()
             .flex_none()
-            .w(px(260.0))
+            .w(px(200.0))
             .h(px(sizes::CONTROL_HEIGHT))
             .px(px(9.0))
             .flex()
@@ -741,10 +778,17 @@ impl SettingsView {
         Some(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap(px(16.0))
+                .gap(px(12.0))
                 .mt(px(12.0))
-                .child(self.choice_row_label("Code", cx))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child("Code"),
+                )
                 .child(field)
                 .child(self.continue_button(cx)),
         )
@@ -1072,57 +1116,42 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The box of a Settings row that shows a label and its choices. Its room above and
-    /// below is equal, so a single-line row stands 68 pt tall and the second line of Effort
-    /// makes that row taller by itself.
-    fn choice_row_base(&self, cx: &mut Context<Self>) -> Div {
+    /// One Settings row: its words on the left, its control on the right, with a line above.
+    fn setting_row(cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         div()
             .flex_none()
             .flex()
-            .items_start()
-            .gap(px(24.0))
-            .min_h(px(68.0))
-            .py(px(17.5))
-            .px(px(26.0))
-            .border_b_1()
+            .items_center()
+            .gap(px(20.0))
+            .min_h(px(32.0))
+            .py(px(14.0))
+            .border_t_1()
             .border_color(colors.line)
     }
 
-    /// The strong label at the left of a Settings row, filling one fixed column so every
-    /// row's value starts at the same line. Its top margin drops it onto the first line of a
-    /// value block beside it.
-    fn choice_row_label(&self, label: &str, cx: &mut Context<Self>) -> Div {
+    /// The words at the left of a row: a title and, when there is one, a line under it.
+    fn setting_words(
+        title: impl Into<String>,
+        line: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let colors = cx.theme().colors;
-        div()
-            .flex_none()
-            .w(px(LABEL_COLUMN_WIDTH))
-            .whitespace_nowrap()
-            .mt(px(5.0))
-            .text_body()
-            .text_color(colors.soft)
-            .child(label.to_string())
+        let mut words = div().flex().flex_col().flex_1().min_w_0().child(
+            div()
+                .text_strong()
+                .text_color(colors.ink)
+                .child(title.into()),
+        );
+        if let Some(line) = line {
+            words = words.child(div().text_body().text_color(colors.soft).child(line));
+        }
+        words
     }
 
-    /// A part heading above a group of Settings rows.
-    fn part_heading(&self, title: &str, cx: &mut Context<Self>) -> Div {
-        let colors = cx.theme().colors;
-        div()
-            .flex_none()
-            .flex()
-            .items_baseline()
-            .pt(px(16.0))
-            .px(px(26.0))
-            .pb(px(8.0))
-            .border_b_1()
-            .border_color(colors.line)
-            .child(
-                div()
-                    .text_meta()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(colors.soft)
-                    .child(title.to_string()),
-            )
+    /// The buttons at the right of a row.
+    fn row_actions() -> Div {
+        div().flex().flex_none().items_center().gap(px(8.0))
     }
 
     /// The red line under a row whose save was refused.
@@ -1239,59 +1268,39 @@ impl SettingsView {
         });
     }
 
-    /// A choice row inside the block of the AI in use, lined up under its name. When the
-    /// controls do not fit beside the label, they wrap onto the next line.
-    fn ai_choice_row(&self) -> Div {
-        div()
-            .flex()
-            .flex_wrap()
-            .items_start()
-            .gap_x(px(24.0))
-            .gap_y(px(8.0))
-            .pt(px(14.0))
-    }
-
     /// The `Model` row: the AI's own choice first, then each model it offers.
     fn model_row(&self, cx: &mut Context<Self>) -> Div {
         let Some(model) = &self.model else {
             return div();
         };
-        let mut content = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(4.0))
-            .child(div().flex_none().w(px(220.0)).child(model.clone()));
+        let mut words = Self::setting_words("Model", None, cx);
         if self.failed == Some(ChoiceRow::Model) {
-            content = content.child(self.save_failed_line(cx));
+            words = words.child(self.save_failed_line(cx));
         }
-        self.ai_choice_row()
-            .child(self.choice_row_label("Model", cx))
-            .child(content)
+        Self::setting_row(cx)
+            .pl(px(32.0))
+            .child(words)
+            .child(div().flex_none().w(px(220.0)).child(model.clone()))
     }
 
-    /// The model and effort choices inside the block of the AI in use, when there are any.
-    fn ai_choices(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let choices = self.choices.as_ref()?;
-        let show_model = !choices.models.is_empty();
-        let show_effort = !choices.efforts.is_empty();
-        if !show_model && !show_effort {
-            return None;
+    /// The model and effort rows under the AI in use, when there are any.
+    fn ai_choices(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(choices) = self.choices.as_ref() else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        if !choices.models.is_empty() {
+            rows.push(self.model_row(cx));
         }
-        let mut block = div().flex().flex_col().pb(px(14.0));
-        if show_model {
-            block = block.child(self.model_row(cx));
+        if !choices.efforts.is_empty() {
+            rows.push(self.effort_row(cx));
         }
-        if show_effort {
-            block = block.child(self.effort_row(cx));
-        }
-        Some(block)
+        rows
     }
 
-    /// The `Plan` heading and row: what Cloud holds for somebody who pays, or the free
-    /// plan with its upgrade when prices are known.
+    /// The `Plan` row: what Cloud holds for somebody who pays, or the free plan with its
+    /// upgrade when prices are known.
     fn plan_section(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let colors = cx.theme().colors;
         if self.paid_cloud {
             let plan = self.cloud_plan?;
             let (line, button) = match plan {
@@ -1306,54 +1315,27 @@ impl SettingsView {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenCloud))),
                 ),
             };
-            let words = div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_strong().text_color(colors.ink).child("Cloud"))
-                .child(div().text_body().text_color(colors.soft).child(line));
             return Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(self.part_heading("Plan", cx))
-                    .child(
-                        self.choice_row_base(cx)
-                            .child(words)
-                            .child(div().flex_none().child(button)),
-                    ),
+                Self::setting_row(cx)
+                    .child(Self::setting_words("Cloud", Some(line.to_string()), cx))
+                    .child(Self::row_actions().child(button)),
             );
         }
         self.values.prices?;
-        let words = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .child(div().text_strong().text_color(colors.ink).child("Free"))
-            .child(
-                div()
-                    .text_body()
-                    .text_color(colors.soft)
-                    .child("One person, on this computer."),
-            );
         let upgrade = Button::new("settings-upgrade", "Upgrade")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Upgrade)));
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .child(self.part_heading("Plan", cx))
-                .child(
-                    self.choice_row_base(cx)
-                        .child(words)
-                        .child(div().flex_none().child(upgrade)),
-                ),
+            Self::setting_row(cx)
+                .child(Self::setting_words(
+                    "Free",
+                    Some("One person, on this computer.".to_string()),
+                    cx,
+                ))
+                .child(Self::row_actions().child(upgrade)),
         )
     }
 
-    /// The `Your data` heading and row, while the business is on this computer.
+    /// The `Your data` row, while the business is on this computer.
     fn data_section(&self, cx: &mut Context<Self>) -> Option<Div> {
         let data = self.data.as_ref()?;
         let colors = cx.theme().colors;
@@ -1361,54 +1343,33 @@ impl SettingsView {
             .plain()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenCopy)));
         let row = match data {
-            DataState::Idle => self
-                .choice_row_base(cx)
+            DataState::Idle => Self::setting_row(cx)
+                .child(Self::setting_words(
+                    "Open a copy",
+                    Some("A copy you exported from Cloud opens here.".to_string()),
+                    cx,
+                ))
+                .child(Self::row_actions().child(open_copy)),
+            DataState::Asking { file } => Self::setting_row(cx)
+                .child(Self::setting_words(
+                    format!("Open \"{file}\"?"),
+                    Some("What is in Blank now is kept in a folder on this computer.".to_string()),
+                    cx,
+                ))
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .text_body()
-                        .text_color(colors.soft)
-                        .child("A copy you exported from Cloud opens here."),
-                )
-                .child(div().flex_none().child(open_copy)),
-            DataState::Asking { file } => self
-                .choice_row_base(cx)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .text_body()
-                        .text_color(colors.ink)
-                        .child(format!(
-                            "Open \"{file}\"? What is in Blank now is kept in a folder on this computer."
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            Button::new("settings-copy-confirm", "Open")
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    cx.emit(SettingsEvent::ConfirmCopy)
-                                })),
-                        )
+                    Self::row_actions()
+                        .child(Button::new("settings-copy-confirm", "Open").on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ConfirmCopy)),
+                        ))
                         .child(
                             Button::new("settings-copy-cancel", "Cancel")
                                 .plain()
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    cx.emit(SettingsEvent::CancelCopy)
-                                })),
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CancelCopy)),
+                                ),
                         ),
                 ),
-            DataState::Opening => self.choice_row_base(cx).child(
+            DataState::Opening => Self::setting_row(cx).child(
                 div()
                     .flex()
                     .flex_1()
@@ -1420,7 +1381,7 @@ impl SettingsView {
                     .child("Opening the copy."),
             ),
             DataState::Problem(problem) => {
-                let mut row = self.choice_row_base(cx).child(
+                let mut row = Self::setting_row(cx).child(
                     div()
                         .flex()
                         .flex_1()
@@ -1430,50 +1391,43 @@ impl SettingsView {
                         .child(problem.words()),
                 );
                 if matches!(problem, crate::restore::CopyProblem::Newer) {
-                    row = row.child(div().flex_none().child(self.check_for_updates_button(cx)));
+                    row = row.child(Self::row_actions().child(self.check_for_updates_button(cx)));
                 } else {
-                    row = row.child(div().flex_none().child(open_copy));
+                    row = row.child(Self::row_actions().child(open_copy));
                 }
                 row
             }
         };
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .child(self.part_heading("Your data", cx))
-                .child(row),
-        )
+        Some(row)
     }
 
-    /// The `Your email` section: the mailbox's address and `Disconnect`, or the question
-    /// that asks once before disconnecting it.
+    /// The mailbox's address and `Disconnect`, or the question that asks once before
+    /// disconnecting it.
     fn mail_section(&self, cx: &mut Context<Self>) -> Option<Div> {
         let Some(Mailbox::Connected { kind, address, .. }) = &self.mail else {
             return None;
         };
-        let colors = cx.theme().colors;
+        let kind_word = match kind {
+            MailKind::Gmail => "Gmail",
+            MailKind::Outlook => "Outlook",
+        };
         let row = if self.disconnect_asking {
-            let words = match kind {
-                MailKind::Gmail => "Disconnect this mailbox? Your email stays in Gmail.",
-                MailKind::Outlook => "Disconnect this mailbox? Your email stays in Outlook.",
-            };
-            self.choice_row_base(cx)
-                .items_center()
+            Self::setting_row(cx)
+                .child(Self::setting_words(
+                    "Disconnect this mailbox?",
+                    Some(format!("Your email stays in {kind_word}.")),
+                    cx,
+                ))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_body()
-                        .text_color(colors.ink)
-                        .child(words),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(8.0))
+                    Self::row_actions()
+                        .child(
+                            Button::new("settings-mail-disconnect-no", "Cancel")
+                                .plain()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.disconnect_asking = false;
+                                    cx.notify();
+                                })),
+                        )
                         .child(
                             Button::new("settings-mail-disconnect-yes", "Disconnect")
                                 .danger()
@@ -1482,30 +1436,17 @@ impl SettingsView {
                                     cx.emit(SettingsEvent::DisconnectMail);
                                     cx.notify();
                                 })),
-                        )
-                        .child(
-                            Button::new("settings-mail-disconnect-no", "Cancel")
-                                .quiet()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.disconnect_asking = false;
-                                    cx.notify();
-                                })),
                         ),
                 )
         } else {
-            self.choice_row_base(cx)
-                .items_center()
+            Self::setting_row(cx)
+                .child(Self::setting_words(
+                    address.clone(),
+                    Some(kind_word.to_string()),
+                    cx,
+                ))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_body()
-                        .text_color(colors.ink)
-                        .child(address.clone()),
-                )
-                .child(
-                    div().flex_none().child(
+                    Self::row_actions().child(
                         Button::new("settings-mail-disconnect", "Disconnect")
                             .plain()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1515,19 +1456,13 @@ impl SettingsView {
                     ),
                 )
         };
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .child(self.part_heading("Your email", cx))
-                .child(row),
-        )
+        Some(row)
     }
 
     /// The `Window` row: light or dark.
     fn look_row(&self, cx: &mut Context<Self>) -> Div {
-        self.choice_row_base(cx)
-            .child(self.choice_row_label("Window", cx))
+        Self::setting_row(cx)
+            .child(Self::setting_words("Window", None, cx))
             .child(self.look.clone())
     }
 
@@ -1581,41 +1516,27 @@ impl SettingsView {
             .as_ref()
             .and_then(|choices| choices.version.as_deref())
             .unwrap_or(APP_VERSION);
-        let mut details = div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(px(16.0))
-            .min_h(px(32.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(8.0))
-                    .whitespace_nowrap()
-                    .text_body()
-                    .text_color(colors.ink)
-                    .child(format!("Version {version}"))
-                    .child(early_beta_label(colors)),
-            );
+        let mut details = div().flex().flex_col().flex_1().min_w_0().child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_strong()
+                        .text_color(colors.ink)
+                        .child(format!("Version {version}")),
+                )
+                .child(early_beta_label(colors)),
+        );
         if let Some(words) = words {
-            details = details.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_body()
-                    .text_color(colors.soft)
-                    .child(words),
-            );
+            details = details.child(div().text_body().text_color(colors.soft).child(words));
         }
+        let mut row = Self::setting_row(cx).child(details);
         if let Some(button) = button {
-            details = details.child(div().flex_none().child(button));
+            row = row.child(Self::row_actions().child(button));
         }
-        self.choice_row_base(cx)
-            .child(self.choice_row_label("Blank", cx))
-            .child(details)
+        row
     }
 
     /// The quiet `Check for updates` button.
@@ -1625,49 +1546,29 @@ impl SettingsView {
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CheckForUpdates)))
     }
 
-    /// The `Account` section: the signed-in account's email and name, and `Sign out`.
+    /// The signed-in account's name and email, and `Sign out`.
     fn account_section(&self, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let Some(account) = &self.values.account else {
             return div();
         };
-        let mut words = div().flex().flex_col().flex_1().min_w_0().mt(px(6.0));
-        match (&account.email, &account.name) {
-            (Some(email), name) => {
-                words = words.child(
-                    div()
-                        .text_body()
-                        .text_color(colors.ink)
-                        .child(email.clone()),
-                );
-                if let Some(name) = name {
-                    words = words.child(
-                        div()
-                            .mt(px(2.0))
-                            .text_meta()
-                            .text_color(colors.soft)
-                            .child(name.clone()),
-                    );
-                }
-            }
-            (None, Some(name)) => {
-                words = words.child(div().text_body().text_color(colors.ink).child(name.clone()));
-            }
-            (None, None) => {
-                words = words.child(
-                    div()
-                        .text_body()
-                        .text_color(colors.soft)
-                        .child("Signed in."),
-                );
-            }
-        }
+        let words = match (&account.name, &account.email) {
+            (Some(name), Some(email)) => Self::setting_words(name.clone(), Some(email.clone()), cx),
+            (None, Some(email)) => Self::setting_words(email.clone(), None, cx),
+            (Some(name), None) => Self::setting_words(name.clone(), None, cx),
+            (None, None) => div().flex().flex_col().flex_1().min_w_0().child(
+                div()
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child("Signed in."),
+            ),
+        };
         let sign_out = Button::new("settings-sign-out", "Sign out")
             .plain()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::SignOut)));
-        self.choice_row_base(cx)
+        Self::setting_row(cx)
             .child(words)
-            .child(div().flex_none().child(sign_out))
+            .child(Self::row_actions().child(sign_out))
     }
 
     /// The `Effort` row: the AI's own choice first, then each effort it offers, with the
@@ -1676,25 +1577,18 @@ impl SettingsView {
         let Some(effort) = &self.effort else {
             return div();
         };
-        let colors = cx.theme().colors;
-        let mut content = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(4.0))
-            .child(div().flex_none().w(px(220.0)).child(effort.clone()))
-            .child(
-                div()
-                    .text_meta()
-                    .text_color(colors.soft)
-                    .child("More effort gives better work and takes longer."),
-            );
+        let mut words = Self::setting_words(
+            "Effort",
+            Some("More effort gives better work and takes longer.".to_string()),
+            cx,
+        );
         if self.failed == Some(ChoiceRow::Effort) {
-            content = content.child(self.save_failed_line(cx));
+            words = words.child(self.save_failed_line(cx));
         }
-        self.ai_choice_row()
-            .child(self.choice_row_label("Effort", cx))
-            .child(content)
+        Self::setting_row(cx)
+            .pl(px(32.0))
+            .child(words)
+            .child(div().flex_none().w(px(220.0)).child(effort.clone()))
     }
 
     /// A `Check again` button. While a look again is under way it reads `Checking` and shows
@@ -1814,10 +1708,9 @@ impl SettingsView {
                 .flex()
                 .items_start()
                 .gap(px(12.0))
-                .min_h(px(68.0))
+                .min_h(px(32.0))
                 .py(px(14.0))
-                .px(px(26.0))
-                .border_b_1()
+                .border_t_1()
                 .border_color(colors.line)
         };
 
@@ -1827,7 +1720,6 @@ impl SettingsView {
         if !self.values.connected {
             return base().child(
                 div()
-                    .pl(px(24.0))
                     .text_body()
                     .text_color(colors.soft)
                     .child("Blank is not connected to its workspace, so it cannot check your AI."),
@@ -2153,49 +2045,36 @@ impl SettingsView {
         }
 
         let logo = ai_logo(self.in_use_adapter().unwrap_or_default(), px(22.0), colors);
-        let mut top = div()
+        let mut row = div()
+            .relative()
+            .flex_none()
             .flex()
-            .items_start()
-            .gap(px(12.0))
-            .child(logo)
-            .child(text);
+            .items_center()
+            .gap(px(20.0))
+            .min_h(px(32.0))
+            .py(px(14.0))
+            .border_t_1()
+            .border_color(colors.line)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_start()
+                    .gap(px(12.0))
+                    .child(logo)
+                    .child(text),
+            );
         if let Some(button) = button {
-            top = top.child(
+            row = row.child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .justify_end()
                     .min_w(px(104.0))
-                    .self_start()
-                    .mt(px(4.0))
                     .child(button),
             );
-        }
-        let mut row = div()
-            .relative()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .min_h(px(68.0))
-            .py(px(14.0))
-            .px(px(26.0))
-            .border_b_1()
-            .border_color(colors.line)
-            .when(self.shows_several(), |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top(px(0.0))
-                        .bottom(px(0.0))
-                        .left(px(0.0))
-                        .w(px(3.0))
-                        .bg(colors.main),
-                )
-            })
-            .child(top);
-        if let Some(choices) = self.ai_choices(cx) {
-            row = row.child(div().flex().flex_col().pl(px(34.0)).child(choices));
         }
         row
     }
@@ -2204,7 +2083,9 @@ impl SettingsView {
     /// always is, and each other one its name, how it stands and the button that picks it.
     fn offered_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
         if !self.shows_several() {
-            return vec![self.row(cx)];
+            let mut rows = vec![self.row(cx)];
+            rows.extend(self.ai_choices(cx));
+            return rows;
         }
         let chosen = self.in_use_adapter().map(str::to_string);
         if !self
@@ -2212,12 +2093,15 @@ impl SettingsView {
             .iter()
             .any(|ai| Some(ai.adapter.as_str()) == chosen.as_deref())
         {
-            return vec![self.row(cx)];
+            let mut rows = vec![self.row(cx)];
+            rows.extend(self.ai_choices(cx));
+            return rows;
         }
-        let mut rows = Vec::with_capacity(self.offered.len());
+        let mut rows = Vec::with_capacity(self.offered.len() + 2);
         for (index, ai) in self.offered.iter().enumerate() {
             if Some(ai.adapter.as_str()) == chosen.as_deref() {
                 rows.push(self.row(cx));
+                rows.extend(self.ai_choices(cx));
             } else {
                 rows.push(self.other_ai_row(index, ai, cx));
             }
@@ -2292,28 +2176,35 @@ impl SettingsView {
         div()
             .flex_none()
             .flex()
-            .items_start()
-            .gap(px(12.0))
-            .min_h(px(68.0))
+            .items_center()
+            .gap(px(20.0))
+            .min_h(px(32.0))
             .py(px(14.0))
-            .px(px(26.0))
-            .border_b_1()
+            .border_t_1()
             .border_color(colors.line)
-            .child(ai_logo(&ai.adapter, px(22.0), colors))
             .child(
                 div()
                     .flex()
-                    .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .child(line1)
-                    .child(state)
+                    .items_start()
+                    .gap(px(12.0))
+                    .child(ai_logo(&ai.adapter, px(22.0), colors))
                     .child(
                         div()
-                            .mt(px(4.0))
-                            .text_meta()
-                            .text_color(colors.soft)
-                            .child("Switching starts a new conversation."),
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(line1)
+                            .child(state)
+                            .child(
+                                div()
+                                    .mt(px(4.0))
+                                    .text_meta()
+                                    .text_color(colors.soft)
+                                    .child("Switching starts a new conversation."),
+                            ),
                     ),
             )
             .child(
@@ -2323,8 +2214,6 @@ impl SettingsView {
                     .items_center()
                     .justify_end()
                     .min_w(px(104.0))
-                    .self_start()
-                    .mt(px(4.0))
                     .child(button),
             )
     }
@@ -2336,12 +2225,129 @@ impl SettingsView {
         Some(
             div()
                 .flex_none()
-                .px(px(26.0))
                 .pt(px(10.0))
                 .text_body()
                 .text_color(colors.bad)
                 .child(words),
         )
+    }
+
+    /// The heading at the top of a part, with the seats count beside People when known.
+    fn part_heading(&self, part: SettingsPart, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let mut head = div()
+            .flex()
+            .flex_none()
+            .items_baseline()
+            .gap(px(12.0))
+            .mb(px(14.0))
+            .child(
+                div()
+                    .text_plan()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.ink)
+                    .child(part.title()),
+            );
+        if part == SettingsPart::People
+            && let Some(info) = self.cloud.people_info()
+        {
+            head = head.child(
+                div()
+                    .ml_auto()
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(info),
+            );
+        }
+        head
+    }
+
+    /// One name in the side list, marked when it is the part shown.
+    fn part_name(&self, part: SettingsPart, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = cx.theme().colors;
+        div()
+            .id(("settings-part", part.index()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .px(px(10.0))
+            .py(px(7.0))
+            .rounded(px(sizes::CORNER_CONTROL))
+            .cursor_pointer()
+            .when(chosen, |this| this.bg(colors.pick))
+            .when(!chosen, |this| {
+                this.hover(move |style| style.bg(colors.hover))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.choose_part(part, cx)))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .when(chosen, |this| this.text_button())
+                    .when(!chosen, |this| this.text_body())
+                    .text_color(colors.ink)
+                    .child(part.title()),
+            )
+    }
+
+    /// The rows of the part shown.
+    fn part_body(
+        &mut self,
+        part: SettingsPart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        match part {
+            SettingsPart::Account => Some(self.account_section(cx)),
+            SettingsPart::Email => self.mail_section(cx),
+            SettingsPart::Look => Some(div().flex().flex_col().child(self.look_row(cx))),
+            SettingsPart::Ai => Some(self.ai_section(cx)),
+            SettingsPart::Plan => {
+                if self.cloud.on_cloud() {
+                    if self.cloud.is_owner() {
+                        Some(self.cloud.plan_section(window, cx))
+                    } else {
+                        None
+                    }
+                } else {
+                    self.plan_section(cx)
+                }
+            }
+            SettingsPart::People => {
+                if self.cloud.on_cloud() && self.cloud.is_owner() && self.cloud.shows_people() {
+                    Some(self.cloud.people_section(window, cx))
+                } else {
+                    None
+                }
+            }
+            SettingsPart::Data => {
+                if self.cloud.on_cloud() {
+                    if self.cloud.is_owner() {
+                        Some(self.cloud.your_data_section(window, cx))
+                    } else {
+                        None
+                    }
+                } else {
+                    self.data_section(cx)
+                }
+            }
+            SettingsPart::About => Some(div().flex().flex_col().child(self.about_row(cx))),
+        }
+    }
+
+    /// The AI part: every AI offered, the choices of the one in use, and a refused pick.
+    fn ai_section(&self, cx: &mut Context<Self>) -> Div {
+        let mut body = div().flex().flex_col();
+        for row in self.offered_rows(cx) {
+            body = body.child(row);
+        }
+        if self.shows_several()
+            && let Some(line) = self.pick_failure_line(cx)
+        {
+            body = body.child(line);
+        }
+        body
     }
 
     /// Handles keys while the Settings view itself holds the keyboard. Tab moves to the first
@@ -2377,91 +2383,97 @@ impl Render for SettingsView {
             window.focus(&self.focus_handle, cx);
         }
         self.ensure_choice_pickers(window, cx);
+        if self.code_box.needed {
+            self.ensure_code_input(window, cx);
+        }
 
-        let back = div().flex().flex_none().pt(px(16.0)).px(px(26.0)).child(
-            BackLink::new("settings-back", self.back.clone())
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Back))),
-        );
-        let head = div()
+        let visible = self.visible_parts();
+        let mut nav = div().flex().flex_col().flex_none();
+        let mut last_group = None;
+        for part in &visible {
+            let group = part.group();
+            if last_group.is_some_and(|last| last != group) {
+                nav = nav.child(
+                    div()
+                        .flex_none()
+                        .h(px(1.0))
+                        .mx(px(10.0))
+                        .my(px(10.0))
+                        .bg(colors.line),
+                );
+            }
+            last_group = Some(group);
+            nav = nav.child(self.part_name(*part, *part == self.shown_part, cx));
+        }
+        let side = div()
+            .id("settings-side")
             .flex()
             .flex_col()
-            .flex_none()
-            .pt(px(6.0))
-            .px(px(26.0))
-            .pb(px(16.0))
+            .flex_grow_0()
+            .flex_shrink_1()
+            .flex_basis(px(SIDE_WIDTH))
+            .min_w(px(SIDE_MIN_WIDTH))
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.side_scroll)
+            .py(px(18.0))
+            .px(px(12.0))
+            .border_r_1()
+            .border_color(colors.line)
+            .child(
+                div().flex().flex_none().ml(px(10.0)).child(
+                    BackLink::new("settings-back", self.back.clone())
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Back))),
+                ),
+            )
             .child(
                 div()
+                    .flex_none()
+                    .mt(px(6.0))
+                    .mx(px(10.0))
+                    .mb(px(14.0))
                     .text_title()
                     .text_color(colors.ink)
                     .truncate()
                     .child("Settings"),
-            );
-        if self.code_box.needed {
-            self.ensure_code_input(window, cx);
-        }
-        let your_ai_heading = self.part_heading("Your AI", cx);
-        let mut body = div()
-            .id("settings-body")
+            )
+            .child(nav);
+
+        let heading = self.part_heading(self.shown_part, cx);
+        let mut column = div()
             .flex()
             .flex_col()
-            .flex_1()
+            .w_full()
+            .max_w(px(COLUMN_WIDTH))
+            .child(heading);
+        if let Some(body) = self.part_body(self.shown_part, window, cx) {
+            column = column.child(body);
+        }
+        let part = div()
+            .id("settings-part")
+            .flex()
+            .flex_col()
+            .flex_grow_1()
+            .flex_shrink_1()
+            .flex_basis(px(COLUMN_WIDTH))
+            .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
-            .track_scroll(&self.scroll);
-        if self.cloud.on_cloud() {
-            if self.cloud.is_owner() {
-                let plan = self.cloud.plan_section(window, cx);
-                body = body.child(plan);
-                let data = self.cloud.your_data_section(window, cx);
-                body = body.child(data);
-                let people = self.cloud.people_section(window, cx);
-                body = body.child(people);
-            }
-        } else if let Some(plan) = self.plan_section(cx) {
-            body = body.child(plan);
-        }
-        if let Some(data) = self.data_section(cx) {
-            body = body.child(data);
-        }
-        if let Some(mail) = self.mail_section(cx) {
-            body = body.child(mail);
-        }
-        body = body.child(your_ai_heading).children(self.offered_rows(cx));
-        if self.shows_several()
-            && let Some(line) = self.pick_failure_line(cx)
-        {
-            body = body.child(line);
-        }
-        let look_heading = self.part_heading("Look", cx);
-        let look_row = self.look_row(cx);
-        let about_heading = self.part_heading("About", cx);
-        let about_row = self.about_row(cx);
-        let account_heading = if self.values.account.is_some() {
-            Some(self.part_heading("Account", cx))
-        } else {
-            None
-        };
-        let account_row = self.account_section(cx);
-        body = body
-            .child(look_heading)
-            .child(look_row)
-            .child(about_heading)
-            .child(about_row);
-        if let Some(heading) = account_heading {
-            body = body.child(heading).child(account_row);
-        }
+            .track_scroll(&self.part_scroll)
+            .px(px(40.0))
+            .py(px(26.0))
+            .child(column);
 
         div()
             .relative()
             .flex()
-            .flex_col()
+            .flex_row()
             .flex_1()
             .min_h_0()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::key_down))
-            .child(back)
-            .child(head)
-            .child(body)
+            .child(side)
+            .child(part)
             .child(
                 div()
                     .absolute()
