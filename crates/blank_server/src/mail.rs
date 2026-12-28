@@ -1214,6 +1214,18 @@ async fn send_mail(
     let (person, db) = mail_person(caller)?;
     let login = person.login().to_string();
     let (account, provider) = provider_of(shared, &db, &login).await?;
+    let from_name = match db.mail_sent_name(&login).await.map_err(failed)? {
+        Some(name) => Some(name),
+        None => db
+            .people()
+            .await
+            .map_err(failed)?
+            .into_iter()
+            .find(|person| person.login == login)
+            .and_then(|person| person.name)
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty()),
+    };
     let mut reply_source = None;
     let mut reply_thread = None;
     let mut forward_attachments = Vec::new();
@@ -1270,7 +1282,7 @@ async fn send_mail(
         Some(source) => reply_headers(source),
         None => (None, None),
     };
-    let _outlook_reply_to = reply_source
+    let reply_to = reply_source
         .as_ref()
         .map(|source| source.provider_id.clone());
     let subject = clean_text(&asked.subject);
@@ -1279,14 +1291,14 @@ async fn send_mail(
         to: to.iter().map(provider_party).collect(),
         cc: cc.iter().map(provider_party).collect(),
         bcc: bcc.iter().map(provider_party).collect(),
-        from_name: None,
+        from_name: from_name.clone(),
         subject: subject.clone(),
         text: text.clone(),
         attachments,
         message_id: message_id.clone(),
         in_reply_to: in_reply_to.clone(),
         references: references.clone(),
-        reply_to: None,
+        reply_to,
     };
     let sent = match provider.send(&outgoing).await {
         Ok(sent) => sent,
@@ -1321,7 +1333,7 @@ async fn send_mail(
         references,
         folder: DbMailFolder::Sent,
         from: DbMailParty {
-            name: None,
+            name: from_name,
             address: account.address.clone(),
         },
         to,
