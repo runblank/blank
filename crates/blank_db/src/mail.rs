@@ -462,6 +462,117 @@ impl Database {
         })
     }
 
+    /// One person's thread with all its emails, oldest first. `None` when the person has
+    /// no such thread, whoever it belongs to.
+    pub fn mail_thread(
+        &self,
+        person: &str,
+        thread: i64,
+    ) -> impl Future<Output = anyhow::Result<Option<MailThreadFound>>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let head: Option<(i64, String, String)> = sqlx::query_as(
+                "SELECT id, subject, people::text FROM blank_core.mail_threads \
+                  WHERE id = $1 AND person = $2",
+            )
+            .bind(thread)
+            .bind(&person)
+            .fetch_optional(db.core())
+            .await
+            .context("read the thread")?;
+            let Some((id, subject, people)) = head else {
+                return Ok(None);
+            };
+            type MessageRow = (
+                i64,
+                String,
+                Option<String>,
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                i64,
+                bool,
+            );
+            let rows: Vec<MessageRow> = sqlx::query_as(
+                "SELECT id, folder, from_name, from_address, to_people::text, cc_people::text, \
+                        bcc_people::text, subject, text, \
+                        floor(extract(epoch FROM time))::bigint, read \
+                   FROM blank_core.mail_messages \
+                  WHERE thread_id = $1 AND person = $2 ORDER BY time ASC, id ASC",
+            )
+            .bind(thread)
+            .bind(&person)
+            .fetch_all(db.core())
+            .await
+            .context("read the emails of the thread")?;
+            let attachment_rows: Vec<(i64, i64, String, String, i64)> = sqlx::query_as(
+                "SELECT a.message_id, a.id, a.name, a.mime_type, a.size \
+                   FROM blank_core.mail_attachments a \
+                   JOIN blank_core.mail_messages m ON m.id = a.message_id \
+                  WHERE m.thread_id = $1 AND m.person = $2 ORDER BY a.id",
+            )
+            .bind(thread)
+            .bind(&person)
+            .fetch_all(db.core())
+            .await
+            .context("read the thread's attachments")?;
+            let mut attachments: HashMap<i64, Vec<MailAttachment>> = HashMap::new();
+            for (message_id, id, name, mime_type, size) in attachment_rows {
+                attachments
+                    .entry(message_id)
+                    .or_default()
+                    .push(MailAttachment {
+                        id,
+                        name,
+                        mime_type,
+                        size: u64::try_from(size).unwrap_or(0),
+                    });
+            }
+            let mut messages = Vec::with_capacity(rows.len());
+            for (
+                message_id,
+                folder,
+                from_name,
+                from_address,
+                to_people,
+                cc_people,
+                bcc_people,
+                subject,
+                text,
+                time,
+                read,
+            ) in rows
+            {
+                messages.push(MailMessage {
+                    id: message_id,
+                    folder: MailFolder::from_db(&folder)?,
+                    from: MailParty {
+                        name: from_name,
+                        address: from_address,
+                    },
+                    to: parse_parties(&to_people),
+                    cc: parse_parties(&cc_people),
+                    bcc: parse_parties(&bcc_people),
+                    subject,
+                    text,
+                    time,
+                    read,
+                    attachments: attachments.remove(&message_id).unwrap_or_default(),
+                });
+            }
+            Ok(Some(MailThreadFound {
+                id,
+                subject,
+                people: parse_parties(&people),
+                messages,
+            }))
+        })
+    }
+
     /// One page of a person's threads, newest first. With words, searches all folders in
     /// addresses, names, subject and text.
     pub fn mail_threads(
