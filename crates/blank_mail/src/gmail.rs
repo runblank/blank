@@ -343,11 +343,74 @@ impl Gmail {
                 );
             }
         }
+        let mut changed_done = true;
+        if state.modseq < selected.highest_modseq && old_uidnext > 1 {
+            let set = format!("1:{}", old_uidnext - 1);
+            let mut metas = fetch_metadata(session, &set, Some(state.modseq)).await?;
+            metas.sort_by_key(|meta| (meta.modseq.unwrap_or(0), meta.uid));
+            for meta in metas {
+                let folder = folder_of(&meta);
+                let Some(entry) = known.get(&meta.uid).copied() else {
+                    if let Some(folder) = folder {
+                        if emails.len() >= MAX_BATCH {
+                            changed_done = false;
+                            break;
+                        }
+                        let raw = fetch_body(session, meta.uid).await?;
+                        emails.push(build_email(
+                            raw.as_deref(),
+                            &meta,
+                            selected.uidvalidity,
+                            folder,
+                        ));
+                        known.insert(
+                            meta.uid,
+                            Known {
+                                msgid: meta.msgid,
+                                read: meta.is_read(),
+                                folder,
+                            },
+                        );
+                    }
+                    continue;
+                };
+                match folder {
+                    None => {
+                        known.remove(&meta.uid);
+                        gone.push(entry.msgid.to_string());
+                    }
+                    Some(folder) if entry.read == meta.is_read() && entry.folder == folder => {}
+                    Some(folder) => {
+                        if emails.len() >= MAX_BATCH {
+                            changed_done = false;
+                            break;
+                        }
+                        let raw = fetch_body(session, meta.uid).await?;
+                        emails.push(build_email(
+                            raw.as_deref(),
+                            &meta,
+                            selected.uidvalidity,
+                            folder,
+                        ));
+                        known.insert(
+                            meta.uid,
+                            Known {
+                                msgid: meta.msgid,
+                                read: meta.is_read(),
+                                folder,
+                            },
+                        );
+                    }
+                }
+            }
+        }
         if new_done {
             state.uidnext = boundary;
         }
-        state.modseq = selected.highest_modseq;
-        let more = !new_done || present_list.iter().any(|&uid| uid >= boundary);
+        if changed_done {
+            state.modseq = selected.highest_modseq;
+        }
+        let more = !new_done || !changed_done || present_list.iter().any(|&uid| uid >= boundary);
         state.known = State::encode_known(&known);
         state.total = Some(u64::from(selected.exists));
         let total = state.total;
