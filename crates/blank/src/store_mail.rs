@@ -1,9 +1,10 @@
 //! The person's mailbox as the store knows it, and the calls that read and change it.
 
 use blank_protocol::{
-    GmailConnect, MailAttachmentFile, MailAttachmentOf, MailConnect, MailDeleteOf, MailMarkReadOf,
-    MailSendOf, MailSent, MailThreadFound, MailThreadOf, MailThreadPage, MailThreadsOf, MailUrl,
-    Mailbox, Nothing, OutlookBegin, OutlookFinish, call,
+    GmailConnect, MailAttachmentFile, MailAttachmentOf, MailBeside, MailBesideOf, MailConnect,
+    MailDeleteOf, MailMarkReadOf, MailReadByAiOf, MailSendOf, MailSent, MailThreadFound,
+    MailThreadOf, MailThreadPage, MailThreadsOf, MailUrl, Mailbox, Nothing, OutlookBegin,
+    OutlookFinish, call,
 };
 use gpui::{App, AppContext, Context, Task};
 
@@ -159,6 +160,28 @@ impl Store {
     /// open.
     pub fn mail_send(&self, asked: MailSendOf, cx: &App) -> Option<Task<anyhow::Result<MailSent>>> {
         let call = self.open_link()?.call::<call::MailSend>(asked);
+        Some(cx.background_spawn(call))
+    }
+
+    /// Asks what stands beside one thread for the AI. `None` while the workspace is not
+    /// open.
+    pub fn mail_beside(
+        &self,
+        asked: MailBesideOf,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<MailBeside>>> {
+        let call = self.open_link()?.call::<call::MailBeside>(asked);
+        Some(cx.background_spawn(call))
+    }
+
+    /// Asks the AI to read the newest email of these threads now. `None` while the
+    /// workspace is not open.
+    pub fn mail_read_by_ai(
+        &self,
+        asked: MailReadByAiOf,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<Nothing>>> {
+        let call = self.open_link()?.call::<call::MailReadByAi>(asked);
         Some(cx.background_spawn(call))
     }
 
