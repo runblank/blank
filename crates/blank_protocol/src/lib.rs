@@ -9,6 +9,7 @@ pub mod call;
 mod find;
 mod frame;
 mod hand;
+pub mod mail;
 mod start;
 
 mod pages;

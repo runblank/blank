@@ -1,0 +1,116 @@
+//! What the app and the server say to each other about mail.
+
+use serde::{Deserialize, Serialize};
+
+/// The most bytes all attachments of one email may take together.
+pub const MOST_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Which kind of mailbox a person connected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailKind {
+    Gmail,
+    Outlook,
+}
+
+/// Which folder an email is kept in. Drafts, spam and trash are not kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailFolder {
+    Inbox,
+    Sent,
+    Archive,
+}
+
+/// How keeping a mailbox up to date stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum MailStanding {
+    /// A fetch is under way: `fetched` emails so far, of `total` when known.
+    Fetching {
+        fetched: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        total: Option<u64>,
+    },
+    /// The mailbox is up to date.
+    Connected,
+    /// The provider cannot be reached. Blank tries again by itself.
+    Offline,
+    /// The password or sign-in no longer works. The person must connect again.
+    Refused,
+}
+
+/// How the mailbox stands: none, or whose it is and how keeping it up to date stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Mailbox {
+    /// This person has no mailbox.
+    None,
+    /// This person's mailbox.
+    Connected {
+        kind: MailKind,
+        address: String,
+        /// How many threads in the mailbox have anything unread.
+        unread: u64,
+        standing: MailStanding,
+    },
+}
+
+/// Why connecting a mailbox did not work. These are kinds, not words for the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailConnectFailure {
+    WrongPassword,
+    NotReached,
+    Refused,
+    Other,
+}
+
+/// The answer to connecting a mailbox: how it stands, or why it did not connect.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum MailConnect {
+    /// It connected; the mailbox stands as this.
+    Connected { mailbox: Mailbox },
+    /// It did not connect, for this kind of reason.
+    Failed { why: MailConnectFailure },
+}
+
+/// Asks to connect a Gmail mailbox with an app password. It has no `Debug`, so that the
+/// password is never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GmailConnect {
+    pub address: String,
+    /// The app password for the mailbox.
+    pub password: String,
+}
+
+/// Asks to begin connecting an Outlook mailbox.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutlookBegin {
+    /// The app's own loopback address the browser comes back to.
+    pub redirect: String,
+}
+
+/// Where the browser should go to sign in to Outlook. It has no `Debug`, so that the
+/// sign-in state in the address is never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailUrl {
+    pub url: String,
+}
+
+/// The state and code the browser came back with. It has no `Debug`, so that they are
+/// never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutlookFinish {
+    pub state: String,
+    pub code: String,
+}
+
+/// One person on an email: their name, when known, and address.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailParty {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub address: String,
+}
