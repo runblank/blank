@@ -73,8 +73,8 @@ pub struct MailThreadView {
     load_seq: u64,
     /// The thread whose read is under way, when there is one.
     asking: Option<i64>,
-    /// The threads whose opening was already told to the server.
-    marked_read: HashSet<i64>,
+    /// Whether this opening was already told to the server.
+    read_marked: bool,
     /// Tells when the workspace's mailbox changed.
     observation: Option<Subscription>,
     /// Where the thread's emails are scrolled.
@@ -100,7 +100,7 @@ impl MailThreadView {
             seen_mailbox: None,
             load_seq: 0,
             asking: None,
-            marked_read: HashSet::new(),
+            read_marked: false,
             observation: None,
             scroll: ScrollHandle::new(),
             toasts: cx.new(ToastHolder::new),
@@ -141,6 +141,7 @@ impl MailThreadView {
         self.thread_id = Some(thread);
         self.thread = None;
         self.asking = None;
+        self.read_marked = false;
         if self.store.is_some() {
             self.fetch(thread, cx);
         }
@@ -361,21 +362,23 @@ impl MailThreadView {
         let Ok(found) = result else {
             return;
         };
-        if found.messages.iter().any(|message| !message.read)
-            && self.marked_read.insert(id)
-            && let Some(store) = self.store.clone()
-            && let Some(task) = store.read(cx).mail_mark_read(
-                MailMarkReadOf {
-                    threads: vec![id],
-                    read: true,
-                },
-                cx,
-            )
-        {
-            cx.spawn(async move |_this, _cx| {
-                let _ = task.await;
-            })
-            .detach();
+        if !self.read_marked {
+            self.read_marked = true;
+            if found.messages.iter().any(|message| !message.read)
+                && let Some(store) = self.store.clone()
+                && let Some(task) = store.read(cx).mail_mark_read(
+                    MailMarkReadOf {
+                        threads: vec![id],
+                        read: true,
+                    },
+                    cx,
+                )
+            {
+                cx.spawn(async move |_this, _cx| {
+                    let _ = task.await;
+                })
+                .detach();
+            }
         }
         let first_load = self.thread.is_none();
         let own = self.own_address(cx);
