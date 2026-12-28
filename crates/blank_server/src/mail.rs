@@ -1282,7 +1282,7 @@ async fn send_mail(
         }
     }
     attachments.extend(forward_attachments);
-    let message_id = make_message_id();
+    let message_id = make_message_id(&account.address);
     let (in_reply_to, references) = match &reply_source {
         Some(source) => reply_headers(source),
         None => (None, None),
@@ -1414,13 +1414,18 @@ fn clean_text(text: &str) -> String {
     }
 }
 
-fn make_message_id() -> String {
+fn make_message_id(address: &str) -> String {
+    let domain = address
+        .rsplit_once('@')
+        .map(|(_, domain)| domain.trim())
+        .filter(|domain| !domain.is_empty())
+        .unwrap_or("blank");
     let token: String = rand::rng()
         .sample_iter(Alphanumeric)
         .take(24)
         .map(char::from)
         .collect();
-    format!("<{token}@blank>")
+    format!("<{token}@{domain}>")
 }
 
 fn reply_headers(source: &blank_db::MailReplySource) -> (Option<String>, Option<String>) {
