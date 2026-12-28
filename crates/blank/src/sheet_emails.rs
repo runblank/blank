@@ -463,9 +463,17 @@ fn thread_row(
         .into_any_element()
 }
 
-/// Who a thread line is with, or `You` when only the person is on it.
+/// Who a thread line is with, or `You` when the person started it or is alone on it.
 fn thread_who(line: &blank_protocol::MailThreadLine, own_address: &str) -> String {
     let own = own_address.trim();
+    if !own.is_empty()
+        && line
+            .people
+            .first()
+            .is_some_and(|party| party.address.eq_ignore_ascii_case(own))
+    {
+        return "You".to_string();
+    }
     let others: Vec<&MailParty> = line
         .people
         .iter()
