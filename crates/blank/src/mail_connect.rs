@@ -1,6 +1,9 @@
 //! The connect screen for the person's own mailbox.
 
-use blank_protocol::{GmailConnect, MailConnect, MailConnectFailure, MailStanding, Mailbox};
+use blank_client::{Catcher, GiveUp, open_in_browser};
+use blank_protocol::{
+    GmailConnect, MailConnect, MailConnectFailure, MailStanding, Mailbox, OutlookBegin,
+};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL};
 use blank_ui::{Button, TextInput, TextStyles};
@@ -13,6 +16,9 @@ use crate::store::Store;
 /// Where Gmail explains how to get an app password.
 const HELP_URL: &str = "https://support.google.com/accounts/answer/185833";
 
+/// What the browser shows when the way back was caught.
+const BACK_WORDS: &str = "You can go back to Blank.";
+
 /// The width of one connect card.
 const CARD_WIDTH: f32 = 392.0;
 
@@ -21,6 +27,7 @@ const CARD_WIDTH: f32 = 392.0;
 enum Working {
     None,
     Gmail,
+    Outlook,
 }
 
 /// The screen that connects a Gmail or Outlook mailbox.
@@ -37,10 +44,24 @@ pub struct MailConnectView {
     shown_mailbox: Option<Mailbox>,
     /// Which connect is under way.
     working: Working,
+    /// Tells one connect attempt from an earlier one.
+    attempt: u64,
+    /// Ends the Outlook catcher's wait when the attempt is cancelled.
+    outlook_cancel: Option<GiveUp>,
     /// Why the last Gmail connect did not work.
     gmail_failure: Option<MailConnectFailure>,
+    /// Why the last Outlook connect did not work.
+    outlook_failure: Option<MailConnectFailure>,
     /// Whether the email field has taken the keyboard on this showing.
     focus_placed: bool,
+}
+
+impl Drop for MailConnectView {
+    fn drop(&mut self) {
+        if let Some(give_up) = self.outlook_cancel.take() {
+            give_up.give_up();
+        }
+    }
 }
 
 impl MailConnectView {
@@ -53,7 +74,10 @@ impl MailConnectView {
             prefill_address: None,
             shown_mailbox: None,
             working: Working::None,
+            attempt: 0,
+            outlook_cancel: None,
             gmail_failure: None,
+            outlook_failure: None,
             focus_placed: false,
         }
     }
@@ -154,6 +178,99 @@ impl MailConnectView {
             .ok();
         })
         .detach();
+    }
+
+    /// Begins Outlook sign-in and opens Microsoft's page in the browser.
+    fn connect_outlook(&mut self, cx: &mut Context<Self>) {
+        if self.working != Working::None {
+            return;
+        }
+        self.outlook_failure = None;
+        let Some(store) = self.store.clone() else {
+            self.outlook_failure = Some(MailConnectFailure::Other);
+            cx.notify();
+            return;
+        };
+        self.working = Working::Outlook;
+        self.attempt = self.attempt.wrapping_add(1);
+        let attempt = self.attempt;
+        self.outlook_cancel = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let catcher = cx
+                .background_spawn(async move { Catcher::start_localhost(BACK_WORDS) })
+                .await;
+            let Ok(catcher) = catcher else {
+                this.update(cx, |view, cx| {
+                    view.outlook_failed(attempt, MailConnectFailure::Other, cx)
+                })
+                .ok();
+                return;
+            };
+            let give_up = catcher.give_up();
+            let redirect = catcher.address().to_string();
+            let asked = this
+                .update(cx, |view, cx| {
+                    if view.attempt != attempt {
+                        return None;
+                    }
+                    view.outlook_cancel = Some(give_up.clone());
+                    Some(
+                        store
+                            .read(cx)
+                            .mail_outlook_begin(OutlookBegin { redirect }, cx),
+                    )
+                })
+                .ok()
+                .flatten()
+                .flatten();
+            let Some(asked) = asked else {
+                give_up.give_up();
+                this.update(cx, |view, cx| {
+                    view.outlook_failed(attempt, MailConnectFailure::Other, cx)
+                })
+                .ok();
+                return;
+            };
+            let url = match asked.await {
+                Ok(url) => url.url,
+                Err(_) => {
+                    this.update(cx, |view, cx| {
+                        view.outlook_failed(attempt, MailConnectFailure::Other, cx)
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            let still = this
+                .update(cx, |view, _| view.attempt == attempt)
+                .unwrap_or(false);
+            if !still {
+                return;
+            }
+            if cx
+                .background_spawn(async move { open_in_browser(&url) })
+                .await
+                .is_err()
+            {
+                this.update(cx, |view, cx| {
+                    view.outlook_failed(attempt, MailConnectFailure::Other, cx)
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Takes why an Outlook attempt did not work, unless a later attempt replaced it.
+    fn outlook_failed(&mut self, attempt: u64, why: MailConnectFailure, cx: &mut Context<Self>) {
+        if self.attempt != attempt {
+            return;
+        }
+        self.working = Working::None;
+        self.outlook_cancel = None;
+        self.outlook_failure = Some(why);
+        cx.notify();
     }
 
     /// The Gmail card, with its fields, the app-password note and its button.
@@ -262,8 +379,20 @@ impl MailConnectView {
     /// The Outlook card, with its button.
     fn outlook_card(&self, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
-        let button = Button::new("mail-connect-outlook", "Sign in with Microsoft");
-        div()
+        let working = self.working == Working::Outlook;
+        let blocked = self.working != Working::None;
+        let button = Button::new(
+            "mail-connect-outlook",
+            if working {
+                "Connecting"
+            } else {
+                "Sign in with Microsoft"
+            },
+        )
+        .working(working)
+        .disabled(blocked && !working)
+        .on_click(cx.listener(|this, _, _, cx| this.connect_outlook(cx)));
+        let mut card = div()
             .flex()
             .flex_none()
             .flex_col()
@@ -275,7 +404,17 @@ impl MailConnectView {
             .border_1()
             .border_color(colors.line)
             .child(div().text_strong().text_color(colors.ink).child("Outlook"))
-            .child(div().mt(px(14.0)).flex().child(button))
+            .child(div().mt(px(14.0)).flex().child(button));
+        if let Some(why) = self.outlook_failure {
+            card = card.child(
+                div()
+                    .mt(px(8.0))
+                    .text_body()
+                    .text_color(colors.bad)
+                    .child(outlook_failure_line(why)),
+            );
+        }
+        card
     }
 }
 
@@ -287,6 +426,19 @@ fn gmail_failure_line(why: MailConnectFailure) -> &'static str {
         }
         MailConnectFailure::NotReached => "Couldn't reach Gmail. Check your internet connection.",
         MailConnectFailure::Refused | MailConnectFailure::Other => "That didn't work. Try again.",
+    }
+}
+
+/// What the Outlook card says under its button when connecting did not work.
+fn outlook_failure_line(why: MailConnectFailure) -> &'static str {
+    match why {
+        MailConnectFailure::NotReached => {
+            "Couldn't reach Microsoft. Check your internet connection."
+        }
+        MailConnectFailure::Refused => "Microsoft didn't allow the sign-in.",
+        MailConnectFailure::WrongPassword | MailConnectFailure::Other => {
+            "That didn't work. Try again."
+        }
     }
 }
 
