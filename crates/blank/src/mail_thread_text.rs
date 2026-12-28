@@ -8,7 +8,8 @@ use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, FocusHandle,
     GlobalElementId, InspectorElementId, IntoElement, KeyBinding, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, SharedString, Style,
-    TextAlign, TextRun, Window, WrappedLine, actions, div, point, prelude::*, px, relative,
+    TextAlign, TextRun, UnderlineStyle, Window, WrappedLine, actions, div, point, prelude::*, px,
+    relative,
 };
 
 actions!(mail_thread_text, [CopySelection, SelectAllText]);
@@ -30,25 +31,37 @@ pub fn bind_mail_text_keys(cx: &mut App) {
 /// Text a person can select and copy, keeping its line breaks and wrapping.
 pub struct MailText {
     content: SharedString,
+    links: Vec<Link>,
     focus: FocusHandle,
     anchor: usize,
     head: usize,
     selecting: bool,
+    hovered_link: Option<usize>,
     last_lines: Option<Vec<WrappedLine>>,
     last_text: SharedString,
     last_bounds: Option<Bounds<Pixels>>,
     last_line_height: Pixels,
 }
 
+#[derive(Clone)]
+struct Link {
+    range: Range<usize>,
+    target: String,
+}
+
 impl MailText {
     /// Selectable text showing `text`.
     pub fn new(text: impl Into<String>, cx: &mut Context<Self>) -> Self {
+        let content: SharedString = text.into().into();
+        let links = find_links(content.as_ref());
         Self {
-            content: text.into().into(),
+            content,
+            links,
             focus: cx.focus_handle(),
             anchor: 0,
             head: 0,
             selecting: false,
+            hovered_link: None,
             last_lines: None,
             last_text: SharedString::default(),
             last_bounds: None,
@@ -61,9 +74,11 @@ impl MailText {
         let text: SharedString = text.into().into();
         if self.content != text {
             self.content = text;
+            self.links = find_links(self.content.as_ref());
             self.anchor = 0;
             self.head = 0;
             self.selecting = false;
+            self.hovered_link = None;
             self.last_lines = None;
             cx.notify();
         }
@@ -131,14 +146,38 @@ impl MailText {
                 self.head = index;
                 cx.notify();
             }
+            return;
+        }
+        let hovered = self.link_at(self.index_at(event.position));
+        if hovered != self.hovered_link {
+            self.hovered_link = hovered;
+            cx.notify();
         }
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.selecting {
-            self.selecting = false;
-            cx.notify();
+    fn on_mouse_up(&mut self, event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let was_selecting = self.selecting;
+        self.selecting = false;
+        let clicked = self.anchor == self.head;
+        if was_selecting && clicked {
+            let index = self.index_at(event.position);
+            if let Some(link) = self.link_at(index) {
+                let target = self.links[link].target.clone();
+                cx.open_url(&target);
+            }
         }
+        cx.notify();
+    }
+
+    fn link_at(&self, index: usize) -> Option<usize> {
+        let index = if index == self.content.len() && index > 0 {
+            index - 1
+        } else {
+            index
+        };
+        self.links
+            .iter()
+            .position(|link| link.range.contains(&index))
     }
 
     fn on_mouse_up_out(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -177,7 +216,11 @@ impl Render for MailText {
             .text_color(colors.ink)
             .track_focus(&self.focus)
             .key_context("MailText")
-            .cursor(CursorStyle::IBeam)
+            .cursor(if self.hovered_link.is_some() {
+                CursorStyle::PointingHand
+            } else {
+                CursorStyle::IBeam
+            })
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::select_all))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
@@ -248,9 +291,13 @@ impl Element for MailTextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let (text, selection) = {
+        let (text, selection, links) = {
             let state = self.text.read(cx);
-            (state.content.clone(), state.selection())
+            (
+                state.content.clone(),
+                state.selection(),
+                state.links.clone(),
+            )
         };
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
@@ -265,6 +312,10 @@ impl Element for MailTextElement {
             breaks.push(selection.start);
             breaks.push(selection.end);
         }
+        for link in &links {
+            breaks.push(link.range.start);
+            breaks.push(link.range.end);
+        }
         breaks.sort_unstable();
         breaks.dedup();
         let mut runs = Vec::new();
@@ -274,12 +325,19 @@ impl Element for MailTextElement {
                 continue;
             }
             let selected = selection.start <= pair[0] && pair[0] < selection.end;
+            let link = links
+                .iter()
+                .any(|link| link.range.start <= pair[0] && pair[1] <= link.range.end);
             runs.push(TextRun {
                 len,
                 font: style.font(),
-                color: colors.ink,
+                color: if link { colors.main } else { colors.ink },
                 background_color: selected.then_some(colors.pick),
-                underline: None,
+                underline: link.then_some(UnderlineStyle {
+                    thickness: px(1.0),
+                    color: Some(colors.main),
+                    wavy: false,
+                }),
                 strikethrough: None,
             });
         }
@@ -422,6 +480,62 @@ fn char_class(ch: char) -> u8 {
     } else {
         2
     }
+}
+
+/// The web and mail addresses in `text` that a click may open.
+fn find_links(text: &str) -> Vec<Link> {
+    const SCHEMES: [&str; 3] = ["https://", "http://", "mailto:"];
+    let mut links = Vec::new();
+    let mut index = 0usize;
+    while index < text.len() {
+        let rest = &text[index..];
+        let scheme = SCHEMES.iter().find_map(|scheme| {
+            rest.get(..scheme.len())
+                .filter(|head| head.eq_ignore_ascii_case(scheme))
+                .map(|_| scheme.len())
+        });
+        if let Some(scheme_len) = scheme {
+            let boundary = text[..index]
+                .chars()
+                .next_back()
+                .is_none_or(|ch| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '.'));
+            if boundary {
+                let mut end = index + scheme_len;
+                while end < text.len() {
+                    let Some(ch) = text[end..].chars().next() else {
+                        break;
+                    };
+                    if ch.is_whitespace() || matches!(ch, '<' | '>' | '"') {
+                        break;
+                    }
+                    end += ch.len_utf8();
+                }
+                while end > index + scheme_len {
+                    let Some(last) = text[..end].chars().next_back() else {
+                        break;
+                    };
+                    if ".,;:!?)]}'".contains(last) {
+                        end -= last.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                if end > index + scheme_len {
+                    links.push(Link {
+                        range: index..end,
+                        target: text[index..end].to_string(),
+                    });
+                    index = end;
+                    continue;
+                }
+            }
+        }
+        let Some(ch) = text[index..].chars().next() else {
+            break;
+        };
+        index += ch.len_utf8();
+    }
+    links
 }
 
 fn word_range_at(text: &str, offset: usize) -> Range<usize> {
