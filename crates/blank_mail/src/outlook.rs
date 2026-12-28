@@ -2,7 +2,7 @@
 
 use std::{
     collections::VecDeque,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -10,7 +10,7 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Attachment, Email, Error, Folder, Party, html_to_text};
+use crate::{Attachment, Batch, Email, Error, Folder, Party, Place, html_to_text};
 
 /// The app id Blank signs in to Microsoft with. The owner fills it in.
 pub const CLIENT_ID: &str = "";
@@ -137,6 +137,79 @@ struct GraphAttachmentPage {
     #[serde(default)]
     value: Vec<serde_json::Value>,
     #[serde(rename = "@odata.nextLink")]
+    next: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct MessagePage {
+    #[serde(default)]
+    value: Vec<serde_json::Value>,
+    #[serde(rename = "@odata.nextLink")]
+    next: Option<String>,
+    #[serde(rename = "@odata.deltaLink")]
+    delta: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct StoredPlace {
+    #[serde(default)]
+    folders: Vec<FolderSync>,
+    #[serde(default)]
+    scan: Option<ScanState>,
+    #[serde(default)]
+    total: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FolderSync {
+    id: String,
+    folder: FolderKind,
+    sync: SyncState,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum FolderKind {
+    Inbox,
+    Sent,
+    Archive,
+}
+
+impl FolderKind {
+    fn of(folder: Folder) -> FolderKind {
+        match folder {
+            Folder::Inbox => FolderKind::Inbox,
+            Folder::Sent => FolderKind::Sent,
+            Folder::Archive => FolderKind::Archive,
+        }
+    }
+
+    fn to_folder(self) -> Folder {
+        match self {
+            FolderKind::Inbox => Folder::Inbox,
+            FolderKind::Sent => Folder::Sent,
+            FolderKind::Archive => Folder::Archive,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+enum SyncState {
+    Pass {
+        #[serde(default)]
+        next: Option<String>,
+        started: i64,
+    },
+    Delta {
+        link: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+struct ScanState {
+    index: usize,
+    #[serde(default)]
     next: Option<String>,
 }
 
@@ -551,6 +624,118 @@ impl Outlook {
             .map(str::to_string))
     }
 
+    /// Gives the next batch of changes from `place`. With no place it starts from the
+    /// beginning, newest emails first.
+    pub async fn fetch_batches(&self, place: Option<&Place>) -> Result<Batch, Error> {
+        let mut state = match load_place(place)? {
+            Some(state) => state,
+            None => self.fresh_place().await?,
+        };
+        if let Some(index) = state
+            .folders
+            .iter()
+            .position(|folder| !matches!(folder.sync, SyncState::Delta { .. }))
+        {
+            let emails = self.advance_first_pass(&mut state, index).await?;
+            let more = state
+                .folders
+                .iter()
+                .any(|folder| !matches!(folder.sync, SyncState::Delta { .. }));
+            return Ok(Batch {
+                emails,
+                gone: Vec::new(),
+                place: place_of(&state)?,
+                more,
+                total: state.total,
+            });
+        }
+        Ok(Batch {
+            emails: Vec::new(),
+            gone: Vec::new(),
+            place: place_of(&state)?,
+            more: false,
+            total: state.total,
+        })
+    }
+
+    /// The place a mailbox starts from: every folder Blank keeps, newest first.
+    async fn fresh_place(&self) -> Result<StoredPlace, Error> {
+        let listed = self.list_folders().await?;
+        let started = now_secs();
+        let folders = listed
+            .folders
+            .into_iter()
+            .map(|known| FolderSync {
+                id: known.id,
+                folder: FolderKind::of(known.folder),
+                sync: SyncState::Pass {
+                    next: None,
+                    started,
+                },
+            })
+            .collect();
+        Ok(StoredPlace {
+            folders,
+            scan: None,
+            total: listed.total,
+        })
+    }
+
+    /// Moves the first pass of one folder on by one page of emails.
+    async fn advance_first_pass(
+        &self,
+        state: &mut StoredPlace,
+        index: usize,
+    ) -> Result<Vec<Email>, Error> {
+        let folder_id = state.folders[index].id.clone();
+        let folder = state.folders[index].folder.to_folder();
+        let stage = state.folders[index].sync.clone();
+        let mut emails = Vec::new();
+        match stage {
+            SyncState::Pass { next, started } => {
+                let url = match next {
+                    Some(next) => next,
+                    None => format!(
+                        "{}/me/mailFolders/{}/messages?{}",
+                        self.graph,
+                        encode_segment(&folder_id),
+                        query_pairs(&[
+                            ("$top", "50"),
+                            ("$orderby", "receivedDateTime desc"),
+                            ("$select", MESSAGE_SELECT),
+                        ])
+                    ),
+                };
+                let response = self
+                    .graph(Method::GET, &url, &[("Prefer", PREFER_MESSAGE)], None)
+                    .await?;
+                if !response.status().is_success() {
+                    return Err(answer_error(response.status()));
+                }
+                let page: MessagePage = response.json().await.map_err(|_| bad_answer())?;
+                for item in page.value {
+                    if item.get("@removed").is_some() {
+                        continue;
+                    }
+                    if let Some(email) = self.email_of_item(item, folder).await? {
+                        emails.push(email);
+                    }
+                }
+                state.folders[index].sync = match page.next {
+                    Some(next) => SyncState::Pass {
+                        next: Some(next),
+                        started,
+                    },
+                    None => SyncState::Delta {
+                        link: String::new(),
+                    },
+                };
+            }
+            SyncState::Delta { .. } => {}
+        }
+        Ok(emails)
+    }
+
     /// Fetches one email by its provider id, as it stands in `folder`.
     pub async fn fetch_message(&self, id: &str, folder: Folder) -> Result<Option<Email>, Error> {
         let url = format!(
@@ -712,6 +897,34 @@ impl Outlook {
         }
         Ok(attachments)
     }
+}
+
+/// The place a mailbox's next fetch goes on from, or starts from when it was not kept.
+fn load_place(place: Option<&Place>) -> Result<Option<StoredPlace>, Error> {
+    let Some(place) = place else {
+        return Ok(None);
+    };
+    if place.0.is_null() || place.0.as_object().is_some_and(|object| object.is_empty()) {
+        return Ok(None);
+    }
+    serde_json::from_value(place.0.clone())
+        .map(Some)
+        .map_err(|_| Error::PlaceTooOld)
+}
+
+/// The place a mailbox's next fetch goes on from.
+fn place_of(state: &StoredPlace) -> Result<Place, Error> {
+    serde_json::to_value(state)
+        .map(Place)
+        .map_err(|_| Error::Other("the mail place could not be kept".to_string()))
+}
+
+/// The wall clock's time now, in seconds since 1970 (UTC).
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// The query pair encoding of a form body.
