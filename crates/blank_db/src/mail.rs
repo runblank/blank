@@ -369,6 +369,25 @@ impl Database {
         })
     }
 
+    /// How many threads in a person's mailbox have anything unread.
+    pub fn mail_unread_count(
+        &self,
+        person: &str,
+    ) -> impl Future<Output = anyhow::Result<u64>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM blank_core.mail_threads WHERE person = $1 AND unread",
+            )
+            .bind(&person)
+            .fetch_one(db.core())
+            .await
+            .context("count the unread threads")?;
+            Ok(u64::try_from(count).unwrap_or(0))
+        })
+    }
+
     /// Begins a full pass over the mailbox after a place was too old: counts a new pass and
     /// starts again from no place, without emptying the mailbox first.
     pub fn begin_mail_resync(
