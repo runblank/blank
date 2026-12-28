@@ -10,7 +10,7 @@ use blank_core::{
     SetupStep as CoreSetupStep, SheetRef, TodayItem, Turn, TurnFailure, TurnState, Workspace,
     WorkspaceSession,
 };
-use blank_protocol::{AccountStanding, Changed, ContextItem, Mailbox};
+use blank_protocol::{AccountStanding, Changed, ContextItem, MailStanding, Mailbox};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, HeaderScope, StepState, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone, TopBar,
@@ -246,6 +246,8 @@ pub struct BlankWindow {
     /// The writing window that floats at the bottom right over every view.
     mail_write: Entity<MailWriteView>,
     _mail_write_events: Subscription,
+    /// The mailbox a window without a store shows, for pictures.
+    mail_preview: Option<Mailbox>,
     /// The upgrade page, when it is open over Settings.
     upgrade: Option<ShownUpgrade>,
     /// The moving screen, when it is open over everything else.
@@ -476,6 +478,7 @@ impl BlankWindow {
             mail: None,
             mail_write,
             _mail_write_events: mail_write_events,
+            mail_preview: None,
             upgrade: None,
             moving: None,
             prices: None,
@@ -2189,6 +2192,17 @@ impl BlankWindow {
         if self.mail.take().is_some() {
             cx.notify();
         }
+    }
+
+    /// Gives a window without a store the mailbox it shows. The picture tool uses this.
+    pub fn set_mail_preview(&mut self, mailbox: Mailbox, cx: &mut Context<Self>) {
+        self.mail_preview = Some(mailbox.clone());
+        if let Some(open) = &self.mail {
+            open.view
+                .update(cx, |view, cx| view.show(mailbox.clone(), cx));
+            open.connect.update(cx, |view, cx| view.show(mailbox, cx));
+        }
+        cx.notify();
     }
 
     /// Gives the open mailbox and connect screen how the mailbox stands.
@@ -5377,15 +5391,18 @@ impl Render for BlankWindow {
             }
             _ => None,
         };
-        let mailbox = self
-            .store
-            .as_ref()
-            .and_then(|store| store.read(cx).mailbox())
-            .cloned();
+        let mailbox = match &self.store {
+            Some(store) => store.read(cx).mailbox().cloned(),
+            None => Some(self.mail_preview.clone().unwrap_or(Mailbox::None)),
+        };
         let mail: Option<AnyElement> = self.mail.as_ref().map(|open| match &mailbox {
+            Some(Mailbox::Connected {
+                standing: MailStanding::Refused,
+                ..
+            })
+            | Some(Mailbox::None) => open.connect.clone().into_any_element(),
             Some(Mailbox::Connected { .. }) => open.view.clone().into_any_element(),
-            Some(Mailbox::None) => open.connect.clone().into_any_element(),
-            None => div().into_any_element(),
+            None => open.connect.clone().into_any_element(),
         });
         let mail_open = mail.is_some();
         let bar_showing = first_run_step.is_none() && ai_allowed && !moving_open && !mail_open;
