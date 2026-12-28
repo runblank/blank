@@ -382,7 +382,8 @@ impl EventEmitter<SheetEvent> for SheetView {}
 
 impl SheetView {
     /// A sheet that shows nothing yet. Its back link names `back`.
-    pub fn new(back: impl Into<SharedString>) -> Self {
+    pub fn new(back: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        crate::sheet_emails::bind_keys(cx);
         Self {
             back: back.into(),
             from_list: false,

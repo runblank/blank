@@ -3110,7 +3110,7 @@ mod macos {
     }
 
     fn sheet_scene(_window: &mut Window, cx: &mut App) -> AnyView {
-        let sheet = cx.new(|_| SheetView::new("Today"));
+        let sheet = cx.new(|cx| SheetView::new("Today", cx));
         sheet.update(cx, |sheet, cx| sheet.show(sample_sheet(), cx));
         cx.new(|_| SheetScene { sheet }).into()
     }
@@ -9166,7 +9166,7 @@ mod macos {
         cx: &mut App,
         setup: impl FnOnce(&mut SheetView, &mut Window, &mut Context<SheetView>),
     ) -> AnyView {
-        let sheet = cx.new(|_| SheetView::new("Today"));
+        let sheet = cx.new(|cx| SheetView::new("Today", cx));
         sheet.update(cx, |sheet, cx| {
             sheet.show(sample_order_sheet(), cx);
             sheet.preview_flag_stored(13, false, cx);
@@ -9197,13 +9197,13 @@ mod macos {
     }
 
     fn sheet_file_empty(_window: &mut Window, cx: &mut App) -> AnyView {
-        let sheet = cx.new(|_| SheetView::new("Today"));
+        let sheet = cx.new(|cx| SheetView::new("Today", cx));
         sheet.update(cx, |sheet, cx| sheet.show(sample_file_sheet(""), cx));
         cx.new(|_| SheetScene { sheet }).into()
     }
 
     fn sheet_file_present(_window: &mut Window, cx: &mut App) -> AnyView {
-        let sheet = cx.new(|_| SheetView::new("Today"));
+        let sheet = cx.new(|cx| SheetView::new("Today", cx));
         sheet.update(cx, |sheet, cx| {
             sheet.show(sample_file_sheet("b7Kq2LmN9pXa/spring-contract.pdf"), cx);
             sheet.preview_file_present(0, cx);
@@ -10065,7 +10065,7 @@ mod macos {
 
     /// A sheet with five lines of history.
     fn sheet_history_ready(_window: &mut Window, cx: &mut App) -> AnyView {
-        let sheet = cx.new(|_| SheetView::new("Today"));
+        let sheet = cx.new(|cx| SheetView::new("Today", cx));
         sheet.update(cx, |sheet, cx| {
             sheet.show(sample_history_sheet(), cx);
             sheet.preview_history(sample_history_entries(), false, cx);
@@ -10075,7 +10075,7 @@ mod macos {
 
     /// The same sheet with `Show more` under its last history line.
     fn sheet_history_more(_window: &mut Window, cx: &mut App) -> AnyView {
-        let sheet = cx.new(|_| SheetView::new("Today"));
+        let sheet = cx.new(|cx| SheetView::new("Today", cx));
         sheet.update(cx, |sheet, cx| {
             sheet.show(sample_history_sheet(), cx);
             sheet.preview_history(sample_history_entries(), true, cx);
@@ -10085,7 +10085,7 @@ mod macos {
 
     /// A sheet with nothing in its history yet.
     fn sheet_history_none(_window: &mut Window, cx: &mut App) -> AnyView {
-        let sheet = cx.new(|_| SheetView::new("Today"));
+        let sheet = cx.new(|cx| SheetView::new("Today", cx));
         sheet.update(cx, |sheet, cx| {
             sheet.show(sample_history_sheet(), cx);
             sheet.preview_history(Vec::new(), false, cx);
@@ -10100,7 +10100,7 @@ mod macos {
 
     /// A sheet with lines of history by the person and by someone else.
     fn sheet_history_others(_window: &mut Window, cx: &mut App) -> AnyView {
-        let sheet = cx.new(|_| SheetView::new("Today"));
+        let sheet = cx.new(|cx| SheetView::new("Today", cx));
         sheet.update(cx, |sheet, cx| {
             sheet.show(sample_history_sheet(), cx);
             sheet.preview_history(sample_history_mixed_entries(), false, cx);
@@ -10805,7 +10805,7 @@ mod macos {
         sheet_data: Sheet,
         setup: impl FnOnce(&mut SheetView, &mut Window, &mut Context<SheetView>),
     ) -> AnyView {
-        let sheet = cx.new(|_| SheetView::new("Today"));
+        let sheet = cx.new(|cx| SheetView::new("Today", cx));
         sheet.update(cx, |sheet, cx| {
             sheet.show(sheet_data, cx);
             setup(sheet, window, cx);

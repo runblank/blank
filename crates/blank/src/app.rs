@@ -4290,7 +4290,7 @@ impl BlankWindow {
     /// opened from a row of a list.
     fn push_sheet(&mut self, at: SheetRef, from_list: bool, cx: &mut Context<Self>) {
         let back = self.back_title(cx);
-        let view = cx.new(|_| SheetView::new(back));
+        let view = cx.new(|cx| SheetView::new(back, cx));
         if from_list {
             view.update(cx, |view, _| view.set_from_list());
         }
