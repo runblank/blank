@@ -135,4 +135,5 @@ pub fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("escape", TourClose, Some("Tour")),
     ]);
     crate::upgrade::bind_cloud_keys(cx);
+    crate::settings::bind_settings_keys(cx);
 }

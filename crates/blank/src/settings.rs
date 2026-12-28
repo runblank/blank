@@ -1,4 +1,5 @@
 use std::fmt;
+use std::rc::Rc;
 
 use blank_core::{APP_VERSION, AiChoice, AiStanding, AiState, Named, Settings};
 use blank_protocol::{MailKind, Mailbox};
@@ -9,10 +10,12 @@ use blank_ui::{
     WorkingRing, WorkingRingSize, sizes,
 };
 use gpui::{
-    Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement,
-    Render, ScrollHandle, SharedString, Stateful, Subscription, Window, div, point, prelude::*, px,
+    App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    IntoElement, KeyBinding, Render, ScrollHandle, SharedString, Stateful, Subscription, Window,
+    div, point, prelude::*, px,
 };
 
+use crate::actions::{FormActivate, MoveDown, MoveUp};
 use crate::ai_logo::ai_logo;
 use crate::plan::{CloudPlan, Prices};
 use crate::restore::DataState;
@@ -26,6 +29,113 @@ const SIDE_MIN_WIDTH: f32 = 120.0;
 
 /// The widest a part's column of rows gets.
 const COLUMN_WIDTH: f32 = 560.0;
+
+/// A control in a part that the keyboard can reach.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Control {
+    SignOut,
+    MailConnect,
+    MailDisconnect,
+    MailCancel,
+    MailDisconnectYes,
+    CheckAgain,
+    SetUp,
+    Cancel,
+    OpenSetupPage,
+    RetryPage,
+    CodeContinue,
+    Upgrade,
+    MoveNow,
+    OpenCloud,
+    OpenCopy,
+    CopyConfirm,
+    CopyCancel,
+    CheckUpdates,
+    Restart,
+}
+
+impl Control {
+    const ALL: [Control; 19] = [
+        Self::SignOut,
+        Self::MailConnect,
+        Self::MailDisconnect,
+        Self::MailCancel,
+        Self::MailDisconnectYes,
+        Self::CheckAgain,
+        Self::SetUp,
+        Self::Cancel,
+        Self::OpenSetupPage,
+        Self::RetryPage,
+        Self::CodeContinue,
+        Self::Upgrade,
+        Self::MoveNow,
+        Self::OpenCloud,
+        Self::OpenCopy,
+        Self::CopyConfirm,
+        Self::CopyCancel,
+        Self::CheckUpdates,
+        Self::Restart,
+    ];
+
+    fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|control| *control == self)
+            .unwrap_or_default()
+    }
+}
+
+/// Registers the key bindings of the Settings side names and controls.
+pub fn bind_settings_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("enter", FormActivate, Some("SettingsNav")),
+        KeyBinding::new("space", FormActivate, Some("SettingsNav")),
+        KeyBinding::new("up", MoveUp, Some("SettingsNav")),
+        KeyBinding::new("down", MoveDown, Some("SettingsNav")),
+        KeyBinding::new("enter", FormActivate, Some("SettingsControl")),
+        KeyBinding::new("space", FormActivate, Some("SettingsControl")),
+    ]);
+}
+
+/// What a button in the main Settings parts does when pressed.
+type SettingsClick = dyn Fn(&mut SettingsView, &mut Window, &mut Context<SettingsView>);
+
+/// Wraps a button so Tab reaches it and Enter or Space presses it.
+fn focus_button(
+    button: Button,
+    id: impl Into<ElementId>,
+    handle: &FocusHandle,
+    enabled: bool,
+    window: &Window,
+    cx: &mut Context<SettingsView>,
+    action: impl Fn(&mut SettingsView, &mut Window, &mut Context<SettingsView>) + 'static,
+) -> Stateful<Div> {
+    let colors = cx.theme().colors;
+    let handle = handle.clone().tab_stop(enabled);
+    let focused = handle.is_focused(window) && enabled;
+    let action: Rc<SettingsClick> = Rc::new(action);
+    let click = action.clone();
+    let button = button.on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)));
+    div()
+        .id(id)
+        .track_focus(&handle)
+        .key_context("SettingsControl")
+        .on_action(cx.listener(move |this, _: &FormActivate, window, cx| {
+            if enabled {
+                cx.stop_propagation();
+                action(this, window, cx);
+            }
+        }))
+        .m(px(-1.0))
+        .rounded(px(sizes::CORNER_CONTROL))
+        .border_1()
+        .border_color(if focused {
+            colors.focus
+        } else {
+            gpui::transparent_black()
+        })
+        .child(button)
+}
 
 /// A part of setting the AI up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -418,6 +528,17 @@ enum RowMark {
     Working,
 }
 
+/// What an AI row's state hands to its layout: its mark, version, line, line colour, help
+/// and action.
+type AiRowParts<'a> = (
+    RowMark,
+    Option<&'a str>,
+    String,
+    Hsla,
+    Option<Div>,
+    Option<Stateful<Div>>,
+);
+
 /// Settings: how the AI on this computer stands and what to do about it.
 pub struct SettingsView {
     /// The name of the place the back link returns to.
@@ -426,6 +547,12 @@ pub struct SettingsView {
     shown_part: SettingsPart,
     /// The part Settings was opened on, while it waits to show.
     opening: Option<SettingsPart>,
+    /// The keyboard's handles on the names in the side list.
+    part_focus: [FocusHandle; 8],
+    /// The keyboard's handles on the controls of the parts.
+    control_focus: [FocusHandle; 19],
+    /// The keyboard's handles on the buttons that pick another AI.
+    other_ai_focus: Vec<FocusHandle>,
     values: SettingsValues,
     side_scroll: ScrollHandle,
     part_scroll: ScrollHandle,
@@ -511,6 +638,9 @@ impl SettingsView {
             back: back.into(),
             shown_part: SettingsPart::Account,
             opening: None,
+            part_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            control_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            other_ai_focus: Vec::new(),
             values: SettingsValues {
                 prices: None,
                 connected: false,
@@ -630,6 +760,36 @@ impl SettingsView {
         }
     }
 
+    /// Moves the keyboard and the shown part to the next name up or down.
+    fn step_part(
+        &mut self,
+        from: SettingsPart,
+        step: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let visible = self.visible_parts();
+        let Some(index) = visible.iter().position(|part| *part == from) else {
+            return;
+        };
+        let next = if step < 0 {
+            index.saturating_sub(1)
+        } else {
+            (index + 1).min(visible.len().saturating_sub(1))
+        };
+        let part = visible[next];
+        self.choose_part(part, cx);
+        self.part_focus[part.index()].focus(window, cx);
+    }
+
+    /// Keeps one keyboard handle for each AI offered.
+    fn sync_other_ai_focus(&mut self, cx: &mut Context<Self>) {
+        self.other_ai_focus.truncate(self.offered.len());
+        while self.other_ai_focus.len() < self.offered.len() {
+            self.other_ai_focus.push(cx.focus_handle().tab_stop(true));
+        }
+    }
+
     /// Shows freshly given values.
     pub fn show(&mut self, values: SettingsValues, cx: &mut Context<Self>) {
         self.values = values;
@@ -741,28 +901,35 @@ impl SettingsView {
 
     /// The `Continue` button of the code box, off while the field is empty and after a
     /// code was sent.
-    fn continue_button(&self, cx: &mut Context<Self>) -> Button {
+    fn continue_button(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let disabled = self.code_box.sending
             || self.code_box.sent
             || self
                 .code_input
                 .as_ref()
                 .is_none_or(|input| input.read(cx).is_empty());
-        Button::new("settings-code-continue", "Continue")
+        let button = Button::new("settings-code-continue", "Continue")
             .disabled(disabled)
-            .working(self.code_box.sending)
-            .on_click(cx.listener(|this, _, _, cx| {
+            .working(self.code_box.sending);
+        self.control_button(
+            button,
+            Control::CodeContinue,
+            !disabled,
+            window,
+            cx,
+            |this, _, cx| {
                 let text = this
                     .code_input
                     .as_ref()
                     .map(|input| input.read(cx).text().to_string())
                     .unwrap_or_default();
                 this.submit_code(text, cx);
-            }))
+            },
+        )
     }
 
     /// The `Code` row under the AI's row: its label, field and `Continue` button.
-    fn code_box_row(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn code_box_row(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let input = self.code_input.as_ref()?.clone();
         let colors = cx.theme().colors;
         let field = div()
@@ -792,14 +959,20 @@ impl SettingsView {
                         .child("Code"),
                 )
                 .child(field)
-                .child(self.continue_button(cx)),
+                .child(self.continue_button(window, cx)),
         )
     }
 
     /// The `Try again` button shown when the sign-in page's port is taken.
-    fn retry_button(&self, cx: &mut Context<Self>) -> Button {
-        Button::new("settings-code-try-again", "Try again")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RetryPage)))
+    fn retry_button(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.control_button(
+            Button::new("settings-code-try-again", "Try again"),
+            Control::RetryPage,
+            true,
+            window,
+            cx,
+            |_, _, cx| cx.emit(SettingsEvent::RetryPage),
+        )
     }
 
     /// Shows the AIs offered and which one is in use from the shared store, when there is
@@ -817,6 +990,7 @@ impl SettingsView {
             )
         };
         self.offered = offered;
+        self.sync_other_ai_focus(cx);
         self.picking = picking;
         if self.chosen != chosen {
             self.note_chosen(chosen.clone());
@@ -881,6 +1055,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.offered = ais;
+        self.sync_other_ai_focus(cx);
         let chosen = Some(chosen.to_string());
         if self.chosen != chosen {
             self.note_chosen(chosen);
@@ -1156,6 +1331,27 @@ impl SettingsView {
         div().flex().flex_none().items_center().gap(px(8.0))
     }
 
+    /// Wraps one of the part controls so Tab reaches it and Enter or Space presses it.
+    fn control_button(
+        &self,
+        button: Button,
+        control: Control,
+        enabled: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut SettingsView, &mut Window, &mut Context<SettingsView>) + 'static,
+    ) -> Stateful<Div> {
+        focus_button(
+            button,
+            ("settings-control", control.index()),
+            &self.control_focus[control.index()],
+            enabled,
+            window,
+            cx,
+            action,
+        )
+    }
+
     /// The red line under a row whose save was refused.
     fn save_failed_line(&self, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
@@ -1302,19 +1498,31 @@ impl SettingsView {
 
     /// The `Plan` row: what Cloud holds for somebody who pays, or the free plan with its
     /// upgrade when prices are known.
-    fn plan_section(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn plan_section(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         if self.paid_cloud {
             let plan = self.cloud_plan?;
             let (line, button) = match plan {
                 CloudPlan::NotMoved => (
                     "Your business isn't on Cloud yet.",
-                    Button::new("settings-move-now", "Move now")
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::MoveNow))),
+                    self.control_button(
+                        Button::new("settings-move-now", "Move now"),
+                        Control::MoveNow,
+                        true,
+                        window,
+                        cx,
+                        |_, _, cx| cx.emit(SettingsEvent::MoveNow),
+                    ),
                 ),
                 CloudPlan::Moved => (
                     "Your business is on Cloud.",
-                    Button::new("settings-open-cloud", "Open")
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenCloud))),
+                    self.control_button(
+                        Button::new("settings-open-cloud", "Open"),
+                        Control::OpenCloud,
+                        true,
+                        window,
+                        cx,
+                        |_, _, cx| cx.emit(SettingsEvent::OpenCloud),
+                    ),
                 ),
             };
             return Some(
@@ -1324,8 +1532,14 @@ impl SettingsView {
             );
         }
         self.values.prices?;
-        let upgrade = Button::new("settings-upgrade", "Upgrade")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Upgrade)));
+        let upgrade = self.control_button(
+            Button::new("settings-upgrade", "Upgrade"),
+            Control::Upgrade,
+            true,
+            window,
+            cx,
+            |_, _, cx| cx.emit(SettingsEvent::Upgrade),
+        );
         Some(
             Self::setting_row(cx)
                 .child(Self::setting_words(
@@ -1337,13 +1551,22 @@ impl SettingsView {
         )
     }
 
+    /// The `Open a copy` button.
+    fn open_copy_button(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.control_button(
+            Button::new("settings-open-copy", "Open a copy").plain(),
+            Control::OpenCopy,
+            true,
+            window,
+            cx,
+            |_, _, cx| cx.emit(SettingsEvent::OpenCopy),
+        )
+    }
+
     /// The `Your data` row, while the business is on this computer.
-    fn data_section(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn data_section(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let data = self.data.as_ref()?;
         let colors = cx.theme().colors;
-        let open_copy = Button::new("settings-open-copy", "Open a copy")
-            .plain()
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenCopy)));
         let row = match data {
             DataState::Idle => Self::setting_row(cx)
                 .child(Self::setting_words(
@@ -1351,7 +1574,7 @@ impl SettingsView {
                     Some("A copy you exported from Cloud opens here.".to_string()),
                     cx,
                 ))
-                .child(Self::row_actions().child(open_copy)),
+                .child(Self::row_actions().child(self.open_copy_button(window, cx))),
             DataState::Asking { file } => Self::setting_row(cx)
                 .child(Self::setting_words(
                     format!("Open \"{file}\"?"),
@@ -1360,16 +1583,22 @@ impl SettingsView {
                 ))
                 .child(
                     Self::row_actions()
-                        .child(Button::new("settings-copy-confirm", "Open").on_click(
-                            cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ConfirmCopy)),
+                        .child(self.control_button(
+                            Button::new("settings-copy-confirm", "Open"),
+                            Control::CopyConfirm,
+                            true,
+                            window,
+                            cx,
+                            |_, _, cx| cx.emit(SettingsEvent::ConfirmCopy),
                         ))
-                        .child(
-                            Button::new("settings-copy-cancel", "Cancel")
-                                .plain()
-                                .on_click(
-                                    cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CancelCopy)),
-                                ),
-                        ),
+                        .child(self.control_button(
+                            Button::new("settings-copy-cancel", "Cancel").plain(),
+                            Control::CopyCancel,
+                            true,
+                            window,
+                            cx,
+                            |_, _, cx| cx.emit(SettingsEvent::CancelCopy),
+                        )),
                 ),
             DataState::Opening => Self::setting_row(cx).child(
                 div()
@@ -1393,9 +1622,11 @@ impl SettingsView {
                         .child(problem.words()),
                 );
                 if matches!(problem, crate::restore::CopyProblem::Newer) {
-                    row = row.child(Self::row_actions().child(self.check_for_updates_button(cx)));
+                    row = row.child(
+                        Self::row_actions().child(self.check_for_updates_button(window, cx)),
+                    );
                 } else {
-                    row = row.child(Self::row_actions().child(open_copy));
+                    row = row.child(Self::row_actions().child(self.open_copy_button(window, cx)));
                 }
                 row
             }
@@ -1405,22 +1636,24 @@ impl SettingsView {
 
     /// The mailbox's address and `Disconnect`, the question that asks once before
     /// disconnecting it, or `No mailbox connected` with `Connect`.
-    fn mail_section(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn mail_section(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let Some(mailbox) = &self.mail else {
             return None;
         };
         let (kind, address) = match mailbox {
             Mailbox::None => {
+                let connect = self.control_button(
+                    Button::new("settings-mail-connect", "Connect"),
+                    Control::MailConnect,
+                    true,
+                    window,
+                    cx,
+                    |_, _, cx| cx.emit(SettingsEvent::ConnectMail),
+                );
                 return Some(
                     Self::setting_row(cx)
                         .child(Self::setting_words("No mailbox connected", None, cx))
-                        .child(Self::row_actions().child(
-                            Button::new("settings-mail-connect", "Connect").on_click(cx.listener(
-                                |_, _, _, cx| {
-                                    cx.emit(SettingsEvent::ConnectMail);
-                                },
-                            )),
-                        )),
+                        .child(Self::row_actions().child(connect)),
                 );
             }
             Mailbox::Connected { kind, address, .. } => (kind, address),
@@ -1438,23 +1671,29 @@ impl SettingsView {
                 ))
                 .child(
                     Self::row_actions()
-                        .child(
-                            Button::new("settings-mail-disconnect-no", "Cancel")
-                                .plain()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.disconnect_asking = false;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("settings-mail-disconnect-yes", "Disconnect")
-                                .danger()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.disconnect_asking = false;
-                                    cx.emit(SettingsEvent::DisconnectMail);
-                                    cx.notify();
-                                })),
-                        ),
+                        .child(self.control_button(
+                            Button::new("settings-mail-disconnect-no", "Cancel").plain(),
+                            Control::MailCancel,
+                            true,
+                            window,
+                            cx,
+                            |this, _, cx| {
+                                this.disconnect_asking = false;
+                                cx.notify();
+                            },
+                        ))
+                        .child(self.control_button(
+                            Button::new("settings-mail-disconnect-yes", "Disconnect").danger(),
+                            Control::MailDisconnectYes,
+                            true,
+                            window,
+                            cx,
+                            |this, _, cx| {
+                                this.disconnect_asking = false;
+                                cx.emit(SettingsEvent::DisconnectMail);
+                                cx.notify();
+                            },
+                        )),
                 )
         } else {
             Self::setting_row(cx)
@@ -1463,16 +1702,17 @@ impl SettingsView {
                     Some(kind_word.to_string()),
                     cx,
                 ))
-                .child(
-                    Self::row_actions().child(
-                        Button::new("settings-mail-disconnect", "Disconnect")
-                            .plain()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.disconnect_asking = true;
-                                cx.notify();
-                            })),
-                    ),
-                )
+                .child(Self::row_actions().child(self.control_button(
+                    Button::new("settings-mail-disconnect", "Disconnect").plain(),
+                    Control::MailDisconnect,
+                    true,
+                    window,
+                    cx,
+                    |this, _, cx| {
+                        this.disconnect_asking = true;
+                        cx.notify();
+                    },
+                )))
         };
         Some(row)
     }
@@ -1486,49 +1726,54 @@ impl SettingsView {
 
     /// The `Blank` row: the version of Blank this window is talking to, how updating
     /// stands, and its action.
-    fn about_row(&self, cx: &mut Context<Self>) -> Div {
+    fn about_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let update = &self.values.update;
-        let (words, button): (Option<String>, Option<Button>) = match &update.phase {
-            UpdatePhase::NotInstalled => (None, None),
-            UpdatePhase::NotWritable => (
-                Some(if cfg!(target_os = "macos") {
-                    "Move Blank to the Applications folder to get updates.".to_string()
-                } else {
-                    "Move Blank to a folder you can write to, to get updates.".to_string()
-                }),
-                None,
-            ),
-            UpdatePhase::Idle => (None, Some(self.check_for_updates_button(cx))),
-            UpdatePhase::Checking => (Some("Checking for updates…".to_string()), None),
-            UpdatePhase::UpToDate => (
-                Some("Blank is up to date.".to_string()),
-                Some(self.check_for_updates_button(cx)),
-            ),
-            UpdatePhase::Downloading { version } => {
-                (Some(format!("Downloading Blank {version}…")), None)
-            }
-            UpdatePhase::Ready { version } => (
-                Some(format!("Blank {version} is ready.")),
-                Some(
-                    Button::new("settings-update-restart", "Restart")
-                        .plain()
-                        .disabled(update.restarting)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Restart))),
+        let (words, button): (Option<String>, Option<Stateful<Div>>) =
+            match &update.phase {
+                UpdatePhase::NotInstalled => (None, None),
+                UpdatePhase::NotWritable => (
+                    Some(if cfg!(target_os = "macos") {
+                        "Move Blank to the Applications folder to get updates.".to_string()
+                    } else {
+                        "Move Blank to a folder you can write to, to get updates.".to_string()
+                    }),
+                    None,
                 ),
-            ),
-            UpdatePhase::CheckUnreachable => (
-                Some(
-                    "Blank could not check for updates. Check your internet connection and try again."
-                        .to_string(),
+                UpdatePhase::Idle => (None, Some(self.check_for_updates_button(window, cx))),
+                UpdatePhase::Checking => (Some("Checking for updates…".to_string()), None),
+                UpdatePhase::UpToDate => (
+                    Some("Blank is up to date.".to_string()),
+                    Some(self.check_for_updates_button(window, cx)),
                 ),
-                Some(self.check_for_updates_button(cx)),
-            ),
-            UpdatePhase::CheckFailed => (
-                Some("Blank could not check for updates. Try again later.".to_string()),
-                Some(self.check_for_updates_button(cx)),
-            ),
-        };
+                UpdatePhase::Downloading { version } => {
+                    (Some(format!("Downloading Blank {version}…")), None)
+                }
+                UpdatePhase::Ready { version } => (
+                    Some(format!("Blank {version} is ready.")),
+                    Some(self.control_button(
+                        Button::new("settings-update-restart", "Restart")
+                            .plain()
+                            .disabled(update.restarting),
+                        Control::Restart,
+                        !update.restarting,
+                        window,
+                        cx,
+                        |_, _, cx| cx.emit(SettingsEvent::Restart),
+                    )),
+                ),
+                UpdatePhase::CheckUnreachable => (
+                    Some(
+                        "Blank could not check for updates. Check your internet connection and try again."
+                            .to_string(),
+                    ),
+                    Some(self.check_for_updates_button(window, cx)),
+                ),
+                UpdatePhase::CheckFailed => (
+                    Some("Blank could not check for updates. Try again later.".to_string()),
+                    Some(self.check_for_updates_button(window, cx)),
+                ),
+            };
         let version = self
             .choices
             .as_ref()
@@ -1558,14 +1803,19 @@ impl SettingsView {
     }
 
     /// The quiet `Check for updates` button.
-    fn check_for_updates_button(&self, cx: &mut Context<Self>) -> Button {
-        Button::new("settings-update-check", "Check for updates")
-            .plain()
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CheckForUpdates)))
+    fn check_for_updates_button(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.control_button(
+            Button::new("settings-update-check", "Check for updates").plain(),
+            Control::CheckUpdates,
+            true,
+            window,
+            cx,
+            |_, _, cx| cx.emit(SettingsEvent::CheckForUpdates),
+        )
     }
 
     /// The signed-in account's name and email, and `Sign out`.
-    fn account_section(&self, cx: &mut Context<Self>) -> Div {
+    fn account_section(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let Some(account) = &self.values.account else {
             return div();
@@ -1581,9 +1831,14 @@ impl SettingsView {
                     .child("Signed in."),
             ),
         };
-        let sign_out = Button::new("settings-sign-out", "Sign out")
-            .plain()
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::SignOut)));
+        let sign_out = self.control_button(
+            Button::new("settings-sign-out", "Sign out").plain(),
+            Control::SignOut,
+            true,
+            window,
+            cx,
+            |_, _, cx| cx.emit(SettingsEvent::SignOut),
+        );
         Self::setting_row(cx)
             .child(words)
             .child(Self::row_actions().child(sign_out))
@@ -1611,8 +1866,8 @@ impl SettingsView {
 
     /// A `Check again` button. While a look again is under way it reads `Checking` and shows
     /// the working form.
-    fn check_again(&self, cx: &mut Context<Self>) -> Button {
-        Button::new(
+    fn check_again(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let button = Button::new(
             "settings-check-again",
             if self.values.checking {
                 "Checking"
@@ -1622,24 +1877,46 @@ impl SettingsView {
         )
         .plain()
         .working(self.values.checking)
-        .disabled(self.picking_active())
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CheckAgain)))
+        .disabled(self.picking_active());
+        self.control_button(
+            button,
+            Control::CheckAgain,
+            !self.picking_active() && !self.values.checking,
+            window,
+            cx,
+            |_, _, cx| cx.emit(SettingsEvent::CheckAgain),
+        )
     }
 
     /// The button that opens the AI's setup page.
-    fn open_setup_page(&self, address: &str, cx: &mut Context<Self>) -> Button {
+    fn open_setup_page(
+        &self,
+        address: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let address = address.to_string();
-        Button::new("settings-open-setup-page", "Open the setup page")
-            .disabled(self.picking_active())
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(SettingsEvent::OpenSetupPage(address.clone()))
-            }))
+        let button = Button::new("settings-open-setup-page", "Open the setup page")
+            .disabled(self.picking_active());
+        self.control_button(
+            button,
+            Control::OpenSetupPage,
+            !self.picking_active(),
+            window,
+            cx,
+            move |_, _, cx| cx.emit(SettingsEvent::OpenSetupPage(address.clone())),
+        )
     }
 
     /// The `Set up` or `Sign in` button, whichever `label` names. It is the main button.
     /// While an ask to start is under way it reads `Starting` and shows the working form.
-    fn set_up(&self, label: &'static str, cx: &mut Context<Self>) -> Button {
-        Button::new(
+    fn set_up(
+        &self,
+        label: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let button = Button::new(
             "settings-set-up",
             if self.values.starting {
                 "Starting"
@@ -1648,14 +1925,21 @@ impl SettingsView {
             },
         )
         .working(self.values.starting)
-        .disabled(self.picking_active())
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::SetUp)))
+        .disabled(self.picking_active());
+        self.control_button(
+            button,
+            Control::SetUp,
+            !self.picking_active() && !self.values.starting,
+            window,
+            cx,
+            |_, _, cx| cx.emit(SettingsEvent::SetUp),
+        )
     }
 
     /// The `Cancel` button, the quiet style. While an ask to stop is under way it reads
     /// `Cancelling` and shows the working form.
-    fn cancel(&self, cx: &mut Context<Self>) -> Button {
-        Button::new(
+    fn cancel(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let button = Button::new(
             "settings-cancel",
             if self.values.cancelling {
                 "Cancelling"
@@ -1665,8 +1949,15 @@ impl SettingsView {
         )
         .quiet()
         .working(self.values.cancelling)
-        .disabled(self.picking_active())
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Cancel)))
+        .disabled(self.picking_active());
+        self.control_button(
+            button,
+            Control::Cancel,
+            !self.picking_active() && !self.values.cancelling,
+            window,
+            cx,
+            |_, _, cx| cx.emit(SettingsEvent::Cancel),
+        )
     }
 
     /// Help under the second line: a sentence, then a line to type in its own box when there is
@@ -1718,7 +2009,7 @@ impl SettingsView {
 
     /// The AI's row. The view shows it under the group head; the picture tool stacks rows of
     /// several views to show every state.
-    pub fn row(&self, cx: &mut Context<Self>) -> Div {
+    pub fn row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let base = || {
             div()
@@ -1763,21 +2054,17 @@ impl SettingsView {
 
         let name = ai.name.as_str();
         let known_version = ai.version.as_deref().filter(|version| !version.is_empty());
-        let (kind, version, line, line_colour, help, button): (
-            RowMark,
-            Option<&str>,
-            String,
-            Hsla,
-            Option<Div>,
-            Option<Button>,
-        ) = match self.values.setup {
+        let (kind, version, line, line_colour, help, button): AiRowParts<'_> = match self
+            .values
+            .setup
+        {
             Some(SetupStep::Installing) => (
                 RowMark::Working,
                 known_version,
                 format!("Installing {name}."),
                 colors.ink,
                 Some(self.help("This can take a few minutes.", None, None, cx)),
-                Some(self.cancel(cx)),
+                Some(self.cancel(window, cx)),
             ),
             Some(SetupStep::SigningIn) => {
                 let sentence = if self.code_box.needed {
@@ -1799,7 +2086,7 @@ impl SettingsView {
                     "Waiting for you to sign in.".to_string(),
                     colors.ink,
                     Some(self.help(&sentence, None, note, cx)),
-                    Some(self.cancel(cx)),
+                    Some(self.cancel(window, cx)),
                 )
             }
             None => match ai.state {
@@ -1813,7 +2100,7 @@ impl SettingsView {
                     ),
                     colors.ink,
                     None,
-                    Some(self.check_again(cx)),
+                    Some(self.check_again(window, cx)),
                 ),
                 AiState::NotSignedIn => {
                     let sign_in = ai.sign_in.as_deref().filter(|line| !line.trim().is_empty());
@@ -1843,7 +2130,7 @@ impl SettingsView {
                                 line,
                                 colors.bad,
                                 Some(help),
-                                Some(self.set_up("Sign in", cx)),
+                                Some(self.set_up("Sign in", window, cx)),
                             )
                         } else {
                             let help = self.help(
@@ -1864,7 +2151,7 @@ impl SettingsView {
                                 ),
                                 colors.ink,
                                 Some(help),
-                                Some(self.set_up("Sign in", cx)),
+                                Some(self.set_up("Sign in", window, cx)),
                             )
                         }
                     } else {
@@ -1896,7 +2183,7 @@ impl SettingsView {
                             ),
                             colors.ink,
                             Some(help),
-                            Some(self.check_again(cx)),
+                            Some(self.check_again(window, cx)),
                         )
                     }
                 }
@@ -1920,7 +2207,7 @@ impl SettingsView {
                                 line,
                                 colors.bad,
                                 Some(help),
-                                Some(self.set_up("Set up", cx)),
+                                Some(self.set_up("Set up", window, cx)),
                             )
                         } else {
                             let help = self.help(
@@ -1941,7 +2228,7 @@ impl SettingsView {
                                 ),
                                 colors.ink,
                                 Some(help),
-                                Some(self.set_up("Set up", cx)),
+                                Some(self.set_up("Set up", window, cx)),
                             )
                         }
                     } else {
@@ -1949,7 +2236,7 @@ impl SettingsView {
                         let (help, button) = if self.cloud.on_cloud() {
                             (
                                 self.help(crate::settings_cloud::support_help(), None, None, cx),
-                                self.check_again(cx),
+                                self.check_again(window, cx),
                             )
                         } else {
                             match address {
@@ -1962,7 +2249,7 @@ impl SettingsView {
                                         Some("Blank checks again when you come back to this window."),
                                         cx,
                                     ),
-                                    self.open_setup_page(address, cx),
+                                    self.open_setup_page(address, window, cx),
                                 ),
                                 None => (
                                     self.help(
@@ -1971,7 +2258,7 @@ impl SettingsView {
                                         Some("Blank checks again when you come back to this window."),
                                         cx,
                                     ),
-                                    self.check_again(cx),
+                                    self.check_again(window, cx),
                                 ),
                             }
                         };
@@ -1999,7 +2286,7 @@ impl SettingsView {
                     ),
                     colors.bad,
                     None,
-                    Some(self.check_again(cx)),
+                    Some(self.check_again(window, cx)),
                 ),
             },
         };
@@ -2054,11 +2341,16 @@ impl SettingsView {
         }
         if self.values.setup == Some(SetupStep::SigningIn) {
             if self.code_box.needed {
-                if let Some(controls) = self.code_box_row(cx) {
+                if let Some(controls) = self.code_box_row(window, cx) {
                     text = text.child(controls);
                 }
             } else if self.code_box.port_taken {
-                text = text.child(div().self_start().mt(px(10.0)).child(self.retry_button(cx)));
+                text = text.child(
+                    div()
+                        .self_start()
+                        .mt(px(10.0))
+                        .child(self.retry_button(window, cx)),
+                );
             }
         }
 
@@ -2099,9 +2391,9 @@ impl SettingsView {
 
     /// The rows of the AIs offered, in the order offered: the one in use the way it
     /// always is, and each other one its name, how it stands and the button that picks it.
-    fn offered_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn offered_rows(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
         if !self.shows_several() {
-            let mut rows = vec![self.row(cx)];
+            let mut rows = vec![self.row(window, cx)];
             rows.extend(self.ai_choices(cx));
             return rows;
         }
@@ -2111,17 +2403,17 @@ impl SettingsView {
             .iter()
             .any(|ai| Some(ai.adapter.as_str()) == chosen.as_deref())
         {
-            let mut rows = vec![self.row(cx)];
+            let mut rows = vec![self.row(window, cx)];
             rows.extend(self.ai_choices(cx));
             return rows;
         }
         let mut rows = Vec::with_capacity(self.offered.len() + 2);
         for (index, ai) in self.offered.iter().enumerate() {
             if Some(ai.adapter.as_str()) == chosen.as_deref() {
-                rows.push(self.row(cx));
+                rows.push(self.row(window, cx));
                 rows.extend(self.ai_choices(cx));
             } else {
-                rows.push(self.other_ai_row(index, ai, cx));
+                rows.push(self.other_ai_row(index, ai, window, cx));
             }
         }
         rows
@@ -2129,7 +2421,13 @@ impl SettingsView {
 
     /// One row for an offered AI other than the one in use: its name, how it stands and
     /// the button that picks it.
-    fn other_ai_row(&self, index: usize, ai: &AiStanding, cx: &mut Context<Self>) -> Div {
+    fn other_ai_row(
+        &self,
+        index: usize,
+        ai: &AiStanding,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let colors = cx.theme().colors;
         let blocked = self.setup_running() || self.picking_active();
         let name = ai.name.clone();
@@ -2149,12 +2447,22 @@ impl SettingsView {
             button = button.working(true);
         } else if blocked {
             button = button.disabled(true);
-        } else {
-            let adapter = ai.adapter.clone();
-            button = button.on_click(cx.listener(move |this, _, _, cx| {
-                this.start_pick(adapter.clone(), set_up, cx);
-            }));
         }
+        let handle = self
+            .other_ai_focus
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+        let adapter = ai.adapter.clone();
+        let button = focus_button(
+            button,
+            ("settings-use-ai", index),
+            &handle,
+            !this_picking && !blocked,
+            window,
+            cx,
+            move |this, _, cx| this.start_pick(adapter.clone(), set_up, cx),
+        );
         let mark = match ai.state {
             AiState::Ready => Some(MarkKind::Check),
             AiState::NotSignedIn | AiState::NotInstalled => Some(MarkKind::Look),
@@ -2281,10 +2589,36 @@ impl SettingsView {
     }
 
     /// One name in the side list, marked when it is the part shown.
-    fn part_name(&self, part: SettingsPart, chosen: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn part_name(
+        &self,
+        part: SettingsPart,
+        chosen: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let colors = cx.theme().colors;
+        let handle = self.part_focus[part.index()].clone();
+        let focused = handle.is_focused(window);
+        let click_focus = handle.clone();
+        let activate_focus = handle.clone();
         div()
             .id(("settings-part", part.index()))
+            .track_focus(&handle)
+            .key_context("SettingsNav")
+            .on_action(cx.listener(move |this, _: &FormActivate, window, cx| {
+                this.choose_part(part, cx);
+                activate_focus.focus(window, cx);
+            }))
+            .on_action(cx.listener(move |this, _: &MoveUp, window, cx| {
+                this.step_part(part, -1, window, cx);
+            }))
+            .on_action(cx.listener(move |this, _: &MoveDown, window, cx| {
+                this.step_part(part, 1, window, cx);
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                click_focus.focus(window, cx);
+                this.choose_part(part, cx);
+            }))
             .flex()
             .flex_none()
             .items_center()
@@ -2292,12 +2626,17 @@ impl SettingsView {
             .px(px(10.0))
             .py(px(7.0))
             .rounded(px(sizes::CORNER_CONTROL))
+            .border_1()
+            .border_color(if focused {
+                colors.focus
+            } else {
+                gpui::transparent_black()
+            })
             .cursor_pointer()
             .when(chosen, |this| this.bg(colors.pick))
             .when(!chosen, |this| {
                 this.hover(move |style| style.bg(colors.hover))
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.choose_part(part, cx)))
             .child(
                 div()
                     .min_w_0()
@@ -2317,10 +2656,10 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         match part {
-            SettingsPart::Account => Some(self.account_section(cx)),
-            SettingsPart::Email => self.mail_section(cx),
+            SettingsPart::Account => Some(self.account_section(window, cx)),
+            SettingsPart::Email => self.mail_section(window, cx),
             SettingsPart::Look => Some(div().flex().flex_col().child(self.look_row(cx))),
-            SettingsPart::Ai => Some(self.ai_section(cx)),
+            SettingsPart::Ai => Some(self.ai_section(window, cx)),
             SettingsPart::Plan => {
                 if self.cloud.on_cloud() {
                     if self.cloud.is_owner() {
@@ -2329,7 +2668,7 @@ impl SettingsView {
                         None
                     }
                 } else {
-                    self.plan_section(cx)
+                    self.plan_section(window, cx)
                 }
             }
             SettingsPart::People => {
@@ -2347,17 +2686,17 @@ impl SettingsView {
                         None
                     }
                 } else {
-                    self.data_section(cx)
+                    self.data_section(window, cx)
                 }
             }
-            SettingsPart::About => Some(div().flex().flex_col().child(self.about_row(cx))),
+            SettingsPart::About => Some(div().flex().flex_col().child(self.about_row(window, cx))),
         }
     }
 
     /// The AI part: every AI offered, the choices of the one in use, and a refused pick.
-    fn ai_section(&self, cx: &mut Context<Self>) -> Div {
+    fn ai_section(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let mut body = div().flex().flex_col();
-        for row in self.offered_rows(cx) {
+        for row in self.offered_rows(window, cx) {
             body = body.child(row);
         }
         if self.shows_several()
@@ -2421,7 +2760,7 @@ impl Render for SettingsView {
                 );
             }
             last_group = Some(group);
-            nav = nav.child(self.part_name(*part, *part == self.shown_part, cx));
+            nav = nav.child(self.part_name(*part, *part == self.shown_part, window, cx));
         }
         let side = div()
             .id("settings-side")

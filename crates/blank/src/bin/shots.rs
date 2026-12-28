@@ -4214,7 +4214,7 @@ mod macos {
     }
 
     impl Render for SettingsStates {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let colors = cx.theme().colors;
 
             div()
@@ -4230,7 +4230,7 @@ mod macos {
                 .children(
                     self.rows
                         .iter()
-                        .map(|row| row.update(cx, |view, cx| view.row(cx))),
+                        .map(|row| row.update(cx, |view, cx| view.row(window, cx))),
                 )
         }
     }
