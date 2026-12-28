@@ -526,6 +526,39 @@ impl Database {
         })
     }
 
+    /// Which of these addresses belong to the workspace's people. Answers them in small
+    /// letters, in the order asked and without repeats.
+    pub fn mail_team_addresses(
+        &self,
+        addresses: Vec<String>,
+    ) -> impl Future<Output = anyhow::Result<Vec<String>>> + Send + 'static {
+        let db = self.clone();
+        let asked = normalized_addresses(&addresses);
+        self.run(async move {
+            if asked.is_empty() {
+                return Ok(Vec::new());
+            }
+            let found: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT email FROM ( \
+                     SELECT lower(btrim(o.email)) AS email \
+                       FROM blank_core.owner o WHERE o.id AND o.email IS NOT NULL \
+                     UNION ALL \
+                     SELECT lower(btrim(p.email)) \
+                       FROM blank_core.people p WHERE p.left_at IS NULL \
+                 ) e WHERE email = ANY($1::text[])",
+            )
+            .bind(&asked)
+            .fetch_all(db.core())
+            .await
+            .context("find the addresses of the workspace's people")?;
+            let found: HashSet<String> = found.into_iter().collect();
+            Ok(asked
+                .into_iter()
+                .filter(|address| found.contains(address))
+                .collect())
+        })
+    }
+
     /// The email a reply answers, when it belongs to this person.
     pub fn mail_reply_source(
         &self,
