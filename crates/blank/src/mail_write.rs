@@ -286,6 +286,54 @@ impl MailWriteView {
         }
     }
 
+    /// Creates the text controls of the open draft once, when it is first drawn.
+    fn ensure_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        if state.controls.is_some() {
+            return;
+        }
+        let to = cx.new(|cx| TextInput::new(window, cx));
+        let cc = cx.new(|cx| TextInput::new(window, cx));
+        let bcc = cx.new(|cx| TextInput::new(window, cx));
+        let subject = cx.new(|cx| TextInput::new(window, cx));
+        let text = state.draft.text.clone();
+        let subject_text = state.draft.subject.clone();
+        let body = cx.new(|cx| {
+            LongTextInput::new(window, cx)
+                .with_text(text)
+                .with_max_lines(BODY_MAX_LINES)
+        });
+        subject.update(cx, |input, cx| input.set_text(subject_text, cx));
+        let mut events = Vec::new();
+        events.push(cx.subscribe(&to, |this, _, event: &TextInputEvent, cx| {
+            this.address_event(AddressField::To, event, cx)
+        }));
+        events.push(cx.subscribe(&cc, |this, _, event: &TextInputEvent, cx| {
+            this.address_event(AddressField::Cc, event, cx)
+        }));
+        events.push(cx.subscribe(&bcc, |this, _, event: &TextInputEvent, cx| {
+            this.address_event(AddressField::Bcc, event, cx)
+        }));
+        events.push(cx.subscribe(
+            &body,
+            |this, _, event: &LongTextInputEvent, cx| match event {
+                LongTextInputEvent::Submitted(_) => this.send(cx),
+                LongTextInputEvent::Cancelled => this.request_close(cx),
+                LongTextInputEvent::Changed => {}
+            },
+        ));
+        state.controls = Some(WriteControls {
+            to,
+            cc,
+            bcc,
+            subject,
+            body,
+            _events: events,
+        });
+    }
+
     /// Takes a change to one of the address fields.
     fn address_event(
         &mut self,
