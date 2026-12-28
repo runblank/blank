@@ -596,13 +596,10 @@ impl Render for MailBesideView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let Some(side) = self.side(cx) else {
-            return div();
+            return div().id("mail-beside");
         };
-        if self.thread.is_none() {
-            return div();
-        }
         let Some(beside) = self.current.clone() else {
-            return div();
+            return div().id("mail-beside");
         };
         let mut content = div().flex().flex_col();
         match side {
@@ -705,11 +702,11 @@ impl Render for MailBesideView {
             content = content.child(error);
         }
         div()
-            .flex()
-            .flex_col()
+            .id("mail-beside")
             .flex_none()
             .w(px(318.0))
             .h_full()
+            .overflow_y_scroll()
             .border_l_1()
             .border_color(colors.line)
             .px(px(20.0))

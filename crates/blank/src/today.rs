@@ -472,15 +472,21 @@ fn email_proof_view(
                 .gap_x(px(18.0))
                 .gap_y(px(5.0));
             for row in group.rows {
+                let cleared = !row.now.is_empty() && row.then.is_empty();
+                let value = match (row.now.is_empty(), cleared) {
+                    (true, _) => row.then,
+                    (false, true) => row.now,
+                    (false, false) => format!("{} to {}", row.now, row.then),
+                };
                 grid = grid
                     .child(div().text_body().text_color(colors.soft).child(row.label))
-                    .child(div().text_body().text_color(colors.ink).child(
-                        match (row.now.is_empty(), row.then.is_empty()) {
-                            (true, _) => row.then,
-                            (false, true) => row.now,
-                            (false, false) => format!("{} to {}", row.now, row.then),
-                        },
-                    ));
+                    .child(
+                        div()
+                            .text_body()
+                            .text_color(colors.ink)
+                            .when(cleared, |this| this.text_color(colors.soft).line_through())
+                            .child(value),
+                    );
             }
             changes = changes.child(block.child(grid));
         }
