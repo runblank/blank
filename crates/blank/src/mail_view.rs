@@ -9,7 +9,9 @@ use blank_protocol::{
     MailFolder, MailMarkReadOf, MailThreadLine, MailThreadPage, MailThreadsOf, Mailbox,
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextInput, TextStyles, field_box, icons, sizes::CORNER_CONTROL};
+use blank_ui::{
+    Button, TextInput, TextInputEvent, TextStyles, field_box, icons, sizes::CORNER_CONTROL,
+};
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
     Render, ScrollEvent, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div,
@@ -36,6 +38,9 @@ const LOAD_MORE_PX: f32 = 240.0;
 
 /// How long after the mailbox last changed its list is read again.
 const REFRESH_PAUSE: Duration = Duration::from_millis(300);
+
+/// How long after the last search key the search runs.
+const SEARCH_PAUSE: Duration = Duration::from_millis(250);
 
 /// What the mail screen tells the window.
 pub enum MailViewEvent {
@@ -73,8 +78,14 @@ pub struct MailView {
     selected: Option<i64>,
     /// Whether the search field is open.
     search_open: bool,
+    /// The words the list is searched with now.
+    query: String,
     /// The search field.
     search_input: Option<Entity<TextInput>>,
+    /// Listens to the search field for what is typed.
+    _search_events: Option<Subscription>,
+    /// The wait before the typed search runs.
+    search_debounce: Option<Task<()>>,
     /// Counts list reads so late answers for an older list are ignored.
     generation: u64,
     /// Where the threads are scrolled to.
@@ -106,7 +117,10 @@ impl MailView {
             refresh_wanted: false,
             selected: None,
             search_open: false,
+            query: String::new(),
             search_input: None,
+            _search_events: None,
+            search_debounce: None,
             generation: 0,
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
@@ -149,6 +163,8 @@ impl MailView {
                 self.refresh_wanted = false;
                 self.selected = None;
                 self.search_open = false;
+                self.query.clear();
+                self.search_debounce = None;
                 if let Some(input) = self.search_input.clone() {
                     input.update(cx, |input, cx| input.clear(cx));
                 }
@@ -190,7 +206,7 @@ impl MailView {
         let asked = store.read(cx).mail_threads(
             MailThreadsOf {
                 folder: self.folder,
-                search: String::new(),
+                search: self.query.clone(),
                 offset: 0,
                 limit,
             },
@@ -281,7 +297,7 @@ impl MailView {
         let asked = store.read(cx).mail_threads(
             MailThreadsOf {
                 folder: self.folder,
-                search: String::new(),
+                search: self.query.clone(),
                 offset: 0,
                 limit: PAGE_LIMIT,
             },
@@ -342,7 +358,7 @@ impl MailView {
         let asked = store.read(cx).mail_threads(
             MailThreadsOf {
                 folder: self.folder,
-                search: String::new(),
+                search: self.query.clone(),
                 offset,
                 limit: PAGE_LIMIT,
             },
@@ -404,14 +420,19 @@ impl MailView {
     }
 
     /// Lists the other folder.
-    /// Lists the other folder, closing the search field when it is open.
+    /// Lists the other folder, leaving any search.
     fn choose_folder(&mut self, folder: MailFolder, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.search_open && self.folder == folder {
+        let leaving_search = self.search_open || !self.query.is_empty();
+        if !leaving_search && self.folder == folder {
             return;
         }
-        self.search_open = false;
-        if let Some(input) = self.search_input.clone() {
-            input.update(cx, |input, cx| input.clear(cx));
+        if leaving_search {
+            self.search_open = false;
+            self.search_debounce = None;
+            self.query.clear();
+            if let Some(input) = self.search_input.clone() {
+                input.update(cx, |input, cx| input.clear(cx));
+            }
         }
         self.folder = folder;
         window.focus(&self.focus_handle, cx);
@@ -433,8 +454,37 @@ impl MailView {
             return input.clone();
         }
         let input = cx.new(|cx| TextInput::new(window, cx).with_placeholder("Search email"));
+        let events = cx.subscribe(&input, |this, input, event: &TextInputEvent, cx| {
+            if matches!(event, TextInputEvent::Changed) {
+                this.search_typed(input, cx);
+            }
+        });
         self.search_input = Some(input.clone());
+        self._search_events = Some(events);
         input
+    }
+
+    /// Waits a moment after a key is typed and then searches.
+    fn search_typed(&mut self, input: Entity<TextInput>, cx: &mut Context<Self>) {
+        if !self.search_open {
+            return;
+        }
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SEARCH_PAUSE).await;
+            this.update(cx, |this, cx| {
+                this.search_debounce = None;
+                if !this.search_open {
+                    return;
+                }
+                let text = input.read(cx).text().trim().to_string();
+                if text != this.query {
+                    this.query = text;
+                    this.start_reload(cx);
+                }
+            })
+            .ok();
+        });
+        self.search_debounce = Some(task);
     }
 
     /// Opens the search field with the keyboard in it.
@@ -449,14 +499,21 @@ impl MailView {
         cx.notify();
     }
 
-    /// Closes the search field and gives the keyboard back to the list.
+    /// Closes the search field and asks the folder's threads again when it filtered.
     fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let had_query = !self.query.is_empty();
         self.search_open = false;
+        self.search_debounce = None;
+        self.query.clear();
         if let Some(input) = self.search_input.clone() {
             input.update(cx, |input, cx| input.clear(cx));
         }
         window.focus(&self.focus_handle, cx);
-        cx.notify();
+        if had_query {
+            self.start_reload(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     /// Esc closes the search field first and lets the window close the mail screen
