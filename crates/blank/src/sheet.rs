@@ -46,6 +46,8 @@ pub enum SheetEvent {
     OpenFile { path: std::path::PathBuf },
     /// A row's file on Cloud was asked to be opened.
     OpenRowFile { at: SheetRef, value: String },
+    /// An action with an email was clicked: open the writing window with what it fills in.
+    WriteEmail(crate::mail_write::MailDraft),
 }
 
 enum State {

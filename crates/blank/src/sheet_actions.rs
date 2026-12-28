@@ -95,11 +95,9 @@ impl SheetActions {
         self.offered = actions.to_vec();
         let rest: Vec<ActionButton> = self.offered.iter().skip(MOST_BUTTONS).cloned().collect();
         let same = self.menu_actions.len() == rest.len()
-            && self
-                .menu_actions
-                .iter()
-                .zip(&rest)
-                .all(|(old, new)| old.label == new.label && old.act == new.act);
+            && self.menu_actions.iter().zip(&rest).all(|(old, new)| {
+                old.label == new.label && old.act == new.act && old.email == new.email
+            });
         if !same {
             self.menu = None;
             self._menu_events = None;
@@ -148,11 +146,15 @@ impl SheetActions {
         let mut row = div().flex().items_center().gap(px(8.0));
         for (index, action) in self.offered.iter().take(MOST_BUTTONS).enumerate() {
             let label: SharedString = action.label.clone().into();
-            let mut button = if index == 0 && single {
+            let primary = index == 0 && single && action.email.is_none();
+            let mut button = if primary {
                 Button::new(("sheet-action", index), label)
             } else {
                 Button::new(("sheet-action", index), label).plain()
             };
+            if action.email.is_some() {
+                button = button.icon(icons::MAIL);
+            }
             if self.running {
                 if self.running_index == Some(index) {
                     button = button.working(true);
@@ -1332,6 +1334,13 @@ impl SheetView {
             return;
         };
         self.actions.refusal = None;
+        if let Some(email) = &action.email {
+            self.actions.form = None;
+            cx.emit(SheetEvent::WriteEmail(crate::sheet_emails::draft_of_email(
+                email,
+            )));
+            return;
+        }
         if action.ask.is_empty() {
             self.actions.form = None;
             self.run_action(action.act, Json::Object(JsonMap::new()), window, cx);

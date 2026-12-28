@@ -6,7 +6,7 @@ use blank_core::{Block, BoardCard, ChartPeriod, Open, Page, Tone};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
     Button, EmptyState, NumberTile, PickChoice, ProgressBar, Segmented, SegmentedEvent, TextStyles,
-    TileTone, WorkingRing, WorkingRingSize,
+    TileTone, WorkingRing, WorkingRingSize, icons,
 };
 use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, IntoElement, Pixels, Render, ScrollHandle,
@@ -94,6 +94,8 @@ pub enum PageEvent {
         /// The action's name without `act_`.
         act: String,
     },
+    /// An action with an email was clicked: open the writing window with what it fills in.
+    WriteEmail(crate::mail_write::MailDraft),
 }
 
 /// The switch that picks one chart block's period, kept across reads of the page.
@@ -544,13 +546,15 @@ impl PageView {
     /// Starts the action block at `index` when it asks nothing, for the picture tool.
     /// Returns whether the action was started.
     pub fn run_action_for_scene(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
-        let Some(Block::Action { act, ask, .. }) = self
+        let Some(Block::Action {
+            act, email, ask, ..
+        }) = self
             .shown_page()
             .and_then(|page| page.rows.iter().flatten().nth(index))
         else {
             return false;
         };
-        if !ask.is_empty() {
+        if email.is_some() || !ask.is_empty() || act.is_empty() {
             return false;
         }
         let act = act.clone();
@@ -868,9 +872,35 @@ fn block_cell(
         Block::Action {
             label,
             act,
-            email: _,
+            email,
             ask,
         } => {
+            if let Some(email) = email {
+                let draft = crate::sheet_emails::draft_of_email(email);
+                let click_draft = draft.clone();
+                let enter_draft = draft.clone();
+                let button = Button::new(("page-action", index), label.clone())
+                    .icon(icons::MAIL)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(PageEvent::WriteEmail(click_draft.clone()));
+                    }));
+                let cell = div()
+                    .id(("page-action-open", index))
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .min_w_0()
+                    .child(button)
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .rounded(px(6.0))
+                    .focus(move |style| style.bg(colors.hover))
+                    .on_action(cx.listener(move |_, _: &OpenRow, _, cx| {
+                        cx.emit(PageEvent::WriteEmail(enter_draft.clone()));
+                    }));
+                return frame(cell).into_any_element();
+            }
             if !ask.is_empty() {
                 let button = Button::new(("page-action", index), label.clone()).disabled(true);
                 return frame(div().flex().flex_row().w_full().min_w_0().child(button))

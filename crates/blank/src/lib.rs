@@ -46,6 +46,7 @@ pub mod settings_cloud;
 pub mod sheet;
 pub mod sheet_actions;
 pub mod sheet_edit;
+pub mod sheet_emails;
 pub mod sheet_group_add;
 pub mod sign_in;
 pub mod store;

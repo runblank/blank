@@ -426,6 +426,7 @@ impl BlankWindow {
                 cx,
             ),
             PageEvent::Act { index, act } => this.run_page_action(*index, act.clone(), cx),
+            PageEvent::WriteEmail(draft) => this.compose_mail(draft.clone(), cx),
         });
         let first_run = cx.new(|_| FirstRunView::new());
         first_run.update(cx, |view, cx| view.set_bar(bar.clone(), cx));
@@ -2251,6 +2252,19 @@ impl BlankWindow {
     pub fn open_mail_write(&mut self, draft: MailDraft, cx: &mut Context<Self>) {
         self.mail_write.update(cx, |view, cx| view.open(draft, cx));
         cx.notify();
+    }
+
+    /// Opens the writing window for an email action, or Email when the person has no
+    /// mailbox yet.
+    fn compose_mail(&mut self, draft: MailDraft, cx: &mut Context<Self>) {
+        let connected = self.store.as_ref().is_some_and(|store| {
+            matches!(store.read(cx).mailbox(), Some(Mailbox::Connected { .. }))
+        });
+        if connected {
+            self.open_mail_write(draft, cx);
+        } else {
+            self.open_mail(cx);
+        }
     }
 
     /// Takes what the writing window says.
@@ -4289,6 +4303,7 @@ impl BlankWindow {
             SheetEvent::OpenAddress { kind, value } => this.open_address(*kind, value, cx),
             SheetEvent::OpenFile { path } => this.open_file(path, cx),
             SheetEvent::OpenRowFile { at, value } => this.show_cloud_file(at, value, cx),
+            SheetEvent::WriteEmail(draft) => this.compose_mail(draft.clone(), cx),
         });
         self.sheets.push(OpenSheet {
             at,
