@@ -1,6 +1,9 @@
 //! Gmail's provider: IMAP and SMTP with an app password.
 
-use std::fmt;
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt,
+};
 
 use async_imap::{
     Client, Session,
@@ -231,7 +234,137 @@ fn read_place(place: Option<&Place>) -> Result<Option<State>, Error> {
     Ok(Some(state))
 }
 
+async fn search_uids(session: &mut ImapSession, query: &str) -> Result<Vec<u32>, Error> {
+    let id = session
+        .run_command(format!("UID SEARCH {query}"))
+        .await
+        .map_err(map_imap)?;
+    let mut uids = Vec::new();
+    loop {
+        let Some(resp) = session
+            .read_response()
+            .await
+            .map_err(|_| Error::Unreachable)?
+        else {
+            return Err(Error::Unreachable);
+        };
+        match resp.parsed() {
+            Response::MailboxData(MailboxDatum::Search(found)) => {
+                uids.extend(found.iter().copied());
+            }
+            Response::Done { tag, status, .. } if *tag == id => {
+                if *status != Status::Ok {
+                    return Err(Error::Other("the mailbox refused a search".to_string()));
+                }
+                break;
+            }
+            _ => {}
+        }
+    }
+    uids.sort_unstable();
+    uids.dedup();
+    Ok(uids)
+}
+
 impl Gmail {
+    async fn incremental(
+        &self,
+        session: &mut ImapSession,
+        selected: &Selected,
+        mut state: State,
+    ) -> Result<Batch, Error> {
+        let mut known = State::decode_known(&state.known).ok_or(Error::PlaceTooOld)?;
+        let present_list = search_uids(session, "ALL").await?;
+        let present: HashSet<u32> = present_list.iter().copied().collect();
+        let mut gone = Vec::new();
+        known.retain(|uid, entry| {
+            if present.contains(uid) {
+                true
+            } else {
+                gone.push(entry.msgid.to_string());
+                false
+            }
+        });
+        let mut emails = Vec::new();
+        let old_uidnext = state.uidnext;
+        let boundary = selected.uidnext;
+        let new_uids: Vec<u32> = present_list
+            .iter()
+            .copied()
+            .filter(|uid| *uid >= old_uidnext && *uid < boundary)
+            .collect();
+        let mut new_done = true;
+        if !new_uids.is_empty() && boundary > old_uidnext {
+            let set = format!("{}:{}", old_uidnext.max(1), boundary - 1);
+            let mut by_uid: BTreeMap<u32, Meta> = fetch_metadata(session, &set, None)
+                .await?
+                .into_iter()
+                .map(|meta| (meta.uid, meta))
+                .collect();
+            for uid in new_uids {
+                let Some(meta) = by_uid.remove(&uid) else {
+                    continue;
+                };
+                let folder = folder_of(&meta);
+                if let Some(entry) = known.get(&uid).copied() {
+                    match folder {
+                        None => {
+                            known.remove(&uid);
+                            gone.push(entry.msgid.to_string());
+                            continue;
+                        }
+                        Some(folder) if entry.read == meta.is_read() && entry.folder == folder => {
+                            continue;
+                        }
+                        Some(_) => {}
+                    }
+                }
+                let Some(folder) = folder else {
+                    continue;
+                };
+                if emails.len() >= MAX_BATCH {
+                    new_done = false;
+                    break;
+                }
+                let raw = fetch_body(session, meta.uid).await?;
+                emails.push(build_email(
+                    raw.as_deref(),
+                    &meta,
+                    selected.uidvalidity,
+                    folder,
+                ));
+                known.insert(
+                    uid,
+                    Known {
+                        msgid: meta.msgid,
+                        read: meta.is_read(),
+                        folder,
+                    },
+                );
+            }
+        }
+        if new_done {
+            state.uidnext = boundary;
+        }
+        state.modseq = selected.highest_modseq;
+        let more = !new_done || present_list.iter().any(|&uid| uid >= boundary);
+        state.known = State::encode_known(&known);
+        state.total = Some(u64::from(selected.exists));
+        let total = state.total;
+        let place = Place(
+            serde_json::to_value(&state)
+                .map_err(|_| Error::Other("the mail place could not be kept".to_string()))?,
+        );
+        let _ = session.logout().await;
+        Ok(Batch {
+            emails,
+            gone,
+            place,
+            more,
+            total,
+        })
+    }
+
     async fn changes_at(&self, place: Option<&Place>) -> Result<Batch, Error> {
         let stored = read_place(place)?;
         let mut session = self.connect_imap().await?;
@@ -256,8 +389,10 @@ impl Gmail {
                 known: String::new(),
                 total: Some(u64::from(selected.exists)),
             },
-            Some(state) if state.first.is_some() => state,
-            Some(_) => return Err(Error::Other("Gmail changes are not ready".to_string())),
+            Some(state) if state.first.is_none() => {
+                return self.incremental(&mut session, &selected, state).await;
+            }
+            Some(state) => state,
         };
         let mut known = State::decode_known(&state.known).ok_or(Error::PlaceTooOld)?;
         let mut cursor = state.first.as_ref().map_or(0, |first| first.cursor);
