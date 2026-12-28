@@ -12,14 +12,14 @@ use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles, icons, sizes::CORNER_CONTROL};
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement, Render,
-    ScrollEvent, ScrollStrategy, Task, UniformListScrollHandle, Window, div, point, prelude::*, px,
-    uniform_list,
+    ScrollEvent, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div, point,
+    prelude::*, px, uniform_list,
 };
 
 use crate::actions::{MoveDown, MoveUp};
 use crate::mail_list_text::{people_line, thread_time};
-use crate::mail_thread::MailThreadView;
-use crate::mail_write::MailDraft;
+use crate::mail_thread::{MailThreadEvent, MailThreadView};
+use crate::mail_write::{MailDraft, forward_draft, reply_all_draft, reply_draft};
 use crate::store::Store;
 
 /// The width of the thread list on the left of the mail screen.
@@ -49,6 +49,8 @@ impl EventEmitter<MailViewEvent> for MailView {}
 pub struct MailView {
     /// The thread shown on the right.
     thread: Entity<MailThreadView>,
+    /// Listens to the open thread for replies, forwards and its deletion.
+    _thread_events: Subscription,
     /// The workspace's store, once the window has handed it over.
     store: Option<Entity<Store>>,
     /// The mailbox as the window last said.
@@ -83,8 +85,12 @@ impl MailView {
     /// A mail screen that shows nothing yet.
     pub fn new(cx: &mut Context<Self>) -> Self {
         let thread = cx.new(MailThreadView::new);
+        let thread_events = cx.subscribe(&thread, |this, _, event: &MailThreadEvent, cx| {
+            this.thread_event(event, cx);
+        });
         Self {
             thread,
+            _thread_events: thread_events,
             store: None,
             mailbox: None,
             folder: MailFolder::Inbox,
@@ -478,6 +484,56 @@ impl MailView {
     fn on_move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
         self.move_cursor(-1, cx);
         cx.stop_propagation();
+    }
+
+    /// Passes what the open thread asks to write, and picks the next thread when it is
+    /// deleted.
+    fn thread_event(&mut self, event: &MailThreadEvent, cx: &mut Context<Self>) {
+        let own = match &self.mailbox {
+            Some(Mailbox::Connected { address, .. }) => address.clone(),
+            _ => String::new(),
+        };
+        match event {
+            MailThreadEvent::Reply(message) => {
+                let draft = reply_draft(message, &own);
+                cx.emit(MailViewEvent::Write(draft));
+            }
+            MailThreadEvent::ReplyAll(message) => {
+                let draft = reply_all_draft(message, &own);
+                cx.emit(MailViewEvent::Write(draft));
+            }
+            MailThreadEvent::Forward(message) => {
+                let draft = forward_draft(message);
+                cx.emit(MailViewEvent::Write(draft));
+            }
+            MailThreadEvent::Deleted => self.thread_deleted(cx),
+        }
+    }
+
+    /// Takes the deleted thread out of the list and chooses the next one down.
+    fn thread_deleted(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let Some(index) = self.threads.iter().position(|line| line.id == id) else {
+            return;
+        };
+        self.threads.remove(index);
+        self.total = self.total.saturating_sub(1);
+        self.selected = None;
+        let next = if index < self.threads.len() {
+            Some(index)
+        } else if index > 0 {
+            Some(index - 1)
+        } else {
+            None
+        };
+        if let Some(next_index) = next {
+            let next_id = self.threads[next_index].id;
+            self.select_thread(next_id, cx);
+        } else {
+            cx.notify();
+        }
     }
 
     /// One line of the thread list.
