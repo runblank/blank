@@ -1,14 +1,11 @@
 //! Mail providers and the plain types they share with Blank. This crate talks to Gmail and
 //! Outlook, and knows nothing of the database or of the protocol.
 
-use std::{
-    fmt,
-    future::Future,
-    pin::Pin,
-    time::Duration,
-};
+use std::{fmt, future::Future, pin::Pin, time::Duration};
 
+use mail_parser::{AddressList, Mailbox, MessageParser, TextList};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 pub mod gmail;
 pub mod outlook;
@@ -187,4 +184,128 @@ pub trait Provider: Send + Sync {
 
     /// Fetches the bytes of one attachment, from what its fetch place names.
     fn attachment(&self, fetch: &Place) -> BoxFuture<'_, Result<Vec<u8>, Error>>;
+}
+
+/// Turns HTML into plain text: tags removed, entities decoded and white space tidied.
+pub fn html_to_text(html: &str) -> String {
+    mail_parser::html_to_text(html)
+}
+
+/// Reads the raw bytes of an email into the email type. The provider's ids and the place
+/// to fetch each attachment from are left empty for the provider to fill in.
+pub fn parse_raw(raw: &[u8], folder: Folder, read: bool) -> Result<Email, Error> {
+    let message = MessageParser::new()
+        .parse(raw)
+        .ok_or_else(|| Error::Other("the raw email could not be parsed".to_string()))?;
+    let from = message
+        .from()
+        .and_then(|list| list.first())
+        .map(party_of)
+        .unwrap_or_else(|| Party::new(None, ""));
+    let message_id = message.message_id().map(|id| format!("<{id}>"));
+    let in_reply_to = message.in_reply_to().and_then(|ids| join_ids(&ids));
+    let references = message.references().and_then(|ids| join_ids(&ids));
+    let text = message
+        .text_bodies()
+        .map(|body| normalize_text(&body))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let attachments = message
+        .attachments()
+        .map(|part| {
+            let mime_type = part
+                .content_type()
+                .map(|kind| match kind.subtype() {
+                    Some(subtype) => format!("{}/{}", kind.ctype(), subtype),
+                    None => kind.ctype().to_string(),
+                })
+                .unwrap_or_else(|| "application/octet-stream".to_string());
+            Attachment {
+                name: part.attachment_name().unwrap_or("").to_string(),
+                mime_type,
+                size: part.decoded_len() as u64,
+                fetch: Place::default(),
+            }
+        })
+        .collect();
+    Ok(Email {
+        provider_id: String::new(),
+        provider_thread_id: String::new(),
+        message_id,
+        in_reply_to,
+        references,
+        folder,
+        from,
+        to: parties(message.to()),
+        cc: parties(message.cc()),
+        bcc: parties(message.bcc()),
+        subject: message.subject().unwrap_or("").to_string(),
+        text,
+        time: message.date().map(|date| date.to_timestamp()).unwrap_or(0),
+        read,
+        attachments,
+    })
+}
+
+fn party_of(mailbox: Mailbox<'_>) -> Party {
+    Party::new(mailbox.name(), mailbox.address().unwrap_or(""))
+}
+
+fn parties(list: Option<AddressList<'_>>) -> Vec<Party> {
+    list.map(|list| {
+        list.mailboxes()
+            .filter(|mailbox| mailbox.address().is_some())
+            .map(party_of)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn join_ids(ids: &TextList<'_>) -> Option<String> {
+    let all: Vec<String> = ids.iter().map(|id| format!("<{id}>")).collect();
+    (!all.is_empty()).then(|| all.join(" "))
+}
+
+fn normalize_text(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// A hash of what makes one email the same email for two people: its Message-ID, sender,
+/// subject, time and text. It is 64 lower-case hex digits.
+pub fn fingerprint(
+    message_id: Option<&str>,
+    from: &str,
+    subject: &str,
+    time: i64,
+    text: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    hash_part(&mut hasher, message_id.unwrap_or("").as_bytes());
+    hash_part(&mut hasher, from.to_lowercase().as_bytes());
+    hash_part(&mut hasher, subject.as_bytes());
+    hash_part(&mut hasher, time.to_string().as_bytes());
+    hash_part(&mut hasher, text.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn hash_part(hasher: &mut Sha256, bytes: &[u8]) {
+    hasher.update((bytes.len() as u64).to_be_bytes());
+    hasher.update(bytes);
+}
+
+impl Email {
+    /// The hash that is the same for two people who got the same email.
+    pub fn fingerprint(&self) -> String {
+        fingerprint(
+            self.message_id.as_deref(),
+            &self.from.address,
+            &self.subject,
+            self.time,
+            &self.text,
+        )
+    }
 }
