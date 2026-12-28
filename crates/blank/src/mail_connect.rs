@@ -126,7 +126,11 @@ impl MailConnectView {
             if let Some(prefill) = self.prefill_address.take() {
                 address.update(cx, |input, cx| input.set_text(prefill, cx));
             }
-            let password = cx.new(|cx| TextInput::new(window, cx).with_hidden());
+            let password = cx.new(|cx| {
+                TextInput::new(window, cx)
+                    .with_placeholder("16 letters")
+                    .with_hidden()
+            });
             self.address = Some(address);
             self.password = Some(password);
         }
