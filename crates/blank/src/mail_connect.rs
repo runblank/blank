@@ -9,12 +9,12 @@ use blank_protocol::{
 };
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL};
-use blank_ui::{Button, TextInput, TextStyles};
+use blank_ui::{Button, TextInput, TextInputEvent, TextStyles};
 use gpui::{
     BoxShadow, Context, Div, Entity, Focusable, IntoElement, Render, Window, div, prelude::*, px,
 };
 
-use crate::{mail_logo::mail_logo, store::Store};
+use crate::{mail_logo::mail_logo, mail_write::valid_address, store::Store};
 
 /// Where Gmail explains how to get an app password.
 const HELP_URL: &str = "https://support.google.com/accounts/answer/185833";
@@ -24,6 +24,9 @@ const BACK_WORDS: &str = "You can go back to Blank.";
 
 /// The width of one connect card.
 const CARD_WIDTH: f32 = 392.0;
+
+/// How many letters Google's app passwords have, spaces aside.
+const APP_PASSWORD_LETTERS: usize = 16;
 
 /// The size of the service's logo at the top of a card.
 const LOGO_SIZE: f32 = 28.0;
@@ -54,8 +57,8 @@ pub struct MailConnectView {
     attempt: u64,
     /// Ends the Outlook catcher's wait when the attempt is cancelled.
     outlook_cancel: Option<GiveUp>,
-    /// Why the last Gmail connect did not work.
-    gmail_failure: Option<MailConnectFailure>,
+    /// What the Gmail card says under its button when something is wrong.
+    gmail_failure: Option<&'static str>,
     /// Why the last Outlook connect did not work.
     outlook_failure: Option<MailConnectFailure>,
     /// Whether the email field has taken the keyboard on this showing.
@@ -134,6 +137,9 @@ impl MailConnectView {
                     .with_placeholder("16 letters")
                     .with_hidden()
             });
+            for input in [&address, &password] {
+                cx.subscribe(input, Self::field_event).detach();
+            }
             self.address = Some(address);
             self.password = Some(password);
         }
@@ -143,7 +149,26 @@ impl MailConnectView {
         )
     }
 
-    /// Sends the address and app password to the server and forgets the password.
+    /// Clears what was wrong once a field changes, and connects when Enter is pressed.
+    fn field_event(
+        &mut self,
+        input: Entity<TextInput>,
+        event: &TextInputEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TextInputEvent::Changed => {
+                // The password empties itself after each try, and that must not hide why.
+                if !input.read(cx).text().is_empty() {
+                    self.gmail_failure = None;
+                }
+                cx.notify();
+            }
+            TextInputEvent::Submitted(_) => self.connect_gmail(cx),
+        }
+    }
+
+    /// Checks the two fields, sends them to the server and forgets the password.
     fn connect_gmail(&mut self, cx: &mut Context<Self>) {
         if self.working != Working::None {
             return;
@@ -153,9 +178,17 @@ impl MailConnectView {
         };
         let address = address_input.read(cx).text().trim().to_string();
         let password = password_input.read(cx).text().to_string();
+        if address.is_empty() || password.trim().is_empty() {
+            return;
+        }
+        if let Some(line) = gmail_form_problem(&address, &password) {
+            self.gmail_failure = Some(line);
+            cx.notify();
+            return;
+        }
         self.gmail_failure = None;
         let Some(store) = self.store.clone() else {
-            self.gmail_failure = Some(MailConnectFailure::Other);
+            self.gmail_failure = Some(gmail_failure_line(MailConnectFailure::Other));
             cx.notify();
             return;
         };
@@ -164,7 +197,7 @@ impl MailConnectView {
             .mail_connect_gmail(GmailConnect { address, password }, cx);
         password_input.update(cx, |input, cx| input.clear(cx));
         let Some(asked) = asked else {
-            self.gmail_failure = Some(MailConnectFailure::Other);
+            self.gmail_failure = Some(gmail_failure_line(MailConnectFailure::Other));
             cx.notify();
             return;
         };
@@ -180,8 +213,12 @@ impl MailConnectView {
                             store.update(cx, |store, cx| store.mail_changed(mailbox, cx));
                         }
                     }
-                    Ok(MailConnect::Failed { why }) => view.gmail_failure = Some(why),
-                    Err(_) => view.gmail_failure = Some(MailConnectFailure::Other),
+                    Ok(MailConnect::Failed { why }) => {
+                        view.gmail_failure = Some(gmail_failure_line(why))
+                    }
+                    Err(_) => {
+                        view.gmail_failure = Some(gmail_failure_line(MailConnectFailure::Other))
+                    }
                 }
                 cx.notify();
             })
@@ -388,7 +425,10 @@ impl MailConnectView {
     ) -> Div {
         let colors = cx.theme().colors;
         let working = self.working == Working::Gmail;
-        let blocked = self.working != Working::None;
+        let filled = [address, password]
+            .iter()
+            .all(|input| !input.read(cx).text().trim().is_empty());
+        let blocked = self.working != Working::None || !filled;
         let button = Button::new(
             "mail-connect-gmail",
             if working {
@@ -468,13 +508,13 @@ impl MailConnectView {
                     .child(help),
             )
             .child(div().mt(px(14.0)).flex().child(button));
-        if let Some(why) = self.gmail_failure {
+        if let Some(line) = self.gmail_failure {
             card = card.child(
                 div()
                     .mt(px(8.0))
                     .text_body()
                     .text_color(colors.bad)
-                    .child(gmail_failure_line(why)),
+                    .child(line),
             );
         }
         card
@@ -574,6 +614,18 @@ fn field_box(input: &Entity<TextInput>, focused: bool, colors: ThemeColors) -> D
     field
 }
 
+/// What is wrong with the two Gmail fields as filled in, if anything is.
+fn gmail_form_problem(address: &str, password: &str) -> Option<&'static str> {
+    if !valid_address(address) {
+        return Some("Enter your full email address.");
+    }
+    let letters = password.chars().filter(|ch| !ch.is_whitespace()).count();
+    if letters != APP_PASSWORD_LETTERS {
+        return Some("An app password has 16 letters.");
+    }
+    None
+}
+
 /// What the Gmail card says under its button when connecting did not work.
 fn gmail_failure_line(why: MailConnectFailure) -> &'static str {
     match why {
@@ -651,8 +703,22 @@ impl Render for MailConnectView {
 
 #[cfg(test)]
 mod tests {
-    use super::{gmail_failure_line, outlook_failure_line};
+    use super::{gmail_failure_line, gmail_form_problem, outlook_failure_line};
     use blank_protocol::MailConnectFailure;
+
+    /// Half an address or a wrong password length is caught before Gmail is asked, and an
+    /// app password passes with or without the spaces Google shows it with.
+    #[test]
+    fn the_gmail_form_is_checked_before_it_is_sent() {
+        let spaced = "abcd efgh ijkl mnop";
+        assert!(gmail_form_problem("maria", spaced).is_some());
+        assert!(gmail_form_problem("maria@example.com", "abcd efgh").is_some());
+        assert_eq!(gmail_form_problem("maria@example.com", spaced), None);
+        assert_eq!(
+            gmail_form_problem("maria@example.com", "abcdefghijklmnop"),
+            None
+        );
+    }
 
     /// Every failure kind says the words the connect screen gives for it.
     #[test]

@@ -1330,7 +1330,7 @@ fn split_address_tokens(text: &str) -> (Vec<String>, String) {
 }
 
 /// Whether `address` looks like one address that could be written to.
-fn valid_address(address: &str) -> bool {
+pub(crate) fn valid_address(address: &str) -> bool {
     let address = address.trim();
     if address.is_empty()
         || address.chars().any(|ch| {
