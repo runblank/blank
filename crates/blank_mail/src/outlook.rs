@@ -2,7 +2,10 @@
 
 use std::time::{Duration, Instant};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::{Method, StatusCode};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::Error;
 
@@ -23,6 +26,16 @@ const REQUEST_WAIT: Duration = Duration::from_secs(120);
 
 /// How long Outlook waits between looks at the mailbox when nothing wakes it sooner.
 const LOOK_EVERY: Duration = Duration::from_secs(60);
+
+/// Asks Microsoft to name something by an id that stays the same when it moves.
+const PREFER_ID: &str = "IdType=\"ImmutableId\"";
+
+/// Where one attachment of one email is fetched from.
+#[derive(Serialize, Deserialize)]
+struct AttachmentPlace {
+    message: String,
+    attachment: String,
+}
 
 /// The access token Outlook holds now and the refresh token it renews with.
 struct Tokens {
@@ -215,6 +228,111 @@ impl Outlook {
         tokio::time::sleep(at_most.min(LOOK_EVERY)).await;
         Ok(())
     }
+
+    /// Moves emails with these provider ids to Deleted Items.
+    pub async fn move_to_trash(&self, ids: &[String]) -> Result<(), Error> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let url = format!("{}/me/mailFolders/deleteditems?$select=id", self.graph);
+        let response = self
+            .graph(Method::GET, &url, &[("Prefer", PREFER_ID)], None)
+            .await?;
+        if !response.status().is_success() {
+            return Err(answer_error(response.status()));
+        }
+        let folder: serde_json::Value = response.json().await.map_err(|_| bad_answer())?;
+        let destination = folder
+            .get("id")
+            .and_then(|value| value.as_str())
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| {
+                Error::Other("Microsoft Graph named no deleted items folder".to_string())
+            })?
+            .to_string();
+        for id in ids {
+            let url = self.message_url(id, "/move");
+            let body = json!({ "destinationId": destination });
+            let response = self
+                .graph(Method::POST, &url, &[("Prefer", PREFER_ID)], Some(&body))
+                .await?;
+            let status = response.status();
+            if status.is_success() || status == StatusCode::NOT_FOUND {
+                continue;
+            }
+            return Err(answer_error(status));
+        }
+        Ok(())
+    }
+
+    /// Marks emails with these provider ids read or unread.
+    pub async fn set_read(&self, ids: &[String], read: bool) -> Result<(), Error> {
+        for id in ids {
+            let url = self.message_url(id, "");
+            let body = json!({ "isRead": read });
+            let response = self
+                .graph(Method::PATCH, &url, &[("Prefer", PREFER_ID)], Some(&body))
+                .await?;
+            let status = response.status();
+            if status.is_success() || status == StatusCode::NOT_FOUND {
+                continue;
+            }
+            return Err(answer_error(status));
+        }
+        Ok(())
+    }
+
+    /// Fetches the bytes of one attachment, from what its fetch place names.
+    pub async fn attachment_bytes(&self, fetch: &crate::Place) -> Result<Vec<u8>, Error> {
+        let place: AttachmentPlace = serde_json::from_value(fetch.0.clone())
+            .map_err(|_| Error::Other("the attachment place could not be read".to_string()))?;
+        let url = format!(
+            "{}/me/messages/{}/attachments/{}/$value",
+            self.graph,
+            encode_segment(&place.message),
+            encode_segment(&place.attachment)
+        );
+        let response = self
+            .graph(Method::GET, &url, &[("Prefer", PREFER_ID)], None)
+            .await?;
+        if response.status().is_success() {
+            return response
+                .bytes()
+                .await
+                .map(|bytes| bytes.to_vec())
+                .map_err(|_| Error::Unreachable);
+        }
+        if response.status() == StatusCode::NOT_FOUND {
+            return Err(Error::Other(
+                "the attachment is no longer there".to_string(),
+            ));
+        }
+        let url = format!(
+            "{}/me/messages/{}/attachments/{}",
+            self.graph,
+            encode_segment(&place.message),
+            encode_segment(&place.attachment)
+        );
+        let response = self
+            .graph(Method::GET, &url, &[("Prefer", PREFER_ID)], None)
+            .await?;
+        if !response.status().is_success() {
+            return Err(answer_error(response.status()));
+        }
+        let document: serde_json::Value = response.json().await.map_err(|_| bad_answer())?;
+        let encoded = document
+            .get("contentBytes")
+            .and_then(|value| value.as_str())
+            .ok_or_else(|| Error::Other("the attachment held no bytes".to_string()))?;
+        STANDARD
+            .decode(encoded)
+            .map_err(|_| Error::Other("the attachment's bytes could not be read".to_string()))
+    }
+
+    /// The Graph address of a message, with an optional tail such as `/move`.
+    fn message_url(&self, id: &str, tail: &str) -> String {
+        format!("{}/me/messages/{}{}", self.graph, encode_segment(id), tail)
+    }
 }
 
 /// The query pair encoding of a form body.
@@ -241,4 +359,22 @@ fn answer_error(status: StatusCode) -> Error {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Error::Refused,
         _ => Error::Other(format!("Microsoft Graph answered {status}")),
     }
+}
+
+/// An answer that did not have the shape Blank expects.
+fn bad_answer() -> Error {
+    Error::Other("Microsoft Graph gave an answer Blank could not read".to_string())
+}
+
+/// Encodes one part of a path, so an id that holds a slash or a question mark stays one part.
+fn encode_segment(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
 }
