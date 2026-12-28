@@ -79,6 +79,12 @@ struct AddressEntry {
     label: String,
 }
 
+/// One file the person added to the email.
+struct AttachedFile {
+    name: String,
+    bytes: Vec<u8>,
+}
+
 /// The writing window that floats at the bottom right over the app.
 pub struct MailWriteView {
     /// The workspace's store, once the window has handed it over.
@@ -418,6 +424,53 @@ pub fn forward_draft(message: &MailMessage) -> MailDraft {
         forward: Some(message.id),
         files: message.attachments.clone(),
     }
+}
+
+/// A file size in the shortest words that still tell it apart.
+fn size_text(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    if bytes < KB {
+        format!("{bytes} B")
+    } else if bytes < MB {
+        let value = bytes as f64 / KB as f64;
+        if value < 10.0 {
+            format!("{value:.1} KB")
+        } else {
+            format!("{value:.0} KB")
+        }
+    } else {
+        let value = bytes as f64 / MB as f64;
+        if value < 10.0 {
+            format!("{value:.1} MB")
+        } else {
+            format!("{value:.0} MB")
+        }
+    }
+}
+
+/// The bytes of `bytes` written as base64.
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0];
+        let second = chunk.get(1).copied().unwrap_or(0);
+        let third = chunk.get(2).copied().unwrap_or(0);
+        out.push(TABLE[(first >> 2) as usize] as char);
+        out.push(TABLE[(((first & 0x03) << 4) | (second >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[(((second & 0x0f) << 2) | (third >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(third & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 #[cfg(test)]
