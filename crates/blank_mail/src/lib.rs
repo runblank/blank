@@ -309,3 +309,90 @@ impl Email {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_raw_email_is_read_as_one_email() {
+        let raw = concat!(
+            "From: Ann <Ann@Example.com>\r\n",
+            "To: Bob <bob@example.com>, carol@example.com\r\n",
+            "Subject: Report\r\n",
+            "Date: Mon, 28 Dec 2026 09:30:00 +0100\r\n",
+            "Message-ID: <one@example.com>\r\n",
+            "In-Reply-To: <zero@example.com>\r\n",
+            "References: <zero@example.com> <half@example.com>\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/mixed; boundary=\"b\"\r\n",
+            "\r\n",
+            "--b\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<p>Hello <b>world</b></p>\r\n",
+            "--b\r\n",
+            "Content-Type: application/pdf; name=report.pdf\r\n",
+            "Content-Disposition: attachment; filename=report.pdf\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "\r\n",
+            "JVBERi0xLjQK\r\n",
+            "--b--\r\n",
+        );
+        let email = parse_raw(raw.as_bytes(), Folder::Inbox, false).unwrap();
+        assert_eq!(email.from.name.as_deref(), Some("Ann"));
+        assert_eq!(email.from.address, "ann@example.com");
+        assert_eq!(email.to.len(), 2);
+        assert_eq!(email.to[1].address, "carol@example.com");
+        assert_eq!(email.message_id.as_deref(), Some("<one@example.com>"));
+        assert_eq!(email.in_reply_to.as_deref(), Some("<zero@example.com>"));
+        assert_eq!(
+            email.references.as_deref(),
+            Some("<zero@example.com> <half@example.com>")
+        );
+        assert_eq!(email.text.trim(), "Hello world");
+        assert!(email.time > 0);
+        assert_eq!(email.attachments.len(), 1);
+        assert_eq!(email.attachments[0].name, "report.pdf");
+        assert_eq!(email.attachments[0].mime_type, "application/pdf");
+        assert_eq!(email.attachments[0].size, 9);
+        assert_eq!(email.fingerprint().len(), 64);
+    }
+
+    #[test]
+    fn the_fingerprint_is_the_same_for_the_same_email() {
+        let first = fingerprint(
+            Some("<one@example.com>"),
+            "Ann@Example.com",
+            "Report",
+            100,
+            "Hello",
+        );
+        assert_eq!(
+            first,
+            fingerprint(
+                Some("<one@example.com>"),
+                "ann@example.com",
+                "Report",
+                100,
+                "Hello"
+            )
+        );
+        assert_eq!(first.len(), 64);
+        assert!(first.chars().all(|ch| ch.is_ascii_hexdigit()));
+        assert_ne!(
+            first,
+            fingerprint(
+                Some("<one@example.com>"),
+                "ann@example.com",
+                "Other",
+                100,
+                "Hello"
+            )
+        );
+        assert_eq!(
+            html_to_text("<p>Hello <b>world</b> &amp; more</p>").trim(),
+            "Hello world & more"
+        );
+    }
+}
