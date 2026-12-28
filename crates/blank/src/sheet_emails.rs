@@ -3,12 +3,15 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use blank_core::ActionEmail;
-use blank_protocol::{MailOfAddresses, MailOfAddressesOf, MailParty, Mailbox};
+use blank_protocol::{
+    MailAddressPermission, MailAiAddressOf, MailOfAddresses, MailOfAddressesOf, MailParty, Mailbox,
+    Nothing,
+};
 use blank_theme::ThemeColors;
 use blank_ui::TextStyles;
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, IntoElement, KeyBinding, Window, actions, div,
-    prelude::*, px,
+    AnyElement, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding,
+    Window, actions, div, prelude::*, px,
 };
 
 use crate::mail_list_text::thread_time;
@@ -71,13 +74,21 @@ pub(crate) struct SheetEmails {
     threads: Vec<blank_protocol::MailThreadLine>,
     /// How many threads the person has with these addresses.
     total: u64,
+    /// Whether the AI may read each address by itself.
+    permissions: Vec<MailAddressPermission>,
     /// Counts reads so an older answer is left out.
     generation: u64,
+    /// Counts switches of the AI line so an older answer is left out.
+    ai_seq: u64,
+    /// Whether the switch is being saved.
+    switching: bool,
+    /// The switch's place in the tab order.
+    toggle_focus: FocusHandle,
 }
 
 impl SheetEmails {
     /// A record with no emails read yet.
-    pub(crate) fn new(_cx: &mut Context<SheetView>) -> Self {
+    pub(crate) fn new(cx: &mut Context<SheetView>) -> Self {
         Self {
             addresses: Vec::new(),
             mailbox: None,
@@ -86,7 +97,11 @@ impl SheetEmails {
             loading: false,
             threads: Vec::new(),
             total: 0,
+            permissions: Vec::new(),
             generation: 0,
+            ai_seq: 0,
+            switching: false,
+            toggle_focus: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -136,10 +151,13 @@ impl SheetEmails {
     /// Forgets what was shown and stops applying answers on the way.
     fn clear_data(&mut self) {
         self.generation = self.generation.wrapping_add(1);
+        self.ai_seq = self.ai_seq.wrapping_add(1);
         self.loaded = false;
         self.loading = false;
         self.threads.clear();
         self.total = 0;
+        self.permissions.clear();
+        self.switching = false;
     }
 
     /// Asks for one page of the record's threads.
@@ -210,16 +228,34 @@ impl SheetEmails {
             self.total = page.total.max(page.threads.len() as u64);
             self.threads = page.threads;
         }
+        if !page.addresses.is_empty() || self.permissions.is_empty() {
+            self.permissions = page.addresses;
+        }
         cx.notify();
     }
 
-    /// Shows the record's emails, heading and thread lines.
+    /// Whether the AI may read every address of the record by itself.
+    fn ai_on(&self) -> bool {
+        !self.addresses.is_empty()
+            && self.addresses.iter().all(|address| {
+                self.permissions.iter().any(|permission| {
+                    permission.address.eq_ignore_ascii_case(address) && permission.may_read
+                })
+            })
+    }
+
+    /// The addresses the switch covers.
+    fn switch_addresses(&self) -> Vec<String> {
+        self.addresses.clone()
+    }
+
+    /// Shows the record's emails, heading, AI line and thread lines.
     pub(crate) fn render(
         &self,
-        _window: &Window,
+        window: &Window,
         colors: ThemeColors,
         top_padding: bool,
-        _cx: &mut Context<SheetView>,
+        cx: &mut Context<SheetView>,
     ) -> Option<Div> {
         let Some(Mailbox::Connected { .. }) = &self.mailbox else {
             return None;
@@ -227,6 +263,7 @@ impl SheetEmails {
         if !self.loaded || self.total == 0 || self.threads.is_empty() {
             return None;
         }
+        let on = self.ai_on();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| elapsed.as_secs() as i64)
@@ -250,6 +287,59 @@ impl SheetEmails {
                     .child(self.total.to_string()),
             );
 
+        let mut toggle = div()
+            .id("sheet-emails-ai-switch")
+            .key_context("SheetEmailSwitch")
+            .track_focus(&self.toggle_focus)
+            .flex()
+            .items_center()
+            .h(px(18.0))
+            .w(px(32.0))
+            .px(px(2.0))
+            .rounded_full()
+            .bg(if on { colors.main } else { colors.slot })
+            .when(on, |this| this.justify_end())
+            .when(!on, |this| this.justify_start())
+            .when(self.toggle_focus.is_focused(window), move |this| {
+                this.shadow(vec![
+                    BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+                ])
+            });
+        if !self.switching {
+            toggle = toggle
+                .cursor_pointer()
+                .on_click(cx.listener(|view, _, window, cx| {
+                    let focus = view.emails.toggle_focus.clone();
+                    focus.focus(window, cx);
+                    view.emails_toggle_ai(cx);
+                }))
+                .on_action(
+                    cx.listener(|view, _: &ToggleEmailRead, _, cx| view.emails_toggle_ai(cx)),
+                );
+        }
+        let toggle = toggle.child(
+            div()
+                .flex_none()
+                .size(px(14.0))
+                .rounded_full()
+                .bg(colors.knob),
+        );
+
+        let ai_line = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .pt(px(10.0))
+            .pb(px(8.0))
+            .child(
+                div()
+                    .text_body()
+                    .text_color(colors.ink)
+                    .child("AI can read these emails"),
+            )
+            .child(toggle);
+
         let mut list = div()
             .flex()
             .flex_col()
@@ -265,7 +355,7 @@ impl SheetEmails {
         if top_padding {
             column = column.pt(px(18.0));
         }
-        column = column.child(heading).child(list);
+        column = column.child(heading).child(ai_line).child(list);
         Some(column)
     }
 }
@@ -340,6 +430,68 @@ fn thread_who(line: &blank_protocol::MailThreadLine, own_address: &str) -> Strin
 }
 
 impl SheetView {
+    /// Turns the AI's reading of every address of the record on or off.
+    pub(crate) fn emails_toggle_ai(&mut self, cx: &mut Context<Self>) {
+        if self.emails.switching {
+            return;
+        }
+        let Some(store) = self.store_handle() else {
+            return;
+        };
+        let addresses = self.emails.switch_addresses();
+        if addresses.is_empty() {
+            return;
+        }
+        let desired = !self.emails.ai_on();
+        self.emails.ai_seq = self.emails.ai_seq.wrapping_add(1);
+        let seq = self.emails.ai_seq;
+        self.emails.switching = true;
+        let mut tasks = Vec::new();
+        for address in &addresses {
+            let asked = MailAiAddressOf {
+                address: address.clone(),
+                may_read: desired,
+            };
+            let Some(task) = store.read(cx).mail_ai_address(asked, cx) else {
+                self.emails.switching = false;
+                return;
+            };
+            tasks.push(task);
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let mut done = true;
+            for task in tasks {
+                if !matches!(task.await, Ok(Nothing {})) {
+                    done = false;
+                }
+            }
+            this.update(cx, |view, cx| {
+                if view.emails.ai_seq != seq {
+                    return;
+                }
+                view.emails.switching = false;
+                if done && view.emails.addresses == addresses {
+                    view.emails.permissions = addresses
+                        .iter()
+                        .map(|address| MailAddressPermission {
+                            address: address.clone(),
+                            may_read: desired,
+                        })
+                        .collect();
+                    cx.notify();
+                } else if let Some(store) = view.store_handle() {
+                    let limit = view.emails.threads.len().max(FIRST_PAGE as usize) as u32;
+                    view.emails.start_read(&store, 0, limit, false, cx);
+                } else {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Draws the record's emails, when it has any to show.
     pub(crate) fn emails_render(
         &self,
