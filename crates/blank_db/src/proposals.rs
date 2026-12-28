@@ -111,6 +111,29 @@ enum StepOutcome {
 
 type ProposalDbRow = (i64, String, String, String, Option<String>, Option<i64>);
 
+/// What a decision about a Today row did, and whose login's windows should read again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionOutcome {
+    pub outcome: Outcome,
+    pub tell: Vec<String>,
+}
+
+impl DecisionOutcome {
+    pub(crate) fn done(tell: Vec<String>) -> Self {
+        Self {
+            outcome: Outcome::Done,
+            tell,
+        }
+    }
+
+    pub(crate) fn failed(reason: String, tell: Vec<String>) -> Self {
+        Self {
+            outcome: Outcome::Failed(reason),
+            tell,
+        }
+    }
+}
+
 /// A proposal to store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewProposal {
@@ -623,10 +646,11 @@ impl Database {
         &self,
         id: i64,
         actor: impl Into<String>,
-    ) -> impl Future<Output = anyhow::Result<Outcome>> + Send + 'static {
+    ) -> impl Future<Output = anyhow::Result<DecisionOutcome>> + Send + 'static {
         let actor = actor.into();
         let db = self.clone();
         self.run(async move {
+            let person = db.person().to_string();
             let _guard = db.inner.org_writes.lock().await;
             let mut tx = db
                 .core()
@@ -660,7 +684,7 @@ impl Database {
                 tx.rollback()
                     .await
                     .context("roll back the refused withdrawal")?;
-                return Ok(Outcome::Failed(reason));
+                return Ok(DecisionOutcome::failed(reason, vec![person]));
             }
             sqlx::query(
                 "UPDATE blank_core.proposals SET status = 'withdrawn', withdrawn_at = now(), token = NULL, token_actor = NULL WHERE id = $1",
@@ -680,7 +704,7 @@ impl Database {
             tx.commit()
                 .await
                 .context("commit the withdraw transaction")?;
-            Ok(Outcome::Done)
+            Ok(DecisionOutcome::done(vec![person]))
         })
     }
 
@@ -689,10 +713,11 @@ impl Database {
         &self,
         id: i64,
         actor: impl Into<String>,
-    ) -> impl Future<Output = anyhow::Result<Outcome>> + Send + 'static {
+    ) -> impl Future<Output = anyhow::Result<DecisionOutcome>> + Send + 'static {
         let actor = actor.into();
         let db = self.clone();
         self.run(async move {
+            let person = db.person().to_string();
             let _guard = db.inner.org_writes.lock().await;
             let key: Option<(String, String, Option<i64>)> = sqlx::query_as(
                 "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'waiting' AND person = $3 RETURNING token::text, changes::text, migration_id",
@@ -738,7 +763,7 @@ impl Database {
                                 dry_run::RefusalKind::Other,
                             )
                             .await?;
-                            return Ok(Outcome::Failed(reason));
+                            return Ok(DecisionOutcome::failed(reason, vec![person]));
                         }
                     }
                 }
@@ -781,7 +806,7 @@ impl Database {
             .await;
             crate::close_quietly(conn).await;
             match result? {
-                StepOutcome::Done => Ok(Outcome::Done),
+                StepOutcome::Done => Ok(DecisionOutcome::done(vec![person])),
                 StepOutcome::Failed(failure) => {
                     record_approve_failure(
                         &db,
@@ -801,7 +826,7 @@ impl Database {
                         )
                         .await?;
                     }
-                    Ok(Outcome::Failed(failure.technical))
+                    Ok(DecisionOutcome::failed(failure.technical, vec![person]))
                 }
             }
         })
@@ -812,10 +837,11 @@ impl Database {
         &self,
         id: i64,
         actor: impl Into<String>,
-    ) -> impl Future<Output = anyhow::Result<Outcome>> + Send + 'static {
+    ) -> impl Future<Output = anyhow::Result<DecisionOutcome>> + Send + 'static {
         let actor = actor.into();
         let db = self.clone();
         self.run(async move {
+            let person = db.person().to_string();
             let _guard = db.inner.org_writes.lock().await;
             let key: Option<(String, String, Option<i64>)> = sqlx::query_as(
                 "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'approved' AND person = $3 RETURNING token::text, undo::text, migration_id",
@@ -862,7 +888,7 @@ impl Database {
                                 dry_run::RefusalKind::Other,
                             )
                             .await?;
-                            return Ok(Outcome::Failed(message));
+                            return Ok(DecisionOutcome::failed(message, vec![person]));
                         }
                     }
                 }
@@ -905,7 +931,7 @@ impl Database {
             .await;
             crate::close_quietly(conn).await;
             match result? {
-                StepOutcome::Done => Ok(Outcome::Done),
+                StepOutcome::Done => Ok(DecisionOutcome::done(vec![person])),
                 StepOutcome::Failed(failure) => {
                     record_undo_failure(
                         &db,
@@ -925,7 +951,7 @@ impl Database {
                         )
                         .await?;
                     }
-                    Ok(Outcome::Failed(failure.technical))
+                    Ok(DecisionOutcome::failed(failure.technical, vec![person]))
                 }
             }
         })

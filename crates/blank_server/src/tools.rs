@@ -734,16 +734,18 @@ async fn withdraw(db: &Database, actor: &str, given: Value) -> Said {
     };
     let row = asked.row;
     match db.withdraw_proposal(row, actor).await {
-        Ok(Outcome::Done) => {
-            tracing::info!(tool = "withdraw", row, "the AI withdrew a row from Today");
-            Said::changed(format!(
-                "Row {row} is off Today for good. It cannot be approved or undone."
-            ))
-        }
-        Ok(Outcome::Failed(reason)) => {
-            tracing::info!(tool = "withdraw", row, "a row on Today was left as it was");
-            Said::no(reason)
-        }
+        Ok(decided) => match decided.outcome {
+            Outcome::Done => {
+                tracing::info!(tool = "withdraw", row, "the AI withdrew a row from Today");
+                Said::changed(format!(
+                    "Row {row} is off Today for good. It cannot be approved or undone."
+                ))
+            }
+            Outcome::Failed(reason) => {
+                tracing::info!(tool = "withdraw", row, "a row on Today was left as it was");
+                Said::no(reason)
+            }
+        },
         Err(error) => broke(error),
     }
 }

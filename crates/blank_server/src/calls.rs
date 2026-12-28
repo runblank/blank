@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use blank_core::SheetRef;
-use blank_db::{Database, Outcome};
+use blank_db::{Database, DecisionOutcome, Outcome};
 use blank_protocol::{
     Ask, BoardOf, CalendarOf, Decided, Decision, Failure, Halt, Lists, Method, Nothing, Notice,
     PictureAnswer, RowsOf, SheetFound, SignInCode, SignInRedirect, TimelineOf, TodayRows, call,
@@ -828,14 +828,20 @@ async fn decided(
     shared: &Shared,
     what: &'static str,
     id: i64,
-    outcome: anyhow::Result<Outcome>,
+    outcome: anyhow::Result<DecisionOutcome>,
 ) -> Result<Decided, Failure> {
-    let (done, refusal) = match outcome {
-        Ok(Outcome::Done) => (true, None),
+    let (done, refusal, tell) = match outcome {
+        Ok(DecisionOutcome {
+            outcome: Outcome::Done,
+            tell,
+        }) => (true, None, tell),
         // What the workspace says in refusing is carried to the person in the answer.
-        Ok(Outcome::Failed(reason)) => {
+        Ok(DecisionOutcome {
+            outcome: Outcome::Failed(reason),
+            tell,
+        }) => {
             tracing::warn!(what, id, "the workspace refused a decision");
-            (false, Some(reason))
+            (false, Some(reason), tell)
         }
         Err(error) => {
             tracing::error!(what, id, reason = %format!("{error:#}"), "a decision could not be carried out");
@@ -843,7 +849,12 @@ async fn decided(
         }
     };
     shared.recheck_people().await;
-    shared.tell(Notice::Changed);
+    let live = shared.live_people();
+    for login in &tell {
+        if let Some(person) = live.iter().find(|person| person.login() == login) {
+            person.tell(Notice::Changed);
+        }
+    }
     Ok(Decided { done, refusal })
 }
 

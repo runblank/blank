@@ -152,7 +152,7 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
         )
         .await?;
 
-        match db.approve_proposal(payment_id, "owner").await? {
+        match db.approve_proposal(payment_id, "owner").await?.outcome {
             Outcome::Done => {}
             Outcome::Failed(reason) => anyhow::bail!("{reason}"),
         }
