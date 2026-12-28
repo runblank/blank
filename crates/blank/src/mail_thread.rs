@@ -1,7 +1,7 @@
 //! One thread with all its emails.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -186,7 +186,7 @@ impl MailThreadView {
             Mailbox::None => String::new(),
         };
         self.preview_mailbox = Some(mailbox);
-        self.thread = Some(build_thread(found, &own, cx));
+        self.thread = Some(build_thread(found, &own, cx, HashMap::new()));
         self.scroll.scroll_to_bottom();
         cx.notify();
     }
@@ -255,10 +255,12 @@ impl MailThreadView {
                             MailKind::Gmail => "Moved to Gmail's trash.",
                             MailKind::Outlook => "Moved to Outlook's trash.",
                         };
-                        this.thread_id = None;
-                        this.thread = None;
-                        this.asking = None;
-                        this.load_seq += 1;
+                        if this.thread_id == Some(id) {
+                            this.thread_id = None;
+                            this.thread = None;
+                            this.asking = None;
+                            this.load_seq += 1;
+                        }
                         this.say(words, ToastTone::Good, cx);
                         cx.emit(MailThreadEvent::Deleted);
                     }
@@ -381,8 +383,19 @@ impl MailThreadView {
             }
         }
         let first_load = self.thread.is_none();
+        let old = self
+            .thread
+            .take()
+            .map(|thread| {
+                thread
+                    .messages
+                    .into_iter()
+                    .map(|message| (message.message.id, message))
+                    .collect()
+            })
+            .unwrap_or_default();
         let own = self.own_address(cx);
-        self.thread = Some(build_thread(found, &own, cx));
+        self.thread = Some(build_thread(found, &own, cx, old));
         if first_load {
             self.scroll.scroll_to_bottom();
         }
@@ -702,17 +715,34 @@ impl Render for MailThreadView {
     }
 }
 
-/// Turns the thread the server sent into what the view shows.
+/// Turns the thread the server sent into what the view shows, keeping the views and
+/// opened parts of emails that did not change.
 fn build_thread(
     found: MailThreadFound,
     own: &str,
     cx: &mut Context<MailThreadView>,
+    mut old: HashMap<i64, ShownMessage>,
 ) -> ShownThread {
     let now = now_unix();
     let messages = found
         .messages
         .into_iter()
         .map(|message| {
+            if let Some(previous) = old.remove(&message.id)
+                && same_display(&previous.message, &message)
+            {
+                return ShownMessage {
+                    sender: sender_name(&message.from, own),
+                    recipients: recipient_summary(&message, own),
+                    time: time_text(message.time, now),
+                    text_view: previous.text_view,
+                    message,
+                    text: previous.text,
+                    recipients_expanded: previous.recipients_expanded,
+                    fold_start: previous.fold_start,
+                    expanded: previous.expanded,
+                };
+            }
             let text = normalize_newlines(&message.text);
             let fold_start = quoted_start(&text);
             let shown = match fold_start {
@@ -737,6 +767,18 @@ fn build_thread(
         subject: found.subject,
         messages,
     }
+}
+
+/// Whether two versions of one email would look the same in the thread.
+fn same_display(left: &MailMessage, right: &MailMessage) -> bool {
+    left.from == right.from
+        && left.to == right.to
+        && left.cc == right.cc
+        && left.bcc == right.bcc
+        && left.subject == right.subject
+        && left.text == right.text
+        && left.time == right.time
+        && left.attachments == right.attachments
 }
 
 /// Makes line breaks the same everywhere: `\r\n` and `\r` become `\n`.
