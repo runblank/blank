@@ -29,17 +29,21 @@ impl Gmail {
         self.hand_over(message).await?;
         let mut tries = 0;
         loop {
-            if let Some(sent) = find_sent(&mut session, selected.uidnext, &email.message_id).await?
-            {
-                let _ = session.logout().await;
-                return Ok(sent);
+            match find_sent(&mut session, selected.uidnext, &email.message_id).await {
+                Ok(Some(sent)) => {
+                    let _ = session.logout().await;
+                    return Ok(sent);
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    let _ = session.logout().await;
+                    return Err(Error::MaybeSent);
+                }
             }
             tries += 1;
             if tries >= SENT_LOOKUP_TRIES {
                 let _ = session.logout().await;
-                return Err(Error::Other(
-                    "the sent email was not found in the mailbox".to_string(),
-                ));
+                return Err(Error::MaybeSent);
             }
             tokio::time::sleep(SENT_LOOKUP_STEP).await;
         }
