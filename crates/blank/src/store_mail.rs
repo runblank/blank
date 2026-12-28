@@ -15,6 +15,9 @@ use crate::store::Store;
 pub(crate) struct MailState {
     /// The mailbox as the server last said. `None` until the server has said.
     mailbox: Option<Mailbox>,
+    /// Counts how often the server spoke of the mailbox. Emails can come and go while the
+    /// mailbox itself stands as before.
+    heard: u64,
     /// The ask for how the mailbox stands that is under way.
     reading: Option<Task<()>>,
 }
@@ -33,6 +36,11 @@ impl Store {
         self.mail_state.mailbox.as_ref()
     }
 
+    /// A count that moves each time the server says the person's emails changed.
+    pub fn mail_heard(&self) -> u64 {
+        self.mail_state.heard
+    }
+
     /// How many threads in the person's mailbox have anything unread.
     pub fn mail_unread(&self) -> u64 {
         match self.mailbox() {
@@ -42,12 +50,11 @@ impl Store {
     }
 
     /// Takes how the mailbox stands, as the notice `mail` or a call says, and tells the
-    /// windows when it changed.
+    /// windows.
     pub(crate) fn mail_changed(&mut self, mailbox: Mailbox, cx: &mut Context<Self>) {
-        if self.mail_state.mailbox.as_ref() != Some(&mailbox) {
-            self.mail_state.mailbox = Some(mailbox);
-            cx.notify();
-        }
+        self.mail_state.mailbox = Some(mailbox);
+        self.mail_state.heard = self.mail_state.heard.wrapping_add(1);
+        cx.notify();
     }
 
     /// Asks the server how the mailbox stands. Does nothing while the workspace is not

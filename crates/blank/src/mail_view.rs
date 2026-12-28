@@ -117,6 +117,8 @@ pub struct MailView {
     pending_thread: Option<i64>,
     /// Whether the AI is ready when a picture shows the screen without a store.
     preview_ai_ready: Option<bool>,
+    /// The store's count of mailbox news as last seen.
+    seen_heard: u64,
     /// Tells when the store changes in a way the list follows.
     store_observation: Option<Subscription>,
 }
@@ -156,6 +158,7 @@ impl MailView {
             reading_told_task: None,
             pending_thread: None,
             preview_ai_ready: None,
+            seen_heard: 0,
             store_observation: None,
         }
     }
@@ -191,7 +194,15 @@ impl MailView {
             self.thread
                 .update(cx, |thread, cx| thread.set_store(store.clone(), cx));
             self.store = Some(store.clone());
-            self.store_observation = Some(cx.observe(&store, |this, _, cx| {
+            self.seen_heard = store.read(cx).mail_heard();
+            self.store_observation = Some(cx.observe(&store, |this, store, cx| {
+                let heard = store.read(cx).mail_heard();
+                if heard != this.seen_heard {
+                    this.seen_heard = heard;
+                    if this.loaded {
+                        this.schedule_refresh(cx);
+                    }
+                }
                 if !this.ai_ready(cx) {
                     this.ticks.clear();
                 }

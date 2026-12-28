@@ -12,7 +12,7 @@ use blank_theme::ThemeColors;
 use blank_ui::{Button, TextStyles};
 use gpui::{
     AnyElement, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding,
-    Window, actions, div, prelude::*, px, transparent_black,
+    Subscription, Window, actions, div, prelude::*, px, transparent_black,
 };
 
 use crate::mail_list_text::thread_time;
@@ -67,6 +67,10 @@ pub(crate) struct SheetEmails {
     addresses: Vec<String>,
     /// The mailbox as last seen, to tell when it changed.
     mailbox: Option<Mailbox>,
+    /// The store's count of mailbox news as last seen.
+    heard: u64,
+    /// Listens to the store, so that new emails show on an open record.
+    observation: Option<Subscription>,
     /// The person's own address, for `You`.
     own_address: String,
     /// Whether an answer for the record's addresses has arrived.
@@ -97,6 +101,8 @@ impl SheetEmails {
         Self {
             addresses: Vec::new(),
             mailbox: None,
+            heard: 0,
+            observation: None,
             own_address: String::new(),
             loaded: false,
             loading: false,
@@ -127,8 +133,19 @@ impl SheetEmails {
         let Some(store) = store else {
             return;
         };
+        if self.observation.is_none() {
+            self.observation = Some(cx.observe(&store, |view, store, cx| {
+                if store.read(cx).mail_heard() != view.emails.heard {
+                    let addresses = view.emails.addresses.clone();
+                    view.emails.sync(addresses, Some(store), cx);
+                    cx.notify();
+                }
+            }));
+        }
+        let heard = store.read(cx).mail_heard();
         let mailbox = store.read(cx).mailbox().cloned();
-        let mailbox_changed = self.mailbox != mailbox;
+        let mailbox_changed = self.heard != heard || self.mailbox != mailbox;
+        self.heard = heard;
         if mailbox_changed {
             self.mailbox = mailbox;
             if !matches!(self.mailbox, Some(Mailbox::Connected { .. })) {
@@ -666,7 +683,7 @@ impl SheetView {
 }
 
 /// Binds the keys of the record's email switch and `Show more`.
-pub(crate) fn bind_keys(cx: &mut gpui::App) {
+pub fn bind_sheet_email_keys(cx: &mut gpui::App) {
     cx.bind_keys([
         KeyBinding::new("space", ToggleEmailRead, Some("SheetEmailSwitch")),
         KeyBinding::new("enter", ToggleEmailRead, Some("SheetEmailSwitch")),

@@ -70,6 +70,8 @@ pub struct MailThreadView {
     thread: Option<ShownThread>,
     /// What the mailbox was when it was last checked.
     seen_mailbox: Option<Mailbox>,
+    /// The store's count of mailbox news as last seen.
+    seen_heard: u64,
     /// The number of the read that is under way, so an older answer is dropped.
     load_seq: u64,
     /// The thread whose read is under way, when there is one.
@@ -105,6 +107,7 @@ impl MailThreadView {
             thread_id: None,
             thread: None,
             seen_mailbox: None,
+            seen_heard: 0,
             load_seq: 0,
             asking: None,
             read_marked: None,
@@ -126,9 +129,12 @@ impl MailThreadView {
             self.beside
                 .update(cx, |beside, cx| beside.set_store(store.clone(), cx));
             self.seen_mailbox = store.read(cx).mailbox().cloned();
+            self.seen_heard = store.read(cx).mail_heard();
             self.observation = Some(cx.observe(&store, |this, store, cx| {
+                let heard = store.read(cx).mail_heard();
                 let mailbox = store.read(cx).mailbox().cloned();
-                if mailbox != this.seen_mailbox {
+                if heard != this.seen_heard || mailbox != this.seen_mailbox {
+                    this.seen_heard = heard;
                     this.seen_mailbox = mailbox;
                     this.mailbox_changed(cx);
                 }

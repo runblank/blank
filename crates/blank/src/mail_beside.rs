@@ -151,6 +151,7 @@ pub struct MailBesideView {
     error: bool,
     preview_ready: Option<bool>,
     seen_mailbox: Option<Mailbox>,
+    seen_heard: u64,
     seen_today: Vec<TodayItem>,
 }
 
@@ -171,6 +172,7 @@ impl MailBesideView {
             error: false,
             preview_ready: None,
             seen_mailbox: None,
+            seen_heard: 0,
             seen_today: Vec::new(),
         }
     }
@@ -186,6 +188,7 @@ impl MailBesideView {
             (seen.mailbox().cloned(), seen.today().to_vec())
         };
         self.seen_mailbox = mailbox;
+        self.seen_heard = store.read(cx).mail_heard();
         self.seen_today = today;
         self.observation = Some(cx.observe(&store, |this, store, cx| {
             this.store_changed(&store, cx);
@@ -352,7 +355,10 @@ impl MailBesideView {
                 store.is_busy(),
             )
         };
-        let changed = mailbox != self.seen_mailbox || today != self.seen_today;
+        let heard = store.read(cx).mail_heard();
+        let changed =
+            heard != self.seen_heard || mailbox != self.seen_mailbox || today != self.seen_today;
+        self.seen_heard = heard;
         self.seen_mailbox = mailbox;
         self.seen_today = today;
         if let Some(action) = self.waiting_store
