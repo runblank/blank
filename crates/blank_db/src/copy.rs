@@ -156,7 +156,7 @@ impl std::error::Error for CopyError {}
 
 /// The tables that hold one person's own conversations and mail, and the condition that
 /// keeps only the owner's rows, in the order their foreign keys need.
-const OWNED_TABLES: [(&str, &str); 8] = [
+const OWNED_TABLES: [(&str, &str); 11] = [
     ("blank_core.threads", "t.person = 'admin'"),
     (
         "blank_core.turns",
@@ -169,6 +169,9 @@ const OWNED_TABLES: [(&str, &str); 8] = [
         "blank_core.mail_attachments",
         "EXISTS (SELECT 1 FROM blank_core.mail_messages m WHERE m.id = t.message_id AND m.person = 'admin')",
     ),
+    ("blank_core.mail_readings", "t.person = 'admin'"),
+    ("blank_core.mail_reading_fingerprints", "t.person = 'admin'"),
+    ("blank_core.mail_ai_addresses", "t.person = 'admin'"),
     (
         "blank_core.mail_suggestions",
         "EXISTS (SELECT 1 FROM blank_core.mail_suggestion_people mp WHERE mp.suggestion_id = t.id AND mp.person = 'admin')",
@@ -1837,6 +1840,7 @@ async fn restore_owner_rows(
             "blank_core.mail_threads",
             "blank_core.mail_messages",
             "blank_core.mail_attachments",
+            "blank_core.mail_readings",
         ] {
             let sql = format!(
                 "SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence('{table}', 'id'), \
