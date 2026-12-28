@@ -261,7 +261,7 @@ impl MailView {
     }
 
     /// Replaces the list with a fresh read, anchored to the thread that was at the
-    /// top of the list before.
+    /// top of the view before. A list at its very top stays there and shows what is new.
     fn refresh_page(
         &mut self,
         generation: u64,
@@ -284,11 +284,12 @@ impl MailView {
             self.threads = page.threads;
             self.total = page.total;
             self.loaded = true;
-            if let Some(anchor_id) = anchor_id
+            if scrolled >= 1.0
+                && let Some(anchor_id) = anchor_id
                 && let Some(new_index) = self.threads.iter().position(|line| line.id == anchor_id)
             {
                 let offset = -(new_index as f32 * ROW_HEIGHT + within);
-                base.set_offset(point(px(offset), px(0.0)));
+                base.set_offset(point(px(0.0), px(offset)));
             }
             if let Some(id) = old_selected
                 && !self.threads.iter().any(|line| line.id == id)
@@ -453,7 +454,6 @@ impl MailView {
         }
     }
 
-    /// Lists the other folder.
     /// Lists the other folder, leaving any search.
     fn choose_folder(&mut self, folder: MailFolder, window: &mut Window, cx: &mut Context<Self>) {
         let leaving_search = self.search_open || !self.query.is_empty();
