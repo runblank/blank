@@ -168,6 +168,13 @@ impl MailView {
     /// Shows how the mailbox stands.
     pub fn show(&mut self, mailbox: Mailbox, cx: &mut Context<Self>) {
         if self.mailbox.as_ref() == Some(&mailbox) {
+            if matches!(&mailbox, Mailbox::Connected { .. })
+                && !self.loaded
+                && !self.loading
+                && self.store.is_some()
+            {
+                self.start_reload(cx);
+            }
             return;
         }
         self.mailbox = Some(mailbox.clone());
