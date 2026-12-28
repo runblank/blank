@@ -673,25 +673,30 @@ impl Render for MailBesideView {
             }
             Side::Stranger => {
                 let stranger = beside.stranger.as_ref().expect("stranger");
-                let (name, button_name) = stranger_names(stranger);
+                let (name, first) = stranger_names(stranger);
+                // A bare address is too long for a button, and it is written right above.
+                let add = if first.contains('@') || first.chars().count() > 20 {
+                    "Add".to_string()
+                } else {
+                    format!("Add {first}")
+                };
                 let address = stranger.address.clone();
                 let busy = self.busy.is_some();
-                content = content
-                    .child(
-                        div()
-                            .text_body()
-                            .text_color(colors.ink)
-                            .child(format!("{name} isn't in Blank yet.")),
-                    )
-                    .child(
-                        div().flex().mt(px(14.0)).child(
-                            Button::new("mail-beside-add", format!("Add {button_name}"))
-                                .disabled(busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                content =
+                    content
+                        .child(
+                            div()
+                                .text_body()
+                                .text_color(colors.ink)
+                                .child(format!("{name} isn't in Blank yet.")),
+                        )
+                        .child(div().flex().mt(px(14.0)).child(
+                            Button::new("mail-beside-add", add).disabled(busy).on_click(
+                                cx.listener(move |this, _, _, cx| {
                                     this.read_now(Some(address.clone()), cx);
-                                })),
-                        ),
-                    );
+                                }),
+                            ),
+                        ));
             }
             Side::NotRead => {
                 let busy = self.busy.is_some();
