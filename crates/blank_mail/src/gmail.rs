@@ -30,6 +30,7 @@ const MAX_BATCH: usize = 25;
 /// How many UIDs one fetch looks through while filling a batch.
 const UID_WINDOW: u32 = 128;
 
+mod manage;
 mod read;
 mod send;
 mod state;
@@ -562,12 +563,14 @@ impl Provider for Gmail {
         Box::pin(async move { self.send_at(&email).await })
     }
 
-    fn trash(&self, _ids: &[String]) -> BoxFuture<'_, Result<(), Error>> {
-        Box::pin(async { Err(Error::Other("Gmail deleting is not ready".to_string())) })
+    fn trash(&self, ids: &[String]) -> BoxFuture<'_, Result<(), Error>> {
+        let ids = ids.to_vec();
+        Box::pin(async move { self.trash_at(&ids).await })
     }
 
-    fn mark_read(&self, _ids: &[String], _read: bool) -> BoxFuture<'_, Result<(), Error>> {
-        Box::pin(async { Err(Error::Other("Gmail marking is not ready".to_string())) })
+    fn mark_read(&self, ids: &[String], read: bool) -> BoxFuture<'_, Result<(), Error>> {
+        let ids = ids.to_vec();
+        Box::pin(async move { self.mark_read_at(&ids, read).await })
     }
 
     fn attachment(&self, _fetch: &Place) -> BoxFuture<'_, Result<Vec<u8>, Error>> {
