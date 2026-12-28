@@ -51,8 +51,8 @@ use crate::{
         self, CopyDisplay, CopyDownload, CopyProblem, CopyTarget, DataState, DownloadPurpose,
     },
     settings::{
-        AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsValues, SettingsView,
-        SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
+        AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsPart, SettingsValues,
+        SettingsView, SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
     },
     sheet::{SheetEvent, SheetView},
     sign_in::{SignInEvent, SignInScreen, SignInView},
@@ -801,7 +801,7 @@ impl BlankWindow {
             self.copy_origin = Some(origin);
             self.settings_problem = None;
             if self.settings.is_none() {
-                self.open_settings(cx);
+                self.open_settings_on(Some(SettingsPart::Data), cx);
             }
             self.refresh_settings(cx);
             cx.notify();
@@ -821,7 +821,7 @@ impl BlankWindow {
             }
         } else {
             if self.settings.is_none() {
-                self.open_settings(cx);
+                self.open_settings_on(Some(SettingsPart::Data), cx);
             }
             self.refresh_settings(cx);
         }
@@ -994,7 +994,7 @@ impl BlankWindow {
                 CopyOrigin::SettingsOpen | CopyOrigin::Outside => {
                     self.settings_problem = Some(problem);
                     if self.settings.is_none() {
-                        self.open_settings(cx);
+                        self.open_settings_on(Some(SettingsPart::Data), cx);
                     }
                     self.refresh_settings(cx);
                 }
@@ -1709,7 +1709,7 @@ impl BlankWindow {
                     store.update(cx, |store, cx| store.stop_set_up(cx));
                 }
             }
-            FirstRunEvent::OpenSettings => self.open_settings(cx),
+            FirstRunEvent::OpenSettings => self.open_settings_on(Some(SettingsPart::Ai), cx),
             FirstRunEvent::Approve => {
                 tracing::info!("approving what the first run prepared");
                 self.tour_approved = true;
@@ -2120,6 +2120,12 @@ impl BlankWindow {
 
     /// Opens Settings over what the window shows. Does nothing while Settings is open.
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.open_settings_on(None, cx);
+    }
+
+    /// Opens Settings over what the window shows, on `part` when something asked for it.
+    /// Does nothing while Settings is open.
+    pub fn open_settings_on(&mut self, part: Option<SettingsPart>, cx: &mut Context<Self>) {
         if self.settings.is_some() || self.moving.is_some() || self.sign_in_screen(cx).is_some() {
             return;
         }
@@ -2135,7 +2141,12 @@ impl BlankWindow {
         let back = self.back_title(cx);
         let values = self.settings_values(cx);
         let view = cx.new(|cx| SettingsView::new(back, cx));
-        view.update(cx, |view, cx| view.show(values, cx));
+        view.update(cx, |view, cx| {
+            view.show(values, cx);
+            if let Some(part) = part {
+                view.open_on(part, cx);
+            }
+        });
         let events = cx.subscribe(&view, |this, _, event: &SettingsEvent, cx| {
             this.settings_event(event, cx);
         });
@@ -5307,8 +5318,11 @@ impl Render for BlankWindow {
                     }
                 } else if self.notice_needed(cx) {
                     top_bar = top_bar.notice(
-                        TopBarNotice::new("top-bar-notice", "Connect your AI")
-                            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+                        TopBarNotice::new("top-bar-notice", "Connect your AI").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.open_settings_on(Some(SettingsPart::Ai), cx)
+                            }),
+                        ),
                     );
                 } else {
                     let update = self.update_status(cx);
