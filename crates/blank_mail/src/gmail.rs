@@ -2,7 +2,10 @@
 
 use std::fmt;
 
-use async_imap::{Client, Session};
+use async_imap::{
+    Client, Session,
+    imap_proto::{MailboxDatum, NameAttribute, Response, Status},
+};
 use tokio::net::TcpStream;
 use tokio_native_tls::{
     TlsConnector, TlsStream,
@@ -18,6 +21,16 @@ const SMTP_PORT: u16 = 465;
 
 type ImapStream = TlsStream<TcpStream>;
 type ImapSession = Session<ImapStream>;
+
+/// The mailbox Gmail marks with `\All`, and what selecting it said.
+#[allow(dead_code)]
+struct Selected {
+    name: String,
+    uidvalidity: u32,
+    uidnext: u32,
+    highest_modseq: u64,
+    exists: u32,
+}
 
 /// One person's Gmail mailbox, reached with their address and an app password.
 #[derive(Clone)]
@@ -129,10 +142,78 @@ fn map_login(err: async_imap::error::Error) -> Error {
     }
 }
 
+fn map_imap(err: async_imap::error::Error) -> Error {
+    match err {
+        async_imap::error::Error::Io(_) | async_imap::error::Error::ConnectionLost => {
+            Error::Unreachable
+        }
+        _ => Error::Other("the mail server gave an unexpected answer".to_string()),
+    }
+}
+
+async fn find_special(
+    session: &mut ImapSession,
+    pick: impl Fn(&NameAttribute<'_>) -> bool,
+    fallback: &str,
+) -> Result<String, Error> {
+    let id = session
+        .run_command("LIST \"\" \"*\"")
+        .await
+        .map_err(map_imap)?;
+    let mut found = None;
+    loop {
+        let Some(resp) = session
+            .read_response()
+            .await
+            .map_err(|_| Error::Unreachable)?
+        else {
+            return Err(Error::Unreachable);
+        };
+        match resp.parsed() {
+            Response::MailboxData(MailboxDatum::List(data)) => {
+                if found.is_none() && data.name_attributes.iter().any(&pick) {
+                    found = Some(data.name.to_string());
+                }
+            }
+            Response::Done { tag, status, .. } if *tag == id => {
+                if *status != Status::Ok {
+                    return Err(Error::Other(
+                        "the mailbox list could not be read".to_string(),
+                    ));
+                }
+                break;
+            }
+            _ => {}
+        }
+    }
+    Ok(found.unwrap_or_else(|| fallback.to_string()))
+}
+
+async fn select_all(session: &mut ImapSession) -> Result<Selected, Error> {
+    let name = find_special(
+        session,
+        |attr| matches!(attr, NameAttribute::All),
+        "[Gmail]/All Mail",
+    )
+    .await?;
+    let mailbox = session.select_condstore(&name).await.map_err(map_imap)?;
+    let uidvalidity = mailbox
+        .uid_validity
+        .ok_or_else(|| Error::Other("the mailbox gave no numbering".to_string()))?;
+    Ok(Selected {
+        name,
+        uidvalidity,
+        uidnext: mailbox.uid_next.unwrap_or(1),
+        highest_modseq: mailbox.highest_modseq.unwrap_or(0),
+        exists: mailbox.exists,
+    })
+}
+
 impl Provider for Gmail {
     fn check(&self) -> BoxFuture<'_, Result<(), Error>> {
         Box::pin(async move {
             let mut session = self.connect_imap().await?;
+            let _ = select_all(&mut session).await?;
             let _ = session.logout().await;
             Ok(())
         })
