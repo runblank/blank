@@ -254,6 +254,15 @@ pub fn parse_raw(raw: &[u8], folder: Folder, read: bool) -> Result<Email, Error>
     })
 }
 
+/// The bytes of one attachment of a raw email, counted as `parse_raw` lists them.
+pub(crate) fn raw_attachment(raw: &[u8], index: usize) -> Option<Vec<u8>> {
+    let message = MessageParser::new().parse(raw)?;
+    message
+        .attachments()
+        .nth(index)
+        .map(|part| part.decoded().into_owned())
+}
+
 fn party_of(mailbox: Mailbox<'_>) -> Party {
     Party::new(mailbox.name(), mailbox.address().unwrap_or(""))
 }

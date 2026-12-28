@@ -3,7 +3,7 @@
 use std::{
     collections::{BTreeMap, HashSet},
     fmt,
-    sync::Arc,
+    sync::{Arc, Mutex as StdMutex},
     time::{Duration, Instant},
 };
 
@@ -19,7 +19,7 @@ use tokio_native_tls::{
 
 use crate::{Batch, BoxFuture, Error, Folder, Outgoing, Place, Provider, Sent};
 
-use self::read::{Meta, fetch_emails, fetch_metadata, folder_of, unquote};
+use self::read::{Meta, fetch_emails, fetch_metadata, folder_of, map_read, unquote};
 use self::state::{First, Known, State, VERSION};
 
 const IMAP_HOST: &str = "imap.gmail.com";
@@ -70,6 +70,8 @@ pub struct Gmail {
     smtp_port: u16,
     root_certificate: Option<Vec<u8>>,
     connection: Arc<Mutex<Option<Connection>>>,
+    /// Emails whose structure from Gmail could not be read, by UID. They are read whole.
+    odd: Arc<StdMutex<HashSet<u32>>>,
 }
 
 impl fmt::Debug for Gmail {
@@ -116,6 +118,7 @@ impl Gmail {
             smtp_port: smtp.1,
             root_certificate: root_certificate.map(|bytes| bytes.to_vec()),
             connection: Arc::new(Mutex::new(None)),
+            odd: Arc::default(),
         }
     }
 
@@ -211,11 +214,7 @@ async fn find_special(
         .map_err(map_imap)?;
     let mut found = None;
     loop {
-        let Some(resp) = session
-            .read_response()
-            .await
-            .map_err(|_| Error::Unreachable)?
-        else {
+        let Some(resp) = session.read_response().await.map_err(map_read)? else {
             return Err(Error::Unreachable);
         };
         match resp.parsed() {
@@ -280,11 +279,7 @@ async fn search_uids(session: &mut ImapSession, query: &str) -> Result<Vec<u32>,
         .map_err(map_imap)?;
     let mut uids = Vec::new();
     loop {
-        let Some(resp) = session
-            .read_response()
-            .await
-            .map_err(|_| Error::Unreachable)?
-        else {
+        let Some(resp) = session.read_response().await.map_err(map_read)? else {
             return Err(Error::Unreachable);
         };
         match resp.parsed() {
@@ -369,7 +364,9 @@ impl Gmail {
                 to_emit.push((meta, folder));
             }
             if !to_emit.is_empty() {
-                emails.extend(fetch_emails(session, &to_emit, selected.uidvalidity, true).await?);
+                emails.extend(
+                    fetch_emails(session, &to_emit, selected.uidvalidity, true, &self.odd).await?,
+                );
                 for (meta, folder) in &to_emit {
                     known.insert(
                         meta.uid,
@@ -416,7 +413,9 @@ impl Gmail {
                 }
             }
             if !to_emit.is_empty() {
-                emails.extend(fetch_emails(session, &to_emit, selected.uidvalidity, false).await?);
+                emails.extend(
+                    fetch_emails(session, &to_emit, selected.uidvalidity, false, &self.odd).await?,
+                );
                 for (meta, folder) in &to_emit {
                     known.insert(
                         meta.uid,
@@ -477,6 +476,7 @@ impl Gmail {
                     last_used: Instant::now(),
                 });
             }
+            let odd = self.odd_emails();
             let result = {
                 let Some(conn) = guard.as_mut() else {
                     return Err(Error::Other(
@@ -492,6 +492,8 @@ impl Gmail {
                     }
                     return Ok(batch);
                 }
+                // One more email is known to be odd, so the next try goes around it.
+                Err(_) if self.odd_emails() > odd => *guard = None,
                 Err(Error::Unreachable) => {
                     *guard = None;
                     if opened {
@@ -501,6 +503,10 @@ impl Gmail {
                 Err(err) => return Err(err),
             }
         }
+    }
+
+    fn odd_emails(&self) -> usize {
+        self.odd.lock().expect("the odd emails").len()
     }
 
     async fn changes_on(
@@ -590,7 +596,7 @@ impl Gmail {
             .into_iter()
             .filter_map(|meta| folder_of(&meta).map(|folder| (meta, folder)))
             .collect();
-        let emails = fetch_emails(session, &items, selected.uidvalidity, true).await?;
+        let emails = fetch_emails(session, &items, selected.uidvalidity, true, &self.odd).await?;
         for (meta, folder) in &items {
             known.insert(
                 meta.uid,

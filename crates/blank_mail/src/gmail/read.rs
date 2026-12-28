@@ -1,6 +1,10 @@
 //! Reading Gmail's messages, labels and details over IMAP.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, HashSet},
+    io,
+    sync::Mutex,
+};
 
 use async_imap::imap_proto::{AttributeValue, Response, Status};
 
@@ -44,11 +48,7 @@ pub(super) async fn fetch_metadata(
     let id = session.run_command(command).await.map_err(map_imap)?;
     let mut metas = Vec::new();
     loop {
-        let Some(resp) = session
-            .read_response()
-            .await
-            .map_err(|_| Error::Unreachable)?
-        else {
+        let Some(resp) = session.read_response().await.map_err(map_read)? else {
             return Err(Error::Unreachable);
         };
         match resp.parsed() {
@@ -100,6 +100,38 @@ fn read_attrs(attrs: &[AttributeValue<'_>]) -> Option<Meta> {
     (meta.uid != 0).then_some(meta)
 }
 
+/// What the mail library writes when Gmail's answer is one it cannot read.
+const UNREADABLE: &str = "during parsing of";
+
+/// Tells a lost connection apart from an answer that could not be read. The answer's own
+/// words stay out of the error, since the log must not hold anybody's email.
+pub(super) fn map_read(err: io::Error) -> Error {
+    if err.to_string().contains(UNREADABLE) {
+        Error::Other("the mail server gave an answer that could not be read".to_string())
+    } else {
+        Error::Unreachable
+    }
+}
+
+/// The email whose answer could not be read: the one the answer names, or else the first
+/// one asked for that did not come. Answers come in the order of their UIDs.
+fn unreadable_uid(err: &io::Error, asked: &[u32], came: &[Detail]) -> Option<u32> {
+    let text = err.to_string();
+    let (_, answer) = text.split_once(UNREADABLE)?;
+    answer
+        .split("UID ")
+        .skip(1)
+        .find_map(|rest| {
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse().ok().filter(|uid| asked.contains(uid))
+        })
+        .or_else(|| {
+            let mut left: Vec<u32> = asked.to_vec();
+            left.retain(|uid| came.iter().all(|detail| detail.meta.uid != *uid));
+            left.into_iter().min()
+        })
+}
+
 /// Undoes the backslash quoting of a word read from inside IMAP quotes.
 pub(super) fn unquote(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -131,11 +163,17 @@ pub(super) struct Detail {
     pub size: u32,
 }
 
-/// Fetches the headers, structure and size of every message in `set` with one command.
-pub(super) async fn fetch_details(
+/// Fetches the headers, structure and size of every message in `uids` with one command.
+/// An email whose structure cannot be read is put in `odd`, and the connection is lost.
+async fn fetch_details(
     session: &mut ImapSession,
-    set: &str,
+    uids: &[u32],
+    odd: &Mutex<HashSet<u32>>,
 ) -> Result<Vec<Detail>, Error> {
+    if uids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let set = uid_set(uids);
     let id = session
         .run_command(format!(
             "UID FETCH {set} (UID FLAGS INTERNALDATE X-GM-MSGID X-GM-THRID X-GM-LABELS MODSEQ RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER])"
@@ -144,12 +182,15 @@ pub(super) async fn fetch_details(
         .map_err(map_imap)?;
     let mut details = Vec::new();
     loop {
-        let Some(resp) = session
-            .read_response()
-            .await
-            .map_err(|_| Error::Unreachable)?
-        else {
-            return Err(Error::Unreachable);
+        let resp = match session.read_response().await {
+            Ok(Some(resp)) => resp,
+            Ok(None) => return Err(Error::Unreachable),
+            Err(err) => {
+                if let Some(uid) = unreadable_uid(&err, uids, &details) {
+                    odd.lock().expect("the odd emails").insert(uid);
+                }
+                return Err(map_read(err));
+            }
         };
         match resp.parsed() {
             Response::Fetch(_, attrs) => {
@@ -232,11 +273,7 @@ async fn fetch_bodies(
     let id = session.run_command(command).await.map_err(map_imap)?;
     let mut bodies = BTreeMap::new();
     loop {
-        let Some(resp) = session
-            .read_response()
-            .await
-            .map_err(|_| Error::Unreachable)?
-        else {
+        let Some(resp) = session.read_response().await.map_err(map_read)? else {
             return Err(Error::Unreachable);
         };
         match resp.parsed() {
@@ -279,12 +316,19 @@ pub(super) async fn fetch_emails(
     items: &[(Meta, Folder)],
     uidvalidity: u32,
     allow_whole: bool,
+    odd: &Mutex<HashSet<u32>>,
 ) -> Result<Vec<Email>, Error> {
     if items.is_empty() {
         return Ok(Vec::new());
     }
-    let uids: Vec<u32> = items.iter().map(|(meta, _)| meta.uid).collect();
-    let details: BTreeMap<u32, Detail> = fetch_details(session, &uid_set(&uids))
+    let (odd_uids, uids): (Vec<u32>, Vec<u32>) = {
+        let odd = odd.lock().expect("the odd emails");
+        items
+            .iter()
+            .map(|(meta, _)| meta.uid)
+            .partition(|uid| odd.contains(uid))
+    };
+    let details: BTreeMap<u32, Detail> = fetch_details(session, &uids, odd)
         .await?
         .into_iter()
         .map(|detail| (detail.meta.uid, detail))
@@ -317,8 +361,16 @@ pub(super) async fn fetch_emails(
             bodies.insert((uid, section.clone()), bytes);
         }
     }
+    let mut odd_emails = BTreeMap::new();
+    for uid in odd_uids {
+        odd_emails.extend(fetch_whole(session, &[uid]).await?);
+    }
     let mut emails = Vec::with_capacity(items.len());
     for (meta, folder) in items {
+        if let Some(raw) = odd_emails.get(&meta.uid) {
+            emails.push(build_odd_email(raw, meta, *folder, uidvalidity));
+            continue;
+        }
         let email = match details.get(&meta.uid) {
             Some(detail) if allow_whole && is_small_text_only(detail) => match whole.get(&meta.uid)
             {
@@ -337,7 +389,28 @@ fn is_small_text_only(detail: &Detail) -> bool {
     detail.plan.attachments.is_empty() && detail.size <= SMALL_WHOLE
 }
 
+/// An email read without its structure. Its attachments are found by their place in the
+/// whole email, as there are no part numbers to ask for.
+fn build_odd_email(raw: &[u8], meta: &Meta, folder: Folder, uidvalidity: u32) -> Email {
+    let mut email = build_whole_email(raw, meta, folder);
+    for (index, attachment) in email.attachments.iter_mut().enumerate() {
+        attachment.fetch = Place(serde_json::json!({
+            "uidvalidity": uidvalidity,
+            "uid": meta.uid,
+            "msgid": meta.msgid,
+            "whole": index,
+        }));
+    }
+    email
+}
+
 fn build_raw_email(raw: &[u8], meta: &Meta, folder: Folder) -> Email {
+    let mut email = build_whole_email(raw, meta, folder);
+    email.attachments.clear();
+    email
+}
+
+fn build_whole_email(raw: &[u8], meta: &Meta, folder: Folder) -> Email {
     let mut email =
         parse_raw(raw, folder, meta.is_read()).unwrap_or_else(|_| fallback_email(meta, folder));
     email.provider_id = meta.msgid.to_string();
@@ -345,7 +418,6 @@ fn build_raw_email(raw: &[u8], meta: &Meta, folder: Folder) -> Email {
     if email.time == 0 {
         email.time = meta.internal_date.unwrap_or(0);
     }
-    email.attachments.clear();
     email
 }
 
@@ -501,6 +573,20 @@ mod tests {
             internal_date: None,
             modseq: None,
         }
+    }
+
+    #[test]
+    fn an_unreadable_answer_names_its_email() {
+        let answer = io::Error::other(format!(
+            "Error {UNREADABLE} {:?}",
+            "* 5 FETCH (X-GM-LABELS (\"UID 3\") UID 9 BODYSTRUCTURE (\"MIXED\" NIL))"
+        ));
+        assert_eq!(unreadable_uid(&answer, &[7, 9], &[]), Some(9));
+        let nameless = io::Error::other(format!("Error {UNREADABLE} \"* 5 FETCH (\""));
+        assert_eq!(unreadable_uid(&nameless, &[9, 7], &[]), Some(7));
+        let lost = io::Error::from(io::ErrorKind::ConnectionReset);
+        assert_eq!(unreadable_uid(&lost, &[7, 9], &[]), None);
+        assert_eq!(map_read(lost), Error::Unreachable);
     }
 
     #[test]

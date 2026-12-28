@@ -82,7 +82,7 @@ async fn noop_changed(session: &mut ImapSession) -> Result<bool, Error> {
         let Some(resp) = session
             .read_response()
             .await
-            .map_err(|_| Error::Unreachable)?
+            .map_err(super::read::map_read)?
         else {
             return Err(Error::Unreachable);
         };

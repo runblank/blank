@@ -3,28 +3,33 @@
 use async_imap::imap_proto::NameAttribute;
 
 use super::parts::decode_part;
-use super::read::fetch_section;
+use super::read::{fetch_section, fetch_whole};
 use super::{Gmail, ImapSession, find_special, map_imap, search_uids, select_all};
-use crate::{Error, Place};
+use crate::{Error, Place, raw_attachment};
 
 #[derive(serde::Deserialize)]
 struct AttachmentPlace {
     uidvalidity: u32,
     uid: u32,
     msgid: u64,
+    #[serde(default)]
     section: String,
+    #[serde(default)]
     encoding: String,
+    /// Which attachment of the whole email this is, for an email with no part numbers.
+    whole: Option<usize>,
 }
 
 impl Gmail {
     pub(super) async fn attachment_at(&self, fetch: &Place) -> Result<Vec<u8>, Error> {
         let place: AttachmentPlace =
             serde_json::from_value(fetch.0.clone()).map_err(|_| Error::PlaceTooOld)?;
-        if place.section.is_empty()
-            || !place
-                .section
-                .chars()
-                .all(|ch| ch.is_ascii_digit() || ch == '.')
+        if place.whole.is_none()
+            && (place.section.is_empty()
+                || !place
+                    .section
+                    .chars()
+                    .all(|ch| ch.is_ascii_digit() || ch == '.'))
         {
             return Err(Error::PlaceTooOld);
         }
@@ -39,12 +44,19 @@ impl Gmail {
                     Error::Other("the attachment is no longer in the mailbox".to_string())
                 })?
         };
-        let mut fetched = fetch_section(&mut session, &[uid], &place.section).await?;
+        let mut fetched = match place.whole {
+            Some(_) => fetch_whole(&mut session, &[uid]).await?,
+            None => fetch_section(&mut session, &[uid], &place.section).await?,
+        };
         let _ = session.logout().await;
         let raw = fetched
             .remove(&uid)
             .ok_or_else(|| Error::Other("the attachment could not be read".to_string()))?;
-        Ok(decode_part(&raw, &place.encoding))
+        match place.whole {
+            Some(index) => raw_attachment(&raw, index)
+                .ok_or_else(|| Error::Other("the attachment could not be read".to_string())),
+            None => Ok(decode_part(&raw, &place.encoding)),
+        }
     }
 
     pub(super) async fn trash_at(&self, ids: &[String]) -> Result<(), Error> {

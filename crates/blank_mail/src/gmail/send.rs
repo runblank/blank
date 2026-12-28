@@ -215,7 +215,7 @@ async fn find_sent(
         let Some(resp) = session
             .read_response()
             .await
-            .map_err(|_| Error::Unreachable)?
+            .map_err(super::read::map_read)?
         else {
             return Err(Error::Unreachable);
         };
