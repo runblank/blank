@@ -223,6 +223,64 @@ pub fn has_more_than_one_other(message: &MailMessage, own: &str) -> bool {
     false
 }
 
+/// The time an email was sent, as a thread shows it: `10:42 am`, `Yesterday, 4:20 pm`,
+/// `Dec 23`, or `Dec 23, 2025`.
+pub fn time_text(unix: i64, now: i64) -> String {
+    let local = local_time(unix, None);
+    let today = local_time(now, None);
+    let day = day_number(local.day);
+    let today_number = day_number(today.day);
+    if day == today_number {
+        return clock_text(local.hour, local.minute);
+    }
+    if day == today_number - 1 {
+        return format!("Yesterday, {}", clock_text(local.hour, local.minute));
+    }
+    let month: String = month_name(local.day.month).chars().take(3).collect();
+    if local.day.year == today.day.year {
+        format!("{month} {}", local.day.day)
+    } else {
+        format!("{month} {}, {}", local.day.day, local.day.year)
+    }
+}
+
+/// An attachment's size in words, such as `84 KB`.
+pub fn attachment_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let (unit, label) = if bytes >= 1024 * 1024 * 1024 {
+        (1024 * 1024 * 1024, "GB")
+    } else if bytes >= 1024 * 1024 {
+        (1024 * 1024, "MB")
+    } else {
+        (1024, "KB")
+    };
+    let value = bytes as f64 / unit as f64;
+    if value < 10.0 && (value * 10.0).round() % 10.0 > 0.5 {
+        format!("{value:.1} {label}")
+    } else {
+        format!("{value:.0} {label}")
+    }
+}
+
+/// A file name from a provider that stays inside the folder a person picks in the save
+/// window: only the last part of a path, with control characters removed.
+pub fn safe_file_name(name: &str) -> Option<String> {
+    let tail = name.trim().rsplit(['/', '\\']).next().unwrap_or_default();
+    let cleaned: String = tail
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(200)
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        None
+    } else {
+        Some(cleaned.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::quoted_start;
