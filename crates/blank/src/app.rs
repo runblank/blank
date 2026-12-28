@@ -5354,6 +5354,7 @@ impl Render for BlankWindow {
             None => div().into_any_element(),
         });
         let mail_open = mail.is_some();
+        let bar_showing = first_run_step.is_none() && ai_allowed && !moving_open && !mail_open;
 
         root = root
             .child(top_bar)
@@ -5530,7 +5531,7 @@ impl Render for BlankWindow {
                         )
                     }),
             )
-            .when(first_run_step.is_none() && ai_allowed && !moving_open && !mail_open, |this| {
+            .when(bar_showing, |this| {
                 let drawn = self.bar_bounds.clone();
                 this.child(
                     div()
@@ -5554,11 +5555,15 @@ impl Render for BlankWindow {
                         ),
                 )
             });
+        let above_bar = match *self.bar_bounds.borrow() {
+            Some(bounds) if bar_showing => bounds.size.height,
+            _ => px(0.0),
+        };
         root = root.child(
             div()
                 .absolute()
                 .right(px(16.0))
-                .bottom(px(16.0))
+                .bottom(above_bar + px(12.0))
                 .child(self.mail_write.clone()),
         );
         if let Some(tour) = self.tour.clone() {
