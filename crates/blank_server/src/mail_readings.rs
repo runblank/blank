@@ -321,10 +321,8 @@ fn later_delay_seconds(count: i64) -> i64 {
         1 => 60,
         2 => 300,
         3 => 900,
-        n if n > 3 => {
-            let steps = u32::try_from(n - 3).unwrap_or(u32::MAX).min(20);
-            900i64.saturating_mul(1i64 << steps)
-        }
+        4 => 1800,
+        n if n > 4 => 3600,
         _ => 0,
     }
 }
