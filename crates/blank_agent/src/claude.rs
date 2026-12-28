@@ -6,7 +6,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{ChildStdin, ChildStdout, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -23,43 +23,131 @@ use crate::{
 /// Claude Code's name as a person knows it.
 pub(crate) const NAME: &str = "Claude Code";
 
-/// The models Claude Code lets a person choose, as the id it knows each by and the name a
-/// person reads.
-pub(crate) const MODELS: &[(&str, &str)] = &[
-    ("fable", "Fable"),
-    ("opus", "Opus"),
-    ("sonnet", "Sonnet"),
-    ("haiku", "Haiku"),
-];
+/// How long what Claude Code said about its models holds before it is asked again.
+const CHOICES_HOLD: Duration = Duration::from_secs(10 * 60);
 
-/// The efforts Claude Code lets a person choose, as the level it knows each by and the name a
-/// person reads.
-pub(crate) const EFFORTS: &[(&str, &str)] = &[
-    ("low", "Low"),
-    ("medium", "Medium"),
-    ("high", "High"),
-    ("xhigh", "Xhigh"),
-    ("max", "Max"),
-];
+/// How much of what Claude Code says about its models is read at most, in bytes.
+const CHOICES_OUTPUT: usize = 1024 * 1024;
 
-/// The models and efforts Claude Code offers.
+/// What Claude Code last said about its models and efforts, and when.
+static LEARNED: Mutex<Option<(Instant, crate::Choices)>> = Mutex::new(None);
+
+/// The models and efforts Claude Code offers, read from Claude Code itself. Gives empty
+/// lists when it is not found or does not answer in time. No AI model is asked anything.
+/// Blocks, and may take a few seconds.
 pub(crate) fn choices() -> crate::Choices {
-    crate::Choices {
-        models: MODELS
-            .iter()
-            .map(|(id, name)| Named {
-                id: (*id).to_string(),
-                name: (*name).to_string(),
-            })
-            .collect(),
-        efforts: EFFORTS
-            .iter()
-            .map(|(id, name)| Named {
-                id: (*id).to_string(),
-                name: (*name).to_string(),
-            })
-            .collect(),
+    if let Some((at, known)) = &*learned()
+        && at.elapsed() < CHOICES_HOLD
+    {
+        return known.clone();
     }
+    let (fresh, signed_in) = ask_choices().unwrap_or_default();
+    if signed_in && !fresh.models.is_empty() {
+        *learned() = Some((Instant::now(), fresh.clone()));
+    }
+    fresh
+}
+
+/// What Claude Code last said about its models and efforts.
+fn learned() -> MutexGuard<'static, Option<(Instant, crate::Choices)>> {
+    LEARNED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Starts Claude Code, greets it and reads the models in its answer, and whether somebody is
+/// signed in: only then does it name each model's version.
+fn ask_choices() -> Option<(crate::Choices, bool)> {
+    let path = find_program(None)?;
+    let hello = json!({
+        "type": "control_request",
+        "request_id": "models",
+        "request": {"subtype": "initialize"},
+    });
+    let args = [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--input-format",
+        "stream-json",
+        "--verbose",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--setting-sources",
+        "",
+        "--disable-slash-commands",
+    ];
+    let answer = ask_with_input(
+        &path,
+        &args,
+        Some(format!("{hello}\n")),
+        CHOICES_OUTPUT,
+        LOOK_WAIT,
+        &LookStop::new(),
+    )?;
+    answer
+        .output
+        .lines()
+        .find_map(|line| match read_control(line, "models") {
+            Some(Reply::Success(response)) => Some((choices_in(&response), !signed_out(&response))),
+            _ => None,
+        })
+}
+
+/// Whether Claude Code's answer to a greeting says that nobody is signed in.
+fn signed_out(response: &Value) -> bool {
+    response
+        .pointer("/account/tokenSource")
+        .and_then(Value::as_str)
+        == Some("none")
+}
+
+/// The models and efforts in Claude Code's answer to a greeting, in its own order and by its
+/// own names. Its older models, which it marks `overflow`, and its `default`, which is the
+/// same as choosing none, are left out.
+fn choices_in(response: &Value) -> crate::Choices {
+    let mut choices = crate::Choices::default();
+    let models = response.get("models").and_then(Value::as_array);
+    for model in models.into_iter().flatten() {
+        let (Some(id), Some(name)) = (
+            model.get("value").and_then(Value::as_str),
+            model.get("displayName").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if id == "default" || model.get("overflow").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        choices.models.push(Named {
+            id: id.to_string(),
+            name: name.to_string(),
+        });
+        let efforts = model.get("supportedEffortLevels").and_then(Value::as_array);
+        for effort in efforts.into_iter().flatten().filter_map(Value::as_str) {
+            if !choices.efforts.iter().any(|known| known.id == effort) {
+                choices.efforts.push(Named {
+                    id: effort.to_string(),
+                    name: capitalized(effort),
+                });
+            }
+        }
+    }
+    choices
+}
+
+/// `word` with a capital first letter, as Claude Code's efforts are shown.
+fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + letters.as_str()
+    })
+}
+
+/// Whether Claude Code offers `id` among the choices `of` picks. Holds for any until Claude
+/// Code has said what it offers.
+fn still_offered(id: &str, of: impl Fn(&crate::Choices) -> &[Named]) -> bool {
+    learned()
+        .as_ref()
+        .is_none_or(|(_, choices)| of(choices).iter().any(|known| known.id == id))
 }
 
 /// The line a person types in a terminal to sign in to Claude Code.
@@ -281,6 +369,19 @@ struct Answer {
 /// the program when it takes too long, prints too much, or `stop` tells it to give up.
 /// Blocks.
 fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<Answer> {
+    ask_with_input(path, args, None, LOOK_OUTPUT, wait, stop)
+}
+
+/// Runs a command like [`ask`], hands it `input` on standard input when there is any, and
+/// reads up to `most` bytes of what it prints.
+fn ask_with_input(
+    path: &Path,
+    args: &[&str],
+    input: Option<String>,
+    most: usize,
+    wait: Duration,
+    stop: &LookStop,
+) -> Option<Answer> {
     if stop.stopped() {
         return None;
     }
@@ -295,7 +396,11 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
     let mut child = crate::programs::start(
         command,
         crate::programs::Pipes {
-            stdin: Stdio::null(),
+            stdin: if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            },
             stdout: Stdio::piped(),
             stderr: Stdio::null(),
         },
@@ -305,6 +410,10 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
         child.end();
         return None;
     };
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin()) {
+        // A program that ended already cannot be written to; its missing answer tells that.
+        let _ = stdin.write_all(input.as_bytes());
+    }
     let (said, heard) = std::sync::mpsc::channel::<Option<String>>();
     let reader = std::thread::spawn(move || {
         let mut kept = Vec::new();
@@ -313,7 +422,7 @@ fn ask(path: &Path, args: &[&str], wait: Duration, stop: &LookStop) -> Option<An
             match stdout.read(&mut chunk) {
                 Ok(0) => break Some(String::from_utf8_lossy(&kept).into_owned()),
                 Ok(n) => {
-                    if kept.len() + n > LOOK_OUTPUT {
+                    if kept.len() + n > most {
                         break None;
                     }
                     kept.extend_from_slice(&chunk[..n]);
@@ -835,11 +944,7 @@ async fn greet(
     }
     match await_control(program, &id, commands).await {
         Reply::Success(response) => {
-            if response
-                .pointer("/account/tokenSource")
-                .and_then(Value::as_str)
-                == Some("none")
-            {
+            if signed_out(&response) {
                 return Greet::NotSignedIn;
             }
         }
@@ -1044,7 +1149,7 @@ fn arguments(start: &Start, resume: Option<&str>) -> Vec<OsString> {
     let chosen_model = start
         .model
         .as_deref()
-        .filter(|model| MODELS.iter().any(|(id, _)| id == model))
+        .filter(|model| still_offered(model, |choices| &choices.models))
         .map(OsString::from)
         .or_else(|| std::env::var_os("BLANK_CLAUDE_MODEL").filter(|model| !model.is_empty()));
     if let Some(model) = chosen_model {
@@ -1054,7 +1159,7 @@ fn arguments(start: &Start, resume: Option<&str>) -> Vec<OsString> {
     if let Some(effort) = start
         .effort
         .as_deref()
-        .filter(|effort| EFFORTS.iter().any(|(id, _)| id == effort))
+        .filter(|effort| still_offered(effort, |choices| &choices.efforts))
     {
         args.push(OsString::from("--effort"));
         args.push(OsString::from(effort));
@@ -1367,6 +1472,19 @@ async fn shutdown(mut program: Program, patience: Duration) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_choices_are_claude_codes_current_models() {
+        let choices = choices_in(&json!({"models": [
+            {"value": "default", "displayName": "Default", "supportedEffortLevels": ["low"]},
+            {"value": "big", "displayName": "Big 2", "supportedEffortLevels": ["low", "high"]},
+            {"value": "small", "displayName": "Small 2", "supportedEffortLevels": ["low", "max"]},
+            {"value": "big-1", "displayName": "Big 1", "overflow": true},
+        ]}));
+        let names = |list: &[Named]| list.iter().map(|one| one.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&choices.models), ["Big 2", "Small 2"]);
+        assert_eq!(names(&choices.efforts), ["Low", "High", "Max"]);
+    }
 
     #[test]
     fn a_result_line_says_how_the_request_ended() {

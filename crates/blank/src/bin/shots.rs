@@ -7099,10 +7099,10 @@ mod macos {
         };
         blank::settings::SettingsChoices {
             models: named(&[
-                ("fable", "Fable"),
-                ("opus", "Opus"),
-                ("sonnet", "Sonnet"),
-                ("haiku", "Haiku"),
+                ("opus", "Opus 5.6"),
+                ("fable", "Fable 5.2"),
+                ("sonnet", "Sonnet 5.6"),
+                ("haiku", "Haiku 5.5"),
             ]),
             efforts: named(&[
                 ("low", "Low"),
