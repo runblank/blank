@@ -370,6 +370,116 @@ impl MailWriteView {
         }
     }
 
+    /// Sends the email if its addresses and attachments are in order.
+    fn send(&mut self, cx: &mut Context<Self>) {
+        if self
+            .state
+            .as_ref()
+            .is_none_or(|state| state.sending || state.confirm.is_some())
+        {
+            return;
+        }
+        self.commit_all_addresses(cx);
+        let ask = {
+            let Some(state) = self.state.as_mut() else {
+                return;
+            };
+            state.notice = None;
+            let bad_address = state.to.is_empty()
+                || state.to.iter().any(|entry| !entry.valid)
+                || state.cc.iter().any(|entry| !entry.valid)
+                || state.bcc.iter().any(|entry| !entry.valid);
+            if bad_address {
+                state.notice = Some(CHECK_ADDRESSES);
+                cx.notify();
+                return;
+            }
+            if state.attachment_bytes() > MOST_ATTACHMENT_BYTES {
+                state.notice = Some(TOO_BIG);
+                cx.notify();
+                return;
+            }
+            let (subject, text) = match &state.controls {
+                Some(controls) => (
+                    controls.subject.read(cx).text().trim().to_string(),
+                    controls.body.read(cx).text().to_string(),
+                ),
+                None => (state.draft.subject.clone(), state.draft.text.clone()),
+            };
+            let attachments = state
+                .files
+                .iter()
+                .map(|file| MailOutAttachment {
+                    name: file.name.clone(),
+                    bytes: base64_encode(&file.bytes),
+                })
+                .collect();
+            let ask = MailSendOf {
+                to: entry_parties(&state.to),
+                cc: entry_parties(&state.cc),
+                bcc: entry_parties(&state.bcc),
+                subject,
+                text,
+                attachments,
+                reply_to: state.draft.reply_to,
+                forward: state.draft.forward,
+            };
+            state.sending = true;
+            ask
+        };
+        cx.notify();
+        let generation = self.generation;
+        let asked = self
+            .store
+            .clone()
+            .and_then(|store| store.read(cx).mail_send(ask, cx));
+        match asked {
+            Some(asked) => {
+                cx.spawn(async move |this, cx| {
+                    let result = asked.await;
+                    this.update(cx, |this, cx| {
+                        if this.generation == generation {
+                            this.send_finished(result, cx);
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            None => {
+                if self.generation == generation {
+                    self.send_finished(Err(anyhow::anyhow!("the workspace is not open")), cx);
+                }
+            }
+        }
+    }
+
+    /// Takes the answer to sending the email.
+    fn send_finished(&mut self, result: anyhow::Result<MailSent>, cx: &mut Context<Self>) {
+        match result {
+            Ok(MailSent { thread }) => {
+                self.state = None;
+                self.generation = self.generation.wrapping_add(1);
+                cx.emit(MailWriteEvent::Sent(thread));
+                cx.notify();
+            }
+            Err(error) => {
+                let maybe_sent = error
+                    .downcast_ref::<Failure>()
+                    .is_some_and(|failure| failure.code == code::MAYBE_SENT);
+                if let Some(state) = self.state.as_mut() {
+                    state.sending = false;
+                    state.notice = Some(if maybe_sent {
+                        MAYBE_SENT_WORDS
+                    } else {
+                        NOT_SENT
+                    });
+                    cx.notify();
+                }
+            }
+        }
+    }
+
     /// Takes the choice made in the confirmation.
     fn confirm_discard(&mut self, cx: &mut Context<Self>) {
         let Some(confirm) = self.state.as_mut().and_then(|state| state.confirm.take()) else {
@@ -751,6 +861,15 @@ fn base64_encode(bytes: &[u8]) -> String {
     }
     out
 }
+
+/// The words under the card when it has something to tell.
+const CHECK_ADDRESSES: &str = "Check the addresses.";
+/// The words when too much is attached.
+const TOO_BIG: &str = "Attachments can be 20 MB in all.";
+/// The words when sending did not work.
+const NOT_SENT: &str = "Not sent. Try again.";
+/// The words when nobody can tell whether the email went out.
+const MAYBE_SENT_WORDS: &str = "This may have been sent. Look in Sent before you try again.";
 
 #[cfg(test)]
 mod tests {
