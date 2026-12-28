@@ -7,7 +7,7 @@ use crate::Database;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{Postgres, Transaction};
+use sqlx::{AssertSqlSafe, Postgres, Transaction};
 
 /// Which kind of mailbox a person connected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -462,6 +462,103 @@ impl Database {
         })
     }
 
+    /// One page of a person's threads, newest first. With words, searches all folders in
+    /// addresses, names, subject and text.
+    pub fn mail_threads(
+        &self,
+        person: &str,
+        folder: MailFolder,
+        search: &str,
+        offset: u32,
+        limit: u32,
+    ) -> impl Future<Output = anyhow::Result<MailThreadPage>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        let search = clean(search).trim().to_string();
+        let limit = i64::from(limit);
+        let offset = i64::from(offset);
+        self.run(async move {
+            type LineRow = (i64, String, String, String, i64, bool, i32, bool);
+            let (rows, total): (Vec<LineRow>, i64) = if search.is_empty() {
+                let column = folder_column(folder);
+                let filter = format!("person = $1 AND {column} IS NOT NULL");
+                let rows = sqlx::query_as(AssertSqlSafe(format!(
+                    "SELECT id, people::text, subject, preview, \
+                                floor(extract(epoch FROM newest_at))::bigint, unread, \
+                                message_count, has_attachments \
+                           FROM blank_core.mail_threads WHERE {filter} \
+                          ORDER BY {column} DESC, id DESC LIMIT $2 OFFSET $3"
+                )))
+                .bind(&person)
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(db.core())
+                .await
+                .context("read the threads of a folder")?;
+                let total: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
+                    "SELECT count(*) FROM blank_core.mail_threads WHERE {filter}"
+                )))
+                .bind(&person)
+                .fetch_one(db.core())
+                .await
+                .context("count the threads of a folder")?;
+                (rows, total)
+            } else {
+                let rows = sqlx::query_as(
+                    "SELECT t.id, t.people::text, t.subject, t.preview, \
+                                floor(extract(epoch FROM t.newest_at))::bigint, t.unread, \
+                                t.message_count, t.has_attachments \
+                           FROM blank_core.mail_threads t \
+                           JOIN (SELECT m.thread_id FROM blank_core.mail_messages m \
+                                  WHERE m.person = $1 \
+                                    AND m.search @@ plainto_tsquery('simple', $2) \
+                                  GROUP BY m.thread_id) hit ON hit.thread_id = t.id \
+                          WHERE t.person = $1 \
+                          ORDER BY t.newest_at DESC, t.id DESC LIMIT $3 OFFSET $4",
+                )
+                .bind(&person)
+                .bind(&search)
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(db.core())
+                .await
+                .context("search the threads")?;
+                let total: i64 = sqlx::query_scalar(
+                    "SELECT count(DISTINCT m.thread_id) FROM blank_core.mail_messages m \
+                          WHERE m.person = $1 \
+                            AND m.search @@ plainto_tsquery('simple', $2)",
+                )
+                .bind(&person)
+                .bind(&search)
+                .fetch_one(db.core())
+                .await
+                .context("count the threads found")?;
+                (rows, total)
+            };
+            let threads = rows
+                .into_iter()
+                .map(
+                    |(id, people, subject, preview, time, unread, count, attachments)| {
+                        MailThreadLine {
+                            id,
+                            people: parse_parties(&people),
+                            subject,
+                            preview,
+                            time,
+                            unread,
+                            count: u32::try_from(count).unwrap_or(0),
+                            attachments,
+                        }
+                    },
+                )
+                .collect();
+            Ok(MailThreadPage {
+                threads,
+                total: u64::try_from(total).unwrap_or(0),
+            })
+        })
+    }
+
     /// Keeps one batch of changes and its place together in one transaction. The same
     /// batch kept twice changes nothing. One email that cannot be kept is skipped and
     /// logged by its provider id.
@@ -610,6 +707,14 @@ fn account_from_row(
 
 fn parse_parties(text: &str) -> Vec<MailParty> {
     serde_json::from_str::<Vec<MailParty>>(text).unwrap_or_default()
+}
+
+fn folder_column(folder: MailFolder) -> &'static str {
+    match folder {
+        MailFolder::Inbox => "inbox_at",
+        MailFolder::Sent => "sent_at",
+        MailFolder::Archive => "archive_at",
+    }
 }
 
 /// Replaces byte zero, which Postgres refuses in text, and keeps the rest.
