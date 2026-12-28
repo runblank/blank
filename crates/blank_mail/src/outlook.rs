@@ -218,6 +218,13 @@ struct ScanState {
     next: Option<String>,
 }
 
+/// What became of an email Microsoft said left one folder.
+enum Resolved {
+    Email(Box<Email>),
+    Gone(String),
+    Skip,
+}
+
 /// The access token Outlook holds now and the refresh token it renews with.
 struct Tokens {
     refresh: String,
@@ -654,13 +661,225 @@ impl Outlook {
                 total: state.total,
             });
         }
+        if state.scan.is_none() {
+            self.refresh_folders(&mut state).await?;
+            if let Some(index) = state
+                .folders
+                .iter()
+                .position(|folder| !matches!(folder.sync, SyncState::Delta { .. }))
+            {
+                let emails = self.advance_first_pass(&mut state, index).await?;
+                let more = state
+                    .folders
+                    .iter()
+                    .any(|folder| !matches!(folder.sync, SyncState::Delta { .. }));
+                return Ok(Batch {
+                    emails,
+                    gone: Vec::new(),
+                    place: place_of(&state)?,
+                    more,
+                    total: state.total,
+                });
+            }
+            state.scan = Some(ScanState {
+                index: 0,
+                next: None,
+            });
+        }
+        if state.folders.is_empty() {
+            state.scan = None;
+            return Ok(Batch {
+                emails: Vec::new(),
+                gone: Vec::new(),
+                place: place_of(&state)?,
+                more: false,
+                total: state.total,
+            });
+        }
+        let (emails, gone) = self.advance_delta(&mut state).await?;
+        let more = state.scan.is_some();
         Ok(Batch {
-            emails: Vec::new(),
-            gone: Vec::new(),
+            emails,
+            gone,
             place: place_of(&state)?,
-            more: false,
+            more,
             total: state.total,
         })
+    }
+
+    /// Finds folders that were made since the last look and drops ones that are gone.
+    async fn refresh_folders(&self, state: &mut StoredPlace) -> Result<(), Error> {
+        let listed = self.list_folders().await?;
+        let now = now_secs();
+        state.total = listed.total;
+        state
+            .folders
+            .retain(|folder| listed.folders.iter().any(|known| known.id == folder.id));
+        for known in listed.folders {
+            if let Some(existing) = state
+                .folders
+                .iter_mut()
+                .find(|folder| folder.id == known.id)
+            {
+                existing.folder = FolderKind::of(known.folder);
+            } else {
+                state.folders.push(FolderSync {
+                    id: known.id,
+                    folder: FolderKind::of(known.folder),
+                    sync: SyncState::Pass {
+                        next: None,
+                        started: now,
+                    },
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads one page of changes for one folder of the round under way.
+    async fn advance_delta(
+        &self,
+        state: &mut StoredPlace,
+    ) -> Result<(Vec<Email>, Vec<String>), Error> {
+        let Some(scan) = state.scan.as_ref() else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let index = scan.index;
+        if index >= state.folders.len() {
+            state.scan = None;
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let next = scan.next.clone();
+        let folder_kind = state.folders[index].folder;
+        let link = match &state.folders[index].sync {
+            SyncState::Delta { link } => link.clone(),
+            _ => return Err(bad_answer()),
+        };
+        let known: Vec<(String, FolderKind)> = state
+            .folders
+            .iter()
+            .map(|folder| (folder.id.clone(), folder.folder))
+            .collect();
+        let url = next.unwrap_or(link);
+        let response = self
+            .graph(Method::GET, &url, &[("Prefer", PREFER_MESSAGE)], None)
+            .await?;
+        let status = response.status();
+        if status == StatusCode::GONE {
+            return Err(Error::PlaceTooOld);
+        }
+        if !status.is_success() {
+            return Err(answer_error(status));
+        }
+        let page: MessagePage = response.json().await.map_err(|_| bad_answer())?;
+        let mut emails = Vec::new();
+        let mut gone = Vec::new();
+        for item in page.value {
+            if item.get("@removed").is_some() {
+                let Some(id) = item
+                    .get("id")
+                    .and_then(|value| value.as_str())
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+                else {
+                    continue;
+                };
+                match self.resolve_removed(&id, &known).await {
+                    Ok(Resolved::Email(email)) => emails.push(*email),
+                    Ok(Resolved::Gone(id)) => gone.push(id),
+                    Ok(Resolved::Skip) => {}
+                    Err(error @ (Error::Refused | Error::Unreachable | Error::PlaceTooOld)) => {
+                        return Err(error);
+                    }
+                    Err(_) => {}
+                }
+                continue;
+            }
+            let Some(id) = item
+                .get("id")
+                .and_then(|value| value.as_str())
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            match self.fetch_message(&id, folder_kind.to_folder()).await {
+                Ok(Some(email)) => emails.push(email),
+                Ok(None) => {}
+                Err(
+                    error @ (Error::Refused
+                    | Error::Unreachable
+                    | Error::PlaceTooOld
+                    | Error::MaybeSent),
+                ) => {
+                    return Err(error);
+                }
+                Err(_) => {}
+            }
+        }
+        let len = state.folders.len();
+        if let Some(next) = page.next {
+            if let Some(scan) = state.scan.as_mut() {
+                scan.next = Some(next);
+            }
+        } else if let Some(link) = page.delta {
+            state.folders[index].sync = SyncState::Delta { link };
+            let finished = if let Some(scan) = state.scan.as_mut() {
+                scan.next = None;
+                scan.index += 1;
+                scan.index >= len
+            } else {
+                false
+            };
+            if finished {
+                state.scan = None;
+            }
+        } else {
+            return Err(bad_answer());
+        }
+        Ok((emails, gone))
+    }
+
+    /// Tells whether a removed email moved to another kept folder or is gone from Blank.
+    async fn resolve_removed(
+        &self,
+        id: &str,
+        folders: &[(String, FolderKind)],
+    ) -> Result<Resolved, Error> {
+        let url = format!(
+            "{}?{}",
+            self.message_url(id, ""),
+            query_pairs(&[("$select", MESSAGE_SELECT)])
+        );
+        let response = self
+            .graph(Method::GET, &url, &[("Prefer", PREFER_MESSAGE)], None)
+            .await?;
+        let status = response.status();
+        if status == StatusCode::NOT_FOUND {
+            return Ok(Resolved::Gone(id.to_string()));
+        }
+        if !status.is_success() {
+            return Err(answer_error(status));
+        }
+        let value: serde_json::Value = response.json().await.map_err(|_| bad_answer())?;
+        let Some(parent) = value
+            .get("parentFolderId")
+            .and_then(|id| id.as_str())
+            .map(str::trim)
+        else {
+            return Ok(Resolved::Skip);
+        };
+        let Some((_, kind)) = folders.iter().find(|(folder, _)| folder == parent) else {
+            return Ok(Resolved::Gone(id.to_string()));
+        };
+        match self.email_of_item(value, kind.to_folder()).await {
+            Ok(Some(email)) => Ok(Resolved::Email(Box::new(email))),
+            Ok(None) => Ok(Resolved::Skip),
+            Err(error @ (Error::Refused | Error::Unreachable | Error::PlaceTooOld)) => Err(error),
+            Err(_) => Ok(Resolved::Skip),
+        }
     }
 
     /// The place a mailbox starts from: every folder Blank keeps, newest first.
