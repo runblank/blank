@@ -2130,6 +2130,7 @@ impl BlankWindow {
             return;
         }
         tracing::info!("settings opened");
+        let part = part.or_else(|| self.notice_needed(cx).then_some(SettingsPart::Ai));
         self.mail = None;
         if let Some(store) = &self.store {
             store.update(cx, |store, cx| {
