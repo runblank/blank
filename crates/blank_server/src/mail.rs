@@ -534,7 +534,11 @@ impl Runner {
                     self.state.place = Some(place);
                     if !more {
                         if self.state.resync {
-                            match self.db.finish_mail_resync(&self.login).await {
+                            match self
+                                .db
+                                .finish_mail_resync(&self.login, blank_mail::NEWEST)
+                                .await
+                            {
                                 Ok(changed) => dirty |= changed,
                                 Err(error) => {
                                     tracing::warn!(

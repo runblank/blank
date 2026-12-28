@@ -457,13 +457,16 @@ impl Database {
     }
 
     /// Ends a full pass begun after a stale place: removes what the new pass did not see
-    /// and answers whether anything was removed.
+    /// and answers whether anything was removed. The pass looks at only the `newest` emails,
+    /// so older ones it did not see are kept.
     pub fn finish_mail_resync(
         &self,
         person: &str,
+        newest: usize,
     ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
         let db = self.clone();
         let person = person.to_string();
+        let last = i64::try_from(newest).unwrap_or(i64::MAX).saturating_sub(1);
         self.run(async move {
             let mut tx = db
                 .core()
@@ -486,10 +489,16 @@ impl Database {
             }
             let removed: Vec<(i64,)> = sqlx::query_as(
                 "DELETE FROM blank_core.mail_messages \
-                      WHERE person = $1 AND seen_pass < $2 RETURNING thread_id",
+                      WHERE person = $1 AND seen_pass < $2 \
+                        AND time >= COALESCE((SELECT time FROM blank_core.mail_messages \
+                                               WHERE person = $1 AND seen_pass = $2 \
+                                               ORDER BY time DESC OFFSET $3 LIMIT 1), \
+                                             '-infinity') \
+                  RETURNING thread_id",
             )
             .bind(&person)
             .bind(pass)
+            .bind(last)
             .fetch_all(&mut *tx)
             .await
             .context("remove the mail the full pass did not see")?;

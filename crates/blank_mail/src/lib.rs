@@ -136,6 +136,10 @@ pub struct Sent {
     pub provider_thread_id: String,
 }
 
+/// How many of its newest emails a mailbox starts with. An older one comes along only when
+/// it is in the same conversation as an email Blank gets.
+pub const NEWEST: usize = 100;
+
 /// Why a provider could not do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -173,8 +177,8 @@ pub trait Provider: Send + Sync {
     /// Checks that the sign-in works now.
     fn check(&self) -> BoxFuture<'_, Result<(), Error>>;
 
-    /// Gives the next batch of changes from `place`. With no place it starts from the
-    /// beginning, the newest emails first.
+    /// Gives the next batch of changes from `place`. With no place it starts with the newest
+    /// emails, `NEWEST` of them, and the rest of their conversations.
     fn changes(&self, place: Option<&Place>) -> BoxFuture<'_, Result<Batch, Error>>;
 
     /// Waits until something in the mailbox may have changed, or `at_most` passes.

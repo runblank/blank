@@ -1,7 +1,7 @@
 //! Gmail's provider: IMAP and SMTP with an app password.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fmt,
     sync::{Arc, Mutex as StdMutex},
     time::{Duration, Instant},
@@ -17,10 +17,10 @@ use tokio_native_tls::{
     native_tls::{Certificate, TlsConnector as NativeTlsConnector},
 };
 
-use crate::{Batch, BoxFuture, Error, Folder, Outgoing, Place, Provider, Sent};
+use crate::{Batch, BoxFuture, Email, Error, Folder, NEWEST, Outgoing, Place, Provider, Sent};
 
-use self::read::{Meta, fetch_emails, fetch_metadata, folder_of, map_read, unquote};
-use self::state::{First, Known, State, VERSION};
+use self::read::{Meta, fetch_emails, fetch_metadata, folder_of, map_read, uid_set, unquote};
+use self::state::{Known, State, VERSION};
 
 const IMAP_HOST: &str = "imap.gmail.com";
 const IMAP_PORT: u16 = 993;
@@ -300,7 +300,156 @@ async fn search_uids(session: &mut ImapSession, query: &str) -> Result<Vec<u32>,
     Ok(uids)
 }
 
+/// How many UIDs or ranges of them one command names, to keep commands short.
+const RANGES: usize = 200;
+/// How many conversations one search asks for.
+const CONVERSATIONS: usize = 20;
+
+fn batch_at(
+    state: &State,
+    emails: Vec<Email>,
+    gone: Vec<String>,
+    more: bool,
+) -> Result<Batch, Error> {
+    let place = serde_json::to_value(state)
+        .map_err(|_| Error::Other("the mail place could not be kept".to_string()))?;
+    Ok(Batch {
+        emails,
+        gone,
+        place: Place(place),
+        more,
+        total: None,
+    })
+}
+
+/// The UIDs Blank keeps, as sets short enough for one command each.
+fn known_sets(known: &BTreeMap<u32, Known>) -> Vec<String> {
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    for &uid in known.keys() {
+        match ranges.last_mut() {
+            Some((_, high)) if *high + 1 == uid => *high = uid,
+            _ => ranges.push((uid, uid)),
+        }
+    }
+    ranges
+        .chunks(RANGES)
+        .map(|chunk| {
+            chunk
+                .iter()
+                .map(|(low, high)| {
+                    if low == high {
+                        low.to_string()
+                    } else {
+                        format!("{low}:{high}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .collect()
+}
+
+/// Adds the emails of the same conversations that Blank does not have yet, however old.
+async fn add_conversations(
+    session: &mut ImapSession,
+    items: &mut Vec<(Meta, Folder)>,
+    known: &BTreeMap<u32, Known>,
+) -> Result<(), Error> {
+    let threads: BTreeSet<u64> = items.iter().map(|(meta, _)| meta.thread).collect();
+    let threads: Vec<u64> = threads.into_iter().collect();
+    let have: HashSet<u32> = items.iter().map(|(meta, _)| meta.uid).collect();
+    let mut missing = Vec::new();
+    for chunk in threads.chunks(CONVERSATIONS) {
+        // `OR` takes two keys, so every key but the last has an `OR` before it.
+        let query = "OR ".repeat(chunk.len() - 1)
+            + &chunk
+                .iter()
+                .map(|thread| format!("X-GM-THRID {thread}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+        missing.extend(
+            search_uids(session, &query)
+                .await?
+                .into_iter()
+                .filter(|uid| !have.contains(uid) && !known.contains_key(uid)),
+        );
+    }
+    for chunk in missing.chunks(RANGES) {
+        for meta in fetch_metadata(session, &uid_set(chunk), None).await? {
+            if let Some(folder) = folder_of(&meta) {
+                items.push((meta, folder));
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Gmail {
+    /// Fetches these emails and remembers them.
+    async fn take(
+        &self,
+        session: &mut ImapSession,
+        items: &[(Meta, Folder)],
+        uidvalidity: u32,
+        known: &mut BTreeMap<u32, Known>,
+    ) -> Result<Vec<Email>, Error> {
+        let mut emails = Vec::with_capacity(items.len());
+        for chunk in items.chunks(MAX_BATCH) {
+            emails.extend(fetch_emails(session, chunk, uidvalidity, &self.odd).await?);
+        }
+        for (meta, folder) in items {
+            known.insert(
+                meta.uid,
+                Known {
+                    msgid: meta.msgid,
+                    read: meta.is_read(),
+                    folder: *folder,
+                },
+            );
+        }
+        Ok(emails)
+    }
+
+    /// The first look at a mailbox: its newest emails and the conversations they are in.
+    async fn newest(&self, session: &mut ImapSession, selected: &Selected) -> Result<Batch, Error> {
+        let mut items: Vec<(Meta, Folder)> = Vec::new();
+        let mut cursor = selected.uidnext.saturating_sub(1);
+        let mut window = UID_WINDOW;
+        while items.len() < NEWEST && cursor > 0 {
+            let low = cursor.saturating_sub(window - 1).max(1);
+            let mut found = fetch_metadata(session, &format!("{low}:{cursor}"), None).await?;
+            found.sort_by_key(|meta| std::cmp::Reverse(meta.uid));
+            window = if found.is_empty() {
+                (window * 2).min(4096)
+            } else {
+                UID_WINDOW
+            };
+            items.extend(
+                found
+                    .into_iter()
+                    .filter_map(|meta| folder_of(&meta).map(|folder| (meta, folder))),
+            );
+            items.truncate(NEWEST);
+            cursor = low - 1;
+        }
+        let mut known = BTreeMap::new();
+        add_conversations(session, &mut items, &known).await?;
+        let emails = self
+            .take(session, &items, selected.uidvalidity, &mut known)
+            .await?;
+        let state = State {
+            version: VERSION,
+            uidvalidity: selected.uidvalidity,
+            uidnext: selected.uidnext,
+            modseq: selected.highest_modseq,
+            known: State::encode_known(&known),
+            exists: selected.exists,
+        };
+        batch_at(&state, emails, Vec::new(), false)
+    }
+
+    /// What changed since the last look: the emails that came in, with the rest of their
+    /// conversations, and what happened to the emails Blank has.
     async fn incremental(
         &self,
         session: &mut ImapSession,
@@ -308,147 +457,73 @@ impl Gmail {
         mut state: State,
     ) -> Result<Batch, Error> {
         let mut known = State::decode_known(&state.known).ok_or(Error::PlaceTooOld)?;
-        let present_list = search_uids(session, "ALL").await?;
-        let present: HashSet<u32> = present_list.iter().copied().collect();
+        let sets = known_sets(&known);
+        let mut present: HashSet<u32> = HashSet::new();
+        for set in &sets {
+            present.extend(search_uids(session, &format!("UID {set}")).await?);
+        }
         let mut gone = Vec::new();
         known.retain(|uid, entry| {
-            if present.contains(uid) {
-                true
-            } else {
+            let here = present.contains(uid);
+            if !here {
                 gone.push(entry.msgid.to_string());
-                false
             }
+            here
         });
-        let mut emails = Vec::new();
-        let old_uidnext = state.uidnext;
-        let boundary = selected.uidnext;
-        let new_uids: Vec<u32> = present_list
-            .iter()
-            .copied()
-            .filter(|uid| *uid >= old_uidnext && *uid < boundary)
-            .collect();
-        let mut new_done = true;
-        if !new_uids.is_empty() && boundary > old_uidnext {
-            let set = format!("{}:{}", old_uidnext.max(1), boundary - 1);
-            let mut by_uid: BTreeMap<u32, Meta> = fetch_metadata(session, &set, None)
-                .await?
-                .into_iter()
-                .map(|meta| (meta.uid, meta))
-                .collect();
-            let mut to_emit: Vec<(Meta, Folder)> = Vec::new();
-            for uid in new_uids {
-                let Some(meta) = by_uid.remove(&uid) else {
-                    continue;
-                };
-                let folder = folder_of(&meta);
-                if let Some(entry) = known.get(&uid).copied() {
-                    match folder {
+        let mut items: Vec<(Meta, Folder)> = Vec::new();
+        if state.modseq < selected.highest_modseq {
+            for set in &sets {
+                for meta in fetch_metadata(session, set, Some(state.modseq)).await? {
+                    let Some(entry) = known.get(&meta.uid).copied() else {
+                        continue;
+                    };
+                    match folder_of(&meta) {
                         None => {
-                            known.remove(&uid);
+                            known.remove(&meta.uid);
                             gone.push(entry.msgid.to_string());
-                            continue;
                         }
-                        Some(folder) if entry.read == meta.is_read() && entry.folder == folder => {
-                            continue;
-                        }
-                        Some(_) => {}
+                        Some(folder) if entry.read == meta.is_read() && entry.folder == folder => {}
+                        Some(folder) => items.push((meta, folder)),
                     }
                 }
-                let Some(folder) = folder else {
+            }
+        }
+        let mut next = selected.uidnext;
+        if state.uidnext < selected.uidnext {
+            let set = format!("{}:{}", state.uidnext.max(1), selected.uidnext - 1);
+            let mut metas = fetch_metadata(session, &set, None).await?;
+            metas.sort_by_key(|meta| meta.uid);
+            let mut new: Vec<(Meta, Folder)> = Vec::new();
+            for meta in metas {
+                if known.contains_key(&meta.uid) {
+                    continue;
+                }
+                let Some(folder) = folder_of(&meta) else {
                     continue;
                 };
-                if emails.len() + to_emit.len() >= MAX_BATCH {
-                    new_done = false;
+                if new.len() == MAX_BATCH {
+                    next = meta.uid;
                     break;
                 }
-                to_emit.push((meta, folder));
+                new.push((meta, folder));
             }
-            if !to_emit.is_empty() {
-                emails.extend(
-                    fetch_emails(session, &to_emit, selected.uidvalidity, &self.odd).await?,
-                );
-                for (meta, folder) in &to_emit {
-                    known.insert(
-                        meta.uid,
-                        Known {
-                            msgid: meta.msgid,
-                            read: meta.is_read(),
-                            folder: *folder,
-                        },
-                    );
-                }
-            }
+            add_conversations(session, &mut new, &known).await?;
+            items.extend(new);
         }
-        let mut changed_done = true;
-        if state.modseq < selected.highest_modseq && old_uidnext > 1 {
-            let set = format!("1:{}", old_uidnext - 1);
-            let mut metas = fetch_metadata(session, &set, Some(state.modseq)).await?;
-            metas.sort_by_key(|meta| (meta.modseq.unwrap_or(0), meta.uid));
-            let mut to_emit: Vec<(Meta, Folder)> = Vec::new();
-            for meta in metas {
-                let folder = folder_of(&meta);
-                let Some(entry) = known.get(&meta.uid).copied() else {
-                    if let Some(folder) = folder {
-                        if emails.len() + to_emit.len() >= MAX_BATCH {
-                            changed_done = false;
-                            break;
-                        }
-                        to_emit.push((meta, folder));
-                    }
-                    continue;
-                };
-                match folder {
-                    None => {
-                        known.remove(&meta.uid);
-                        gone.push(entry.msgid.to_string());
-                    }
-                    Some(folder) if entry.read == meta.is_read() && entry.folder == folder => {}
-                    Some(folder) => {
-                        if emails.len() + to_emit.len() >= MAX_BATCH {
-                            changed_done = false;
-                            break;
-                        }
-                        to_emit.push((meta, folder));
-                    }
-                }
-            }
-            if !to_emit.is_empty() {
-                emails.extend(
-                    fetch_emails(session, &to_emit, selected.uidvalidity, &self.odd).await?,
-                );
-                for (meta, folder) in &to_emit {
-                    known.insert(
-                        meta.uid,
-                        Known {
-                            msgid: meta.msgid,
-                            read: meta.is_read(),
-                            folder: *folder,
-                        },
-                    );
-                }
-            }
-        }
-        if new_done {
-            state.uidnext = boundary;
-        }
-        if changed_done {
-            state.modseq = selected.highest_modseq;
-        }
-        let more = !new_done || !changed_done || present_list.iter().any(|&uid| uid >= boundary);
+        let emails = self
+            .take(session, &items, selected.uidvalidity, &mut known)
+            .await?;
+        // A set that ends in `*` always names the last email, so the older one is let go.
+        let more = next < selected.uidnext
+            || search_uids(session, &format!("UID {next}:*"))
+                .await?
+                .iter()
+                .any(|&uid| uid >= next);
+        state.uidnext = next;
+        state.modseq = selected.highest_modseq;
         state.known = State::encode_known(&known);
-        state.total = Some(u64::from(selected.exists));
-        let total = state.total;
-        let place = Place(
-            serde_json::to_value(&state)
-                .map_err(|_| Error::Other("the mail place could not be kept".to_string()))?,
-        );
-        Ok(Batch {
-            emails,
-            gone,
-            place,
-            more,
-            total,
-        })
+        state.exists = selected.exists;
+        batch_at(&state, emails, gone, more)
     }
 
     async fn changes_at(&self, place: Option<&Place>) -> Result<Batch, Error> {
@@ -522,128 +597,17 @@ impl Gmail {
         {
             return Err(Error::PlaceTooOld);
         }
-        if let Some(state) = stored
-            && state.first.is_none()
-            && state.uidnext == selected.uidnext
-            && state.modseq == selected.highest_modseq
-            && state.total == Some(u64::from(selected.exists))
-        {
-            let place = Place(
-                serde_json::to_value(state)
-                    .map_err(|_| Error::Other("the mail place could not be kept".to_string()))?,
-            );
-            return Ok(Batch {
-                emails: Vec::new(),
-                gone: Vec::new(),
-                place,
-                more: false,
-                total: state.total,
-            });
-        }
-        let mut state = match stored.cloned() {
-            None => State {
-                version: VERSION,
-                uidvalidity: selected.uidvalidity,
-                first: Some(First {
-                    cursor: selected.uidnext.saturating_sub(1),
-                    high: selected.uidnext.saturating_sub(1),
-                    modseq: selected.highest_modseq,
-                    total: Some(u64::from(selected.exists)),
-                }),
-                uidnext: 0,
-                modseq: 0,
-                known: String::new(),
-                total: Some(u64::from(selected.exists)),
-            },
-            Some(state) if state.first.is_none() => {
-                return self.incremental(session, &selected, state).await;
+        match stored {
+            None => self.newest(session, &selected).await,
+            Some(state)
+                if state.uidnext == selected.uidnext
+                    && state.modseq == selected.highest_modseq
+                    && state.exists == selected.exists =>
+            {
+                batch_at(state, Vec::new(), Vec::new(), false)
             }
-            Some(state) => state,
-        };
-        let mut known = State::decode_known(&state.known).ok_or(Error::PlaceTooOld)?;
-        let mut cursor = state.first.as_ref().map_or(0, |first| first.cursor);
-        let mut metas: Vec<Meta> = Vec::new();
-        // A big mailbox takes long, so emails that came in since the pass began go first.
-        if let Some(first) = state.first.as_mut()
-            && first.high.saturating_add(1) < selected.uidnext
-        {
-            let (low, high) = (first.high + 1, selected.uidnext - 1);
-            metas = fetch_metadata(session, &format!("{low}:{high}"), None).await?;
-            metas.retain(|meta| meta.uid >= low && meta.uid <= high);
-            metas.sort_by_key(|meta| meta.uid);
-            first.high = if metas.len() > MAX_BATCH {
-                metas.truncate(MAX_BATCH);
-                metas.last().map_or(high, |meta| meta.uid)
-            } else {
-                high
-            };
+            Some(state) => self.incremental(session, &selected, state.clone()).await,
         }
-        let mut window = UID_WINDOW;
-        while metas.len() < MAX_BATCH && cursor > 0 {
-            let low = cursor.saturating_sub(window - 1).max(1);
-            let set = if low == cursor {
-                low.to_string()
-            } else {
-                format!("{low}:{cursor}")
-            };
-            let mut found = fetch_metadata(session, &set, None).await?;
-            found.retain(|meta| meta.uid >= low && meta.uid <= cursor);
-            found.sort_by_key(|meta| std::cmp::Reverse(meta.uid));
-            let empty = found.is_empty();
-            for meta in found {
-                if metas.len() == MAX_BATCH {
-                    break;
-                }
-                metas.push(meta);
-            }
-            if metas.len() == MAX_BATCH {
-                cursor = metas.last().map_or(0, |meta| meta.uid.saturating_sub(1));
-                break;
-            }
-            cursor = low.saturating_sub(1);
-            window = if empty {
-                (window * 2).min(4096)
-            } else {
-                UID_WINDOW
-            };
-        }
-        let items: Vec<(Meta, Folder)> = metas
-            .into_iter()
-            .filter_map(|meta| folder_of(&meta).map(|folder| (meta, folder)))
-            .collect();
-        let emails = fetch_emails(session, &items, selected.uidvalidity, &self.odd).await?;
-        for (meta, folder) in &items {
-            known.insert(
-                meta.uid,
-                Known {
-                    msgid: meta.msgid,
-                    read: meta.is_read(),
-                    folder: *folder,
-                },
-            );
-        }
-        let more = cursor > 0;
-        if let Some(first) = state.first.as_mut() {
-            first.cursor = cursor;
-        }
-        state.known = State::encode_known(&known);
-        if !more && let Some(first) = state.first.take() {
-            state.uidnext = first.high.saturating_add(1);
-            state.modseq = first.modseq;
-            state.total = first.total;
-        }
-        let total = state.total;
-        let place = Place(
-            serde_json::to_value(&state)
-                .map_err(|_| Error::Other("the mail place could not be kept".to_string()))?,
-        );
-        Ok(Batch {
-            emails,
-            gone: Vec::new(),
-            place,
-            more,
-            total,
-        })
     }
 }
 

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Folder;
 
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 
 /// What Blank remembers about one email that is still in Gmail's All Mail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,22 +40,10 @@ impl Known {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct First {
-    /// The next largest UID to read, newest first; zero when the pass is done.
-    pub cursor: u32,
-    /// The largest UID the first pass takes.
-    pub high: u32,
-    pub modseq: u64,
-    pub total: Option<u64>,
-}
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub version: u8,
     pub uidvalidity: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub first: Option<First>,
     /// Every UID below this one has been looked at.
     #[serde(default)]
     pub uidnext: u32,
@@ -64,8 +52,9 @@ pub struct State {
     pub modseq: u64,
     #[serde(default)]
     pub known: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub total: Option<u64>,
+    /// How many emails Gmail had at the last look, which tells of one taken away.
+    #[serde(default)]
+    pub exists: u32,
 }
 
 impl State {
