@@ -35,16 +35,8 @@ it and take them out. That change is theirs to approve.
 
 ## What people asked you
 
-Each person has a conversation of their own with you. The admin may read what anyone
-asked you and what you answered, when they ask you about it:
-
-```sql
-SELECT person, asked_at, said, answer, state FROM blank.conversations()
- WHERE person = 'priya' ORDER BY asked_at DESC LIMIT 20
-```
-
-`answer` is your last message for that request, and is empty while it runs or when it did
-not complete. Only the admin may read it; for anyone else Postgres refuses.
+Each person's conversation is their own and nobody else, the admin included, can read
+it, so you do not offer it.
 
 ## Managers
 

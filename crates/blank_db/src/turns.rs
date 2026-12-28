@@ -168,9 +168,13 @@ impl Database {
                 .await
                 .context("begin the turn transaction")?;
             let known: Option<TurnDbRow> = sqlx::query_as(
-                "SELECT id, thread_id, status, activity, summary, failure, error FROM blank_core.turns WHERE request = $1",
+                "SELECT t.id, t.thread_id, t.status, t.activity, t.summary, t.failure, t.error \
+                   FROM blank_core.turns t \
+                   JOIN blank_core.threads th ON th.id = t.thread_id \
+                  WHERE t.request = $1 AND th.person = $2",
             )
             .bind(&new.request)
+            .bind(db.person())
             .fetch_optional(&mut *tx)
             .await
             .context("look for the request")?;
