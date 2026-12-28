@@ -20,6 +20,7 @@ blank_core = { path = "crates/blank_core" }
 blank_db = { path = "crates/blank_db" }
 blank_editors = { path = "crates/blank_editors" }
 blank_editor_wire = { path = "crates/blank_editor_wire" }
+blank_mail = { path = "crates/blank_mail" }
 blank_protocol = { path = "crates/blank_protocol" }
 blank_server = { path = "crates/blank_server" }
 blank_theme = { path = "crates/blank_theme" }
@@ -38,6 +39,12 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["N
 # Updates
 ed25519-dalek = "3"
 semver = "1"
+
+# Mail
+async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
+lettre = { version = "0.11.27", default-features = false, features = ["smtp-transport", "builder", "hostname", "pool", "tokio1-native-tls"] }
+mail-parser = "1.1.2"
+tokio-native-tls = "0.3.1"
 
 # Database
 dirs = "7"
@@ -68,6 +75,11 @@ unicode-segmentation = "1"
 
 [workspace.lints.rust]
 unsafe_code = "warn"
+
+# The mail libraries are listed here for the providers that use them later; only
+# mail-parser is used now.
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

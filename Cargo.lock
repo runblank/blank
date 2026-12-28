@@ -781,6 +781,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "blank_mail"
+version = "0.2.0-beta.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "blank_protocol"
 version = "0.2.0-beta.1"
 dependencies = [
