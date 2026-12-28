@@ -18,14 +18,16 @@ use blank_mail::{
     Attachment, Batch, Email, Error as MailError, Folder as ProviderFolder, Party as ProviderParty,
     Place, Provider,
 };
+use blank_mail::{Outgoing, OutgoingAttachment};
 use blank_protocol::{
-    Failure, GmailConnect, MailAttachment as ProtocolAttachment, MailAttachmentFile,
-    MailAttachmentOf, MailConnect, MailConnectFailure, MailDeleteOf,
+    Failure, GmailConnect, MOST_ATTACHMENT_BYTES, MailAttachment as ProtocolAttachment,
+    MailAttachmentFile, MailAttachmentOf, MailConnect, MailConnectFailure, MailDeleteOf,
     MailFolder as ProtocolMailFolder, MailKind as ProtocolMailKind, MailMarkReadOf,
-    MailMessage as ProtocolMessage, MailParty as ProtocolParty, MailStanding, MailThreadFound,
-    MailThreadLine, MailThreadOf, MailThreadPage, MailThreadsOf, Mailbox, Method, Nothing, Notice,
-    call, code,
+    MailMessage as ProtocolMessage, MailParty as ProtocolParty, MailSendOf, MailSent, MailStanding,
+    MailThreadFound, MailThreadLine, MailThreadOf, MailThreadPage, MailThreadsOf, Mailbox, Method,
+    Nothing, Notice, call, code,
 };
+use rand::{RngExt, distr::Alphanumeric};
 use serde_json::Value;
 use tokio::sync::watch;
 
@@ -928,6 +930,12 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::MailSend::NAME => {
+            reply::<call::MailSend, _, _>(params, |asked: MailSendOf| async move {
+                send_mail(shared, &caller, asked).await
+            })
+            .await
+        }
         name if is_call(name) => Err(not_connected()),
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,
@@ -1064,6 +1072,191 @@ fn not_open() -> Failure {
 /// The failure that says the server could not do what was asked, and why.
 fn failed(error: anyhow::Error) -> Failure {
     Failure::new(code::FAILED, format!("{error:#}"))
+}
+
+/// Sends an email after checking it and building its headers, then keeps it in its thread.
+async fn send_mail(
+    shared: &Arc<Shared>,
+    caller: &Caller,
+    asked: MailSendOf,
+) -> Result<MailSent, Failure> {
+    if asked.reply_to.is_some() && asked.forward.is_some() {
+        return Err(Failure::new(
+            code::INVALID_PARAMS,
+            "An email cannot reply to and forward another email at once.".to_string(),
+        ));
+    }
+    let to = checked_parties(asked.to)?;
+    let cc = checked_parties(asked.cc)?;
+    let bcc = checked_parties(asked.bcc)?;
+    if to.is_empty() && cc.is_empty() && bcc.is_empty() {
+        return Err(Failure::new(
+            code::INVALID_PARAMS,
+            "An email needs someone to send it to.".to_string(),
+        ));
+    }
+    let mut attachments = Vec::new();
+    let mut total = 0u64;
+    for attachment in asked.attachments {
+        let bytes = STANDARD.decode(attachment.bytes.as_bytes()).map_err(|_| {
+            Failure::new(
+                code::INVALID_PARAMS,
+                "An attachment could not be read.".to_string(),
+            )
+        })?;
+        total = total.saturating_add(bytes.len() as u64);
+        if total > MOST_ATTACHMENT_BYTES {
+            return Err(Failure::new(
+                code::INVALID_PARAMS,
+                "The attachments are too large.".to_string(),
+            ));
+        }
+        attachments.push(OutgoingAttachment {
+            name: clean_text(&attachment.name),
+            bytes,
+        });
+    }
+    let (person, db) = mail_person(caller)?;
+    let login = person.login().to_string();
+    let (account, provider) = provider_of(shared, &db, &login).await?;
+    let message_id = make_message_id();
+    let in_reply_to: Option<String> = None;
+    let references: Option<String> = None;
+    let subject = clean_text(&asked.subject);
+    let text = clean_text(&asked.text);
+    let outgoing = Outgoing {
+        to: to.iter().map(provider_party).collect(),
+        cc: cc.iter().map(provider_party).collect(),
+        bcc: bcc.iter().map(provider_party).collect(),
+        from_name: None,
+        subject: subject.clone(),
+        text: text.clone(),
+        attachments,
+        message_id: message_id.clone(),
+        in_reply_to: in_reply_to.clone(),
+        references: references.clone(),
+        reply_to: None,
+    };
+    let sent = match provider.send(&outgoing).await {
+        Ok(sent) => sent,
+        Err(MailError::Refused) => {
+            return Err(provider_failure(shared, &login, &db, &account, MailError::Refused).await);
+        }
+        Err(error) => {
+            if let MailError::Other(why) = &error {
+                tracing::warn!(reason = %why, "a sent email's outcome is unknown");
+            }
+            return Err(Failure::new(
+                code::FAILED,
+                "It is not known whether the email went out, so it was not tried again."
+                    .to_string(),
+            ));
+        }
+    };
+    let time = crate::shared::unix_secs() as i64;
+    let fingerprint = blank_mail::fingerprint(Some(&message_id), &account.address, &subject, time);
+    let stored_attachments = outgoing
+        .attachments
+        .iter()
+        .map(|attachment| NewAttachment {
+            name: attachment.name.clone(),
+            mime_type: "application/octet-stream".to_string(),
+            size: attachment.bytes.len() as u64,
+            provider: Value::Null,
+        })
+        .collect();
+    let thread_provider = sent.provider_thread_id;
+    let mail = NewMail {
+        provider_id: clean_text(&sent.provider_id),
+        provider_thread_id: clean_text(&thread_provider),
+        message_id: Some(message_id),
+        in_reply_to,
+        references,
+        folder: DbMailFolder::Sent,
+        from: DbMailParty {
+            name: None,
+            address: account.address.clone(),
+        },
+        to,
+        cc,
+        bcc,
+        subject,
+        text,
+        time,
+        read: true,
+        fingerprint,
+        attachments: stored_attachments,
+    };
+    let thread = db.store_sent_mail(&login, mail).await.map_err(|error| {
+        tracing::warn!(
+            reason = %format!("{error:#}"),
+            "a sent email could not be kept"
+        );
+        Failure::new(
+            code::FAILED,
+            "The email was sent, but it could not be saved.".to_string(),
+        )
+    })?;
+    tell_mail(shared, &login, &db, &account).await;
+    Ok(MailSent { thread })
+}
+
+fn checked_parties(parties: Vec<ProtocolParty>) -> Result<Vec<DbMailParty>, Failure> {
+    let mut out = Vec::with_capacity(parties.len());
+    for party in parties {
+        let address = party.address.trim().to_lowercase();
+        if !plausible_address(&address) {
+            return Err(Failure::new(
+                code::INVALID_PARAMS,
+                "That is not a plausible email address.".to_string(),
+            ));
+        }
+        let name = party
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
+        out.push(DbMailParty { name, address });
+    }
+    Ok(out)
+}
+
+fn plausible_address(address: &str) -> bool {
+    let mut parts = address.split('@');
+    let local = parts.next().unwrap_or("");
+    let domain = parts.next().unwrap_or("");
+    !local.is_empty()
+        && !domain.is_empty()
+        && parts.next().is_none()
+        && address.chars().count() <= 254
+        && !address
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+}
+
+fn provider_party(party: &DbMailParty) -> ProviderParty {
+    ProviderParty {
+        name: party.name.clone(),
+        address: party.address.clone(),
+    }
+}
+
+fn clean_text(text: &str) -> String {
+    if text.contains('\0') {
+        text.replace('\0', "")
+    } else {
+        text.to_string()
+    }
+}
+
+fn make_message_id() -> String {
+    let token: String = rand::rng()
+        .sample_iter(Alphanumeric)
+        .take(24)
+        .map(char::from)
+        .collect();
+    format!("<{token}@blank>")
 }
 
 /// The person's mailbox account and a provider built from its kept secret.
