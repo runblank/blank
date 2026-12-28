@@ -156,7 +156,7 @@ impl std::error::Error for CopyError {}
 
 /// The tables that hold one person's own conversations and mail, and the condition that
 /// keeps only the owner's rows, in the order their foreign keys need.
-const OWNED_TABLES: [(&str, &str); 6] = [
+const OWNED_TABLES: [(&str, &str); 8] = [
     ("blank_core.threads", "t.person = 'admin'"),
     (
         "blank_core.turns",
@@ -168,6 +168,14 @@ const OWNED_TABLES: [(&str, &str); 6] = [
     (
         "blank_core.mail_attachments",
         "EXISTS (SELECT 1 FROM blank_core.mail_messages m WHERE m.id = t.message_id AND m.person = 'admin')",
+    ),
+    (
+        "blank_core.mail_suggestions",
+        "EXISTS (SELECT 1 FROM blank_core.mail_suggestion_people mp WHERE mp.suggestion_id = t.id AND mp.person = 'admin')",
+    ),
+    (
+        "blank_core.mail_suggestion_people",
+        "EXISTS (SELECT 1 FROM blank_core.mail_suggestion_people mine WHERE mine.suggestion_id = t.suggestion_id AND mine.person = 'admin')",
     ),
 ];
 
