@@ -6,9 +6,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use blank_db::{Database, MailAccount};
+use blank_db::{Database, MailAccount, MailKind as DbMailKind};
 use blank_mail::Provider;
-use blank_protocol::{Failure, MailStanding, Mailbox, Method, Nothing, call, code};
+use blank_protocol::{
+    Failure, MailKind as ProtocolMailKind, MailStanding, Mailbox, Method, Nothing, Notice, call,
+    code,
+};
 use serde_json::Value;
 use tokio::sync::watch;
 
@@ -43,6 +46,16 @@ impl Runners {
                 next: 0,
             }),
         }
+    }
+
+    /// How a person's mailbox stands, when they have a runner.
+    pub(crate) fn standing(&self, login: &str) -> Option<MailStanding> {
+        self.inner
+            .lock()
+            .unwrap()
+            .entries
+            .get(login)
+            .map(|entry| entry.standing.clone())
     }
 
     /// Keeps `standing` for the runner of this generation, and says whether it changed.
@@ -184,6 +197,61 @@ fn make_provider(
     None
 }
 
+fn protocol_kind(kind: DbMailKind) -> ProtocolMailKind {
+    match kind {
+        DbMailKind::Gmail => ProtocolMailKind::Gmail,
+        DbMailKind::Outlook => ProtocolMailKind::Outlook,
+    }
+}
+
+/// Keeps how a runner's mailbox stands and tells the person's own windows.
+async fn publish_standing(
+    shared: &Shared,
+    login: &str,
+    generation: u64,
+    db: &Database,
+    account: &MailAccount,
+    standing: MailStanding,
+    force: bool,
+) {
+    let changed = shared.mail.set_standing(login, generation, standing);
+    if changed || force {
+        tell_mail(shared, login, db, account).await;
+    }
+}
+
+/// Tells the person's own windows how their mailbox stands now.
+async fn tell_mail(shared: &Shared, login: &str, db: &Database, account: &MailAccount) {
+    let people: Vec<_> = shared
+        .live_people()
+        .into_iter()
+        .filter(|person| person.login() == login)
+        .collect();
+    if people.is_empty() {
+        return;
+    }
+    let standing = shared
+        .mail
+        .standing(login)
+        .unwrap_or(MailStanding::Connected);
+    let unread = db.mail_unread_count(login).await.unwrap_or_else(|error| {
+        tracing::warn!(
+            reason = %format!("{error:#}"),
+            "the unread count of a mailbox could not be read"
+        );
+        0
+    });
+    let mailbox = Mailbox::Connected {
+        kind: protocol_kind(account.kind),
+        address: account.address.clone(),
+        unread,
+        standing,
+    };
+    for person in people {
+        person.tell(Notice::Mail(Box::new(mailbox.clone())));
+    }
+}
+
 /// One person's fetch. The workspace is open and the person has a mailbox.
 async fn run_runner(
     shared: Arc<Shared>,
@@ -213,22 +281,43 @@ async fn run_runner(
         .folder()
         .and_then(|folder| mail_secrets::read(folder, &login));
     let Some(secret) = secret else {
-        shared
-            .mail
-            .set_standing(&login, generation, MailStanding::Refused);
+        publish_standing(
+            &shared,
+            &login,
+            generation,
+            &db,
+            &account,
+            MailStanding::Refused,
+            false,
+        )
+        .await;
         return;
     };
     let Some(provider) = make_provider(shared.folder(), &account, &secret) else {
         tracing::warn!(login = %login, "no provider is ready for this mailbox");
-        shared
-            .mail
-            .set_standing(&login, generation, MailStanding::Refused);
+        publish_standing(
+            &shared,
+            &login,
+            generation,
+            &db,
+            &account,
+            MailStanding::Refused,
+            false,
+        )
+        .await;
         return;
     };
     let _ = provider;
-    shared
-        .mail
-        .set_standing(&login, generation, MailStanding::Connected);
+    publish_standing(
+        &shared,
+        &login,
+        generation,
+        &db,
+        &account,
+        MailStanding::Connected,
+        true,
+    )
+    .await;
 }
 
 /// Whether `method` is one of the mail calls.
