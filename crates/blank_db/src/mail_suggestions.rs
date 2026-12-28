@@ -453,3 +453,114 @@ pub(crate) async fn approve(
         }
     }
 }
+
+async fn record_suggestion_undo_failure(db: &Database, id: i64, shown: &str) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE blank_core.mail_suggestions \
+            SET error = $2, token = NULL, token_actor = NULL \
+          WHERE id = $1 AND status = 'approved'",
+    )
+    .bind(id)
+    .bind(shown)
+    .execute(db.core())
+    .await
+    .context("record the failed mail suggestion undo")?;
+    Ok(())
+}
+
+/// Takes an approved mail suggestion back with the rights of the person asking. Each
+/// person on it may do this once.
+pub(crate) async fn undo(
+    db: &Database,
+    id: i64,
+    actor: String,
+) -> anyhow::Result<crate::DecisionOutcome> {
+    use crate::DecisionOutcome;
+    let person = db.person().to_string();
+    let _guard = db.inner.org_writes.lock().await;
+    let Some(status) = visible_status(db, id, &person).await? else {
+        return Ok(DecisionOutcome::failed(not_found(id), vec![person]));
+    };
+    let tell = people_logins(db, id).await?;
+    if status != "approved" {
+        return Ok(DecisionOutcome::failed(
+            "This suggestion is not approved.".to_string(),
+            tell,
+        ));
+    }
+    let used: Option<bool> = sqlx::query_scalar(
+        "SELECT undone_at IS NOT NULL FROM blank_core.mail_suggestion_people \
+          WHERE suggestion_id = $1 AND person = $2",
+    )
+    .bind(id)
+    .bind(&person)
+    .fetch_optional(db.core())
+    .await
+    .context("check whether this person already took the suggestion back")?;
+    if used == Some(true) {
+        return Ok(DecisionOutcome::failed(
+            "This was already taken back once.".to_string(),
+            tell,
+        ));
+    }
+    let key: Option<(String, String)> = sqlx::query_as(
+        "UPDATE blank_core.mail_suggestions \
+            SET token = gen_random_uuid(), token_actor = $2 \
+          WHERE id = $1 AND status = 'approved' \
+         RETURNING token::text, undo::text",
+    )
+    .bind(id)
+    .bind(&actor)
+    .fetch_optional(db.core())
+    .await
+    .context("issue the mail suggestion's undo key")?;
+    let Some((token, undo)) = key else {
+        return Ok(DecisionOutcome::failed(
+            "This suggestion is not approved.".to_string(),
+            tell,
+        ));
+    };
+    let mut conn = db.org().acquire().await.context("take an org connection")?;
+    let result: anyhow::Result<Result<(), (String, String)>> = async {
+        let mut tx = sqlx::Connection::begin(&mut *conn)
+            .await
+            .context("begin the undo transaction")?;
+        sqlx::query("SET LOCAL statement_timeout = '30s'")
+            .execute(&mut *tx)
+            .await
+            .context("set the undo statement timeout")?;
+        match sqlx::query("SELECT blank.apply_changes($1::jsonb)")
+            .bind(&undo)
+            .execute(&mut *tx)
+            .await
+        {
+            Ok(_) => {}
+            Err(sqlx::Error::Database(database)) => {
+                tx.rollback()
+                    .await
+                    .context("roll back the refused undo transaction")?;
+                let refusal = dry_run::refusal(database.as_ref());
+                return Ok(Err((refusal.technical, refusal.for_person)));
+            }
+            Err(error) => return Err(error).context("take the mail suggestion's changes back"),
+        }
+        sqlx::query("SELECT blank.mail_suggestion_undone($1, $2::uuid, $3)")
+            .bind(id)
+            .bind(&token)
+            .bind(&person)
+            .execute(&mut *tx)
+            .await
+            .context("record the undone mail suggestion")?;
+        tx.commit().await.context("commit the undo transaction")?;
+        Ok(Ok(()))
+    }
+    .await;
+    crate::close_quietly(conn).await;
+    match result? {
+        Ok(()) => Ok(DecisionOutcome::done(tell)),
+        Err((technical, for_person)) => {
+            record_suggestion_undo_failure(db, id, &for_person).await?;
+            Ok(DecisionOutcome::failed(technical, tell))
+        }
+    }
+}
