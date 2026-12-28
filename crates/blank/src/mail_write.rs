@@ -871,6 +871,125 @@ impl MailWriteView {
             )
             .into_any_element()
     }
+
+    /// Draws the files the email will carry.
+    fn files(&self, state: &WriteState, cx: &Context<Self>) -> Option<AnyElement> {
+        if state.draft.files.is_empty() && state.files.is_empty() {
+            return None;
+        }
+        let colors = cx.theme().colors;
+        let mut rows = Vec::new();
+        for file in &state.draft.files {
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_meta()
+                            .text_color(colors.ink)
+                            .child(file.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child(size_text(file.size)),
+                    ),
+            );
+        }
+        for (index, file) in state.files.iter().enumerate() {
+            let remove =
+                div()
+                    .id(("mail-write-file-remove", index))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(16.0))
+                    .rounded(px(2.0))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(colors.hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.remove_file(index, cx)
+                    }))
+                    .child(svg().data(icons::X).size(px(11.0)).text_color(colors.soft));
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_meta()
+                            .text_color(colors.ink)
+                            .child(file.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child(size_text(file.bytes.len() as u64)),
+                    )
+                    .child(remove),
+            );
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .px(px(16.0))
+                .pb(px(8.0))
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    /// Draws the card while a confirmation asks whether to throw the draft away.
+    fn confirm_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .p(px(16.0))
+            .child(
+                div()
+                    .text_body()
+                    .text_color(cx.theme().colors.ink)
+                    .child("Discard this email?"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        Button::new("mail-write-discard", "Discard")
+                            .danger()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.confirm_discard(cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("mail-write-keep", "Keep writing")
+                            .plain()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.confirm_keep(cx)
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
 }
 
 impl Render for MailWriteView {
