@@ -50,6 +50,8 @@ pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
+    /// Whether what is typed is drawn as dots, as for a password.
+    hidden: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -81,6 +83,7 @@ impl TextInput {
             focus_handle,
             content: "".into(),
             placeholder: "".into(),
+            hidden: false,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -97,6 +100,12 @@ impl TextInput {
     /// Builder: the quiet text shown while the field is empty.
     pub fn with_placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
+        self
+    }
+
+    /// Builder: draws what is typed as dots, so a password stays hidden on screen.
+    pub fn with_hidden(mut self) -> Self {
+        self.hidden = true;
         self
     }
 
@@ -363,7 +372,9 @@ impl TextInput {
         else {
             return 0;
         };
-        line.closest_index_for_x(position.x - bounds.left() + self.scroll_offset)
+        let display_index =
+            line.closest_index_for_x(position.x - bounds.left() + self.scroll_offset);
+        self.content_offset(display_index)
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -434,10 +445,43 @@ impl TextInput {
             .unwrap_or(self.content.len())
     }
 
-    /// Returns the text to shape on screen: line breaks and tabs become spaces.
+    /// The byte offset in what is drawn for a byte offset in what is typed.
+    fn display_offset(&self, offset: usize) -> usize {
+        if !self.hidden {
+            return offset;
+        }
+        const DOT_BYTES: usize = '•'.len_utf8();
+        let end = offset.min(self.content.len());
+        self.content[..end].graphemes(true).count() * DOT_BYTES
+    }
+
+    /// The byte offset in what is typed for a byte offset in what is drawn.
+    fn content_offset(&self, display_offset: usize) -> usize {
+        if !self.hidden {
+            return display_offset;
+        }
+        const DOT_BYTES: usize = '•'.len_utf8();
+        let dots = display_offset / DOT_BYTES;
+        self.content
+            .grapheme_indices(true)
+            .nth(dots)
+            .map(|(offset, _)| offset)
+            .unwrap_or(self.content.len())
+    }
+
+    /// Returns the text to shape on screen: line breaks and tabs become spaces, and a
+    /// hidden field shows one dot for each letter.
     ///
     /// Each replaced character is a single byte, so byte offsets match the stored text.
     fn display_text(&self) -> SharedString {
+        if self.hidden && !self.content.is_empty() {
+            return self
+                .content
+                .graphemes(true)
+                .map(|_| '•')
+                .collect::<String>()
+                .into();
+        }
         if self
             .content
             .bytes()
@@ -604,11 +648,13 @@ impl EntityInputHandler for TextInput {
         let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start) - self.scroll_offset,
+                bounds.left() + last_layout.x_for_index(self.display_offset(range.start))
+                    - self.scroll_offset,
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end) - self.scroll_offset,
+                bounds.left() + last_layout.x_for_index(self.display_offset(range.end))
+                    - self.scroll_offset,
                 bounds.bottom(),
             ),
         ))
@@ -639,7 +685,7 @@ impl EntityInputHandler for TextInput {
             return None;
         }
         let utf8_index = last_layout.closest_index_for_x(line_point.x + self.scroll_offset);
-        Some(self.offset_to_utf16(utf8_index))
+        Some(self.offset_to_utf16(self.content_offset(utf8_index)))
     }
 }
 
@@ -690,11 +736,16 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let (content, selected_range, cursor, marked_range, display_text, placeholder) = {
             let input = self.input.read(cx);
+            let selected = input.selected_range.clone();
+            let cursor = input.cursor_offset();
+            let marked = input.marked_range.clone();
             (
                 input.content.clone(),
-                input.selected_range.clone(),
-                input.cursor_offset(),
-                input.marked_range.clone(),
+                input.display_offset(selected.start)..input.display_offset(selected.end),
+                input.display_offset(cursor),
+                marked.map(|range| {
+                    input.display_offset(range.start)..input.display_offset(range.end)
+                }),
                 input.display_text(),
                 input.placeholder.clone(),
             )
