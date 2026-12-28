@@ -85,7 +85,10 @@ pub(crate) async fn answer(
     let result = match method {
         "initialize" => Ok(hello(&params)),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools::list() })),
+        "tools/list" => {
+            let reading = shared.reading_of_tools(shown).is_some();
+            Ok(json!({ "tools": tools::list(reading) }))
+        }
         "tools/call" => call(&shared, shown, &params).await,
         _ => Err((
             METHOD_NOT_FOUND,
@@ -156,8 +159,15 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if !tools::has(name) {
-        return Err((INVALID_PARAMS, format!("Blank has no tool named {name}.")));
+    let reading = shared.reading_of_tools(shown);
+    let is_reading = reading.is_some();
+    if !tools::has_for(is_reading, name) {
+        let why = if is_reading {
+            format!("Blank has no tool named {name} for this reading.")
+        } else {
+            format!("Blank has no tool named {name}.")
+        };
+        return Err((INVALID_PARAMS, why));
     }
     let given = match params.get("arguments") {
         Some(given) if !given.is_null() => given.clone(),
@@ -169,10 +179,17 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
     let actor = shared
         .actor_of_tools(shown)
         .unwrap_or_else(|| format!("ai:{}", shared.agent()));
-    let said = {
+    let said = if let Some(info) = &reading {
+        match reading_db(shared, &login).await {
+            Ok(db) => {
+                tools::call(&db, &actor, name, given, shared, &person, None, Some(info)).await
+            }
+            Err(why) => Said::no(why),
+        }
+    } else {
         let _call = ToolCall::begin(shared, &person, turn);
         match begin(shared, &person, turn, name).await {
-            Ok(db) => tools::call(&db, &actor, name, given, shared, &person, turn).await,
+            Ok(db) => tools::call(&db, &actor, name, given, shared, &person, turn, None).await,
             Err(why) => Said::no(why),
         }
     };
@@ -198,6 +215,18 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
         "content": content,
         "isError": said.refused,
     }))
+}
+
+/// The database a reading's tools work on: the workspace, opened as the person whose
+/// mailbox is read.
+async fn reading_db(shared: &Shared, login: &str) -> Result<Database, &'static str> {
+    let root = shared.database().ok_or("The workspace is not open.")?;
+    if root.person() == login {
+        return Ok(root);
+    }
+    root.open_person(login)
+        .await
+        .map_err(|_| "Blank could not reach the workspace.")
 }
 
 /// Lets a tool begin. The workspace must be open, and the session must work on a turn that

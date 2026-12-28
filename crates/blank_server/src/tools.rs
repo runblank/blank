@@ -15,7 +15,7 @@ use crate::files::FileError;
 use crate::{
     manual,
     person::Person,
-    shared::{Shared, StepTicked},
+    shared::{ReadingPassInfo, Shared, StepTicked},
     tried::Tried,
     tried::TriedChanges,
 };
@@ -284,10 +284,11 @@ const TOOLS: &[Tool] = &[
     },
 ];
 
-/// The tools, as an AI's program is told of them.
-pub(crate) fn list() -> Value {
+/// The tools, as an AI's program is told of them. A reading sees only its own four.
+pub(crate) fn list(reading: bool) -> Value {
     TOOLS
         .iter()
+        .filter(|tool| !reading || matches!(tool.name, "workspace" | "read"))
         .map(|tool| {
             json!({
                 "name": tool.name,
@@ -298,13 +299,18 @@ pub(crate) fn list() -> Value {
         .collect()
 }
 
-/// Whether there is a tool with this name.
-pub(crate) fn has(name: &str) -> bool {
-    TOOLS.iter().any(|tool| tool.name == name)
+/// Whether a tool with this name is open in this kind of session.
+pub(crate) fn has_for(reading: bool, name: &str) -> bool {
+    if reading {
+        matches!(name, "workspace" | "read")
+    } else {
+        TOOLS.iter().any(|tool| tool.name == name)
+    }
 }
 
 /// Runs the tool named `name` with what it was called with. `actor` is the name the audit
 /// log gives to whoever uses the tool, and `person` is whose request it works for.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn call(
     db: &Database,
     actor: &str,
@@ -313,11 +319,12 @@ pub(crate) async fn call(
     shared: &Shared,
     person: &Person,
     turn: Option<i64>,
+    reading: Option<&ReadingPassInfo>,
 ) -> Said {
     match name {
-        "guide" => guide(given, shared.on_machine()),
+        "guide" if reading.is_none() => guide(given, shared.on_machine()),
         "workspace" => workspace(db, given).await,
-        "read" => read(db, given).await,
+        "read" => read(db, given, reading).await,
         "today" => today(db, given).await,
         "withdraw" => withdraw(db, actor, given).await,
         "plan" => plan(given, shared, person, turn),
@@ -522,7 +529,7 @@ fn read_takes() -> Value {
 }
 
 /// Runs one query that reads the workspace, and gives its rows.
-async fn read(db: &Database, given: Value) -> Said {
+async fn read(db: &Database, given: Value, reading: Option<&ReadingPassInfo>) -> Said {
     let asked: ReadAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -532,7 +539,14 @@ async fn read(db: &Database, given: Value) -> Said {
     }
     let as_login = match asked.as_login.as_deref() {
         Some(login) => match checked_login("The login for as", login) {
-            Ok(login) => Some(login),
+            Ok(login) => {
+                if let Some(reading) = reading
+                    && login != reading.person
+                {
+                    return Said::no("A reading reads only as the person whose mailbox it is.");
+                }
+                if reading.is_some() { None } else { Some(login) }
+            }
             Err(said) => return said,
         },
         None => None,
