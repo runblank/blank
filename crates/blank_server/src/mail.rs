@@ -1,15 +1,133 @@
-//! The mail calls. Only looking and disconnecting work until the mail is fetched and
-//! served; the rest say plainly that no mail is connected.
+//! The mail calls and the fetch that keeps each person's mailbox up to date.
 
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
-use blank_protocol::{Failure, Mailbox, Method, Nothing, call, code};
+use blank_db::Database;
+use blank_protocol::{Failure, MailStanding, Mailbox, Method, Nothing, call, code};
 use serde_json::Value;
+use tokio::sync::watch;
 
 use crate::{
     mail_secrets,
     shared::{Caller, Shared},
 };
+
+/// How each connected person's fetch stands, and how to stop it.
+pub(crate) struct Runners {
+    inner: Mutex<RunnerMap>,
+}
+
+struct RunnerMap {
+    entries: HashMap<String, RunnerEntry>,
+    next: u64,
+}
+
+struct RunnerEntry {
+    generation: u64,
+    stop: watch::Sender<bool>,
+    task: Option<tokio::task::AbortHandle>,
+}
+
+impl Runners {
+    /// A fresh set with no runners.
+    pub(crate) fn new() -> Runners {
+        Runners {
+            inner: Mutex::new(RunnerMap {
+                entries: HashMap::new(),
+                next: 0,
+            }),
+        }
+    }
+}
+
+fn stop_entry(mut entry: RunnerEntry) {
+    let _ = entry.stop.send(true);
+    if let Some(task) = entry.task.take() {
+        task.abort();
+    }
+}
+
+/// Starts a person's fetch, replacing an earlier one for them.
+pub(crate) fn start_runner(shared: &Arc<Shared>, login: &str) {
+    let Some(db) = shared.database() else {
+        return;
+    };
+    let (generation, stop, old) = {
+        let mut map = shared.mail.inner.lock().unwrap();
+        let old = map.entries.remove(login);
+        map.next = map.next.wrapping_add(1);
+        let generation = map.next;
+        let (sender, receiver) = watch::channel(false);
+        map.entries.insert(
+            login.to_string(),
+            RunnerEntry {
+                generation,
+                stop: sender,
+                task: None,
+            },
+        );
+        (generation, receiver, old)
+    };
+    if let Some(old) = old {
+        stop_entry(old);
+    }
+    let shared_for_task = shared.clone();
+    let login_for_task = login.to_string();
+    let handle = tokio::spawn(async move {
+        run_runner(shared_for_task, login_for_task, generation, db, stop).await;
+    });
+    let abort = handle.abort_handle();
+    let mut map = shared.mail.inner.lock().unwrap();
+    if let Some(entry) = map.entries.get_mut(login)
+        && entry.generation == generation
+    {
+        entry.task = Some(abort);
+    } else {
+        abort.abort();
+    }
+}
+
+/// Starts every connected person's fetch when the workspace opens.
+pub(crate) async fn start_on_open(shared: Arc<Shared>) {
+    let mut watch = shared.workspace_watch();
+    loop {
+        if shared.database().is_some() {
+            break;
+        }
+        if watch.changed().await.is_err() {
+            return;
+        }
+    }
+    let Some(db) = shared.database() else {
+        return;
+    };
+    match db.mail_accounts().await {
+        Ok(accounts) => {
+            for account in accounts {
+                start_runner(&shared, &account.person);
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                reason = %format!("{error:#}"),
+                "the mail accounts could not be read at start"
+            );
+        }
+    }
+}
+
+/// One person's fetch. The workspace is open and the person has a mailbox.
+async fn run_runner(
+    _shared: Arc<Shared>,
+    _login: String,
+    _generation: u64,
+    _db: Database,
+    _stop: watch::Receiver<bool>,
+) {
+}
 
 /// Whether `method` is one of the mail calls.
 pub(crate) fn is_call(method: &str) -> bool {

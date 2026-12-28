@@ -212,6 +212,8 @@ pub(crate) struct Shared {
     backup_after_move: AtomicBool,
     /// Why opening a copy in place of the workspace did not work, when it did not.
     copy_problem: Mutex<Option<String>>,
+    /// How each person's mail fetch stands, and the tasks that keep them up to date.
+    pub(crate) mail: crate::mail::Runners,
 }
 
 impl Shared {
@@ -277,6 +279,7 @@ impl Shared {
             stop_notify: Notify::new(),
             backup_after_move: AtomicBool::new(false),
             copy_problem: Mutex::new(None),
+            mail: crate::mail::Runners::new(),
         }
     }
 
