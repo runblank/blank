@@ -2216,11 +2216,11 @@ impl BlankWindow {
     }
 
     /// Takes what the writing window says.
-    fn mail_write_event(&mut self, event: &MailWriteEvent, _cx: &mut Context<Self>) {
+    fn mail_write_event(&mut self, event: &MailWriteEvent, cx: &mut Context<Self>) {
         match event {
             MailWriteEvent::Closed => {}
             // The mail notice brings a sent email into the mailbox.
-            MailWriteEvent::Sent(_) => {}
+            MailWriteEvent::Sent(_) => self.show_toast("Sent.", ToastTone::Good, None, cx),
         }
     }
 
