@@ -26,8 +26,8 @@ mod macos {
     use blank::tour::{Spot, TourCard, own_cards};
     use blank::update::{UpdatePhase, UpdateState, UpdateStatus, UpdateSteps};
     use blank_core::{
-        ActionButton, AiSetup, AiStanding, AiState, AskField, BoardCardRow, BoardPage, BoardView,
-        CalendarAdd, CalendarDayPage, CalendarItemRow, CalendarPage,
+        ActionButton, ActionEmail, AiSetup, AiStanding, AiState, AskField, BoardCardRow, BoardPage,
+        BoardView, CalendarAdd, CalendarDayPage, CalendarItemRow, CalendarPage,
         CalendarView as ListCalendarView, ColumnKind, DayMove, Fact, FailedSetup, FieldKind,
         FieldSpec, GroupAdd, ItemState, Json, ListColumn, ListEdit, ListPage, ListScope,
         ListSummary, ListViewKind, ListViews, Memory, Place, Proof, ProofLine, QuotePiece,
@@ -10813,6 +10813,86 @@ mod macos {
         cx.new(|_| SheetScene { sheet }).into()
     }
 
+    /// The threads the sample record's emails show.
+    fn sample_record_email_lines(now: i64) -> Vec<MailThreadLine> {
+        let sam = || MailParty {
+            name: Some("Sam Carter".to_string()),
+            address: "sam@example.com".to_string(),
+        };
+        let owner = || MailParty {
+            name: None,
+            address: "owner@example.com".to_string(),
+        };
+        let line = |id: i64, people: Vec<MailParty>, preview: &str, ago: i64| -> MailThreadLine {
+            MailThreadLine {
+                id,
+                people,
+                subject: "Roof job".to_string(),
+                preview: preview.to_string(),
+                time: now - ago,
+                unread: false,
+                count: 1,
+                attachments: false,
+            }
+        };
+        vec![
+            line(
+                1,
+                vec![sam(), owner()],
+                "Can we move it to Friday? The rest looks good.",
+                600,
+            ),
+            line(
+                2,
+                vec![owner(), sam()],
+                "We can start the roof on Thursday, January 7.",
+                26 * 3600,
+            ),
+            line(
+                3,
+                vec![sam(), owner()],
+                "Here are the photos of the roof.",
+                5 * 86_400,
+            ),
+        ]
+    }
+
+    /// A customer record with a Send email action and the person's emails with them.
+    fn sample_record_emails_sheet() -> Sheet {
+        let mut sheet = sample_bill_sheet(vec![ActionButton {
+            label: "Send email".to_string(),
+            act: String::new(),
+            email: Some(ActionEmail {
+                to: vec!["sam@example.com".to_string()],
+                subject: "Roof job".to_string(),
+                text: "Hi Sam,\n\nFriday works. The crew will be there at 8.".to_string(),
+            }),
+            ask: Vec::new(),
+        }]);
+        sheet.title = "Sam Carter".to_string();
+        sheet.sub = "Customer since March 2025".to_string();
+        sheet.fields = vec![
+            bill_field("Phone", "(512) 555-0142"),
+            bill_field("Email", "sam@example.com"),
+            bill_field("Address", "12 Hill Road"),
+            bill_field("Owes", "Nothing"),
+        ];
+        sheet.emails = vec!["sam@example.com".to_string()];
+        sheet
+    }
+
+    fn record_emails_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        let lines = sample_record_email_lines(mail_now());
+        action_sheet_scene(
+            window,
+            cx,
+            sample_record_emails_sheet(),
+            move |sheet, _, cx| {
+                sheet.preview_emails(lines, 3, false, cx);
+            },
+        )
+    }
+
     fn sheet_actions_rest(window: &mut Window, cx: &mut App) -> AnyView {
         action_sheet_scene(window, cx, sample_invoice_sheet(), |_, _, _| {})
     }
@@ -13998,6 +14078,12 @@ mod macos {
                 name: "list-find-900",
                 size: (900.0, 900.0),
                 build: tickets_find_900_scene,
+                hover: None,
+            },
+            Scene {
+                name: "record-emails",
+                size: (1440.0, 900.0),
+                build: record_emails_scene,
                 hover: None,
             },
             Scene {

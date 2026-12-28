@@ -4,8 +4,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use blank_core::ActionEmail;
 use blank_protocol::{
-    MailAddressPermission, MailAiAddressOf, MailFolder, MailOfAddresses, MailOfAddressesOf,
-    MailParty, MailThreadFound, MailThreadOf, Mailbox, Nothing,
+    MailAddressPermission, MailAiAddressOf, MailFolder, MailKind, MailOfAddresses,
+    MailOfAddressesOf, MailParty, MailStanding, MailThreadFound, MailThreadLine, MailThreadOf,
+    Mailbox, Nothing,
 };
 use blank_theme::ThemeColors;
 use blank_ui::{Button, TextStyles};
@@ -73,7 +74,7 @@ pub(crate) struct SheetEmails {
     /// Whether a read is under way.
     loading: bool,
     /// The threads read so far.
-    threads: Vec<blank_protocol::MailThreadLine>,
+    threads: Vec<MailThreadLine>,
     /// How many threads the person has with these addresses.
     total: u64,
     /// Whether the AI may read each address by itself.
@@ -411,7 +412,7 @@ impl SheetEmails {
 
 /// One thread line that opens the thread in Email when clicked.
 fn thread_row(
-    line: &blank_protocol::MailThreadLine,
+    line: &MailThreadLine,
     own_address: &str,
     now: i64,
     colors: ThemeColors,
@@ -464,7 +465,7 @@ fn thread_row(
 }
 
 /// Who a thread line is with, or `You` when the person started it or is alone on it.
-fn thread_who(line: &blank_protocol::MailThreadLine, own_address: &str) -> String {
+fn thread_who(line: &MailThreadLine, own_address: &str) -> String {
     let own = own_address.trim();
     if !own.is_empty()
         && line
@@ -629,6 +630,38 @@ impl SheetView {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         self.emails.render(window, colors, top_padding, cx)
+    }
+
+    /// Shows a record's emails without a server, for pictures.
+    pub fn preview_emails(
+        &mut self,
+        threads: Vec<MailThreadLine>,
+        total: u64,
+        may_read: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.emails.mailbox = Some(Mailbox::Connected {
+            kind: MailKind::Gmail,
+            address: "owner@example.com".to_string(),
+            unread: 0,
+            standing: MailStanding::Connected,
+        });
+        self.emails.own_address = "owner@example.com".to_string();
+        self.emails.threads = threads;
+        self.emails.total = total;
+        self.emails.loaded = true;
+        self.emails.loading = false;
+        self.emails.switching = false;
+        self.emails.permissions = self
+            .emails
+            .addresses
+            .iter()
+            .map(|address| MailAddressPermission {
+                address: address.clone(),
+                may_read,
+            })
+            .collect();
+        cx.notify();
     }
 }
 
