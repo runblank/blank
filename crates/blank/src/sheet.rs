@@ -4,7 +4,7 @@ use blank_core::{
     FieldKind, FieldSpec, Json, JsonMap, Origin, QuotePiece, Sheet, SheetField, SheetGroup,
     SheetRef, parse_json,
 };
-use blank_protocol::{Changed, Options, RowValues};
+use blank_protocol::{Changed, MailFolder, Options, RowValues};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTROL, CORNER_SMALL};
 use blank_ui::{
@@ -48,6 +48,8 @@ pub enum SheetEvent {
     OpenRowFile { at: SheetRef, value: String },
     /// An action with an email was clicked: open the writing window with what it fills in.
     WriteEmail(crate::mail_write::MailDraft),
+    /// One of the record's threads was clicked: open it in Email, in Inbox or Sent.
+    OpenThread { thread: i64, folder: MailFolder },
 }
 
 enum State {

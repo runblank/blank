@@ -4,8 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use blank_core::ActionEmail;
 use blank_protocol::{
-    MailAddressPermission, MailAiAddressOf, MailOfAddresses, MailOfAddressesOf, MailParty, Mailbox,
-    Nothing,
+    MailAddressPermission, MailAiAddressOf, MailFolder, MailOfAddresses, MailOfAddressesOf,
+    MailParty, MailThreadFound, MailThreadOf, Mailbox, Nothing,
 };
 use blank_theme::ThemeColors;
 use blank_ui::{Button, TextStyles};
@@ -16,7 +16,7 @@ use gpui::{
 
 use crate::mail_list_text::thread_time;
 use crate::mail_write::MailDraft;
-use crate::sheet::SheetView;
+use crate::sheet::{SheetEvent, SheetView};
 use crate::store::Store;
 
 /// How many threads show first.
@@ -353,7 +353,7 @@ impl SheetEmails {
             .border_t_1()
             .border_color(colors.line);
         for line in &self.threads {
-            list = list.child(thread_row(line, &self.own_address, now, colors));
+            list = list.child(thread_row(line, &self.own_address, now, colors, cx));
         }
 
         let mut column = div().flex().flex_col().w_full().min_w_0();
@@ -409,17 +409,20 @@ impl SheetEmails {
     }
 }
 
-/// One thread line.
+/// One thread line that opens the thread in Email when clicked.
 fn thread_row(
     line: &blank_protocol::MailThreadLine,
     own_address: &str,
     now: i64,
     colors: ThemeColors,
+    cx: &mut Context<SheetView>,
 ) -> AnyElement {
+    let id = line.id;
     let who = thread_who(line, own_address);
     let preview = line.preview.clone();
     let time = thread_time(line.time, now);
     div()
+        .id(("sheet-email-row", id as u64))
         .flex()
         .items_center()
         .gap(px(14.0))
@@ -428,6 +431,9 @@ fn thread_row(
         .h(px(36.0))
         .border_b_1()
         .border_color(colors.line)
+        .cursor_pointer()
+        .hover(move |style| style.bg(colors.hover))
+        .on_click(cx.listener(move |view, _, _, cx| view.emails_open_thread(id, cx)))
         .child(
             div()
                 .flex_none()
@@ -478,7 +484,58 @@ fn thread_who(line: &blank_protocol::MailThreadLine, own_address: &str) -> Strin
         .join(", ")
 }
 
+/// The folder a thread opens in: Inbox when it holds one, otherwise Sent.
+fn folder_of_thread(found: &MailThreadFound) -> MailFolder {
+    if found
+        .messages
+        .iter()
+        .any(|message| message.folder == MailFolder::Inbox)
+    {
+        return MailFolder::Inbox;
+    }
+    if found
+        .messages
+        .iter()
+        .any(|message| message.folder == MailFolder::Sent)
+    {
+        return MailFolder::Sent;
+    }
+    match found.messages.last().map(|message| message.folder) {
+        Some(MailFolder::Sent) => MailFolder::Sent,
+        _ => MailFolder::Inbox,
+    }
+}
+
 impl SheetView {
+    /// Opens a thread from the record in Email, in Inbox or Sent.
+    pub(crate) fn emails_open_thread(&mut self, thread: i64, cx: &mut Context<Self>) {
+        let Some(store) = self.store_handle() else {
+            cx.emit(SheetEvent::OpenThread {
+                thread,
+                folder: MailFolder::Inbox,
+            });
+            return;
+        };
+        let Some(task) = store.read(cx).mail_thread(MailThreadOf { thread }, cx) else {
+            cx.emit(SheetEvent::OpenThread {
+                thread,
+                folder: MailFolder::Inbox,
+            });
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let folder = match task.await {
+                Ok(found) => folder_of_thread(&found),
+                Err(_) => MailFolder::Inbox,
+            };
+            this.update(cx, |_view, cx| {
+                cx.emit(SheetEvent::OpenThread { thread, folder });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Asks for the next 20 threads of the record.
     pub(crate) fn emails_show_more(&mut self, cx: &mut Context<Self>) {
         if self.emails.loading || (self.emails.threads.len() as u64) >= self.emails.total {

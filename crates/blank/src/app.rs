@@ -10,7 +10,7 @@ use blank_core::{
     SetupStep as CoreSetupStep, SheetRef, TodayItem, Turn, TurnFailure, TurnState, Workspace,
     WorkspaceSession,
 };
-use blank_protocol::{AccountStanding, Changed, ContextItem, MailStanding, Mailbox};
+use blank_protocol::{AccountStanding, Changed, ContextItem, MailFolder, MailStanding, Mailbox};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, HeaderScope, StepState, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone, TopBar,
@@ -2191,6 +2191,17 @@ impl BlankWindow {
         cx.notify();
     }
 
+    /// Opens the mailbox and one of its threads, in Inbox or Sent.
+    fn open_thread_in_mail(&mut self, thread: i64, folder: MailFolder, cx: &mut Context<Self>) {
+        if self.mail.is_none() {
+            self.open_mail(cx);
+        }
+        if let Some(open) = &self.mail {
+            open.view
+                .update(cx, |view, cx| view.open_thread(thread, folder, cx));
+        }
+    }
+
     /// Closes the mailbox and shows the workspace under it.
     pub fn close_mail(&mut self, cx: &mut Context<Self>) {
         if self.mail.take().is_some() {
@@ -4304,6 +4315,9 @@ impl BlankWindow {
             SheetEvent::OpenFile { path } => this.open_file(path, cx),
             SheetEvent::OpenRowFile { at, value } => this.show_cloud_file(at, value, cx),
             SheetEvent::WriteEmail(draft) => this.compose_mail(draft.clone(), cx),
+            SheetEvent::OpenThread { thread, folder } => {
+                this.open_thread_in_mail(*thread, *folder, cx);
+            }
         });
         self.sheets.push(OpenSheet {
             at,

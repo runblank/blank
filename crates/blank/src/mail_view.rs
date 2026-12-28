@@ -279,6 +279,28 @@ impl MailView {
         }
     }
 
+    /// Opens one thread in `folder`, choosing it in the list when it is there.
+    pub fn open_thread(&mut self, thread: i64, folder: MailFolder, cx: &mut Context<Self>) {
+        let leaving_search = self.search_open || !self.query.is_empty();
+        if leaving_search {
+            self.search_open = false;
+            self.search_debounce = None;
+            self.query.clear();
+            if let Some(input) = self.search_input.clone() {
+                input.update(cx, |input, cx| input.clear(cx));
+            }
+        }
+        let changed_folder = self.folder != folder;
+        self.folder = folder;
+        self.selected = Some(thread);
+        self.thread.update(cx, |view, cx| view.show(thread, cx));
+        if changed_folder || leaving_search || (!self.loaded && !self.loading) {
+            self.start_reload(cx);
+            self.selected = Some(thread);
+        }
+        cx.notify();
+    }
+
     /// Reads the list again after a pause, so a run of notices asks once.
     fn schedule_refresh(&mut self, cx: &mut Context<Self>) {
         if self.refresh_task.is_some() {
