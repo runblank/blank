@@ -4,7 +4,7 @@ use std::{sync::mpsc, time::Duration};
 
 use blank_client::{Catcher, GiveUp, open_in_browser};
 use blank_protocol::{
-    GmailConnect, MailConnect, MailConnectFailure, MailStanding, Mailbox, OutlookBegin,
+    GmailConnect, MailConnect, MailConnectFailure, MailKind, MailStanding, Mailbox, OutlookBegin,
     OutlookFinish,
 };
 use blank_theme::{ActiveTheme, ThemeColors};
@@ -14,7 +14,7 @@ use gpui::{
     BoxShadow, Context, Div, Entity, Focusable, IntoElement, Render, Window, div, prelude::*, px,
 };
 
-use crate::store::Store;
+use crate::{mail_logo::mail_logo, store::Store};
 
 /// Where Gmail explains how to get an app password.
 const HELP_URL: &str = "https://support.google.com/accounts/answer/185833";
@@ -24,6 +24,9 @@ const BACK_WORDS: &str = "You can go back to Blank.";
 
 /// The width of one connect card.
 const CARD_WIDTH: f32 = 392.0;
+
+/// The size of the service's logo at the top of a card.
+const LOGO_SIZE: f32 = 28.0;
 
 /// Which connect is under way.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -430,7 +433,7 @@ impl MailConnectView {
             .rounded(px(CORNER_CONTAINER))
             .border_1()
             .border_color(colors.line)
-            .child(div().text_strong().text_color(colors.ink).child("Gmail"))
+            .child(card_title(MailKind::Gmail, "Gmail", colors))
             .child(
                 div()
                     .mt(px(12.0))
@@ -504,7 +507,7 @@ impl MailConnectView {
             .rounded(px(CORNER_CONTAINER))
             .border_1()
             .border_color(colors.line)
-            .child(div().text_strong().text_color(colors.ink).child("Outlook"))
+            .child(card_title(MailKind::Outlook, "Outlook", colors))
             .child(div().mt(px(14.0)).flex().child(button));
         if working {
             card = card.child(
@@ -537,6 +540,16 @@ impl MailConnectView {
         }
         card
     }
+}
+
+/// The top of a card: the service's logo with its name beside it.
+fn card_title(kind: MailKind, name: &'static str, colors: ThemeColors) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .child(mail_logo(kind, px(LOGO_SIZE)))
+        .child(div().text_strong().text_color(colors.ink).child(name))
 }
 
 /// The small box a field sits in, with a focus line and halo while it holds the keyboard.
