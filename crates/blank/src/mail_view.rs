@@ -9,7 +9,7 @@ use blank_protocol::{MailFolder, MailThreadLine, MailThreadPage, MailThreadsOf, 
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles, icons, sizes::CORNER_CONTROL};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, ScrollEvent,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
@@ -26,6 +26,9 @@ const ROW_HEIGHT: f32 = 77.0;
 
 /// How many threads one page holds.
 const PAGE_LIMIT: u32 = 50;
+
+/// How close to the end of the list, in pixels, the next page is asked for.
+const LOAD_MORE_PX: f32 = 240.0;
 
 /// What the mail screen tells the window.
 pub enum MailViewEvent {
@@ -47,6 +50,12 @@ pub struct MailView {
     folder: MailFolder,
     /// The threads read so far, in the order they show.
     threads: Vec<MailThreadLine>,
+    /// How many threads the whole list holds.
+    total: u64,
+    /// Whether the first page has been read.
+    loaded: bool,
+    /// Whether a page is being read now.
+    loading: bool,
     /// The thread chosen in the list.
     selected: Option<i64>,
     /// Counts list reads so late answers for an older list are ignored.
@@ -65,6 +74,9 @@ impl MailView {
             mailbox: None,
             folder: MailFolder::Inbox,
             threads: Vec::new(),
+            total: 0,
+            loaded: false,
+            loading: false,
             selected: None,
             generation: 0,
             scroll: UniformListScrollHandle::new(),
@@ -98,6 +110,9 @@ impl MailView {
             Mailbox::None => {
                 self.generation = self.generation.wrapping_add(1);
                 self.threads.clear();
+                self.total = 0;
+                self.loaded = false;
+                self.loading = false;
                 self.selected = None;
                 self.scroll = UniformListScrollHandle::new();
                 cx.notify();
@@ -109,6 +124,9 @@ impl MailView {
     fn start_reload(&mut self, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
         self.threads.clear();
+        self.total = 0;
+        self.loaded = false;
+        self.loading = false;
         self.selected = None;
         self.scroll = UniformListScrollHandle::new();
         let Some(store) = self.store.clone() else {
@@ -128,10 +146,11 @@ impl MailView {
             cx.notify();
             return;
         };
+        self.loading = true;
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.first_page(generation, result))
+            this.update(cx, |this, cx| this.first_page(generation, result, cx))
                 .ok();
         })
         .detach();
@@ -139,12 +158,95 @@ impl MailView {
     }
 
     /// Takes the first page of the list.
-    fn first_page(&mut self, generation: u64, result: anyhow::Result<MailThreadPage>) {
+    fn first_page(
+        &mut self,
+        generation: u64,
+        result: anyhow::Result<MailThreadPage>,
+        cx: &mut Context<Self>,
+    ) {
         if generation != self.generation {
             return;
         }
+        self.loading = false;
+        self.loaded = true;
         if let Ok(page) = result {
             self.threads = page.threads;
+            self.total = page.total;
+        }
+        cx.notify();
+    }
+
+    /// Asks for the next page of the list.
+    fn fetch_more(&mut self, cx: &mut Context<Self>) {
+        if self.loading || !self.loaded || self.store.is_none() {
+            return;
+        }
+        if self.threads.len() as u64 >= self.total {
+            return;
+        }
+        let Ok(offset) = u32::try_from(self.threads.len()) else {
+            return;
+        };
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let asked = store.read(cx).mail_threads(
+            MailThreadsOf {
+                folder: self.folder,
+                search: String::new(),
+                offset,
+                limit: PAGE_LIMIT,
+            },
+            cx,
+        );
+        let Some(task) = asked else {
+            return;
+        };
+        self.loading = true;
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| this.more_page(generation, result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Adds the next page to the end of the list.
+    fn more_page(
+        &mut self,
+        generation: u64,
+        result: anyhow::Result<MailThreadPage>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.generation {
+            return;
+        }
+        self.loading = false;
+        if let Ok(page) = result {
+            if page.threads.is_empty() {
+                self.total = self.threads.len() as u64;
+            } else {
+                self.threads.extend(page.threads);
+                self.total = page.total;
+            }
+            cx.notify();
+        }
+    }
+
+    /// Asks for the next page when the list is scrolled near its end.
+    fn list_scrolled(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading || !self.loaded || self.threads.len() as u64 >= self.total {
+            return;
+        }
+        let delta = event.delta.pixel_delta(window.line_height()).y;
+        let base = self.scroll.0.borrow().base_handle.clone();
+        let offset = base.offset().y;
+        let max = base.max_offset().y;
+        let near_end = max + offset <= px(LOAD_MORE_PX);
+        let will_be_near_end = max + offset + delta <= px(LOAD_MORE_PX);
+        if max > px(0.0) && (near_end || will_be_near_end) {
+            self.fetch_more(cx);
         }
     }
 
@@ -386,7 +488,13 @@ impl Render for MailView {
                 .min_h_0()
                 .min_w_0()
                 .pt(px(6.0))
-                .child(rows.track_scroll(&self.scroll).flex_1().min_h_0().min_w_0())
+                .child(
+                    rows.track_scroll(&self.scroll)
+                        .on_scroll(cx.listener(Self::list_scrolled))
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0(),
+                )
                 .into_any_element()
         };
         div()
