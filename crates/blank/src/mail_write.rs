@@ -792,12 +792,123 @@ impl MailWriteView {
         };
         window.focus(&handle, cx);
     }
+
+    /// Draws one address field with its labels and its input.
+    fn address_field(
+        &self,
+        field: AddressField,
+        state: &WriteState,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors;
+        let controls = state.controls.as_ref();
+        let input = match (field, controls) {
+            (AddressField::To, Some(controls)) => controls.to.clone(),
+            (AddressField::Cc, Some(controls)) => controls.cc.clone(),
+            (AddressField::Bcc, Some(controls)) => controls.bcc.clone(),
+            _ => return div().into_any_element(),
+        };
+        let mut labels = Vec::new();
+        for (index, entry) in state.entries(field).iter().enumerate() {
+            let (border, text_color, background) = if entry.valid {
+                (colors.edge, colors.ink, colors.fill)
+            } else {
+                (colors.bad, colors.bad, colors.bad_fill)
+            };
+            let id = match field {
+                AddressField::To => ("mail-write-to-remove", index),
+                AddressField::Cc => ("mail-write-cc-remove", index),
+                AddressField::Bcc => ("mail-write-bcc-remove", index),
+            };
+            let remove = div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(14.0))
+                .rounded(px(2.0))
+                .cursor_pointer()
+                .hover(move |style| style.bg(colors.hover))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.remove_address(field, index, cx)
+                }))
+                .child(svg().data(icons::X).size(px(10.0)).text_color(text_color));
+            labels.push(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.0))
+                    .h(px(22.0))
+                    .pl(px(7.0))
+                    .pr(px(4.0))
+                    .rounded(px(sizes::CORNER_SMALL))
+                    .border_1()
+                    .border_color(border)
+                    .bg(background)
+                    .text_meta()
+                    .text_color(text_color)
+                    .child(entry.label.clone())
+                    .child(remove),
+            );
+        }
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.0))
+            .children(labels)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(120.0))
+                    .h(px(22.0))
+                    .child(input),
+            )
+            .into_any_element()
+    }
 }
 
 impl Render for MailWriteView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
     }
+}
+
+/// A small quiet text button such as `Cc` or `Bcc` that shows its field.
+fn small_button(
+    id: &'static str,
+    label: &'static str,
+    cx: &mut Context<MailWriteView>,
+) -> impl IntoElement {
+    let colors = cx.theme().colors;
+    let field = if id == "mail-write-cc" {
+        AddressField::Cc
+    } else {
+        AddressField::Bcc
+    };
+    div()
+        .id(id)
+        .flex_none()
+        .px(px(5.0))
+        .py(px(2.0))
+        .rounded(px(sizes::CORNER_SMALL))
+        .text_meta()
+        .text_color(colors.soft)
+        .cursor_pointer()
+        .hover(move |style| style.bg(colors.hover).text_color(colors.ink))
+        .on_click(
+            cx.listener(move |this, _: &ClickEvent, window, cx| match field {
+                AddressField::Cc => this.show_cc(window, cx),
+                AddressField::Bcc => this.show_bcc(window, cx),
+                AddressField::To => {}
+            }),
+        )
+        .child(label)
 }
 
 /// Makes an address label from a party given in a draft.
