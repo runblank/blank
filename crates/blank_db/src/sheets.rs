@@ -62,7 +62,8 @@ pub(crate) async fn add_memory(
     key: &str,
 ) -> anyhow::Result<()> {
     let memory: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT day, source, quote::text FROM blank_core.memory($1, $2)")
+        sqlx::query_as("SELECT day, source, quote::text FROM blank_core.memory_for($1, $2, $3)")
+            .bind(db.person())
             .bind(kind)
             .bind(key)
             .fetch_all(db.core())
