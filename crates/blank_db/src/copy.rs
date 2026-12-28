@@ -1599,6 +1599,129 @@ fn acl_script(sql: &[u8]) -> Result<String, CopyError> {
     Ok(out)
 }
 
+async fn table_columns(conn: &mut PgConnection, table: &str) -> Result<Vec<String>, CopyError> {
+    sqlx::query_scalar(
+        "SELECT a.attname::text \
+           FROM pg_catalog.pg_attribute a \
+          WHERE a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped \
+            AND a.attgenerated = '' \
+          ORDER BY a.attnum",
+    )
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|error| CopyError::Failed(format!("read the columns of {table}: {error}")))
+}
+
+fn split_owner_rows(bytes: &[u8]) -> Result<(Vec<String>, &[u8]), CopyError> {
+    let Some(at) = bytes.iter().position(|&byte| byte == b'\n') else {
+        return Err(bad("the owner's rows have no column names"));
+    };
+    let line = std::str::from_utf8(&bytes[..at])
+        .map_err(|_| bad("the owner's rows have unreadable column names"))?;
+    Ok((owner_columns(line)?, &bytes[at + 1..]))
+}
+
+/// Puts the rows of the owner's own conversations and mail into their tables, all of them
+/// or none, checking they name only real columns and belong only to the owner.
+async fn restore_owner_rows(
+    folder: &Path,
+    port: u16,
+    password: &str,
+    stop: &CopyStop,
+) -> Result<(), CopyError> {
+    let present: Vec<(&str, PathBuf)> = OWNED_TABLES
+        .iter()
+        .filter_map(|(table, _)| {
+            let name = table.strip_prefix("blank_core.").unwrap_or(table);
+            let path = folder.join(format!("owner-{name}"));
+            path.is_file().then_some((*table, path))
+        })
+        .collect();
+    if present.is_empty() {
+        return Ok(());
+    }
+    let pool = role_pool(port, "blank", "blank_restore", password).await?;
+    let outcome: Result<(), CopyError> = async {
+        let mut tx = pool
+            .begin()
+            .await
+            .map_err(|error| CopyError::Failed(format!("begin the owner's rows: {error}")))?;
+        for (table, path) in &present {
+            check_stop(stop)?;
+            let bytes = fs::read(path)
+                .map_err(|error| CopyError::Failed(format!("read the owner's rows: {error}")))?;
+            let (columns, rows) = split_owner_rows(&bytes)?;
+            let actual = table_columns(&mut tx, table).await?;
+            let mut allowed: HashSet<&str> = actual.iter().map(String::as_str).collect();
+            if columns.len() != actual.len()
+                || columns
+                    .iter()
+                    .any(|column| !allowed.remove(column.as_str()))
+            {
+                return Err(bad(format!(
+                    "the owner's rows for {table} have unknown columns"
+                )));
+            }
+            let name = table.strip_prefix("blank_core.").unwrap_or(table);
+            let columns_sql = columns
+                .iter()
+                .map(|column| quote_name(column))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let statement = format!(
+                "COPY {}.{} ({columns_sql}) FROM STDIN",
+                quote_name("blank_core"),
+                quote_name(name)
+            );
+            let mut copy = tx.copy_in_raw(&statement).await.map_err(|error| {
+                CopyError::Failed(format!("begin copying the owner's rows: {error}"))
+            })?;
+            copy.send(rows)
+                .await
+                .map_err(|_| bad(format!("the owner's rows for {table} are not right")))?;
+            copy.finish()
+                .await
+                .map_err(|_| bad(format!("the owner's rows for {table} are not right")))?;
+        }
+        for (table, filter) in &OWNED_TABLES {
+            let sql = format!("SELECT EXISTS (SELECT 1 FROM {table} t WHERE NOT ({filter}))");
+            let foreign: bool = sqlx::query_scalar(AssertSqlSafe(sql))
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|error| CopyError::Failed(format!("check the owner's rows: {error}")))?;
+            if foreign {
+                return Err(bad("the owner's rows include someone else's"));
+            }
+        }
+        for table in [
+            "blank_core.threads",
+            "blank_core.turns",
+            "blank_core.mail_threads",
+            "blank_core.mail_messages",
+            "blank_core.mail_attachments",
+        ] {
+            let sql = format!(
+                "SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence('{table}', 'id'), \
+                 coalesce((SELECT max(id) FROM {table}), 0) + 1, false)"
+            );
+            sqlx::query(AssertSqlSafe(sql))
+                .execute(&mut *tx)
+                .await
+                .map_err(|error| {
+                    CopyError::Failed(format!("set the counter of {table}: {error}"))
+                })?;
+        }
+        tx.commit()
+            .await
+            .map_err(|error| CopyError::Failed(format!("commit the owner's rows: {error}")))?;
+        Ok(())
+    }
+    .await;
+    pool.close().await;
+    outcome
+}
+
 /// Brings the roles and database of an unpacked copy into a workspace folder.
 fn restore_database(
     workspace: &Path,
@@ -1671,6 +1794,12 @@ fn restore_database(
             Ok::<_, CopyError>(())
         })?;
     }
+    runtime.block_on(restore_owner_rows(
+        &workspace.join(".copy"),
+        port,
+        &restore_password,
+        stop,
+    ))?;
     progress(CopyProgress::Checking);
     runtime.block_on(verify_restored(port, &restore_password, manifest, &script))?;
     runtime.block_on(async {
