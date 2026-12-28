@@ -6,7 +6,7 @@ use anyhow::Context;
 use blank_core::{ItemState, Moment, TodayEmail, TodayItem, TodayLine};
 use serde_json::Value;
 use sqlx::PgConnection;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// How a suggestion made from email stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -847,6 +847,14 @@ fn pretty_column(column: &str) -> String {
     }
 }
 
+fn resolve_ref(value: &Value, named: &HashMap<String, Value>) -> Option<Value> {
+    let Some(reference) = value.get("$ref").and_then(Value::as_str) else {
+        return Some(value.clone());
+    };
+    let (label, column) = reference.split_once('.')?;
+    named.get(label)?.get(column).cloned()
+}
+
 fn key_text(key: &serde_json::Map<String, Value>) -> String {
     key.values().map(scalar_text).collect::<Vec<_>>().join(" ")
 }
@@ -923,6 +931,7 @@ async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLi
     };
     crate::lists::read_only(db, async |conn| {
         let mut lines = Vec::new();
+        let mut named: HashMap<String, Value> = HashMap::new();
         for change in changes {
             let Some(object) = change.as_object() else {
                 continue;
@@ -931,6 +940,36 @@ async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLi
                 continue;
             };
             let op = object.get("op").and_then(Value::as_str).unwrap_or("");
+            if op == "insert" {
+                let Some(row) = object.get("row").and_then(Value::as_object) else {
+                    continue;
+                };
+                if let Some(name) = object.get("as").and_then(Value::as_str) {
+                    named.insert(name.to_string(), Value::Object(row.clone()));
+                }
+                let filled: Vec<(String, Value)> = row
+                    .iter()
+                    .filter_map(|(column, raw)| Some((column.clone(), resolve_ref(raw, &named)?)))
+                    .collect();
+                let record = filled
+                    .iter()
+                    .filter_map(|(_, value)| match value {
+                        Value::String(text) if !text.is_empty() => Some(text.clone()),
+                        _ => None,
+                    })
+                    .next()
+                    .or_else(|| filled.first().map(|(_, value)| scalar_text(value)))
+                    .unwrap_or_default();
+                for (column, value) in filled {
+                    lines.push(TodayLine {
+                        record: record.clone(),
+                        field: pretty_column(&column),
+                        now: String::new(),
+                        then: scalar_text(&value),
+                    });
+                }
+                continue;
+            }
             let Some(key) = object.get("key").and_then(Value::as_object) else {
                 continue;
             };
@@ -952,6 +991,9 @@ async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLi
                 continue;
             };
             for (column, raw) in set {
+                let Some(value) = resolve_ref(raw, &named) else {
+                    continue;
+                };
                 lines.push(TodayLine {
                     record: record.clone(),
                     field: pretty_column(column),
@@ -960,7 +1002,7 @@ async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLi
                         .and_then(|row| row.get(column))
                         .map(scalar_text)
                         .unwrap_or_default(),
-                    then: scalar_text(raw),
+                    then: scalar_text(&value),
                 });
             }
         }
