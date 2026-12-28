@@ -10,6 +10,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::TextStyles;
 use crate::field::field_frame;
 
 actions!(
@@ -91,6 +92,8 @@ pub struct LongTextInput {
     content: SharedString,
     placeholder: SharedString,
     max_lines: usize,
+    /// The least height of a field without a box of its own. `None` draws the box.
+    unboxed: Option<Pixels>,
     disabled: bool,
     /// The text the field had when it got the keyboard, for Esc to put back.
     baseline: SharedString,
@@ -129,6 +132,7 @@ impl LongTextInput {
             content: "".into(),
             placeholder: "".into(),
             max_lines: DEFAULT_MAX_LINES,
+            unboxed: None,
             disabled: false,
             baseline: "".into(),
             selected_range: 0..0,
@@ -167,6 +171,12 @@ impl LongTextInput {
     /// Builder: the most lines the box grows to. It is 6 by default.
     pub fn with_max_lines(mut self, max_lines: usize) -> Self {
         self.max_lines = max_lines.max(1);
+        self
+    }
+
+    /// Builder: draws the text without a box, on what is behind it, at least this high.
+    pub fn unboxed(mut self, min_height: Pixels) -> Self {
+        self.unboxed = Some(min_height);
         self
     }
 
@@ -1358,11 +1368,19 @@ impl Render for LongTextInput {
         let sizer_text = self.sizer_text();
         let entity = cx.entity_id();
 
-        let mut root = field_frame(cx, focused, self.disabled)
+        let frame = match self.unboxed {
+            Some(min_height) => div()
+                .flex()
+                .w_full()
+                .min_h(min_height)
+                .overflow_hidden()
+                .text_body(),
+            None => field_frame(cx, focused, self.disabled).py(px(5.0)),
+        };
+        let mut root = frame
             .id(("long-text", entity))
             .flex_col()
             .items_start()
-            .py(px(5.0))
             .track_focus(&self.focus_handle)
             .key_context("LongTextInput")
             .on_scroll(cx.listener(Self::on_scroll))
