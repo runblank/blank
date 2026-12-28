@@ -9,7 +9,7 @@ use std::{
 };
 
 use blank_core::TurnState;
-use blank_db::{CopyError, CopyStop, Database};
+use blank_db::{CopyError, CopyKind, CopyStop, Database};
 use blank_protocol::{Failure, HoldsState, Packed, code};
 use sha2::{Digest, Sha256};
 
@@ -103,11 +103,12 @@ pub(crate) async fn pack_up(shared: &Arc<Shared>, db: &Database) -> Result<Packe
     let copy_db = db.clone();
     let copy_target = target.clone();
     let stop = CopyStop::new();
-    let manifest =
-        tokio::task::spawn_blocking(move || copy_db.make_copy(&copy_target, &stop, |_| {}))
-            .await
-            .map_err(|_| Failure::new(code::FAILED, "The copy thread stopped.".to_string()))?
-            .map_err(|error| Failure::new(code::FAILED, plain_copy_error(&error).to_string()))?;
+    let manifest = tokio::task::spawn_blocking(move || {
+        copy_db.make_copy(&copy_target, CopyKind::Full, &stop, |_| {})
+    })
+    .await
+    .map_err(|_| Failure::new(code::FAILED, "The copy thread stopped.".to_string()))?
+    .map_err(|error| Failure::new(code::FAILED, plain_copy_error(&error).to_string()))?;
 
     let measured = target.clone();
     let (bytes, sha256) = tokio::task::spawn_blocking(move || measure(&measured))

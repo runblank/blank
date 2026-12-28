@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use blank_db::{CopyError, CopyManifest, CopyStop, Database};
+use blank_db::{CopyError, CopyKind, CopyManifest, CopyStop, Database};
 use blank_protocol::ExportReady;
 use rand::{RngExt, distr::Alphanumeric};
 use sha2::{Digest, Sha256};
@@ -247,7 +247,11 @@ async fn open_database(inner: &Arc<Inner>) -> Result<Database, String> {
 
 /// Makes a copy at `target`, trying again up to three times when a file changes while it
 /// is made.
-async fn make_copy_file(inner: &Arc<Inner>, target: &Path) -> Result<(CopyManifest, u64), String> {
+async fn make_copy_file(
+    inner: &Arc<Inner>,
+    target: &Path,
+    kind: CopyKind,
+) -> Result<(CopyManifest, u64), String> {
     let db = open_database(inner).await?;
     let mut changed = 0u32;
     loop {
@@ -263,7 +267,8 @@ async fn make_copy_file(inner: &Arc<Inner>, target: &Path) -> Result<(CopyManife
         let copy_db = db.clone();
         let stop = copy_stop.clone();
         let made =
-            tokio::task::spawn_blocking(move || copy_db.make_copy(&path, &stop, |_| {})).await;
+            tokio::task::spawn_blocking(move || copy_db.make_copy(&path, kind, &stop, |_| {}))
+                .await;
         *inner.copy_stop.lock().unwrap() = None;
         match made {
             Ok(Ok(manifest)) => {
@@ -551,7 +556,7 @@ impl Backups {
         };
         let target = self.inner.copies_dir.join(random_name("copy"));
         let result = async {
-            let (manifest, _) = make_copy_file(&self.inner, &target).await?;
+            let (manifest, _) = make_copy_file(&self.inner, &target, CopyKind::Full).await?;
             let info = upload_info(target.clone(), manifest.made_at).await?;
             store
                 .upload(&self.inner.stop, &target, &info)
@@ -584,7 +589,7 @@ impl Backups {
         let started = Instant::now();
         let target = self.inner.copies_dir.join(random_name("export"));
         let result = async {
-            let (manifest, bytes) = make_copy_file(&self.inner, &target).await?;
+            let (manifest, bytes) = make_copy_file(&self.inner, &target, CopyKind::Full).await?;
             Ok::<_, String>(
                 self.inner
                     .exports

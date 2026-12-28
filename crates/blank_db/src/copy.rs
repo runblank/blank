@@ -23,6 +23,15 @@ pub const COPY_FORMAT: u32 = 1;
 /// The most bytes a manifest may take in a copy file.
 const MOST_MANIFEST_BYTES: u64 = 1024 * 1024;
 
+/// What a copy keeps of people's own conversations and mail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyKind {
+    /// Everything, for backups and for moving a business.
+    Full,
+    /// The owner's download: the owner's own conversation and mail, and nobody else's.
+    OwnerDownload,
+}
+
 /// What a copy says about the workspace it holds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -486,7 +495,20 @@ async fn admin_pool(port: u16, database: &str, password: &str) -> Result<PgPool,
     role_pool(port, database, crate::SUPERUSER, password).await
 }
 
-async fn table_counts(conn: &mut PgConnection) -> Result<BTreeMap<String, i64>, CopyError> {
+fn owned_filter(schema: &str, table: &str) -> Option<&'static str> {
+    if schema != "blank_core" {
+        return None;
+    }
+    OWNED_TABLES
+        .iter()
+        .find(|(name, _)| name.strip_prefix("blank_core.") == Some(table))
+        .map(|(_, filter)| *filter)
+}
+
+async fn table_counts(
+    conn: &mut PgConnection,
+    kind: CopyKind,
+) -> Result<BTreeMap<String, i64>, CopyError> {
     let tables: Vec<(String, String)> = sqlx::query_as(
         "SELECT n.nspname, c.relname FROM pg_catalog.pg_class c \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
@@ -498,11 +520,17 @@ async fn table_counts(conn: &mut PgConnection) -> Result<BTreeMap<String, i64>, 
     .map_err(|error| CopyError::Failed(format!("list the workspace's tables: {error}")))?;
     let mut counts = BTreeMap::new();
     for (schema, table) in tables {
-        let sql = format!(
-            "SELECT count(*) FROM {}.{}",
-            quote_name(&schema),
-            quote_name(&table)
-        );
+        let sql = if kind == CopyKind::OwnerDownload
+            && let Some(filter) = owned_filter(&schema, &table)
+        {
+            format!("SELECT count(*) FROM blank_core.{table} t WHERE {filter}")
+        } else {
+            format!(
+                "SELECT count(*) FROM {}.{}",
+                quote_name(&schema),
+                quote_name(&table)
+            )
+        };
         let count: i64 = sqlx::query_scalar(AssertSqlSafe(sql))
             .fetch_one(&mut *conn)
             .await
@@ -671,13 +699,17 @@ fn run_pg_dump(
     place: &WorkspacePlace,
     snapshot: &str,
     out: &Path,
+    kind: CopyKind,
     stop: &CopyStop,
 ) -> Result<(), CopyError> {
     let file = create_private(out)?;
-    let args = pg_args(
-        place.port,
-        &["-d", "blank", "-Fc", &format!("--snapshot={snapshot}")],
-    );
+    let mut args = pg_args(place.port, &["-d", "blank", "-Fc"]);
+    args.push(format!("--snapshot={snapshot}").into());
+    if kind == CopyKind::OwnerDownload {
+        for (table, _) in OWNED_TABLES {
+            args.push(format!("--exclude-table-data={table}").into());
+        }
+    }
     let mut command = pg_command(place.bin_dir.join("pg_dump"), args, &place.password);
     command.stdout(Stdio::from(file)).stderr(Stdio::piped());
     let output = run_program(command, Some(stop), "run pg_dump")?;
@@ -1085,6 +1117,7 @@ impl Database {
     pub fn make_copy(
         &self,
         path: &Path,
+        kind: CopyKind,
         stop: &CopyStop,
         mut progress: impl FnMut(CopyProgress),
     ) -> Result<CopyManifest, CopyError> {
@@ -1128,7 +1161,7 @@ impl Database {
             let settings = database_role_settings(&mut tx).await?;
             append_role_settings(&mut roles, &settings)?;
             drop(_guard);
-            let tables = table_counts(&mut tx).await?;
+            let tables = table_counts(&mut tx, kind).await?;
             let manifest = manifest_of(self, &mut tx, tables, totals).await?;
             let bytes = serde_json::to_vec(&manifest)
                 .map_err(|error| CopyError::Failed(format!("write the manifest: {error}")))?;
@@ -1139,7 +1172,7 @@ impl Database {
             let dump_path = dump.clone();
             let dump_stop = stop.clone();
             tokio::task::spawn_blocking(move || {
-                run_pg_dump(&dump_place, &dump_snapshot, &dump_path, &dump_stop)
+                run_pg_dump(&dump_place, &dump_snapshot, &dump_path, kind, &dump_stop)
             })
             .await
             .map_err(|error| CopyError::Failed(format!("dump the database: {error}")))??;
@@ -2395,7 +2428,7 @@ async fn verify_restored(
         .acquire()
         .await
         .map_err(|error| CopyError::Failed(format!("take a check connection: {error}")))?;
-    let actual = table_counts(&mut conn).await?;
+    let actual = table_counts(&mut conn, CopyKind::Full).await?;
     check_tables(&manifest.tables, &actual)?;
     let actual: BTreeSet<String> = sqlx::query_scalar(
         "SELECT rolname FROM pg_catalog.pg_roles \
