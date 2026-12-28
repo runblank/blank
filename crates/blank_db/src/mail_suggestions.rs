@@ -1036,6 +1036,30 @@ async fn read_row(
     query.fetch_optional(&mut *conn).await.ok()?
 }
 
+/// A value as a person reads it: a link shows the name of the row it points to.
+async fn value_text(conn: &mut PgConnection, table: &str, column: &str, value: &Value) -> String {
+    if matches!(value, Value::Null | Value::Object(_) | Value::Array(_)) {
+        return scalar_text(value);
+    }
+    if let Ok(Some(target)) = crate::edits::link_target(&mut *conn, table, column, None).await {
+        let sql = format!(
+            "SELECT coalesce(t.{}::text, '') FROM org.{} t \
+              WHERE to_jsonb(t.{}) = $1::jsonb LIMIT 1",
+            quote_ident(&target.label_column),
+            quote_ident(&target.table),
+            quote_ident(&target.key_column)
+        );
+        if let Ok(Some(label)) = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql))
+            .bind(value.to_string())
+            .fetch_optional(&mut *conn)
+            .await
+        {
+            return label;
+        }
+    }
+    scalar_text(value)
+}
+
 fn record_of(row: Option<&Value>, key: &serde_json::Map<String, Value>) -> String {
     if let Some(row) = row.and_then(Value::as_object) {
         if let Some(text) = row
@@ -1105,11 +1129,12 @@ async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLi
                     .or_else(|| filled.first().map(|(_, value)| scalar_text(value)))
                     .unwrap_or_default();
                 for (column, value) in filled {
+                    let then = value_text(&mut *conn, table, &column, &value).await;
                     lines.push(TodayLine {
                         record: record.clone(),
                         field: label_of(&column),
                         now: String::new(),
-                        then: scalar_text(&value),
+                        then,
                     });
                 }
                 continue;
