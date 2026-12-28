@@ -1200,6 +1200,16 @@ mod macos {
         blank_window_tour(6, window, cx)
     }
 
+    /// A window whose mailbox is open on the connect screen, for pictures.
+    fn blank_window_mail_connect(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.set_mail_preview(blank_protocol::Mailbox::None, cx);
+            view.open_mail(cx);
+        });
+        view.into()
+    }
+
     /// A window showing the file view in `preview`.
     fn file_window(preview: FilePreview, window: &mut Window, cx: &mut App) -> AnyView {
         let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
@@ -12161,6 +12171,18 @@ mod macos {
                 name: "window-tour-last",
                 size: (1440.0, 900.0),
                 build: blank_window_tour_last,
+                hover: None,
+            },
+            Scene {
+                name: "window-mail-connect",
+                size: (1440.0, 900.0),
+                build: blank_window_mail_connect,
+                hover: None,
+            },
+            Scene {
+                name: "window-mail-connect-small",
+                size: (640.0, 900.0),
+                build: blank_window_mail_connect,
                 hover: None,
             },
             Scene {
