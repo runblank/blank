@@ -7,7 +7,7 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Email, Error, Folder, Party, html_to_text};
+use crate::{Attachment, Email, Error, Folder, Party, html_to_text};
 
 /// The app id Blank signs in to Microsoft with. The owner fills it in.
 pub const CLIENT_ID: &str = "";
@@ -61,6 +61,7 @@ struct GraphMessage {
     sent_date_time: Option<String>,
     received_date_time: Option<String>,
     is_read: Option<bool>,
+    has_attachments: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +89,23 @@ struct GraphRecipient {
 struct GraphEmailAddress {
     name: Option<String>,
     address: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphAttachment {
+    id: Option<String>,
+    name: Option<String>,
+    content_type: Option<String>,
+    size: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct GraphAttachmentPage {
+    #[serde(default)]
+    value: Vec<serde_json::Value>,
+    #[serde(rename = "@odata.nextLink")]
+    next: Option<String>,
 }
 
 /// The access token Outlook holds now and the refresh token it renews with.
@@ -433,6 +451,11 @@ impl Outlook {
             .filter(|id| !id.is_empty())
             .unwrap_or(&id)
             .to_string();
+        let attachments = if message.has_attachments.unwrap_or(false) {
+            self.fetch_attachments(&id).await?
+        } else {
+            Vec::new()
+        };
         let headers = message.internet_message_headers.unwrap_or_default();
         let message_id = header_value(&headers, "message-id")
             .and_then(angle_id)
@@ -485,8 +508,63 @@ impl Outlook {
             text,
             time,
             read: message.is_read.unwrap_or(false),
-            attachments: Vec::new(),
+            attachments,
         }))
+    }
+
+    /// Reads the names and sizes of one message's attachments, never their bytes.
+    async fn fetch_attachments(&self, message_id: &str) -> Result<Vec<Attachment>, Error> {
+        let mut url = format!(
+            "{}/attachments?{}",
+            self.message_url(message_id, ""),
+            query_pairs(&[("$top", "100"), ("$select", "id,name,contentType,size"),])
+        );
+        let mut attachments = Vec::new();
+        loop {
+            let response = self
+                .graph(Method::GET, &url, &[("Prefer", PREFER_ID)], None)
+                .await?;
+            if !response.status().is_success() {
+                return Ok(attachments);
+            }
+            let Ok(page) = response.json::<GraphAttachmentPage>().await else {
+                return Ok(attachments);
+            };
+            for item in page.value {
+                let Ok(attachment) = serde_json::from_value::<GraphAttachment>(item) else {
+                    continue;
+                };
+                let Some(id) = attachment
+                    .id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+                else {
+                    continue;
+                };
+                let place = serde_json::to_value(AttachmentPlace {
+                    message: message_id.to_string(),
+                    attachment: id,
+                })
+                .map(crate::Place)
+                .unwrap_or_default();
+                attachments.push(Attachment {
+                    name: attachment.name.unwrap_or_default(),
+                    mime_type: attachment
+                        .content_type
+                        .filter(|kind| !kind.is_empty())
+                        .unwrap_or_else(|| "application/octet-stream".to_string()),
+                    size: attachment.size.unwrap_or(0).max(0) as u64,
+                    fetch: place,
+                });
+            }
+            match page.next {
+                Some(next) => url = next,
+                None => break,
+            }
+        }
+        Ok(attachments)
     }
 }
 
