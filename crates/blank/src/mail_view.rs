@@ -130,6 +130,31 @@ impl MailView {
         }
     }
 
+    /// Shows a mailbox and its threads as they are, for pictures without a server.
+    pub fn show_for_scene(
+        &mut self,
+        mailbox: Mailbox,
+        folder: MailFolder,
+        threads: Vec<MailThreadLine>,
+        total: u64,
+        selected: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        self.mailbox = Some(mailbox);
+        self.folder = folder;
+        self.threads = threads;
+        self.total = total;
+        self.loaded = true;
+        self.loading = false;
+        self.generation = self.generation.wrapping_add(1);
+        self.selected = selected;
+        self.scroll = UniformListScrollHandle::new();
+        if let Some(id) = selected {
+            self.thread.update(cx, |thread, cx| thread.show(id, cx));
+        }
+        cx.notify();
+    }
+
     /// Hands the view the workspace's store, so it can read and change the mailbox.
     pub fn set_store(&mut self, store: Entity<Store>, cx: &mut Context<Self>) {
         if self.store.as_ref() != Some(&store) {
