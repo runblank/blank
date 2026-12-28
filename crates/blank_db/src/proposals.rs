@@ -449,39 +449,8 @@ impl Database {
         let changes = changes.into();
         let db = self.clone();
         self.run(async move {
-            // Nothing else writes to the workspace meanwhile: the trial gives back the
-            // numbers its sequences handed out.
-            let _guard = db.inner.org_writes.lock().await;
-            let mut conn = db.org().acquire().await.context("take an org connection")?;
-            let result: anyhow::Result<Option<String>> = async {
-                let mut tx = sqlx::Connection::begin(&mut *conn)
-                    .await
-                    .context("begin the trial transaction")?;
-                sqlx::query("SET LOCAL statement_timeout = '30s'")
-                    .execute(&mut *tx)
-                    .await
-                    .context("set the trial statement timeout")?;
-                let tried: Result<Option<String>, sqlx::Error> =
-                    sqlx::query_scalar("SELECT blank.try_changes($1::jsonb)")
-                        .bind(&changes)
-                        .fetch_one(&mut *tx)
-                        .await;
-                let rollback = tx
-                    .rollback()
-                    .await
-                    .context("roll back the trial transaction");
-                match (tried, rollback) {
-                    (Ok(why), Ok(())) => Ok(why),
-                    (Err(sqlx::Error::Database(database)), Ok(())) => {
-                        Ok(Some(dry_run::refusal_message(database.as_ref())))
-                    }
-                    (Err(error), _) => Err(error).context("try the row changes"),
-                    (Ok(_), Err(error)) => Err(error),
-                }
-            }
-            .await;
-            crate::close_quietly(conn).await;
-            result
+            let login = db.person().to_string();
+            try_rows_for(&db, &login, &changes).await
         })
     }
 
@@ -961,4 +930,114 @@ impl Database {
             }
         })
     }
+}
+
+/// Tries row changes with one login's own rights and takes everything back, including the
+/// numbers any insert handed out. The trial runs on a superuser connection switched to the
+/// login for the length of a savepoint, so the login's own grants and rules decide.
+pub(crate) async fn try_rows_for(
+    db: &Database,
+    login: &str,
+    changes: &str,
+) -> anyhow::Result<Option<String>> {
+    // Nothing else writes to the workspace meanwhile: the trial gives back the numbers
+    // its sequences handed out.
+    let _guard = db.inner.org_writes.lock().await;
+    let mut conn = db
+        .inner
+        .admin
+        .acquire()
+        .await
+        .context("take a connection for the trial")?;
+    let mut tx = sqlx::Connection::begin(&mut *conn)
+        .await
+        .context("begin the trial transaction")?;
+    sqlx::query("SET LOCAL statement_timeout = '30s'")
+        .execute(&mut *tx)
+        .await
+        .context("set the trial statement timeout")?;
+    let sequences: Vec<(String, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT sequencename::text, last_value, start_value \
+           FROM pg_catalog.pg_sequences WHERE schemaname = 'org'",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .context("read the sequences before the trial")?;
+    sqlx::query("SAVEPOINT try_rows")
+        .execute(&mut *tx)
+        .await
+        .context("start the row trial savepoint")?;
+    let switched = sqlx::query("SELECT set_config('role', $1, true)")
+        .bind(login)
+        .execute(&mut *tx)
+        .await;
+    let tried: Result<Option<String>, sqlx::Error> = match switched {
+        Ok(_) => match sqlx::query("SELECT blank.apply_changes($1::jsonb)")
+            .bind(changes)
+            .execute(&mut *tx)
+            .await
+        {
+            Ok(_) => Ok(None),
+            Err(sqlx::Error::Database(database)) => {
+                Ok(Some(dry_run::refusal_message(database.as_ref())))
+            }
+            Err(error) => Err(error),
+        },
+        Err(sqlx::Error::Database(database)) => {
+            Ok(Some(dry_run::refusal_message(database.as_ref())))
+        }
+        Err(error) => Err(error),
+    };
+    let _ = sqlx::query("ROLLBACK TO SAVEPOINT try_rows")
+        .execute(&mut *tx)
+        .await;
+    let _ = sqlx::query("RESET ROLE").execute(&mut *tx).await;
+    let rollback = tx
+        .rollback()
+        .await
+        .context("roll back the trial transaction");
+    let reset = if rollback.is_ok() {
+        restore_org_sequences(&mut conn, &sequences).await
+    } else {
+        Ok(())
+    };
+    match (tried, rollback, reset) {
+        (Ok(why), Ok(()), Ok(())) => Ok(why),
+        (Err(error), _, _) => Err(error).context("try the row changes"),
+        (Ok(_), Err(error), _) => Err(error),
+        (Ok(_), Ok(()), Err(error)) => Err(error),
+    }
+}
+
+async fn restore_org_sequences(
+    conn: &mut PgConnection,
+    sequences: &[(String, Option<i64>, i64)],
+) -> anyhow::Result<()> {
+    let now: Vec<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT sequencename::text, last_value \
+           FROM pg_catalog.pg_sequences WHERE schemaname = 'org'",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .context("read where the sequences stand after the trial")?;
+    for (name, last, start) in sequences {
+        let Some((_, current)) = now.iter().find(|(known, _)| known == name) else {
+            continue;
+        };
+        if current == last {
+            continue;
+        }
+        let (value, called) = match last {
+            Some(last) => (*last, true),
+            None => (*start, false),
+        };
+        sqlx::query("SELECT pg_catalog.setval(pg_catalog.format('org.%I', $1)::regclass, $2, $3)")
+            .bind(name)
+            .bind(value)
+            .bind(called)
+            .execute(&mut *conn)
+            .await
+            .with_context(|| format!("put sequence {name} back after the trial"))?;
+    }
+    Ok(())
 }
