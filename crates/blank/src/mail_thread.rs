@@ -17,8 +17,8 @@ use gpui::{
 };
 
 use crate::mail_thread_format::{
-    attachment_size, decode_base64, recipient_rows, recipient_summary, safe_file_name, sender_name,
-    time_text,
+    attachment_size, decode_base64, quoted_start, recipient_rows, recipient_summary,
+    safe_file_name, sender_name, time_text,
 };
 use crate::mail_thread_text::MailText;
 use crate::store::Store;
@@ -47,11 +47,14 @@ struct ShownThread {
 /// One email of a loaded thread with what the thread shows beside its text.
 struct ShownMessage {
     message: MailMessage,
+    text: String,
     text_view: Entity<MailText>,
     sender: String,
     recipients: String,
     time: String,
     recipients_expanded: bool,
+    fold_start: Option<usize>,
+    expanded: bool,
 }
 
 /// One thread with all its emails.
@@ -169,6 +172,23 @@ impl MailThreadView {
             .and_then(|thread| thread.messages.get_mut(index))
         {
             message.recipients_expanded = !message.recipients_expanded;
+            cx.notify();
+        }
+    }
+
+    /// Shows the quoted earlier emails of the email at `index`.
+    fn expand_quote(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(message) = self
+            .thread
+            .as_mut()
+            .and_then(|thread| thread.messages.get_mut(index))
+            && message.fold_start.is_some()
+        {
+            message.expanded = true;
+            let text = message.text.clone();
+            message
+                .text_view
+                .update(cx, |view, cx| view.set_text(text, cx));
             cx.notify();
         }
     }
@@ -351,14 +371,22 @@ impl MailThreadView {
             .into_iter()
             .map(|message| {
                 let text = normalize_newlines(&message.text);
-                let text_view = cx.new(|cx| MailText::new(text.clone(), cx));
+                let fold_start = quoted_start(&text);
+                let shown = match fold_start {
+                    Some(offset) => text[..offset].trim_end(),
+                    None => text.as_str(),
+                };
+                let text_view = cx.new(|cx| MailText::new(shown, cx));
                 ShownMessage {
                     sender: sender_name(&message.from, &own),
                     recipients: recipient_summary(&message, &own),
                     time: time_text(message.time, now),
                     text_view,
                     message,
+                    text,
                     recipients_expanded: false,
+                    fold_start,
+                    expanded: false,
                 }
             })
             .collect();
@@ -477,6 +505,32 @@ impl Render for MailThreadView {
                     body = body.child(people);
                 }
                 let mut email = body.child(div().mt(px(8.0)).child(message.text_view.clone()));
+                if message.fold_start.is_some() && !message.expanded {
+                    email = email.child(
+                        div()
+                            .id(("mail-quote-more", message.message.id as usize))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(30.0))
+                            .h(px(20.0))
+                            .mt(px(2.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .text_color(colors.soft)
+                            .hover(move |style| style.bg(colors.fill).text_color(colors.ink))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.expand_quote(index, cx);
+                            }))
+                            .child(
+                                gpui::svg()
+                                    .data(icons::ELLIPSIS)
+                                    .flex_none()
+                                    .size(px(14.0))
+                                    .text_color(colors.soft),
+                            ),
+                    );
+                }
                 if !message.message.attachments.is_empty() {
                     let mut pills = div()
                         .flex()
