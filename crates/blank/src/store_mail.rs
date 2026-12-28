@@ -1,6 +1,10 @@
 //! The person's mailbox as the store knows it, and the calls that read and change it.
 
-use blank_protocol::{Mailbox, Nothing, call};
+use blank_protocol::{
+    GmailConnect, MailAttachmentFile, MailAttachmentOf, MailConnect, MailDeleteOf, MailMarkReadOf,
+    MailSendOf, MailSent, MailThreadFound, MailThreadOf, MailThreadPage, MailThreadsOf, MailUrl,
+    Mailbox, Nothing, OutlookBegin, OutlookFinish, call,
+};
 use gpui::{App, AppContext, Context, Task};
 
 use crate::store::Store;
@@ -68,5 +72,103 @@ impl Store {
     pub fn mail(&self, cx: &App) -> Option<Task<anyhow::Result<Mailbox>>> {
         let asked = self.open_link()?.call::<call::Mail>(Nothing {});
         Some(cx.background_spawn(asked))
+    }
+
+    /// Connects a Gmail mailbox with an app password. `None` while the workspace is not
+    /// open.
+    pub fn mail_connect_gmail(
+        &self,
+        asked: GmailConnect,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<MailConnect>>> {
+        let call = self.open_link()?.call::<call::MailConnectGmail>(asked);
+        Some(cx.background_spawn(call))
+    }
+
+    /// Begins connecting an Outlook mailbox through Microsoft sign-in. `None` while the
+    /// workspace is not open.
+    pub fn mail_outlook_begin(
+        &self,
+        asked: OutlookBegin,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<MailUrl>>> {
+        let call = self.open_link()?.call::<call::MailOutlookBegin>(asked);
+        Some(cx.background_spawn(call))
+    }
+
+    /// Ends connecting an Outlook mailbox with what the browser came back with. `None`
+    /// while the workspace is not open.
+    pub fn mail_outlook_finish(
+        &self,
+        asked: OutlookFinish,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<MailConnect>>> {
+        let call = self.open_link()?.call::<call::MailOutlookFinish>(asked);
+        Some(cx.background_spawn(call))
+    }
+
+    /// Disconnects the person's mailbox and takes their mail out of Blank. `None` while
+    /// the workspace is not open.
+    pub fn mail_disconnect(&self, cx: &App) -> Option<Task<anyhow::Result<Nothing>>> {
+        let asked = self.open_link()?.call::<call::MailDisconnect>(Nothing {});
+        Some(cx.background_spawn(asked))
+    }
+
+    /// Reads one page of the person's threads. `None` while the workspace is not open.
+    pub fn mail_threads(
+        &self,
+        asked: MailThreadsOf,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<MailThreadPage>>> {
+        let call = self.open_link()?.call::<call::MailThreads>(asked);
+        Some(cx.background_spawn(call))
+    }
+
+    /// Reads one thread with all its emails. `None` while the workspace is not open.
+    pub fn mail_thread(
+        &self,
+        asked: MailThreadOf,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<MailThreadFound>>> {
+        let call = self.open_link()?.call::<call::MailThread>(asked);
+        Some(cx.background_spawn(call))
+    }
+
+    /// Marks threads read or unread. `None` while the workspace is not open.
+    pub fn mail_mark_read(
+        &self,
+        asked: MailMarkReadOf,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<Nothing>>> {
+        let call = self.open_link()?.call::<call::MailMarkRead>(asked);
+        Some(cx.background_spawn(call))
+    }
+
+    /// Deletes threads, moving them to the provider's trash. `None` while the workspace
+    /// is not open.
+    pub fn mail_delete(
+        &self,
+        asked: MailDeleteOf,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<Nothing>>> {
+        let call = self.open_link()?.call::<call::MailDelete>(asked);
+        Some(cx.background_spawn(call))
+    }
+
+    /// Sends an email and answers the thread it is in. `None` while the workspace is not
+    /// open.
+    pub fn mail_send(&self, asked: MailSendOf, cx: &App) -> Option<Task<anyhow::Result<MailSent>>> {
+        let call = self.open_link()?.call::<call::MailSend>(asked);
+        Some(cx.background_spawn(call))
+    }
+
+    /// Fetches one attachment's bytes. `None` while the workspace is not open.
+    pub fn mail_attachment(
+        &self,
+        asked: MailAttachmentOf,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<MailAttachmentFile>>> {
+        let call = self.open_link()?.call::<call::MailAttachment>(asked);
+        Some(cx.background_spawn(call))
     }
 }
