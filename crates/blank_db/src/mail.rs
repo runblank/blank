@@ -1,10 +1,13 @@
 //! Each person's mailbox account: the kind of mailbox they connected, its address, where
 //! its next fetch goes on from, and taking it out again.
 
+use std::collections::{HashMap, HashSet};
+
 use crate::Database;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sqlx::{Postgres, Transaction};
 
 /// Which kind of mailbox a person connected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,6 +368,80 @@ impl Database {
             Ok(())
         })
     }
+
+    /// Begins a full pass over the mailbox after a place was too old: counts a new pass and
+    /// starts again from no place, without emptying the mailbox first.
+    pub fn begin_mail_resync(
+        &self,
+        person: &str,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let done = sqlx::query(
+                "UPDATE blank_core.mail_accounts \
+                    SET pass = pass + 1, resync = true, place = 'null'::jsonb \
+                  WHERE person = $1",
+            )
+            .bind(&person)
+            .execute(db.core())
+            .await
+            .context("begin a full pass over the mailbox")?;
+            if done.rows_affected() == 0 {
+                anyhow::bail!("there is no mailbox for this person");
+            }
+            Ok(())
+        })
+    }
+
+    /// Ends a full pass begun after a stale place: removes what the new pass did not see
+    /// and answers whether anything was removed.
+    pub fn finish_mail_resync(
+        &self,
+        person: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let mut tx = db
+                .core()
+                .begin()
+                .await
+                .context("begin ending the full pass")?;
+            let state: Option<(i64, bool)> = sqlx::query_as(
+                "SELECT pass, resync FROM blank_core.mail_accounts WHERE person = $1 FOR UPDATE",
+            )
+            .bind(&person)
+            .fetch_optional(&mut *tx)
+            .await
+            .context("read the full pass")?;
+            let Some((pass, resync)) = state else {
+                anyhow::bail!("there is no mailbox for this person");
+            };
+            if !resync {
+                tx.commit().await.context("commit ending the full pass")?;
+                return Ok(false);
+            }
+            let removed: Vec<(i64,)> = sqlx::query_as(
+                "DELETE FROM blank_core.mail_messages \
+                      WHERE person = $1 AND seen_pass < $2 RETURNING thread_id",
+            )
+            .bind(&person)
+            .bind(pass)
+            .fetch_all(&mut *tx)
+            .await
+            .context("remove the mail the full pass did not see")?;
+            let affected: HashSet<i64> = removed.iter().map(|(id,)| *id).collect();
+            refresh_threads(&mut tx, &person, &affected).await?;
+            sqlx::query("UPDATE blank_core.mail_accounts SET resync = false WHERE person = $1")
+                .bind(&person)
+                .execute(&mut *tx)
+                .await
+                .context("finish the full pass")?;
+            tx.commit().await.context("commit ending the full pass")?;
+            Ok(!removed.is_empty())
+        })
+    }
 }
 
 fn account_from_row(
@@ -380,4 +457,118 @@ fn account_from_row(
         resync,
         connected_at,
     })
+}
+
+fn parse_parties(text: &str) -> Vec<MailParty> {
+    serde_json::from_str::<Vec<MailParty>>(text).unwrap_or_default()
+}
+
+/// Brings the list line of every thread named up to date, and drops threads with no emails.
+async fn refresh_threads(
+    tx: &mut Transaction<'_, Postgres>,
+    person: &str,
+    affected: &HashSet<i64>,
+) -> anyhow::Result<()> {
+    if affected.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<i64> = affected.iter().copied().collect();
+    sqlx::query(
+        "DELETE FROM blank_core.mail_threads t \
+          WHERE t.person = $1 AND t.id = ANY($2) \
+            AND NOT EXISTS (SELECT 1 FROM blank_core.mail_messages m WHERE m.thread_id = t.id)",
+    )
+    .bind(person)
+    .bind(&ids)
+    .execute(&mut **tx)
+    .await
+    .context("drop the threads with no emails")?;
+    sqlx::query(
+        "UPDATE blank_core.mail_threads t \
+            SET subject = n.subject, \
+                preview = left(btrim(regexp_replace(n.text, '\\s+', ' ', 'g')), 240), \
+                newest_at = n.time, \
+                inbox_at = (SELECT max(m.time) FROM blank_core.mail_messages m \
+                             WHERE m.thread_id = t.id AND m.folder = 'inbox'), \
+                sent_at = (SELECT max(m.time) FROM blank_core.mail_messages m \
+                            WHERE m.thread_id = t.id AND m.folder = 'sent'), \
+                archive_at = (SELECT max(m.time) FROM blank_core.mail_messages m \
+                               WHERE m.thread_id = t.id AND m.folder = 'archive'), \
+                unread = EXISTS (SELECT 1 FROM blank_core.mail_messages m \
+                                  WHERE m.thread_id = t.id AND NOT m.read), \
+                message_count = (SELECT count(*)::integer FROM blank_core.mail_messages m \
+                                  WHERE m.thread_id = t.id), \
+                has_attachments = EXISTS ( \
+                    SELECT 1 FROM blank_core.mail_messages m \
+                    JOIN blank_core.mail_attachments a ON a.message_id = m.id \
+                    WHERE m.thread_id = t.id) \
+           FROM ( \
+               SELECT DISTINCT ON (m.thread_id) m.thread_id, m.subject, m.text, m.time \
+                 FROM blank_core.mail_messages m \
+                WHERE m.person = $1 AND m.thread_id = ANY($2) \
+                ORDER BY m.thread_id, m.time DESC, m.id DESC \
+           ) n \
+          WHERE t.person = $1 AND t.id = n.thread_id",
+    )
+    .bind(person)
+    .bind(&ids)
+    .execute(&mut **tx)
+    .await
+    .context("bring the thread lines up to date")?;
+    let party_rows: Vec<(i64, Option<String>, String, String, String, String)> = sqlx::query_as(
+        "SELECT thread_id, from_name, from_address, to_people::text, cc_people::text, \
+                bcc_people::text \
+           FROM blank_core.mail_messages \
+          WHERE person = $1 AND thread_id = ANY($2) ORDER BY thread_id, time ASC, id ASC",
+    )
+    .bind(person)
+    .bind(&ids)
+    .fetch_all(&mut **tx)
+    .await
+    .context("read the people on the threads")?;
+    let mut people: HashMap<i64, Vec<MailParty>> = HashMap::new();
+    for (thread_id, from_name, from_address, to_people, cc_people, bcc_people) in party_rows {
+        let list = people.entry(thread_id).or_default();
+        let mut add = |party: MailParty| {
+            if party.address.is_empty() {
+                return;
+            }
+            match list.iter_mut().find(|known| known.address == party.address) {
+                Some(known) => {
+                    if party.name.is_some() {
+                        known.name = party.name;
+                    }
+                }
+                None => list.push(party),
+            }
+        };
+        add(MailParty {
+            name: from_name,
+            address: from_address,
+        });
+        for party in parse_parties(&to_people) {
+            add(party);
+        }
+        for party in parse_parties(&cc_people) {
+            add(party);
+        }
+        for party in parse_parties(&bcc_people) {
+            add(party);
+        }
+    }
+    for thread_id in ids {
+        let people = people.remove(&thread_id).unwrap_or_default();
+        let json = serde_json::to_string(&people).context("write the people on the thread")?;
+        sqlx::query(
+            "UPDATE blank_core.mail_threads SET people = $3::jsonb \
+              WHERE id = $2 AND person = $1",
+        )
+        .bind(person)
+        .bind(thread_id)
+        .bind(&json)
+        .execute(&mut **tx)
+        .await
+        .context("keep the people on the thread")?;
+    }
+    Ok(())
 }
