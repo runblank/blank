@@ -15,8 +15,8 @@ use crate::{
     Party, Place, Provider, Sent, html_to_text,
 };
 
-/// The app id Blank signs in to Microsoft with. The owner fills it in.
-pub const CLIENT_ID: &str = "";
+/// The app id Blank signs in to Microsoft with. It is public, not a secret.
+pub const CLIENT_ID: &str = "23a75949-688d-4c96-bc1c-7da06227a02f";
 
 /// The permissions Blank asks Microsoft for at sign-in.
 pub const SCOPE: &str = "offline_access User.Read Mail.ReadWrite Mail.Send";
