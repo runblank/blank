@@ -38,22 +38,36 @@ pub const CIRCLE_X: &[u8] = include_bytes!("../assets/icons/circle-x.svg");
 pub const ELLIPSIS: &[u8] = include_bytes!("../assets/icons/ellipsis.svg");
 /// An eye.
 pub const EYE: &[u8] = include_bytes!("../assets/icons/eye.svg");
+/// An arrow pointing right.
+pub const FORWARD: &[u8] = include_bytes!("../assets/icons/forward.svg");
 /// A board's columns.
 pub const KANBAN: &[u8] = include_bytes!("../assets/icons/kanban.svg");
 /// A bulleted list.
 pub const LIST: &[u8] = include_bytes!("../assets/icons/list.svg");
 /// A ring with a gap, for something working.
 pub const LOADER_CIRCLE: &[u8] = include_bytes!("../assets/icons/loader-circle.svg");
+/// An envelope.
+pub const MAIL: &[u8] = include_bytes!("../assets/icons/mail.svg");
 /// A minus.
 pub const MINUS: &[u8] = include_bytes!("../assets/icons/minus.svg");
+/// A paperclip.
+pub const PAPERCLIP: &[u8] = include_bytes!("../assets/icons/paperclip.svg");
 /// Two pause bars.
 pub const PAUSE: &[u8] = include_bytes!("../assets/icons/pause.svg");
 /// A plus.
 pub const PLUS: &[u8] = include_bytes!("../assets/icons/plus.svg");
+/// An arrow turning back to reply.
+pub const REPLY: &[u8] = include_bytes!("../assets/icons/reply.svg");
+/// Two arrows turning back to reply to all.
+pub const REPLY_ALL: &[u8] = include_bytes!("../assets/icons/reply-all.svg");
 /// A magnifying glass.
 pub const SEARCH: &[u8] = include_bytes!("../assets/icons/search.svg");
 /// A gear.
 pub const SETTINGS: &[u8] = include_bytes!("../assets/icons/settings.svg");
+/// A square with a pen, for writing.
+pub const SQUARE_PEN: &[u8] = include_bytes!("../assets/icons/square-pen.svg");
+/// A trash can.
+pub const TRASH_2: &[u8] = include_bytes!("../assets/icons/trash-2.svg");
 /// A cross.
 pub const X: &[u8] = include_bytes!("../assets/icons/x.svg");
 
@@ -112,6 +126,10 @@ pub const ALL: &[Icon] = &[
         svg: EYE,
     },
     Icon {
+        name: "forward",
+        svg: FORWARD,
+    },
+    Icon {
         name: "kanban",
         svg: KANBAN,
     },
@@ -124,8 +142,16 @@ pub const ALL: &[Icon] = &[
         svg: LOADER_CIRCLE,
     },
     Icon {
+        name: "mail",
+        svg: MAIL,
+    },
+    Icon {
         name: "minus",
         svg: MINUS,
+    },
+    Icon {
+        name: "paperclip",
+        svg: PAPERCLIP,
     },
     Icon {
         name: "pause",
@@ -136,12 +162,28 @@ pub const ALL: &[Icon] = &[
         svg: PLUS,
     },
     Icon {
+        name: "reply",
+        svg: REPLY,
+    },
+    Icon {
+        name: "reply-all",
+        svg: REPLY_ALL,
+    },
+    Icon {
         name: "search",
         svg: SEARCH,
     },
     Icon {
         name: "settings",
         svg: SETTINGS,
+    },
+    Icon {
+        name: "square-pen",
+        svg: SQUARE_PEN,
+    },
+    Icon {
+        name: "trash-2",
+        svg: TRASH_2,
     },
     Icon { name: "x", svg: X },
 ];
