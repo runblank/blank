@@ -252,6 +252,65 @@ async fn tell_mail(shared: &Shared, login: &str, db: &Database, account: &MailAc
     }
 }
 
+#[allow(dead_code)]
+fn db_folder(folder: ProviderFolder) -> DbMailFolder {
+    match folder {
+        ProviderFolder::Inbox => DbMailFolder::Inbox,
+        ProviderFolder::Sent => DbMailFolder::Sent,
+        ProviderFolder::Archive => DbMailFolder::Archive,
+    }
+}
+
+#[allow(dead_code)]
+fn db_party(party: ProviderParty) -> DbMailParty {
+    DbMailParty {
+        name: party.name,
+        address: party.address,
+    }
+}
+
+#[allow(dead_code)]
+fn new_attachment(attachment: Attachment) -> NewAttachment {
+    NewAttachment {
+        name: attachment.name,
+        mime_type: attachment.mime_type,
+        size: attachment.size,
+        provider: attachment.fetch.0,
+    }
+}
+
+#[allow(dead_code)]
+fn new_mail(email: Email) -> NewMail {
+    let fingerprint = email.fingerprint();
+    NewMail {
+        provider_id: email.provider_id,
+        provider_thread_id: email.provider_thread_id,
+        message_id: email.message_id,
+        in_reply_to: email.in_reply_to,
+        references: email.references,
+        folder: db_folder(email.folder),
+        from: db_party(email.from),
+        to: email.to.into_iter().map(db_party).collect(),
+        cc: email.cc.into_iter().map(db_party).collect(),
+        bcc: email.bcc.into_iter().map(db_party).collect(),
+        subject: email.subject,
+        text: email.text,
+        time: email.time,
+        read: email.read,
+        fingerprint,
+        attachments: email.attachments.into_iter().map(new_attachment).collect(),
+    }
+}
+
+#[allow(dead_code)]
+fn new_batch(batch: Batch) -> NewMailBatch {
+    NewMailBatch {
+        emails: batch.emails.into_iter().map(new_mail).collect(),
+        gone: batch.gone,
+        place: batch.place.0,
+    }
+}
+
 /// One person's fetch. The workspace is open and the person has a mailbox.
 async fn run_runner(
     shared: Arc<Shared>,
