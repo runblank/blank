@@ -53,7 +53,8 @@ fn learned() -> MutexGuard<'static, Option<(Instant, crate::Choices)>> {
     LEARNED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Starts Claude Code, greets it and reads the models in its answer, and whether somebody is
+/// Starts Claude Code, greets it and reads the models in its answer and the effort it is set
+/// to use, and whether somebody is
 /// signed in: only then does it name each model's version.
 fn ask_choices() -> Option<(crate::Choices, bool)> {
     let path = find_program(None)?;
@@ -61,6 +62,11 @@ fn ask_choices() -> Option<(crate::Choices, bool)> {
         "type": "control_request",
         "request_id": "models",
         "request": {"subtype": "initialize"},
+    });
+    let settings = json!({
+        "type": "control_request",
+        "request_id": "settings",
+        "request": {"subtype": "get_settings"},
     });
     let args = [
         "-p",
@@ -79,18 +85,29 @@ fn ask_choices() -> Option<(crate::Choices, bool)> {
     let answer = ask_with_input(
         &path,
         &args,
-        Some(format!("{hello}\n")),
+        Some(format!("{hello}\n{settings}\n")),
         CHOICES_OUTPUT,
         LOOK_WAIT,
         &LookStop::new(),
     )?;
-    answer
-        .output
-        .lines()
-        .find_map(|line| match read_control(line, "models") {
-            Some(Reply::Success(response)) => Some((choices_in(&response), !signed_out(&response))),
-            _ => None,
-        })
+    let reply = |id: &str| {
+        answer
+            .output
+            .lines()
+            .find_map(|line| match read_control(line, id) {
+                Some(Reply::Success(response)) => Some(response),
+                _ => None,
+            })
+    };
+    let greeting = reply("models")?;
+    let mut choices = choices_in(&greeting);
+    choices.default_effort = reply("settings").and_then(|settings| {
+        settings
+            .pointer("/applied/effort")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    });
+    Some((choices, !signed_out(&greeting)))
 }
 
 /// Whether Claude Code's answer to a greeting says that nobody is signed in.
@@ -102,11 +119,22 @@ fn signed_out(response: &Value) -> bool {
 }
 
 /// The models and efforts in Claude Code's answer to a greeting, in its own order and by its
-/// own names. Its older models, which it marks `overflow`, and its `default`, which is the
-/// same as choosing none, are left out.
+/// own names. Its older models, which it marks `overflow`, are left out. Its `default` is no
+/// model of its own: it says which of the others is used when none is chosen.
 fn choices_in(response: &Value) -> crate::Choices {
     let mut choices = crate::Choices::default();
     let models = response.get("models").and_then(Value::as_array);
+    let resolved = |model: &Value| {
+        model
+            .get("resolvedModel")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let default = models
+        .into_iter()
+        .flatten()
+        .find(|model| model.get("value").and_then(Value::as_str) == Some("default"))
+        .and_then(resolved);
     for model in models.into_iter().flatten() {
         let (Some(id), Some(name)) = (
             model.get("value").and_then(Value::as_str),
@@ -121,6 +149,9 @@ fn choices_in(response: &Value) -> crate::Choices {
             id: id.to_string(),
             name: name.to_string(),
         });
+        if default.is_some() && choices.default_model.is_none() && resolved(model) == default {
+            choices.default_model = Some(id.to_string());
+        }
         let efforts = model.get("supportedEffortLevels").and_then(Value::as_array);
         for effort in efforts.into_iter().flatten().filter_map(Value::as_str) {
             if !choices.efforts.iter().any(|known| known.id == effort) {
@@ -1476,14 +1507,17 @@ mod tests {
     #[test]
     fn the_choices_are_claude_codes_current_models() {
         let choices = choices_in(&json!({"models": [
-            {"value": "default", "displayName": "Default", "supportedEffortLevels": ["low"]},
-            {"value": "big", "displayName": "Big 2", "supportedEffortLevels": ["low", "high"]},
-            {"value": "small", "displayName": "Small 2", "supportedEffortLevels": ["low", "max"]},
+            {"value": "default", "resolvedModel": "small-2", "displayName": "Default"},
+            {"value": "big", "resolvedModel": "big-2", "displayName": "Big 2",
+                "supportedEffortLevels": ["low", "high"]},
+            {"value": "small", "resolvedModel": "small-2", "displayName": "Small 2",
+                "supportedEffortLevels": ["low", "max"]},
             {"value": "big-1", "displayName": "Big 1", "overflow": true},
         ]}));
         let names = |list: &[Named]| list.iter().map(|one| one.name.clone()).collect::<Vec<_>>();
         assert_eq!(names(&choices.models), ["Big 2", "Small 2"]);
         assert_eq!(names(&choices.efforts), ["Low", "High", "Max"]);
+        assert_eq!(choices.default_model.as_deref(), Some("small"));
     }
 
     #[test]

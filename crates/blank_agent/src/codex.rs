@@ -256,10 +256,22 @@ fn list_all(wire: &CodexWire) -> Option<Catalog> {
         }
         cursor = next;
     }
-    Some(Catalog {
-        choices: Choices { models, efforts },
+    let mut catalog = Catalog {
+        choices: Choices {
+            models,
+            efforts,
+            ..Choices::default()
+        },
         models: choices,
-    })
+    };
+    let default = catalog.default_model().map(str::to_string);
+    catalog.choices.default_effort = catalog
+        .models
+        .iter()
+        .find(|choice| Some(&choice.id) == default.as_ref())
+        .and_then(ModelChoice::default_effort);
+    catalog.choices.default_model = default;
+    Some(catalog)
 }
 
 /// Whether Codex wrote its shared model catalog at or after `since_ms`, waiting up to

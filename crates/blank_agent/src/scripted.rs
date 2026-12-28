@@ -45,6 +45,8 @@ pub(crate) fn choices() -> crate::Choices {
                 name: (*name).to_string(),
             })
             .collect(),
+        default_model: Some("quick".to_string()),
+        default_effort: Some("brief".to_string()),
     }
 }
 

@@ -793,6 +793,8 @@ fn settings_of(
             effort,
             models: offered.models,
             efforts: offered.efforts,
+            default_model: offered.default_model,
+            default_effort: offered.default_effort,
         },
         version: env!("CARGO_PKG_VERSION").to_string(),
     }

@@ -53,6 +53,10 @@ pub struct Choices {
     pub models: Vec<Named>,
     /// The efforts it offers.
     pub efforts: Vec<Named>,
+    /// The id of the model it uses when none is chosen, when it says.
+    pub default_model: Option<String>,
+    /// The id of the effort it uses when none is chosen, when it says.
+    pub default_effort: Option<String>,
 }
 
 /// The models and efforts the AI named `agent` offers. An AI this copy of Blank cannot run,

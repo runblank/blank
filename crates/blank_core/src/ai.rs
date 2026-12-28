@@ -134,6 +134,10 @@ pub struct AiSettings {
     pub models: Vec<Named>,
     /// The efforts the adapter offers to choose from.
     pub efforts: Vec<Named>,
+    /// The id of the model the AI uses when none is chosen, when it says.
+    pub default_model: Option<String>,
+    /// The id of the effort the AI uses when none is chosen, when it says.
+    pub default_effort: Option<String>,
 }
 
 /// What Settings shows about the AI, and the server's own package version.

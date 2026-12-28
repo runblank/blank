@@ -7113,6 +7113,8 @@ mod macos {
             ]),
             model: model.map(str::to_string),
             effort: effort.map(str::to_string),
+            default_model: Some("opus".to_string()),
+            default_effort: Some("medium".to_string()),
             version: Some("0.1.0".to_string()),
         }
     }
@@ -7201,6 +7203,8 @@ mod macos {
             ]),
             model: model.map(str::to_string),
             effort: effort.map(str::to_string),
+            default_model: Some("gpt-6-luna".to_string()),
+            default_effort: Some("medium".to_string()),
             version: Some("0.1.0".to_string()),
         }
     }
