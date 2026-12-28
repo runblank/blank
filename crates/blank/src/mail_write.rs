@@ -990,6 +990,149 @@ impl MailWriteView {
             )
             .into_any_element()
     }
+
+    /// Draws the card while the email is being written.
+    fn write_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let label_style = |text: &'static str| {
+            div()
+                .flex_none()
+                .w(px(LABEL_WIDTH))
+                .text_body()
+                .text_color(colors.soft)
+                .child(text)
+        };
+        let Some(state) = self.state.as_ref() else {
+            return div().into_any_element();
+        };
+        let Some(controls) = state.controls.as_ref() else {
+            return div().into_any_element();
+        };
+        let subject_input = controls.subject.clone();
+        let body_input = controls.body.clone();
+        let show_cc = state.show_cc;
+        let show_bcc = state.show_bcc;
+        let to_field = self.address_field(AddressField::To, state, cx);
+        let cc_field = self.address_field(AddressField::Cc, state, cx);
+        let bcc_field = self.address_field(AddressField::Bcc, state, cx);
+
+        let mut body = div().flex().flex_col().w_full();
+
+        let mut to_row = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(16.0))
+            .py(px(7.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .child(label_style("To"))
+            .child(to_field);
+        if !show_cc {
+            to_row = to_row.child(small_button("mail-write-cc", "Cc", cx));
+        }
+        if !show_bcc {
+            to_row = to_row.child(small_button("mail-write-bcc", "Bcc", cx));
+        }
+        body = body.child(to_row);
+
+        if show_cc {
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(16.0))
+                    .py(px(7.0))
+                    .border_b_1()
+                    .border_color(colors.line)
+                    .child(label_style("Cc"))
+                    .child(cc_field),
+            );
+        }
+        if show_bcc {
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(16.0))
+                    .py(px(7.0))
+                    .border_b_1()
+                    .border_color(colors.line)
+                    .child(label_style("Bcc"))
+                    .child(bcc_field),
+            );
+        }
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(16.0))
+                .py(px(7.0))
+                .border_b_1()
+                .border_color(colors.line)
+                .child(label_style("Subject"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(22.0))
+                        .child(subject_input),
+                ),
+        );
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .min_h(px(BODY_MIN_HEIGHT))
+                .px(px(16.0))
+                .py(px(10.0))
+                .child(body_input),
+        );
+        if let Some(files) = self.files(state, cx) {
+            body = body.child(files);
+        }
+        if let Some(notice) = state.notice {
+            body = body.child(
+                div()
+                    .px(px(16.0))
+                    .pb(px(6.0))
+                    .text_meta()
+                    .text_color(colors.bad)
+                    .child(notice),
+            );
+        }
+        let sending = state.sending;
+        let attach = div()
+            .id("mail-write-attach-tip")
+            .with_tooltip("Attach a file")
+            .child(
+                Button::new("mail-write-attach", "")
+                    .quiet()
+                    .icon_only(icons::PAPERCLIP)
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.choose_files(cx)),
+                    ),
+            );
+        let footer = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(16.0))
+            .pt(px(4.0))
+            .pb(px(14.0))
+            .child(
+                Button::new("mail-write-send", if sending { "Sending" } else { "Send" })
+                    .working(sending)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.send(cx))),
+            )
+            .child(attach);
+        body = body.child(footer);
+        body.into_any_element()
+    }
 }
 
 impl Render for MailWriteView {
