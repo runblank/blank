@@ -50,7 +50,10 @@ pub use edits::{HandChanged, LinkChoice, LinkOptions};
 pub use facts::{Fact, FactOutcome, FactStatus, NewFact};
 pub use finds::{ColumnValues, FindError, ListFind};
 pub use looks::LookArranged;
-pub use mail::{MailAccount, MailKind};
+pub use mail::{
+    MailAccount, MailAttachment, MailFolder, MailKind, MailMessage, MailParty, MailThreadFound,
+    MailThreadLine, MailThreadPage,
+};
 pub use mail_suggestions::{MailSuggestion, MailSuggestionAdded, MailSuggestionStatus};
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;

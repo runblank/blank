@@ -3,6 +3,7 @@
 
 use crate::Database;
 use anyhow::Context;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Which kind of mailbox a person connected.
@@ -30,6 +31,33 @@ impl MailKind {
     }
 }
 
+/// Which folder an email is kept in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MailFolder {
+    Inbox,
+    Sent,
+    Archive,
+}
+
+impl MailFolder {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Inbox => "inbox",
+            Self::Sent => "sent",
+            Self::Archive => "archive",
+        }
+    }
+
+    fn from_db(text: &str) -> anyhow::Result<Self> {
+        match text {
+            "inbox" => Ok(Self::Inbox),
+            "sent" => Ok(Self::Sent),
+            "archive" => Ok(Self::Archive),
+            other => anyhow::bail!("unknown mail folder: {other}"),
+        }
+    }
+}
+
 /// One person's connected mailbox. It has no `Debug`, so that its address is never printed
 /// by accident.
 #[derive(Clone, PartialEq)]
@@ -42,8 +70,74 @@ pub struct MailAccount {
     pub address: String,
     /// Where the provider's next fetch goes on from, as the provider names it.
     pub place: Value,
+    /// Counts passes over the mailbox; a full pass after a stale place gets a new one.
+    pub pass: i64,
+    /// Whether a full pass is under way to find mail the new pass no longer sees.
+    pub resync: bool,
     /// When the person connected the mailbox, in seconds since 1970 (UTC).
     pub connected_at: i64,
+}
+
+/// One person on an email: their name, when known, and address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailParty {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub address: String,
+}
+
+/// One thread as a list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailThreadLine {
+    pub id: i64,
+    pub people: Vec<MailParty>,
+    pub subject: String,
+    pub preview: String,
+    pub time: i64,
+    pub unread: bool,
+    pub count: u32,
+    pub attachments: bool,
+}
+
+/// One page of threads and how many there are in all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailThreadPage {
+    pub threads: Vec<MailThreadLine>,
+    pub total: u64,
+}
+
+/// One attachment as a message lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailAttachment {
+    pub id: i64,
+    pub name: String,
+    pub mime_type: String,
+    pub size: u64,
+}
+
+/// One email in a thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailMessage {
+    pub id: i64,
+    pub folder: MailFolder,
+    pub from: MailParty,
+    pub to: Vec<MailParty>,
+    pub cc: Vec<MailParty>,
+    pub bcc: Vec<MailParty>,
+    pub subject: String,
+    pub text: String,
+    pub time: i64,
+    pub read: bool,
+    pub attachments: Vec<MailAttachment>,
+}
+
+/// One thread with all its emails, oldest first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailThreadFound {
+    pub id: i64,
+    pub subject: String,
+    pub people: Vec<MailParty>,
+    pub messages: Vec<MailMessage>,
 }
 
 impl Database {
@@ -55,8 +149,9 @@ impl Database {
         let db = self.clone();
         let person = person.to_string();
         self.run(async move {
-            let row: Option<(String, String, String, Value, i64)> = sqlx::query_as(
-                "SELECT person, kind, address, place, floor(extract(epoch FROM connected_at))::bigint \
+            let row: Option<(String, String, String, Value, i64, bool, i64)> = sqlx::query_as(
+                "SELECT person, kind, address, place, pass, resync, \
+                        floor(extract(epoch FROM connected_at))::bigint \
                    FROM blank_core.mail_accounts WHERE person = $1",
             )
             .bind(&person)
@@ -67,8 +162,26 @@ impl Database {
         })
     }
 
+    /// Every connected mailbox, for starting each person's fetch.
+    pub fn mail_accounts(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<Vec<MailAccount>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let rows: Vec<(String, String, String, Value, i64, bool, i64)> = sqlx::query_as(
+                "SELECT person, kind, address, place, pass, resync, \
+                        floor(extract(epoch FROM connected_at))::bigint \
+                   FROM blank_core.mail_accounts ORDER BY person",
+            )
+            .fetch_all(db.core())
+            .await
+            .context("read the mail accounts")?;
+            rows.into_iter().map(account_from_row).collect()
+        })
+    }
+
     /// Keeps a person's mailbox account, replacing an earlier one. When the earlier account
-    /// was of another kind or address, the mail copied for it is taken out too.
+    /// was of another kind or address, the mail copied for it is taken out first.
     pub fn set_mail_account(
         &self,
         person: &str,
@@ -78,7 +191,7 @@ impl Database {
     ) -> impl Future<Output = anyhow::Result<MailAccount>> + Send + 'static {
         let db = self.clone();
         let person = person.to_string();
-        let address = address.trim().to_lowercase();
+        let address = address.replace('\0', "").trim().to_lowercase();
         self.run(async move {
             let mut tx = db
                 .core()
@@ -92,22 +205,32 @@ impl Database {
             .fetch_optional(&mut *tx)
             .await
             .context("read the earlier mail account")?;
-            if let Some((old_kind, old_address)) = &earlier
-                && (old_kind.as_str() != kind.as_str() || old_address.as_str() != address.as_str())
-            {
+            let changed = earlier.as_ref().is_some_and(|(old_kind, old_address)| {
+                old_kind.as_str() != kind.as_str() || old_address.as_str() != address.as_str()
+            });
+            if changed {
                 sqlx::query("DELETE FROM blank_core.mail_threads WHERE person = $1")
                     .bind(&person)
                     .execute(&mut *tx)
                     .await
                     .context("take out the mail of the earlier account")?;
             }
-            let row: (String, String, String, Value, i64) = sqlx::query_as(
-                "INSERT INTO blank_core.mail_accounts (person, kind, address, place) \
-                 VALUES ($1, $2, $3, $4) \
+            let row: (String, String, String, Value, i64, bool, i64) = sqlx::query_as(
+                "INSERT INTO blank_core.mail_accounts (person, kind, address, place, pass, resync) \
+                 VALUES ($1, $2, $3, $4, 1, false) \
                  ON CONFLICT (person) DO UPDATE \
-                 SET kind = excluded.kind, address = excluded.address, place = excluded.place, \
+                 SET kind = excluded.kind, address = excluded.address, \
+                     place = CASE WHEN mail_accounts.kind = excluded.kind \
+                                       AND mail_accounts.address = excluded.address \
+                                  THEN mail_accounts.place ELSE excluded.place END, \
+                     pass = CASE WHEN mail_accounts.kind = excluded.kind \
+                                      AND mail_accounts.address = excluded.address \
+                                 THEN mail_accounts.pass ELSE 1 END, \
+                     resync = CASE WHEN mail_accounts.kind = excluded.kind \
+                                        AND mail_accounts.address = excluded.address \
+                                   THEN mail_accounts.resync ELSE false END, \
                      connected_at = now() \
-                 RETURNING person, kind, address, place, \
+                 RETURNING person, kind, address, place, pass, resync, \
                            floor(extract(epoch FROM connected_at))::bigint",
             )
             .bind(&person)
@@ -166,13 +289,17 @@ impl Database {
     }
 }
 
-fn account_from_row(row: (String, String, String, Value, i64)) -> anyhow::Result<MailAccount> {
-    let (person, kind, address, place, connected_at) = row;
+fn account_from_row(
+    row: (String, String, String, Value, i64, bool, i64),
+) -> anyhow::Result<MailAccount> {
+    let (person, kind, address, place, pass, resync, connected_at) = row;
     Ok(MailAccount {
         person,
         kind: MailKind::from_db(&kind)?,
         address,
         place,
+        pass,
+        resync,
         connected_at,
     })
 }
