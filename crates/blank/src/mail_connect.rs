@@ -1,8 +1,11 @@
 //! The connect screen for the person's own mailbox.
 
+use std::{sync::mpsc, time::Duration};
+
 use blank_client::{Catcher, GiveUp, open_in_browser};
 use blank_protocol::{
     GmailConnect, MailConnect, MailConnectFailure, MailStanding, Mailbox, OutlookBegin,
+    OutlookFinish,
 };
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL};
@@ -180,7 +183,8 @@ impl MailConnectView {
         .detach();
     }
 
-    /// Begins Outlook sign-in and opens Microsoft's page in the browser.
+    /// Begins Outlook sign-in, opens Microsoft's page in the browser and waits for the way
+    /// back on localhost.
     fn connect_outlook(&mut self, cx: &mut Context<Self>) {
         if self.working != Working::None {
             return;
@@ -257,7 +261,62 @@ impl MailConnectView {
                     view.outlook_failed(attempt, MailConnectFailure::Other, cx)
                 })
                 .ok();
+                return;
             }
+            let (said, heard) = mpsc::channel();
+            if std::thread::Builder::new()
+                .name("blank-mail-outlook".to_string())
+                .spawn(move || {
+                    said.send(catcher.wait()).ok();
+                })
+                .is_err()
+            {
+                this.update(cx, |view, cx| {
+                    view.outlook_failed(attempt, MailConnectFailure::Other, cx)
+                })
+                .ok();
+                return;
+            }
+            let callback = loop {
+                match heard.try_recv() {
+                    Ok(callback) => break callback,
+                    Err(mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(20))
+                            .await;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => break None,
+                }
+            };
+            let Some(callback) = callback else {
+                this.update(cx, |view, cx| {
+                    view.outlook_failed(attempt, MailConnectFailure::Other, cx)
+                })
+                .ok();
+                return;
+            };
+            let asked = this
+                .update(cx, |view, cx| {
+                    if view.attempt != attempt {
+                        return None;
+                    }
+                    Some(store.read(cx).mail_outlook_finish(
+                        OutlookFinish {
+                            state: callback.state,
+                            code: callback.code,
+                        },
+                        cx,
+                    ))
+                })
+                .ok()
+                .flatten()
+                .flatten();
+            let result = match asked {
+                Some(asked) => asked.await,
+                None => Err(anyhow::anyhow!("the mail sign-in could not be finished")),
+            };
+            this.update(cx, |view, cx| view.outlook_finished(attempt, result, cx))
+                .ok();
         })
         .detach();
     }
@@ -270,6 +329,30 @@ impl MailConnectView {
         self.working = Working::None;
         self.outlook_cancel = None;
         self.outlook_failure = Some(why);
+        cx.notify();
+    }
+
+    /// Takes how an Outlook connect finished, unless a later attempt replaced it.
+    fn outlook_finished(
+        &mut self,
+        attempt: u64,
+        result: anyhow::Result<MailConnect>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.attempt != attempt {
+            return;
+        }
+        self.working = Working::None;
+        self.outlook_cancel = None;
+        match result {
+            Ok(MailConnect::Connected { mailbox }) => {
+                if let Some(store) = &self.store {
+                    store.update(cx, |store, cx| store.mail_changed(mailbox, cx));
+                }
+            }
+            Ok(MailConnect::Failed { why }) => self.outlook_failure = Some(why),
+            Err(_) => self.outlook_failure = Some(MailConnectFailure::Other),
+        }
         cx.notify();
     }
 
@@ -376,7 +459,7 @@ impl MailConnectView {
         card
     }
 
-    /// The Outlook card, with its button.
+    /// The Outlook card, with its button and, while it works, the way to cancel.
     fn outlook_card(&self, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let working = self.working == Working::Outlook;
@@ -418,6 +501,28 @@ impl MailConnectView {
     }
 }
 
+/// The small box a field sits in, with a focus line and halo while it holds the keyboard.
+fn field_box(input: &Entity<TextInput>, focused: bool, colors: ThemeColors) -> Div {
+    let mut field = div()
+        .flex()
+        .items_center()
+        .w_full()
+        .h(px(CONTROL_HEIGHT))
+        .px(px(9.0))
+        .rounded(px(CORNER_CONTROL))
+        .border_1()
+        .border_color(if focused { colors.focus } else { colors.edge })
+        .bg(colors.field)
+        .overflow_hidden()
+        .child(input.clone());
+    if focused {
+        field = field.shadow(vec![
+            BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+        ]);
+    }
+    field
+}
+
 /// What the Gmail card says under its button when connecting did not work.
 fn gmail_failure_line(why: MailConnectFailure) -> &'static str {
     match why {
@@ -440,28 +545,6 @@ fn outlook_failure_line(why: MailConnectFailure) -> &'static str {
             "That didn't work. Try again."
         }
     }
-}
-
-/// The small box a field sits in, with a focus line and halo while it holds the keyboard.
-fn field_box(input: &Entity<TextInput>, focused: bool, colors: ThemeColors) -> Div {
-    let mut field = div()
-        .flex()
-        .items_center()
-        .w_full()
-        .h(px(CONTROL_HEIGHT))
-        .px(px(9.0))
-        .rounded(px(CORNER_CONTROL))
-        .border_1()
-        .border_color(if focused { colors.focus } else { colors.edge })
-        .bg(colors.field)
-        .overflow_hidden()
-        .child(input.clone());
-    if focused {
-        field = field.shadow(vec![
-            BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
-        ]);
-    }
-    field
 }
 
 impl Render for MailConnectView {
@@ -522,7 +605,7 @@ mod tests {
 
     /// Every Gmail failure kind says the words the connect screen gives for it.
     #[test]
-    fn gmail_failure_lines_use_the_connect_words() {
+    fn failure_lines_use_the_connect_words() {
         assert_eq!(
             gmail_failure_line(MailConnectFailure::WrongPassword),
             "Gmail didn't accept that. Check the address and the app password."
