@@ -14,6 +14,7 @@ mod limits;
 mod local_copy;
 pub mod machine;
 mod mail;
+pub mod mail_outlook;
 mod mail_secrets;
 mod manual;
 mod mcp;

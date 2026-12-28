@@ -15,6 +15,7 @@ blank_account = { workspace = true }
 blank_core = { workspace = true }
 blank_db = { workspace = true }
 blank_editors = { workspace = true }
+blank_mail = { workspace = true }
 blank_protocol = { workspace = true }
 ed25519-dalek = { workspace = true }
 futures-util = { workspace = true }
