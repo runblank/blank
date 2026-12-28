@@ -35,6 +35,8 @@ const UID_WINDOW: u32 = 128;
 const CONNECTION_IDLE: Duration = Duration::from_secs(25 * 60);
 
 mod manage;
+#[allow(dead_code)]
+mod parts;
 mod read;
 mod send;
 mod state;
