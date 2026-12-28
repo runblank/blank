@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    Attachment, Batch, Email, Error, Folder, Outgoing, OutgoingAttachment, Party, Place, Sent,
-    html_to_text,
+    Attachment, Batch, BoxFuture, Email, Error, Folder, Outgoing, OutgoingAttachment, Party, Place,
+    Provider, Sent, html_to_text,
 };
 
 /// The app id Blank signs in to Microsoft with. The owner fills it in.
@@ -1539,6 +1539,41 @@ fn now_secs() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|since| since.as_secs() as i64)
         .unwrap_or(0)
+}
+
+impl Provider for Outlook {
+    fn check(&self) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(self.verify())
+    }
+
+    fn changes(&self, place: Option<&Place>) -> BoxFuture<'_, Result<Batch, Error>> {
+        let place = place.cloned();
+        Box::pin(async move { self.fetch_batches(place.as_ref()).await })
+    }
+
+    fn wait(&self, at_most: Duration) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(self.wait_for_change(at_most))
+    }
+
+    fn send(&self, email: &Outgoing) -> BoxFuture<'_, Result<Sent, Error>> {
+        let email = email.clone();
+        Box::pin(async move { self.send_email(&email).await })
+    }
+
+    fn trash(&self, ids: &[String]) -> BoxFuture<'_, Result<(), Error>> {
+        let ids = ids.to_vec();
+        Box::pin(async move { self.move_to_trash(&ids).await })
+    }
+
+    fn mark_read(&self, ids: &[String], read: bool) -> BoxFuture<'_, Result<(), Error>> {
+        let ids = ids.to_vec();
+        Box::pin(async move { self.set_read(&ids, read).await })
+    }
+
+    fn attachment(&self, fetch: &Place) -> BoxFuture<'_, Result<Vec<u8>, Error>> {
+        let fetch = fetch.clone();
+        Box::pin(async move { self.attachment_bytes(&fetch).await })
+    }
 }
 
 /// The fields of a draft email, as Graph takes them.
