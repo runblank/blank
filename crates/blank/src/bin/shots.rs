@@ -2,7 +2,7 @@
 mod macos {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use anyhow::Result;
     use blank::actions::bind_default_keys;
@@ -13,6 +13,7 @@ mod macos {
         BuildFoot, ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT, FirstRunRow,
         FirstRunRowState, FirstRunScreen, FirstRunView, PaneContent,
     };
+    use blank::mail_view::MailView;
     use blank::settings::{
         AccountDetails, AiDetails, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
         SetupStep,
@@ -35,6 +36,7 @@ mod macos {
         TurnPreview, TurnTab, Workspace, parse_json,
     };
     use blank_editor_wire::FileKind;
+    use blank_protocol::{MailFolder, MailKind, MailParty, MailStanding, MailThreadLine, Mailbox};
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
         BackLink, Button, HeaderScope, Logo, Scrollbar, StepState, TextInput, TopBar, TopBarMark,
@@ -496,6 +498,127 @@ mod macos {
                 lines: Vec::new(),
             },
         ]
+    }
+
+    /// The mail screen alone in the room the window gives it.
+    struct MailScene {
+        view: Entity<MailView>,
+    }
+
+    impl Render for MailScene {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+            div()
+                .size_full()
+                .bg(colors.bg)
+                .text_color(colors.ink)
+                .font_family(UI_FONT)
+                .font_features(ui_font_features())
+                .flex()
+                .flex_col()
+                .child(self.view.clone())
+        }
+    }
+
+    /// The mailbox the mail pictures show.
+    fn sample_mailbox(standing: MailStanding) -> Mailbox {
+        Mailbox::Connected {
+            kind: MailKind::Gmail,
+            address: "owner@marlowbakery.test".to_string(),
+            unread: 1,
+            standing,
+        }
+    }
+
+    /// The threads the mail pictures show.
+    fn sample_mail_lines(now: i64) -> Vec<MailThreadLine> {
+        let rows = [
+            (
+                1,
+                "Sam Carter",
+                "sam@harborplumbing.test",
+                "Roof job",
+                "Can we move it to Friday? The rest looks good.",
+                1_800,
+                false,
+            ),
+            (
+                2,
+                "Alex Reed",
+                "alex@redwoodsolar.test",
+                "Leaking window",
+                "Hi, we have a leak above a window. Could you take a look this week?",
+                4_500,
+                true,
+            ),
+            (
+                3,
+                "Dana Wells",
+                "dana@marlowbakery.test",
+                "Kitchen ceiling",
+                "Thank you, the ceiling looks great.",
+                26 * 3600,
+                false,
+            ),
+        ];
+        rows.into_iter()
+            .map(
+                |(id, name, address, subject, preview, ago, unread)| MailThreadLine {
+                    id,
+                    people: vec![
+                        MailParty {
+                            name: Some(name.to_string()),
+                            address: address.to_string(),
+                        },
+                        MailParty {
+                            name: None,
+                            address: "owner@marlowbakery.test".to_string(),
+                        },
+                    ],
+                    subject: subject.to_string(),
+                    preview: preview.to_string(),
+                    time: now - ago,
+                    unread,
+                    count: 1,
+                    attachments: false,
+                },
+            )
+            .collect()
+    }
+
+    /// A mail screen showing `lines` in `folder`.
+    fn mail_scene(
+        cx: &mut App,
+        mailbox: Mailbox,
+        folder: MailFolder,
+        lines: Vec<MailThreadLine>,
+        total: u64,
+        selected: Option<i64>,
+    ) -> AnyView {
+        let view = cx.new(MailView::new);
+        view.update(cx, |view, cx| {
+            view.show_for_scene(mailbox, folder, lines, total, selected, cx);
+        });
+        cx.new(|_| MailScene { view }).into()
+    }
+
+    fn mail_now() -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0)
+    }
+
+    fn mail_inbox(_window: &mut Window, cx: &mut App) -> AnyView {
+        let lines = sample_mail_lines(mail_now());
+        mail_scene(
+            cx,
+            sample_mailbox(MailStanding::Connected),
+            MailFolder::Inbox,
+            lines,
+            7,
+            Some(1),
+        )
     }
 
     fn leads_columns() -> Vec<ListColumn> {
@@ -11925,6 +12048,12 @@ mod macos {
 
     fn scenes() -> Vec<Scene> {
         vec![
+            Scene {
+                name: "mail-inbox",
+                size: (1440.0, 900.0),
+                build: mail_inbox,
+                hover: None,
+            },
             Scene {
                 name: "window",
                 size: (1440.0, 900.0),
