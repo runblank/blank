@@ -201,6 +201,11 @@ enum SyncState {
         next: Option<String>,
         started: i64,
     },
+    Prime {
+        #[serde(default)]
+        next: Option<String>,
+        started: i64,
+    },
     Delta {
         link: String,
     },
@@ -726,9 +731,72 @@ impl Outlook {
                         next: Some(next),
                         started,
                     },
-                    None => SyncState::Delta {
-                        link: String::new(),
+                    None => SyncState::Prime {
+                        next: None,
+                        started,
                     },
+                };
+            }
+            SyncState::Prime { next, started } => {
+                let url = match next {
+                    Some(next) => next,
+                    None => format!(
+                        "{}/me/mailFolders/{}/messages/delta?{}",
+                        self.graph,
+                        encode_segment(&folder_id),
+                        query_pairs(&[("$top", "500"), ("$select", "id,lastModifiedDateTime"),])
+                    ),
+                };
+                let response = self
+                    .graph(Method::GET, &url, &[("Prefer", PREFER_ID)], None)
+                    .await?;
+                let status = response.status();
+                if status == StatusCode::GONE {
+                    return Err(Error::PlaceTooOld);
+                }
+                if !status.is_success() {
+                    return Err(answer_error(status));
+                }
+                let page: MessagePage = response.json().await.map_err(|_| bad_answer())?;
+                for item in page.value {
+                    if item.get("@removed").is_some() {
+                        continue;
+                    }
+                    let Some(id) = item
+                        .get("id")
+                        .and_then(|value| value.as_str())
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string)
+                    else {
+                        continue;
+                    };
+                    let changed = item
+                        .get("lastModifiedDateTime")
+                        .and_then(|value| value.as_str())
+                        .and_then(parse_graph_time)
+                        .unwrap_or(i64::MAX);
+                    if changed < started {
+                        continue;
+                    }
+                    match self.fetch_message(&id, folder).await {
+                        Ok(Some(email)) => emails.push(email),
+                        Ok(None) => {}
+                        Err(error @ (Error::Refused | Error::Unreachable | Error::PlaceTooOld)) => {
+                            return Err(error);
+                        }
+                        Err(_) => {}
+                    }
+                }
+                state.folders[index].sync = if let Some(next) = page.next {
+                    SyncState::Prime {
+                        next: Some(next),
+                        started,
+                    }
+                } else if let Some(link) = page.delta {
+                    SyncState::Delta { link }
+                } else {
+                    return Err(bad_answer());
                 };
             }
             SyncState::Delta { .. } => {}
