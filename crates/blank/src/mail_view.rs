@@ -825,7 +825,7 @@ impl MailView {
                     .text_color(colors.soft)
                     .child(preview),
             );
-        let inner = div()
+        let content = div()
             .id(("mail-row", id as u64))
             .flex()
             .flex_row()
@@ -835,22 +835,31 @@ impl MailView {
             .px(px(10.0))
             .gap(px(8.0))
             .rounded(px(CORNER_CONTROL))
+            .overflow_hidden()
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.select_thread(id, cx)))
             .when(selected, |this| this.bg(colors.pick))
             .when(!selected, |this| {
                 this.hover(move |style| style.bg(colors.hover))
             })
+            .child(dot)
+            .child(text);
+        let inner = div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .when(!selected && !next_selected, |this| {
                 this.border_b_1().border_color(colors.line)
             })
-            .child(dot)
-            .child(text);
+            .child(content);
         Some(
             div()
                 .flex()
                 .flex_row()
                 .flex_none()
+                .w_full()
                 .h(px(ROW_HEIGHT))
                 .px(px(8.0))
                 .child(inner)
@@ -1061,6 +1070,7 @@ impl Render for MailView {
                     .flex_none()
                     .w(px(LIST_WIDTH))
                     .min_h_0()
+                    .overflow_hidden()
                     .border_r_1()
                     .border_color(colors.line)
                     .child(header)
