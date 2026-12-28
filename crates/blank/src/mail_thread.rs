@@ -13,7 +13,7 @@ use gpui::{
     div, prelude::*, px,
 };
 
-use crate::mail_thread_format::{recipient_summary, sender_name, time_text};
+use crate::mail_thread_format::{recipient_rows, recipient_summary, sender_name, time_text};
 use crate::mail_thread_text::MailText;
 use crate::store::Store;
 
@@ -40,10 +40,12 @@ struct ShownThread {
 
 /// One email of a loaded thread with what the thread shows beside its text.
 struct ShownMessage {
+    message: MailMessage,
     text_view: Entity<MailText>,
     sender: String,
     recipients: String,
     time: String,
+    recipients_expanded: bool,
 }
 
 /// One thread with all its emails.
@@ -141,6 +143,18 @@ impl MailThreadView {
         }
     }
 
+    /// Shows or hides everybody on the email at `index`.
+    fn toggle_recipients(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(message) = self
+            .thread
+            .as_mut()
+            .and_then(|thread| thread.messages.get_mut(index))
+        {
+            message.recipients_expanded = !message.recipients_expanded;
+            cx.notify();
+        }
+    }
+
     /// Reads the thread with `id` from the server.
     fn fetch(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else {
@@ -205,6 +219,8 @@ impl MailThreadView {
                     recipients: recipient_summary(&message, &own),
                     time: time_text(message.time, now),
                     text_view,
+                    message,
+                    recipients_expanded: false,
                 }
             })
             .collect();
@@ -259,6 +275,19 @@ impl Render for MailThreadView {
                 if index > 0 {
                     content = content.child(div().w_full().h(px(1.0)).bg(colors.line).my(px(16.0)));
                 }
+                let summary = div()
+                    .id(("mail-recipients", message.message.id as usize))
+                    .min_w_0()
+                    .text_body()
+                    .text_color(colors.soft)
+                    .when(!message.recipients.is_empty(), |this| {
+                        this.cursor_pointer()
+                            .hover(move |style| style.text_color(colors.ink))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toggle_recipients(index, cx);
+                            }))
+                    })
+                    .child(message.recipients.clone());
                 let meta = div()
                     .flex()
                     .flex_row()
@@ -271,13 +300,7 @@ impl Render for MailThreadView {
                             .text_color(colors.ink)
                             .child(message.sender.clone()),
                     )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_body()
-                            .text_color(colors.soft)
-                            .child(message.recipients.clone()),
-                    )
+                    .child(summary)
                     .child(div().flex_1())
                     .child(
                         div()
@@ -286,14 +309,37 @@ impl Render for MailThreadView {
                             .text_color(colors.soft)
                             .child(message.time.clone()),
                     );
-                content = content.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .w_full()
-                        .child(meta)
-                        .child(div().mt(px(8.0)).child(message.text_view.clone())),
-                );
+                let mut body = div().flex().flex_col().w_full().child(meta);
+                if message.recipients_expanded {
+                    let mut people = div().flex().flex_col().gap(px(3.0)).pt(px(6.0));
+                    for (label, words) in recipient_rows(&message.message) {
+                        people = people.child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_baseline()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(26.0))
+                                        .text_meta()
+                                        .text_color(colors.soft)
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .text_body()
+                                        .text_color(colors.ink)
+                                        .child(words),
+                                ),
+                        );
+                    }
+                    body = body.child(people);
+                }
+                content =
+                    content.child(body.child(div().mt(px(8.0)).child(message.text_view.clone())));
             }
         }
         div()
