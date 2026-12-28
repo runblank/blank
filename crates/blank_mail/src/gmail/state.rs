@@ -144,3 +144,32 @@ fn zigzag(value: i64) -> u64 {
 fn unzigzag(value: u64) -> i64 {
     ((value >> 1) as i64) ^ -((value & 1) as i64)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_known_map_survives_the_round_trip() {
+        let mut known = BTreeMap::new();
+        known.insert(
+            4,
+            Known {
+                msgid: 1_278_455_344_230_334_865,
+                read: true,
+                folder: Folder::Inbox,
+            },
+        );
+        known.insert(
+            9,
+            Known {
+                msgid: 1_278_455_344_230_399_999,
+                read: false,
+                folder: Folder::Archive,
+            },
+        );
+        let text = State::encode_known(&known);
+        assert_eq!(State::decode_known(&text), Some(known));
+        assert_eq!(State::decode_known(""), Some(BTreeMap::new()));
+    }
+}
