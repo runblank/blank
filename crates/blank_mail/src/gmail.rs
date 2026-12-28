@@ -17,9 +17,9 @@ use tokio_native_tls::{
     native_tls::{Certificate, TlsConnector as NativeTlsConnector},
 };
 
-use crate::{Batch, BoxFuture, Error, Outgoing, Place, Provider, Sent};
+use crate::{Batch, BoxFuture, Error, Folder, Outgoing, Place, Provider, Sent};
 
-use self::read::{Meta, build_email, fetch_body, fetch_metadata, folder_of, unquote};
+use self::read::{Meta, fetch_emails, fetch_metadata, folder_of, unquote};
 use self::state::{First, Known, State, VERSION};
 
 const IMAP_HOST: &str = "imap.gmail.com";
@@ -28,9 +28,9 @@ const SMTP_HOST: &str = "smtp.gmail.com";
 const SMTP_PORT: u16 = 465;
 
 /// How many emails one batch carries.
-const MAX_BATCH: usize = 25;
+const MAX_BATCH: usize = 200;
 /// How many UIDs one fetch looks through while filling a batch.
-const UID_WINDOW: u32 = 128;
+const UID_WINDOW: u32 = 200;
 /// How long a kept mail connection is used again without a fresh sign-in.
 const CONNECTION_IDLE: Duration = Duration::from_secs(25 * 60);
 
@@ -343,6 +343,7 @@ impl Gmail {
                 .into_iter()
                 .map(|meta| (meta.uid, meta))
                 .collect();
+            let mut to_emit: Vec<(Meta, Folder)> = Vec::new();
             for uid in new_uids {
                 let Some(meta) = by_uid.remove(&uid) else {
                     continue;
@@ -364,25 +365,24 @@ impl Gmail {
                 let Some(folder) = folder else {
                     continue;
                 };
-                if emails.len() >= MAX_BATCH {
+                if emails.len() + to_emit.len() >= MAX_BATCH {
                     new_done = false;
                     break;
                 }
-                let raw = fetch_body(session, meta.uid).await?;
-                emails.push(build_email(
-                    raw.as_deref(),
-                    &meta,
-                    selected.uidvalidity,
-                    folder,
-                ));
-                known.insert(
-                    uid,
-                    Known {
-                        msgid: meta.msgid,
-                        read: meta.is_read(),
-                        folder,
-                    },
-                );
+                to_emit.push((meta, folder));
+            }
+            if !to_emit.is_empty() {
+                emails.extend(fetch_emails(session, &to_emit, selected.uidvalidity).await?);
+                for (meta, folder) in &to_emit {
+                    known.insert(
+                        meta.uid,
+                        Known {
+                            msgid: meta.msgid,
+                            read: meta.is_read(),
+                            folder: *folder,
+                        },
+                    );
+                }
             }
         }
         let mut changed_done = true;
@@ -390,29 +390,16 @@ impl Gmail {
             let set = format!("1:{}", old_uidnext - 1);
             let mut metas = fetch_metadata(session, &set, Some(state.modseq)).await?;
             metas.sort_by_key(|meta| (meta.modseq.unwrap_or(0), meta.uid));
+            let mut to_emit: Vec<(Meta, Folder)> = Vec::new();
             for meta in metas {
                 let folder = folder_of(&meta);
                 let Some(entry) = known.get(&meta.uid).copied() else {
                     if let Some(folder) = folder {
-                        if emails.len() >= MAX_BATCH {
+                        if emails.len() + to_emit.len() >= MAX_BATCH {
                             changed_done = false;
                             break;
                         }
-                        let raw = fetch_body(session, meta.uid).await?;
-                        emails.push(build_email(
-                            raw.as_deref(),
-                            &meta,
-                            selected.uidvalidity,
-                            folder,
-                        ));
-                        known.insert(
-                            meta.uid,
-                            Known {
-                                msgid: meta.msgid,
-                                read: meta.is_read(),
-                                folder,
-                            },
-                        );
+                        to_emit.push((meta, folder));
                     }
                     continue;
                 };
@@ -423,26 +410,25 @@ impl Gmail {
                     }
                     Some(folder) if entry.read == meta.is_read() && entry.folder == folder => {}
                     Some(folder) => {
-                        if emails.len() >= MAX_BATCH {
+                        if emails.len() + to_emit.len() >= MAX_BATCH {
                             changed_done = false;
                             break;
                         }
-                        let raw = fetch_body(session, meta.uid).await?;
-                        emails.push(build_email(
-                            raw.as_deref(),
-                            &meta,
-                            selected.uidvalidity,
-                            folder,
-                        ));
-                        known.insert(
-                            meta.uid,
-                            Known {
-                                msgid: meta.msgid,
-                                read: meta.is_read(),
-                                folder,
-                            },
-                        );
+                        to_emit.push((meta, folder));
                     }
+                }
+            }
+            if !to_emit.is_empty() {
+                emails.extend(fetch_emails(session, &to_emit, selected.uidvalidity).await?);
+                for (meta, folder) in &to_emit {
+                    known.insert(
+                        meta.uid,
+                        Known {
+                            msgid: meta.msgid,
+                            read: meta.is_read(),
+                            folder: *folder,
+                        },
+                    );
                 }
             }
         }
@@ -603,24 +589,18 @@ impl Gmail {
                 UID_WINDOW
             };
         }
-        let mut emails = Vec::new();
-        for meta in &metas {
-            let Some(folder) = folder_of(meta) else {
-                continue;
-            };
-            let raw = fetch_body(session, meta.uid).await?;
-            emails.push(build_email(
-                raw.as_deref(),
-                meta,
-                selected.uidvalidity,
-                folder,
-            ));
+        let items: Vec<(Meta, Folder)> = metas
+            .into_iter()
+            .filter_map(|meta| folder_of(&meta).map(|folder| (meta, folder)))
+            .collect();
+        let emails = fetch_emails(session, &items, selected.uidvalidity).await?;
+        for (meta, folder) in &items {
             known.insert(
                 meta.uid,
                 Known {
                     msgid: meta.msgid,
                     read: meta.is_read(),
-                    folder,
+                    folder: *folder,
                 },
             );
         }
