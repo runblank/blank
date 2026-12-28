@@ -149,12 +149,32 @@ impl Gmail {
 
 fn map_login(err: async_imap::error::Error) -> Error {
     match err {
+        async_imap::error::Error::No(info) if refused_for_now(&info) => Error::Unreachable,
         async_imap::error::Error::No(_) => Error::Refused,
         async_imap::error::Error::Io(_) | async_imap::error::Error::ConnectionLost => {
             Error::Unreachable
         }
         _ => Error::Other("the mail server refused the sign-in".to_string()),
     }
+}
+
+/// Whether Gmail turned the sign-in away for a while rather than for a bad password.
+fn refused_for_now(info: &str) -> bool {
+    let lower = info.to_ascii_lowercase();
+    [
+        "[unavailable]",
+        "[inuse]",
+        "[limit]",
+        "too many simultaneous connections",
+        "[overquota]",
+        "bandwidth",
+        "temporarily",
+        "try again later",
+        "rate limit",
+        "throttl",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
 }
 
 fn map_imap(err: async_imap::error::Error) -> Error {
