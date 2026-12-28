@@ -27,6 +27,7 @@ pub mod look;
 pub mod mail_connect;
 pub mod mail_thread;
 pub mod mail_thread_format;
+pub mod mail_thread_text;
 pub mod mail_view;
 pub mod mail_write;
 pub mod moving;
