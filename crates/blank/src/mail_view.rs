@@ -5,12 +5,15 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use blank_protocol::{MailFolder, MailThreadLine, MailThreadPage, MailThreadsOf, Mailbox};
+use blank_protocol::{
+    MailFolder, MailMarkReadOf, MailThreadLine, MailThreadPage, MailThreadsOf, Mailbox,
+};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles, icons, sizes::CORNER_CONTROL};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, ScrollEvent, Task,
-    UniformListScrollHandle, Window, div, point, prelude::*, px, uniform_list,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, ScrollEvent,
+    ScrollStrategy, Task, UniformListScrollHandle, Window, div, point, prelude::*, px,
+    uniform_list,
 };
 
 use crate::mail_list_text::{people_line, thread_time};
@@ -391,9 +394,42 @@ impl MailView {
         cx.emit(MailViewEvent::Write(MailDraft::default()));
     }
 
+    /// Chooses the thread with `id`, marks it read and shows it on the right.
+    fn select_thread(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(index) = self.threads.iter().position(|line| line.id == id) else {
+            return;
+        };
+        if self.selected == Some(id) {
+            return;
+        }
+        self.selected = Some(id);
+        let was_unread = self.threads.get(index).is_some_and(|line| line.unread);
+        if was_unread {
+            self.threads[index].unread = false;
+            if let Some(store) = self.store.clone()
+                && let Some(task) = store.read(cx).mail_mark_read(
+                    MailMarkReadOf {
+                        threads: vec![id],
+                        read: true,
+                    },
+                    cx,
+                )
+            {
+                cx.spawn(async move |_this, _cx| {
+                    let _ = task.await;
+                })
+                .detach();
+            }
+        }
+        self.thread.update(cx, |thread, cx| thread.show(id, cx));
+        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
     /// One line of the thread list.
     fn render_row(&self, index: usize, now: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
         let line = self.threads.get(index)?;
+        let id = line.id;
         let colors = cx.theme().colors;
         let selected = self.selected == Some(line.id);
         let next_selected = self
@@ -474,7 +510,7 @@ impl MailView {
                     .child(preview),
             );
         let inner = div()
-            .id(("mail-row", line.id as u64))
+            .id(("mail-row", id as u64))
             .flex()
             .flex_row()
             .flex_1()
@@ -483,6 +519,8 @@ impl MailView {
             .px(px(10.0))
             .gap(px(8.0))
             .rounded(px(CORNER_CONTROL))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.select_thread(id, cx)))
             .when(selected, |this| this.bg(colors.pick))
             .when(!selected, |this| {
                 this.hover(move |style| style.bg(colors.hover))
