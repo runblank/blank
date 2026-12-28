@@ -121,6 +121,8 @@ pub struct Outgoing {
     pub in_reply_to: Option<String>,
     /// The References header of a reply, its identifiers in angle brackets.
     pub references: Option<String>,
+    /// The provider's own id of the email this one replies to.
+    pub reply_to: Option<String>,
 }
 
 /// Where the provider put an email that was sent.
