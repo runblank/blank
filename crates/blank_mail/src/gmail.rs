@@ -3,13 +3,15 @@
 use std::{
     collections::{BTreeMap, HashSet},
     fmt,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 use async_imap::{
     Client, Session,
     imap_proto::{MailboxDatum, NameAttribute, Response, Status},
 };
-use tokio::net::TcpStream;
+use tokio::{net::TcpStream, sync::Mutex};
 use tokio_native_tls::{
     TlsConnector, TlsStream,
     native_tls::{Certificate, TlsConnector as NativeTlsConnector},
@@ -29,6 +31,8 @@ const SMTP_PORT: u16 = 465;
 const MAX_BATCH: usize = 25;
 /// How many UIDs one fetch looks through while filling a batch.
 const UID_WINDOW: u32 = 128;
+/// How long a kept mail connection is used again without a fresh sign-in.
+const CONNECTION_IDLE: Duration = Duration::from_secs(25 * 60);
 
 mod manage;
 mod read;
@@ -47,6 +51,13 @@ struct Selected {
     exists: u32,
 }
 
+/// One open sign-in, kept so batches do not sign in again for every batch.
+struct Connection {
+    session: ImapSession,
+    all_mail: String,
+    last_used: Instant,
+}
+
 /// One person's Gmail mailbox, reached with their address and an app password.
 #[derive(Clone)]
 pub struct Gmail {
@@ -57,6 +68,7 @@ pub struct Gmail {
     smtp_host: String,
     smtp_port: u16,
     root_certificate: Option<Vec<u8>>,
+    connection: Arc<Mutex<Option<Connection>>>,
 }
 
 impl fmt::Debug for Gmail {
@@ -102,6 +114,7 @@ impl Gmail {
             smtp_host: smtp.0.to_string(),
             smtp_port: smtp.1,
             root_certificate: root_certificate.map(|bytes| bytes.to_vec()),
+            connection: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -224,14 +237,8 @@ async fn find_special(
     Ok(found.unwrap_or_else(|| fallback.to_string()))
 }
 
-async fn select_all(session: &mut ImapSession) -> Result<Selected, Error> {
-    let name = find_special(
-        session,
-        |attr| matches!(attr, NameAttribute::All),
-        "[Gmail]/All Mail",
-    )
-    .await?;
-    let mailbox = session.select_condstore(&name).await.map_err(map_imap)?;
+async fn select_named(session: &mut ImapSession, name: &str) -> Result<Selected, Error> {
+    let mailbox = session.select_condstore(name).await.map_err(map_imap)?;
     let uidvalidity = mailbox
         .uid_validity
         .ok_or_else(|| Error::Other("the mailbox gave no numbering".to_string()))?;
@@ -241,6 +248,16 @@ async fn select_all(session: &mut ImapSession) -> Result<Selected, Error> {
         highest_modseq: mailbox.highest_modseq.unwrap_or(0),
         exists: mailbox.exists,
     })
+}
+
+async fn select_all(session: &mut ImapSession) -> Result<Selected, Error> {
+    let name = find_special(
+        session,
+        |attr| matches!(attr, NameAttribute::All),
+        "[Gmail]/All Mail",
+    )
+    .await?;
+    select_named(session, &name).await
 }
 
 fn read_place(place: Option<&Place>) -> Result<Option<State>, Error> {
@@ -441,7 +458,6 @@ impl Gmail {
             serde_json::to_value(&state)
                 .map_err(|_| Error::Other("the mail place could not be kept".to_string()))?,
         );
-        let _ = session.logout().await;
         Ok(Batch {
             emails,
             gone,
@@ -453,14 +469,69 @@ impl Gmail {
 
     async fn changes_at(&self, place: Option<&Place>) -> Result<Batch, Error> {
         let stored = read_place(place)?;
-        let mut session = self.connect_imap().await?;
-        let selected = select_all(&mut session).await?;
-        if let Some(state) = &stored
+        let mut guard = self.connection.lock().await;
+        let stood = guard
+            .as_ref()
+            .is_some_and(|conn| conn.last_used.elapsed() >= CONNECTION_IDLE);
+        if stood {
+            *guard = None;
+        }
+        loop {
+            let opened = guard.is_none();
+            if opened {
+                let mut session = self.connect_imap().await?;
+                let all_mail = find_special(
+                    &mut session,
+                    |attr| matches!(attr, NameAttribute::All),
+                    "[Gmail]/All Mail",
+                )
+                .await?;
+                *guard = Some(Connection {
+                    session,
+                    all_mail,
+                    last_used: Instant::now(),
+                });
+            }
+            let result = {
+                let Some(conn) = guard.as_mut() else {
+                    return Err(Error::Other(
+                        "the mail connection could not be kept".to_string(),
+                    ));
+                };
+                self.changes_on(conn, stored.as_ref()).await
+            };
+            match result {
+                Ok(batch) => {
+                    if let Some(conn) = guard.as_mut() {
+                        conn.last_used = Instant::now();
+                    }
+                    return Ok(batch);
+                }
+                Err(Error::Unreachable) => {
+                    *guard = None;
+                    if opened {
+                        return Err(Error::Unreachable);
+                    }
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    async fn changes_on(
+        &self,
+        conn: &mut Connection,
+        stored: Option<&State>,
+    ) -> Result<Batch, Error> {
+        let all_mail = conn.all_mail.clone();
+        let session = &mut conn.session;
+        let selected = select_named(session, &all_mail).await?;
+        if let Some(state) = stored
             && state.uidvalidity != selected.uidvalidity
         {
             return Err(Error::PlaceTooOld);
         }
-        if let Some(state) = &stored
+        if let Some(state) = stored
             && state.first.is_none()
             && state.uidnext == selected.uidnext
             && state.modseq == selected.highest_modseq
@@ -470,7 +541,6 @@ impl Gmail {
                 serde_json::to_value(state)
                     .map_err(|_| Error::Other("the mail place could not be kept".to_string()))?,
             );
-            let _ = session.logout().await;
             return Ok(Batch {
                 emails: Vec::new(),
                 gone: Vec::new(),
@@ -479,7 +549,7 @@ impl Gmail {
                 total: state.total,
             });
         }
-        let mut state = match stored {
+        let mut state = match stored.cloned() {
             None => State {
                 version: VERSION,
                 uidvalidity: selected.uidvalidity,
@@ -495,7 +565,7 @@ impl Gmail {
                 total: Some(u64::from(selected.exists)),
             },
             Some(state) if state.first.is_none() => {
-                return self.incremental(&mut session, &selected, state).await;
+                return self.incremental(session, &selected, state).await;
             }
             Some(state) => state,
         };
@@ -510,7 +580,7 @@ impl Gmail {
             } else {
                 format!("{low}:{cursor}")
             };
-            let mut found = fetch_metadata(&mut session, &set, None).await?;
+            let mut found = fetch_metadata(session, &set, None).await?;
             found.retain(|meta| meta.uid >= low && meta.uid <= cursor);
             found.sort_by_key(|meta| std::cmp::Reverse(meta.uid));
             let empty = found.is_empty();
@@ -536,7 +606,7 @@ impl Gmail {
             let Some(folder) = folder_of(meta) else {
                 continue;
             };
-            let raw = fetch_body(&mut session, meta.uid).await?;
+            let raw = fetch_body(session, meta.uid).await?;
             emails.push(build_email(
                 raw.as_deref(),
                 meta,
@@ -567,7 +637,6 @@ impl Gmail {
             serde_json::to_value(&state)
                 .map_err(|_| Error::Other("the mail place could not be kept".to_string()))?,
         );
-        let _ = session.logout().await;
         Ok(Batch {
             emails,
             gone: Vec::new(),
