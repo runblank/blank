@@ -6,8 +6,8 @@ use std::{
 };
 
 use blank_protocol::{
-    MailAttachmentOf, MailDeleteOf, MailKind, MailMarkReadOf, MailMessage, MailThreadFound,
-    MailThreadOf, Mailbox,
+    MailAttachmentOf, MailBeside, MailDeleteOf, MailKind, MailMarkReadOf, MailMessage,
+    MailThreadFound, MailThreadOf, Mailbox,
 };
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, Scrollbar, TextStyles, Toast, ToastHolder, ToastTone, TooltipExt, icons};
@@ -16,6 +16,7 @@ use gpui::{
     div, prelude::*, px,
 };
 
+use crate::mail_beside::MailBesideView;
 use crate::mail_thread_format::{
     attachment_size, decode_base64, has_more_than_one_other, quoted_start, recipient_rows,
     recipient_summary, safe_file_name, sender_name, time_text,
@@ -87,11 +88,17 @@ pub struct MailThreadView {
     deleting: bool,
     /// The attachments whose bytes are being fetched for saving.
     saving: HashSet<i64>,
+    /// What stands beside the thread for the AI.
+    beside: Entity<MailBesideView>,
+    /// Tells the thread when the column beside it changes what it shows.
+    _beside_observation: Subscription,
 }
 
 impl MailThreadView {
     /// A thread view that shows nothing yet.
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let beside = cx.new(MailBesideView::new);
+        let beside_observation = cx.observe(&beside, |_, _, cx| cx.notify());
         Self {
             store: None,
             preview_mailbox: None,
@@ -107,6 +114,8 @@ impl MailThreadView {
             next_toast: 0,
             deleting: false,
             saving: HashSet::new(),
+            beside,
+            _beside_observation: beside_observation,
         }
     }
 
@@ -114,6 +123,8 @@ impl MailThreadView {
     pub fn set_store(&mut self, store: Entity<Store>, cx: &mut Context<Self>) {
         if self.store.as_ref() != Some(&store) {
             self.store = Some(store.clone());
+            self.beside
+                .update(cx, |beside, cx| beside.set_store(store.clone(), cx));
             self.seen_mailbox = store.read(cx).mailbox().cloned();
             self.observation = Some(cx.observe(&store, |this, store, cx| {
                 let mailbox = store.read(cx).mailbox().cloned();
@@ -142,6 +153,7 @@ impl MailThreadView {
         self.thread = None;
         self.asking = None;
         self.read_marked = None;
+        self.beside.update(cx, |beside, cx| beside.show(thread, cx));
         if self.store.is_some() {
             self.fetch(thread, cx);
         }
@@ -187,8 +199,16 @@ impl MailThreadView {
         };
         self.preview_mailbox = Some(mailbox);
         self.thread = Some(build_thread(found, &own, cx, HashMap::new()));
+        self.beside.update(cx, |beside, cx| beside.clear(cx));
         self.scroll.scroll_to_bottom();
         cx.notify();
+    }
+
+    /// Shows what stands beside a previewed thread, for pictures of the screen.
+    pub fn preview_beside(&mut self, beside: MailBeside, ai_ready: bool, cx: &mut Context<Self>) {
+        let thread = self.thread_id.unwrap_or(0);
+        self.beside
+            .update(cx, |view, cx| view.preview(thread, beside, ai_ready, cx));
     }
 
     /// Shows the quoted earlier emails of the email at `index`.
@@ -260,6 +280,7 @@ impl MailThreadView {
                             this.thread = None;
                             this.asking = None;
                             this.load_seq += 1;
+                            this.beside.update(cx, |beside, cx| beside.clear(cx));
                         }
                         this.say(words, ToastTone::Good, cx);
                         cx.emit(MailThreadEvent::Deleted);
@@ -429,6 +450,7 @@ impl MailThreadView {
                 self.asking = None;
                 self.read_marked = None;
                 self.load_seq += 1;
+                self.beside.update(cx, |beside, cx| beside.clear(cx));
                 cx.notify();
             }
             None => {}
@@ -730,14 +752,9 @@ impl Render for MailThreadView {
                                     )),
                             ),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(318.0))
-                            .h_full()
-                            .border_l_1()
-                            .border_color(colors.line),
-                    ),
+                    .when(self.beside.read(cx).visible(cx), |this| {
+                        this.child(self.beside.clone())
+                    }),
             )
     }
 }

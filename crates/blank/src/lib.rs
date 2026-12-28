@@ -24,6 +24,7 @@ pub mod list_form;
 pub mod list_select;
 pub mod list_tiles;
 pub mod look;
+pub mod mail_beside;
 pub mod mail_connect;
 pub mod mail_list_text;
 pub mod mail_thread;
