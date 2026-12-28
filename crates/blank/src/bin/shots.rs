@@ -560,6 +560,42 @@ mod macos {
                 26 * 3600,
                 false,
             ),
+            (
+                4,
+                "Miller Supplies",
+                "orders@ironwoodstorage.test",
+                "Order 88",
+                "Your tiles will arrive on January 5.",
+                5 * 86_400,
+                false,
+            ),
+            (
+                5,
+                "Harbor Cafe",
+                "hello@harborcafe.test",
+                "Gutter repair",
+                "Sounds good. Any day next week works.",
+                9 * 86_400,
+                false,
+            ),
+            (
+                6,
+                "Oak Street School",
+                "office@oakstreetschool.test",
+                "Gym roof",
+                "We will confirm the date after the board meets.",
+                12 * 86_400,
+                false,
+            ),
+            (
+                7,
+                "City News",
+                "news@citynews.test",
+                "This week in the city",
+                "Road works, markets and what is on this week in the city.",
+                14 * 86_400,
+                false,
+            ),
         ];
         rows.into_iter()
             .map(
@@ -618,6 +654,21 @@ mod macos {
             lines,
             7,
             Some(1),
+        )
+    }
+
+    fn mail_getting(_window: &mut Window, cx: &mut App) -> AnyView {
+        let lines = sample_mail_lines(mail_now());
+        mail_scene(
+            cx,
+            sample_mailbox(MailStanding::Fetching {
+                fetched: 1_240,
+                total: Some(8_300),
+            }),
+            MailFolder::Inbox,
+            lines,
+            8_300,
+            None,
         )
     }
 
@@ -12052,6 +12103,12 @@ mod macos {
                 name: "mail-inbox",
                 size: (1440.0, 900.0),
                 build: mail_inbox,
+                hover: None,
+            },
+            Scene {
+                name: "mail-getting",
+                size: (1440.0, 900.0),
+                build: mail_getting,
                 hover: None,
             },
             Scene {
