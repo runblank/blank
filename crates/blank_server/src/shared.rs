@@ -105,6 +105,86 @@ enum Workspace {
     Closed,
 }
 
+/// How a reading made by the AI stands, as its tools leave it.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadingOutcome {
+    /// The reading has not ended yet.
+    Open,
+    /// A suggestion waits on Today with this id.
+    Suggested(i64),
+    /// No change is needed.
+    Nothing,
+}
+
+/// What a reading's pass to the tools carries besides the secret: the thread it reads and
+/// what its tools have done so far.
+#[allow(dead_code)]
+#[derive(Clone)]
+pub(crate) struct ReadingPassInfo {
+    /// The login whose mailbox is read.
+    pub(crate) person: String,
+    /// The thread being read.
+    pub(crate) thread_id: i64,
+    /// The fingerprints of every email in the thread.
+    pub(crate) fingerprints: Vec<String>,
+    /// An address to add to a record, when the button asked for one.
+    pub(crate) add: Option<String>,
+    state: Arc<Mutex<ReadingToolState>>,
+}
+
+#[allow(dead_code)]
+struct ReadingToolState {
+    outcome: ReadingOutcome,
+    /// The logins whose windows are to read Today again.
+    tell: Vec<String>,
+}
+
+#[allow(dead_code)]
+impl ReadingPassInfo {
+    fn add_tell(&self, people: impl IntoIterator<Item = String>) {
+        let mut state = self.state.lock().unwrap();
+        for person in people {
+            if !state.tell.contains(&person) {
+                state.tell.push(person);
+            }
+        }
+    }
+
+    /// Notes the suggestion the reading made, and who is to hear of it.
+    pub(crate) fn suggested(&self, id: i64, people: impl IntoIterator<Item = String>) {
+        self.add_tell(people);
+        self.state.lock().unwrap().outcome = ReadingOutcome::Suggested(id);
+    }
+
+    /// Notes that the reading needed no change, and who is to hear of it.
+    pub(crate) fn nothing(&self, people: impl IntoIterator<Item = String>) {
+        self.add_tell(people);
+        self.state.lock().unwrap().outcome = ReadingOutcome::Nothing;
+    }
+
+    /// Notes that nothing could be suggested, unless a suggestion already stands.
+    pub(crate) fn nothing_unless_suggested(&self) {
+        let mut state = self.state.lock().unwrap();
+        if state.outcome == ReadingOutcome::Open {
+            state.outcome = ReadingOutcome::Nothing;
+        }
+    }
+
+    /// How the reading stands now and who is to hear of it.
+    pub(crate) fn outcome(&self) -> (ReadingOutcome, Vec<String>) {
+        let state = self.state.lock().unwrap();
+        (state.outcome, state.tell.clone())
+    }
+}
+
+/// A reading's pass to Blank's tools, which ends when it is closed or dropped by its holder.
+#[allow(dead_code)]
+pub(crate) struct ReadingPass {
+    pub(crate) secret: String,
+    pub(crate) info: ReadingPassInfo,
+}
+
 /// One session's pass to Blank's tools.
 struct ToolPass {
     /// What the session shows to be let in.
@@ -115,6 +195,8 @@ struct ToolPass {
     agent: String,
     /// The turn the session works on. The tools can be used only while there is one.
     turn: Option<i64>,
+    /// What this pass is for when it belongs to a reading, rather than a request.
+    reading: Option<ReadingPassInfo>,
 }
 
 /// How setting the AI up stands, as the server keeps it.
@@ -216,6 +298,8 @@ pub(crate) struct Shared {
     pub(crate) mail: crate::mail::Runners,
     /// The one worker that reads threads for the AI.
     pub(crate) mail_readings: crate::mail_readings::Worker,
+    /// Where a session with an AI reaches Blank's tools, once the server listens.
+    tools_url: Mutex<Option<String>>,
 }
 
 impl Shared {
@@ -283,6 +367,7 @@ impl Shared {
             copy_problem: Mutex::new(None),
             mail: crate::mail::Runners::new(),
             mail_readings: crate::mail_readings::Worker::new(),
+            tools_url: Mutex::new(None),
         }
     }
 
@@ -1701,18 +1786,68 @@ impl Shared {
     /// Makes a pass to Blank's tools for one session working for `login` with the AI named
     /// `agent`, and gives the secret the session shows. The pass stands for no turn yet.
     pub(crate) fn open_tools_for(&self, login: &str, agent: &str) -> String {
-        let secret: String = rand::rng()
-            .sample_iter(&Alphanumeric)
-            .take(32)
-            .map(char::from)
-            .collect();
+        let secret = tools_secret();
         self.tool_passes.lock().unwrap().push(ToolPass {
             secret: secret.clone(),
             login: login.to_string(),
             agent: agent.to_string(),
             turn: None,
+            reading: None,
         });
         secret
+    }
+
+    /// Makes a pass to Blank's tools for one reading of `thread` in `login`'s mailbox.
+    #[allow(dead_code)]
+    pub(crate) fn open_reading_tools(
+        &self,
+        login: &str,
+        agent: &str,
+        thread_id: i64,
+        fingerprints: Vec<String>,
+        add: Option<String>,
+    ) -> ReadingPass {
+        let secret = tools_secret();
+        let info = ReadingPassInfo {
+            person: login.to_string(),
+            thread_id,
+            fingerprints,
+            add,
+            state: Arc::new(Mutex::new(ReadingToolState {
+                outcome: ReadingOutcome::Open,
+                tell: Vec::new(),
+            })),
+        };
+        self.tool_passes.lock().unwrap().push(ToolPass {
+            secret: secret.clone(),
+            login: login.to_string(),
+            agent: agent.to_string(),
+            turn: None,
+            reading: Some(info.clone()),
+        });
+        ReadingPass { secret, info }
+    }
+
+    /// What a reading's pass to the tools carries, when the pass belongs to a reading.
+    #[allow(dead_code)]
+    pub(crate) fn reading_of_tools(&self, shown: &str) -> Option<ReadingPassInfo> {
+        self.tool_passes
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|pass| same(shown.as_bytes(), pass.secret.as_bytes()))
+            .and_then(|pass| pass.reading.clone())
+    }
+
+    /// Where a session with an AI reaches Blank's tools, once the server listens.
+    #[allow(dead_code)]
+    pub(crate) fn tools_url(&self) -> Option<String> {
+        self.tools_url.lock().unwrap().clone()
+    }
+
+    /// Keeps where a session with an AI reaches Blank's tools.
+    pub(crate) fn set_tools_url(&self, url: String) {
+        *self.tools_url.lock().unwrap() = Some(url);
     }
 
     /// The audit log's name for the AI that holds this pass to Blank's tools.
@@ -1925,6 +2060,15 @@ pub(crate) fn rank(state: TurnState) -> u8 {
         TurnState::Running => 1,
         TurnState::Completed | TurnState::Stopped | TurnState::Failed => 2,
     }
+}
+
+/// A fresh secret a session shows to reach Blank's tools.
+fn tools_secret() -> String {
+    rand::rng()
+        .sample_iter(&Alphanumeric)
+        .take(32)
+        .map(char::from)
+        .collect()
 }
 
 /// Compares two secrets without stopping at the first byte that differs.

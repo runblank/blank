@@ -431,6 +431,7 @@ async fn serve(
     tokio::spawn(watch_the_day(shared.clone()));
     // Where a session with an AI reaches Blank's tools.
     let tools_url = format!("http://{}:{port}{}", Ipv4Addr::LOCALHOST, mcp::PATH);
+    shared.set_tools_url(tools_url.clone());
     tokio::spawn(turns::work(shared.clone(), nudged, tools_url, folder));
     tokio::select! {
         served = axum::serve(listener, routes).into_future() => served.context("serve the app"),

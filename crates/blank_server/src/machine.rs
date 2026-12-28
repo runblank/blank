@@ -294,6 +294,7 @@ pub(crate) async fn serve(
     tracing::info!(?listen, tools_port, "the Blank server is listening");
     tokio::spawn(watch_the_day(shared.clone()));
     let tools_url = format!("http://{}:{tools_port}{}", Ipv4Addr::LOCALHOST, mcp::PATH);
+    shared.set_tools_url(tools_url.clone());
     tokio::spawn(turns::work(shared.clone(), nudged, tools_url, folder));
     let public = axum::serve(public, open).into_future();
     let tools = axum::serve(tools, tools_router).into_future();
