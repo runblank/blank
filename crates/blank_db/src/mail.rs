@@ -462,6 +462,101 @@ impl Database {
         })
     }
 
+    /// The email a reply answers, when it belongs to this person.
+    pub fn mail_reply_source(
+        &self,
+        person: &str,
+        message: i64,
+    ) -> impl Future<Output = anyhow::Result<Option<MailReplySource>>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            type ReplyRow = (i64, String, String, Option<String>, Option<String>);
+            let row: Option<ReplyRow> = sqlx::query_as(
+                "SELECT thread_id, provider_id, provider_thread_id, message_id, \
+                        references_header \
+                   FROM blank_core.mail_messages WHERE person = $1 AND id = $2",
+            )
+            .bind(&person)
+            .bind(message)
+            .fetch_optional(db.core())
+            .await
+            .context("read the email a reply answers")?;
+            Ok(row.map(
+                |(thread_id, provider_id, provider_thread_id, message_id, references)| {
+                    MailReplySource {
+                        thread_id,
+                        provider_id,
+                        provider_thread_id,
+                        message_id,
+                        references,
+                    }
+                },
+            ))
+        })
+    }
+
+    /// The attachments of an email this person forwards, when it belongs to them.
+    pub fn mail_forward_attachments(
+        &self,
+        person: &str,
+        message: i64,
+    ) -> impl Future<Output = anyhow::Result<Option<Vec<MailAttachmentSource>>>> + Send + 'static
+    {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM blank_core.mail_messages \
+                                 WHERE person = $1 AND id = $2)",
+            )
+            .bind(&person)
+            .bind(message)
+            .fetch_one(db.core())
+            .await
+            .context("look for the email to forward")?;
+            if !exists {
+                return Ok(None);
+            }
+            let rows: Vec<(String, String, i64, String)> = sqlx::query_as(
+                "SELECT a.name, a.mime_type, a.size, a.provider::text \
+                   FROM blank_core.mail_attachments a \
+                   JOIN blank_core.mail_messages m ON m.id = a.message_id \
+                  WHERE m.person = $1 AND m.id = $2 ORDER BY a.id",
+            )
+            .bind(&person)
+            .bind(message)
+            .fetch_all(db.core())
+            .await
+            .context("read the attachments of the forwarded email")?;
+            Ok(Some(rows.into_iter().map(attachment_source).collect()))
+        })
+    }
+
+    /// One attachment this person may fetch, when it belongs to them.
+    pub fn mail_attachment_source(
+        &self,
+        person: &str,
+        attachment: i64,
+    ) -> impl Future<Output = anyhow::Result<Option<MailAttachmentSource>>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let row: Option<(String, String, i64, String)> = sqlx::query_as(
+                "SELECT a.name, a.mime_type, a.size, a.provider::text \
+                   FROM blank_core.mail_attachments a \
+                   JOIN blank_core.mail_messages m ON m.id = a.message_id \
+                  WHERE m.person = $1 AND a.id = $2",
+            )
+            .bind(&person)
+            .bind(attachment)
+            .fetch_optional(db.core())
+            .await
+            .context("read one attachment")?;
+            Ok(row.map(attachment_source))
+        })
+    }
+
     /// Marks a person's threads read or unread, and answers whether any email changed.
     pub fn mail_mark_read(
         &self,
@@ -909,6 +1004,16 @@ fn folder_column(folder: MailFolder) -> &'static str {
         MailFolder::Inbox => "inbox_at",
         MailFolder::Sent => "sent_at",
         MailFolder::Archive => "archive_at",
+    }
+}
+
+fn attachment_source(row: (String, String, i64, String)) -> MailAttachmentSource {
+    let (name, mime_type, size, provider) = row;
+    MailAttachmentSource {
+        name,
+        mime_type,
+        size: u64::try_from(size).unwrap_or(0),
+        provider: serde_json::from_str::<Value>(&provider).unwrap_or(Value::Null),
     }
 }
 
