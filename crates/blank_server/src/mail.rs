@@ -850,7 +850,7 @@ pub(crate) async fn answer(
         }
         name if name == call::MailOutlookBegin::NAME => {
             reply::<call::MailOutlookBegin, _, _>(params, |asked: OutlookBegin| async move {
-                connect_outlook_begin(shared, &caller, asked).await
+                connect_outlook_begin(&caller, asked).await
             })
             .await
         }
@@ -1096,20 +1096,10 @@ async fn finish_connect(
     })
 }
 
-/// The mailbox address and refresh token Microsoft's sign-in gave.
-struct OutlookConnected {
-    address: String,
-    refresh: String,
-}
-
 /// Begins connecting an Outlook mailbox, answering where the browser should go.
-async fn connect_outlook_begin(
-    _shared: &Arc<Shared>,
-    caller: &Caller,
-    asked: OutlookBegin,
-) -> Result<MailUrl, Failure> {
+async fn connect_outlook_begin(caller: &Caller, asked: OutlookBegin) -> Result<MailUrl, Failure> {
     let (person, _db) = mail_person(caller)?;
-    let url = outlook_sign_in_begin(person.login(), &asked.redirect)
+    let url = crate::mail_outlook::begin(person.login(), &asked.redirect)
         .await
         .map_err(|why| {
             tracing::warn!(?why, "an Outlook sign-in could not begin");
@@ -1129,7 +1119,7 @@ async fn connect_outlook_finish(
 ) -> Result<MailConnect, Failure> {
     let (person, db) = mail_person(caller)?;
     let login = person.login().to_string();
-    let connected = match outlook_sign_in_finish(&login, &asked.state, &asked.code).await {
+    let connected = match crate::mail_outlook::finish(&login, &asked.state, &asked.code).await {
         Ok(connected) => connected,
         Err(why) => return Ok(MailConnect::Failed { why }),
     };
@@ -1138,23 +1128,6 @@ async fn connect_outlook_finish(
         refresh: connected.refresh,
     };
     finish_connect(shared, &db, &login, DbMailKind::Outlook, &address, &secret).await
-}
-
-/// Calls the Outlook sign-in's `begin(login, redirect)`.
-async fn outlook_sign_in_begin(
-    _login: &str,
-    _redirect: &str,
-) -> Result<String, MailConnectFailure> {
-    Err(MailConnectFailure::Other)
-}
-
-/// Calls the Outlook sign-in's `finish(login, state, code)`.
-async fn outlook_sign_in_finish(
-    _login: &str,
-    _state: &str,
-    _code: &str,
-) -> Result<OutlookConnected, MailConnectFailure> {
-    Err(MailConnectFailure::Other)
 }
 
 /// The failure for a mail call that needs a connected mailbox.
