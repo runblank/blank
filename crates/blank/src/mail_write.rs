@@ -1,6 +1,5 @@
 //! The writing window that floats at the bottom right over the app.
 
-#![allow(dead_code, unused_imports)]
 use std::path::PathBuf;
 
 use blank_protocol::{
@@ -1136,8 +1135,69 @@ impl MailWriteView {
 }
 
 impl Render for MailWriteView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        if self.state.is_some() {
+            self.ensure_controls(window, cx);
+            self.take_focus(window, cx);
+        }
+        let Some(state) = self.state.as_ref() else {
+            return div().into_any_element();
+        };
+        let title = if state.draft.forward.is_some() {
+            "Forward"
+        } else if state.draft.reply_to.is_some() {
+            "Reply"
+        } else {
+            "New email"
+        };
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(16.0))
+            .py(px(12.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .child(div().text_name().child(title))
+            .child(
+                Button::new("mail-write-close", "")
+                    .quiet()
+                    .icon_only(icons::X)
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.request_close(cx)),
+                    ),
+            );
+        let confirming = state.confirm.is_some();
+        let inner = if confirming {
+            self.confirm_body(cx)
+        } else {
+            self.write_body(cx)
+        };
         div()
+            .id(("mail-write", cx.entity_id()))
+            .occlude()
+            .key_context("MailWrite")
+            .w(px(WIDTH))
+            .flex()
+            .flex_col()
+            .rounded(px(sizes::CORNER_CONTAINER))
+            .border_1()
+            .border_color(colors.edge)
+            .bg(colors.raise)
+            .shadow(vec![
+                BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
+            ])
+            .text_body()
+            .text_color(colors.ink)
+            .on_drop(cx.listener(Self::files_dropped))
+            .on_action(cx.listener(Self::on_next_focus))
+            .on_action(cx.listener(Self::on_prev_focus))
+            .on_action(cx.listener(Self::on_activate))
+            .on_action(cx.listener(Self::on_dismiss))
+            .child(header)
+            .child(inner)
+            .into_any_element()
     }
 }
 
