@@ -462,7 +462,7 @@ impl Database {
         })
     }
 
-    /// Keeps an email this person just sent in its thread and answers that thread's id.
+    /// Keeps an email this person just sent, in its thread, and answers that thread's id.
     pub fn store_sent_mail(
         &self,
         person: &str,
@@ -555,7 +555,8 @@ async fn lock_account(tx: &mut Transaction<'_, Postgres>, person: &str) -> anyho
         .ok_or_else(|| anyhow::anyhow!("there is no mailbox for this person"))
 }
 
-/// Keeps one email in its thread, giving the thread's id, its earlier thread and whether it changed.
+/// Keeps one email and its attachments in its thread. Gives the thread's id, the thread
+/// the email was in before when it moved, and whether anything changed.
 async fn store_one(
     tx: &mut Transaction<'_, Postgres>,
     person: &str,
@@ -676,10 +677,70 @@ async fn store_one(
     .await
     .context("keep the email")?;
     let old_thread = existing.map(|(_, thread)| thread);
-    if upserted.is_none() && existing.is_none() {
-        anyhow::bail!("the email vanished while it was kept");
+    let wanted: Vec<(String, String, i64, Value)> = email
+        .attachments
+        .iter()
+        .map(|attachment| {
+            (
+                clean(&attachment.name),
+                clean(&attachment.mime_type),
+                i64::try_from(attachment.size).unwrap_or(i64::MAX),
+                attachment.provider.clone(),
+            )
+        })
+        .collect();
+    let replacement = match upserted {
+        Some((message_id,)) => Some(message_id),
+        None => {
+            let (message_id, _) =
+                existing.ok_or_else(|| anyhow::anyhow!("the email vanished while it was kept"))?;
+            let before: Vec<(String, String, i64, String)> = sqlx::query_as(
+                "SELECT name, mime_type, size, provider::text \
+                   FROM blank_core.mail_attachments WHERE message_id = $1 ORDER BY id",
+            )
+            .bind(message_id)
+            .fetch_all(&mut **tx)
+            .await
+            .context("read the email's earlier attachments")?;
+            let before: Vec<(String, String, i64, Value)> = before
+                .into_iter()
+                .map(|(name, mime_type, size, provider)| {
+                    (
+                        name,
+                        mime_type,
+                        size,
+                        serde_json::from_str::<Value>(&provider).unwrap_or(Value::Null),
+                    )
+                })
+                .collect();
+            (before != wanted).then_some(message_id)
+        }
+    };
+    if let Some(message_id) = replacement {
+        sqlx::query("DELETE FROM blank_core.mail_attachments WHERE message_id = $1")
+            .bind(message_id)
+            .execute(&mut **tx)
+            .await
+            .context("take out the email's earlier attachments")?;
+        for (name, mime_type, size, provider) in wanted {
+            sqlx::query(
+                "INSERT INTO blank_core.mail_attachments \
+                     (message_id, name, mime_type, size, provider) \
+                 VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(message_id)
+            .bind(name)
+            .bind(mime_type)
+            .bind(size)
+            .bind(provider)
+            .execute(&mut **tx)
+            .await
+            .context("keep the email's attachment")?;
+        }
+        Ok((thread_id, old_thread, true))
+    } else {
+        Ok((thread_id, old_thread, false))
     }
-    Ok((thread_id, old_thread, upserted.is_some()))
 }
 
 /// Brings the list line of every thread named up to date, and drops threads with no emails.
