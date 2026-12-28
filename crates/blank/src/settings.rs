@@ -136,6 +136,84 @@ fn in_use_label(colors: ThemeColors) -> Div {
     small_label("In use", colors)
 }
 
+/// A part of Settings, in the order the side list shows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsPart {
+    /// The signed-in Blank account.
+    Account,
+    /// The person's mailbox.
+    Email,
+    /// Light or dark.
+    Look,
+    /// The AI and its choices.
+    Ai,
+    /// The plan and payment.
+    Plan,
+    /// The people on a Cloud workspace.
+    People,
+    /// Backups, export and opening a copy.
+    Data,
+    /// Version and updates.
+    About,
+}
+
+impl SettingsPart {
+    /// Every part, in the order the side list shows them.
+    const ALL: [SettingsPart; 8] = [
+        Self::Account,
+        Self::Email,
+        Self::Look,
+        Self::Ai,
+        Self::Plan,
+        Self::People,
+        Self::Data,
+        Self::About,
+    ];
+
+    /// The name the side list and the part's heading show.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Account => "Account",
+            Self::Email => "Email",
+            Self::Look => "Look",
+            Self::Ai => "AI",
+            Self::Plan => "Plan",
+            Self::People => "People",
+            Self::Data => "Your data",
+            Self::About => "About",
+        }
+    }
+}
+
+/// Which part shows: the part asked for when it is here, else the part chosen before while
+/// it is still here, else the first part there is. Returns the part left to open when the
+/// part asked for is not here yet.
+fn resolve_part(
+    visible: &[SettingsPart],
+    chosen: SettingsPart,
+    opening: Option<SettingsPart>,
+) -> (SettingsPart, Option<SettingsPart>) {
+    if let Some(wanted) = opening {
+        if visible.contains(&wanted) {
+            return (wanted, None);
+        }
+        let shown = if visible.contains(&chosen) {
+            chosen
+        } else {
+            visible.first().copied().unwrap_or(SettingsPart::About)
+        };
+        return (shown, Some(wanted));
+    }
+    if visible.contains(&chosen) {
+        (chosen, None)
+    } else {
+        (
+            visible.first().copied().unwrap_or(SettingsPart::About),
+            None,
+        )
+    }
+}
+
 /// The choices an AI offers and the ones a person chose, as the server sent them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SettingsChoices {
@@ -319,6 +397,10 @@ enum RowMark {
 pub struct SettingsView {
     /// The name of the place the back link returns to.
     back: SharedString,
+    /// The part shown on the right.
+    shown_part: SettingsPart,
+    /// The part Settings was opened on, while it waits to show.
+    opening: Option<SettingsPart>,
     values: SettingsValues,
     scroll: ScrollHandle,
     /// The server's choices for the AI, once they have been read.
@@ -413,6 +495,8 @@ impl SettingsView {
         let toasts = cx.new(ToastHolder::new);
         Self {
             back: back.into(),
+            shown_part: SettingsPart::Account,
+            opening: None,
             values: SettingsValues {
                 prices: None,
                 connected: false,
@@ -461,12 +545,70 @@ impl SettingsView {
         }
     }
 
+    /// Whether `part` has something to show for this person now.
+    fn part_available(&self, part: SettingsPart) -> bool {
+        match part {
+            SettingsPart::Account => self.values.account.is_some(),
+            SettingsPart::Email => {
+                matches!(&self.mail, Some(Mailbox::Connected { .. } | Mailbox::None))
+            }
+            SettingsPart::Look | SettingsPart::Ai | SettingsPart::About => true,
+            SettingsPart::Plan => {
+                if self.cloud.on_cloud() {
+                    self.cloud.is_owner()
+                } else if self.paid_cloud {
+                    self.cloud_plan.is_some()
+                } else {
+                    self.values.prices.is_some()
+                }
+            }
+            SettingsPart::People => {
+                self.cloud.on_cloud() && self.cloud.is_owner() && self.cloud.shows_people()
+            }
+            SettingsPart::Data => {
+                if self.cloud.on_cloud() {
+                    self.cloud.is_owner()
+                } else {
+                    self.data.is_some()
+                }
+            }
+        }
+    }
+
+    /// The parts that have something to show, in side-list order.
+    fn visible_parts(&self) -> Vec<SettingsPart> {
+        SettingsPart::ALL
+            .into_iter()
+            .filter(|part| self.part_available(*part))
+            .collect()
+    }
+
+    /// Keeps the shown part one that is here, and opens the part Settings was opened on once
+    /// it is here.
+    fn sync_chosen(&mut self, cx: &mut Context<Self>) {
+        let visible = self.visible_parts();
+        let (chosen, opening) = resolve_part(&visible, self.shown_part, self.opening);
+        let changed = chosen != self.shown_part;
+        self.shown_part = chosen;
+        self.opening = opening;
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Opens Settings on `part` once it has something to show.
+    pub fn open_on(&mut self, part: SettingsPart, cx: &mut Context<Self>) {
+        self.opening = Some(part);
+        self.sync_chosen(cx);
+    }
+
     /// Shows freshly given values.
     pub fn show(&mut self, values: SettingsValues, cx: &mut Context<Self>) {
         self.values = values;
         self.sync_store(cx);
         self.sync_model_control(cx);
         self.sync_effort_control(cx);
+        self.sync_chosen(cx);
         cx.notify();
     }
 
@@ -477,6 +619,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.cloud.show_cloud(snapshot, cx);
+        self.sync_chosen(cx);
         if let Some(words) = self.cloud.take_toast() {
             let id = self.next_toast;
             self.next_toast = self.next_toast.wrapping_add(1);
@@ -493,6 +636,7 @@ impl SettingsView {
         }
         self.paid_cloud = paid;
         self.cloud_plan = plan;
+        self.sync_chosen(cx);
         cx.notify();
     }
 
@@ -500,6 +644,7 @@ impl SettingsView {
     pub fn show_data(&mut self, data: Option<DataState>, cx: &mut Context<Self>) {
         if self.data != data {
             self.data = data;
+            self.sync_chosen(cx);
             cx.notify();
         }
     }
@@ -509,6 +654,7 @@ impl SettingsView {
         if self.mail != mailbox {
             self.mail = mailbox;
             self.disconnect_asking = false;
+            self.sync_chosen(cx);
             cx.notify();
         }
     }
@@ -2267,7 +2413,32 @@ impl Render for SettingsView {
 
 #[cfg(test)]
 mod tests {
-    use super::setup_address;
+    use super::{SettingsPart, resolve_part, setup_address};
+
+    #[test]
+    fn the_shown_part_waits_for_its_reason_and_falls_back_when_it_goes() {
+        let visible = [SettingsPart::Look, SettingsPart::Ai, SettingsPart::About];
+        assert_eq!(
+            resolve_part(&visible, SettingsPart::Account, None),
+            (SettingsPart::Look, None)
+        );
+        assert_eq!(
+            resolve_part(&visible, SettingsPart::Account, Some(SettingsPart::Ai)),
+            (SettingsPart::Ai, None)
+        );
+        assert_eq!(
+            resolve_part(
+                &[SettingsPart::Look, SettingsPart::About],
+                SettingsPart::Ai,
+                None
+            ),
+            (SettingsPart::Look, None)
+        );
+        assert_eq!(
+            resolve_part(&visible, SettingsPart::Look, Some(SettingsPart::Email)),
+            (SettingsPart::Look, Some(SettingsPart::Email))
+        );
+    }
 
     #[test]
     fn only_an_https_address_counts_as_one() {

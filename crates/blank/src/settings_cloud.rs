@@ -1584,6 +1584,11 @@ impl CloudUi {
         self.snapshot.is_owner
     }
 
+    /// Whether the People part has anything to show.
+    pub fn shows_people(&self) -> bool {
+        self.snapshot.people.is_some() || self.snapshot.plan.is_some()
+    }
+
     /// Whether the last try to open the billing page did not get through.
     pub fn billing_failed(&self) -> bool {
         self.billing_error
