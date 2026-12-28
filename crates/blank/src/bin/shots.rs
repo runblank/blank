@@ -14,6 +14,7 @@ mod macos {
         FirstRunRowState, FirstRunScreen, FirstRunView, PaneContent,
     };
     use blank::mail_view::MailView;
+    use blank::mail_write::{MailDraft, reply_draft};
     use blank::settings::{
         AccountDetails, AiDetails, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
         SetupStep,
@@ -36,7 +37,10 @@ mod macos {
         TurnPreview, TurnTab, Workspace, parse_json,
     };
     use blank_editor_wire::FileKind;
-    use blank_protocol::{MailFolder, MailKind, MailParty, MailStanding, MailThreadLine, Mailbox};
+    use blank_protocol::{
+        MailAttachment, MailFolder, MailKind, MailMessage, MailParty, MailStanding, MailThreadLine,
+        Mailbox,
+    };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
         BackLink, Button, HeaderScope, Logo, Scrollbar, StepState, TextInput, TopBar, TopBarMark,
@@ -14369,7 +14373,70 @@ mod macos {
         .chain(c17c_scenes())
         .chain(c5_scenes())
         .chain(c17d_scenes())
+        .chain(mail_write_scenes())
         .collect()
+    }
+
+    /// The floating writing window, empty and as a reply with a file.
+    fn mail_write_scenes() -> Vec<Scene> {
+        vec![
+            Scene {
+                name: "window-mail-write-empty",
+                size: (1440.0, 900.0),
+                build: mail_write_empty,
+                hover: None,
+            },
+            Scene {
+                name: "window-mail-write-reply",
+                size: (1440.0, 900.0),
+                build: mail_write_reply,
+                hover: None,
+            },
+        ]
+    }
+
+    fn mail_write_window(draft: MailDraft, window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.mail_write()
+                .update(cx, |write, cx| write.open(draft, cx));
+        });
+        view.into()
+    }
+
+    fn mail_write_empty(window: &mut Window, cx: &mut App) -> AnyView {
+        mail_write_window(MailDraft::default(), window, cx)
+    }
+
+    fn mail_write_reply(window: &mut Window, cx: &mut App) -> AnyView {
+        let message = MailMessage {
+            id: 7,
+            folder: MailFolder::Inbox,
+            from: MailParty {
+                name: Some("Sam Carter".to_string()),
+                address: "sam@example.com".to_string(),
+            },
+            to: vec![MailParty {
+                name: None,
+                address: "alex@example.com".to_string(),
+            }],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Roof job".to_string(),
+            text: "Can we move it to Friday? The rest looks good.".to_string(),
+            time: 1_798_437_840,
+            read: true,
+            attachments: Vec::new(),
+        };
+        let mut draft = reply_draft(&message, "alex@example.com");
+        draft.text = "Hi Sam,\n\nFriday works. The crew will be there at 8.".to_string();
+        draft.files.push(MailAttachment {
+            id: 1,
+            name: "Crew schedule.pdf".to_string(),
+            mime_type: "application/pdf".to_string(),
+            size: 24_576,
+        });
+        mail_write_window(draft, window, cx)
     }
 
     fn cloud_prices() -> blank::plan::Prices {
