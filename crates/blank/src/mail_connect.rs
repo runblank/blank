@@ -356,6 +356,20 @@ impl MailConnectView {
         cx.notify();
     }
 
+    /// Stops waiting for the browser and shows the screen as it was.
+    fn cancel_outlook(&mut self, cx: &mut Context<Self>) {
+        if self.working != Working::Outlook {
+            return;
+        }
+        if let Some(give_up) = self.outlook_cancel.take() {
+            give_up.give_up();
+        }
+        self.attempt = self.attempt.wrapping_add(1);
+        self.working = Working::None;
+        self.outlook_failure = None;
+        cx.notify();
+    }
+
     /// The Gmail card, with its fields, the app-password note and its button.
     fn gmail_card(
         &self,
@@ -488,6 +502,26 @@ impl MailConnectView {
             .border_color(colors.line)
             .child(div().text_strong().text_color(colors.ink).child("Outlook"))
             .child(div().mt(px(14.0)).flex().child(button));
+        if working {
+            card = card.child(
+                div()
+                    .mt(px(12.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_meta()
+                            .text_color(colors.soft)
+                            .child("Finish in your browser"),
+                    )
+                    .child(
+                        Button::new("mail-connect-outlook-cancel", "Cancel")
+                            .quiet()
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_outlook(cx))),
+                    ),
+            );
+        }
         if let Some(why) = self.outlook_failure {
             card = card.child(
                 div()
@@ -600,10 +634,10 @@ impl Render for MailConnectView {
 
 #[cfg(test)]
 mod tests {
-    use super::gmail_failure_line;
+    use super::{gmail_failure_line, outlook_failure_line};
     use blank_protocol::MailConnectFailure;
 
-    /// Every Gmail failure kind says the words the connect screen gives for it.
+    /// Every failure kind says the words the connect screen gives for it.
     #[test]
     fn failure_lines_use_the_connect_words() {
         assert_eq!(
@@ -616,6 +650,18 @@ mod tests {
         );
         assert_eq!(
             gmail_failure_line(MailConnectFailure::Other),
+            "That didn't work. Try again."
+        );
+        assert_eq!(
+            outlook_failure_line(MailConnectFailure::NotReached),
+            "Couldn't reach Microsoft. Check your internet connection."
+        );
+        assert_eq!(
+            outlook_failure_line(MailConnectFailure::Refused),
+            "Microsoft didn't allow the sign-in."
+        );
+        assert_eq!(
+            outlook_failure_line(MailConnectFailure::Other),
             "That didn't work. Try again."
         );
     }
