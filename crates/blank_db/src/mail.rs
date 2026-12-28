@@ -5,9 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::Database;
 use anyhow::Context;
+use blank_core::{FieldKind, Json, parse_json};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, Postgres, Transaction};
+use sqlx::{AssertSqlSafe, PgConnection, Postgres, Transaction};
 
 /// Which kind of mailbox a person connected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -459,6 +460,69 @@ impl Database {
                 .context("finish the full pass")?;
             tx.commit().await.context("commit ending the full pass")?;
             Ok(!removed.is_empty())
+        })
+    }
+
+    /// Which visible records of the workspace hold any of these addresses, asked with the
+    /// person's own rights. Answers one entry for each address and record pair.
+    pub fn mail_records_for_addresses(
+        &self,
+        addresses: Vec<String>,
+    ) -> impl Future<Output = anyhow::Result<Vec<MailRecordMatch>>> + Send + 'static {
+        let db = self.clone();
+        let addresses = normalized_addresses(&addresses);
+        self.run(async move {
+            if addresses.is_empty() {
+                return Ok(Vec::new());
+            }
+            crate::lists::read_only(&db, async |conn| {
+                let lists: Vec<(String, String)> =
+                    sqlx::query_as("SELECT id, name FROM blank.lists()")
+                        .fetch_all(&mut *conn)
+                        .await
+                        .context("read the lists to search for addresses")?;
+                let mut out = Vec::new();
+                let mut seen = HashSet::new();
+                for (list_id, list_name) in lists {
+                    sqlx::query("SAVEPOINT blank_mail_records")
+                        .execute(&mut *conn)
+                        .await
+                        .context("mark one list's address search")?;
+                    match record_matches_in_list(&mut *conn, &list_id, &list_name, &addresses).await
+                    {
+                        Ok(mut found) => {
+                            sqlx::query("RELEASE SAVEPOINT blank_mail_records")
+                                .execute(&mut *conn)
+                                .await
+                                .context("keep one list's address search")?;
+                            for found in found.drain(..) {
+                                let key = found.key.to_string();
+                                if seen.insert((found.address.clone(), found.list.clone(), key)) {
+                                    out.push(found);
+                                }
+                            }
+                        }
+                        Err(error) if has_database_error(&error) => {
+                            sqlx::query("ROLLBACK TO SAVEPOINT blank_mail_records")
+                                .execute(&mut *conn)
+                                .await
+                                .context("roll back one list's address search")?;
+                            sqlx::query("RELEASE SAVEPOINT blank_mail_records")
+                                .execute(&mut *conn)
+                                .await
+                                .context("release one list's address search")?;
+                            tracing::warn!(
+                                list = %list_id,
+                                "a list could not be searched for addresses"
+                            );
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                Ok(out)
+            })
+            .await
+            .context("find records that hold an address")
         })
     }
 
@@ -1015,6 +1079,96 @@ fn attachment_source(row: (String, String, i64, String)) -> MailAttachmentSource
         size: u64::try_from(size).unwrap_or(0),
         provider: serde_json::from_str::<Value>(&provider).unwrap_or(Value::Null),
     }
+}
+
+fn normalized_addresses(addresses: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for address in addresses {
+        let address = clean(address).trim().to_lowercase();
+        if !address.is_empty() && !out.contains(&address) {
+            out.push(address);
+        }
+    }
+    out
+}
+
+/// Finds the records of one list that hold any of the addresses, as the person may see
+/// them. Lists that declare no email column are passed over.
+async fn record_matches_in_list(
+    conn: &mut PgConnection,
+    list_id: &str,
+    list_name: &str,
+    addresses: &[String],
+) -> anyhow::Result<Vec<MailRecordMatch>> {
+    let Some(declaration) = crate::edits::list_declaration(&mut *conn, list_id).await? else {
+        return Ok(Vec::new());
+    };
+    let email_columns: Vec<String> = declaration
+        .columns
+        .iter()
+        .filter(|column| {
+            column.spec.kind == FieldKind::Email
+                && column
+                    .view_column
+                    .as_deref()
+                    .is_some_and(|name| !name.is_empty())
+        })
+        .filter_map(|column| column.view_column.clone())
+        .collect();
+    if email_columns.is_empty() {
+        return Ok(Vec::new());
+    }
+    let map_text: Option<String> = sqlx::query_scalar("SELECT blank.list_row_key_map($1)::text")
+        .bind(list_id)
+        .fetch_one(&mut *conn)
+        .await
+        .context("read the list's row key")?;
+    let Some(Json::Object(map)) = map_text.as_deref().and_then(parse_json) else {
+        return Ok(Vec::new());
+    };
+    if map.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut pairs = Vec::with_capacity(map.len());
+    for (table_column, view_column) in map {
+        let Json::String(view_column) = view_column else {
+            return Ok(Vec::new());
+        };
+        pairs.push(format!(
+            "{}, v.{}",
+            crate::quote_literal(&table_column),
+            crate::quote_identifier(&view_column)
+        ));
+    }
+    let key_expr = format!("jsonb_build_object({})", pairs.join(", "));
+    let list_ident = crate::quote_identifier(list_id);
+    let mut out = Vec::new();
+    for view_column in email_columns {
+        let column = crate::quote_identifier(&view_column);
+        let sql = format!(
+            "SELECT DISTINCT lower(v.{column}::text), ({key_expr})::text \
+               FROM org.{list_ident} v \
+              WHERE v.{column} IS NOT NULL \
+                AND lower(v.{column}::text) = ANY($1::text[])"
+        );
+        let rows: Vec<(String, String)> = sqlx::query_as(AssertSqlSafe(sql))
+            .bind(addresses)
+            .fetch_all(&mut *conn)
+            .await
+            .context("search a list's email column")?;
+        for (address, key) in rows {
+            let Some(key) = crate::edits::parse_row_key(Some(&key))? else {
+                continue;
+            };
+            out.push(MailRecordMatch {
+                address,
+                list: list_id.to_string(),
+                list_name: list_name.to_string(),
+                key,
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// Replaces byte zero, which Postgres refuses in text, and keeps the rest.
