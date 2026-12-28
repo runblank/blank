@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use blank_theme::ActiveTheme;
+use blank_theme::{ActiveTheme, ThemeMode};
 use blank_ui::TextStyles;
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, FocusHandle,
@@ -41,6 +41,10 @@ pub struct MailText {
     last_text: SharedString,
     last_bounds: Option<Bounds<Pixels>>,
     last_line_height: Pixels,
+    last_selection: Range<usize>,
+    last_width: Option<Pixels>,
+    last_font_size: Option<Pixels>,
+    last_mode: Option<ThemeMode>,
 }
 
 #[derive(Clone)]
@@ -66,6 +70,10 @@ impl MailText {
             last_text: SharedString::default(),
             last_bounds: None,
             last_line_height: px(18.0),
+            last_selection: 0..0,
+            last_width: None,
+            last_font_size: None,
+            last_mode: None,
         }
     }
 
@@ -255,6 +263,9 @@ struct Prepaint {
     bounds: Bounds<Pixels>,
     line_height: Pixels,
     text: SharedString,
+    selection: Range<usize>,
+    font_size: Pixels,
+    mode: ThemeMode,
 }
 
 impl Element for MailTextElement {
@@ -291,14 +302,6 @@ impl Element for MailTextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let (text, selection, links) = {
-            let state = self.text.read(cx);
-            (
-                state.content.clone(),
-                state.selection(),
-                state.links.clone(),
-            )
-        };
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = window.pixel_snap(
@@ -306,57 +309,85 @@ impl Element for MailTextElement {
                 .line_height
                 .to_pixels(font_size.into(), window.rem_size()),
         );
+        let mode = cx.theme().mode;
         let colors = cx.theme().colors;
-        let mut breaks = vec![0, text.len()];
-        if !selection.is_empty() {
-            breaks.push(selection.start);
-            breaks.push(selection.end);
-        }
-        for link in &links {
-            breaks.push(link.range.start);
-            breaks.push(link.range.end);
-        }
-        breaks.sort_unstable();
-        breaks.dedup();
-        let mut runs = Vec::new();
-        for pair in breaks.windows(2) {
-            let len = pair[1] - pair[0];
-            if len == 0 {
-                continue;
+        let (text, selection, cached) = self.text.update(cx, |state, _| {
+            let selection = state.selection();
+            let reusable = state.last_text == state.content
+                && state.last_selection == selection
+                && state.last_width == Some(bounds.size.width)
+                && state.last_font_size == Some(font_size)
+                && state.last_line_height == line_height
+                && state.last_mode == Some(mode);
+            let cached = if reusable {
+                state.last_lines.take()
+            } else {
+                state.last_lines = None;
+                None
+            };
+            (state.content.clone(), selection, cached)
+        });
+        let lines = if let Some(lines) = cached {
+            lines
+        } else {
+            let links = {
+                let state = self.text.read(cx);
+                state.links.clone()
+            };
+            let mut breaks = vec![0, text.len()];
+            if !selection.is_empty() {
+                breaks.push(selection.start);
+                breaks.push(selection.end);
             }
-            let selected = selection.start <= pair[0] && pair[0] < selection.end;
-            let link = links
-                .iter()
-                .any(|link| link.range.start <= pair[0] && pair[1] <= link.range.end);
-            runs.push(TextRun {
-                len,
-                font: style.font(),
-                color: if link { colors.main } else { colors.ink },
-                background_color: selected.then_some(colors.pick),
-                underline: link.then_some(UnderlineStyle {
-                    thickness: px(1.0),
-                    color: Some(colors.main),
-                    wavy: false,
-                }),
-                strikethrough: None,
-            });
-        }
-        let lines = window
-            .text_system()
-            .shape_text(
-                text.clone(),
-                font_size,
-                &runs,
-                Some(bounds.size.width),
-                None,
-            )
-            .map(|lines| lines.into_iter().collect())
-            .unwrap_or_default();
+            for link in &links {
+                breaks.push(link.range.start);
+                breaks.push(link.range.end);
+            }
+            breaks.sort_unstable();
+            breaks.dedup();
+            let mut runs = Vec::new();
+            for pair in breaks.windows(2) {
+                let len = pair[1] - pair[0];
+                if len == 0 {
+                    continue;
+                }
+                let selected = selection.start <= pair[0] && pair[0] < selection.end;
+                let link = links
+                    .iter()
+                    .any(|link| link.range.start <= pair[0] && pair[1] <= link.range.end);
+                runs.push(TextRun {
+                    len,
+                    font: style.font(),
+                    color: if link { colors.main } else { colors.ink },
+                    background_color: selected.then_some(colors.pick),
+                    underline: link.then_some(UnderlineStyle {
+                        thickness: px(1.0),
+                        color: Some(colors.main),
+                        wavy: false,
+                    }),
+                    strikethrough: None,
+                });
+            }
+            window
+                .text_system()
+                .shape_text(
+                    text.clone(),
+                    font_size,
+                    &runs,
+                    Some(bounds.size.width),
+                    None,
+                )
+                .map(|lines| lines.into_iter().collect())
+                .unwrap_or_default()
+        };
         Prepaint {
             lines,
             bounds,
             line_height,
             text,
+            selection,
+            font_size,
+            mode,
         }
     }
 
@@ -389,11 +420,18 @@ impl Element for MailTextElement {
                 y += line_height * ((line.wrap_boundaries().len() + 1) as f32);
             }
         });
+        let selection = prepaint.selection.clone();
+        let font_size = prepaint.font_size;
+        let mode = prepaint.mode;
         self.text.update(cx, |state, _| {
             state.last_lines = Some(lines);
             state.last_bounds = Some(bounds);
             state.last_line_height = line_height;
             state.last_text = text;
+            state.last_selection = selection;
+            state.last_width = Some(bounds.size.width);
+            state.last_font_size = Some(font_size);
+            state.last_mode = Some(mode);
         });
     }
 }
