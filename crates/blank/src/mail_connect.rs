@@ -1,6 +1,6 @@
 //! The connect screen for the person's own mailbox.
 
-use blank_protocol::{MailStanding, Mailbox};
+use blank_protocol::{GmailConnect, MailConnect, MailConnectFailure, MailStanding, Mailbox};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL};
 use blank_ui::{Button, TextInput, TextStyles};
@@ -16,6 +16,13 @@ const HELP_URL: &str = "https://support.google.com/accounts/answer/185833";
 /// The width of one connect card.
 const CARD_WIDTH: f32 = 392.0;
 
+/// Which connect is under way.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Working {
+    None,
+    Gmail,
+}
+
 /// The screen that connects a Gmail or Outlook mailbox.
 pub struct MailConnectView {
     /// The workspace's store, when the window has one.
@@ -28,6 +35,10 @@ pub struct MailConnectView {
     prefill_address: Option<String>,
     /// The mailbox as last shown, so an edit is not overwritten by a second showing.
     shown_mailbox: Option<Mailbox>,
+    /// Which connect is under way.
+    working: Working,
+    /// Why the last Gmail connect did not work.
+    gmail_failure: Option<MailConnectFailure>,
     /// Whether the email field has taken the keyboard on this showing.
     focus_placed: bool,
 }
@@ -41,6 +52,8 @@ impl MailConnectView {
             password: None,
             prefill_address: None,
             shown_mailbox: None,
+            working: Working::None,
+            gmail_failure: None,
             focus_placed: false,
         }
     }
@@ -96,6 +109,53 @@ impl MailConnectView {
         )
     }
 
+    /// Sends the address and app password to the server and forgets the password.
+    fn connect_gmail(&mut self, cx: &mut Context<Self>) {
+        if self.working != Working::None {
+            return;
+        }
+        let (Some(address_input), Some(password_input)) = (&self.address, &self.password) else {
+            return;
+        };
+        let address = address_input.read(cx).text().trim().to_string();
+        let password = password_input.read(cx).text().to_string();
+        self.gmail_failure = None;
+        let Some(store) = self.store.clone() else {
+            self.gmail_failure = Some(MailConnectFailure::Other);
+            cx.notify();
+            return;
+        };
+        let asked = store
+            .read(cx)
+            .mail_connect_gmail(GmailConnect { address, password }, cx);
+        password_input.update(cx, |input, cx| input.clear(cx));
+        let Some(asked) = asked else {
+            self.gmail_failure = Some(MailConnectFailure::Other);
+            cx.notify();
+            return;
+        };
+        self.working = Working::Gmail;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |view, cx| {
+                view.working = Working::None;
+                match result {
+                    Ok(MailConnect::Connected { mailbox }) => {
+                        if let Some(store) = &view.store {
+                            store.update(cx, |store, cx| store.mail_changed(mailbox, cx));
+                        }
+                    }
+                    Ok(MailConnect::Failed { why }) => view.gmail_failure = Some(why),
+                    Err(_) => view.gmail_failure = Some(MailConnectFailure::Other),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// The Gmail card, with its fields, the app-password note and its button.
     fn gmail_card(
         &self,
@@ -106,7 +166,19 @@ impl MailConnectView {
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = cx.theme().colors;
-        let button = Button::new("mail-connect-gmail", "Connect Gmail");
+        let working = self.working == Working::Gmail;
+        let blocked = self.working != Working::None;
+        let button = Button::new(
+            "mail-connect-gmail",
+            if working {
+                "Connecting"
+            } else {
+                "Connect Gmail"
+            },
+        )
+        .working(working)
+        .disabled(blocked && !working)
+        .on_click(cx.listener(|this, _, _, cx| this.connect_gmail(cx)));
         let mut help = div()
             .flex()
             .flex_wrap()
@@ -129,7 +201,7 @@ impl MailConnectView {
                 .on_click(cx.listener(|_, _, _, cx| cx.open_url(HELP_URL)))
                 .child("See how to get one"),
         );
-        div()
+        let mut card = div()
             .flex()
             .flex_none()
             .flex_col()
@@ -174,7 +246,17 @@ impl MailConnectView {
                     .bg(colors.fill)
                     .child(help),
             )
-            .child(div().mt(px(14.0)).flex().child(button))
+            .child(div().mt(px(14.0)).flex().child(button));
+        if let Some(why) = self.gmail_failure {
+            card = card.child(
+                div()
+                    .mt(px(8.0))
+                    .text_body()
+                    .text_color(colors.bad)
+                    .child(gmail_failure_line(why)),
+            );
+        }
+        card
     }
 
     /// The Outlook card, with its button.
@@ -194,6 +276,17 @@ impl MailConnectView {
             .border_color(colors.line)
             .child(div().text_strong().text_color(colors.ink).child("Outlook"))
             .child(div().mt(px(14.0)).flex().child(button))
+    }
+}
+
+/// What the Gmail card says under its button when connecting did not work.
+fn gmail_failure_line(why: MailConnectFailure) -> &'static str {
+    match why {
+        MailConnectFailure::WrongPassword => {
+            "Gmail didn't accept that. Check the address and the app password."
+        }
+        MailConnectFailure::NotReached => "Couldn't reach Gmail. Check your internet connection.",
+        MailConnectFailure::Refused | MailConnectFailure::Other => "That didn't work. Try again.",
     }
 }
 
@@ -267,5 +360,28 @@ impl Render for MailConnectView {
                     .child(gmail)
                     .child(outlook),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gmail_failure_line;
+    use blank_protocol::MailConnectFailure;
+
+    /// Every Gmail failure kind says the words the connect screen gives for it.
+    #[test]
+    fn gmail_failure_lines_use_the_connect_words() {
+        assert_eq!(
+            gmail_failure_line(MailConnectFailure::WrongPassword),
+            "Gmail didn't accept that. Check the address and the app password."
+        );
+        assert_eq!(
+            gmail_failure_line(MailConnectFailure::NotReached),
+            "Couldn't reach Gmail. Check your internet connection."
+        );
+        assert_eq!(
+            gmail_failure_line(MailConnectFailure::Other),
+            "That didn't work. Try again."
+        );
     }
 }
