@@ -6,7 +6,8 @@ use std::{
 };
 
 use blank_protocol::{
-    MailDeleteOf, MailKind, MailMarkReadOf, MailMessage, MailThreadFound, MailThreadOf, Mailbox,
+    MailAttachmentOf, MailDeleteOf, MailKind, MailMarkReadOf, MailMessage, MailThreadFound,
+    MailThreadOf, Mailbox,
 };
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles, Toast, ToastHolder, ToastTone, TooltipExt, icons};
@@ -15,7 +16,10 @@ use gpui::{
     div, prelude::*, px,
 };
 
-use crate::mail_thread_format::{recipient_rows, recipient_summary, sender_name, time_text};
+use crate::mail_thread_format::{
+    attachment_size, decode_base64, recipient_rows, recipient_summary, safe_file_name, sender_name,
+    time_text,
+};
 use crate::mail_thread_text::MailText;
 use crate::store::Store;
 
@@ -78,6 +82,8 @@ pub struct MailThreadView {
     next_toast: u64,
     /// Whether the shown thread is being moved to the trash.
     deleting: bool,
+    /// The attachments whose bytes are being fetched for saving.
+    saving: HashSet<i64>,
 }
 
 impl MailThreadView {
@@ -97,6 +103,7 @@ impl MailThreadView {
             toasts: cx.new(ToastHolder::new),
             next_toast: 0,
             deleting: false,
+            saving: HashSet::new(),
         }
     }
 
@@ -223,6 +230,61 @@ impl MailThreadView {
                     Err(_) => {
                         this.say("Couldn't delete this. Try again.", ToastTone::Bad, cx);
                     }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks where to save an attachment, fetches its bytes and writes the file there.
+    fn save_attachment(&mut self, attachment: i64, name: String, cx: &mut Context<Self>) {
+        if !self.saving.insert(attachment) {
+            return;
+        }
+        if self.store.is_none() {
+            self.saving.remove(&attachment);
+            self.say("Couldn't get this file. Try again.", ToastTone::Bad, cx);
+            return;
+        }
+        let folder = crate::new_file::dialog_folder();
+        let suggested = safe_file_name(&name);
+        let asked = cx.prompt_for_new_path(&folder, suggested.as_deref());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome: Result<bool, ()> = async {
+                let path = match asked.await {
+                    Ok(Ok(Some(path))) => path,
+                    Ok(Ok(None)) => return Ok(false),
+                    _ => return Err(()),
+                };
+                let asked = this
+                    .update(cx, |this, cx| {
+                        this.store.as_ref().and_then(|store| {
+                            store
+                                .read(cx)
+                                .mail_attachment(MailAttachmentOf { attachment }, cx)
+                        })
+                    })
+                    .map_err(|_| ())?;
+                let Some(asked) = asked else {
+                    return Err(());
+                };
+                let file = asked.await.map_err(|_| ())?;
+                let bytes = decode_base64(&file.bytes).ok_or(())?;
+                let write = cx
+                    .background_spawn(async move { std::fs::write(&path, bytes).map_err(|_| ()) });
+                write.await.map_err(|_| ())?;
+                Ok(true)
+            }
+            .await;
+            this.update(cx, |this, cx| {
+                this.saving.remove(&attachment);
+                match outcome {
+                    Ok(true) => this.say("Saved.", ToastTone::Good, cx),
+                    Ok(false) => {}
+                    Err(()) => this.say("Couldn't get this file. Try again.", ToastTone::Bad, cx),
                 }
                 cx.notify();
             })
@@ -414,8 +476,63 @@ impl Render for MailThreadView {
                     }
                     body = body.child(people);
                 }
-                content =
-                    content.child(body.child(div().mt(px(8.0)).child(message.text_view.clone())));
+                let mut email = body.child(div().mt(px(8.0)).child(message.text_view.clone()));
+                if !message.message.attachments.is_empty() {
+                    let mut pills = div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .mt(px(10.0));
+                    for attachment in &message.message.attachments {
+                        let id = attachment.id;
+                        let name = attachment.name.clone();
+                        let busy = self.saving.contains(&id);
+                        pills = pills.child(
+                            div()
+                                .id(("mail-attachment", id as usize))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(7.0))
+                                .h(px(32.0))
+                                .px(px(10.0))
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(colors.edge)
+                                .bg(colors.btn)
+                                .when(busy, |this| this.opacity(0.6))
+                                .when(!busy, |this| {
+                                    this.cursor_pointer()
+                                        .hover(move |style| style.bg(colors.btn_over))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.save_attachment(id, name.clone(), cx);
+                                        }))
+                                })
+                                .child(
+                                    gpui::svg()
+                                        .data(icons::PAPERCLIP)
+                                        .flex_none()
+                                        .size(px(13.0))
+                                        .text_color(colors.soft),
+                                )
+                                .child(
+                                    div()
+                                        .text_strong()
+                                        .text_color(colors.ink)
+                                        .child(attachment.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_meta()
+                                        .text_color(colors.soft)
+                                        .child(attachment_size(attachment.size)),
+                                ),
+                        );
+                    }
+                    email = email.child(pills);
+                }
+                content = content.child(email);
             }
         }
         div()
