@@ -365,7 +365,7 @@ impl Gmail {
             }
             if !to_emit.is_empty() {
                 emails.extend(
-                    fetch_emails(session, &to_emit, selected.uidvalidity, true, &self.odd).await?,
+                    fetch_emails(session, &to_emit, selected.uidvalidity, &self.odd).await?,
                 );
                 for (meta, folder) in &to_emit {
                     known.insert(
@@ -414,7 +414,7 @@ impl Gmail {
             }
             if !to_emit.is_empty() {
                 emails.extend(
-                    fetch_emails(session, &to_emit, selected.uidvalidity, false, &self.odd).await?,
+                    fetch_emails(session, &to_emit, selected.uidvalidity, &self.odd).await?,
                 );
                 for (meta, folder) in &to_emit {
                     known.insert(
@@ -563,6 +563,21 @@ impl Gmail {
         let mut known = State::decode_known(&state.known).ok_or(Error::PlaceTooOld)?;
         let mut cursor = state.first.as_ref().map_or(0, |first| first.cursor);
         let mut metas: Vec<Meta> = Vec::new();
+        // A big mailbox takes long, so emails that came in since the pass began go first.
+        if let Some(first) = state.first.as_mut()
+            && first.high.saturating_add(1) < selected.uidnext
+        {
+            let (low, high) = (first.high + 1, selected.uidnext - 1);
+            metas = fetch_metadata(session, &format!("{low}:{high}"), None).await?;
+            metas.retain(|meta| meta.uid >= low && meta.uid <= high);
+            metas.sort_by_key(|meta| meta.uid);
+            first.high = if metas.len() > MAX_BATCH {
+                metas.truncate(MAX_BATCH);
+                metas.last().map_or(high, |meta| meta.uid)
+            } else {
+                high
+            };
+        }
         let mut window = UID_WINDOW;
         while metas.len() < MAX_BATCH && cursor > 0 {
             let low = cursor.saturating_sub(window - 1).max(1);
@@ -596,7 +611,7 @@ impl Gmail {
             .into_iter()
             .filter_map(|meta| folder_of(&meta).map(|folder| (meta, folder)))
             .collect();
-        let emails = fetch_emails(session, &items, selected.uidvalidity, true, &self.odd).await?;
+        let emails = fetch_emails(session, &items, selected.uidvalidity, &self.odd).await?;
         for (meta, folder) in &items {
             known.insert(
                 meta.uid,

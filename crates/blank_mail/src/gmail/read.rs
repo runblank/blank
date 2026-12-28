@@ -154,16 +154,18 @@ pub(super) fn unquote(text: &str) -> String {
     out
 }
 
-/// Headers, structure and sizes of one email, without its body or files.
+/// The headers an email in Blank is made from.
+const HEADERS: &str = "DATE FROM TO CC BCC SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES";
+
+/// Headers and structure of one email, without its body or files.
 #[derive(Clone, Debug)]
 pub(super) struct Detail {
     pub meta: Meta,
     pub header: Vec<u8>,
     pub plan: Plan,
-    pub size: u32,
 }
 
-/// Fetches the headers, structure and size of every message in `uids` with one command.
+/// Fetches the headers and structure of every message in `uids` with one command.
 /// An email whose structure cannot be read is put in `odd`, and the connection is lost.
 async fn fetch_details(
     session: &mut ImapSession,
@@ -176,7 +178,7 @@ async fn fetch_details(
     let set = uid_set(uids);
     let id = session
         .run_command(format!(
-            "UID FETCH {set} (UID FLAGS INTERNALDATE X-GM-MSGID X-GM-THRID X-GM-LABELS MODSEQ RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER])"
+            "UID FETCH {set} (UID FLAGS INTERNALDATE X-GM-MSGID X-GM-THRID X-GM-LABELS MODSEQ BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ({HEADERS})])"
         ))
         .await
         .map_err(map_imap)?;
@@ -198,11 +200,9 @@ async fn fetch_details(
                     continue;
                 };
                 let mut header = Vec::new();
-                let mut size = 0u32;
                 let mut plan = None;
                 for attr in attrs {
                     match attr {
-                        AttributeValue::Rfc822Size(value) => size = *value,
                         AttributeValue::BodyStructure(structure) => {
                             plan = Some(parts::plan(structure));
                         }
@@ -219,7 +219,6 @@ async fn fetch_details(
                         bodies: Vec::new(),
                         attachments: Vec::new(),
                     }),
-                    size,
                 });
             }
             Response::Done { tag, status, .. } if *tag == id => {
@@ -305,17 +304,14 @@ async fn fetch_bodies(
     Ok(bodies)
 }
 
-/// A whole message larger than this is fetched by its text parts only.
-const SMALL_WHOLE: u32 = 64 * 1024;
-
-/// Fetches many emails with as few commands as their structures allow:
-/// headers and structures together, whole small text-only messages together,
-/// and text parts grouped by their section. Attachments are never fetched.
+/// Fetches many emails with as few commands and bytes as their structures allow: headers
+/// and structures together, then only the text part of each, grouped by its section. Gmail
+/// limits how much a mailbox may read in a day, so HTML beside plain text is left out, and
+/// attachments are never fetched.
 pub(super) async fn fetch_emails(
     session: &mut ImapSession,
     items: &[(Meta, Folder)],
     uidvalidity: u32,
-    allow_whole: bool,
     odd: &Mutex<HashSet<u32>>,
 ) -> Result<Vec<Email>, Error> {
     if items.is_empty() {
@@ -333,28 +329,18 @@ pub(super) async fn fetch_emails(
         .into_iter()
         .map(|detail| (detail.meta.uid, detail))
         .collect();
-    let mut whole_uids = Vec::new();
     let mut by_section: BTreeMap<String, Vec<u32>> = BTreeMap::new();
     for (meta, _) in items {
         let Some(detail) = details.get(&meta.uid) else {
             continue;
         };
-        if allow_whole && is_small_text_only(detail) {
-            whole_uids.push(meta.uid);
-        } else {
-            for leaf in &detail.plan.bodies {
-                let group = by_section.entry(leaf.section.clone()).or_default();
-                if !group.contains(&meta.uid) {
-                    group.push(meta.uid);
-                }
+        for leaf in &detail.plan.bodies {
+            let group = by_section.entry(leaf.section.clone()).or_default();
+            if !group.contains(&meta.uid) {
+                group.push(meta.uid);
             }
         }
     }
-    let whole = if whole_uids.is_empty() {
-        BTreeMap::new()
-    } else {
-        fetch_whole(session, &whole_uids).await?
-    };
     let mut bodies: BTreeMap<(u32, String), Vec<u8>> = BTreeMap::new();
     for (section, section_uids) in &by_section {
         for (uid, bytes) in fetch_section(session, section_uids, section).await? {
@@ -372,21 +358,12 @@ pub(super) async fn fetch_emails(
             continue;
         }
         let email = match details.get(&meta.uid) {
-            Some(detail) if allow_whole && is_small_text_only(detail) => match whole.get(&meta.uid)
-            {
-                Some(raw) => build_raw_email(raw, meta, *folder),
-                None => build_from_detail(detail, meta, *folder, uidvalidity, &bodies),
-            },
             Some(detail) => build_from_detail(detail, meta, *folder, uidvalidity, &bodies),
             None => fallback_email(meta, *folder),
         };
         emails.push(email);
     }
     Ok(emails)
-}
-
-fn is_small_text_only(detail: &Detail) -> bool {
-    detail.plan.attachments.is_empty() && detail.size <= SMALL_WHOLE
 }
 
 /// An email read without its structure. Its attachments are found by their place in the
@@ -401,12 +378,6 @@ fn build_odd_email(raw: &[u8], meta: &Meta, folder: Folder, uidvalidity: u32) ->
             "whole": index,
         }));
     }
-    email
-}
-
-fn build_raw_email(raw: &[u8], meta: &Meta, folder: Folder) -> Email {
-    let mut email = build_whole_email(raw, meta, folder);
-    email.attachments.clear();
     email
 }
 
