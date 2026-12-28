@@ -1,6 +1,9 @@
 //! Outlook's provider: Microsoft Graph with the refresh token from Microsoft sign-in.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::{Method, StatusCode};
@@ -43,6 +46,35 @@ receivedDateTime,isRead,hasAttachments";
 struct AttachmentPlace {
     message: String,
     attachment: String,
+}
+
+/// One folder Outlook keeps, and which folder in Blank it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownFolder {
+    pub id: String,
+    pub folder: Folder,
+}
+
+/// The folders Outlook keeps and, when known, how many emails they hold in all.
+pub struct Folders {
+    pub folders: Vec<KnownFolder>,
+    pub total: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphFolder {
+    id: Option<String>,
+    child_folder_count: Option<u32>,
+    total_item_count: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct GraphFolderPage {
+    #[serde(default)]
+    value: Vec<serde_json::Value>,
+    #[serde(rename = "@odata.nextLink")]
+    next: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -403,6 +435,120 @@ impl Outlook {
     /// The Graph address of a message, with an optional tail such as `/move`.
     fn message_url(&self, id: &str, tail: &str) -> String {
         format!("{}/me/messages/{}{}", self.graph, encode_segment(id), tail)
+    }
+
+    /// Lists every folder Outlook keeps, leaving out drafts, outbox, junk and Deleted Items.
+    pub async fn list_folders(&self) -> Result<Folders, Error> {
+        let inbox = self.well_known_folder("inbox").await?;
+        let sent = self.well_known_folder("sentitems").await?;
+        let excluded = [
+            self.well_known_folder("drafts").await?,
+            self.well_known_folder("outbox").await?,
+            self.well_known_folder("junkemail").await?,
+            self.well_known_folder("deleteditems").await?,
+        ];
+        let mut queue: VecDeque<Option<String>> = VecDeque::new();
+        queue.push_back(None);
+        let mut discovered: Vec<GraphFolder> = Vec::new();
+        let select = query_pairs(&[
+            ("$top", "100"),
+            ("$select", "id,childFolderCount,totalItemCount"),
+        ]);
+        while let Some(parent) = queue.pop_front() {
+            let mut url = match &parent {
+                None => format!("{}/me/mailFolders?{select}", self.graph),
+                Some(id) => format!(
+                    "{}/me/mailFolders/{}/childFolders?{select}",
+                    self.graph,
+                    encode_segment(id)
+                ),
+            };
+            loop {
+                let response = self
+                    .graph(Method::GET, &url, &[("Prefer", PREFER_ID)], None)
+                    .await?;
+                if !response.status().is_success() {
+                    return Err(answer_error(response.status()));
+                }
+                let page: GraphFolderPage = response.json().await.map_err(|_| bad_answer())?;
+                for item in page.value {
+                    let Ok(folder) = serde_json::from_value::<GraphFolder>(item) else {
+                        continue;
+                    };
+                    let Some(id) = folder
+                        .id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string)
+                    else {
+                        continue;
+                    };
+                    if folder.child_folder_count.unwrap_or(0) > 0 {
+                        queue.push_back(Some(id));
+                    }
+                    discovered.push(folder);
+                }
+                match page.next {
+                    Some(next) => url = next,
+                    None => break,
+                }
+            }
+        }
+        let mut folders = Vec::new();
+        let mut total = Some(0u64);
+        for folder in discovered {
+            let Some(id) = folder
+                .id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let kind = if inbox.as_deref() == Some(id.as_str()) {
+                Folder::Inbox
+            } else if sent.as_deref() == Some(id.as_str()) {
+                Folder::Sent
+            } else if excluded.iter().flatten().any(|excluded| excluded == &id) {
+                continue;
+            } else {
+                Folder::Archive
+            };
+            total = match (total, folder.total_item_count) {
+                (Some(sum), Some(count)) => Some(sum + count),
+                _ => None,
+            };
+            folders.push(KnownFolder { id, folder: kind });
+        }
+        Ok(Folders { folders, total })
+    }
+
+    /// The id of one well-known folder, when the mailbox has it.
+    async fn well_known_folder(&self, name: &str) -> Result<Option<String>, Error> {
+        let url = format!(
+            "{}/me/mailFolders/{}?$select=id",
+            self.graph,
+            encode_segment(name)
+        );
+        let response = self
+            .graph(Method::GET, &url, &[("Prefer", PREFER_ID)], None)
+            .await?;
+        let status = response.status();
+        if status == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(answer_error(status));
+        }
+        let document: serde_json::Value = response.json().await.map_err(|_| bad_answer())?;
+        Ok(document
+            .get("id")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string))
     }
 
     /// Fetches one email by its provider id, as it stands in `folder`.
