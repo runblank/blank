@@ -1,9 +1,17 @@
 //! The emails a record shows, and how its actions write new ones.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use blank_core::ActionEmail;
 use blank_protocol::{MailOfAddresses, MailOfAddressesOf, MailParty, Mailbox};
-use gpui::{Context, Entity, KeyBinding, actions};
+use blank_theme::ThemeColors;
+use blank_ui::TextStyles;
+use gpui::{
+    AnyElement, Context, Div, Entity, FontWeight, IntoElement, KeyBinding, Window, actions, div,
+    prelude::*, px,
+};
 
+use crate::mail_list_text::thread_time;
 use crate::mail_write::MailDraft;
 use crate::sheet::SheetView;
 use crate::store::Store;
@@ -53,6 +61,8 @@ pub(crate) struct SheetEmails {
     addresses: Vec<String>,
     /// The mailbox as last seen, to tell when it changed.
     mailbox: Option<Mailbox>,
+    /// The person's own address, for `You`.
+    own_address: String,
     /// Whether an answer for the record's addresses has arrived.
     loaded: bool,
     /// Whether a read is under way.
@@ -71,6 +81,7 @@ impl SheetEmails {
         Self {
             addresses: Vec::new(),
             mailbox: None,
+            own_address: String::new(),
             loaded: false,
             loading: false,
             threads: Vec::new(),
@@ -103,6 +114,10 @@ impl SheetEmails {
                 self.clear_data();
                 return;
             }
+            self.own_address = match &self.mailbox {
+                Some(Mailbox::Connected { address, .. }) => address.clone(),
+                _ => String::new(),
+            };
         }
         let connected = matches!(self.mailbox, Some(Mailbox::Connected { .. }));
         if !connected || self.addresses.is_empty() {
@@ -196,6 +211,144 @@ impl SheetEmails {
             self.threads = page.threads;
         }
         cx.notify();
+    }
+
+    /// Shows the record's emails, heading and thread lines.
+    pub(crate) fn render(
+        &self,
+        _window: &Window,
+        colors: ThemeColors,
+        top_padding: bool,
+        _cx: &mut Context<SheetView>,
+    ) -> Option<Div> {
+        let Some(Mailbox::Connected { .. }) = &self.mailbox else {
+            return None;
+        };
+        if !self.loaded || self.total == 0 || self.threads.is_empty() {
+            return None;
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0);
+
+        let heading = div()
+            .flex()
+            .items_baseline()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .text_meta()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.soft)
+                    .child("Your emails"),
+            )
+            .child(
+                div()
+                    .text_meta()
+                    .text_color(colors.soft)
+                    .child(self.total.to_string()),
+            );
+
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .border_t_1()
+            .border_color(colors.line);
+        for line in &self.threads {
+            list = list.child(thread_row(line, &self.own_address, now, colors));
+        }
+
+        let mut column = div().flex().flex_col().w_full().min_w_0();
+        if top_padding {
+            column = column.pt(px(18.0));
+        }
+        column = column.child(heading).child(list);
+        Some(column)
+    }
+}
+
+/// One thread line.
+fn thread_row(
+    line: &blank_protocol::MailThreadLine,
+    own_address: &str,
+    now: i64,
+    colors: ThemeColors,
+) -> AnyElement {
+    let who = thread_who(line, own_address);
+    let preview = line.preview.clone();
+    let time = thread_time(line.time, now);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(14.0))
+        .w_full()
+        .min_w_0()
+        .h(px(36.0))
+        .border_b_1()
+        .border_color(colors.line)
+        .child(
+            div()
+                .flex_none()
+                .w(px(124.0))
+                .truncate()
+                .text_name()
+                .text_color(colors.ink)
+                .child(who),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_body()
+                .text_color(colors.soft)
+                .child(preview),
+        )
+        .child(
+            div()
+                .flex_none()
+                .whitespace_nowrap()
+                .text_body()
+                .text_color(colors.soft)
+                .child(time),
+        )
+        .into_any_element()
+}
+
+/// Who a thread line is with, or `You` when only the person is on it.
+fn thread_who(line: &blank_protocol::MailThreadLine, own_address: &str) -> String {
+    let own = own_address.trim();
+    let others: Vec<&MailParty> = line
+        .people
+        .iter()
+        .filter(|party| own.is_empty() || !party.address.eq_ignore_ascii_case(own))
+        .collect();
+    if others.is_empty() {
+        return "You".to_string();
+    }
+    others
+        .iter()
+        .map(|party| match party.name.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => name.to_string(),
+            _ => party.address.trim().to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl SheetView {
+    /// Draws the record's emails, when it has any to show.
+    pub(crate) fn emails_render(
+        &self,
+        window: &Window,
+        colors: ThemeColors,
+        top_padding: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        self.emails.render(window, colors, top_padding, cx)
     }
 }
 

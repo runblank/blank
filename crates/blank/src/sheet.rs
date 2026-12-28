@@ -3414,6 +3414,7 @@ impl SheetView {
         let mut used = vec![false; sheet.fields.len()];
         let mut seen_groups: Vec<String> = Vec::new();
         let mut seen_actions = false;
+        let mut seen_emails = false;
         let mut seen_history = false;
         let mut seen_memory = false;
         let mut first_fields_block = true;
@@ -3586,6 +3587,17 @@ impl SheetView {
                         } else {
                             seen_actions = true;
                             Some(div().child(self.actions.render_row(window, cx)))
+                        }
+                    }
+                    "emails" => {
+                        if seen_emails {
+                            None
+                        } else {
+                            let part = self.emails_render(window, colors, false, cx);
+                            if part.is_some() {
+                                seen_emails = true;
+                            }
+                            part
                         }
                     }
                     "history" => {
@@ -3866,6 +3878,10 @@ impl Render for SheetView {
                         colors,
                         cx,
                     ));
+                }
+
+                if let Some(emails) = self.emails_render(window, colors, true, cx) {
+                    main = main.child(emails);
                 }
 
                 if !wide {
