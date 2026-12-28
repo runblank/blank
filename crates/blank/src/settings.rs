@@ -112,6 +112,8 @@ pub enum SettingsEvent {
     CancelCopy,
     /// `Disconnect` was confirmed for the person's mailbox.
     DisconnectMail,
+    /// `Connect` was clicked for the person's mailbox.
+    ConnectMail,
 }
 
 /// A small bordered label shown beside a name or version.
@@ -1401,11 +1403,27 @@ impl SettingsView {
         Some(row)
     }
 
-    /// The mailbox's address and `Disconnect`, or the question that asks once before
-    /// disconnecting it.
+    /// The mailbox's address and `Disconnect`, the question that asks once before
+    /// disconnecting it, or `No mailbox connected` with `Connect`.
     fn mail_section(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let Some(Mailbox::Connected { kind, address, .. }) = &self.mail else {
+        let Some(mailbox) = &self.mail else {
             return None;
+        };
+        let (kind, address) = match mailbox {
+            Mailbox::None => {
+                return Some(
+                    Self::setting_row(cx)
+                        .child(Self::setting_words("No mailbox connected", None, cx))
+                        .child(Self::row_actions().child(
+                            Button::new("settings-mail-connect", "Connect").on_click(cx.listener(
+                                |_, _, _, cx| {
+                                    cx.emit(SettingsEvent::ConnectMail);
+                                },
+                            )),
+                        )),
+                );
+            }
+            Mailbox::Connected { kind, address, .. } => (kind, address),
         };
         let kind_word = match kind {
             MailKind::Gmail => "Gmail",

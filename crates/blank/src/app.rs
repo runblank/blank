@@ -3045,6 +3045,7 @@ impl BlankWindow {
                     store.update(cx, |store, cx| store.sign_out(cx));
                 }
             }
+            SettingsEvent::ConnectMail => self.open_mail(cx),
             SettingsEvent::DisconnectMail => {
                 tracing::info!("disconnecting the mailbox from Settings");
                 let asked = self
