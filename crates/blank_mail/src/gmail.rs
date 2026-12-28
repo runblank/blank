@@ -240,9 +240,7 @@ async fn find_special(
 
 async fn select_named(session: &mut ImapSession, name: &str) -> Result<Selected, Error> {
     let mailbox = session.select_condstore(name).await.map_err(map_imap)?;
-    let uidvalidity = mailbox
-        .uid_validity
-        .ok_or_else(|| Error::Other("the mailbox gave no numbering".to_string()))?;
+    let uidvalidity = mailbox.uid_validity.ok_or(Error::Unreachable)?;
     Ok(Selected {
         uidvalidity,
         uidnext: mailbox.uid_next.unwrap_or(1),
