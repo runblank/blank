@@ -59,6 +59,7 @@ type TodayDbRow = (
     Option<bool>,
     Option<i64>,
     Option<String>,
+    Option<i64>,
 );
 
 /// The structure change a row stands for, with the one-time key that records it.
@@ -517,7 +518,7 @@ impl Database {
                  created_at::date = current_date, floor(extract(epoch FROM now() - created_at))::bigint, \
                  to_char(decided_at, 'FMHH12:MI am'), to_char(decided_at, 'Mon FMDD'), \
                  decided_at::date = current_date, floor(extract(epoch FROM now() - decided_at))::bigint, \
-                 error \
+                 error, (extract(epoch FROM decided_at) * 1000000)::bigint \
                  FROM blank_core.proposals \
                  WHERE person = $1 AND status <> 'withdrawn' AND (status IN ('waiting', 'held') OR decided_at::date = current_date) \
                  ORDER BY (status = 'approved'), CASE WHEN status = 'approved' THEN decided_at END DESC, id DESC",
@@ -526,7 +527,7 @@ impl Database {
             .fetch_all(db.core())
             .await
             .context("read what Today shows")?;
-            let mut items: Vec<TodayItem> = Vec::new();
+            let mut ranked: Vec<(TodayItem, bool, Option<i64>, i64)> = Vec::new();
             for (
                 id,
                 status,
@@ -540,6 +541,7 @@ impl Database {
                 decided_today,
                 decided_seconds_ago,
                 error,
+                decided_micro,
             ) in rows
             {
                 let state = match ProposalStatus::from_db(&status)? {
@@ -565,25 +567,50 @@ impl Database {
                     today: prepared_today,
                     seconds_ago: prepared_seconds_ago,
                 };
-                items.push(TodayItem::from_card(
+                let item = TodayItem::from_card(
                     id,
                     state,
                     &card,
                     &prepared,
                     decided.as_ref(),
                     error.as_deref(),
+                );
+                ranked.push((item, state == ItemState::Approved, decided_micro, id));
+            }
+            let viewer = db.person().to_string();
+            for shared in crate::mail_suggestions::today_items(&db, &viewer).await? {
+                let id = shared.item.id;
+                ranked.push((
+                    shared.item,
+                    shared.approved,
+                    shared.decided_micro,
+                    id,
                 ));
             }
+            ranked.sort_by(|a, b| {
+                a.1.cmp(&b.1)
+                    .then_with(|| match (a.1, b.1) {
+                        (true, true) => b
+                            .2
+                            .unwrap_or(i64::MIN)
+                            .cmp(&a.2.unwrap_or(i64::MIN)),
+                        _ => std::cmp::Ordering::Equal,
+                    })
+                    .then_with(|| b.3.cmp(&a.3))
+            });
             // Today shows the twenty rows approved most lately.
             let mut approved = 0;
-            items.retain(|item| {
-                if item.state == ItemState::Approved {
-                    approved += 1;
-                    approved <= 20
-                } else {
-                    true
-                }
-            });
+            let mut items: Vec<TodayItem> = ranked
+                .into_iter()
+                .filter_map(|(item, is_approved, _, _)| {
+                    if is_approved {
+                        approved += 1;
+                        (approved <= 20).then_some(item)
+                    } else {
+                        Some(item)
+                    }
+                })
+                .collect();
             if items.iter().any(|item| item.about.is_some()) {
                 // A name opens a sheet only when the workspace has that kind of sheet.
                 let kinds = match read_only(&db, async |conn| sheet_kinds(&mut *conn).await).await
