@@ -17,8 +17,8 @@ use gpui::{
 };
 
 use crate::mail_thread_format::{
-    attachment_size, decode_base64, quoted_start, recipient_rows, recipient_summary,
-    safe_file_name, sender_name, time_text,
+    attachment_size, decode_base64, has_more_than_one_other, quoted_start, recipient_rows,
+    recipient_summary, safe_file_name, sender_name, time_text,
 };
 use crate::mail_thread_text::MailText;
 use crate::store::Store;
@@ -424,6 +424,7 @@ impl Render for MailThreadView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let entity = cx.entity_id();
+        let own = self.own_address(cx);
         let subject = self
             .thread
             .as_ref()
@@ -587,6 +588,41 @@ impl Render for MailThreadView {
                     email = email.child(pills);
                 }
                 content = content.child(email);
+            }
+            if let Some(latest) = thread.messages.last() {
+                let reply_message = latest.message.clone();
+                let reply = Button::new("mail-reply", "Reply")
+                    .plain()
+                    .icon(icons::REPLY)
+                    .on_click(cx.listener(move |_this, _, _, cx| {
+                        cx.emit(MailThreadEvent::Reply(Box::new(reply_message.clone())));
+                    }));
+                let forward_message = latest.message.clone();
+                let forward = Button::new("mail-forward", "Forward")
+                    .plain()
+                    .icon(icons::FORWARD)
+                    .on_click(cx.listener(move |_this, _, _, cx| {
+                        cx.emit(MailThreadEvent::Forward(Box::new(forward_message.clone())));
+                    }));
+                let mut actions = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .mt(px(16.0))
+                    .child(reply);
+                if has_more_than_one_other(&latest.message, &own) {
+                    let all_message = latest.message.clone();
+                    actions = actions.child(
+                        Button::new("mail-reply-all", "Reply all")
+                            .plain()
+                            .icon(icons::REPLY_ALL)
+                            .on_click(cx.listener(move |_this, _, _, cx| {
+                                cx.emit(MailThreadEvent::ReplyAll(Box::new(all_message.clone())));
+                            })),
+                    );
+                }
+                content = content.child(actions.child(forward));
             }
         }
         div()
