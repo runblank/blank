@@ -1,9 +1,10 @@
 //! Reading Gmail's messages, labels and details over IMAP.
 
 use async_imap::imap_proto::{AttributeValue, Response, Status};
+use mail_parser::MessageParser;
 
 use super::{ImapSession, map_imap};
-use crate::{Error, Folder};
+use crate::{Email, Error, Folder, Party, Place, parse_raw};
 
 /// What one fetch of a message's Gmail details gives.
 #[derive(Clone, Debug)]
@@ -117,6 +118,101 @@ pub(super) fn folder_of(meta: &Meta) -> Option<Folder> {
         Some(Folder::Inbox)
     } else {
         Some(Folder::Archive)
+    }
+}
+
+/// The raw email for one UID, read without marking it read.
+pub(super) async fn fetch_body(
+    session: &mut ImapSession,
+    uid: u32,
+) -> Result<Option<Vec<u8>>, Error> {
+    let id = session
+        .run_command(format!("UID FETCH {uid} (UID BODY.PEEK[])"))
+        .await
+        .map_err(map_imap)?;
+    let mut body = None;
+    loop {
+        let Some(resp) = session
+            .read_response()
+            .await
+            .map_err(|_| Error::Unreachable)?
+        else {
+            return Err(Error::Unreachable);
+        };
+        match resp.parsed() {
+            Response::Fetch(_, attrs) => {
+                for attr in attrs {
+                    if let AttributeValue::BodySection {
+                        section: None,
+                        data: Some(data),
+                        ..
+                    } = attr
+                    {
+                        body = Some(data.to_vec());
+                    }
+                }
+            }
+            Response::Done { tag, status, .. } if *tag == id => {
+                if *status != Status::Ok {
+                    return Ok(None);
+                }
+                break;
+            }
+            _ => {}
+        }
+    }
+    Ok(body)
+}
+
+/// Turns raw email bytes into the shared email type, filling in what Gmail's
+/// fetch knows. A message that cannot be read is kept with what could be read.
+pub(super) fn build_email(
+    raw: Option<&[u8]>,
+    meta: &Meta,
+    uidvalidity: u32,
+    folder: Folder,
+) -> Email {
+    let read = meta.is_read();
+    let mut email = raw
+        .and_then(|raw| parse_raw(raw, folder, read).ok())
+        .unwrap_or_else(|| fallback_email(meta, folder));
+    email.provider_id = meta.msgid.to_string();
+    email.provider_thread_id = meta.thread.to_string();
+    if email.time == 0 {
+        email.time = meta.internal_date.unwrap_or(0);
+    }
+    if let Some(raw) = raw
+        && let Some(message) = MessageParser::new().parse(raw)
+    {
+        for (attachment, part) in email.attachments.iter_mut().zip(message.attachments()) {
+            attachment.fetch = Place(serde_json::json!({
+                "uidvalidity": uidvalidity,
+                "uid": meta.uid,
+                "msgid": meta.msgid,
+                "part": part.id(),
+            }));
+        }
+    }
+    email
+}
+
+fn fallback_email(meta: &Meta, folder: Folder) -> Email {
+    Email {
+        provider_id: meta.msgid.to_string(),
+        provider_thread_id: meta.thread.to_string(),
+        message_id: None,
+        in_reply_to: None,
+        references: None,
+        folder,
+        from: Party::new(None, ""),
+        to: Vec::new(),
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: String::new(),
+        text: String::new(),
+        time: meta.internal_date.unwrap_or(0),
+        read: meta.is_read(),
+        attachments: Vec::new(),
     }
 }
 
