@@ -3,8 +3,9 @@
 use crate::Database;
 use crate::dry_run;
 use anyhow::Context;
-use blank_core::{ItemState, Moment, TodayEmail, TodayItem};
+use blank_core::{ItemState, Moment, TodayEmail, TodayItem, TodayLine};
 use serde_json::Value;
+use sqlx::PgConnection;
 use std::collections::HashSet;
 
 /// How a suggestion made from email stands.
@@ -719,6 +720,7 @@ type TodaySuggestionRow = (
     Option<String>,
     Option<i64>,
     Vec<String>,
+    String,
 );
 
 pub(crate) async fn today_items(db: &Database, viewer: &str) -> anyhow::Result<Vec<SharedToday>> {
@@ -729,7 +731,7 @@ pub(crate) async fn today_items(db: &Database, viewer: &str) -> anyhow::Result<V
                 to_char(s.decided_at, 'FMHH12:MI am'), to_char(s.decided_at, 'Mon FMDD'), \
                 s.decided_at::date = current_date, floor(extract(epoch FROM now() - s.decided_at))::bigint, \
                 s.error, (extract(epoch FROM s.decided_at) * 1000000)::bigint, \
-                s.fingerprints \
+                s.fingerprints, s.changes::text \
            FROM blank_core.mail_suggestions s \
            JOIN blank_core.mail_suggestion_people mp \
              ON mp.suggestion_id = s.id AND mp.person = $1 \
@@ -758,6 +760,7 @@ pub(crate) async fn today_items(db: &Database, viewer: &str) -> anyhow::Result<V
         error,
         decided_micro,
         fingerprints,
+        changes,
     ) in rows
     {
         let state = match MailSuggestionStatus::from_db(&status)? {
@@ -795,6 +798,7 @@ pub(crate) async fn today_items(db: &Database, viewer: &str) -> anyhow::Result<V
             error.as_deref(),
         );
         item.email = suggestion_email(db, viewer, &fingerprints).await?;
+        item.lines = build_lines(db, &changes).await.unwrap_or_default();
         out.push(SharedToday {
             approved: state == ItemState::Approved,
             decided_micro,
@@ -802,4 +806,165 @@ pub(crate) async fn today_items(db: &Database, viewer: &str) -> anyhow::Result<V
         });
     }
     Ok(out)
+}
+
+fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+fn scalar_text(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::Bool(true) => "Yes".to_string(),
+        Value::Bool(false) => "No".to_string(),
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        Value::Array(items) => items.iter().map(scalar_text).collect::<Vec<_>>().join(", "),
+        Value::Object(_) => String::new(),
+    }
+}
+
+fn pretty_column(column: &str) -> String {
+    let mut out = String::new();
+    for (index, word) in column
+        .split('_')
+        .filter(|word| !word.is_empty())
+        .enumerate()
+    {
+        if index > 0 {
+            out.push(' ');
+        }
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            out.push(first.to_ascii_uppercase());
+            out.extend(chars);
+        }
+    }
+    if out.is_empty() {
+        column.to_string()
+    } else {
+        out
+    }
+}
+
+fn key_text(key: &serde_json::Map<String, Value>) -> String {
+    key.values().map(scalar_text).collect::<Vec<_>>().join(" ")
+}
+
+/// Reads the row a change speaks of with the viewer's own rights, as it stands now.
+async fn read_row(
+    conn: &mut PgConnection,
+    table: &str,
+    key: &serde_json::Map<String, Value>,
+) -> Option<Value> {
+    let pk: Vec<String> = sqlx::query_scalar(
+        "SELECT a.attname::text FROM pg_class c \
+           JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary \
+           CROSS JOIN LATERAL unnest(i.indkey::smallint[]) WITH ORDINALITY AS k(attnum, ord) \
+           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum \
+          WHERE c.relnamespace = 'org'::regnamespace AND c.relname = $1 \
+            AND c.relkind IN ('r', 'p') ORDER BY k.ord",
+    )
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await
+    .ok()?;
+    let mut where_parts = Vec::new();
+    let mut binds = Vec::new();
+    for column in pk {
+        let value = key.get(&column)?;
+        binds.push(scalar_text(value));
+        where_parts.push(format!(
+            "t.{}::text = ${}",
+            quote_ident(&column),
+            binds.len()
+        ));
+    }
+    if where_parts.is_empty() {
+        return None;
+    }
+    let sql = format!(
+        "SELECT to_jsonb(t) FROM org.{} t WHERE {} LIMIT 1",
+        quote_ident(table),
+        where_parts.join(" AND ")
+    );
+    let mut query = sqlx::query_scalar(sqlx::AssertSqlSafe(sql));
+    for value in binds {
+        query = query.bind(value);
+    }
+    query.fetch_optional(&mut *conn).await.ok()?
+}
+
+fn record_of(row: Option<&Value>, key: &serde_json::Map<String, Value>) -> String {
+    if let Some(row) = row.and_then(Value::as_object) {
+        if let Some(text) = row
+            .values()
+            .filter_map(|value| match value {
+                Value::String(text) if !text.is_empty() => Some(text.clone()),
+                _ => None,
+            })
+            .next()
+        {
+            return text;
+        }
+        if let Some(value) = row.values().find(|value| !value.is_null()) {
+            let text = scalar_text(value);
+            if !text.is_empty() {
+                return text;
+            }
+        }
+    }
+    key_text(key)
+}
+
+async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLine>> {
+    let Ok(Value::Array(changes)) = serde_json::from_str::<Value>(changes) else {
+        return Ok(Vec::new());
+    };
+    crate::lists::read_only(db, async |conn| {
+        let mut lines = Vec::new();
+        for change in changes {
+            let Some(object) = change.as_object() else {
+                continue;
+            };
+            let Some(table) = object.get("table").and_then(Value::as_str) else {
+                continue;
+            };
+            let op = object.get("op").and_then(Value::as_str).unwrap_or("");
+            let Some(key) = object.get("key").and_then(Value::as_object) else {
+                continue;
+            };
+            let row = read_row(&mut *conn, table, key).await;
+            let record = record_of(row.as_ref(), key);
+            if op == "delete" {
+                lines.push(TodayLine {
+                    record: record.clone(),
+                    field: String::new(),
+                    now: record.clone(),
+                    then: String::new(),
+                });
+                continue;
+            }
+            if op != "update" {
+                continue;
+            }
+            let Some(set) = object.get("set").and_then(Value::as_object) else {
+                continue;
+            };
+            for (column, raw) in set {
+                lines.push(TodayLine {
+                    record: record.clone(),
+                    field: pretty_column(column),
+                    now: row
+                        .as_ref()
+                        .and_then(|row| row.get(column))
+                        .map(scalar_text)
+                        .unwrap_or_default(),
+                    then: scalar_text(raw),
+                });
+            }
+        }
+        Ok(lines)
+    })
+    .await
 }
