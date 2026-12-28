@@ -5161,8 +5161,10 @@ impl Render for BlankWindow {
             }
         } else {
             top_bar = top_bar.brand();
+            // Email covers the place under it, so only its own mark is lit then.
+            let place_shows = self.mail.is_none();
             let today = TopBarMark::new("top-bar-today", "Today")
-                .active(matches!(&place, Place::Today))
+                .active(place_shows && matches!(&place, Place::Today))
                 .on_click(cx.listener(|this, _, _, cx| this.go_to(Place::Today, cx)));
             let today = if waiting > 0 {
                 today.badge(u64::try_from(waiting).unwrap_or(u64::MAX))
@@ -5172,7 +5174,7 @@ impl Render for BlankWindow {
             top_bar = top_bar.mark(today);
             for (index, page) in self.workspace.pages.iter().enumerate() {
                 let page_id = page.id.clone();
-                let active = matches!(&place, Place::Page(open) if open == &page.id);
+                let active = place_shows && matches!(&place, Place::Page(open) if open == &page.id);
                 let mark = TopBarMark::new(("top-bar-page", index), page.name.clone())
                     .active(active)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -5182,7 +5184,7 @@ impl Render for BlankWindow {
             }
             for (index, list) in self.workspace.lists.iter().enumerate() {
                 let list_id = list.id.clone();
-                let active = matches!(&place, Place::List(open) if open == &list.id);
+                let active = place_shows && matches!(&place, Place::List(open) if open == &list.id);
                 let mark = TopBarMark::new(("top-bar-list", index), list.name.clone())
                     .active(active)
                     .on_click(cx.listener(move |this, _, _, cx| {
