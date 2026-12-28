@@ -1589,6 +1589,12 @@ impl CloudUi {
         self.snapshot.people.is_some() || self.snapshot.plan.is_some()
     }
 
+    /// How many seats are used, when that is known.
+    pub fn people_info(&self) -> Option<String> {
+        self.people_counts()
+            .map(|(used, seats)| seats_used_text(used, seats))
+    }
+
     /// Whether the last try to open the billing page did not get through.
     pub fn billing_failed(&self) -> bool {
         self.billing_error
@@ -1995,9 +2001,9 @@ impl CloudUi {
             .flex_col()
             .gap(px(10.0))
             .py(px(14.0))
-            .px(px(26.0))
+            .px(px(16.0))
             .bg(colors.band)
-            .border_b_1()
+            .border_t_1()
             .border_color(colors.line)
             .child(first)
             .child(buttons)
@@ -2119,7 +2125,6 @@ impl CloudUi {
         let mut section = div()
             .flex()
             .flex_col()
-            .child(heading("Your data", None, cx))
             .child(row_base(cx).child(words).child(buttons));
         if let Some(form) = &self.backups_form {
             let form = BackupForm {
@@ -2155,10 +2160,7 @@ impl CloudUi {
             return div();
         }
         let colors = cx.theme().colors;
-        let info = self
-            .people_counts()
-            .map(|(used, seats)| seats_used_text(used, seats));
-        let mut section = div().flex().flex_col().child(heading("People", info, cx));
+        let mut section = div().flex().flex_col();
         if let Some(form) = &self.invite_form {
             let saving = form.saving;
             let input = self.ensure_email_input(window, cx);
@@ -2259,9 +2261,9 @@ impl CloudUi {
                     .flex_col()
                     .gap(px(10.0))
                     .py(px(14.0))
-                    .px(px(26.0))
+                    .px(px(16.0))
                     .bg(colors.band)
-                    .border_b_1()
+                    .border_t_1()
                     .border_color(colors.line)
                     .child(div().text_body().text_color(colors.ink).child(format!(
                         "Remove {who}? They lose access right away. Their work stays."
@@ -2432,9 +2434,9 @@ impl CloudUi {
             .flex_col()
             .gap(px(10.0))
             .py(px(14.0))
-            .px(px(26.0))
+            .px(px(16.0))
             .bg(colors.band)
-            .border_b_1()
+            .border_t_1()
             .border_color(colors.line)
             .child(first);
         if let Some(words) = problem {
@@ -2504,7 +2506,6 @@ impl CloudUi {
         let mut section = div()
             .flex()
             .flex_col()
-            .child(heading("Plan", None, cx))
             .child(row_base(cx).child(words).child(buttons));
         if let Some(form) = &self.seats_form {
             section = section.child(self.seats_form_band(form, window, cx));
@@ -2684,9 +2685,9 @@ impl CloudUi {
             .flex_col()
             .gap(px(10.0))
             .py(px(14.0))
-            .px(px(26.0))
+            .px(px(16.0))
             .bg(colors.band)
-            .border_b_1()
+            .border_t_1()
             .border_color(colors.line)
             .child(
                 div()
@@ -2864,41 +2865,6 @@ fn hour_key(hour: u8) -> String {
     hour.to_string()
 }
 
-/// A part heading above a group of Settings rows, with words at the right when given.
-pub fn heading(
-    title: &str,
-    info: Option<String>,
-    cx: &mut Context<crate::settings::SettingsView>,
-) -> Div {
-    let colors = cx.theme().colors;
-    let mut head = div()
-        .flex_none()
-        .flex()
-        .items_baseline()
-        .pt(px(16.0))
-        .px(px(26.0))
-        .pb(px(8.0))
-        .border_b_1()
-        .border_color(colors.line)
-        .child(
-            div()
-                .text_meta()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(colors.soft)
-                .child(title.to_string()),
-        );
-    if let Some(info) = info {
-        head = head.child(
-            div()
-                .ml_auto()
-                .text_meta()
-                .text_color(colors.soft)
-                .child(info),
-        );
-    }
-    head
-}
-
 /// A Settings row on Cloud with its words and its controls.
 fn row_base(cx: &mut Context<crate::settings::SettingsView>) -> Div {
     let colors = cx.theme().colors;
@@ -2906,11 +2872,10 @@ fn row_base(cx: &mut Context<crate::settings::SettingsView>) -> Div {
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(12.0))
-        .min_h(px(60.0))
+        .gap(px(20.0))
+        .min_h(px(32.0))
         .py(px(14.0))
-        .px(px(26.0))
-        .border_b_1()
+        .border_t_1()
         .border_color(colors.line)
 }
 
@@ -2930,18 +2895,16 @@ impl crate::settings::SettingsView {
             div()
                 .flex_none()
                 .flex()
-                .items_start()
-                .gap(px(12.0))
-                .min_h(px(68.0))
+                .items_center()
+                .gap(px(20.0))
+                .min_h(px(32.0))
                 .py(px(14.0))
-                .px(px(26.0))
-                .border_b_1()
+                .border_t_1()
                 .border_color(colors.line)
         };
         if !self.values().connected {
             return base().child(
                 div()
-                    .pl(px(24.0))
                     .text_body()
                     .text_color(colors.soft)
                     .child("Blank is not connected to its workspace, so it cannot check your AI."),
@@ -2991,28 +2954,35 @@ impl crate::settings::SettingsView {
                     .child(format!("Version {version}")),
             );
         }
-        base()
-            .child(crate::ai_logo::ai_logo(
-                self.in_use_adapter().unwrap_or_default(),
-                px(22.0),
-                colors,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(line1)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(mark)
-                            .child(div().text_body().text_color(colors.ink).child(line)),
-                    ),
-            )
+        base().child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_start()
+                .gap(px(12.0))
+                .child(crate::ai_logo::ai_logo(
+                    self.in_use_adapter().unwrap_or_default(),
+                    px(22.0),
+                    colors,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(line1)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(mark)
+                                .child(div().text_body().text_color(colors.ink).child(line)),
+                        ),
+                ),
+        )
     }
 }
 
