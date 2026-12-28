@@ -6,8 +6,8 @@ use std::{
 };
 
 use blank_protocol::{
-    MailFolder, MailKind, MailMarkReadOf, MailStanding, MailThreadLine, MailThreadPage,
-    MailThreadsOf, Mailbox,
+    MailBeside, MailFolder, MailKind, MailMarkReadOf, MailReadByAiOf, MailStanding,
+    MailThreadFound, MailThreadLine, MailThreadPage, MailThreadsOf, Mailbox,
 };
 use blank_theme::ActiveTheme;
 use blank_ui::{
@@ -15,12 +15,13 @@ use blank_ui::{
     sizes::CORNER_CONTROL,
 };
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
-    Render, ScrollEvent, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div,
-    point, prelude::*, px, svg, uniform_list,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    IntoElement, Render, ScrollEvent, ScrollStrategy, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window, div, point, prelude::*, px, svg, uniform_list,
 };
 
 use crate::actions::{Dismiss, MoveDown, MoveUp};
+use crate::mail_beside::ai_ready_in;
 use crate::mail_list_text::{people_line, thread_time};
 use crate::mail_thread::{MailThreadEvent, MailThreadView};
 use crate::mail_write::{MailDraft, forward_draft, reply_all_draft, reply_draft};
@@ -43,6 +44,12 @@ const REFRESH_PAUSE: Duration = Duration::from_millis(300);
 
 /// How long after the last search key the search runs.
 const SEARCH_PAUSE: Duration = Duration::from_millis(250);
+
+/// How many threads one ticked batch may ask the AI to read.
+const MOST_TICKS: usize = 100;
+
+/// How long the words that the AI is reading a ticked batch stay above the list.
+const READING_TOLD_FOR: Duration = Duration::from_secs(3);
 
 /// What the mail screen tells the window.
 pub enum MailViewEvent {
@@ -98,6 +105,20 @@ pub struct MailView {
     focus_handle: FocusHandle,
     /// Whether the list has been given the keyboard once.
     focus_placed: bool,
+    /// The threads ticked in the list.
+    ticks: Vec<i64>,
+    /// A short line shown in place of the folder tabs after a ticked batch is asked for.
+    reading_told: Option<String>,
+    /// Counts the short lines so an older timer leaves a newer one alone.
+    reading_told_seq: u64,
+    /// The wait that puts the folder tabs back after a short line.
+    reading_told_task: Option<Task<()>>,
+    /// The thread to open once the list has been read, when Today asked for it.
+    pending_thread: Option<i64>,
+    /// Whether the AI is ready when a picture shows the screen without a store.
+    preview_ai_ready: Option<bool>,
+    /// Tells when the store changes in a way the list follows.
+    store_observation: Option<Subscription>,
 }
 
 impl MailView {
@@ -129,6 +150,13 @@ impl MailView {
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
             focus_placed: false,
+            ticks: Vec::new(),
+            reading_told: None,
+            reading_told_seq: 0,
+            reading_told_task: None,
+            pending_thread: None,
+            preview_ai_ready: None,
+            store_observation: None,
         }
     }
 
@@ -162,9 +190,47 @@ impl MailView {
         if self.store.as_ref() != Some(&store) {
             self.thread
                 .update(cx, |thread, cx| thread.set_store(store.clone(), cx));
-            self.store = Some(store);
+            self.store = Some(store.clone());
+            self.store_observation = Some(cx.observe(&store, |this, _, cx| {
+                if !this.ai_ready(cx) {
+                    this.ticks.clear();
+                }
+                cx.notify();
+            }));
             cx.notify();
         }
+    }
+
+    /// Whether the person may ask the AI and has one ready, so threads can be ticked.
+    fn ai_ready(&self, cx: &App) -> bool {
+        if let Some(ready) = self.preview_ai_ready {
+            return ready;
+        }
+        self.store
+            .as_ref()
+            .is_some_and(|store| ai_ready_in(store.read(cx)))
+    }
+
+    /// Shows a thread without a server, for pictures of the screen.
+    pub fn preview_thread(&mut self, found: MailThreadFound, cx: &mut Context<Self>) {
+        let mailbox = self.mailbox.clone().unwrap_or(Mailbox::None);
+        self.thread
+            .update(cx, |thread, cx| thread.preview(found, mailbox, cx));
+        cx.notify();
+    }
+
+    /// Shows what stands beside a previewed thread, for pictures of the screen.
+    pub fn preview_beside(&mut self, beside: MailBeside, ai_ready: bool, cx: &mut Context<Self>) {
+        self.thread
+            .update(cx, |thread, cx| thread.preview_beside(beside, ai_ready, cx));
+        cx.notify();
+    }
+
+    /// Shows threads ticked without a store, for pictures of the screen.
+    pub fn preview_ticks(&mut self, ids: &[i64], ai_ready: bool, cx: &mut Context<Self>) {
+        self.preview_ai_ready = Some(ai_ready);
+        self.ticks = ids.to_vec();
+        cx.notify();
     }
 
     /// Shows how the mailbox stands.
@@ -201,6 +267,9 @@ impl MailView {
                 self.search_open = false;
                 self.query.clear();
                 self.search_debounce = None;
+                self.ticks.clear();
+                self.pending_thread = None;
+                self.clear_reading_told(cx);
                 if let Some(input) = self.search_input.clone() {
                     input.update(cx, |input, cx| input.clear(cx));
                 }
@@ -286,6 +355,11 @@ impl MailView {
             self.threads = page.threads;
             self.total = page.total;
             self.loaded = true;
+            self.ticks
+                .retain(|id| self.threads.iter().any(|line| line.id == *id));
+            if self.pending_thread.is_some() {
+                self.open_pending(cx);
+            }
             if scrolled >= 1.0
                 && let Some(anchor_id) = anchor_id
                 && let Some(new_index) = self.threads.iter().position(|line| line.id == anchor_id)
@@ -326,6 +400,8 @@ impl MailView {
         self.loaded = false;
         self.loading = false;
         self.selected = None;
+        self.ticks.clear();
+        self.clear_reading_told(cx);
         self.scroll = UniformListScrollHandle::new();
         let Some(store) = self.store.clone() else {
             cx.notify();
@@ -370,6 +446,9 @@ impl MailView {
         if let Ok(page) = result {
             self.threads = page.threads;
             self.total = page.total;
+        }
+        if self.pending_thread.is_some() {
+            self.open_pending(cx);
         }
         if self.refresh_wanted {
             self.refresh_wanted = false;
@@ -431,6 +510,9 @@ impl MailView {
             } else {
                 self.threads.extend(page.threads);
                 self.total = page.total;
+            }
+            if self.pending_thread.is_some() {
+                self.open_pending(cx);
             }
             if self.refresh_wanted {
                 self.refresh_wanted = false;
@@ -588,6 +670,7 @@ impl MailView {
             return;
         }
         self.search_open = true;
+        self.ticks.clear();
         let input = self.ensure_search_input(window, cx);
         input.update(cx, |input, cx| input.clear(cx));
         window.focus(&input.focus_handle(cx), cx);
@@ -611,13 +694,135 @@ impl MailView {
         }
     }
 
-    /// Esc closes the search field first and lets the window close the mail screen
-    /// when there is no search.
+    /// Esc closes the search field, then takes the ticks away, and lets the window close
+    /// the mail screen when there is neither.
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         if self.search_open {
             self.close_search(window, cx);
             cx.stop_propagation();
+        } else if !self.ticks.is_empty() {
+            self.ticks.clear();
+            cx.notify();
+            cx.stop_propagation();
         }
+    }
+
+    /// Opens the thread the window asked for, reading the list first when it is not read.
+    pub fn open_thread(&mut self, thread: i64, cx: &mut Context<Self>) {
+        self.pending_thread = Some(thread);
+        if self.loaded {
+            self.open_pending(cx);
+        } else if matches!(&self.mailbox, Some(Mailbox::Connected { .. })) && !self.loading {
+            self.start_reload(cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows the thread that was waiting to be opened.
+    fn open_pending(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.pending_thread.take() else {
+            return;
+        };
+        if let Some(index) = self.threads.iter().position(|line| line.id == id) {
+            if self.selected == Some(id) {
+                self.thread.update(cx, |thread, cx| thread.show(id, cx));
+            } else {
+                self.select_thread(id, cx);
+            }
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        } else {
+            self.selected = Some(id);
+            self.thread.update(cx, |thread, cx| thread.show(id, cx));
+        }
+    }
+
+    /// Ticks or unticks one thread, up to the batch's limit.
+    fn toggle_tick(&mut self, id: i64, cx: &mut Context<Self>) {
+        if !self.ai_ready(cx) {
+            return;
+        }
+        if let Some(index) = self.ticks.iter().position(|tick| *tick == id) {
+            self.ticks.remove(index);
+            cx.notify();
+        } else if self.ticks.len() < MOST_TICKS {
+            self.ticks.push(id);
+            cx.notify();
+        }
+    }
+
+    /// Clears a short line above the list and stops its wait.
+    fn clear_reading_told(&mut self, _cx: &mut Context<Self>) {
+        self.reading_told = None;
+        self.reading_told_task = None;
+        self.reading_told_seq = self.reading_told_seq.wrapping_add(1);
+    }
+
+    /// Shows a short line in place of the folder tabs for a moment.
+    fn say_reading_told(&mut self, words: &str, cx: &mut Context<Self>) {
+        self.reading_told = Some(words.to_string());
+        self.reading_told_seq = self.reading_told_seq.wrapping_add(1);
+        let seq = self.reading_told_seq;
+        self.reading_told_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(READING_TOLD_FOR).await;
+            this.update(cx, |this, cx| {
+                if this.reading_told_seq == seq {
+                    this.reading_told = None;
+                    this.reading_told_task = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Asks the AI to read every ticked thread and clears the ticks.
+    fn read_ticked(&mut self, cx: &mut Context<Self>) {
+        if self.ticks.is_empty() || !self.ai_ready(cx) {
+            return;
+        }
+        let mut ids = Vec::new();
+        for line in &self.threads {
+            if self.ticks.contains(&line.id) {
+                ids.push(line.id);
+            }
+        }
+        for id in &self.ticks {
+            if !ids.contains(id) {
+                ids.push(*id);
+            }
+        }
+        let count = ids.len();
+        self.ticks.clear();
+        let words = if count == 1 {
+            "Your AI is reading it."
+        } else {
+            "Your AI is reading them."
+        };
+        self.say_reading_told(words, cx);
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let Some(task) = store.read(cx).mail_read_by_ai(
+            MailReadByAiOf {
+                threads: ids,
+                add: None,
+            },
+            cx,
+        ) else {
+            self.say_reading_told("That didn't work. Try again.", cx);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            if result.is_err() {
+                this.update(cx, |this, cx| {
+                    this.say_reading_told("That didn't work. Try again.", cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     /// Chooses the thread with `id`, marks it read and shows it on the right.
@@ -777,12 +982,87 @@ impl MailView {
         } else {
             FontWeight::NORMAL
         };
-        let dot = div()
+        let eligible = self.ai_ready(cx);
+        let ticked = self.ticks.contains(&line.id);
+        let boxes_all = eligible && !self.ticks.is_empty();
+        let at_limit = self.ticks.len() >= MOST_TICKS;
+        let group = SharedString::from(format!("mail-row-group-{id}"));
+        let mut slot = div()
+            .relative()
             .flex_none()
-            .w(px(7.0))
-            .h(px(7.0))
-            .mt(px(15.0))
-            .when(line.unread, |this| this.rounded(px(2.0)).bg(colors.main));
+            .w(px(15.0))
+            .h(px(15.0))
+            .mt(px(11.0));
+        if eligible {
+            if line.unread && !boxes_all {
+                slot = slot.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(15.0))
+                        .child(
+                            div()
+                                .w(px(7.0))
+                                .h(px(7.0))
+                                .rounded(px(2.0))
+                                .bg(colors.main)
+                                .group_hover(group.clone(), |style| style.opacity(0.0)),
+                        ),
+                );
+            }
+            let mut mark = div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(15.0))
+                .rounded(px(4.0))
+                .border_1();
+            if ticked {
+                mark = mark.border_color(colors.main).bg(colors.main).child(
+                    svg()
+                        .data(icons::CHECK)
+                        .flex_none()
+                        .size(px(15.0))
+                        .text_color(colors.on_main),
+                );
+            } else if boxes_all && at_limit {
+                mark = mark.border_color(colors.off_line).bg(colors.field);
+            } else {
+                mark = mark.border_color(colors.mark).bg(colors.field);
+            }
+            let mut box_wrap = div()
+                .id(("mail-tick", id as u64))
+                .absolute()
+                .left_0()
+                .top_0()
+                .flex()
+                .size(px(15.0))
+                .when(boxes_all, |this| this.opacity(1.0))
+                .when(!boxes_all, |this| {
+                    this.opacity(0.0)
+                        .group_hover(group.clone(), |style| style.opacity(1.0))
+                });
+            if ticked || !at_limit {
+                box_wrap =
+                    box_wrap
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_tick(id, cx);
+                        }));
+            }
+            slot = slot.child(box_wrap.child(mark));
+        } else {
+            slot = slot.flex().items_center().justify_center().child(
+                div().when(line.unread, |this| {
+                    this.w(px(7.0)).h(px(7.0)).rounded(px(2.0)).bg(colors.main)
+                }),
+            );
+        }
         let text = div()
             .flex()
             .flex_col()
@@ -834,6 +1114,7 @@ impl MailView {
             );
         let content = div()
             .id(("mail-row", id as u64))
+            .group(group.clone())
             .flex()
             .flex_row()
             .flex_1()
@@ -849,7 +1130,7 @@ impl MailView {
             .when(!selected, |this| {
                 this.hover(move |style| style.bg(colors.hover))
             })
-            .child(dot)
+            .child(slot)
             .child(text);
         let inner = div()
             .flex()
@@ -958,56 +1239,115 @@ impl Render for MailView {
                 .icon(icons::SQUARE_PEN)
                 .on_click(cx.listener(|this, _, _, cx| this.write_new(cx))),
         );
-        let mut tabs = div()
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(19.0))
-            .px(px(18.0))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(px(1.0))
-                    .bg(colors.line),
-            );
-        for (index, folder, label) in [
-            (0, MailFolder::Inbox, "Inbox"),
-            (1, MailFolder::Sent, "Sent"),
-        ] {
-            let active = self.folder == folder;
-            tabs = tabs.child(
-                div()
-                    .id(("mail-tab", index as usize))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .pt(px(3.0))
-                    .pb(px(8.0))
-                    .cursor_pointer()
-                    .text_button()
-                    .text_color(if active { colors.ink } else { colors.soft })
-                    .hover(move |style| style.text_color(colors.ink))
-                    .when(active, |this| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom_0()
-                                .h(px(2.0))
-                                .bg(colors.ink),
-                        )
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.choose_folder(folder, window, cx);
-                    }))
-                    .child(label),
-            );
-        }
+        let selecting = self.ai_ready(cx) && !self.ticks.is_empty();
+        let tabs = if selecting {
+            let count = self.ticks.len();
+            let label = if count == 1 {
+                "Let the AI read this".to_string()
+            } else {
+                format!("Let the AI read these {count}")
+            };
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .px(px(18.0))
+                .pt(px(3.0))
+                .pb(px(8.0))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(1.0))
+                        .bg(colors.line),
+                )
+                .child(
+                    div()
+                        .text_body()
+                        .text_color(colors.ink)
+                        .child(format!("{count} selected")),
+                )
+                .child(
+                    Button::new("mail-read-ticked", label)
+                        .on_click(cx.listener(|this, _, _, cx| this.read_ticked(cx))),
+                )
+        } else if let Some(words) = self.reading_told.clone() {
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .px(px(18.0))
+                .pt(px(3.0))
+                .pb(px(8.0))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(1.0))
+                        .bg(colors.line),
+                )
+                .child(div().text_body().text_color(colors.ink).child(words))
+        } else {
+            let mut tabs = div()
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(19.0))
+                .px(px(18.0))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(1.0))
+                        .bg(colors.line),
+                );
+            for (index, folder, label) in [
+                (0, MailFolder::Inbox, "Inbox"),
+                (1, MailFolder::Sent, "Sent"),
+            ] {
+                let active = self.folder == folder;
+                tabs = tabs.child(
+                    div()
+                        .id(("mail-tab", index as usize))
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .pt(px(3.0))
+                        .pb(px(8.0))
+                        .cursor_pointer()
+                        .text_button()
+                        .text_color(if active { colors.ink } else { colors.soft })
+                        .hover(move |style| style.text_color(colors.ink))
+                        .when(active, |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0()
+                                    .h(px(2.0))
+                                    .bg(colors.ink),
+                            )
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.choose_folder(folder, window, cx);
+                        }))
+                        .child(label),
+                );
+            }
+            tabs
+        };
         let body: AnyElement = if self.threads.is_empty() {
             if self.loaded {
                 let words = if !self.query.is_empty() {
