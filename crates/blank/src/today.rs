@@ -1,12 +1,17 @@
-use blank_core::{ItemState, Proof, SheetRef, TodayItem, keep_places};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use blank_core::{ItemState, Proof, SheetRef, TodayEmail, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
 use blank_ui::sizes::CORNER_CONTROL;
-use blank_ui::{Button, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles};
+use blank_ui::{Button, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, icons};
 use gpui::{
     App, Context, Div, Entity, EventEmitter, Focusable, FontWeight, IntoElement, Render,
     ScrollHandle, Subscription, Window, div, prelude::*, px,
 };
 
+use crate::cloud_time::{clock_text, local_time};
+use crate::mail_beside::changes_of;
+use crate::mail_thread_format::time_text;
 use crate::quote::quoted;
 
 /// Which group on Today's list a row belongs to, in the order the groups show.
@@ -76,6 +81,8 @@ pub enum TodayEvent {
     Deleted(i64),
     /// The row's name was clicked. Carries the sheet it opens.
     Opened(SheetRef),
+    /// Open the email thread the row came from.
+    OpenEmail(i64),
 }
 
 impl EventEmitter<TodayEvent> for Today {}
@@ -371,6 +378,124 @@ impl Today {
             cx.emit(TodayEvent::Opened(about));
         }
     }
+
+    /// Asks to open the email thread a row came from.
+    fn open_email(&mut self, thread: i64, cx: &mut Context<Self>) {
+        cx.emit(TodayEvent::OpenEmail(thread));
+    }
+}
+
+/// The clock of an email in a Today list line, or its day when it is not from today.
+fn email_row_time(time: i64, now: i64) -> String {
+    let at = local_time(time, None);
+    let today = local_time(now, None);
+    if at.day == today.day {
+        clock_text(at.hour, at.minute)
+    } else {
+        time_text(time, now)
+    }
+}
+
+/// The words under a quote that say where an email came from, when it is from today.
+fn email_source_time(time: i64, now: i64) -> String {
+    let at = local_time(time, None);
+    let today = local_time(now, None);
+    if at.day == today.day {
+        format!("today at {}", clock_text(at.hour, at.minute))
+    } else {
+        time_text(time, now)
+    }
+}
+
+/// A row with an email says under its name who it is from and when.
+fn row_meta(item: &TodayItem, now: i64) -> String {
+    if let Some(email) = &item.email {
+        return format!(
+            "Email from {}, {}",
+            email.from,
+            email_row_time(email.time, now)
+        );
+    }
+    match (item.state, &item.approved) {
+        (ItemState::Approved, Some(approved)) => format!("Approved {approved}"),
+        (ItemState::Approved, None) => "Approved".to_string(),
+        _ => item.meta.clone(),
+    }
+}
+
+/// The quote, source, changes and open button of a row made from an email.
+fn email_proof_view(
+    item: &TodayItem,
+    email: &TodayEmail,
+    now: i64,
+    cx: &mut Context<Today>,
+) -> Div {
+    let colors = cx.theme().colors;
+    let mut view = div().flex().flex_col();
+    let proof = item.proof.as_ref();
+    let has_quote = proof.is_some_and(|proof| !proof.quote.is_empty());
+    let mut block = div().border_t_1().border_color(colors.line).pt(px(16.0));
+    if let Some(proof) = proof
+        && !proof.quote.is_empty()
+    {
+        block = block.child(quoted(&proof.quote, cx));
+    }
+    block = block.child(
+        div()
+            .when(has_quote, |this| this.mt(px(3.0)))
+            .text_body()
+            .text_color(colors.soft)
+            .child(format!(
+                "Email from {}, {}",
+                email.from,
+                email_source_time(email.time, now)
+            )),
+    );
+    view = view.child(block);
+    let groups = changes_of(item);
+    if !groups.is_empty() {
+        let mut changes = div().mt(px(16.0)).flex().flex_col().gap(px(10.0));
+        for group in groups {
+            let mut block = div().flex().flex_col();
+            if let Some(name) = &group.name {
+                block = block.child(
+                    div()
+                        .mb(px(3.0))
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child(name.clone()),
+                );
+            }
+            let mut grid = div()
+                .grid()
+                .grid_cols_max_content(2)
+                .gap_x(px(18.0))
+                .gap_y(px(5.0));
+            for row in group.rows {
+                grid = grid
+                    .child(div().text_body().text_color(colors.soft).child(row.label))
+                    .child(div().text_body().text_color(colors.ink).child(
+                        match (row.now.is_empty(), row.then.is_empty()) {
+                            (true, _) => row.then,
+                            (false, true) => row.now,
+                            (false, false) => format!("{} to {}", row.now, row.then),
+                        },
+                    ));
+            }
+            changes = changes.child(block.child(grid));
+        }
+        view = view.child(changes);
+    }
+    let thread = email.thread;
+    view = view.child(
+        div().flex().mt(px(18.0)).child(
+            Button::new("today-open-email", "Open the email")
+                .plain()
+                .icon(icons::MAIL)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_email(thread, cx))),
+        ),
+    );
+    view
 }
 
 /// The proof beside the picked row, in the quiet look.
@@ -489,6 +614,10 @@ impl Render for Today {
             return div().flex().flex_1().min_h_0();
         }
         let colors = cx.theme().colors;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0);
         let menu = self.ensure_menu(cx);
         let open_menu = std::mem::take(&mut self.open_menu_scene);
         let groups = self.groups();
@@ -519,11 +648,7 @@ impl Render for Today {
                 let is_picked = picked_index == index;
                 let next_picked = in_group + 1 < items.len() && picked_index == index + 1;
                 let last_in_group = in_group + 1 == items.len();
-                let meta = match (item.state, &item.approved) {
-                    (ItemState::Approved, Some(approved)) => format!("Approved {approved}"),
-                    (ItemState::Approved, None) => "Approved".to_string(),
-                    _ => item.meta.clone(),
-                };
+                let meta = row_meta(item, now);
                 let mark = match item.state {
                     ItemState::NeedsLook => Some(MarkKind::Look),
                     ItemState::Failed => Some(MarkKind::Fail),
@@ -670,14 +795,32 @@ impl Render for Today {
                     Some(count) if count > 1 => format!("Approve {count}"),
                     _ => "Approve".to_string(),
                 };
-                Some(
-                    Button::new(("today-approve", picked_index), label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.approve(id, cx);
-                        }))
-                        .into_any_element(),
-                )
+                let approve = Button::new(("today-approve", picked_index), label).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.approve(id, cx);
+                    }),
+                );
+                if picked.email.is_some() {
+                    Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(approve)
+                            .child(
+                                Button::new(("today-no", picked_index), "No")
+                                    .plain()
+                                    .on_click(cx.listener(move |_this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.emit(TodayEvent::Deleted(id));
+                                    })),
+                            )
+                            .into_any_element(),
+                    )
+                } else {
+                    Some(approve.into_any_element())
+                }
             }
             ItemState::Approved => {
                 let id = picked.id;
@@ -704,7 +847,9 @@ impl Render for Today {
                     .child(action),
             )
         });
-        if let Some(proof) = picked.proof.as_ref() {
+        if let Some(email) = picked.email.clone() {
+            content = content.child(email_proof_view(picked, &email, now, cx));
+        } else if let Some(proof) = picked.proof.as_ref() {
             content = content.child(proof_view(proof, cx));
         }
 

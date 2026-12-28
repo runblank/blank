@@ -2208,6 +2208,16 @@ impl BlankWindow {
         cx.notify();
     }
 
+    /// Opens the mailbox on one thread, as a row on Today asks.
+    pub fn open_mail_to(&mut self, thread: i64, cx: &mut Context<Self>) {
+        self.open_mail(cx);
+        if let Some(open) = &self.mail {
+            open.view
+                .update(cx, |view, cx| view.open_thread(thread, cx));
+        }
+        cx.notify();
+    }
+
     /// Gives the open mailbox and connect screen how the mailbox stands.
     fn refresh_mail(&mut self, cx: &mut Context<Self>) {
         let Some(mailbox) = self
@@ -4437,6 +4447,7 @@ impl BlankWindow {
     fn today_event(&mut self, event: &TodayEvent, cx: &mut Context<Self>) {
         match event {
             TodayEvent::Opened(at) => self.open_sheet(at.clone(), cx),
+            TodayEvent::OpenEmail(thread) => self.open_mail_to(*thread, cx),
             TodayEvent::Approved(id) => {
                 let Some(store) = self.store.clone() else {
                     return;
