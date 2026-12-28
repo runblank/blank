@@ -218,12 +218,44 @@ pub(crate) async fn start_on_open(shared: Arc<Shared>) {
 
 /// Builds the provider that talks to a mailbox from the secret kept for it.
 fn make_provider(
-    _folder: Option<&Path>,
-    _account: &MailAccount,
-    _secret: &MailSecret,
+    folder: Option<&Path>,
+    account: &MailAccount,
+    secret: &MailSecret,
 ) -> Option<Box<dyn Provider>> {
-    // The Gmail and Outlook providers are built here from the account and its kept secret.
-    None
+    match (account.kind, secret) {
+        (DbMailKind::Gmail, MailSecret::Gmail { password }) => {
+            let gmail = blank_mail::gmail::Gmail::new(&account.address, password);
+            Some(Box::new(gmail))
+        }
+        (DbMailKind::Outlook, MailSecret::Outlook { refresh }) => {
+            let folder = folder?.to_path_buf();
+            let login = account.person.clone();
+            let last = Arc::new(Mutex::new(refresh.clone()));
+            let keep = move |token: &str| {
+                let mut last = last.lock().unwrap();
+                let current = mail_secrets::read(&folder, &login);
+                let same = matches!(
+                    current,
+                    Some(MailSecret::Outlook { refresh }) if refresh == *last
+                );
+                if !same {
+                    return;
+                }
+                let next = MailSecret::Outlook {
+                    refresh: token.to_string(),
+                };
+                match mail_secrets::keep(&folder, &login, &next) {
+                    Ok(()) => *last = token.to_string(),
+                    Err(error) => {
+                        tracing::warn!(reason = %error, "a new Outlook refresh token could not be kept");
+                    }
+                }
+            };
+            let outlook = blank_mail::outlook::Outlook::new(refresh.clone(), keep);
+            Some(Box::new(outlook))
+        }
+        _ => None,
+    }
 }
 
 fn protocol_kind(kind: DbMailKind) -> ProtocolMailKind {
