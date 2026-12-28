@@ -4078,6 +4078,22 @@ mod macos {
         view.into()
     }
 
+    /// Email opened over a first run, with its link back.
+    fn window_first_run_mail(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = cx.new(|cx| BlankWindow::new(Workspace::default(), Vec::new(), window, cx));
+        view.update(cx, |view, cx| {
+            view.set_first_run(
+                FirstRunStep::Describe,
+                FirstRunScreen::Describe { note: None },
+                window,
+                cx,
+            );
+            view.set_mail_preview(blank_protocol::Mailbox::None, cx);
+            view.open_mail(cx);
+        });
+        view.into()
+    }
+
     fn window_first_run_connect(window: &mut Window, cx: &mut App) -> AnyView {
         blank_window_first_run(
             FirstRunStep::Connect,
@@ -12270,6 +12286,12 @@ mod macos {
                 name: "window-tour-last",
                 size: (1440.0, 900.0),
                 build: blank_window_tour_last,
+                hover: None,
+            },
+            Scene {
+                name: "window-first-run-mail",
+                size: (1440.0, 900.0),
+                build: window_first_run_mail,
                 hover: None,
             },
             Scene {

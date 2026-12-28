@@ -13,9 +13,9 @@ use blank_core::{
 use blank_protocol::{AccountStanding, Changed, ContextItem, MailFolder, MailStanding, Mailbox};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Button, HeaderScope, StepState, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone, TopBar,
-    TopBarBounds, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing,
-    WorkingRingSize, ui_font_features,
+    BackLink, Button, HeaderScope, StepState, TextStyles, Toast, ToastEvent, ToastHolder,
+    ToastTone, TopBar, TopBarBounds, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader,
+    WorkingRing, WorkingRingSize, ui_font_features,
 };
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable,
@@ -4576,6 +4576,15 @@ impl BlankWindow {
         if self.moving.is_some() {
             return;
         }
+        // Escape leaves what lies over the work before it stops the work.
+        if self.mail.is_some() && self.settings.is_none() && self.upgrade.is_none() {
+            self.close_mail(cx);
+            return;
+        }
+        if self.settings.is_some() && self.upgrade.is_none() && self.first_run_step(cx).is_some() {
+            self.close_settings(cx);
+            return;
+        }
         if self.bar.read(cx).is_working() {
             self.stop_request(cx);
             return;
@@ -4593,8 +4602,6 @@ impl BlankWindow {
             self.close_upgrade(cx);
         } else if self.settings.is_some() {
             self.close_settings(cx);
-        } else if self.mail.is_some() {
-            self.close_mail(cx);
         } else if !self.sheets.is_empty() {
             self.back(cx);
         } else {
@@ -5453,6 +5460,25 @@ impl Render for BlankWindow {
             }) if open.connecting_again => open.connect.clone().into_any_element(),
             Some(Mailbox::Connected { .. }) => open.view.clone().into_any_element(),
             Some(Mailbox::None) | None => open.connect.clone().into_any_element(),
+        });
+        // A first run has no tabs to leave Email by, so it gets a link back.
+        let mail = mail.map(|view| {
+            if first_run_step.is_none() {
+                return view;
+            }
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .min_h_0()
+                .child(
+                    div().flex().flex_none().pt(px(16.0)).px(px(26.0)).child(
+                        BackLink::new("mail-back", "Back")
+                            .on_click(cx.listener(|this, _, _, cx| this.close_mail(cx))),
+                    ),
+                )
+                .child(div().flex().flex_col().flex_1().min_h_0().child(view))
+                .into_any_element()
         });
         let mail_open = mail.is_some();
         let bar_showing = first_run_step.is_none() && ai_allowed && !moving_open && !mail_open;
