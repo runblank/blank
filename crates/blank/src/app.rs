@@ -2027,6 +2027,11 @@ impl BlankWindow {
             .map(|store| store.read(cx).cloud_snapshot());
         if let Some(open) = &self.settings {
             open.view.update(cx, |view, cx| view.show(values, cx));
+            let mailbox = self
+                .store
+                .as_ref()
+                .and_then(|store| store.read(cx).mailbox().cloned());
+            open.view.update(cx, |view, cx| view.show_mail(mailbox, cx));
             if let Some(cloud) = cloud {
                 open.view.update(cx, |view, cx| view.show_cloud(cloud, cx));
             }
@@ -2980,6 +2985,35 @@ impl BlankWindow {
                 tracing::info!("signing out from Settings");
                 if let Some(store) = self.store.clone() {
                     store.update(cx, |store, cx| store.sign_out(cx));
+                }
+            }
+            SettingsEvent::DisconnectMail => {
+                tracing::info!("disconnecting the mailbox from Settings");
+                let asked = self
+                    .store
+                    .as_ref()
+                    .and_then(|store| store.read(cx).mail_disconnect(cx));
+                if let Some(asked) = asked {
+                    cx.spawn(async move |this, cx| {
+                        let result = asked.await;
+                        this.update(cx, |this, cx| match result {
+                            Ok(_) => {
+                                tracing::info!("the mailbox was disconnected");
+                                if let Some(store) = &this.store {
+                                    store.update(cx, |store, cx| {
+                                        store.mail_changed(Mailbox::None, cx)
+                                    });
+                                }
+                            }
+                            Err(_) => {
+                                tracing::warn!("the mailbox could not be disconnected");
+                            }
+                        })
+                        .ok();
+                    })
+                    .detach();
+                } else {
+                    tracing::warn!("the mailbox could not be disconnected");
                 }
             }
             SettingsEvent::SetAi(choice) => {

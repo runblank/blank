@@ -1,6 +1,7 @@
 use std::fmt;
 
 use blank_core::{APP_VERSION, AiChoice, AiStanding, AiState, Named, Settings};
+use blank_protocol::{MailKind, Mailbox};
 use blank_theme::{ActiveTheme, ThemeColors, ThemeMode};
 use blank_ui::{
     BackLink, Button, Mark, MarkKind, PickChoice, Segmented, SegmentedEvent, TextInput,
@@ -104,6 +105,8 @@ pub enum SettingsEvent {
     ConfirmCopy,
     /// `Cancel` was clicked for the copy that waits.
     CancelCopy,
+    /// `Disconnect` was confirmed for the person's mailbox.
+    DisconnectMail,
 }
 
 /// A small bordered label shown beside a name or version.
@@ -355,6 +358,10 @@ pub struct SettingsView {
     pick_failure: Option<String>,
     /// What `Your data` shows while the business is on this computer.
     data: Option<DataState>,
+    /// The person's mailbox, when there is one.
+    mail: Option<Mailbox>,
+    /// Whether the mailbox asks before it is disconnected.
+    disconnect_asking: bool,
     /// The toasts this view shows, such as the one that says the AI changed.
     toasts: Entity<ToastHolder>,
     /// The parts of Settings about a business on Cloud.
@@ -441,6 +448,8 @@ impl SettingsView {
             picking_name: None,
             pick_failure: None,
             data: None,
+            mail: None,
+            disconnect_asking: false,
             toasts,
             cloud: crate::settings_cloud::CloudUi::new(cx),
             next_toast: 0,
@@ -491,6 +500,15 @@ impl SettingsView {
     pub fn show_data(&mut self, data: Option<DataState>, cx: &mut Context<Self>) {
         if self.data != data {
             self.data = data;
+            cx.notify();
+        }
+    }
+
+    /// Shows the person's mailbox in the `Your email` part, or hides it with `None`.
+    pub fn show_mail(&mut self, mailbox: Option<Mailbox>, cx: &mut Context<Self>) {
+        if self.mail != mailbox {
+            self.mail = mailbox;
+            self.disconnect_asking = false;
             cx.notify();
         }
     }
@@ -1215,6 +1233,84 @@ impl SettingsView {
                 .flex()
                 .flex_col()
                 .child(self.part_heading("Your data", cx))
+                .child(row),
+        )
+    }
+
+    /// The `Your email` section: the mailbox's address and `Disconnect`, or the question
+    /// that asks once before disconnecting it.
+    fn mail_section(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let Some(Mailbox::Connected { kind, address, .. }) = &self.mail else {
+            return None;
+        };
+        let colors = cx.theme().colors;
+        let row = if self.disconnect_asking {
+            let words = match kind {
+                MailKind::Gmail => "Disconnect this mailbox? Your email stays in Gmail.",
+                MailKind::Outlook => "Disconnect this mailbox? Your email stays in Outlook.",
+            };
+            self.choice_row_base(cx)
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_body()
+                        .text_color(colors.ink)
+                        .child(words),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            Button::new("settings-mail-disconnect-yes", "Disconnect")
+                                .danger()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.disconnect_asking = false;
+                                    cx.emit(SettingsEvent::DisconnectMail);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("settings-mail-disconnect-no", "Cancel")
+                                .quiet()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.disconnect_asking = false;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+        } else {
+            self.choice_row_base(cx)
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_body()
+                        .text_color(colors.ink)
+                        .child(address.clone()),
+                )
+                .child(
+                    div().flex_none().child(
+                        Button::new("settings-mail-disconnect", "Disconnect")
+                            .plain()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.disconnect_asking = true;
+                                cx.notify();
+                            })),
+                    ),
+                )
+        };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .child(self.part_heading("Your email", cx))
                 .child(row),
         )
     }
@@ -2116,6 +2212,9 @@ impl Render for SettingsView {
         }
         if let Some(data) = self.data_section(cx) {
             body = body.child(data);
+        }
+        if let Some(mail) = self.mail_section(cx) {
+            body = body.child(mail);
         }
         body = body.child(your_ai_heading).children(self.offered_rows(cx));
         if self.shows_several()
