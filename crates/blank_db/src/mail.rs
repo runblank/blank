@@ -389,6 +389,25 @@ impl Database {
         })
     }
 
+    /// How many emails a person's mailbox holds in Blank.
+    pub fn mail_message_count(
+        &self,
+        person: &str,
+    ) -> impl Future<Output = anyhow::Result<u64>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM blank_core.mail_messages WHERE person = $1",
+            )
+            .bind(&person)
+            .fetch_one(db.core())
+            .await
+            .context("count the emails")?;
+            Ok(u64::try_from(count).unwrap_or(0))
+        })
+    }
+
     /// The name on the newest email this person sent that carries one.
     pub fn mail_sent_name(
         &self,

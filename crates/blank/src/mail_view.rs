@@ -617,6 +617,8 @@ impl MailView {
                             grouped(*total)
                         )
                     }
+                    // Nothing is counted yet, though the list may hold earlier emails.
+                    None if *fetched == 0 => "Getting your email".to_string(),
                     None => format!("Getting your email, {} so far", grouped(*fetched)),
                 };
                 div()

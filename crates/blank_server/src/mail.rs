@@ -795,6 +795,12 @@ async fn run_runner(
         .await;
         return;
     };
+    // The count goes on from the emails an earlier run already got.
+    let fetched = if account.resync {
+        0
+    } else {
+        db.mail_message_count(&login).await.unwrap_or(0)
+    };
     let state = FetchState {
         place: if account.place.is_null() {
             None
@@ -802,7 +808,7 @@ async fn run_runner(
             Some(Place(account.place.clone()))
         },
         resync: account.resync,
-        fetched: 0,
+        fetched,
         total: None,
     };
     Runner {
