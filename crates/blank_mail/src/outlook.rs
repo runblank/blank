@@ -1809,3 +1809,21 @@ fn encode_segment(text: &str) -> String {
     }
     encoded
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graph_times_become_utc_seconds() {
+        assert_eq!(parse_graph_time("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            parse_graph_time("2026-12-28T09:30:00.1234567Z"),
+            Some(1_798_450_200)
+        );
+        assert_eq!(
+            parse_graph_time("2026-12-28T11:30:00+02:00"),
+            Some(1_798_450_200)
+        );
+    }
+}
