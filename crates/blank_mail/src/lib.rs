@@ -273,20 +273,13 @@ fn normalize_text(text: &str) -> String {
 }
 
 /// A hash of what makes one email the same email for two people: its Message-ID, sender,
-/// subject, time and text. It is 64 lower-case hex digits.
-pub fn fingerprint(
-    message_id: Option<&str>,
-    from: &str,
-    subject: &str,
-    time: i64,
-    text: &str,
-) -> String {
+/// subject and time. It is 64 lower-case hex digits.
+pub fn fingerprint(message_id: Option<&str>, from: &str, subject: &str, time: i64) -> String {
     let mut hasher = Sha256::new();
     hash_part(&mut hasher, message_id.unwrap_or("").as_bytes());
     hash_part(&mut hasher, from.to_lowercase().as_bytes());
     hash_part(&mut hasher, subject.as_bytes());
     hash_part(&mut hasher, time.to_string().as_bytes());
-    hash_part(&mut hasher, text.as_bytes());
     hasher
         .finalize()
         .iter()
@@ -307,7 +300,6 @@ impl Email {
             &self.from.address,
             &self.subject,
             self.time,
-            &self.text,
         )
     }
 }
@@ -363,34 +355,16 @@ mod tests {
 
     #[test]
     fn the_fingerprint_is_the_same_for_the_same_email() {
-        let first = fingerprint(
-            Some("<one@example.com>"),
-            "Ann@Example.com",
-            "Report",
-            100,
-            "Hello",
-        );
+        let first = fingerprint(Some("<one@example.com>"), "Ann@Example.com", "Report", 100);
         assert_eq!(
             first,
-            fingerprint(
-                Some("<one@example.com>"),
-                "ann@example.com",
-                "Report",
-                100,
-                "Hello"
-            )
+            fingerprint(Some("<one@example.com>"), "ann@example.com", "Report", 100)
         );
         assert_eq!(first.len(), 64);
         assert!(first.chars().all(|ch| ch.is_ascii_hexdigit()));
         assert_ne!(
             first,
-            fingerprint(
-                Some("<one@example.com>"),
-                "ann@example.com",
-                "Other",
-                100,
-                "Hello"
-            )
+            fingerprint(Some("<one@example.com>"), "ann@example.com", "Other", 100)
         );
         assert_eq!(
             html_to_text("<p>Hello <b>world</b> &amp; more</p>").trim(),
