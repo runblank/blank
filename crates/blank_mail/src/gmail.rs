@@ -32,6 +32,7 @@ const UID_WINDOW: u32 = 128;
 
 mod read;
 mod state;
+mod wait;
 
 type ImapStream = TlsStream<TcpStream>;
 type ImapSession = Session<ImapStream>;
@@ -551,8 +552,8 @@ impl Provider for Gmail {
         Box::pin(async move { self.changes_at(place.as_ref()).await })
     }
 
-    fn wait(&self, _at_most: std::time::Duration) -> BoxFuture<'_, Result<(), Error>> {
-        Box::pin(async { Err(Error::Other("Gmail waiting is not ready".to_string())) })
+    fn wait(&self, at_most: std::time::Duration) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async move { self.wait_for_change(at_most).await })
     }
 
     fn send(&self, _email: &Outgoing) -> BoxFuture<'_, Result<Sent, Error>> {
