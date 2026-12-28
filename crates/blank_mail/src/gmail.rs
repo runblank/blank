@@ -460,6 +460,25 @@ impl Gmail {
         {
             return Err(Error::PlaceTooOld);
         }
+        if let Some(state) = &stored
+            && state.first.is_none()
+            && state.uidnext == selected.uidnext
+            && state.modseq == selected.highest_modseq
+            && state.total == Some(u64::from(selected.exists))
+        {
+            let place = Place(
+                serde_json::to_value(state)
+                    .map_err(|_| Error::Other("the mail place could not be kept".to_string()))?,
+            );
+            let _ = session.logout().await;
+            return Ok(Batch {
+                emails: Vec::new(),
+                gone: Vec::new(),
+                place,
+                more: false,
+                total: state.total,
+            });
+        }
         let mut state = match stored {
             None => State {
                 version: VERSION,
