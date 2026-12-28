@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use blank_db::{
     Database, MailAccount, MailAttachment as DbAttachment, MailFolder as DbMailFolder,
     MailKind as DbMailKind, MailMessage as DbMessage, MailParty as DbMailParty,
@@ -18,10 +19,12 @@ use blank_mail::{
     Place, Provider,
 };
 use blank_protocol::{
-    Failure, GmailConnect, MailAttachment as ProtocolAttachment, MailConnect, MailConnectFailure,
-    MailFolder as ProtocolMailFolder, MailKind as ProtocolMailKind, MailMessage as ProtocolMessage,
-    MailParty as ProtocolParty, MailStanding, MailThreadFound, MailThreadLine, MailThreadOf,
-    MailThreadPage, MailThreadsOf, Mailbox, Method, Nothing, Notice, call, code,
+    Failure, GmailConnect, MailAttachment as ProtocolAttachment, MailAttachmentFile,
+    MailAttachmentOf, MailConnect, MailConnectFailure, MailDeleteOf,
+    MailFolder as ProtocolMailFolder, MailKind as ProtocolMailKind, MailMarkReadOf,
+    MailMessage as ProtocolMessage, MailParty as ProtocolParty, MailStanding, MailThreadFound,
+    MailThreadLine, MailThreadOf, MailThreadPage, MailThreadsOf, Mailbox, Method, Nothing, Notice,
+    call, code,
 };
 use serde_json::Value;
 use tokio::sync::watch;
@@ -67,6 +70,18 @@ impl Runners {
             .entries
             .get(login)
             .map(|entry| entry.standing.clone())
+    }
+
+    /// Marks a person's runner as refused after a provider call was refused, and says
+    /// whether it changed.
+    pub(crate) fn set_refused(&self, login: &str) -> bool {
+        let mut map = self.inner.lock().unwrap();
+        let Some(entry) = map.entries.get_mut(login) else {
+            return false;
+        };
+        let changed = entry.standing != MailStanding::Refused;
+        entry.standing = MailStanding::Refused;
+        changed
     }
 
     /// Keeps `standing` for the runner of this generation, and says whether it changed.
@@ -843,6 +858,76 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::MailMarkRead::NAME => {
+            reply::<call::MailMarkRead, _, _>(params, |asked: MailMarkReadOf| async move {
+                let (person, db) = mail_person(&caller)?;
+                let login = person.login().to_string();
+                let (account, provider) = provider_of(shared, &db, &login).await?;
+                let ids = db
+                    .mail_message_provider_ids(&login, asked.threads.clone())
+                    .await
+                    .map_err(failed)?;
+                if !ids.is_empty() {
+                    if let Err(error) = provider.mark_read(&ids, asked.read).await {
+                        return Err(provider_failure(shared, &login, &db, &account, error).await);
+                    }
+                    db.mail_mark_read(&login, asked.threads, asked.read)
+                        .await
+                        .map_err(failed)?;
+                    tell_mail(shared, &login, &db, &account).await;
+                }
+                Ok(Nothing {})
+            })
+            .await
+        }
+        name if name == call::MailDelete::NAME => {
+            reply::<call::MailDelete, _, _>(params, |asked: MailDeleteOf| async move {
+                let (person, db) = mail_person(&caller)?;
+                let login = person.login().to_string();
+                let (account, provider) = provider_of(shared, &db, &login).await?;
+                let ids = db
+                    .mail_message_provider_ids(&login, asked.threads.clone())
+                    .await
+                    .map_err(failed)?;
+                if !ids.is_empty() {
+                    if let Err(error) = provider.trash(&ids).await {
+                        return Err(provider_failure(shared, &login, &db, &account, error).await);
+                    }
+                    db.mail_delete(&login, asked.threads)
+                        .await
+                        .map_err(failed)?;
+                    tell_mail(shared, &login, &db, &account).await;
+                }
+                Ok(Nothing {})
+            })
+            .await
+        }
+        name if name == call::MailAttachment::NAME => {
+            reply::<call::MailAttachment, _, _>(params, |asked: MailAttachmentOf| async move {
+                let (person, db) = mail_person(&caller)?;
+                let login = person.login().to_string();
+                let (account, provider) = provider_of(shared, &db, &login).await?;
+                let source = db
+                    .mail_attachment_source(&login, asked.attachment)
+                    .await
+                    .map_err(failed)?
+                    .ok_or_else(|| {
+                        Failure::new(code::FAILED, "There is no such attachment.".to_string())
+                    })?;
+                let bytes = match provider.attachment(&Place(source.provider)).await {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        return Err(provider_failure(shared, &login, &db, &account, error).await);
+                    }
+                };
+                Ok(MailAttachmentFile {
+                    name: source.name,
+                    mime_type: source.mime_type,
+                    bytes: STANDARD.encode(bytes),
+                })
+            })
+            .await
+        }
         name if is_call(name) => Err(not_connected()),
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,
@@ -979,6 +1064,54 @@ fn not_open() -> Failure {
 /// The failure that says the server could not do what was asked, and why.
 fn failed(error: anyhow::Error) -> Failure {
     Failure::new(code::FAILED, format!("{error:#}"))
+}
+
+/// The person's mailbox account and a provider built from its kept secret.
+async fn provider_of(
+    shared: &Shared,
+    db: &Database,
+    login: &str,
+) -> Result<(MailAccount, Box<dyn Provider>), Failure> {
+    let account = db
+        .mail_account(login)
+        .await
+        .map_err(failed)?
+        .ok_or_else(not_connected)?;
+    let secret = shared
+        .folder()
+        .and_then(|folder| mail_secrets::read(folder, login))
+        .ok_or_else(not_connected)?;
+    let provider = make_provider(shared.folder(), &account, &secret).ok_or_else(not_connected)?;
+    Ok((account, provider))
+}
+
+/// The failure a provider call gave, in kinds the person's window can read.
+async fn provider_failure(
+    shared: &Shared,
+    login: &str,
+    db: &Database,
+    account: &MailAccount,
+    error: MailError,
+) -> Failure {
+    match error {
+        MailError::Refused => {
+            if shared.mail.set_refused(login) {
+                tell_mail(shared, login, db, account).await;
+            }
+            Failure::new(code::FAILED, "The mailbox refused the sign-in.".to_string())
+        }
+        MailError::Unreachable => Failure::new(
+            code::FAILED,
+            "The mailbox could not be reached.".to_string(),
+        ),
+        MailError::PlaceTooOld => {
+            Failure::new(code::FAILED, "The mailbox is out of date.".to_string())
+        }
+        MailError::Other(why) => {
+            tracing::warn!(reason = %why, "a mailbox call failed");
+            Failure::new(code::FAILED, "The mailbox could not do that.".to_string())
+        }
+    }
 }
 
 /// Reads what a call was asked with, runs it and writes down what it answers.
