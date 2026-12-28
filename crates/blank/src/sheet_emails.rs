@@ -8,10 +8,10 @@ use blank_protocol::{
     Nothing,
 };
 use blank_theme::ThemeColors;
-use blank_ui::TextStyles;
+use blank_ui::{Button, TextStyles};
 use gpui::{
     AnyElement, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding,
-    Window, actions, div, prelude::*, px,
+    Window, actions, div, prelude::*, px, transparent_black,
 };
 
 use crate::mail_list_text::thread_time;
@@ -21,6 +21,8 @@ use crate::store::Store;
 
 /// How many threads show first.
 const FIRST_PAGE: u32 = 5;
+/// How many more threads each press of `Show more` adds.
+const MORE_PAGE: u32 = 20;
 
 actions!(sheet_emails, [ToggleEmailRead, EmailsShowMore]);
 
@@ -84,6 +86,8 @@ pub(crate) struct SheetEmails {
     switching: bool,
     /// The switch's place in the tab order.
     toggle_focus: FocusHandle,
+    /// The `Show more` button's place in the tab order.
+    more_focus: FocusHandle,
 }
 
 impl SheetEmails {
@@ -102,6 +106,7 @@ impl SheetEmails {
             ai_seq: 0,
             switching: false,
             toggle_focus: cx.focus_handle().tab_stop(true),
+            more_focus: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -356,7 +361,51 @@ impl SheetEmails {
             column = column.pt(px(18.0));
         }
         column = column.child(heading).child(ai_line).child(list);
+        if (self.threads.len() as u64) < self.total {
+            column = column.child(self.show_more_button(window, colors, cx));
+        }
         Some(column)
+    }
+
+    /// The `Show more` line under the threads.
+    fn show_more_button(
+        &self,
+        window: &Window,
+        colors: ThemeColors,
+        cx: &mut Context<SheetView>,
+    ) -> Div {
+        let focused = self.more_focus.is_focused(window);
+        let mut control = div()
+            .id("sheet-emails-more")
+            .key_context("SheetEmailsMore")
+            .track_focus(&self.more_focus)
+            .flex()
+            .items_center()
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(if focused {
+                colors.focus
+            } else {
+                transparent_black()
+            })
+            .ml(px(-13.0))
+            .my(px(-1.0))
+            .on_action(cx.listener(|view, _: &EmailsShowMore, _, cx| view.emails_show_more(cx)))
+            .child(
+                Button::new("sheet-emails-more-button", "Show more")
+                    .quiet()
+                    .disabled(self.loading)
+                    .on_click(cx.listener(|view, _, _, cx| view.emails_show_more(cx))),
+            );
+        if !self.loading {
+            control = control.cursor_pointer();
+        }
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .pt(px(9.0))
+            .child(control)
     }
 }
 
@@ -430,6 +479,20 @@ fn thread_who(line: &blank_protocol::MailThreadLine, own_address: &str) -> Strin
 }
 
 impl SheetView {
+    /// Asks for the next 20 threads of the record.
+    pub(crate) fn emails_show_more(&mut self, cx: &mut Context<Self>) {
+        if self.emails.loading || (self.emails.threads.len() as u64) >= self.emails.total {
+            return;
+        }
+        let Some(store) = self.store_handle() else {
+            return;
+        };
+        let Ok(offset) = u32::try_from(self.emails.threads.len()) else {
+            return;
+        };
+        self.emails.start_read(&store, offset, MORE_PAGE, true, cx);
+    }
+
     /// Turns the AI's reading of every address of the record on or off.
     pub(crate) fn emails_toggle_ai(&mut self, cx: &mut Context<Self>) {
         if self.emails.switching {
