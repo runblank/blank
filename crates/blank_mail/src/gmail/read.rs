@@ -270,6 +270,136 @@ async fn fetch_bodies(
     Ok(bodies)
 }
 
+/// A whole message larger than this is fetched by its text parts only.
+const SMALL_WHOLE: u32 = 64 * 1024;
+
+/// Fetches many emails with as few commands as their structures allow:
+/// headers and structures together, whole small text-only messages together,
+/// and text parts grouped by their section. Attachments are never fetched.
+pub(super) async fn fetch_emails(
+    session: &mut ImapSession,
+    items: &[(Meta, Folder)],
+    uidvalidity: u32,
+) -> Result<Vec<Email>, Error> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let uids: Vec<u32> = items.iter().map(|(meta, _)| meta.uid).collect();
+    let details: BTreeMap<u32, Detail> = fetch_details(session, &uid_set(&uids))
+        .await?
+        .into_iter()
+        .map(|detail| (detail.meta.uid, detail))
+        .collect();
+    let mut whole_uids = Vec::new();
+    let mut by_section: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    for (meta, _) in items {
+        let Some(detail) = details.get(&meta.uid) else {
+            continue;
+        };
+        if is_small_text_only(detail) {
+            whole_uids.push(meta.uid);
+        } else {
+            for leaf in &detail.plan.bodies {
+                let group = by_section.entry(leaf.section.clone()).or_default();
+                if !group.contains(&meta.uid) {
+                    group.push(meta.uid);
+                }
+            }
+        }
+    }
+    let whole = if whole_uids.is_empty() {
+        BTreeMap::new()
+    } else {
+        fetch_whole(session, &whole_uids).await?
+    };
+    let mut bodies: BTreeMap<(u32, String), Vec<u8>> = BTreeMap::new();
+    for (section, section_uids) in &by_section {
+        for (uid, bytes) in fetch_section(session, section_uids, section).await? {
+            bodies.insert((uid, section.clone()), bytes);
+        }
+    }
+    let mut emails = Vec::with_capacity(items.len());
+    for (meta, folder) in items {
+        let email = match details.get(&meta.uid) {
+            Some(detail) if is_small_text_only(detail) => match whole.get(&meta.uid) {
+                Some(raw) => build_raw_email(raw, meta, *folder),
+                None => build_from_detail(detail, meta, *folder, uidvalidity, &bodies),
+            },
+            Some(detail) => build_from_detail(detail, meta, *folder, uidvalidity, &bodies),
+            None => fallback_email(meta, *folder),
+        };
+        emails.push(email);
+    }
+    Ok(emails)
+}
+
+fn is_small_text_only(detail: &Detail) -> bool {
+    detail.plan.attachments.is_empty() && detail.size <= SMALL_WHOLE
+}
+
+fn build_raw_email(raw: &[u8], meta: &Meta, folder: Folder) -> Email {
+    let mut email =
+        parse_raw(raw, folder, meta.is_read()).unwrap_or_else(|_| fallback_email(meta, folder));
+    email.provider_id = meta.msgid.to_string();
+    email.provider_thread_id = meta.thread.to_string();
+    if email.time == 0 {
+        email.time = meta.internal_date.unwrap_or(0);
+    }
+    email.attachments.clear();
+    email
+}
+
+fn build_from_detail(
+    detail: &Detail,
+    meta: &Meta,
+    folder: Folder,
+    uidvalidity: u32,
+    bodies: &BTreeMap<(u32, String), Vec<u8>>,
+) -> Email {
+    let mut email = if detail.header.is_empty() {
+        fallback_email(meta, folder)
+    } else {
+        parse_raw(&detail.header, folder, meta.is_read())
+            .unwrap_or_else(|_| fallback_email(meta, folder))
+    };
+    email.provider_id = meta.msgid.to_string();
+    email.provider_thread_id = meta.thread.to_string();
+    if email.time == 0 {
+        email.time = meta.internal_date.unwrap_or(0);
+    }
+    let mut texts = Vec::new();
+    for leaf in &detail.plan.bodies {
+        let Some(raw) = bodies.get(&(meta.uid, leaf.section.clone())) else {
+            continue;
+        };
+        let wrapped = parts::text_message(leaf, raw);
+        if let Ok(parsed) = parse_raw(&wrapped, Folder::Archive, false)
+            && !parsed.text.is_empty()
+        {
+            texts.push(parsed.text);
+        }
+    }
+    email.text = texts.join("\n");
+    email.attachments = detail
+        .plan
+        .attachments
+        .iter()
+        .map(|leaf| Attachment {
+            name: leaf.filename.clone().unwrap_or_default(),
+            mime_type: leaf.mime_type.clone(),
+            size: leaf.octets,
+            fetch: Place(serde_json::json!({
+                "uidvalidity": uidvalidity,
+                "uid": meta.uid,
+                "msgid": meta.msgid,
+                "section": leaf.section,
+                "encoding": leaf.encoding,
+            })),
+        })
+        .collect();
+    email
+}
+
 /// Which folder Blank keeps this email in, or nothing for drafts, spam and trash.
 pub(super) fn folder_of(meta: &Meta) -> Option<Folder> {
     let has = |name: &str| {
