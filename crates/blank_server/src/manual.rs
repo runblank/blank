@@ -4,6 +4,9 @@
 /// Where the manual begins: what a workspace is, the tools, and how to work.
 const START: &str = include_str!("../manual/start.md");
 
+/// What an AI is told when it reads one email thread.
+const READER: &str = include_str!("../manual/reader.md");
+
 /// What an AI is told before its first request: who it works for and how to work in Blank.
 const BRIEFING: &str = include_str!("../manual/briefing.md");
 
@@ -50,6 +53,11 @@ pub(crate) fn start() -> &'static str {
 /// What an AI is told before its first request.
 pub(crate) fn briefing() -> &'static str {
     BRIEFING
+}
+
+/// What an AI is told when it reads one email thread.
+pub(crate) fn reader() -> &'static str {
+    READER
 }
 
 /// One topic of the manual. `None` when it has no topic with this name.
