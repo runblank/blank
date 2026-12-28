@@ -73,8 +73,8 @@ pub struct MailThreadView {
     load_seq: u64,
     /// The thread whose read is under way, when there is one.
     asking: Option<i64>,
-    /// Whether this opening was already told to the server.
-    read_marked: bool,
+    /// The newest email that was on screen when the server was told the thread is read.
+    read_marked: Option<i64>,
     /// Tells when the workspace's mailbox changed.
     observation: Option<Subscription>,
     /// Where the thread's emails are scrolled.
@@ -100,7 +100,7 @@ impl MailThreadView {
             seen_mailbox: None,
             load_seq: 0,
             asking: None,
-            read_marked: false,
+            read_marked: None,
             observation: None,
             scroll: ScrollHandle::new(),
             toasts: cx.new(ToastHolder::new),
@@ -141,7 +141,7 @@ impl MailThreadView {
         self.thread_id = Some(thread);
         self.thread = None;
         self.asking = None;
-        self.read_marked = false;
+        self.read_marked = None;
         if self.store.is_some() {
             self.fetch(thread, cx);
         }
@@ -349,6 +349,37 @@ impl MailThreadView {
         .detach();
     }
 
+    /// Tells the server that the thread is read, once for each newest email that is really
+    /// on screen.
+    fn mark_seen(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !window.is_window_active() || self.store.is_none() {
+            return;
+        }
+        let (Some(id), Some(thread)) = (self.thread_id, &self.thread) else {
+            return;
+        };
+        let newest = thread.messages.last().map(|shown| shown.message.id);
+        if self.read_marked == newest || thread.messages.iter().all(|shown| shown.message.read) {
+            return;
+        }
+        let asked = self.store.as_ref().and_then(|store| {
+            store.read(cx).mail_mark_read(
+                MailMarkReadOf {
+                    threads: vec![id],
+                    read: true,
+                },
+                cx,
+            )
+        });
+        if let Some(task) = asked {
+            self.read_marked = newest;
+            cx.spawn(async move |_this, _cx| {
+                let _ = task.await;
+            })
+            .detach();
+        }
+    }
+
     /// Takes the answer for the thread with `id`.
     fn thread_loaded(
         &mut self,
@@ -364,24 +395,6 @@ impl MailThreadView {
         let Ok(found) = result else {
             return;
         };
-        if !self.read_marked {
-            self.read_marked = true;
-            if found.messages.iter().any(|message| !message.read)
-                && let Some(store) = self.store.clone()
-                && let Some(task) = store.read(cx).mail_mark_read(
-                    MailMarkReadOf {
-                        threads: vec![id],
-                        read: true,
-                    },
-                    cx,
-                )
-            {
-                cx.spawn(async move |_this, _cx| {
-                    let _ = task.await;
-                })
-                .detach();
-            }
-        }
         let first_load = self.thread.is_none();
         let old = self
             .thread
@@ -414,7 +427,7 @@ impl MailThreadView {
             Some(Mailbox::None) => {
                 self.thread = None;
                 self.asking = None;
-                self.read_marked = false;
+                self.read_marked = None;
                 self.load_seq += 1;
                 cx.notify();
             }
@@ -424,7 +437,8 @@ impl MailThreadView {
 }
 
 impl Render for MailThreadView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.mark_seen(window, cx);
         let colors = cx.theme().colors;
         let entity = cx.entity_id();
         let own = self.own_address(cx);
