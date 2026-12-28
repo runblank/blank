@@ -1,10 +1,10 @@
 //! The person's mailbox as the store knows it, and the calls that read and change it.
 
 use blank_protocol::{
-    GmailConnect, MailAttachmentFile, MailAttachmentOf, MailBeside, MailBesideOf, MailConnect,
-    MailDeleteOf, MailMarkReadOf, MailReadByAiOf, MailSendOf, MailSent, MailThreadFound,
-    MailThreadOf, MailThreadPage, MailThreadsOf, MailUrl, Mailbox, Nothing, OutlookBegin,
-    OutlookFinish, call,
+    GmailConnect, MailAiAddressOf, MailAttachmentFile, MailAttachmentOf, MailBeside, MailBesideOf,
+    MailConnect, MailDeleteOf, MailMarkReadOf, MailOfAddresses, MailOfAddressesOf, MailReadByAiOf,
+    MailSendOf, MailSent, MailThreadFound, MailThreadOf, MailThreadPage, MailThreadsOf, MailUrl,
+    Mailbox, Nothing, OutlookBegin, OutlookFinish, call,
 };
 use gpui::{App, AppContext, Context, Task};
 
@@ -192,6 +192,28 @@ impl Store {
         cx: &App,
     ) -> Option<Task<anyhow::Result<MailAttachmentFile>>> {
         let call = self.open_link()?.call::<call::MailAttachment>(asked);
+        Some(cx.background_spawn(call))
+    }
+
+    /// Reads the person's own threads with any of these addresses on an email. `None`
+    /// while the workspace is not open.
+    pub fn mail_of_addresses(
+        &self,
+        asked: MailOfAddressesOf,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<MailOfAddresses>>> {
+        let call = self.open_link()?.call::<call::MailOfAddresses>(asked);
+        Some(cx.background_spawn(call))
+    }
+
+    /// Turns one address on or off for the person's own mailbox. `None` while the
+    /// workspace is not open.
+    pub fn mail_ai_address(
+        &self,
+        asked: MailAiAddressOf,
+        cx: &App,
+    ) -> Option<Task<anyhow::Result<Nothing>>> {
+        let call = self.open_link()?.call::<call::MailAiAddress>(asked);
         Some(cx.background_spawn(call))
     }
 }
