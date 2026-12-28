@@ -1,6 +1,7 @@
 //! Suggestions made from email that belong to several people at once.
 
 use crate::Database;
+use crate::dry_run;
 use anyhow::Context;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -303,5 +304,152 @@ impl Database {
                 people: allowed,
             })
         })
+    }
+}
+
+/// Whether this id belongs to a suggestion made from email.
+pub(crate) async fn is_suggestion(db: &Database, id: i64) -> anyhow::Result<bool> {
+    let found: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM blank_core.mail_suggestions WHERE id = $1)",
+    )
+    .bind(id)
+    .fetch_one(db.core())
+    .await
+    .context("look for a mail suggestion")?;
+    Ok(found)
+}
+
+async fn visible_status(db: &Database, id: i64, person: &str) -> anyhow::Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT s.status FROM blank_core.mail_suggestions s \
+          WHERE s.id = $1 AND blank_core.mail_suggestion_visible(s.id, $2)",
+    )
+    .bind(id)
+    .bind(person)
+    .fetch_optional(db.core())
+    .await
+    .context("read a mail suggestion this person may see")
+}
+
+async fn people_logins(db: &Database, id: i64) -> anyhow::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT person FROM blank_core.mail_suggestion_people \
+          WHERE suggestion_id = $1 ORDER BY person",
+    )
+    .bind(id)
+    .fetch_all(db.core())
+    .await
+    .context("read who a mail suggestion is for")
+}
+
+fn not_found(id: i64) -> String {
+    format!("There is no row with number {id}.")
+}
+
+async fn record_suggestion_failure(db: &Database, id: i64, shown: &str) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE blank_core.mail_suggestions \
+            SET status = 'failed', error = $2, decided_at = now(), \
+                token = NULL, token_actor = NULL \
+          WHERE id = $1 AND status = 'waiting'",
+    )
+    .bind(id)
+    .bind(shown)
+    .execute(db.core())
+    .await
+    .context("record the failed mail suggestion")?;
+    Ok(())
+}
+
+/// Applies a waiting mail suggestion with the rights of the person saying yes, once.
+pub(crate) async fn approve(
+    db: &Database,
+    id: i64,
+    actor: String,
+) -> anyhow::Result<crate::DecisionOutcome> {
+    use crate::DecisionOutcome;
+    let person = db.person().to_string();
+    let _guard = db.inner.org_writes.lock().await;
+    let status = visible_status(db, id, &person).await?;
+    let Some(status) = status else {
+        return Ok(DecisionOutcome::failed(not_found(id), vec![person]));
+    };
+    if status == "approved" {
+        let tell = people_logins(db, id).await?;
+        return Ok(DecisionOutcome::failed(
+            "This suggestion was already approved.".to_string(),
+            tell,
+        ));
+    }
+    if status != "waiting" {
+        let tell = people_logins(db, id).await?;
+        return Ok(DecisionOutcome::failed(
+            "This suggestion is no longer waiting.".to_string(),
+            tell,
+        ));
+    }
+    let key: Option<(String, String)> = sqlx::query_as(
+        "UPDATE blank_core.mail_suggestions \
+            SET token = gen_random_uuid(), token_actor = $2 \
+          WHERE id = $1 AND status = 'waiting' \
+         RETURNING token::text, changes::text",
+    )
+    .bind(id)
+    .bind(&actor)
+    .fetch_optional(db.core())
+    .await
+    .context("issue the mail suggestion's approve key")?;
+    let Some((token, changes)) = key else {
+        let tell = people_logins(db, id).await?;
+        return Ok(DecisionOutcome::failed(
+            "This suggestion was already approved.".to_string(),
+            tell,
+        ));
+    };
+    let mut conn = db.org().acquire().await.context("take an org connection")?;
+    let result: anyhow::Result<Result<(), (String, String)>> = async {
+        let mut tx = sqlx::Connection::begin(&mut *conn)
+            .await
+            .context("begin the approve transaction")?;
+        sqlx::query("SET LOCAL statement_timeout = '30s'")
+            .execute(&mut *tx)
+            .await
+            .context("set the approve statement timeout")?;
+        let undo: String = match sqlx::query_scalar("SELECT blank.apply_changes($1::jsonb)::text")
+            .bind(&changes)
+            .fetch_one(&mut *tx)
+            .await
+        {
+            Ok(undo) => undo,
+            Err(sqlx::Error::Database(database)) => {
+                tx.rollback()
+                    .await
+                    .context("roll back the refused approve transaction")?;
+                let refusal = dry_run::refusal(database.as_ref());
+                return Ok(Err((refusal.technical, refusal.for_person)));
+            }
+            Err(error) => return Err(error).context("apply the mail suggestion's changes"),
+        };
+        sqlx::query("SELECT blank.mail_suggestion_approved($1, $2::uuid, $3::jsonb)")
+            .bind(id)
+            .bind(&token)
+            .bind(&undo)
+            .execute(&mut *tx)
+            .await
+            .context("record the approved mail suggestion")?;
+        tx.commit()
+            .await
+            .context("commit the approve transaction")?;
+        Ok(Ok(()))
+    }
+    .await;
+    crate::close_quietly(conn).await;
+    let tell = people_logins(db, id).await?;
+    match result? {
+        Ok(()) => Ok(DecisionOutcome::done(tell)),
+        Err((technical, for_person)) => {
+            record_suggestion_failure(db, id, &for_person).await?;
+            Ok(DecisionOutcome::failed(technical, tell))
+        }
     }
 }
