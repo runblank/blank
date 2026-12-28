@@ -226,11 +226,8 @@ async fn step(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<bool> {
             .await?
             .into_iter()
             .collect();
-        let allowed: Vec<String> = external
-            .into_iter()
-            .filter(|address| !off.contains(address))
-            .collect();
-        if allowed.is_empty() {
+        // One address the person switched off keeps their whole copy from being read.
+        if external.iter().any(|address| off.contains(address)) {
             continue;
         }
         let person_db = if holder.person == db.person() {
@@ -241,7 +238,7 @@ async fn step(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<bool> {
                 Err(_) => continue,
             }
         };
-        let records = match person_db.mail_records_for_addresses(allowed).await {
+        let records = match person_db.mail_records_for_addresses(external).await {
             Ok(records) => records,
             Err(error) => {
                 tracing::warn!(
