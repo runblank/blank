@@ -286,6 +286,90 @@ impl MailWriteView {
         }
     }
 
+    /// Takes a change to one of the address fields.
+    fn address_event(
+        &mut self,
+        field: AddressField,
+        event: &TextInputEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TextInputEvent::Changed => self.take_finished_addresses(field, cx),
+            TextInputEvent::Submitted(_) => {
+                self.commit_addresses(field, cx);
+            }
+        }
+    }
+
+    /// Moves the addresses a person finished with a comma, semicolon or line break out of
+    /// the field and into small labels, leaving what is still being typed.
+    fn take_finished_addresses(&mut self, field: AddressField, cx: &mut Context<Self>) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let Some(input) = state.input(field) else {
+            return;
+        };
+        let text = input.read(cx).text().to_string();
+        let (tokens, rest) = split_address_tokens(&text);
+        if tokens.is_empty() {
+            return;
+        }
+        if let Some(state) = self.state.as_mut() {
+            for token in tokens {
+                state.entries_mut(field).push(entry_from_token(&token));
+            }
+            state.notice = None;
+        }
+        input.update(cx, |input, cx| input.set_text(rest, cx));
+        cx.notify();
+    }
+
+    /// Turns everything typed in one address field into labels and clears the field.
+    fn commit_addresses(&mut self, field: AddressField, cx: &mut Context<Self>) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let Some(input) = state.input(field) else {
+            return;
+        };
+        let text = input.read(cx).text().to_string();
+        let (mut tokens, rest) = split_address_tokens(&text);
+        if !rest.is_empty() {
+            tokens.push(rest);
+        }
+        if tokens.is_empty() {
+            return;
+        }
+        if let Some(state) = self.state.as_mut() {
+            for token in tokens {
+                state.entries_mut(field).push(entry_from_token(&token));
+            }
+            state.notice = None;
+        }
+        input.update(cx, |input, cx| input.clear(cx));
+        cx.notify();
+    }
+
+    /// Turns what is typed in every address field into labels.
+    fn commit_all_addresses(&mut self, cx: &mut Context<Self>) {
+        for field in [AddressField::To, AddressField::Cc, AddressField::Bcc] {
+            self.commit_addresses(field, cx);
+        }
+    }
+
+    /// Takes one address label away.
+    fn remove_address(&mut self, field: AddressField, index: usize, cx: &mut Context<Self>) {
+        if let Some(state) = self.state.as_mut() {
+            let entries = state.entries_mut(field);
+            if index < entries.len() {
+                entries.remove(index);
+                state.notice = None;
+                cx.notify();
+            }
+        }
+    }
+
     /// Takes the choice made in the confirmation.
     fn confirm_discard(&mut self, cx: &mut Context<Self>) {
         let Some(confirm) = self.state.as_mut().and_then(|state| state.confirm.take()) else {
