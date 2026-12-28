@@ -111,3 +111,79 @@ $$;
 
 REVOKE ALL ON FUNCTION blank_core.memory_for(text, text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION blank_core.memory_for(text, text, text) FROM org;
+
+-- Called as the last step of the transaction that applied a suggestion's changes on the
+-- approver's connection, so the rows and their record are kept or dropped together.
+CREATE FUNCTION blank.mail_suggestion_approved(p_suggestion bigint, key uuid, undo_list jsonb)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = blank_core, pg_temp
+AS $$
+DECLARE
+    who text;
+BEGIN
+    SELECT s.token_actor INTO who
+      FROM blank_core.mail_suggestions s
+     WHERE s.id = p_suggestion AND s.status = 'waiting' AND s.token = key
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'mail suggestion % cannot be marked as approved', p_suggestion;
+    END IF;
+    IF undo_list IS NULL OR jsonb_typeof(undo_list) <> 'array' THEN
+        RAISE EXCEPTION 'the undo list must be a list';
+    END IF;
+
+    UPDATE blank_core.mail_suggestions
+       SET status = 'approved',
+           decided_at = now(),
+           undo = undo_list,
+           error = NULL,
+           token = NULL,
+           token_actor = NULL
+     WHERE id = p_suggestion;
+
+    PERFORM blank_core.record_row_history(undo_list, 'ai', false);
+END
+$$;
+
+REVOKE ALL ON FUNCTION blank.mail_suggestion_approved(bigint, uuid, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION blank.mail_suggestion_approved(bigint, uuid, jsonb) TO PUBLIC;
+
+-- Called as the last step of the transaction that took an approved suggestion back. It
+-- waits for a yes again, and the person who took it back has used their one taking back.
+CREATE FUNCTION blank.mail_suggestion_undone(p_suggestion bigint, key uuid, p_person text)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = blank_core, pg_temp
+AS $$
+DECLARE
+    who text;
+    stored_undo jsonb;
+BEGIN
+    SELECT s.token_actor, s.undo INTO who, stored_undo
+      FROM blank_core.mail_suggestions s
+     WHERE s.id = p_suggestion AND s.status = 'approved' AND s.token = key
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'mail suggestion % cannot be marked as undone', p_suggestion;
+    END IF;
+
+    UPDATE blank_core.mail_suggestions
+       SET status = 'waiting',
+           decided_at = NULL,
+           undo = NULL,
+           error = NULL,
+           token = NULL,
+           token_actor = NULL
+     WHERE id = p_suggestion;
+
+    UPDATE blank_core.mail_suggestion_people
+       SET undone_at = now()
+     WHERE suggestion_id = p_suggestion AND person = p_person AND undone_at IS NULL;
+
+    PERFORM blank_core.record_row_history(stored_undo, 'undo', true);
+END
+$$;
+
+REVOKE ALL ON FUNCTION blank.mail_suggestion_undone(bigint, uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION blank.mail_suggestion_undone(bigint, uuid, text) TO PUBLIC;
