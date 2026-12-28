@@ -151,6 +151,91 @@ impl Database {
     }
 }
 
+impl Database {
+    /// Everybody who is on a waiting suggestion that shares an email with these
+    /// fingerprints, for telling their windows that something changed.
+    pub fn waiting_mail_suggestion_people(
+        &self,
+        fingerprints: Vec<String>,
+    ) -> impl Future<Output = anyhow::Result<Vec<String>>> + Send + 'static {
+        let db = self.clone();
+        let fingerprints = clean_fingerprints(fingerprints);
+        self.run(async move {
+            if fingerprints.is_empty() {
+                return Ok(Vec::new());
+            }
+            let people: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT mp.person \
+                   FROM blank_core.mail_suggestion_people mp \
+                   JOIN blank_core.mail_suggestions s ON s.id = mp.suggestion_id \
+                  WHERE s.status = 'waiting' AND s.fingerprints && $1::text[] \
+                  ORDER BY mp.person",
+            )
+            .bind(&fingerprints)
+            .fetch_all(db.core())
+            .await
+            .context("read who is on the waiting suggestions")?;
+            Ok(people)
+        })
+    }
+
+    /// Takes away every waiting suggestion that shares an email with these fingerprints,
+    /// because the newest email made them void. Answers the people who were on them.
+    pub fn drop_waiting_mail_suggestion(
+        &self,
+        fingerprints: Vec<String>,
+    ) -> impl Future<Output = anyhow::Result<Vec<String>>> + Send + 'static {
+        let db = self.clone();
+        let fingerprints = clean_fingerprints(fingerprints);
+        self.run(async move {
+            if fingerprints.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut tx = db
+                .core()
+                .begin()
+                .await
+                .context("begin dropping the waiting suggestions")?;
+            let ids: Vec<i64> = sqlx::query_scalar(
+                "SELECT id FROM blank_core.mail_suggestions \
+                  WHERE status = 'waiting' AND fingerprints && $1::text[] FOR UPDATE",
+            )
+            .bind(&fingerprints)
+            .fetch_all(&mut *tx)
+            .await
+            .context("find the waiting suggestions to drop")?;
+            if ids.is_empty() {
+                tx.commit()
+                    .await
+                    .context("commit dropping no waiting suggestions")?;
+                return Ok(Vec::new());
+            }
+            let people: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT person FROM blank_core.mail_suggestion_people \
+                  WHERE suggestion_id = ANY($1::bigint[]) ORDER BY person",
+            )
+            .bind(&ids)
+            .fetch_all(&mut *tx)
+            .await
+            .context("read who was on the waiting suggestions")?;
+            sqlx::query(
+                "UPDATE blank_core.mail_suggestions \
+                    SET status = 'withdrawn', withdrawn_at = now(), token = NULL, \
+                        token_actor = NULL \
+                  WHERE id = ANY($1::bigint[]) AND status = 'waiting'",
+            )
+            .bind(&ids)
+            .execute(&mut *tx)
+            .await
+            .context("drop the waiting suggestions")?;
+            tx.commit()
+                .await
+                .context("commit dropping the waiting suggestions")?;
+            Ok(people)
+        })
+    }
+}
+
 /// What storing a suggestion made from email did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MailSuggestionAdded {
