@@ -443,3 +443,102 @@ impl Method for CarryOn {
     type Params = Nothing;
     type Answer = Nothing;
 }
+
+/// How the person's mailbox stands.
+pub struct Mail;
+
+impl Method for Mail {
+    const NAME: &'static str = "mail";
+    type Params = Nothing;
+    type Answer = crate::mail::Mailbox;
+}
+
+/// Connects a Gmail mailbox with an app password.
+pub struct MailConnectGmail;
+
+impl Method for MailConnectGmail {
+    const NAME: &'static str = "mail_connect_gmail";
+    type Params = crate::mail::GmailConnect;
+    type Answer = crate::mail::MailConnect;
+}
+
+/// Begins connecting an Outlook mailbox through Microsoft sign-in.
+pub struct MailOutlookBegin;
+
+impl Method for MailOutlookBegin {
+    const NAME: &'static str = "mail_outlook_begin";
+    type Params = crate::mail::OutlookBegin;
+    type Answer = crate::mail::MailUrl;
+}
+
+/// Ends connecting an Outlook mailbox with what the browser came back with.
+pub struct MailOutlookFinish;
+
+impl Method for MailOutlookFinish {
+    const NAME: &'static str = "mail_outlook_finish";
+    type Params = crate::mail::OutlookFinish;
+    type Answer = crate::mail::MailConnect;
+}
+
+/// Disconnects the person's mailbox and takes their mail out of Blank.
+pub struct MailDisconnect;
+
+impl Method for MailDisconnect {
+    const NAME: &'static str = "mail_disconnect";
+    type Params = Nothing;
+    type Answer = Nothing;
+}
+
+/// One page of the person's threads.
+pub struct MailThreads;
+
+impl Method for MailThreads {
+    const NAME: &'static str = "mail_threads";
+    type Params = crate::mail::MailThreadsOf;
+    type Answer = crate::mail::MailThreadPage;
+}
+
+/// One thread with all its emails.
+pub struct MailThread;
+
+impl Method for MailThread {
+    const NAME: &'static str = "mail_thread";
+    type Params = crate::mail::MailThreadOf;
+    type Answer = crate::mail::MailThreadFound;
+}
+
+/// Marks threads read or unread.
+pub struct MailMarkRead;
+
+impl Method for MailMarkRead {
+    const NAME: &'static str = "mail_mark_read";
+    type Params = crate::mail::MailMarkReadOf;
+    type Answer = Nothing;
+}
+
+/// Deletes threads, moving them to the provider's trash.
+pub struct MailDelete;
+
+impl Method for MailDelete {
+    const NAME: &'static str = "mail_delete";
+    type Params = crate::mail::MailDeleteOf;
+    type Answer = Nothing;
+}
+
+/// Sends an email and answers the thread it is in.
+pub struct MailSend;
+
+impl Method for MailSend {
+    const NAME: &'static str = "mail_send";
+    type Params = crate::mail::MailSendOf;
+    type Answer = crate::mail::MailSent;
+}
+
+/// Fetches one attachment's bytes.
+pub struct MailAttachment;
+
+impl Method for MailAttachment {
+    const NAME: &'static str = "mail_attachment";
+    type Params = crate::mail::MailAttachmentOf;
+    type Answer = crate::mail::MailAttachmentFile;
+}

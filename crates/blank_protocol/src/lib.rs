@@ -58,3 +58,11 @@ pub use types::{AccountAccess, HandedAccount, Renew};
 pub use types::{BackupHour, BackupsState, ExportReady};
 
 pub use types::{HoldsState, Packed};
+
+pub use mail::{
+    GmailConnect, MOST_ATTACHMENT_BYTES, MailAttachment, MailAttachmentFile, MailAttachmentOf,
+    MailConnect, MailConnectFailure, MailDeleteOf, MailFolder, MailKind, MailMarkReadOf,
+    MailMessage, MailOutAttachment, MailParty, MailSendOf, MailSent, MailStanding, MailThreadFound,
+    MailThreadLine, MailThreadOf, MailThreadPage, MailThreadsOf, MailUrl, Mailbox, OutlookBegin,
+    OutlookFinish,
+};
