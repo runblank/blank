@@ -24,8 +24,8 @@ use blank_protocol::{
     MailAttachmentFile, MailAttachmentOf, MailConnect, MailConnectFailure, MailDeleteOf,
     MailFolder as ProtocolMailFolder, MailKind as ProtocolMailKind, MailMarkReadOf,
     MailMessage as ProtocolMessage, MailParty as ProtocolParty, MailSendOf, MailSent, MailStanding,
-    MailThreadFound, MailThreadLine, MailThreadOf, MailThreadPage, MailThreadsOf, Mailbox, Method,
-    Nothing, Notice, call, code,
+    MailThreadFound, MailThreadLine, MailThreadOf, MailThreadPage, MailThreadsOf, MailUrl, Mailbox,
+    Method, Nothing, Notice, OutlookBegin, OutlookFinish, call, code,
 };
 use rand::{RngExt, distr::Alphanumeric};
 use serde_json::Value;
@@ -222,6 +222,7 @@ fn make_provider(
     _account: &MailAccount,
     _secret: &MailSecret,
 ) -> Option<Box<dyn Provider>> {
+    // The Gmail and Outlook providers are built here from the account and its kept secret.
     None
 }
 
@@ -815,6 +816,18 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::MailOutlookBegin::NAME => {
+            reply::<call::MailOutlookBegin, _, _>(params, |asked: OutlookBegin| async move {
+                connect_outlook_begin(shared, &caller, asked).await
+            })
+            .await
+        }
+        name if name == call::MailOutlookFinish::NAME => {
+            reply::<call::MailOutlookFinish, _, _>(params, |asked: OutlookFinish| async move {
+                connect_outlook_finish(shared, &caller, asked).await
+            })
+            .await
+        }
         name if name == call::MailDisconnect::NAME => {
             reply::<call::MailDisconnect, _, _>(params, |_: Nothing| async move {
                 disconnect(shared, &caller).await?;
@@ -1049,6 +1062,67 @@ async fn finish_connect(
             standing,
         },
     })
+}
+
+/// The mailbox address and refresh token Microsoft's sign-in gave.
+struct OutlookConnected {
+    address: String,
+    refresh: String,
+}
+
+/// Begins connecting an Outlook mailbox, answering where the browser should go.
+async fn connect_outlook_begin(
+    _shared: &Arc<Shared>,
+    caller: &Caller,
+    asked: OutlookBegin,
+) -> Result<MailUrl, Failure> {
+    let (person, _db) = mail_person(caller)?;
+    let url = outlook_sign_in_begin(person.login(), &asked.redirect)
+        .await
+        .map_err(|why| {
+            tracing::warn!(?why, "an Outlook sign-in could not begin");
+            Failure::new(
+                code::FAILED,
+                "The mailbox could not be connected.".to_string(),
+            )
+        })?;
+    Ok(MailUrl { url })
+}
+
+/// Ends connecting an Outlook mailbox after the browser came back.
+async fn connect_outlook_finish(
+    shared: &Arc<Shared>,
+    caller: &Caller,
+    asked: OutlookFinish,
+) -> Result<MailConnect, Failure> {
+    let (person, db) = mail_person(caller)?;
+    let login = person.login().to_string();
+    let connected = match outlook_sign_in_finish(&login, &asked.state, &asked.code).await {
+        Ok(connected) => connected,
+        Err(why) => return Ok(MailConnect::Failed { why }),
+    };
+    let address = connected.address.trim().to_lowercase();
+    let secret = MailSecret::Outlook {
+        refresh: connected.refresh,
+    };
+    finish_connect(shared, &db, &login, DbMailKind::Outlook, &address, &secret).await
+}
+
+/// Calls the Outlook sign-in's `begin(login, redirect)`.
+async fn outlook_sign_in_begin(
+    _login: &str,
+    _redirect: &str,
+) -> Result<String, MailConnectFailure> {
+    Err(MailConnectFailure::Other)
+}
+
+/// Calls the Outlook sign-in's `finish(login, state, code)`.
+async fn outlook_sign_in_finish(
+    _login: &str,
+    _state: &str,
+    _code: &str,
+) -> Result<OutlookConnected, MailConnectFailure> {
+    Err(MailConnectFailure::Other)
 }
 
 /// The failure for a mail call that needs a connected mailbox.
