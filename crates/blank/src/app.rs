@@ -2198,7 +2198,7 @@ impl BlankWindow {
         }
         if let Some(open) = &self.mail {
             open.view
-                .update(cx, |view, cx| view.open_thread(thread, folder, cx));
+                .update(cx, |view, cx| view.open_thread_in(thread, folder, cx));
         }
     }
 

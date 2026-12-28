@@ -280,7 +280,7 @@ impl MailView {
     }
 
     /// Opens one thread in `folder`, choosing it in the list when it is there.
-    pub fn open_thread(&mut self, thread: i64, folder: MailFolder, cx: &mut Context<Self>) {
+    pub fn open_thread_in(&mut self, thread: i64, folder: MailFolder, cx: &mut Context<Self>) {
         let leaving_search = self.search_open || !self.query.is_empty();
         if leaving_search {
             self.search_open = false;
