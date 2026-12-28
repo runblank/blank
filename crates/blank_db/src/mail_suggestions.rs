@@ -859,55 +859,15 @@ fn key_text(key: &serde_json::Map<String, Value>) -> String {
     key.values().map(scalar_text).collect::<Vec<_>>().join(" ")
 }
 
-/// What the workspace's lists call a table's columns.
-async fn list_labels(
-    conn: &mut PgConnection,
-    table: &str,
-) -> anyhow::Result<HashMap<String, String>> {
-    let views: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT relname::text, obj_description(oid, 'pg_class') FROM pg_class \
-          WHERE relnamespace = 'org'::regnamespace AND relkind IN ('r', 'p', 'v', 'm') \
-            AND (has_table_privilege(oid, 'SELECT') \
-                 OR has_any_column_privilege(oid, 'SELECT')) \
-          ORDER BY relname",
-    )
-    .fetch_all(&mut *conn)
-    .await
-    .context("read the workspace's lists")?;
-    for (_, comment) in views {
-        let Some(comment) = comment else { continue };
-        let Ok(doc) = serde_json::from_str::<Value>(&comment) else {
-            continue;
-        };
-        let Some(list) = doc.get("list") else {
-            continue;
-        };
-        if list.pointer("/rows/table").and_then(Value::as_str) != Some(table) {
-            continue;
-        }
-        let mut labels = HashMap::new();
-        if let Some(edit) = list.get("edit").and_then(Value::as_object) {
-            for (view_column, value) in edit {
-                let column = value
-                    .as_str()
-                    .or_else(|| value.get("column").and_then(Value::as_str));
-                if let Some(column) = column {
-                    labels.insert(column.to_string(), view_column.clone());
-                }
-            }
-        }
-        return Ok(labels);
-    }
-    Ok(HashMap::new())
+struct ListView {
+    id: String,
+    shape: Vec<(String, bool, Option<String>)>,
+    key_map: HashMap<String, String>,
+    edits: HashMap<String, String>,
 }
 
-/// Reads the row a change speaks of with the viewer's own rights, as it stands now.
-async fn read_row(
-    conn: &mut PgConnection,
-    table: &str,
-    key: &serde_json::Map<String, Value>,
-) -> Option<Value> {
-    let pk: Vec<String> = sqlx::query_scalar(
+async fn table_pk(conn: &mut PgConnection, table: &str) -> Option<Vec<String>> {
+    sqlx::query_scalar(
         "SELECT a.attname::text FROM pg_class c \
            JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary \
            CROSS JOIN LATERAL unnest(i.indkey::smallint[]) WITH ORDINALITY AS k(attnum, ord) \
@@ -918,7 +878,138 @@ async fn read_row(
     .bind(table)
     .fetch_all(&mut *conn)
     .await
-    .ok()?;
+    .ok()
+}
+
+/// The list a table's rows are shown in, when the viewer may open it.
+async fn list_for_table(
+    conn: &mut PgConnection,
+    table: &str,
+    pk: &[String],
+) -> anyhow::Result<Option<ListView>> {
+    let views: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT relname::text, obj_description(oid, 'pg_class') FROM pg_class \
+          WHERE relnamespace = 'org'::regnamespace AND relkind IN ('r', 'p', 'v', 'm') \
+            AND (has_table_privilege(oid, 'SELECT') \
+                 OR has_any_column_privilege(oid, 'SELECT')) \
+          ORDER BY relname",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the workspace's lists")?;
+    for (id, comment) in views {
+        let Some(comment) = comment else { continue };
+        let Ok(doc) = serde_json::from_str::<Value>(&comment) else {
+            continue;
+        };
+        let Some(list) = doc.get("list") else {
+            continue;
+        };
+        let Some(rows) = list.get("rows") else {
+            continue;
+        };
+        if rows.get("table").and_then(Value::as_str) != Some(table) {
+            continue;
+        }
+        let mut key_map = HashMap::new();
+        if let Some(keys) = rows.get("key").and_then(Value::as_object) {
+            for (table_column, view_column) in keys {
+                if let Some(view_column) = view_column.as_str() {
+                    key_map.insert(table_column.clone(), view_column.to_string());
+                }
+            }
+        }
+        if pk.iter().any(|column| !key_map.contains_key(column)) {
+            continue;
+        }
+        let shape: Vec<(String, bool, Option<String>)> = sqlx::query_as(
+            "SELECT s.name, s.shown, blank.list_cell_expr($1, s.name) \
+               FROM blank.list_shape($1) s ORDER BY s.place",
+        )
+        .bind(&id)
+        .fetch_all(&mut *conn)
+        .await
+        .context("read a list's columns")?;
+        if shape.is_empty() {
+            continue;
+        }
+        let mut edits = HashMap::new();
+        if let Some(edit) = list.get("edit").and_then(Value::as_object) {
+            for (view_column, value) in edit {
+                let column = value
+                    .as_str()
+                    .or_else(|| value.get("column").and_then(Value::as_str));
+                if let Some(column) = column {
+                    edits.insert(column.to_string(), view_column.clone());
+                }
+            }
+        }
+        return Ok(Some(ListView {
+            id,
+            shape,
+            key_map,
+            edits,
+        }));
+    }
+    Ok(None)
+}
+
+/// One row as the list shows it, each shown column already written ready to read.
+async fn read_list_row(
+    conn: &mut PgConnection,
+    list: &ListView,
+    pk: &[String],
+    key: &serde_json::Map<String, Value>,
+) -> Option<HashMap<String, String>> {
+    let mut where_parts = Vec::new();
+    let mut binds = Vec::new();
+    for column in pk {
+        let view_column = list.key_map.get(column)?;
+        let value = key.get(column)?;
+        binds.push(scalar_text(value));
+        where_parts.push(format!(
+            "t.{}::text = ${}",
+            quote_ident(view_column),
+            binds.len()
+        ));
+    }
+    let mut selects = Vec::new();
+    let mut names = Vec::new();
+    for (name, _, expr) in &list.shape {
+        let Some(expr) = expr else { continue };
+        selects.push(format!("({expr})::text"));
+        names.push(name.clone());
+    }
+    if selects.is_empty() {
+        return None;
+    }
+    let sql = format!(
+        "SELECT {} FROM org.{} t WHERE {} LIMIT 1",
+        selects.join(", "),
+        quote_ident(&list.id),
+        where_parts.join(" AND ")
+    );
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    for value in binds {
+        query = query.bind(value);
+    }
+    let row = query.fetch_optional(&mut *conn).await.ok()??;
+    use sqlx::Row;
+    let mut values = HashMap::new();
+    for (index, name) in names.into_iter().enumerate() {
+        let value: Option<String> = row.try_get(index).ok().flatten();
+        values.insert(name, value.unwrap_or_default());
+    }
+    Some(values)
+}
+
+/// Reads the row a change speaks of with the viewer's own rights, as it stands now.
+async fn read_row(
+    conn: &mut PgConnection,
+    table: &str,
+    key: &serde_json::Map<String, Value>,
+) -> Option<Value> {
+    let pk = table_pk(&mut *conn, table).await?;
     let mut where_parts = Vec::new();
     let mut binds = Vec::new();
     for column in pk {
@@ -982,11 +1073,15 @@ async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLi
                 continue;
             };
             let op = object.get("op").and_then(Value::as_str).unwrap_or("");
-            let labels = list_labels(&mut *conn, table).await.unwrap_or_default();
+            let pk = table_pk(&mut *conn, table).await.unwrap_or_default();
+            let list = if pk.is_empty() {
+                None
+            } else {
+                list_for_table(&mut *conn, table, &pk).await?
+            };
             let label_of = |column: &str| {
-                labels
-                    .get(column)
-                    .cloned()
+                list.as_ref()
+                    .and_then(|list| list.edits.get(column).cloned())
                     .unwrap_or_else(|| pretty_column(column))
             };
             if op == "insert" {
@@ -1022,8 +1117,30 @@ async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLi
             let Some(key) = object.get("key").and_then(Value::as_object) else {
                 continue;
             };
-            let row = read_row(&mut *conn, table, key).await;
-            let record = record_of(row.as_ref(), key);
+            let list_row = match &list {
+                Some(list) if pk.iter().all(|column| key.contains_key(column)) => {
+                    read_list_row(&mut *conn, list, &pk, key).await
+                }
+                _ => None,
+            };
+            let row = if list_row.is_some() {
+                None
+            } else {
+                read_row(&mut *conn, table, key).await
+            };
+            let record = list_row
+                .as_ref()
+                .zip(list.as_ref())
+                .and_then(|(row, list)| {
+                    list.shape
+                        .iter()
+                        .filter(|(_, shown, _)| *shown)
+                        .find_map(|(name, _, _)| {
+                            let text = row.get(name).cloned().unwrap_or_default();
+                            (!text.is_empty()).then_some(text)
+                        })
+                })
+                .unwrap_or_else(|| record_of(row.as_ref(), key));
             if op == "delete" {
                 lines.push(TodayLine {
                     record: record.clone(),
@@ -1046,10 +1163,18 @@ async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLi
                 lines.push(TodayLine {
                     record: record.clone(),
                     field: label_of(column),
-                    now: row
+                    now: list_row
                         .as_ref()
-                        .and_then(|row| row.get(column))
-                        .map(scalar_text)
+                        .zip(list.as_ref())
+                        .and_then(|(row, list)| {
+                            let view_column = list.edits.get(column)?;
+                            row.get(view_column).cloned()
+                        })
+                        .or_else(|| {
+                            row.as_ref()
+                                .and_then(|row| row.get(column))
+                                .map(scalar_text)
+                        })
                         .unwrap_or_default(),
                     then: scalar_text(&value),
                 });
