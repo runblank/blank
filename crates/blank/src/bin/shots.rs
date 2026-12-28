@@ -16,8 +16,8 @@ mod macos {
     use blank::mail_view::MailView;
     use blank::mail_write::{MailDraft, reply_draft};
     use blank::settings::{
-        AccountDetails, AiDetails, SettingsValues, SettingsView, SetupFailure, SetupFailureReason,
-        SetupStep,
+        AccountDetails, AiDetails, SettingsPart, SettingsValues, SettingsView, SetupFailure,
+        SetupFailureReason, SetupStep,
     };
     use blank::sheet::SheetView;
     use blank::sign_in::{SignInProblem, SignInScreen, SignInView};
@@ -1401,6 +1401,7 @@ mod macos {
                 let adapter = standing.adapter.clone();
                 settings.update(cx, |settings, cx| {
                     settings.show_offered(vec![standing.clone()], &adapter, None, cx);
+                    settings.open_on(SettingsPart::Ai, cx);
                 });
             }
         });
@@ -3192,6 +3193,62 @@ mod macos {
         settings
     }
 
+    /// A Settings view holding `values`, showing `part`, with a mailbox and data state when
+    /// given.
+    fn settings_view_on(
+        cx: &mut App,
+        values: SettingsValues,
+        part: SettingsPart,
+        mail: Option<Mailbox>,
+        data: Option<blank::restore::DataState>,
+    ) -> Entity<SettingsView> {
+        let settings = settings_view(cx, values);
+        settings.update(cx, |settings, cx| {
+            if let Some(mail) = mail {
+                settings.show_mail(Some(mail), cx);
+            }
+            if let Some(data) = data {
+                settings.show_data(Some(data), cx);
+            }
+            settings.open_on(part, cx);
+        });
+        settings
+    }
+
+    /// Values for a Free workspace with an account, prices and the AI ready.
+    fn free_settings_values() -> SettingsValues {
+        let mut values = connected_ai(
+            AiState::Ready,
+            "Claude Code",
+            Some("2.1.348"),
+            None,
+            None,
+            false,
+        );
+        values.account = Some(AccountDetails {
+            email: Some("dana@harborplumbing.com".to_string()),
+            name: Some("Dana Whitfield".to_string()),
+        });
+        values.prices = Some(blank::plan::Prices {
+            open: true,
+            base: 4900,
+            seat: 1200,
+            included: 1,
+        });
+        values
+    }
+
+    /// A whole Settings scene for a Free workspace showing `part`.
+    fn free_settings_scene(
+        cx: &mut App,
+        part: SettingsPart,
+        mail: Option<Mailbox>,
+        data: Option<blank::restore::DataState>,
+    ) -> AnyView {
+        let settings = settings_view_on(cx, free_settings_values(), part, mail, data);
+        cx.new(|_| SettingsScene { settings }).into()
+    }
+
     struct SettingsScene {
         settings: Entity<SettingsView>,
     }
@@ -3214,10 +3271,15 @@ mod macos {
         }
     }
 
-    /// A whole Settings view holding `values`.
-    fn settings_scene(cx: &mut App, values: SettingsValues) -> AnyView {
-        let settings = settings_view(cx, values);
+    /// A whole Settings view holding `values`, showing `part`.
+    fn settings_scene_on(cx: &mut App, values: SettingsValues, part: SettingsPart) -> AnyView {
+        let settings = settings_view_on(cx, values, part, None, None);
         cx.new(|_| SettingsScene { settings }).into()
+    }
+
+    /// A whole Settings view holding `values`, showing the AI part.
+    fn settings_scene(cx: &mut App, values: SettingsValues) -> AnyView {
+        settings_scene_on(cx, values, SettingsPart::Ai)
     }
 
     /// The newer Blank version shown in the update pictures.
@@ -3242,7 +3304,7 @@ mod macos {
             phase,
             restarting: false,
         };
-        settings_scene(cx, values)
+        settings_scene_on(cx, values, SettingsPart::About)
     }
 
     fn settings_update_version(_window: &mut Window, cx: &mut App) -> AnyView {
@@ -3327,18 +3389,8 @@ mod macos {
         view.into()
     }
 
-    fn settings(_window: &mut Window, cx: &mut App) -> AnyView {
-        settings_scene(
-            cx,
-            connected_ai(
-                AiState::Ready,
-                "Claude Code",
-                Some("2.1.348"),
-                None,
-                None,
-                false,
-            ),
-        )
+    fn settings(window: &mut Window, cx: &mut App) -> AnyView {
+        settings_look(window, cx)
     }
 
     fn settings_not_signed_in(_window: &mut Window, cx: &mut App) -> AnyView {
@@ -3418,7 +3470,7 @@ mod macos {
             email: Some("alex@example.com".to_string()),
             name: Some("Alex Morgan".to_string()),
         });
-        settings_scene(cx, values)
+        settings_scene_on(cx, values, SettingsPart::Account)
     }
 
     fn settings_account_no_name(_window: &mut Window, cx: &mut App) -> AnyView {
@@ -3434,7 +3486,46 @@ mod macos {
             email: Some("alex@example.com".to_string()),
             name: None,
         });
-        settings_scene(cx, values)
+        settings_scene_on(cx, values, SettingsPart::Account)
+    }
+
+    fn settings_look(_window: &mut Window, cx: &mut App) -> AnyView {
+        free_settings_scene(
+            cx,
+            SettingsPart::Look,
+            Some(sample_mailbox(MailStanding::Connected)),
+            Some(blank::restore::DataState::Idle),
+        )
+    }
+
+    fn settings_email(_window: &mut Window, cx: &mut App) -> AnyView {
+        free_settings_scene(
+            cx,
+            SettingsPart::Email,
+            Some(sample_mailbox(MailStanding::Connected)),
+            Some(blank::restore::DataState::Idle),
+        )
+    }
+
+    fn settings_email_disconnect(_window: &mut Window, cx: &mut App) -> AnyView {
+        let settings = settings_view_on(
+            cx,
+            free_settings_values(),
+            SettingsPart::Email,
+            Some(sample_mailbox(MailStanding::Connected)),
+            Some(blank::restore::DataState::Idle),
+        );
+        settings.update(cx, |settings, cx| settings.preview_disconnect(cx));
+        cx.new(|_| SettingsScene { settings }).into()
+    }
+
+    fn settings_email_none(_window: &mut Window, cx: &mut App) -> AnyView {
+        free_settings_scene(
+            cx,
+            SettingsPart::Email,
+            Some(Mailbox::None),
+            Some(blank::restore::DataState::Idle),
+        )
     }
 
     /// The AI name used in the first-run pictures.
@@ -7042,6 +7133,7 @@ mod macos {
                 false,
             ),
         );
+        view.update(cx, |view, cx| view.open_on(SettingsPart::Ai, cx));
         if let Some(choices) = choices {
             view.update(cx, |view, cx| view.show_choice_values(choices, cx));
         }
@@ -7126,6 +7218,7 @@ mod macos {
         let view = settings_view(cx, values);
         view.update(cx, |view, cx| {
             view.show_offered(offered, chosen, picking, cx);
+            view.open_on(SettingsPart::Ai, cx);
             if let Some(choices) = choices {
                 view.show_choice_values(choices, cx);
             }
@@ -12728,20 +12821,38 @@ mod macos {
             },
             Scene {
                 name: "settings",
-                size: (1440.0, 400.0),
+                size: (1440.0, 680.0),
                 build: settings,
-                hover: Some((1380.0, 160.0)),
+                hover: None,
             },
             Scene {
                 name: "settings-not-signed-in",
-                size: (1440.0, 400.0),
+                size: (1440.0, 680.0),
                 build: settings_not_signed_in,
                 hover: None,
             },
             Scene {
                 name: "settings-not-installed",
-                size: (1440.0, 400.0),
+                size: (1440.0, 680.0),
                 build: settings_not_installed,
+                hover: None,
+            },
+            Scene {
+                name: "settings-email",
+                size: (1440.0, 680.0),
+                build: settings_email,
+                hover: None,
+            },
+            Scene {
+                name: "settings-email-disconnect",
+                size: (1440.0, 680.0),
+                build: settings_email_disconnect,
+                hover: None,
+            },
+            Scene {
+                name: "settings-email-none",
+                size: (1440.0, 680.0),
+                build: settings_email_none,
                 hover: None,
             },
             Scene {
@@ -12758,9 +12869,9 @@ mod macos {
             },
             Scene {
                 name: "settings-set-up",
-                size: (1440.0, 400.0),
+                size: (1440.0, 680.0),
                 build: settings_set_up,
-                hover: Some((1380.0, 160.0)),
+                hover: None,
             },
             Scene {
                 name: "settings-update-version",
@@ -12818,19 +12929,19 @@ mod macos {
             },
             Scene {
                 name: "settings-installing",
-                size: (1440.0, 400.0),
+                size: (1440.0, 680.0),
                 build: settings_installing,
                 hover: None,
             },
             Scene {
                 name: "settings-sign-in",
-                size: (1440.0, 400.0),
+                size: (1440.0, 680.0),
                 build: settings_sign_in,
                 hover: None,
             },
             Scene {
                 name: "settings-signing-in",
-                size: (1440.0, 400.0),
+                size: (1440.0, 680.0),
                 build: settings_signing_in,
                 hover: None,
             },
@@ -14606,6 +14717,9 @@ mod macos {
         let view = blank_window_standing(standing.clone(), window, cx);
         view.update(cx, |view, cx| view.set_prices(cloud_prices(), cx));
         open_window_settings(&view, standing, cx);
+        if let Some(settings) = view.read(cx).settings().cloned() {
+            settings.update(cx, |settings, cx| settings.open_on(SettingsPart::Plan, cx));
+        }
         view
     }
 
@@ -14886,6 +15000,9 @@ mod macos {
         let view = blank_window_standing(standing.clone(), window, cx);
         view.update(cx, |view, cx| view.set_cloud_plan(plan, cx));
         open_window_settings(&view, &standing, cx);
+        if let Some(settings) = view.read(cx).settings().cloned() {
+            settings.update(cx, |settings, cx| settings.open_on(SettingsPart::Plan, cx));
+        }
         view.into()
     }
 
@@ -15259,7 +15376,10 @@ mod macos {
         let view = cloud_window_settings(&standing, window, cx);
         let settings = view.read(cx).settings().cloned();
         if let Some(settings) = settings {
-            settings.update(cx, |settings, cx| settings.show_data(Some(state), cx));
+            settings.update(cx, |settings, cx| {
+                settings.show_data(Some(state), cx);
+                settings.open_on(SettingsPart::Data, cx);
+            });
         }
         view.into()
     }
@@ -20439,12 +20559,14 @@ mod macos {
         }
     }
 
-    /// A window with Settings open on Cloud in `snapshot`, using the stand-in `standing`.
-    fn c11_window(
+    /// A window with Settings open on Cloud in `snapshot`, using the stand-in `standing`
+    /// and showing `part`.
+    fn c11_window_on(
         window: &mut Window,
         cx: &mut App,
         snapshot: blank::settings_cloud::CloudSettingsView,
         standing: AiStanding,
+        part: SettingsPart,
     ) -> (Entity<BlankWindow>, Entity<SettingsView>) {
         let view = blank_window_standing(standing.clone(), window, cx);
         open_window_settings(&view, &standing, cx);
@@ -20458,24 +20580,91 @@ mod macos {
         settings.update(cx, |settings, cx| {
             settings.show(values, cx);
             settings.preview_cloud(snapshot, now, cx);
+            settings.open_on(part, cx);
         });
         (view, settings)
     }
 
+    /// A window with Settings open on Cloud in `snapshot`, showing the Plan part.
+    fn c11_window(
+        window: &mut Window,
+        cx: &mut App,
+        snapshot: blank::settings_cloud::CloudSettingsView,
+        standing: AiStanding,
+    ) -> (Entity<BlankWindow>, Entity<SettingsView>) {
+        c11_window_on(window, cx, snapshot, standing, SettingsPart::Plan)
+    }
+
     fn c11_cloud_settings(window: &mut Window, cx: &mut App) -> AnyView {
-        c11_window(window, cx, c11_snapshot(), claude_ready())
-            .0
-            .into()
+        c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::Account,
+        )
+        .0
+        .into()
+    }
+
+    fn c11_cloud_email(window: &mut Window, cx: &mut App) -> AnyView {
+        let (view, settings) = c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::Email,
+        );
+        settings.update(cx, |settings, cx| {
+            settings.show_mail(Some(sample_mailbox(MailStanding::Connected)), cx);
+        });
+        view.into()
+    }
+
+    fn c11_cloud_look(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::Look,
+        )
+        .0
+        .into()
+    }
+
+    fn c11_cloud_about(window: &mut Window, cx: &mut App) -> AnyView {
+        c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::About,
+        )
+        .0
+        .into()
     }
 
     fn c11_cloud_backup_auto(window: &mut Window, cx: &mut App) -> AnyView {
-        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        let (view, settings) = c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::Data,
+        );
         settings.update(cx, |settings, cx| settings.preview_backup_form(None, cx));
         view.into()
     }
 
     fn c11_cloud_backup_own(window: &mut Window, cx: &mut App) -> AnyView {
-        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        let (view, settings) = c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::Data,
+        );
         settings.update(cx, |settings, cx| {
             settings.preview_backup_form(Some(22), cx);
         });
@@ -20483,7 +20672,13 @@ mod macos {
     }
 
     fn c11_cloud_invite(window: &mut Window, cx: &mut App) -> AnyView {
-        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        let (view, settings) = c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::People,
+        );
         settings.update(cx, |settings, cx| {
             settings.preview_invite_form("jo@example.com", None, window, cx);
         });
@@ -20503,7 +20698,8 @@ mod macos {
                 blank_client::PersonState::Invited,
             ));
         }
-        let (view, settings) = c11_window(window, cx, snapshot, claude_ready());
+        let (view, settings) =
+            c11_window_on(window, cx, snapshot, claude_ready(), SettingsPart::People);
         settings.update(cx, |settings, cx| {
             settings.preview_invite_form("jo@example.com", None, window, cx);
         });
@@ -20521,9 +20717,15 @@ mod macos {
     }
 
     fn c11_cloud_teammate(window: &mut Window, cx: &mut App) -> AnyView {
-        c11_window(window, cx, c11_teammate_snapshot(), claude_ready())
-            .0
-            .into()
+        c11_window_on(
+            window,
+            cx,
+            c11_teammate_snapshot(),
+            claude_ready(),
+            SettingsPart::Ai,
+        )
+        .0
+        .into()
     }
 
     fn c11_cloud_teammate_off(window: &mut Window, cx: &mut App) -> AnyView {
@@ -20534,23 +20736,32 @@ mod macos {
             None,
             None,
         );
-        c11_window(window, cx, c11_teammate_snapshot(), standing)
-            .0
-            .into()
+        c11_window_on(
+            window,
+            cx,
+            c11_teammate_snapshot(),
+            standing,
+            SettingsPart::Ai,
+        )
+        .0
+        .into()
     }
 
     fn c11_edit(
         window: &mut Window,
         cx: &mut App,
+        part: SettingsPart,
         edit: impl FnOnce(&mut blank::settings_cloud::CloudSettingsView),
     ) -> AnyView {
         let mut snapshot = c11_snapshot();
         edit(&mut snapshot);
-        c11_window(window, cx, snapshot, claude_ready()).0.into()
+        c11_window_on(window, cx, snapshot, claude_ready(), part)
+            .0
+            .into()
     }
 
     fn c11_cloud_plan_reduction(window: &mut Window, cx: &mut App) -> AnyView {
-        c11_edit(window, cx, |snapshot| {
+        c11_edit(window, cx, SettingsPart::Plan, |snapshot| {
             if let Some(plan) = &mut snapshot.plan {
                 plan.next_seats = Some(2);
                 plan.month = 6100;
@@ -20559,7 +20770,7 @@ mod macos {
     }
 
     fn c11_cloud_plan_cancelled(window: &mut Window, cx: &mut App) -> AnyView {
-        c11_edit(window, cx, |snapshot| {
+        c11_edit(window, cx, SettingsPart::Plan, |snapshot| {
             if let Some(plan) = &mut snapshot.plan {
                 plan.ends = true;
             }
@@ -20567,7 +20778,7 @@ mod macos {
     }
 
     fn c11_cloud_plan_no_subscription(window: &mut Window, cx: &mut App) -> AnyView {
-        c11_edit(window, cx, |snapshot| {
+        c11_edit(window, cx, SettingsPart::Plan, |snapshot| {
             if let Some(plan) = &mut snapshot.plan {
                 plan.next_payment = None;
             }
@@ -20575,14 +20786,20 @@ mod macos {
     }
 
     fn c11_cloud_plan_failed(window: &mut Window, cx: &mut App) -> AnyView {
-        c11_edit(window, cx, |snapshot| {
+        c11_edit(window, cx, SettingsPart::Plan, |snapshot| {
             snapshot.plan = None;
             snapshot.plan_failed = true;
         })
     }
 
     fn c11_cloud_billing_failed(window: &mut Window, cx: &mut App) -> AnyView {
-        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        let (view, settings) = c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::Plan,
+        );
         settings.update(cx, |settings, cx| {
             settings.preview_cloud_errors(true, false, cx);
         });
@@ -20590,7 +20807,7 @@ mod macos {
     }
 
     fn c11_cloud_backup_yesterday(window: &mut Window, cx: &mut App) -> AnyView {
-        c11_edit(window, cx, |snapshot| {
+        c11_edit(window, cx, SettingsPart::Data, |snapshot| {
             snapshot.backups = Some(blank_protocol::BackupsState {
                 hour: Some(14),
                 last: Some("2026-12-25T02:03:00Z".to_string()),
@@ -20599,7 +20816,7 @@ mod macos {
     }
 
     fn c11_cloud_backup_on_date(window: &mut Window, cx: &mut App) -> AnyView {
-        c11_edit(window, cx, |snapshot| {
+        c11_edit(window, cx, SettingsPart::Data, |snapshot| {
             snapshot.backups = Some(blank_protocol::BackupsState {
                 hour: None,
                 last: Some("2026-12-20T02:00:00Z".to_string()),
@@ -20608,7 +20825,7 @@ mod macos {
     }
 
     fn c11_cloud_backup_no_last(window: &mut Window, cx: &mut App) -> AnyView {
-        c11_edit(window, cx, |snapshot| {
+        c11_edit(window, cx, SettingsPart::Data, |snapshot| {
             snapshot.backups = Some(blank_protocol::BackupsState {
                 hour: None,
                 last: None,
@@ -20621,7 +20838,9 @@ mod macos {
         cx: &mut App,
         state: blank::settings_cloud::ExportState,
     ) -> AnyView {
-        c11_edit(window, cx, |snapshot| snapshot.export = state)
+        c11_edit(window, cx, SettingsPart::Data, |snapshot| {
+            snapshot.export = state
+        })
     }
 
     fn c11_cloud_export_making(window: &mut Window, cx: &mut App) -> AnyView {
@@ -20670,15 +20889,27 @@ mod macos {
     }
 
     fn c11_cloud_ai_not_installed(window: &mut Window, cx: &mut App) -> AnyView {
-        c11_window(window, cx, c11_snapshot(), claude_not_installed())
-            .0
-            .into()
+        c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_not_installed(),
+            SettingsPart::Ai,
+        )
+        .0
+        .into()
     }
 
     fn c11_cloud_ai_not_signed_in(window: &mut Window, cx: &mut App) -> AnyView {
-        c11_window(window, cx, c11_snapshot(), claude_not_signed_in())
-            .0
-            .into()
+        c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_not_signed_in(),
+            SettingsPart::Ai,
+        )
+        .0
+        .into()
     }
 
     fn c11_seats(
@@ -20737,7 +20968,13 @@ mod macos {
     }
 
     fn c11_invite_problem(window: &mut Window, cx: &mut App, problem: &'static str) -> AnyView {
-        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        let (view, settings) = c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::People,
+        );
         settings.update(cx, |settings, cx| {
             settings.preview_invite_form("jo@example.com", Some(problem), window, cx);
         });
@@ -20745,7 +20982,13 @@ mod macos {
     }
 
     fn c11_cloud_invite_bad_email(window: &mut Window, cx: &mut App) -> AnyView {
-        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        let (view, settings) = c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::People,
+        );
         settings.update(cx, |settings, cx| {
             settings.preview_invite_form("jo example", Some("bad"), window, cx);
         });
@@ -20775,7 +21018,8 @@ mod macos {
             people.seats = 1;
             people.people.truncate(1);
         }
-        let (view, settings) = c11_window(window, cx, snapshot, claude_ready());
+        let (view, settings) =
+            c11_window_on(window, cx, snapshot, claude_ready(), SettingsPart::People);
         settings.update(cx, |settings, cx| {
             settings.preview_invite_form("jo@example.com", None, window, cx);
         });
@@ -20792,7 +21036,8 @@ mod macos {
         if let Some(people) = &mut snapshot.people {
             people.seats = 2;
         }
-        let (view, settings) = c11_window(window, cx, snapshot, claude_ready());
+        let (view, settings) =
+            c11_window_on(window, cx, snapshot, claude_ready(), SettingsPart::People);
         settings.update(cx, |settings, cx| {
             settings.preview_invite_form("jo@example.com", None, window, cx);
         });
@@ -20800,7 +21045,13 @@ mod macos {
     }
 
     fn c11_cloud_remove_confirm(window: &mut Window, cx: &mut App) -> AnyView {
-        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        let (view, settings) = c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::People,
+        );
         settings.update(cx, |settings, cx| {
             settings.preview_remove_person("p_2", false, cx);
         });
@@ -20808,7 +21059,13 @@ mod macos {
     }
 
     fn c11_cloud_remove_failed(window: &mut Window, cx: &mut App) -> AnyView {
-        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        let (view, settings) = c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::People,
+        );
         settings.update(cx, |settings, cx| {
             settings.preview_remove_person("p_2", true, cx);
         });
@@ -20816,7 +21073,13 @@ mod macos {
     }
 
     fn c11_cloud_people_failed(window: &mut Window, cx: &mut App) -> AnyView {
-        let (view, settings) = c11_window(window, cx, c11_snapshot(), claude_ready());
+        let (view, settings) = c11_window_on(
+            window,
+            cx,
+            c11_snapshot(),
+            claude_ready(),
+            SettingsPart::People,
+        );
         settings.update(cx, |settings, cx| {
             settings.preview_cloud_errors(false, true, cx);
         });
@@ -20925,241 +21188,253 @@ mod macos {
         vec![
             Scene {
                 name: "window-cloud-settings",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_settings,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-backup-automatic",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_backup_auto,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-backup-own-time",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_backup_own,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-invite",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_invite,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-invite-full",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_invite_full,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-teammate",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_teammate,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-teammate-not-connected",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_teammate_off,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-settings-small",
                 size: (640.0, 420.0),
-                build: c11_cloud_settings,
+                build: c11_cloud_email,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-look",
+                size: (1064.0, 820.0),
+                build: c11_cloud_look,
+                hover: None,
+            },
+            Scene {
+                name: "window-cloud-about",
+                size: (1064.0, 820.0),
+                build: c11_cloud_about,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-plan-reduction",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_plan_reduction,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-plan-cancelled",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_plan_cancelled,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-plan-no-subscription",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_plan_no_subscription,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-plan-failed",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_plan_failed,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-billing-failed",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_billing_failed,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-backup-yesterday",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_backup_yesterday,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-backup-on-date",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_backup_on_date,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-backup-no-last",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_backup_no_last,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-export-making",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_export_making,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-export-downloading",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_export_downloading,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-export-failed-connection",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_export_failed_connection,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-export-failed-computer",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_export_failed_computer,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-export-failed-server",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_export_failed_server,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-ai-not-installed",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_ai_not_installed,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-ai-not-signed-in",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_ai_not_signed_in,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-seats-more",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_seats_more,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-seats-more-two",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_seats_more_two,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-seats-fewer",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_seats_fewer,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-seats-in-use",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_seats_in_use,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-seats-take-back",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_seats_take_back,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-seats-card",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_seats_card,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-seats-in-use-problem",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_seats_in_use_problem,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-seats-failed",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_seats_failed,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-invite-bad-email",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_invite_bad_email,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-invite-duplicate",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_invite_duplicate,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-invite-card",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_invite_card,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-invite-failed",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_invite_failed,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-invite-full-one",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_invite_full_one,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-invite-full-two",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_invite_full_two,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-remove-confirm",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_remove_confirm,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-remove-failed",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_remove_failed,
                 hover: None,
             },
             Scene {
                 name: "window-cloud-people-failed",
-                size: (1064.0, 1240.0),
+                size: (1064.0, 820.0),
                 build: c11_cloud_people_failed,
                 hover: None,
             },

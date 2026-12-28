@@ -847,6 +847,12 @@ impl SettingsView {
         }
     }
 
+    /// Shows the disconnect question, for a picture.
+    pub fn preview_disconnect(&mut self, cx: &mut Context<Self>) {
+        self.disconnect_asking = true;
+        cx.notify();
+    }
+
     /// Shows what the box under the AI's row shows for the AI's sign-in page.
     pub fn show_code_box(&mut self, code_box: CodeBox, cx: &mut Context<Self>) {
         if self.code_box == code_box {
