@@ -140,6 +140,84 @@ pub struct MailThreadFound {
     pub messages: Vec<MailMessage>,
 }
 
+/// One attachment of an email about to be kept.
+#[derive(Clone, PartialEq, Eq)]
+pub struct NewAttachment {
+    pub name: String,
+    pub mime_type: String,
+    pub size: u64,
+    /// What the provider needs to fetch its bytes.
+    pub provider: Value,
+}
+
+/// One email about to be kept.
+#[derive(Clone, PartialEq, Eq)]
+pub struct NewMail {
+    pub provider_id: String,
+    pub provider_thread_id: String,
+    pub message_id: Option<String>,
+    pub in_reply_to: Option<String>,
+    pub references: Option<String>,
+    pub folder: MailFolder,
+    pub from: MailParty,
+    pub to: Vec<MailParty>,
+    pub cc: Vec<MailParty>,
+    pub bcc: Vec<MailParty>,
+    pub subject: String,
+    pub text: String,
+    pub time: i64,
+    pub read: bool,
+    pub fingerprint: String,
+    pub attachments: Vec<NewAttachment>,
+}
+
+/// One batch of changes from a provider, ready to keep with its place.
+#[derive(Clone, PartialEq, Eq)]
+pub struct NewMailBatch {
+    pub emails: Vec<NewMail>,
+    pub gone: Vec<String>,
+    pub place: Value,
+}
+
+/// What keeping one batch did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MailBatchOutcome {
+    /// Whether anything in the mailbox changed.
+    pub changed: bool,
+    /// How many emails were kept.
+    pub stored: usize,
+    /// How many emails could not be stored and were skipped.
+    pub skipped: usize,
+}
+
+/// One attachment whose bytes still wait at the provider.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MailAttachmentSource {
+    pub name: String,
+    pub mime_type: String,
+    pub size: u64,
+    pub provider: Value,
+}
+
+/// The headers of an email a reply answers.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MailReplySource {
+    pub thread_id: i64,
+    pub provider_id: String,
+    pub provider_thread_id: String,
+    pub message_id: Option<String>,
+    pub references: Option<String>,
+}
+
+/// A record of a list that holds one of the addresses asked about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailRecordMatch {
+    pub address: String,
+    pub list: String,
+    pub list_name: String,
+    pub key: serde_json::Value,
+}
+
 impl Database {
     /// One person's mailbox account, when they have one.
     pub fn mail_account(

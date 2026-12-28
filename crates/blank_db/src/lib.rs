@@ -51,8 +51,9 @@ pub use facts::{Fact, FactOutcome, FactStatus, NewFact};
 pub use finds::{ColumnValues, FindError, ListFind};
 pub use looks::LookArranged;
 pub use mail::{
-    MailAccount, MailAttachment, MailFolder, MailKind, MailMessage, MailParty, MailThreadFound,
-    MailThreadLine, MailThreadPage,
+    MailAccount, MailAttachment, MailAttachmentSource, MailBatchOutcome, MailFolder, MailKind,
+    MailMessage, MailParty, MailRecordMatch, MailReplySource, MailThreadFound, MailThreadLine,
+    MailThreadPage, NewAttachment, NewMail, NewMailBatch,
 };
 pub use mail_suggestions::{MailSuggestion, MailSuggestionAdded, MailSuggestionStatus};
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
