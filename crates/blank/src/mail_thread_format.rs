@@ -1,5 +1,9 @@
 //! Small helpers for what a thread shows in words.
 
+use blank_protocol::{MailMessage, MailParty};
+
+use crate::cloud_time::{clock_text, day_number, local_time, month_name};
+
 /// The byte offset where a message starts to repeat earlier emails, when its tail is
 /// clearly someone else's words. Answers `None` when in doubt, so nothing is folded away
 /// by mistake.
@@ -96,6 +100,127 @@ fn is_header(line: &str, prefix: &str) -> bool {
     line.trim_start()
         .get(..prefix.len())
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+fn same_address(left: &str, right: &str) -> bool {
+    !left.trim().is_empty() && left.trim().eq_ignore_ascii_case(right.trim())
+}
+
+fn is_own(party: &MailParty, own: &str) -> bool {
+    same_address(&party.address, own)
+}
+
+fn display_name(party: &MailParty) -> String {
+    party
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(party.address.trim())
+        .to_string()
+}
+
+/// Who an email is from, as the thread shows it: `You` for the person's own address.
+pub fn sender_name(from: &MailParty, own: &str) -> String {
+    if is_own(from, own) {
+        "You".to_string()
+    } else {
+        display_name(from)
+    }
+}
+
+/// The short summary of who an email went to: `to you`, `to Sam Carter`, or
+/// `to you and 2 others`.
+pub fn recipient_summary(message: &MailMessage, own: &str) -> String {
+    let mut seen = Vec::new();
+    let mut people: Vec<&MailParty> = Vec::new();
+    for party in message
+        .to
+        .iter()
+        .chain(message.cc.iter())
+        .chain(message.bcc.iter())
+    {
+        let key = party.address.trim().to_ascii_lowercase();
+        if !key.is_empty() && !seen.contains(&key) {
+            seen.push(key);
+            people.push(party);
+        }
+    }
+    if people.is_empty() {
+        return String::new();
+    }
+    let includes_you = people.iter().any(|party| is_own(party, own));
+    let others: Vec<&MailParty> = people
+        .iter()
+        .copied()
+        .filter(|party| !is_own(party, own))
+        .collect();
+    if others.is_empty() {
+        return "to you".to_string();
+    }
+    if !includes_you {
+        if others.len() == 1 {
+            return format!("to {}", display_name(others[0]));
+        }
+        return format!(
+            "to {} and {} other{}",
+            display_name(others[0]),
+            others.len() - 1,
+            plural(others.len() - 1)
+        );
+    }
+    format!("to you and {} other{}", others.len(), plural(others.len()))
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
+}
+
+/// Every person on an email with their address, grouped for `To`, `Cc` and `Bcc`.
+pub fn recipient_rows(message: &MailMessage) -> Vec<(&'static str, String)> {
+    let mut rows = Vec::new();
+    for (label, parties) in [
+        ("To", &message.to),
+        ("Cc", &message.cc),
+        ("Bcc", &message.bcc),
+    ] {
+        if parties.is_empty() {
+            continue;
+        }
+        let words = parties
+            .iter()
+            .map(|party| match party.name.as_deref().map(str::trim) {
+                Some(name) if !name.is_empty() => format!("{name} <{}>", party.address.trim()),
+                _ => party.address.trim().to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        rows.push((label, words));
+    }
+    rows
+}
+
+/// Whether `Reply all` belongs beside `Reply` for this email: more than one other
+/// person is on it.
+pub fn has_more_than_one_other(message: &MailMessage, own: &str) -> bool {
+    let mut seen: Vec<String> = Vec::new();
+    for party in std::iter::once(&message.from)
+        .chain(message.to.iter())
+        .chain(message.cc.iter())
+        .chain(message.bcc.iter())
+    {
+        if is_own(party, own) {
+            continue;
+        }
+        let key = party.address.trim().to_ascii_lowercase();
+        if !key.is_empty() && !seen.contains(&key) {
+            seen.push(key);
+            if seen.len() > 1 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
