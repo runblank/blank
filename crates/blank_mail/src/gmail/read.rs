@@ -1,0 +1,165 @@
+//! Reading Gmail's messages, labels and details over IMAP.
+
+use async_imap::imap_proto::{AttributeValue, Response, Status};
+
+use super::{ImapSession, map_imap};
+use crate::{Error, Folder};
+
+/// What one fetch of a message's Gmail details gives.
+#[derive(Clone, Debug)]
+pub(super) struct Meta {
+    pub uid: u32,
+    pub msgid: u64,
+    pub thread: u64,
+    pub flags: Vec<String>,
+    pub labels: Vec<String>,
+    pub internal_date: Option<i64>,
+    pub modseq: Option<u64>,
+}
+
+impl Meta {
+    pub fn is_read(&self) -> bool {
+        self.flags
+            .iter()
+            .any(|flag| flag.eq_ignore_ascii_case("\\Seen"))
+    }
+}
+
+/// Every message in `set` with its uid, flags, labels and Gmail ids, or only
+/// the messages changed after `since` when that is given.
+pub(super) async fn fetch_metadata(
+    session: &mut ImapSession,
+    set: &str,
+    since: Option<u64>,
+) -> Result<Vec<Meta>, Error> {
+    let mut command = format!(
+        "UID FETCH {set} (UID FLAGS INTERNALDATE X-GM-MSGID X-GM-THRID X-GM-LABELS MODSEQ)"
+    );
+    if let Some(modseq) = since {
+        command.push_str(&format!(" (CHANGEDSINCE {modseq})"));
+    }
+    let id = session.run_command(command).await.map_err(map_imap)?;
+    let mut metas = Vec::new();
+    loop {
+        let Some(resp) = session
+            .read_response()
+            .await
+            .map_err(|_| Error::Unreachable)?
+        else {
+            return Err(Error::Unreachable);
+        };
+        match resp.parsed() {
+            Response::Fetch(_, attrs) => {
+                if let Some(meta) = read_attrs(attrs) {
+                    metas.push(meta);
+                }
+            }
+            Response::Done { tag, status, .. } if *tag == id => {
+                if *status != Status::Ok {
+                    return Err(Error::Other("the mailbox refused a fetch".to_string()));
+                }
+                break;
+            }
+            _ => {}
+        }
+    }
+    Ok(metas)
+}
+
+fn read_attrs(attrs: &[AttributeValue<'_>]) -> Option<Meta> {
+    let mut meta = Meta {
+        uid: 0,
+        msgid: 0,
+        thread: 0,
+        flags: Vec::new(),
+        labels: Vec::new(),
+        internal_date: None,
+        modseq: None,
+    };
+    for attr in attrs {
+        match attr {
+            AttributeValue::Uid(uid) => meta.uid = *uid,
+            AttributeValue::Flags(flags) => {
+                meta.flags = flags.iter().map(|flag| flag.to_string()).collect();
+            }
+            AttributeValue::InternalDate(date) => {
+                meta.internal_date = parse_internal_date(date);
+            }
+            AttributeValue::GmailMsgId(msgid) => meta.msgid = *msgid,
+            AttributeValue::GmailThrId(thread) => meta.thread = *thread,
+            AttributeValue::GmailLabels(labels) => {
+                meta.labels = labels.iter().map(|label| label.to_string()).collect();
+            }
+            AttributeValue::ModSeq(modseq) => meta.modseq = Some(*modseq),
+            _ => {}
+        }
+    }
+    (meta.uid != 0).then_some(meta)
+}
+
+/// Which folder Blank keeps this email in, or nothing for drafts, spam and trash.
+pub(super) fn folder_of(meta: &Meta) -> Option<Folder> {
+    let has = |name: &str| {
+        meta.labels
+            .iter()
+            .chain(meta.flags.iter())
+            .any(|label| label.eq_ignore_ascii_case(name))
+    };
+    if has("\\Draft") || has("[Gmail]/Drafts") || has("\\Trash") || has("[Gmail]/Trash") {
+        return None;
+    }
+    if has("\\Spam") || has("\\Junk") || has("[Gmail]/Spam") || has("[Gmail]/Junk") {
+        return None;
+    }
+    if has("\\Sent") || has("[Gmail]/Sent Mail") {
+        Some(Folder::Sent)
+    } else if has("\\Inbox") || has("INBOX") {
+        Some(Folder::Inbox)
+    } else {
+        Some(Folder::Archive)
+    }
+}
+
+fn parse_internal_date(text: &str) -> Option<i64> {
+    let mut parts = text.split_whitespace();
+    let date = parts.next()?;
+    let time = parts.next()?;
+    let zone = parts.next()?;
+    let mut date_parts = date.split('-');
+    let day: i64 = date_parts.next()?.parse().ok()?;
+    let month = month_number(date_parts.next()?)?;
+    let year: i64 = date_parts.next()?.parse().ok()?;
+    let mut time_parts = time.split(':');
+    let hour: i64 = time_parts.next()?.parse().ok()?;
+    let minute: i64 = time_parts.next()?.parse().ok()?;
+    let second: i64 = time_parts.next()?.parse().ok()?;
+    let sign = if zone.starts_with('-') { -1 } else { 1 };
+    let digits: String = zone.chars().filter(|ch| ch.is_ascii_digit()).collect();
+    let offset = if digits.len() >= 4 {
+        let z_hour: i64 = digits[..2].parse().ok()?;
+        let z_minute: i64 = digits[2..4].parse().ok()?;
+        sign * (z_hour * 3600 + z_minute * 60)
+    } else {
+        0
+    };
+    Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset)
+}
+
+fn month_number(name: &str) -> Option<i64> {
+    [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ]
+    .iter()
+    .position(|month| name.eq_ignore_ascii_case(month))
+    .map(|index| index as i64 + 1)
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_from_march = (month + 9) % 12;
+    let day_of_year = (153 * month_from_march + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}

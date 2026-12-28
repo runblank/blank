@@ -20,6 +20,8 @@ const SMTP_HOST: &str = "smtp.gmail.com";
 const SMTP_PORT: u16 = 465;
 
 #[allow(dead_code)]
+mod read;
+#[allow(dead_code)]
 mod state;
 
 type ImapStream = TlsStream<TcpStream>;
