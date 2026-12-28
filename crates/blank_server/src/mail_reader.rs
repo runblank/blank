@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use blank_db::Now;
+use blank_db::{Database, MailMessage, MailParty, Now, ReadOutcome};
+use serde_json::{Value, json};
 
 use crate::shared::Shared;
 
@@ -117,6 +118,95 @@ fn fit_thread_texts(texts: &[String]) -> Vec<String> {
         }
     }
     kept
+}
+
+/// A pair of boundary lines that the JSON text does not contain, so that email text can
+/// never end the block it is handed over in.
+fn boundaries(json: &str) -> (String, String) {
+    let mut nonce = 0u64;
+    loop {
+        let open = format!("<<<BLANK-EMAIL-{nonce}>>>");
+        let close = format!("<<<END-BLANK-EMAIL-{nonce}>>>");
+        if !json.contains(&open) && !json.contains(&close) {
+            return (open, close);
+        }
+        nonce += 1;
+    }
+}
+
+/// Each email's time written in the workspace's zone.
+async fn sent_times(db: &Database, messages: &[MailMessage]) -> Vec<String> {
+    let mut times = vec![String::new(); messages.len()];
+    if !messages.is_empty() {
+        let values = messages
+            .iter()
+            .enumerate()
+            .map(|(at, message)| format!("({at}, {}::bigint)", message.time))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT n, to_char(to_timestamp(t), 'YYYY-MM-DD HH24:MI') AS at \
+               FROM (VALUES {values}) AS v(n, t) ORDER BY n"
+        );
+        if let Ok(ReadOutcome::Rows(read)) = db
+            .read_rows(sql, messages.len().min(500) as u32, None)
+            .await
+        {
+            for row in read.rows {
+                let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(&row) else {
+                    continue;
+                };
+                let at = fields.get("n").and_then(Value::as_u64).map(|n| n as usize);
+                let when = fields.get("at").and_then(Value::as_str);
+                if let (Some(at), Some(when)) = (at, when)
+                    && let Some(slot) = times.get_mut(at)
+                {
+                    *slot = when.to_string();
+                }
+            }
+        }
+    }
+    for (slot, message) in times.iter_mut().zip(messages) {
+        if slot.is_empty() {
+            *slot = message.time.to_string();
+        }
+    }
+    times
+}
+
+/// The owner's rules for email read as this person, when the workspace has any.
+async fn email_rules(db: &Database) -> Option<String> {
+    let Ok(ReadOutcome::Rows(read)) = db
+        .read_rows("SELECT org.email_rules() AS rules", 1, None)
+        .await
+    else {
+        return None;
+    };
+    let row = read.rows.first()?;
+    let value: Value = serde_json::from_str(row).ok()?;
+    let rules = value.get("rules")?.as_str()?.trim();
+    (!rules.is_empty()).then(|| rules.to_string())
+}
+
+/// One email as the AI is given it.
+fn email_json(
+    message: &MailMessage,
+    text: String,
+    sent: String,
+    newest: bool,
+    parties: impl Fn(&[MailParty]) -> Value,
+) -> Value {
+    json!({
+        "new": newest,
+        "from": parties(std::slice::from_ref(&message.from)),
+        "to": parties(&message.to),
+        "cc": parties(&message.cc),
+        "bcc": parties(&message.bcc),
+        "sent": sent,
+        "subject": message.subject,
+        "text": text,
+        "attachments": message.attachments.iter().map(|file| file.name.clone()).collect::<Vec<_>>(),
+    })
 }
 
 /// Reads one thread for the AI.
