@@ -176,6 +176,25 @@ impl MailConnectView {
             )
             .child(div().mt(px(14.0)).flex().child(button))
     }
+
+    /// The Outlook card, with its button.
+    fn outlook_card(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let button = Button::new("mail-connect-outlook", "Sign in with Microsoft");
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .w(px(CARD_WIDTH))
+            .pt(px(16.0))
+            .px(px(18.0))
+            .pb(px(18.0))
+            .rounded(px(CORNER_CONTAINER))
+            .border_1()
+            .border_color(colors.line)
+            .child(div().text_strong().text_color(colors.ink).child("Outlook"))
+            .child(div().mt(px(14.0)).flex().child(button))
+    }
 }
 
 /// The small box a field sits in, with a focus line and halo while it holds the keyboard.
@@ -212,6 +231,7 @@ impl Render for MailConnectView {
         let address_focused = address.focus_handle(cx).is_focused(window);
         let password_focused = password.focus_handle(cx).is_focused(window);
         let gmail = self.gmail_card(&address, address_focused, &password, password_focused, cx);
+        let outlook = self.outlook_card(cx);
         div()
             .id("mail-connect")
             .size_full()
@@ -244,7 +264,8 @@ impl Render for MailConnectView {
                     .flex_wrap()
                     .items_stretch()
                     .gap(px(16.0))
-                    .child(gmail),
+                    .child(gmail)
+                    .child(outlook),
             )
     }
 }
