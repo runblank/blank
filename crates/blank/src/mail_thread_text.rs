@@ -5,15 +5,32 @@ use std::ops::Range;
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use gpui::{
-    Bounds, ContentMask, Context, CursorStyle, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, SharedString, Style, TextAlign, TextRun, Window,
-    WrappedLine, div, point, prelude::*, px, relative,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, FocusHandle,
+    GlobalElementId, InspectorElementId, IntoElement, KeyBinding, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, SharedString, Style,
+    TextAlign, TextRun, Window, WrappedLine, actions, div, point, prelude::*, px, relative,
 };
 
-/// Text a person can select, keeping its line breaks and wrapping.
+actions!(mail_thread_text, [CopySelection, SelectAllText]);
+
+/// Registers the key bindings that copy or select all in a thread's email text.
+pub fn bind_mail_text_keys(cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([
+        KeyBinding::new("cmd-c", CopySelection, Some("MailText")),
+        KeyBinding::new("cmd-a", SelectAllText, Some("MailText")),
+    ]);
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([
+        KeyBinding::new("ctrl-c", CopySelection, Some("MailText")),
+        KeyBinding::new("ctrl-a", SelectAllText, Some("MailText")),
+    ]);
+}
+
+/// Text a person can select and copy, keeping its line breaks and wrapping.
 pub struct MailText {
     content: SharedString,
+    focus: FocusHandle,
     anchor: usize,
     head: usize,
     selecting: bool,
@@ -25,9 +42,10 @@ pub struct MailText {
 
 impl MailText {
     /// Selectable text showing `text`.
-    pub fn new(text: impl Into<String>, _cx: &mut Context<Self>) -> Self {
+    pub fn new(text: impl Into<String>, cx: &mut Context<Self>) -> Self {
         Self {
             content: text.into().into(),
+            focus: cx.focus_handle(),
             anchor: 0,
             head: 0,
             selecting: false,
@@ -80,11 +98,17 @@ impl MailText {
     fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        window.focus(&self.focus, cx);
         let index = self.index_at(event.position);
-        if event.modifiers.shift {
+        if event.click_count >= 2 {
+            let range = word_range_at(self.content.as_ref(), index);
+            self.anchor = range.start;
+            self.head = range.end;
+            self.selecting = false;
+        } else if event.modifiers.shift {
             self.head = index;
             self.selecting = true;
         } else {
@@ -123,6 +147,22 @@ impl MailText {
             cx.notify();
         }
     }
+
+    fn copy(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
+        let selection = self.selection();
+        if !selection.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(
+                self.content[selection].to_string(),
+            ));
+        }
+    }
+
+    fn select_all(&mut self, _: &SelectAllText, _: &mut Window, cx: &mut Context<Self>) {
+        self.anchor = 0;
+        self.head = self.content.len();
+        self.selecting = false;
+        cx.notify();
+    }
 }
 
 impl Render for MailText {
@@ -135,7 +175,11 @@ impl Render for MailText {
             .min_w_0()
             .text_body()
             .text_color(colors.ink)
+            .track_focus(&self.focus)
+            .key_context("MailText")
             .cursor(CursorStyle::IBeam)
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::select_all))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -368,4 +412,46 @@ fn clamp_to_boundary(text: &str, mut offset: usize) -> usize {
         offset -= 1;
     }
     offset
+}
+
+fn char_class(ch: char) -> u8 {
+    if ch.is_alphanumeric() || ch == '_' {
+        1
+    } else if ch.is_whitespace() {
+        0
+    } else {
+        2
+    }
+}
+
+fn word_range_at(text: &str, offset: usize) -> Range<usize> {
+    let offset = clamp_to_boundary(text, offset);
+    let mut start = offset;
+    let mut end = offset;
+    let Some(ch) = text[offset..].chars().next() else {
+        return start..end;
+    };
+    if ch.is_whitespace() {
+        return start..end;
+    }
+    let class = char_class(ch);
+    while start > 0 {
+        let Some(previous) = text[..start].chars().next_back() else {
+            break;
+        };
+        if char_class(previous) != class {
+            break;
+        }
+        start -= previous.len_utf8();
+    }
+    while end < text.len() {
+        let Some(next) = text[end..].chars().next() else {
+            break;
+        };
+        if char_class(next) != class {
+            break;
+        }
+        end += next.len_utf8();
+    }
+    start..end
 }
