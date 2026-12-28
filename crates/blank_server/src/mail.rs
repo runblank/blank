@@ -16,8 +16,8 @@ use blank_mail::{
     Place, Provider,
 };
 use blank_protocol::{
-    Failure, MailKind as ProtocolMailKind, MailStanding, Mailbox, Method, Nothing, Notice, call,
-    code,
+    Failure, GmailConnect, MailConnect, MailConnectFailure, MailKind as ProtocolMailKind,
+    MailStanding, Mailbox, Method, Nothing, Notice, call, code,
 };
 use serde_json::Value;
 use tokio::sync::watch;
@@ -697,7 +697,16 @@ pub(crate) async fn answer(
 ) -> Result<Value, Failure> {
     match method {
         name if name == call::Mail::NAME => {
-            reply::<call::Mail, _, _>(params, |_: Nothing| async move { Ok(Mailbox::None) }).await
+            reply::<call::Mail, _, _>(params, |_: Nothing| async move {
+                mailbox(shared, &caller).await
+            })
+            .await
+        }
+        name if name == call::MailConnectGmail::NAME => {
+            reply::<call::MailConnectGmail, _, _>(params, |asked: GmailConnect| async move {
+                connect_gmail(shared, &caller, asked).await
+            })
+            .await
         }
         name if name == call::MailDisconnect::NAME => {
             reply::<call::MailDisconnect, _, _>(params, |_: Nothing| async move {
@@ -714,6 +723,97 @@ pub(crate) async fn answer(
     }
 }
 
+/// The person making a mail call and the database open as them.
+fn mail_person(caller: &Caller) -> Result<(Arc<crate::person::Person>, Database), Failure> {
+    let person = caller.person.clone().ok_or_else(not_open)?;
+    let db = person.database().ok_or_else(not_open)?;
+    Ok((person, db))
+}
+
+/// How the person's mailbox stands now.
+async fn mailbox(shared: &Shared, caller: &Caller) -> Result<Mailbox, Failure> {
+    let (person, db) = mail_person(caller)?;
+    let login = person.login();
+    let Some(account) = db.mail_account(login).await.map_err(failed)? else {
+        return Ok(Mailbox::None);
+    };
+    let standing = shared
+        .mail
+        .standing(login)
+        .unwrap_or(MailStanding::Connected);
+    let unread = db.mail_unread_count(login).await.map_err(failed)?;
+    Ok(Mailbox::Connected {
+        kind: protocol_kind(account.kind),
+        address: account.address,
+        unread,
+        standing,
+    })
+}
+
+/// Connects a Gmail mailbox after checking its app password with the provider.
+async fn connect_gmail(
+    shared: &Arc<Shared>,
+    caller: &Caller,
+    asked: GmailConnect,
+) -> Result<MailConnect, Failure> {
+    let (person, db) = mail_person(caller)?;
+    let login = person.login().to_string();
+    let address = asked.address.trim().to_lowercase();
+    let account = MailAccount {
+        person: login.clone(),
+        kind: DbMailKind::Gmail,
+        address: address.clone(),
+        place: Value::Null,
+        pass: 1,
+        resync: false,
+        connected_at: 0,
+    };
+    let secret = MailSecret::Gmail {
+        password: asked.password,
+    };
+    let Some(provider) = make_provider(shared.folder(), &account, &secret) else {
+        return Err(not_connected());
+    };
+    if let Err(error) = provider.check().await {
+        let why = match error {
+            MailError::Refused => MailConnectFailure::WrongPassword,
+            MailError::Unreachable => MailConnectFailure::NotReached,
+            MailError::PlaceTooOld | MailError::Other(_) => MailConnectFailure::Other,
+        };
+        return Ok(MailConnect::Failed { why });
+    }
+    shared.mail.stop(&login);
+    let folder = shared.folder().ok_or_else(not_open)?;
+    mail_secrets::keep(folder, &login, &secret).map_err(|error| {
+        tracing::warn!(reason = %error, "a mail secret could not be kept");
+        Failure::new(
+            code::FAILED,
+            "The mailbox could not be connected.".to_string(),
+        )
+    })?;
+    let account = db
+        .set_mail_account(&login, DbMailKind::Gmail, &address, Value::Null)
+        .await
+        .map_err(failed)?;
+    start_runner(shared, &login);
+    let standing = shared
+        .mail
+        .standing(&login)
+        .unwrap_or(MailStanding::Fetching {
+            fetched: 0,
+            total: None,
+        });
+    let unread = db.mail_unread_count(&login).await.map_err(failed)?;
+    Ok(MailConnect::Connected {
+        mailbox: Mailbox::Connected {
+            kind: protocol_kind(account.kind),
+            address: account.address,
+            unread,
+            standing,
+        },
+    })
+}
+
 /// The failure for a mail call that needs a connected mailbox.
 fn not_connected() -> Failure {
     Failure::new(code::FAILED, "Mail is not connected.")
@@ -722,11 +822,9 @@ fn not_connected() -> Failure {
 /// Forgets the person's secret and takes their mailbox account, and so their mail, out of
 /// Blank. The provider keeps its copy.
 async fn disconnect(shared: &Shared, caller: &Caller) -> Result<(), Failure> {
-    let Some(person) = caller.person.as_ref() else {
-        return Err(not_open());
-    };
-    let db = person.database().ok_or_else(not_open)?;
+    let (person, db) = mail_person(caller)?;
     let login = person.login();
+    shared.mail.stop(login);
     if let Some(folder) = shared.folder() {
         mail_secrets::forget(folder, login).map_err(|error| {
             tracing::warn!(reason = %error, "the mail secret could not be forgotten");
@@ -737,6 +835,11 @@ async fn disconnect(shared: &Shared, caller: &Caller) -> Result<(), Failure> {
         })?;
     }
     db.delete_mail_account(login).await.map_err(failed)?;
+    for person in shared.live_people() {
+        if person.login() == login {
+            person.tell(Notice::Mail(Box::new(Mailbox::None)));
+        }
+    }
     Ok(())
 }
 
