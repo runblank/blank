@@ -63,6 +63,22 @@ pub enum MailWriteEvent {
 
 impl EventEmitter<MailWriteEvent> for MailWriteView {}
 
+/// Which address field an address is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AddressField {
+    To,
+    Cc,
+    Bcc,
+}
+
+/// One address in a field, and whether it looks right.
+struct AddressEntry {
+    party: MailParty,
+    valid: bool,
+    /// The words the small label shows.
+    label: String,
+}
+
 /// The writing window that floats at the bottom right over the app.
 pub struct MailWriteView {
     /// The workspace's store, once the window has handed it over.
@@ -93,6 +109,145 @@ impl Render for MailWriteView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
     }
+}
+
+/// Makes an address label from a party given in a draft.
+fn entry_from_party(party: &MailParty) -> AddressEntry {
+    let valid = valid_address(&party.address);
+    let name = party
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let label = if valid {
+        match name {
+            Some(name) => name.to_string(),
+            None => party.address.clone(),
+        }
+    } else if let Some(name) = name {
+        format!("{name} <{}>", party.address)
+    } else {
+        party.address.clone()
+    };
+    AddressEntry {
+        party: MailParty {
+            name: name.map(str::to_string),
+            address: party.address.trim().to_string(),
+        },
+        valid,
+        label,
+    }
+}
+
+/// Reads one typed address as a label, marking it wrong when it does not look right.
+fn entry_from_token(token: &str) -> AddressEntry {
+    let raw = token.trim();
+    let (name, address) = parse_party(raw);
+    let valid = valid_address(&address);
+    let label = if valid {
+        match &name {
+            Some(name) if !name.is_empty() => name.clone(),
+            _ => address.clone(),
+        }
+    } else {
+        raw.to_string()
+    };
+    AddressEntry {
+        party: MailParty { name, address },
+        valid,
+        label,
+    }
+}
+
+/// Splits `Name <address>` into its name and address.
+fn parse_party(raw: &str) -> (Option<String>, String) {
+    let trimmed = raw.trim();
+    if trimmed.ends_with('>')
+        && let Some(open) = trimmed.rfind('<')
+    {
+        let address = trimmed[open + 1..trimmed.len() - 1].trim().to_string();
+        let mut name = trimmed[..open].trim().to_string();
+        if name.len() >= 2 && name.starts_with('"') && name.ends_with('"') {
+            name = name[1..name.len() - 1].to_string();
+        }
+        let name = name.trim();
+        let name = if name.is_empty() {
+            None
+        } else {
+            Some(name.to_string())
+        };
+        return (name, address);
+    }
+    (None, trimmed.to_string())
+}
+
+/// Splits typed addresses on commas, semicolons and line breaks, keeping what is still
+/// being typed after the last one.
+fn split_address_tokens(text: &str) -> (Vec<String>, String) {
+    let mut tokens = Vec::new();
+    let mut start = 0usize;
+    let mut in_quotes = false;
+    let mut angles = 0u32;
+    for (index, ch) in text.char_indices() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            '<' if !in_quotes => angles += 1,
+            '>' if !in_quotes => angles = angles.saturating_sub(1),
+            ',' | ';' | '\n' | '\r' if !in_quotes && angles == 0 => {
+                let token = text[start..index].trim();
+                if !token.is_empty() {
+                    tokens.push(token.to_string());
+                }
+                start = index + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    let rest = text[start..].trim().to_string();
+    (tokens, rest)
+}
+
+/// Whether `address` looks like one address that could be written to.
+fn valid_address(address: &str) -> bool {
+    let address = address.trim();
+    if address.is_empty()
+        || address.chars().any(|ch| {
+            ch.is_whitespace() || ch.is_control() || matches!(ch, '<' | '>' | ',' | ';' | '"')
+        })
+    {
+        return false;
+    }
+    let mut parts = address.split('@');
+    let Some(local) = parts.next() else {
+        return false;
+    };
+    let Some(domain) = parts.next() else {
+        return false;
+    };
+    if parts.next().is_some() || local.is_empty() || domain.is_empty() {
+        return false;
+    }
+    if local.starts_with('.') || local.ends_with('.') || local.contains("..") {
+        return false;
+    }
+    if domain.starts_with('.') || domain.ends_with('.') || domain.contains("..") {
+        return false;
+    }
+    domain.contains('.') && domain.split('.').all(|label| !label.is_empty())
+}
+
+/// The parties of a field's labels, in order.
+fn entry_parties(entries: &[AddressEntry]) -> Vec<MailParty> {
+    entries.iter().map(|entry| entry.party.clone()).collect()
+}
+
+/// Whether two lists of people name the same people in the same order.
+fn same_parties(left: &[MailParty], right: &[MailParty]) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(a, b)| {
+            a.address.trim().eq_ignore_ascii_case(b.address.trim())
+                && a.name.as_deref().map(str::trim) == b.name.as_deref().map(str::trim)
+        })
 }
 
 /// Whether `party` is the person whose mailbox this is.
@@ -262,5 +417,36 @@ pub fn forward_draft(message: &MailMessage) -> MailDraft {
         reply_to: None,
         forward: Some(message.id),
         files: message.attachments.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_split_by_commas_semicolons_breaks_and_names() {
+        let (tokens, rest) = split_address_tokens(
+            "Sam Carter <sam@example.com>, bad; \"Doe, Jane\" <jane@example.org>\nnext@example.net",
+        );
+        assert_eq!(
+            tokens,
+            vec![
+                "Sam Carter <sam@example.com>",
+                "bad",
+                "\"Doe, Jane\" <jane@example.org>",
+            ]
+        );
+        assert_eq!(rest, "next@example.net");
+        let sam = entry_from_token("Sam Carter <sam@example.com>");
+        assert!(sam.valid);
+        assert_eq!(sam.party.name.as_deref(), Some("Sam Carter"));
+        assert_eq!(sam.party.address, "sam@example.com");
+        let jane = entry_from_token("\"Doe, Jane\" <jane@example.org>");
+        assert!(jane.valid);
+        assert_eq!(jane.party.name.as_deref(), Some("Doe, Jane"));
+        assert!(!entry_from_token("bad").valid);
+        assert!(!valid_address("a@@b.com"));
+        assert!(!valid_address("a@b"));
     }
 }
