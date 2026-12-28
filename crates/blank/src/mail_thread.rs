@@ -176,6 +176,20 @@ impl MailThreadView {
         }
     }
 
+    /// Shows `found` with `mailbox` without asking a server, for pictures of the screen.
+    pub fn preview(&mut self, found: MailThreadFound, mailbox: Mailbox, cx: &mut Context<Self>) {
+        self.store = None;
+        self.thread_id = Some(found.id);
+        let own = match &mailbox {
+            Mailbox::Connected { address, .. } => address.clone(),
+            Mailbox::None => String::new(),
+        };
+        self.preview_mailbox = Some(mailbox);
+        self.thread = Some(build_thread(found, &own, cx));
+        self.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
     /// Shows the quoted earlier emails of the email at `index`.
     fn expand_quote(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(message) = self
@@ -365,35 +379,7 @@ impl MailThreadView {
         }
         let first_load = self.thread.is_none();
         let own = self.own_address(cx);
-        let now = now_unix();
-        let messages = found
-            .messages
-            .into_iter()
-            .map(|message| {
-                let text = normalize_newlines(&message.text);
-                let fold_start = quoted_start(&text);
-                let shown = match fold_start {
-                    Some(offset) => text[..offset].trim_end(),
-                    None => text.as_str(),
-                };
-                let text_view = cx.new(|cx| MailText::new(shown, cx));
-                ShownMessage {
-                    sender: sender_name(&message.from, &own),
-                    recipients: recipient_summary(&message, &own),
-                    time: time_text(message.time, now),
-                    text_view,
-                    message,
-                    text,
-                    recipients_expanded: false,
-                    fold_start,
-                    expanded: false,
-                }
-            })
-            .collect();
-        self.thread = Some(ShownThread {
-            subject: found.subject,
-            messages,
-        });
+        self.thread = Some(build_thread(found, &own, cx));
         if first_load {
             self.scroll.scroll_to_bottom();
         }
@@ -710,6 +696,43 @@ impl Render for MailThreadView {
                             .border_color(colors.line),
                     ),
             )
+    }
+}
+
+/// Turns the thread the server sent into what the view shows.
+fn build_thread(
+    found: MailThreadFound,
+    own: &str,
+    cx: &mut Context<MailThreadView>,
+) -> ShownThread {
+    let now = now_unix();
+    let messages = found
+        .messages
+        .into_iter()
+        .map(|message| {
+            let text = normalize_newlines(&message.text);
+            let fold_start = quoted_start(&text);
+            let shown = match fold_start {
+                Some(offset) => text[..offset].trim_end(),
+                None => text.as_str(),
+            };
+            let text_view = cx.new(|cx| MailText::new(shown, cx));
+            ShownMessage {
+                sender: sender_name(&message.from, own),
+                recipients: recipient_summary(&message, own),
+                time: time_text(message.time, now),
+                text_view,
+                message,
+                text,
+                recipients_expanded: false,
+                fold_start,
+                expanded: false,
+            }
+        })
+        .collect();
+    ShownThread {
+        subject: found.subject,
+        messages,
     }
 }
 
