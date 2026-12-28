@@ -7,7 +7,7 @@ use rand::distr::Alphanumeric;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
-use sqlx::{AssertSqlSafe, ConnectOptions, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, ConnectOptions, PgConnection, PgPool, Row};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::fmt;
@@ -540,6 +540,88 @@ async fn table_counts(
         counts.insert(format!("{schema}.{table}"), count);
     }
     Ok(counts)
+}
+
+async fn owned_columns(
+    conn: &mut PgConnection,
+) -> Result<Vec<(&'static str, &'static str, Vec<String>)>, CopyError> {
+    let mut out = Vec::with_capacity(OWNED_TABLES.len());
+    for &(table, filter) in &OWNED_TABLES {
+        let columns = table_columns(&mut *conn, table).await?;
+        out.push((table, filter, columns));
+    }
+    Ok(out)
+}
+
+fn copy_text_value(text: &str, out: &mut Vec<u8>) {
+    for &byte in text.as_bytes() {
+        match byte {
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            b'\x08' => out.extend_from_slice(b"\\b"),
+            b'\x0c' => out.extend_from_slice(b"\\f"),
+            b'\x0b' => out.extend_from_slice(b"\\v"),
+            _ => out.push(byte),
+        }
+    }
+}
+
+async fn append_owner_table(
+    conn: &mut PgConnection,
+    writer: &mut TarWriter,
+    target: &Path,
+    table: &str,
+    filter: &str,
+    columns: &[String],
+    stop: &CopyStop,
+) -> Result<(), CopyError> {
+    check_stop(stop)?;
+    let name = table.strip_prefix("blank_core.").unwrap_or(table);
+    let temp = temp_beside(target, "owner")?;
+    let _cleanup = RemoveOnDrop(temp.clone());
+    let mut file = create_private(&temp)?;
+    let header = serde_json::to_vec(columns)
+        .map_err(|error| CopyError::Failed(format!("write the owner's columns: {error}")))?;
+    file.write_all(&header)
+        .and_then(|()| file.write_all(b"\n"))
+        .map_err(|error| CopyError::Failed(format!("write the owner's rows: {error}")))?;
+    let select = columns
+        .iter()
+        .map(|column| format!("t.{}::text", quote_name(column)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!("SELECT {select} FROM {table} t WHERE {filter}");
+    let rows = sqlx::query(AssertSqlSafe(sql))
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(|error| CopyError::Failed(format!("read the owner's rows of {table}: {error}")))?;
+    let mut line = Vec::new();
+    for row in rows {
+        check_stop(stop)?;
+        line.clear();
+        for index in 0..columns.len() {
+            if index > 0 {
+                line.push(b'\t');
+            }
+            let value: Option<String> = row
+                .try_get(index)
+                .map_err(|error| CopyError::Failed(format!("read the owner's rows: {error}")))?;
+            match value {
+                Some(text) => copy_text_value(&text, &mut line),
+                None => line.extend_from_slice(b"\\N"),
+            }
+        }
+        line.push(b'\n');
+        file.write_all(&line)
+            .map_err(|error| CopyError::Failed(format!("write the owner's rows: {error}")))?;
+    }
+    drop(file);
+    let size = fs::metadata(&temp)
+        .map_err(|error| CopyError::Failed(format!("measure the owner's rows: {error}")))?
+        .len();
+    append_file(writer, &format!("owner/{name}"), &temp, size)
 }
 
 fn quote_name(name: &str) -> String {
@@ -1124,6 +1206,7 @@ impl Database {
         check_stop(stop)?;
         progress(CopyProgress::Records);
         let place = self.place()?;
+        let owner_kind = kind == CopyKind::OwnerDownload;
         let temp = temp_beside(path, "copy")?;
         let _cleanup = RemoveOnDrop(temp.clone());
         let dump = temp_beside(path, "dump")?;
@@ -1141,6 +1224,8 @@ impl Database {
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(|error| CopyError::Failed(format!("take a snapshot: {error}")))?;
+            // Only the files folder is copied: private state beside it, such as mail
+            // secrets under mail/, is never in any copy.
             let planned = scan_files(&place.state_dir.join("files"))?;
             let file_bytes = planned
                 .iter()
@@ -1161,6 +1246,11 @@ impl Database {
             let settings = database_role_settings(&mut tx).await?;
             append_role_settings(&mut roles, &settings)?;
             drop(_guard);
+            let owned = if owner_kind {
+                Some(owned_columns(&mut tx).await?)
+            } else {
+                None
+            };
             let tables = table_counts(&mut tx, kind).await?;
             let manifest = manifest_of(self, &mut tx, tables, totals).await?;
             let bytes = serde_json::to_vec(&manifest)
@@ -1180,6 +1270,12 @@ impl Database {
                 .map_err(|error| CopyError::Failed(format!("measure the database dump: {error}")))?
                 .len();
             append_file(&mut writer, "workspace.dump", &dump, size)?;
+            if let Some(tables) = owned {
+                for (table, filter, columns) in tables {
+                    append_owner_table(&mut tx, &mut writer, path, table, filter, &columns, stop)
+                        .await?;
+                }
+            }
             let files_from = if planned.is_empty() {
                 None
             } else {

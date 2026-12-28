@@ -589,7 +589,8 @@ impl Backups {
         let started = Instant::now();
         let target = self.inner.copies_dir.join(random_name("export"));
         let result = async {
-            let (manifest, bytes) = make_copy_file(&self.inner, &target, CopyKind::Full).await?;
+            let (manifest, bytes) =
+                make_copy_file(&self.inner, &target, CopyKind::OwnerDownload).await?;
             Ok::<_, String>(
                 self.inner
                     .exports
