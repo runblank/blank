@@ -278,6 +278,7 @@ pub(super) async fn fetch_emails(
     session: &mut ImapSession,
     items: &[(Meta, Folder)],
     uidvalidity: u32,
+    allow_whole: bool,
 ) -> Result<Vec<Email>, Error> {
     if items.is_empty() {
         return Ok(Vec::new());
@@ -294,7 +295,7 @@ pub(super) async fn fetch_emails(
         let Some(detail) = details.get(&meta.uid) else {
             continue;
         };
-        if is_small_text_only(detail) {
+        if allow_whole && is_small_text_only(detail) {
             whole_uids.push(meta.uid);
         } else {
             for leaf in &detail.plan.bodies {
@@ -319,7 +320,8 @@ pub(super) async fn fetch_emails(
     let mut emails = Vec::with_capacity(items.len());
     for (meta, folder) in items {
         let email = match details.get(&meta.uid) {
-            Some(detail) if is_small_text_only(detail) => match whole.get(&meta.uid) {
+            Some(detail) if allow_whole && is_small_text_only(detail) => match whole.get(&meta.uid)
+            {
                 Some(raw) => build_raw_email(raw, meta, *folder),
                 None => build_from_detail(detail, meta, *folder, uidvalidity, &bodies),
             },

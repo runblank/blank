@@ -369,7 +369,7 @@ impl Gmail {
                 to_emit.push((meta, folder));
             }
             if !to_emit.is_empty() {
-                emails.extend(fetch_emails(session, &to_emit, selected.uidvalidity).await?);
+                emails.extend(fetch_emails(session, &to_emit, selected.uidvalidity, true).await?);
                 for (meta, folder) in &to_emit {
                     known.insert(
                         meta.uid,
@@ -416,7 +416,7 @@ impl Gmail {
                 }
             }
             if !to_emit.is_empty() {
-                emails.extend(fetch_emails(session, &to_emit, selected.uidvalidity).await?);
+                emails.extend(fetch_emails(session, &to_emit, selected.uidvalidity, false).await?);
                 for (meta, folder) in &to_emit {
                     known.insert(
                         meta.uid,
@@ -590,7 +590,7 @@ impl Gmail {
             .into_iter()
             .filter_map(|meta| folder_of(&meta).map(|folder| (meta, folder)))
             .collect();
-        let emails = fetch_emails(session, &items, selected.uidvalidity).await?;
+        let emails = fetch_emails(session, &items, selected.uidvalidity, true).await?;
         for (meta, folder) in &items {
             known.insert(
                 meta.uid,
