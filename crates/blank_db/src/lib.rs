@@ -51,7 +51,7 @@ pub use facts::{Fact, FactOutcome, FactStatus, NewFact};
 pub use finds::{ColumnValues, FindError, ListFind};
 pub use looks::LookArranged;
 pub use mail::{MailAccount, MailKind};
-pub use mail_suggestions::{MailSuggestion, MailSuggestionStatus};
+pub use mail_suggestions::{MailSuggestion, MailSuggestionAdded, MailSuggestionStatus};
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;
 pub use owner::{Account, OwnerClaim};
