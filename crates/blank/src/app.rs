@@ -5225,8 +5225,8 @@ impl Render for BlankWindow {
             }
         } else {
             top_bar = top_bar.brand();
-            // Email covers the place under it, so only its own mark is lit then.
-            let place_shows = self.mail.is_none();
+            // Email and Settings cover the place under them, so only their own mark is lit.
+            let place_shows = self.mail.is_none() && self.settings.is_none();
             let today = TopBarMark::new("top-bar-today", "Today")
                 .active(place_shows && matches!(&place, Place::Today))
                 .on_click(cx.listener(|this, _, _, cx| this.go_to(Place::Today, cx)));
