@@ -2,16 +2,18 @@
 
 use std::{
     collections::HashMap,
+    path::Path,
     sync::{Arc, Mutex},
 };
 
-use blank_db::Database;
+use blank_db::{Database, MailAccount};
+use blank_mail::Provider;
 use blank_protocol::{Failure, MailStanding, Mailbox, Method, Nothing, call, code};
 use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::{
-    mail_secrets,
+    mail_secrets::{self, MailSecret},
     shared::{Caller, Shared},
 };
 
@@ -27,6 +29,7 @@ struct RunnerMap {
 
 struct RunnerEntry {
     generation: u64,
+    standing: MailStanding,
     stop: watch::Sender<bool>,
     task: Option<tokio::task::AbortHandle>,
 }
@@ -39,6 +42,55 @@ impl Runners {
                 entries: HashMap::new(),
                 next: 0,
             }),
+        }
+    }
+
+    /// Keeps `standing` for the runner of this generation, and says whether it changed.
+    fn set_standing(&self, login: &str, generation: u64, standing: MailStanding) -> bool {
+        let mut map = self.inner.lock().unwrap();
+        let Some(entry) = map.entries.get_mut(login) else {
+            return false;
+        };
+        if entry.generation != generation {
+            return false;
+        }
+        let changed = entry.standing != standing;
+        entry.standing = standing;
+        changed
+    }
+
+    /// Stops a person's runner.
+    pub(crate) fn stop(&self, login: &str) {
+        let entry = self.inner.lock().unwrap().entries.remove(login);
+        if let Some(entry) = entry {
+            stop_entry(entry);
+        }
+    }
+
+    /// Stops every runner, as the server ends or the workspace closes or is packed.
+    pub(crate) fn stop_all(&self) {
+        let entries: Vec<RunnerEntry> = self
+            .inner
+            .lock()
+            .unwrap()
+            .entries
+            .drain()
+            .map(|(_, entry)| entry)
+            .collect();
+        for entry in entries {
+            stop_entry(entry);
+        }
+    }
+
+    /// Forgets a runner that ended because its person has no mailbox.
+    fn forget(&self, login: &str, generation: u64) {
+        let mut map = self.inner.lock().unwrap();
+        if map
+            .entries
+            .get(login)
+            .is_some_and(|entry| entry.generation == generation)
+        {
+            map.entries.remove(login);
         }
     }
 }
@@ -65,6 +117,10 @@ pub(crate) fn start_runner(shared: &Arc<Shared>, login: &str) {
             login.to_string(),
             RunnerEntry {
                 generation,
+                standing: MailStanding::Fetching {
+                    fetched: 0,
+                    total: None,
+                },
                 stop: sender,
                 task: None,
             },
@@ -119,14 +175,60 @@ pub(crate) async fn start_on_open(shared: Arc<Shared>) {
     }
 }
 
+/// Builds the provider that talks to a mailbox from the secret kept for it.
+fn make_provider(
+    _folder: Option<&Path>,
+    _account: &MailAccount,
+    _secret: &MailSecret,
+) -> Option<Box<dyn Provider>> {
+    None
+}
+
 /// One person's fetch. The workspace is open and the person has a mailbox.
 async fn run_runner(
-    _shared: Arc<Shared>,
-    _login: String,
-    _generation: u64,
-    _db: Database,
-    _stop: watch::Receiver<bool>,
+    shared: Arc<Shared>,
+    login: String,
+    generation: u64,
+    db: Database,
+    stop: watch::Receiver<bool>,
 ) {
+    if *stop.borrow() {
+        return;
+    }
+    let account = match db.mail_account(&login).await {
+        Ok(Some(account)) => account,
+        Ok(None) => {
+            shared.mail.forget(&login, generation);
+            return;
+        }
+        Err(error) => {
+            tracing::warn!(
+                reason = %format!("{error:#}"),
+                "a mail account could not be read"
+            );
+            return;
+        }
+    };
+    let secret = shared
+        .folder()
+        .and_then(|folder| mail_secrets::read(folder, &login));
+    let Some(secret) = secret else {
+        shared
+            .mail
+            .set_standing(&login, generation, MailStanding::Refused);
+        return;
+    };
+    let Some(provider) = make_provider(shared.folder(), &account, &secret) else {
+        tracing::warn!(login = %login, "no provider is ready for this mailbox");
+        shared
+            .mail
+            .set_standing(&login, generation, MailStanding::Refused);
+        return;
+    };
+    let _ = provider;
+    shared
+        .mail
+        .set_standing(&login, generation, MailStanding::Connected);
 }
 
 /// Whether `method` is one of the mail calls.

@@ -159,6 +159,7 @@ fn run() -> anyhow::Result<()> {
     // A set-up that is still under way gives up too, and its thread is waited for before
     // the workspace closes, so no installer and no sign-in is left running.
     shared.stop_set_up();
+    shared.stop_mail();
     shared.end_file_turns();
     runtime.shutdown_timeout(WIND_DOWN);
 
@@ -288,6 +289,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
     ));
     shared.stop_looking();
     shared.stop_set_up();
+    shared.stop_mail();
     shared.end_file_turns();
     runtime.shutdown_timeout(WIND_DOWN);
     if looking.join().is_err() {

@@ -307,6 +307,7 @@ impl Shared {
     pub(crate) async fn start_moving(&self) {
         let _gate = self.moving_gate.lock().await;
         self.moving.store(true, Ordering::SeqCst);
+        self.mail.stop_all();
     }
 
     /// Lets the business work again after a pack was given up.
@@ -396,6 +397,17 @@ impl Shared {
                 Failure::new(code::FAILED, "The team could not be changed.".to_string())
             }
         })?;
+        for login in &removed {
+            self.mail.stop(login);
+            if let Some(folder) = self.folder()
+                && let Err(error) = crate::mail_secrets::forget(folder, login)
+            {
+                tracing::warn!(
+                    reason = %error,
+                    "the mail secret of a person taken off could not be forgotten"
+                );
+            }
+        }
         let revoked = self.revoke_parts(&removed);
         if !removed.is_empty() {
             let active = db.active_turns_of(&removed).await.unwrap_or_else(|error| {
@@ -1771,6 +1783,11 @@ impl Shared {
         }
     }
 
+    /// Stops every person's mail fetch.
+    pub(crate) fn stop_mail(&self) {
+        self.mail.stop_all();
+    }
+
     /// Watches for the workspace opening, failing or closing.
     pub(crate) fn workspace_watch(&self) -> watch::Receiver<u64> {
         self.workspace_wake.subscribe()
@@ -1783,6 +1800,7 @@ impl Shared {
 
     /// Stops the database. Blocks for about a second, and is not for the runtime's threads.
     pub(crate) fn close(&self) {
+        self.stop_mail();
         self.end_file_turns();
         let workspace = std::mem::replace(&mut *self.workspace.write().unwrap(), Workspace::Closed);
         self.wake_workspace();
