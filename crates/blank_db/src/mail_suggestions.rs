@@ -723,29 +723,21 @@ type TodaySuggestionRow = (
     String,
 );
 
-pub(crate) async fn today_items(db: &Database, viewer: &str) -> anyhow::Result<Vec<SharedToday>> {
-    let rows: Vec<TodaySuggestionRow> = sqlx::query_as(
-        "SELECT s.id, s.status, s.card::text, \
-                to_char(s.created_at, 'FMHH12:MI am'), to_char(s.created_at, 'Mon FMDD'), \
-                s.created_at::date = current_date, floor(extract(epoch FROM now() - s.created_at))::bigint, \
-                to_char(s.decided_at, 'FMHH12:MI am'), to_char(s.decided_at, 'Mon FMDD'), \
-                s.decided_at::date = current_date, floor(extract(epoch FROM now() - s.decided_at))::bigint, \
-                s.error, (extract(epoch FROM s.decided_at) * 1000000)::bigint, \
-                s.fingerprints, s.changes::text \
-           FROM blank_core.mail_suggestions s \
-           JOIN blank_core.mail_suggestion_people mp \
-             ON mp.suggestion_id = s.id AND mp.person = $1 \
-          WHERE mp.declined_at IS NULL \
-            AND s.status <> 'withdrawn' \
-            AND (s.status = 'waiting' OR s.decided_at::date = current_date) \
-            AND blank_core.mail_suggestion_visible(s.id, $1)",
-    )
-    .bind(viewer)
-    .fetch_all(db.core())
-    .await
-    .context("read the mail suggestions on Today")?;
-    let mut out = Vec::new();
-    for (
+const TODAY_SUGGESTION_COLUMNS: &str = "\
+    s.id, s.status, s.card::text, \
+    to_char(s.created_at, 'FMHH12:MI am'), to_char(s.created_at, 'Mon FMDD'), \
+    s.created_at::date = current_date, floor(extract(epoch FROM now() - s.created_at))::bigint, \
+    to_char(s.decided_at, 'FMHH12:MI am'), to_char(s.decided_at, 'Mon FMDD'), \
+    s.decided_at::date = current_date, floor(extract(epoch FROM now() - s.decided_at))::bigint, \
+    s.error, (extract(epoch FROM s.decided_at) * 1000000)::bigint, \
+    s.fingerprints, s.changes::text";
+
+async fn prepare_today(
+    db: &Database,
+    viewer: &str,
+    row: TodaySuggestionRow,
+) -> anyhow::Result<Option<SharedToday>> {
+    let (
         id,
         status,
         card,
@@ -761,51 +753,108 @@ pub(crate) async fn today_items(db: &Database, viewer: &str) -> anyhow::Result<V
         decided_micro,
         fingerprints,
         changes,
-    ) in rows
-    {
-        let state = match MailSuggestionStatus::from_db(&status)? {
-            MailSuggestionStatus::Withdrawn => continue,
-            MailSuggestionStatus::Waiting => ItemState::Waiting,
-            MailSuggestionStatus::Approved => ItemState::Approved,
-            MailSuggestionStatus::Failed => ItemState::Failed,
-        };
-        let decided = match (
-            decided_clock,
-            decided_day,
-            decided_today,
-            decided_seconds_ago,
-        ) {
-            (Some(clock), Some(day), Some(today), Some(seconds_ago)) => Some(Moment {
-                clock,
-                day,
-                today,
-                seconds_ago,
-            }),
-            _ => None,
-        };
-        let prepared = Moment {
-            clock: prepared_clock,
-            day: prepared_day,
-            today: prepared_today,
-            seconds_ago: prepared_seconds_ago,
-        };
-        let mut item = TodayItem::from_card(
-            id,
-            state,
-            &card,
-            &prepared,
-            decided.as_ref(),
-            error.as_deref(),
-        );
-        item.email = suggestion_email(db, viewer, &fingerprints).await?;
-        item.lines = build_lines(db, &changes).await.unwrap_or_default();
-        out.push(SharedToday {
-            approved: state == ItemState::Approved,
-            decided_micro,
-            item,
-        });
+    ) = row;
+    let state = match MailSuggestionStatus::from_db(&status)? {
+        MailSuggestionStatus::Withdrawn => return Ok(None),
+        MailSuggestionStatus::Waiting => ItemState::Waiting,
+        MailSuggestionStatus::Approved => ItemState::Approved,
+        MailSuggestionStatus::Failed => ItemState::Failed,
+    };
+    let decided = match (
+        decided_clock,
+        decided_day,
+        decided_today,
+        decided_seconds_ago,
+    ) {
+        (Some(clock), Some(day), Some(today), Some(seconds_ago)) => Some(Moment {
+            clock,
+            day,
+            today,
+            seconds_ago,
+        }),
+        _ => None,
+    };
+    let prepared = Moment {
+        clock: prepared_clock,
+        day: prepared_day,
+        today: prepared_today,
+        seconds_ago: prepared_seconds_ago,
+    };
+    let mut item = TodayItem::from_card(
+        id,
+        state,
+        &card,
+        &prepared,
+        decided.as_ref(),
+        error.as_deref(),
+    );
+    item.email = suggestion_email(db, viewer, &fingerprints).await?;
+    item.lines = build_lines(db, &changes).await.unwrap_or_default();
+    Ok(Some(SharedToday {
+        approved: state == ItemState::Approved,
+        decided_micro,
+        item,
+    }))
+}
+
+pub(crate) async fn today_items(db: &Database, viewer: &str) -> anyhow::Result<Vec<SharedToday>> {
+    let sql = format!(
+        "SELECT {TODAY_SUGGESTION_COLUMNS} \
+           FROM blank_core.mail_suggestions s \
+           JOIN blank_core.mail_suggestion_people mp \
+             ON mp.suggestion_id = s.id AND mp.person = $1 \
+          WHERE mp.declined_at IS NULL \
+            AND s.status <> 'withdrawn' \
+            AND (s.status = 'waiting' OR s.decided_at::date = current_date) \
+            AND blank_core.mail_suggestion_visible(s.id, $1)"
+    );
+    let rows: Vec<TodaySuggestionRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(viewer)
+        .fetch_all(db.core())
+        .await
+        .context("read the mail suggestions on Today")?;
+    let mut out = Vec::new();
+    for row in rows {
+        if let Some(shared) = prepare_today(db, viewer, row).await? {
+            out.push(shared);
+        }
     }
     Ok(out)
+}
+
+/// The today row a thread has for this person, when one is waiting or approved today.
+pub(crate) async fn item_of_thread(
+    db: &Database,
+    viewer: &str,
+    thread: i64,
+) -> anyhow::Result<Option<TodayItem>> {
+    let sql = format!(
+        "SELECT {TODAY_SUGGESTION_COLUMNS} \
+           FROM blank_core.mail_suggestions s \
+           JOIN blank_core.mail_suggestion_people mp \
+             ON mp.suggestion_id = s.id AND mp.person = $1 \
+          WHERE mp.declined_at IS NULL \
+            AND s.status <> 'withdrawn' \
+            AND (s.status = 'waiting' OR s.decided_at::date = current_date) \
+            AND blank_core.mail_suggestion_visible(s.id, $1) \
+            AND EXISTS (SELECT 1 FROM blank_core.mail_messages m \
+                         WHERE m.person = $1 AND m.thread_id = $2 \
+                           AND m.fingerprint = ANY (s.fingerprints)) \
+          ORDER BY (s.status = 'waiting') DESC, s.decided_at DESC NULLS LAST, s.id DESC \
+          LIMIT 1"
+    );
+    let row: Option<TodaySuggestionRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(viewer)
+        .bind(thread)
+        .fetch_optional(db.core())
+        .await
+        .context("read the suggestion beside a thread")?;
+    match row {
+        Some(row) => Ok(prepare_today(db, viewer, row)
+            .await?
+            .map(|shared| shared.item)),
+        None => Ok(None),
+    }
 }
 
 fn quote_ident(name: &str) -> String {

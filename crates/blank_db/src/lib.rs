@@ -23,6 +23,7 @@ mod history;
 mod lists;
 mod looks;
 mod mail;
+mod mail_readings;
 mod mail_suggestions;
 mod migrations;
 mod org_schema;
@@ -54,6 +55,9 @@ pub use mail::{
     MailAccount, MailAttachment, MailAttachmentSource, MailBatchOutcome, MailFolder, MailKind,
     MailMessage, MailParty, MailRecordMatch, MailReplySource, MailThreadFound, MailThreadLine,
     MailThreadPage, NewAttachment, NewMail, NewMailBatch,
+};
+pub use mail_readings::{
+    MailAddressPermission, MailBesideInfo, MailReadingHolder, MailReadingQueued, MailRecordThreads,
 };
 pub use mail_suggestions::{MailSuggestion, MailSuggestionAdded, MailSuggestionStatus};
 pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};

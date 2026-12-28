@@ -985,7 +985,7 @@ impl Database {
                 .begin()
                 .await
                 .context("begin keeping a mail batch")?;
-            let pass = lock_account(&mut tx, &person).await?;
+            let (pass, connected_at) = lock_account(&mut tx, &person).await?;
             let mut affected: HashSet<i64> = HashSet::new();
             let mut changed = false;
             let mut stored = 0usize;
@@ -995,7 +995,7 @@ impl Database {
                     .execute(&mut *tx)
                     .await
                     .context("mark one email's place")?;
-                match store_one(&mut tx, &person, email, pass).await {
+                match store_one(&mut tx, &person, email, pass, connected_at).await {
                     Ok((thread_id, old_thread, did_change)) => {
                         sqlx::query("RELEASE SAVEPOINT blank_mail_email")
                             .execute(&mut *tx)
@@ -1086,8 +1086,9 @@ impl Database {
                 .begin()
                 .await
                 .context("begin keeping a sent email")?;
-            let pass = lock_account(&mut tx, &person).await?;
-            let (thread_id, old_thread, _) = store_one(&mut tx, &person, &email, pass).await?;
+            let (pass, connected_at) = lock_account(&mut tx, &person).await?;
+            let (thread_id, old_thread, _) =
+                store_one(&mut tx, &person, &email, pass, connected_at).await?;
             let mut affected = HashSet::new();
             affected.insert(thread_id);
             if let Some(old) = old_thread {
@@ -1271,15 +1272,19 @@ fn has_database_error(error: &anyhow::Error) -> bool {
     })
 }
 
-async fn lock_account(tx: &mut Transaction<'_, Postgres>, person: &str) -> anyhow::Result<i64> {
-    let row: Option<(i64,)> =
-        sqlx::query_as("SELECT pass FROM blank_core.mail_accounts WHERE person = $1 FOR UPDATE")
-            .bind(person)
-            .fetch_optional(&mut **tx)
-            .await
-            .context("read the mailbox's pass")?;
-    row.map(|(pass,)| pass)
-        .ok_or_else(|| anyhow::anyhow!("there is no mailbox for this person"))
+async fn lock_account(
+    tx: &mut Transaction<'_, Postgres>,
+    person: &str,
+) -> anyhow::Result<(i64, f64)> {
+    let row: Option<(i64, f64)> = sqlx::query_as(
+        "SELECT pass, extract(epoch FROM connected_at)::double precision \
+           FROM blank_core.mail_accounts WHERE person = $1 FOR UPDATE",
+    )
+    .bind(person)
+    .fetch_optional(&mut **tx)
+    .await
+    .context("read the mailbox's pass")?;
+    row.ok_or_else(|| anyhow::anyhow!("there is no mailbox for this person"))
 }
 
 /// Keeps one email and its attachments in its thread. Gives the thread's id, the thread
@@ -1289,6 +1294,7 @@ async fn store_one(
     person: &str,
     email: &NewMail,
     pass: i64,
+    connected_at: f64,
 ) -> anyhow::Result<(i64, Option<i64>, bool)> {
     let provider_id = clean(&email.provider_id);
     let provider_thread_id = clean(&email.provider_thread_id);
@@ -1324,6 +1330,7 @@ async fn store_one(
     .fetch_optional(&mut **tx)
     .await
     .context("look for an earlier copy of the email")?;
+    let was_new = existing.is_none();
     let from = clean_party(&email.from);
     let to = clean_parties(&email.to);
     let cc = clean_parties(&email.cc);
@@ -1464,10 +1471,23 @@ async fn store_one(
             .await
             .context("keep the email's attachment")?;
         }
-        Ok((thread_id, old_thread, true))
-    } else {
-        Ok((thread_id, old_thread, false))
     }
+    if was_new && (email.time as f64) > connected_at {
+        let mut addresses = vec![from.address.clone()];
+        addresses.extend(to.iter().map(|party| party.address.clone()));
+        addresses.extend(cc.iter().map(|party| party.address.clone()));
+        addresses.extend(bcc.iter().map(|party| party.address.clone()));
+        crate::mail_readings::note_new_mail(
+            tx,
+            person,
+            thread_id,
+            &fingerprint,
+            email.time,
+            &addresses,
+        )
+        .await?;
+    }
+    Ok((thread_id, old_thread, replacement.is_some()))
 }
 
 /// Brings the list line of every thread named up to date, and drops threads with no emails.
