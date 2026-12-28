@@ -85,16 +85,108 @@ struct AttachedFile {
     bytes: Vec<u8>,
 }
 
+/// The controls of an open writing window.
+struct WriteControls {
+    to: Entity<TextInput>,
+    cc: Entity<TextInput>,
+    bcc: Entity<TextInput>,
+    subject: Entity<TextInput>,
+    body: Entity<LongTextInput>,
+    _events: Vec<Subscription>,
+}
+
+/// What the confirmation asks about.
+enum Confirm {
+    /// Close the window and throw the email away.
+    Close,
+    /// Open the email in this draft and throw the current one away.
+    Switch(MailDraft),
+}
+
+/// The draft open in the writing window.
+struct WriteState {
+    draft: MailDraft,
+    to: Vec<AddressEntry>,
+    cc: Vec<AddressEntry>,
+    bcc: Vec<AddressEntry>,
+    show_cc: bool,
+    show_bcc: bool,
+    files: Vec<AttachedFile>,
+    controls: Option<WriteControls>,
+    notice: Option<&'static str>,
+    sending: bool,
+    confirm: Option<Confirm>,
+    /// Whether the next render gives the keyboard to the first empty field.
+    focus_first: bool,
+}
+
+impl WriteState {
+    /// The entries of `field`.
+    fn entries(&self, field: AddressField) -> &[AddressEntry] {
+        match field {
+            AddressField::To => &self.to,
+            AddressField::Cc => &self.cc,
+            AddressField::Bcc => &self.bcc,
+        }
+    }
+
+    /// The entries of `field`, to change.
+    fn entries_mut(&mut self, field: AddressField) -> &mut Vec<AddressEntry> {
+        match field {
+            AddressField::To => &mut self.to,
+            AddressField::Cc => &mut self.cc,
+            AddressField::Bcc => &mut self.bcc,
+        }
+    }
+
+    /// The input of `field`.
+    fn input(&self, field: AddressField) -> Option<Entity<TextInput>> {
+        let controls = self.controls.as_ref()?;
+        Some(match field {
+            AddressField::To => controls.to.clone(),
+            AddressField::Cc => controls.cc.clone(),
+            AddressField::Bcc => controls.bcc.clone(),
+        })
+    }
+
+    /// All the bytes of every attachment the email will carry.
+    fn attachment_bytes(&self) -> u64 {
+        let forwarded = self
+            .draft
+            .files
+            .iter()
+            .fold(0u64, |all, file| all.saturating_add(file.size));
+        self.files.iter().fold(forwarded, |all, file| {
+            all.saturating_add(file.bytes.len() as u64)
+        })
+    }
+}
+
 /// The writing window that floats at the bottom right over the app.
 pub struct MailWriteView {
     /// The workspace's store, once the window has handed it over.
     store: Option<Entity<Store>>,
+    /// The draft being written, when the window is open.
+    state: Option<WriteState>,
+    /// Counts the drafts opened, so an answer for an older one is left out.
+    generation: u64,
 }
 
 impl MailWriteView {
     /// A writing window that is closed.
-    pub fn new(_cx: &mut Context<Self>) -> Self {
-        Self { store: None }
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        cx.bind_keys([
+            KeyBinding::new("tab", FormNext, Some("MailWrite")),
+            KeyBinding::new("shift-tab", FormPrev, Some("MailWrite")),
+            KeyBinding::new("cmd-enter", FormActivate, Some("MailWrite")),
+            KeyBinding::new("ctrl-enter", FormActivate, Some("MailWrite")),
+            KeyBinding::new("escape", Dismiss, Some("MailWrite")),
+        ]);
+        Self {
+            store: None,
+            state: None,
+            generation: 0,
+        }
     }
 
     /// Hands the view the workspace's store, so it can send the email.
@@ -106,8 +198,111 @@ impl MailWriteView {
     }
 
     /// Opens the writing window with `draft` filled in.
-    pub fn open(&mut self, _draft: MailDraft, cx: &mut Context<Self>) {
+    pub fn open(&mut self, draft: MailDraft, cx: &mut Context<Self>) {
+        if self.state.is_some() && self.has_written(cx) {
+            if let Some(state) = self.state.as_mut() {
+                state.confirm = Some(Confirm::Switch(draft));
+            }
+            cx.notify();
+            return;
+        }
+        self.load(draft, cx);
+    }
+
+    /// Puts `draft` in the window, replacing whatever was there.
+    fn load(&mut self, draft: MailDraft, cx: &mut Context<Self>) {
+        self.generation = self.generation.wrapping_add(1);
+        let to = draft.to.iter().map(entry_from_party).collect();
+        let cc = draft.cc.iter().map(entry_from_party).collect();
+        let bcc = draft.bcc.iter().map(entry_from_party).collect();
+        self.state = Some(WriteState {
+            show_cc: !draft.cc.is_empty(),
+            show_bcc: !draft.bcc.is_empty(),
+            draft,
+            to,
+            cc,
+            bcc,
+            files: Vec::new(),
+            controls: None,
+            notice: None,
+            sending: false,
+            confirm: None,
+            focus_first: true,
+        });
         cx.notify();
+    }
+
+    /// Whether anything in the open draft is not the way it was opened.
+    fn has_written(&self, cx: &App) -> bool {
+        let Some(state) = &self.state else {
+            return false;
+        };
+        if !state.files.is_empty() {
+            return true;
+        }
+        if !same_parties(&entry_parties(&state.to), &state.draft.to)
+            || !same_parties(&entry_parties(&state.cc), &state.draft.cc)
+            || !same_parties(&entry_parties(&state.bcc), &state.draft.bcc)
+        {
+            return true;
+        }
+        if let Some(controls) = &state.controls {
+            if !controls.to.read(cx).text().trim().is_empty()
+                || !controls.cc.read(cx).text().trim().is_empty()
+                || !controls.bcc.read(cx).text().trim().is_empty()
+            {
+                return true;
+            }
+            if controls.subject.read(cx).text() != state.draft.subject
+                || controls.body.read(cx).text() != state.draft.text
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Closes the window, forgets the draft and tells the window.
+    fn close(&mut self, cx: &mut Context<Self>) {
+        if self.state.take().is_some() {
+            self.generation = self.generation.wrapping_add(1);
+            cx.emit(MailWriteEvent::Closed);
+            cx.notify();
+        }
+    }
+
+    /// Asks before closing when something was written, or closes at once.
+    fn request_close(&mut self, cx: &mut Context<Self>) {
+        if self.state.is_none() {
+            return;
+        }
+        if self.has_written(cx) {
+            if let Some(state) = self.state.as_mut() {
+                state.confirm = Some(Confirm::Close);
+            }
+            cx.notify();
+        } else {
+            self.close(cx);
+        }
+    }
+
+    /// Takes the choice made in the confirmation.
+    fn confirm_discard(&mut self, cx: &mut Context<Self>) {
+        let Some(confirm) = self.state.as_mut().and_then(|state| state.confirm.take()) else {
+            return;
+        };
+        match confirm {
+            Confirm::Close => self.close(cx),
+            Confirm::Switch(draft) => self.load(draft, cx),
+        }
+    }
+
+    /// Keeps the draft open after the confirmation was shown.
+    fn confirm_keep(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = self.state.as_mut() {
+            state.confirm = None;
+            cx.notify();
+        }
     }
 }
 
