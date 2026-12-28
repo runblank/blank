@@ -14,23 +14,27 @@ use tokio_native_tls::{
 
 use crate::{Batch, BoxFuture, Error, Outgoing, Place, Provider, Sent};
 
+use self::read::{Meta, build_email, fetch_body, fetch_metadata, folder_of};
+use self::state::{First, Known, State, VERSION};
+
 const IMAP_HOST: &str = "imap.gmail.com";
 const IMAP_PORT: u16 = 993;
 const SMTP_HOST: &str = "smtp.gmail.com";
 const SMTP_PORT: u16 = 465;
 
-#[allow(dead_code)]
+/// How many emails one batch carries.
+const MAX_BATCH: usize = 25;
+/// How many UIDs one fetch looks through while filling a batch.
+const UID_WINDOW: u32 = 128;
+
 mod read;
-#[allow(dead_code)]
 mod state;
 
 type ImapStream = TlsStream<TcpStream>;
 type ImapSession = Session<ImapStream>;
 
 /// The mailbox Gmail marks with `\All`, and what selecting it said.
-#[allow(dead_code)]
 struct Selected {
-    name: String,
     uidvalidity: u32,
     uidnext: u32,
     highest_modseq: u64,
@@ -206,12 +210,132 @@ async fn select_all(session: &mut ImapSession) -> Result<Selected, Error> {
         .uid_validity
         .ok_or_else(|| Error::Other("the mailbox gave no numbering".to_string()))?;
     Ok(Selected {
-        name,
         uidvalidity,
         uidnext: mailbox.uid_next.unwrap_or(1),
         highest_modseq: mailbox.highest_modseq.unwrap_or(0),
         exists: mailbox.exists,
     })
+}
+
+fn read_place(place: Option<&Place>) -> Result<Option<State>, Error> {
+    let Some(Place(value)) = place else {
+        return Ok(None);
+    };
+    if value.is_null() || value.as_object().is_some_and(|map| map.is_empty()) {
+        return Ok(None);
+    }
+    let state: State = serde_json::from_value(value.clone()).map_err(|_| Error::PlaceTooOld)?;
+    if state.version != VERSION {
+        return Err(Error::PlaceTooOld);
+    }
+    Ok(Some(state))
+}
+
+impl Gmail {
+    async fn changes_at(&self, place: Option<&Place>) -> Result<Batch, Error> {
+        let stored = read_place(place)?;
+        let mut session = self.connect_imap().await?;
+        let selected = select_all(&mut session).await?;
+        if let Some(state) = &stored
+            && state.uidvalidity != selected.uidvalidity
+        {
+            return Err(Error::PlaceTooOld);
+        }
+        let mut state = match stored {
+            None => State {
+                version: VERSION,
+                uidvalidity: selected.uidvalidity,
+                first: Some(First {
+                    cursor: selected.uidnext.saturating_sub(1),
+                    high: selected.uidnext.saturating_sub(1),
+                    modseq: selected.highest_modseq,
+                    total: Some(u64::from(selected.exists)),
+                }),
+                uidnext: 0,
+                modseq: 0,
+                known: String::new(),
+                total: Some(u64::from(selected.exists)),
+            },
+            Some(state) if state.first.is_some() => state,
+            Some(_) => return Err(Error::Other("Gmail changes are not ready".to_string())),
+        };
+        let mut known = State::decode_known(&state.known).ok_or(Error::PlaceTooOld)?;
+        let mut cursor = state.first.as_ref().map_or(0, |first| first.cursor);
+        let mut metas: Vec<Meta> = Vec::new();
+        let mut window = UID_WINDOW;
+        while metas.len() < MAX_BATCH && cursor > 0 {
+            let low = cursor.saturating_sub(window - 1).max(1);
+            let set = if low == cursor {
+                low.to_string()
+            } else {
+                format!("{low}:{cursor}")
+            };
+            let mut found = fetch_metadata(&mut session, &set, None).await?;
+            found.retain(|meta| meta.uid >= low && meta.uid <= cursor);
+            found.sort_by_key(|meta| std::cmp::Reverse(meta.uid));
+            let empty = found.is_empty();
+            for meta in found {
+                if metas.len() == MAX_BATCH {
+                    break;
+                }
+                metas.push(meta);
+            }
+            if metas.len() == MAX_BATCH {
+                cursor = metas.last().map_or(0, |meta| meta.uid.saturating_sub(1));
+                break;
+            }
+            cursor = low.saturating_sub(1);
+            window = if empty {
+                (window * 2).min(4096)
+            } else {
+                UID_WINDOW
+            };
+        }
+        let mut emails = Vec::new();
+        for meta in &metas {
+            let Some(folder) = folder_of(meta) else {
+                continue;
+            };
+            let raw = fetch_body(&mut session, meta.uid).await?;
+            emails.push(build_email(
+                raw.as_deref(),
+                meta,
+                selected.uidvalidity,
+                folder,
+            ));
+            known.insert(
+                meta.uid,
+                Known {
+                    msgid: meta.msgid,
+                    read: meta.is_read(),
+                    folder,
+                },
+            );
+        }
+        let more = cursor > 0;
+        if let Some(first) = state.first.as_mut() {
+            first.cursor = cursor;
+        }
+        state.known = State::encode_known(&known);
+        if !more && let Some(first) = state.first.take() {
+            state.uidnext = first.high.saturating_add(1);
+            state.modseq = first.modseq;
+            state.total = first.total;
+        }
+        let total = state.total;
+        let place = Place(
+            serde_json::to_value(&state)
+                .map_err(|_| Error::Other("the mail place could not be kept".to_string()))?,
+        );
+        let _ = session.logout().await;
+        Ok(Batch {
+            emails,
+            gone: Vec::new(),
+            place,
+            more,
+            total,
+        })
+    }
 }
 
 impl Provider for Gmail {
@@ -224,8 +348,9 @@ impl Provider for Gmail {
         })
     }
 
-    fn changes(&self, _place: Option<&Place>) -> BoxFuture<'_, Result<Batch, Error>> {
-        Box::pin(async { Err(Error::Other("Gmail sync is not ready".to_string())) })
+    fn changes(&self, place: Option<&Place>) -> BoxFuture<'_, Result<Batch, Error>> {
+        let place = place.cloned();
+        Box::pin(async move { self.changes_at(place.as_ref()).await })
     }
 
     fn wait(&self, _at_most: std::time::Duration) -> BoxFuture<'_, Result<(), Error>> {
