@@ -17,7 +17,7 @@ use tokio_native_tls::{
 
 use crate::{Batch, BoxFuture, Error, Outgoing, Place, Provider, Sent};
 
-use self::read::{Meta, build_email, fetch_body, fetch_metadata, folder_of};
+use self::read::{Meta, build_email, fetch_body, fetch_metadata, folder_of, unquote};
 use self::state::{First, Known, State, VERSION};
 
 const IMAP_HOST: &str = "imap.gmail.com";
@@ -187,7 +187,7 @@ async fn find_special(
         match resp.parsed() {
             Response::MailboxData(MailboxDatum::List(data)) => {
                 if found.is_none() && data.name_attributes.iter().any(&pick) {
-                    found = Some(data.name.to_string());
+                    found = Some(unquote(&data.name));
                 }
             }
             Response::Done { tag, status, .. } if *tag == id => {

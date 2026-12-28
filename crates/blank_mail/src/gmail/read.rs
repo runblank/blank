@@ -81,7 +81,7 @@ fn read_attrs(attrs: &[AttributeValue<'_>]) -> Option<Meta> {
         match attr {
             AttributeValue::Uid(uid) => meta.uid = *uid,
             AttributeValue::Flags(flags) => {
-                meta.flags = flags.iter().map(|flag| flag.to_string()).collect();
+                meta.flags = flags.iter().map(|flag| unquote(flag)).collect();
             }
             AttributeValue::InternalDate(date) => {
                 meta.internal_date = parse_internal_date(date);
@@ -89,13 +89,35 @@ fn read_attrs(attrs: &[AttributeValue<'_>]) -> Option<Meta> {
             AttributeValue::GmailMsgId(msgid) => meta.msgid = *msgid,
             AttributeValue::GmailThrId(thread) => meta.thread = *thread,
             AttributeValue::GmailLabels(labels) => {
-                meta.labels = labels.iter().map(|label| label.to_string()).collect();
+                meta.labels = labels.iter().map(|label| unquote(label)).collect();
             }
             AttributeValue::ModSeq(modseq) => meta.modseq = Some(*modseq),
             _ => {}
         }
     }
     (meta.uid != 0).then_some(meta)
+}
+
+/// Undoes the backslash quoting of a word read from inside IMAP quotes.
+pub(super) fn unquote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 /// Which folder Blank keeps this email in, or nothing for drafts, spam and trash.
@@ -258,4 +280,41 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let day_of_year = (153 * month_from_march + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     era * 146_097 + day_of_era - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta_with_labels(labels: &[&str]) -> Meta {
+        Meta {
+            uid: 1,
+            msgid: 1,
+            thread: 1,
+            flags: Vec::new(),
+            labels: labels.iter().map(|label| unquote(label)).collect(),
+            internal_date: None,
+            modseq: None,
+        }
+    }
+
+    #[test]
+    fn quoted_gmail_words_are_unquoted() {
+        assert_eq!(unquote(r"\\Inbox"), r"\Inbox");
+        assert_eq!(unquote(r#"My \"label\""#), "My \"label\"");
+        assert_eq!(unquote(r"\Seen"), r"\Seen");
+        assert_eq!(
+            folder_of(&meta_with_labels(&[r"\\Inbox", r#"My label"#])),
+            Some(Folder::Inbox)
+        );
+        assert_eq!(
+            folder_of(&meta_with_labels(&[r"\\Sent", r"\\Inbox"])),
+            Some(Folder::Sent)
+        );
+        assert_eq!(folder_of(&meta_with_labels(&[r"\\Draft"])), None);
+        assert_eq!(
+            folder_of(&meta_with_labels(&["Important"])),
+            Some(Folder::Archive)
+        );
+    }
 }
