@@ -4,11 +4,13 @@ use std::time::Duration;
 
 use async_imap::imap_proto::{AttributeValue, Response, Status};
 use lettre::{
-    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    Message,
     message::{Attachment as MailAttachment, Mailbox, MultiPart, SinglePart, header::ContentType},
     transport::smtp::{
-        authentication::Credentials,
-        client::{Certificate, Tls, TlsParameters},
+        authentication::{Credentials, DEFAULT_MECHANISMS},
+        client::{AsyncSmtpConnection, Certificate, TlsParameters},
+        commands::{Data, Mail, Rcpt},
+        extension::{ClientId, Extension, MailBodyParameter, MailParameter},
     },
 };
 
@@ -24,8 +26,7 @@ impl Gmail {
         let message = self.build_message(email)?;
         let mut session = self.connect_imap().await?;
         let selected = super::select_all(&mut session).await?;
-        let transport = self.smtp_transport()?;
-        transport.send(message).await.map_err(map_smtp_error)?;
+        self.hand_over(message).await?;
         let mut tries = 0;
         loop {
             if let Some(sent) = find_sent(&mut session, selected.uidnext, &email.message_id).await?
@@ -89,26 +90,97 @@ impl Gmail {
         }
     }
 
-    pub(super) fn smtp_transport(&self) -> Result<AsyncSmtpTransport<Tokio1Executor>, Error> {
+    fn smtp_tls(&self) -> Result<TlsParameters, Error> {
         let mut params = TlsParameters::builder(self.smtp_host.clone());
         if let Some(pem) = &self.root_certificate {
             let cert = Certificate::from_pem(pem)
                 .map_err(|_| Error::Other("the mail certificate could not be read".to_string()))?;
             params = params.add_root_certificate(cert);
         }
-        let tls = params.build().map_err(|_| {
-            Error::Other("the secure mail connection could not be set up".to_string())
-        })?;
-        let credentials = Credentials::new(self.address.clone(), self.app_password.clone());
-        Ok(
-            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(self.smtp_host.clone())
-                .port(self.smtp_port)
-                .credentials(credentials)
-                .tls(Tls::Wrapper(tls))
-                .timeout(Some(Duration::from_secs(60)))
-                .build(),
-        )
+        params
+            .build()
+            .map_err(|_| Error::Other("the secure mail connection could not be set up".to_string()))
     }
+
+    async fn hand_over(&self, message: Message) -> Result<(), Error> {
+        let mut conn = AsyncSmtpConnection::connect_tokio1(
+            (self.smtp_host.as_str(), self.smtp_port),
+            Some(Duration::from_secs(60)),
+            &ClientId::default(),
+            Some(self.smtp_tls()?),
+            None,
+        )
+        .await
+        .map_err(map_smtp_error)?;
+        let credentials = Credentials::new(self.address.clone(), self.app_password.clone());
+        conn.auth(DEFAULT_MECHANISMS, &credentials)
+            .await
+            .map_err(map_smtp_error)?;
+        let envelope = message.envelope();
+        let raw = message.formatted();
+        let mut parameters = Vec::new();
+        if !raw.is_ascii() {
+            if !conn.server_info().supports_feature(Extension::EightBitMime) {
+                return Err(Error::Other(
+                    "the mail server cannot take this email".to_string(),
+                ));
+            }
+            parameters.push(MailParameter::Body(MailBodyParameter::EightBitMime));
+        }
+        conn.command(Mail::new(envelope.from().cloned(), parameters))
+            .await
+            .map_err(map_smtp_error)?;
+        for recipient in envelope.to() {
+            conn.command(Rcpt::new(recipient.clone(), vec![]))
+                .await
+                .map_err(map_smtp_error)?;
+        }
+        let response = conn.command(Data).await.map_err(map_smtp_error)?;
+        if !response.has_code(354) {
+            return Err(Error::Other(
+                "the mail server refused to send the email".to_string(),
+            ));
+        }
+        let mut handed_over = false;
+        let result = conn
+            .message_iter(HandOver {
+                bytes: Some(raw.as_slice()),
+                handed: &mut handed_over,
+            })
+            .await;
+        match result {
+            Ok(_) => {
+                let _ = conn.quit().await;
+                Ok(())
+            }
+            Err(err) if handed_over && is_broken_or_timeout(&err) => Err(Error::MaybeSent),
+            Err(err) => Err(map_smtp_error(err)),
+        }
+    }
+}
+
+struct HandOver<'a> {
+    bytes: Option<&'a [u8]>,
+    handed: &'a mut bool,
+}
+
+impl<'a> Iterator for HandOver<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        let next = self.bytes.take();
+        if next.is_none() {
+            *self.handed = true;
+        }
+        next
+    }
+}
+
+fn is_broken_or_timeout(err: &lettre::transport::smtp::Error) -> bool {
+    if err.is_timeout() {
+        return true;
+    }
+    !(err.is_permanent() || err.is_transient() || err.is_client() || err.is_tls())
 }
 
 fn mailbox(name: Option<&str>, address: &str) -> Result<Mailbox, Error> {
