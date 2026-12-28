@@ -25,6 +25,7 @@ pub mod badge;
 
 pub mod empty_state;
 
+pub mod level_slider;
 pub mod row_menu;
 pub mod scrollbar;
 pub mod segmented;
@@ -66,6 +67,7 @@ pub use empty_state::EmptyState;
 pub use row_menu::{RowMenu, RowMenuEvent, RowMenuItem, bind_row_menu_keys};
 pub use scrollbar::Scrollbar;
 
+pub use level_slider::{LevelSlider, LevelSliderEvent};
 pub use segmented::{Segmented, SegmentedEvent};
 
 pub use toast::{ShownToast, Toast, ToastEvent, ToastHolder, ToastQueue, ToastTone};

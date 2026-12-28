@@ -5,7 +5,7 @@ use blank_core::{APP_VERSION, AiChoice, AiStanding, AiState, Named, Settings};
 use blank_protocol::{MailKind, Mailbox};
 use blank_theme::{ActiveTheme, ThemeColors, ThemeMode};
 use blank_ui::{
-    BackLink, Button, Mark, MarkKind, PickChoice, PickList, PickListEvent, Segmented,
+    BackLink, Button, LevelSlider, LevelSliderEvent, Mark, MarkKind, PickChoice, Segmented,
     SegmentedEvent, TextInput, TextInputEvent, TextStyles, Toast, ToastHolder, ToastTone,
     WorkingRing, WorkingRingSize, sizes,
 };
@@ -452,17 +452,12 @@ pub struct AiDetails {
     pub setup_url: Option<String>,
 }
 
-/// The choices the AI control shows: the AI's own choice first, then each offered one.
-fn ai_choice_entries(ai_name: &str, offered: &[Named]) -> Vec<PickChoice> {
-    let mut entries = Vec::with_capacity(offered.len() + 1);
-    entries.push(PickChoice::new(
-        String::new(),
-        format!("Let {ai_name} choose"),
-    ));
-    for item in offered {
-        entries.push(PickChoice::new(item.id.clone(), item.name.clone()));
-    }
-    entries
+/// The models or efforts an AI offers, as choices a control shows.
+fn pick_choices(offered: &[Named]) -> Vec<PickChoice> {
+    offered
+        .iter()
+        .map(|item| PickChoice::new(item.id.clone(), item.name.clone()))
+        .collect()
 }
 
 /// The choices the light and dark control shows.
@@ -566,12 +561,15 @@ pub struct SettingsView {
     loading: bool,
     /// Whether a failed read of the choices was already reported since one last worked.
     read_failure_warned: bool,
-    /// The menu of model choices, made when Settings first draws it.
-    model: Option<Entity<PickList>>,
-    _model_event: Option<Subscription>,
-    /// The menu of effort choices, made when Settings first draws it.
-    effort: Option<Entity<PickList>>,
-    _effort_event: Option<Subscription>,
+    /// The one word that leaves the model to the AI.
+    model_own: Entity<Segmented>,
+    /// The models the AI offers.
+    model: Entity<Segmented>,
+    /// The one word that leaves the effort to the AI.
+    effort_own: Entity<Segmented>,
+    /// The efforts the AI offers, lowest first.
+    effort: Entity<LevelSlider>,
+    _choice_events: [Subscription; 4],
     /// The choices of light or dark.
     look: Entity<Segmented>,
     _look_event: Subscription,
@@ -633,6 +631,26 @@ impl SettingsView {
             };
             this.choose_look(mode, cx);
         });
+        let model_own = cx.new(Segmented::new);
+        let model = cx.new(Segmented::new);
+        let effort_own = cx.new(Segmented::new);
+        let effort = cx.new(LevelSlider::new);
+        let choice_events = [
+            cx.subscribe(&model_own, |this, _, _: &SegmentedEvent, cx| {
+                this.choose_model(None, cx);
+            }),
+            cx.subscribe(&model, |this, _, event: &SegmentedEvent, cx| {
+                let SegmentedEvent::Picked(key) = event;
+                this.choose_model(Some(key.to_string()), cx);
+            }),
+            cx.subscribe(&effort_own, |this, _, _: &SegmentedEvent, cx| {
+                this.choose_effort(None, cx);
+            }),
+            cx.subscribe(&effort, |this, _, event: &LevelSliderEvent, cx| {
+                let LevelSliderEvent::Picked(key) = event;
+                this.choose_effort(Some(key.to_string()), cx);
+            }),
+        ];
         let toasts = cx.new(ToastHolder::new);
         Self {
             back: back.into(),
@@ -662,10 +680,11 @@ impl SettingsView {
             failed: None,
             loading: false,
             read_failure_warned: false,
-            model: None,
-            _model_event: None,
-            effort: None,
-            _effort_event: None,
+            model_own,
+            model,
+            effort_own,
+            effort,
+            _choice_events: choice_events,
             look,
             _look_event: look_event,
             focus_handle: cx.focus_handle(),
@@ -1172,20 +1191,11 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.focus_placed = true;
-        self.ensure_choice_pickers(window, cx);
         let handle = match row {
-            ChoiceRow::Model => self
-                .model
-                .as_ref()
-                .map(|pick| pick.read(cx).focus_handle(cx)),
-            ChoiceRow::Effort => self
-                .effort
-                .as_ref()
-                .map(|pick| pick.read(cx).focus_handle(cx)),
+            ChoiceRow::Model => self.model.read(cx).focus_handle(cx),
+            ChoiceRow::Effort => self.effort.read(cx).focus_handle(cx),
         };
-        if let Some(handle) = handle {
-            window.focus(&handle, cx);
-        }
+        window.focus(&handle, cx);
     }
 
     /// Whether the view still waits for the server's choices to be read.
@@ -1262,6 +1272,7 @@ impl SettingsView {
             row: ChoiceRow::Model,
             choice: choice.clone(),
         });
+        self.sync_model_control(cx);
         cx.emit(SettingsEvent::SetAi(choice));
         cx.notify();
     }
@@ -1295,6 +1306,7 @@ impl SettingsView {
             row: ChoiceRow::Effort,
             choice: choice.clone(),
         });
+        self.sync_effort_control(cx);
         cx.emit(SettingsEvent::SetAi(choice));
         cx.notify();
     }
@@ -1367,124 +1379,88 @@ impl SettingsView {
             .child("Blank could not save that. Try again.")
     }
 
-    /// The menu of model choices, made the first time it is drawn.
-    fn ensure_model_pick(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<PickList> {
-        if let Some(pick) = &self.model {
-            return pick.clone();
-        }
-        let pick = cx.new(|cx| PickList::new(window, cx).with_no_none());
-        let events = cx.subscribe_in(
-            &pick,
-            window,
-            |this: &mut SettingsView, _, event: &PickListEvent, _window, cx| {
-                if let PickListEvent::Picked(Some(key)) = event {
-                    let value = (!key.is_empty()).then(|| key.to_string());
-                    this.choose_model(value, cx);
-                }
-            },
-        );
-        self.model = Some(pick.clone());
-        self._model_event = Some(events);
-        pick
+    /// The words that leave a choice to the AI.
+    fn own_choice(&self) -> Vec<PickChoice> {
+        let name = self.values.ai.as_ref().map_or("the AI", |ai| &ai.name);
+        vec![PickChoice::new("", format!("Let {name} choose"))]
     }
 
-    /// The menu of effort choices, made the first time it is drawn.
-    fn ensure_effort_pick(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<PickList> {
-        if let Some(pick) = &self.effort {
-            return pick.clone();
-        }
-        let pick = cx.new(|cx| PickList::new(window, cx).with_no_none());
-        let events = cx.subscribe_in(
-            &pick,
-            window,
-            |this: &mut SettingsView, _, event: &PickListEvent, _window, cx| {
-                if let PickListEvent::Picked(Some(key)) = event {
-                    let value = (!key.is_empty()).then(|| key.to_string());
-                    this.choose_effort(value, cx);
-                }
-            },
-        );
-        self.effort = Some(pick.clone());
-        self._effort_event = Some(events);
-        pick
-    }
-
-    /// Makes and updates the model and effort menus once the server's choices are here.
-    fn ensure_choice_pickers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.choices.is_none() {
-            return;
-        }
-        self.ensure_model_pick(window, cx);
-        self.ensure_effort_pick(window, cx);
-        self.sync_model_control(cx);
-        self.sync_effort_control(cx);
-    }
-
-    /// Shows the model choices and chosen one in the model control.
+    /// Shows the model choices and chosen one in the model controls.
     fn sync_model_control(&mut self, cx: &mut Context<Self>) {
-        let (Some(choices), Some(model)) = (self.choices.clone(), self.model.clone()) else {
+        let Some(choices) = &self.choices else {
             return;
         };
-        let ai_name = self
-            .values
-            .ai
-            .as_ref()
-            .map(|ai| ai.name.as_str())
-            .unwrap_or("the AI");
+        let models = pick_choices(&choices.models);
+        let own = self.own_choice();
         let (shown, _) = self.shown_ai_choices();
-        let entries = ai_choice_entries(ai_name, &choices.models);
-        let chosen: SharedString = shown.unwrap_or_default().into();
-        let disabled = self.saving.is_some() || self.picking_active();
-        model.update(cx, |model, cx| {
-            model.set_choices(entries, cx);
-            model.set_chosen(Some(chosen), cx);
-            model.set_disabled(disabled, cx);
+        self.model_own.update(cx, |control, cx| {
+            control.set_choices(own, cx);
+            control.set_chosen(shown.is_none().then(SharedString::default), cx);
         });
+        self.model.update(cx, |control, cx| {
+            control.set_choices(models, cx);
+            control.set_chosen(shown.map(SharedString::from), cx);
+        });
+        cx.notify();
     }
 
-    /// Shows the effort choices and chosen one in the effort control.
+    /// Shows the effort choices and chosen one in the effort controls.
     fn sync_effort_control(&mut self, cx: &mut Context<Self>) {
-        let (Some(choices), Some(effort)) = (self.choices.clone(), self.effort.clone()) else {
+        let Some(choices) = &self.choices else {
             return;
         };
-        let ai_name = self
-            .values
-            .ai
-            .as_ref()
-            .map(|ai| ai.name.as_str())
-            .unwrap_or("the AI");
+        let efforts = pick_choices(&choices.efforts);
+        let own = self.own_choice();
         let (_, shown) = self.shown_ai_choices();
-        let entries = ai_choice_entries(ai_name, &choices.efforts);
-        let chosen: SharedString = shown.unwrap_or_default().into();
-        let disabled = self.saving.is_some() || self.picking_active();
-        effort.update(cx, |effort, cx| {
-            effort.set_choices(entries, cx);
-            effort.set_chosen(Some(chosen), cx);
-            effort.set_disabled(disabled, cx);
+        self.effort_own.update(cx, |control, cx| {
+            control.set_choices(own, cx);
+            control.set_chosen(shown.is_none().then(SharedString::default), cx);
         });
+        self.effort.update(cx, |control, cx| {
+            control.set_levels(efforts, cx);
+            control.set_chosen(shown.map(SharedString::from), cx);
+        });
+        cx.notify();
+    }
+
+    /// One choice under the AI in use: its words, then the AI's own choice and `control`
+    /// side by side. In a narrow window `control` goes to the next line.
+    fn ai_choice_row(
+        &self,
+        row: ChoiceRow,
+        words: Div,
+        own: Entity<Segmented>,
+        control: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let failed = (self.failed == Some(row)).then(|| self.save_failed_line(cx));
+        Self::setting_row(cx).pl(px(32.0)).child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(10.0))
+                .child(words)
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_start()
+                        .gap_x(px(16.0))
+                        .gap_y(px(10.0))
+                        .child(div().flex_none().child(own))
+                        .child(control),
+                )
+                .children(failed),
+        )
     }
 
     /// The `Model` row: the AI's own choice first, then each model it offers.
     fn model_row(&self, cx: &mut Context<Self>) -> Div {
-        let Some(model) = &self.model else {
-            return div();
-        };
-        let mut words = Self::setting_words("Model", None, cx);
-        if self.failed == Some(ChoiceRow::Model) {
-            words = words.child(self.save_failed_line(cx));
-        }
-        Self::setting_row(cx)
-            .pl(px(32.0))
-            .child(words)
-            .child(div().flex_none().w(px(220.0)).child(model.clone()))
+        let words = Self::setting_words("Model", None, cx);
+        let control = div().flex_none().child(self.model.clone());
+        self.ai_choice_row(ChoiceRow::Model, words, self.model_own.clone(), control, cx)
     }
 
     /// The model and effort rows under the AI in use, when there are any.
@@ -1853,21 +1829,23 @@ impl SettingsView {
     /// The `Effort` row: the AI's own choice first, then each effort it offers, with the
     /// quiet line that says what effort costs.
     fn effort_row(&self, cx: &mut Context<Self>) -> Div {
-        let Some(effort) = &self.effort else {
-            return div();
-        };
-        let mut words = Self::setting_words(
+        let words = Self::setting_words(
             "Effort",
             Some("More effort gives better work and takes longer.".to_string()),
             cx,
         );
-        if self.failed == Some(ChoiceRow::Effort) {
-            words = words.child(self.save_failed_line(cx));
-        }
-        Self::setting_row(cx)
-            .pl(px(32.0))
-            .child(words)
-            .child(div().flex_none().w(px(220.0)).child(effort.clone()))
+        let control = div()
+            .flex_1()
+            .min_w(px(280.0))
+            .pt(px(4.0))
+            .child(self.effort.clone());
+        self.ai_choice_row(
+            ChoiceRow::Effort,
+            words,
+            self.effort_own.clone(),
+            control,
+            cx,
+        )
     }
 
     /// A `Check again` button. While a look again is under way it reads `Checking` and shows
@@ -2745,7 +2723,6 @@ impl Render for SettingsView {
             self.focus_placed = true;
             window.focus(&self.focus_handle, cx);
         }
-        self.ensure_choice_pickers(window, cx);
         if self.code_box.needed {
             self.ensure_code_input(window, cx);
         }
