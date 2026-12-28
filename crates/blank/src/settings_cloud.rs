@@ -1099,7 +1099,7 @@ pub fn owner_ai_line(on_cloud: bool, name: &str, state: AiState) -> String {
         return crate::settings::state_line(name, state);
     }
     match state {
-        AiState::Ready => "Connected and ready for the whole team.".to_string(),
+        AiState::Ready => crate::settings::state_line(name, state),
         AiState::NotSignedIn => "Not signed in.".to_string(),
         AiState::NotInstalled => "Not installed on your server.".to_string(),
         AiState::Unknown => format!("Blank could not tell whether {name} is ready."),
@@ -2921,16 +2921,19 @@ impl crate::settings::SettingsView {
                 );
         };
         let ready = ai.state == AiState::Ready;
-        let line = if ready {
-            "Connected and ready.".to_string()
-        } else {
-            "Not connected yet. The owner can connect it.".to_string()
-        };
-        let mark = if ready {
-            Mark::new(MarkKind::Check)
-        } else {
-            Mark::new(MarkKind::Look)
-        };
+        let state = (!ready).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(Mark::new(MarkKind::Look))
+                .child(
+                    div()
+                        .text_body()
+                        .text_color(colors.ink)
+                        .child("Not connected yet. The owner can connect it."),
+                )
+        });
         let mut line1 = div()
             .flex()
             .items_center()
@@ -2951,7 +2954,7 @@ impl crate::settings::SettingsView {
                     .truncate()
                     .text_meta()
                     .text_color(colors.soft)
-                    .child(format!("Version {version}")),
+                    .child(version.to_string()),
             );
         }
         base().child(
@@ -2959,7 +2962,8 @@ impl crate::settings::SettingsView {
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .items_start()
+                .when(ready, |this| this.items_center())
+                .when(!ready, |this| this.items_start())
                 .gap(px(12.0))
                 .child(crate::ai_logo::ai_logo(
                     self.in_use_adapter().unwrap_or_default(),
@@ -2973,14 +2977,7 @@ impl crate::settings::SettingsView {
                         .flex_1()
                         .min_w_0()
                         .child(line1)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(mark)
-                                .child(div().text_body().text_color(colors.ink).child(line)),
-                        ),
+                        .children(state),
                 ),
         )
     }

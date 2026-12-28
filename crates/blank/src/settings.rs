@@ -484,7 +484,7 @@ fn setup_address(address: Option<&str>) -> Option<&str> {
 /// The first line Settings shows for the AI standing in `state`.
 pub(crate) fn state_line(name: &str, state: AiState) -> String {
     match state {
-        AiState::Ready => "Connected and ready.".to_string(),
+        AiState::Ready => format!("{name} is ready."),
         AiState::NotSignedIn => "Not signed in.".to_string(),
         AiState::NotInstalled => "Not installed on this computer.".to_string(),
         AiState::Unknown => format!("Blank could not tell whether {name} is ready."),
@@ -2074,17 +2074,14 @@ impl SettingsView {
                 )
             }
             None => match ai.state {
+                // Nothing to say or do about an AI that works.
                 AiState::Ready => (
                     RowMark::Still(MarkKind::Check),
                     known_version,
-                    crate::settings_cloud::owner_ai_line(
-                        self.cloud.on_cloud(),
-                        name,
-                        AiState::Ready,
-                    ),
+                    String::new(),
                     colors.ink,
                     None,
-                    Some(self.check_again(window, cx)),
+                    None,
                 ),
                 AiState::NotSignedIn => {
                     let sign_in = ai.sign_in.as_deref().filter(|line| !line.trim().is_empty());
@@ -2288,7 +2285,8 @@ impl SettingsView {
                     .text_color(colors.ink)
                     .child(ai.name.clone()),
             );
-        if self.shows_several() {
+        let several = self.shows_several();
+        if several && button.is_some() {
             line1 = line1.child(in_use_label(colors));
         }
         if let Some(version) = version {
@@ -2298,7 +2296,7 @@ impl SettingsView {
                     .truncate()
                     .text_meta()
                     .text_color(colors.soft)
-                    .child(format!("Version {version}")),
+                    .child(version.to_string()),
             );
         }
 
@@ -2306,13 +2304,10 @@ impl SettingsView {
             RowMark::Still(kind) => Mark::new(kind).into_any_element(),
             RowMark::Working => WorkingRing::new(WorkingRingSize::Small).into_any_element(),
         };
-        let mut text = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .child(line1)
-            .child(
+        let mut text = div().flex().flex_col().flex_1().min_w_0().child(line1);
+        let one_line = line.is_empty();
+        if !one_line {
+            text = text.child(
                 div()
                     .flex()
                     .items_center()
@@ -2320,6 +2315,7 @@ impl SettingsView {
                     .child(state_mark)
                     .child(div().text_body().text_color(line_colour).child(line)),
             );
+        }
         if let Some(help) = help {
             text = text.child(help);
         }
@@ -2354,7 +2350,8 @@ impl SettingsView {
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .items_start()
+                    .when(one_line, |this| this.items_center())
+                    .when(!one_line, |this| this.items_start())
                     .gap(px(12.0))
                     .child(logo)
                     .child(text),
@@ -2368,6 +2365,16 @@ impl SettingsView {
                     .justify_end()
                     .min_w(px(104.0))
                     .child(button),
+            );
+        } else if several {
+            row = row.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(Mark::new(MarkKind::Check))
+                    .child(div().text_body().text_color(colors.ink).child("In use")),
             );
         }
         row
@@ -2447,18 +2454,18 @@ impl SettingsView {
             cx,
             move |this, _, cx| this.start_pick(adapter.clone(), set_up, cx),
         );
-        let mark = match ai.state {
-            AiState::Ready => Some(MarkKind::Check),
-            AiState::NotSignedIn | AiState::NotInstalled => Some(MarkKind::Look),
-            AiState::Unknown => None,
-        };
-        let mut state = div().flex().items_center().gap(px(6.0));
-        if let Some(kind) = mark {
-            state = state.child(Mark::new(kind));
-        }
-        state = state.child(div().text_body().text_color(line_colour).child(
-            crate::settings_cloud::owner_ai_line(self.cloud.on_cloud(), &name, ai.state),
-        ));
+        let state = (ai.state != AiState::Ready).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .when(ai.state != AiState::Unknown, |this| {
+                    this.child(Mark::new(MarkKind::Look))
+                })
+                .child(div().text_body().text_color(line_colour).child(
+                    crate::settings_cloud::owner_ai_line(self.cloud.on_cloud(), &name, ai.state),
+                ))
+        });
         let version = ai.version.as_deref().filter(|version| !version.is_empty());
         let mut line1 = div()
             .flex()
@@ -2480,7 +2487,7 @@ impl SettingsView {
                     .truncate()
                     .text_meta()
                     .text_color(colors.soft)
-                    .child(format!("Version {version}")),
+                    .child(version.to_string()),
             );
         }
         div()
@@ -2507,10 +2514,10 @@ impl SettingsView {
                             .flex_1()
                             .min_w_0()
                             .child(line1)
-                            .child(state)
+                            .children(state)
                             .child(
                                 div()
-                                    .mt(px(4.0))
+                                    .mt(px(2.0))
                                     .text_meta()
                                     .text_color(colors.soft)
                                     .child("Switching starts a new conversation."),
