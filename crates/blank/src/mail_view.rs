@@ -11,11 +11,12 @@ use blank_protocol::{
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles, icons, sizes::CORNER_CONTROL};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, ScrollEvent,
-    ScrollStrategy, Task, UniformListScrollHandle, Window, div, point, prelude::*, px,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement, Render,
+    ScrollEvent, ScrollStrategy, Task, UniformListScrollHandle, Window, div, point, prelude::*, px,
     uniform_list,
 };
 
+use crate::actions::{MoveDown, MoveUp};
 use crate::mail_list_text::{people_line, thread_time};
 use crate::mail_thread::MailThreadView;
 use crate::mail_write::MailDraft;
@@ -72,6 +73,10 @@ pub struct MailView {
     generation: u64,
     /// Where the threads are scrolled to.
     scroll: UniformListScrollHandle,
+    /// The keyboard's handle on the list.
+    focus_handle: FocusHandle,
+    /// Whether the list has been given the keyboard once.
+    focus_placed: bool,
 }
 
 impl MailView {
@@ -92,6 +97,8 @@ impl MailView {
             selected: None,
             generation: 0,
             scroll: UniformListScrollHandle::new(),
+            focus_handle: cx.focus_handle(),
+            focus_placed: false,
         }
     }
 
@@ -423,7 +430,54 @@ impl MailView {
         }
         self.thread.update(cx, |thread, cx| thread.show(id, cx));
         self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        if index + 5 >= self.threads.len() {
+            self.fetch_more(cx);
+        }
         cx.notify();
+    }
+
+    /// The index of the first thread at the top of the list.
+    fn top_visible_index(&self) -> usize {
+        let base = &self.scroll.0.borrow().base_handle;
+        let scrolled = -f32::from(base.offset().y);
+        (scrolled / ROW_HEIGHT).floor().max(0.0) as usize
+    }
+
+    /// Moves the choice `by` threads down, or up when it is negative. The first press
+    /// puts it on the first thread in view.
+    fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+        if self.threads.is_empty() {
+            return;
+        }
+        let current = self
+            .selected
+            .and_then(|id| self.threads.iter().position(|line| line.id == id));
+        let index = match current {
+            Some(index) => index
+                .saturating_add_signed(by)
+                .min(self.threads.len().saturating_sub(1)),
+            None => self
+                .top_visible_index()
+                .min(self.threads.len().saturating_sub(1)),
+        };
+        let id = self.threads[index].id;
+        if self.selected == Some(id) {
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            return;
+        }
+        self.select_thread(id, cx);
+    }
+
+    /// Down moves the choice to the next thread.
+    fn on_move_down(&mut self, _: &MoveDown, _window: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor(1, cx);
+        cx.stop_propagation();
+    }
+
+    /// Up moves the choice to the thread above.
+    fn on_move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor(-1, cx);
+        cx.stop_propagation();
     }
 
     /// One line of the thread list.
@@ -544,7 +598,11 @@ impl MailView {
 }
 
 impl Render for MailView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.focus_placed {
+            self.focus_placed = true;
+            window.focus(&self.focus_handle, cx);
+        }
         let colors = cx.theme().colors;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -663,6 +721,10 @@ impl Render for MailView {
                 .into_any_element()
         };
         div()
+            .id("mail-screen")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::on_move_down))
+            .on_action(cx.listener(Self::on_move_up))
             .flex()
             .flex_row()
             .flex_1()
