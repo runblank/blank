@@ -10,7 +10,10 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Attachment, Batch, Email, Error, Folder, Outgoing, Party, Place, Sent, html_to_text};
+use crate::{
+    Attachment, Batch, Email, Error, Folder, Outgoing, OutgoingAttachment, Party, Place, Sent,
+    html_to_text,
+};
 
 /// The app id Blank signs in to Microsoft with. The owner fills it in.
 pub const CLIENT_ID: &str = "";
@@ -29,6 +32,12 @@ const REQUEST_WAIT: Duration = Duration::from_secs(120);
 
 /// How long Outlook waits between looks at the mailbox when nothing wakes it sooner.
 const LOOK_EVERY: Duration = Duration::from_secs(60);
+
+/// The most bytes one email's attachments may take together.
+const MOST_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Above this many bytes in all, Graph wants attachments sent through upload sessions.
+const SIMPLE_ATTACHMENT_BYTES: u64 = 3 * 1024 * 1024;
 
 /// Asks Microsoft to name something by an id that stays the same when it moves.
 const PREFER_ID: &str = "IdType=\"ImmutableId\"";
@@ -644,8 +653,15 @@ impl Outlook {
 
     /// Sends one email and answers the ids of the copy in Sent Items.
     pub async fn send_email(&self, email: &Outgoing) -> Result<Sent, Error> {
-        if !email.attachments.is_empty() {
-            return Err(Error::Other("attachments cannot be sent yet".to_string()));
+        let total: u64 = email
+            .attachments
+            .iter()
+            .map(|attachment| attachment.bytes.len() as u64)
+            .sum();
+        if total > MOST_ATTACHMENT_BYTES {
+            return Err(Error::Other(
+                "the attachments are too large to send".to_string(),
+            ));
         }
         let draft = match email.reply_to.as_deref() {
             Some(reply_to) => self.begin_reply(reply_to).await?,
@@ -655,6 +671,8 @@ impl Outlook {
             if email.reply_to.is_some() {
                 self.update_draft(&draft.id, email).await?;
             }
+            self.add_attachments(&draft.id, &email.attachments, total)
+                .await?;
             self.send_draft(&draft.id).await
         }
         .await;
@@ -741,6 +759,117 @@ impl Outlook {
             .await?;
         if !response.status().is_success() {
             return Err(answer_error(response.status()));
+        }
+        Ok(())
+    }
+
+    /// Adds every attachment to a draft, through upload sessions when they are large.
+    async fn add_attachments(
+        &self,
+        draft_id: &str,
+        attachments: &[OutgoingAttachment],
+        total: u64,
+    ) -> Result<(), Error> {
+        for attachment in attachments {
+            if total <= SIMPLE_ATTACHMENT_BYTES || attachment.bytes.is_empty() {
+                self.add_simple_attachment(draft_id, attachment).await?;
+            } else {
+                self.add_upload_attachment(draft_id, attachment).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds one attachment that fits in Graph's ordinary attachment call.
+    async fn add_simple_attachment(
+        &self,
+        draft_id: &str,
+        attachment: &OutgoingAttachment,
+    ) -> Result<(), Error> {
+        let url = format!("{}/attachments", self.message_url(draft_id, ""));
+        let body = json!({
+            "@odata.type": "#microsoft.graph.fileAttachment",
+            "name": attachment.name,
+            "contentType": mime_for(&attachment.name),
+            "contentBytes": STANDARD.encode(&attachment.bytes),
+        });
+        let response = self
+            .graph(Method::POST, &url, &[("Prefer", PREFER_ID)], Some(&body))
+            .await?;
+        if !response.status().is_success() {
+            return Err(answer_error(response.status()));
+        }
+        Ok(())
+    }
+
+    /// Adds one attachment through an upload session, in chunks Graph accepts.
+    async fn add_upload_attachment(
+        &self,
+        draft_id: &str,
+        attachment: &OutgoingAttachment,
+    ) -> Result<(), Error> {
+        let url = format!(
+            "{}/attachments/createUploadSession",
+            self.message_url(draft_id, "")
+        );
+        let body = json!({
+            "AttachmentItem": {
+                "attachmentType": "file",
+                "name": attachment.name,
+                "size": attachment.bytes.len(),
+                "contentType": mime_for(&attachment.name),
+            }
+        });
+        let response = self
+            .graph(Method::POST, &url, &[("Prefer", PREFER_ID)], Some(&body))
+            .await?;
+        if !response.status().is_success() {
+            return Err(answer_error(response.status()));
+        }
+        let document: serde_json::Value = response.json().await.map_err(|_| bad_answer())?;
+        let upload_url = document
+            .get("uploadUrl")
+            .and_then(|value| value.as_str())
+            .filter(|url| !url.is_empty())
+            .ok_or_else(|| Error::Other("Microsoft Graph gave no upload address".to_string()))?;
+        let total = attachment.bytes.len();
+        let chunk_size = 320 * 1024 * 8;
+        let mut start = 0;
+        while start < total {
+            let end = (start + chunk_size).min(total);
+            let range = format!("bytes {start}-{}/{total}", end - 1);
+            let chunk = attachment.bytes[start..end].to_vec();
+            let mut throttles = 0;
+            loop {
+                let sent = self
+                    .http
+                    .put(upload_url)
+                    .header(reqwest::header::CONTENT_RANGE, &range)
+                    .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                    .body(chunk.clone())
+                    .send()
+                    .await;
+                let response = sent.map_err(|_| Error::Unreachable)?;
+                let status = response.status();
+                if (status == StatusCode::TOO_MANY_REQUESTS
+                    || status == StatusCode::SERVICE_UNAVAILABLE)
+                    && throttles < 4
+                {
+                    let wait = retry_after(response.headers()).unwrap_or(1);
+                    tokio::time::sleep(Duration::from_secs(wait.min(300))).await;
+                    throttles += 1;
+                    continue;
+                }
+                if !status.is_success() {
+                    return Err(if status.is_server_error() {
+                        Error::Unreachable
+                    } else {
+                        answer_error(status)
+                    });
+                }
+                break;
+            }
+            start = end;
         }
         Ok(())
     }
@@ -1392,6 +1521,29 @@ fn parse_draft(document: &serde_json::Value) -> Result<Draft, Error> {
         .map(str::to_string)
         .unwrap_or_else(|| id.clone());
     Ok(Draft { id, thread })
+}
+
+/// The type of an attachment, guessed from its name.
+fn mime_for(name: &str) -> &'static str {
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
 }
 
 /// The query pair encoding of a form body.
