@@ -859,6 +859,48 @@ fn key_text(key: &serde_json::Map<String, Value>) -> String {
     key.values().map(scalar_text).collect::<Vec<_>>().join(" ")
 }
 
+/// What the workspace's lists call a table's columns.
+async fn list_labels(
+    conn: &mut PgConnection,
+    table: &str,
+) -> anyhow::Result<HashMap<String, String>> {
+    let views: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT relname::text, obj_description(oid, 'pg_class') FROM pg_class \
+          WHERE relnamespace = 'org'::regnamespace AND relkind IN ('r', 'p', 'v', 'm') \
+            AND (has_table_privilege(oid, 'SELECT') \
+                 OR has_any_column_privilege(oid, 'SELECT')) \
+          ORDER BY relname",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the workspace's lists")?;
+    for (_, comment) in views {
+        let Some(comment) = comment else { continue };
+        let Ok(doc) = serde_json::from_str::<Value>(&comment) else {
+            continue;
+        };
+        let Some(list) = doc.get("list") else {
+            continue;
+        };
+        if list.pointer("/rows/table").and_then(Value::as_str) != Some(table) {
+            continue;
+        }
+        let mut labels = HashMap::new();
+        if let Some(edit) = list.get("edit").and_then(Value::as_object) {
+            for (view_column, value) in edit {
+                let column = value
+                    .as_str()
+                    .or_else(|| value.get("column").and_then(Value::as_str));
+                if let Some(column) = column {
+                    labels.insert(column.to_string(), view_column.clone());
+                }
+            }
+        }
+        return Ok(labels);
+    }
+    Ok(HashMap::new())
+}
+
 /// Reads the row a change speaks of with the viewer's own rights, as it stands now.
 async fn read_row(
     conn: &mut PgConnection,
@@ -940,6 +982,13 @@ async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLi
                 continue;
             };
             let op = object.get("op").and_then(Value::as_str).unwrap_or("");
+            let labels = list_labels(&mut *conn, table).await.unwrap_or_default();
+            let label_of = |column: &str| {
+                labels
+                    .get(column)
+                    .cloned()
+                    .unwrap_or_else(|| pretty_column(column))
+            };
             if op == "insert" {
                 let Some(row) = object.get("row").and_then(Value::as_object) else {
                     continue;
@@ -963,7 +1012,7 @@ async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLi
                 for (column, value) in filled {
                     lines.push(TodayLine {
                         record: record.clone(),
-                        field: pretty_column(&column),
+                        field: label_of(&column),
                         now: String::new(),
                         then: scalar_text(&value),
                     });
@@ -996,7 +1045,7 @@ async fn build_lines(db: &Database, changes: &str) -> anyhow::Result<Vec<TodayLi
                 };
                 lines.push(TodayLine {
                     record: record.clone(),
-                    field: pretty_column(column),
+                    field: label_of(column),
                     now: row
                         .as_ref()
                         .and_then(|row| row.get(column))
