@@ -3,8 +3,8 @@
 use blank_core::{ItemState, ListViewKind, SheetRef, TodayItem, TurnNewest, TurnPreview, TurnTab};
 use blank_db::{
     ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, DryRunStep, FactOutcome,
-    MOST_READ_ROWS, MigrationProposal, NewFact, NewProposal, Outcome, ReadOutcome, Screen,
-    ScreenContent, ScreenView,
+    MOST_READ_ROWS, MailSuggestionAdded, MigrationProposal, NewFact, NewProposal, Outcome,
+    PersonState, ReadOutcome, Screen, ScreenContent, ScreenView,
 };
 use blank_editors::FileKind;
 use blank_protocol::{LookAt, LookContent, LookSize, LookView, LookWorkspace};
@@ -284,11 +284,33 @@ const TOOLS: &[Tool] = &[
     },
 ];
 
+/// The two tools only a reading has, after `workspace` and `read`.
+const READING_TOOLS: &[Tool] = &[
+    Tool {
+        name: "suggest",
+        description: "Puts the one suggestion for this thread on Today, waiting for a \
+                      person's approval. Give a card and row changes as propose_rows takes \
+                      them. When the changes do not work, says why, so you can try again. A \
+                      later suggestion that works takes the place of an earlier one.",
+        takes: propose_rows_takes,
+    },
+    Tool {
+        name: "nothing",
+        description: "Says no change is needed for this thread. Set drop_waiting to true when \
+                      a suggestion waits on the thread and the newest email makes it void, to \
+                      take that suggestion away.",
+        takes: nothing_takes,
+    },
+];
+
 /// The tools, as an AI's program is told of them. A reading sees only its own four.
 pub(crate) fn list(reading: bool) -> Value {
-    TOOLS
+    let request = TOOLS
         .iter()
-        .filter(|tool| !reading || matches!(tool.name, "workspace" | "read"))
+        .filter(move |tool| !reading || matches!(tool.name, "workspace" | "read"));
+    let extra: &[Tool] = if reading { READING_TOOLS } else { &[] };
+    request
+        .chain(extra)
         .map(|tool| {
             json!({
                 "name": tool.name,
@@ -302,7 +324,7 @@ pub(crate) fn list(reading: bool) -> Value {
 /// Whether a tool with this name is open in this kind of session.
 pub(crate) fn has_for(reading: bool, name: &str) -> bool {
     if reading {
-        matches!(name, "workspace" | "read")
+        matches!(name, "workspace" | "read" | "suggest" | "nothing")
     } else {
         TOOLS.iter().any(|tool| tool.name == name)
     }
@@ -331,6 +353,8 @@ pub(crate) async fn call(
         "try_change" => try_change(db, given, shared, person, turn).await,
         "propose_change" => propose_change(db, actor, given, person.tried()).await,
         "propose_rows" => propose_rows(db, actor, given).await,
+        "suggest" => suggest(db, actor, given, reading).await,
+        "nothing" => nothing(db, given, reading).await,
         "fact" => fact(db, actor, given).await,
         "look" => look(db, given, person).await,
         "file_tools" => file_tools(db, given, shared, turn, person.admin()).await,
@@ -1800,6 +1824,132 @@ async fn propose_rows(db: &Database, actor: &str, given: Value) -> Said {
         ),
         Err(error) => broke(error),
     }
+}
+
+/// What the `nothing` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NothingAsked {
+    #[serde(default)]
+    drop_waiting: bool,
+}
+
+fn nothing_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "drop_waiting": {
+                "type": "boolean",
+                "description": "Take away the suggestion that waits on this thread, because \
+                                the newest email made it void.",
+            },
+        },
+        "additionalProperties": false,
+    })
+}
+
+/// Whether the reading's thread and person are still here.
+async fn reading_present(db: &Database, reading: &ReadingPassInfo) -> bool {
+    let Ok(Some(thread)) = db.mail_thread(&reading.person, reading.thread_id).await else {
+        return false;
+    };
+    if thread.messages.is_empty() {
+        return false;
+    }
+    if reading.person == "admin" {
+        return true;
+    }
+    let Ok(people) = db.people().await else {
+        return false;
+    };
+    people
+        .iter()
+        .any(|person| person.login == reading.person && person.state != PersonState::Left)
+}
+
+/// Puts the one suggestion for this thread on Today, for whoever holds every email and may
+/// make all of its changes.
+async fn suggest(
+    db: &Database,
+    actor: &str,
+    given: Value,
+    reading: Option<&ReadingPassInfo>,
+) -> Said {
+    let Some(reading) = reading else {
+        return Said::no("The suggest tool is open only during a reading.");
+    };
+    let asked: ProposeRowsAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let card = match card_text(&asked.card) {
+        Ok(card) => card,
+        Err(said) => return said,
+    };
+    let changes = match changes_text(asked.changes) {
+        Ok(changes) => changes,
+        Err(said) => return said,
+    };
+    if !reading_present(db, reading).await {
+        reading.nothing_unless_suggested();
+        return Said::no("The thread or the person is gone, so nothing was kept.");
+    }
+    let old = db
+        .waiting_mail_suggestion_people(reading.fingerprints.clone())
+        .await
+        .unwrap_or_default();
+    match db
+        .add_mail_suggestion(
+            actor,
+            reading.fingerprints.clone(),
+            card,
+            changes,
+            Vec::new(),
+        )
+        .await
+    {
+        Ok(MailSuggestionAdded::Added { id, people }) => {
+            reading.suggested(id, people.into_iter().chain(old));
+            Said::yes("The suggestion waits on Today for a person's approval. End the reading.")
+        }
+        Ok(MailSuggestionAdded::BadChanges(why)) => Said::no(format!(
+            "These row changes would not work, so nothing was prepared: {why}"
+        )),
+        Ok(MailSuggestionAdded::Nobody) => {
+            reading.nothing_unless_suggested();
+            Said::no("Nobody who holds these emails may make these changes, so nothing was kept.")
+        }
+        Err(error) => broke(error),
+    }
+}
+
+/// Says no change is needed, and takes away the suggestion that waits on the thread when
+/// asked to because the newest email made it void.
+async fn nothing(db: &Database, given: Value, reading: Option<&ReadingPassInfo>) -> Said {
+    let Some(reading) = reading else {
+        return Said::no("The nothing tool is open only during a reading.");
+    };
+    let asked: NothingAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let mut people = Vec::new();
+    if asked.drop_waiting {
+        people.extend(
+            db.waiting_mail_suggestion_people(reading.fingerprints.clone())
+                .await
+                .unwrap_or_default(),
+        );
+        match db
+            .drop_waiting_mail_suggestion(reading.fingerprints.clone())
+            .await
+        {
+            Ok(dropped) => people.extend(dropped),
+            Err(error) => return broke(error),
+        }
+    }
+    reading.nothing(people);
+    Said::yes("Nothing is suggested for this thread. End the reading.")
 }
 
 /// Checks the shape of a list of row changes and gives it as JSON text. What the changes
