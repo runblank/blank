@@ -389,6 +389,29 @@ impl Database {
         })
     }
 
+    /// The name on the newest email this person sent that carries one.
+    pub fn mail_sent_name(
+        &self,
+        person: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<String>>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let name: Option<String> = sqlx::query_scalar(
+                "SELECT from_name FROM blank_core.mail_messages \
+                  WHERE person = $1 AND folder = 'sent' \
+                    AND from_name IS NOT NULL AND btrim(from_name) <> '' \
+                  ORDER BY time DESC, id DESC LIMIT 1",
+            )
+            .bind(&person)
+            .fetch_optional(db.core())
+            .await
+            .context("read the name the person sends with")?
+            .flatten();
+            Ok(name)
+        })
+    }
+
     /// Begins a full pass over the mailbox after a place was too old: counts a new pass and
     /// starts again from no place, without emptying the mailbox first.
     pub fn begin_mail_resync(
