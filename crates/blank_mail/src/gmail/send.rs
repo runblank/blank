@@ -2,8 +2,9 @@
 
 use std::time::Duration;
 
+use async_imap::imap_proto::{AttributeValue, Response, Status};
 use lettre::{
-    AsyncSmtpTransport, Message, Tokio1Executor,
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
     message::{Attachment as MailAttachment, Mailbox, MultiPart, SinglePart, header::ContentType},
     transport::smtp::{
         authentication::Credentials,
@@ -11,8 +12,38 @@ use lettre::{
     },
 };
 
-use super::Gmail;
-use crate::{Error, Outgoing};
+use super::{Gmail, ImapSession, map_imap};
+use crate::{Error, Outgoing, Sent};
+
+/// How long the copy Gmail keeps of a sent email is looked for.
+const SENT_LOOKUP_TRIES: u32 = 30;
+const SENT_LOOKUP_STEP: Duration = Duration::from_millis(500);
+
+impl Gmail {
+    pub(super) async fn send_at(&self, email: &Outgoing) -> Result<Sent, Error> {
+        let message = self.build_message(email)?;
+        let mut session = self.connect_imap().await?;
+        let selected = super::select_all(&mut session).await?;
+        let transport = self.smtp_transport()?;
+        transport.send(message).await.map_err(map_smtp_error)?;
+        let mut tries = 0;
+        loop {
+            if let Some(sent) = find_sent(&mut session, selected.uidnext, &email.message_id).await?
+            {
+                let _ = session.logout().await;
+                return Ok(sent);
+            }
+            tries += 1;
+            if tries >= SENT_LOOKUP_TRIES {
+                let _ = session.logout().await;
+                return Err(Error::Other(
+                    "the sent email was not found in the mailbox".to_string(),
+                ));
+            }
+            tokio::time::sleep(SENT_LOOKUP_STEP).await;
+        }
+    }
+}
 
 impl Gmail {
     pub(super) fn build_message(&self, email: &Outgoing) -> Result<Message, Error> {
@@ -85,6 +116,79 @@ fn mailbox(name: Option<&str>, address: &str) -> Result<Mailbox, Error> {
         .parse()
         .map_err(|_| Error::Other("an email address is not valid".to_string()))?;
     Ok(Mailbox::new(name.map(str::to_string), address))
+}
+
+async fn find_sent(
+    session: &mut ImapSession,
+    baseline: u32,
+    message_id: &str,
+) -> Result<Option<Sent>, Error> {
+    let set = if baseline == 0 {
+        "1:*".to_string()
+    } else {
+        format!("{baseline}:*")
+    };
+    let id = session
+        .run_command(format!(
+            "UID FETCH {set} (UID X-GM-MSGID X-GM-THRID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])"
+        ))
+        .await
+        .map_err(map_imap)?;
+    let mut found = None;
+    loop {
+        let Some(resp) = session
+            .read_response()
+            .await
+            .map_err(|_| Error::Unreachable)?
+        else {
+            return Err(Error::Unreachable);
+        };
+        match resp.parsed() {
+            Response::Fetch(_, attrs) => {
+                let mut msgid = None;
+                let mut thread = None;
+                let mut header = None;
+                for attr in attrs {
+                    match attr {
+                        AttributeValue::GmailMsgId(value) => msgid = Some(*value),
+                        AttributeValue::GmailThrId(value) => thread = Some(*value),
+                        AttributeValue::BodySection {
+                            data: Some(data), ..
+                        } => header = Some(data.as_ref()),
+                        _ => {}
+                    }
+                }
+                if let (Some(msgid), Some(thread), Some(header)) = (msgid, thread, header)
+                    && message_id_matches(header, message_id)
+                {
+                    found = Some(Sent {
+                        provider_id: msgid.to_string(),
+                        provider_thread_id: thread.to_string(),
+                    });
+                }
+            }
+            Response::Done { tag, status, .. } if *tag == id => {
+                if *status != Status::Ok {
+                    return Err(Error::Other("the mailbox refused a fetch".to_string()));
+                }
+                break;
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
+fn message_id_matches(header: &[u8], wanted: &str) -> bool {
+    let text = String::from_utf8_lossy(header);
+    for line in text.lines() {
+        if let Some((name, value)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case("Message-ID")
+        {
+            return value.trim().eq_ignore_ascii_case(wanted.trim());
+        }
+    }
+    false
 }
 
 pub(super) fn map_smtp_error(err: lettre::transport::smtp::Error) -> Error {

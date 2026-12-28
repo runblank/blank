@@ -31,7 +31,6 @@ const MAX_BATCH: usize = 25;
 const UID_WINDOW: u32 = 128;
 
 mod read;
-#[allow(dead_code)]
 mod send;
 mod state;
 mod wait;
@@ -558,8 +557,9 @@ impl Provider for Gmail {
         Box::pin(async move { self.wait_for_change(at_most).await })
     }
 
-    fn send(&self, _email: &Outgoing) -> BoxFuture<'_, Result<Sent, Error>> {
-        Box::pin(async { Err(Error::Other("Gmail sending is not ready".to_string())) })
+    fn send(&self, email: &Outgoing) -> BoxFuture<'_, Result<Sent, Error>> {
+        let email = email.clone();
+        Box::pin(async move { self.send_at(&email).await })
     }
 
     fn trash(&self, _ids: &[String]) -> BoxFuture<'_, Result<(), Error>> {
