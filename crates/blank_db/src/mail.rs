@@ -123,6 +123,47 @@ impl Database {
             account_from_row(row)
         })
     }
+
+    /// Moves a person's mailbox account on to `place`, after a batch of changes was kept.
+    pub fn set_mail_place(
+        &self,
+        person: &str,
+        place: Value,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let done =
+                sqlx::query("UPDATE blank_core.mail_accounts SET place = $2 WHERE person = $1")
+                    .bind(&person)
+                    .bind(&place)
+                    .execute(db.core())
+                    .await
+                    .context("move the person's mail place on")?;
+            if done.rows_affected() == 0 {
+                anyhow::bail!("there is no mailbox for this person");
+            }
+            Ok(())
+        })
+    }
+
+    /// Takes a person's mailbox account out, and with it its threads, emails and
+    /// attachments.
+    pub fn delete_mail_account(
+        &self,
+        person: &str,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            sqlx::query("DELETE FROM blank_core.mail_accounts WHERE person = $1")
+                .bind(&person)
+                .execute(db.core())
+                .await
+                .context("take the person's mail account out")?;
+            Ok(())
+        })
+    }
 }
 
 fn account_from_row(row: (String, String, String, Value, i64)) -> anyhow::Result<MailAccount> {
