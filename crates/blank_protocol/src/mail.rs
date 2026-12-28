@@ -114,3 +114,153 @@ pub struct MailParty {
     pub name: Option<String>,
     pub address: String,
 }
+
+/// One thread as a list shows it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailThreadLine {
+    pub id: i64,
+    /// The people on the thread.
+    pub people: Vec<MailParty>,
+    pub subject: String,
+    /// The first words of the newest email.
+    pub preview: String,
+    /// The time of the newest email, in seconds since 1970 (UTC).
+    pub time: i64,
+    /// Whether anything in the thread is unread.
+    pub unread: bool,
+    /// How many emails the thread holds.
+    pub count: u32,
+    /// Whether anything in the thread has an attachment.
+    pub attachments: bool,
+}
+
+/// One page of threads and how many threads there are in all.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailThreadPage {
+    pub threads: Vec<MailThreadLine>,
+    pub total: u64,
+}
+
+/// Asks for one page of threads. With words, the search looks through all folders.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailThreadsOf {
+    /// The folder whose threads are listed when there are no search words.
+    pub folder: MailFolder,
+    /// Words a person typed, matched in addresses, names, subject and text. May be empty.
+    #[serde(default)]
+    pub search: String,
+    #[serde(default)]
+    pub offset: u32,
+    pub limit: u32,
+}
+
+/// Asks for one thread and all its emails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailThreadOf {
+    pub thread: i64,
+}
+
+/// One attachment as a message lists it: what it is called, its type and how many bytes.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailAttachment {
+    pub id: i64,
+    pub name: String,
+    pub mime_type: String,
+    pub size: u64,
+}
+
+/// One email in a thread.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailMessage {
+    pub id: i64,
+    pub folder: MailFolder,
+    pub from: MailParty,
+    #[serde(default)]
+    pub to: Vec<MailParty>,
+    #[serde(default)]
+    pub cc: Vec<MailParty>,
+    #[serde(default)]
+    pub bcc: Vec<MailParty>,
+    pub subject: String,
+    pub text: String,
+    /// In seconds since 1970 (UTC).
+    pub time: i64,
+    pub read: bool,
+    #[serde(default)]
+    pub attachments: Vec<MailAttachment>,
+}
+
+/// One thread with all its emails, oldest first.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailThreadFound {
+    pub id: i64,
+    pub subject: String,
+    pub people: Vec<MailParty>,
+    pub messages: Vec<MailMessage>,
+}
+
+/// Asks to mark threads read or unread.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailMarkReadOf {
+    pub threads: Vec<i64>,
+    pub read: bool,
+}
+
+/// Asks to delete threads, moving them to the provider's trash.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailDeleteOf {
+    pub threads: Vec<i64>,
+}
+
+/// One attachment to send: its name and its bytes, base64 encoded.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailOutAttachment {
+    pub name: String,
+    /// The bytes, base64 encoded.
+    pub bytes: String,
+}
+
+/// Asks to send an email. All its attachments together may take at most
+/// [`MOST_ATTACHMENT_BYTES`] bytes. It has no `Debug`, so that its words and addresses
+/// are never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailSendOf {
+    pub to: Vec<MailParty>,
+    #[serde(default)]
+    pub cc: Vec<MailParty>,
+    #[serde(default)]
+    pub bcc: Vec<MailParty>,
+    #[serde(default)]
+    pub subject: String,
+    pub text: String,
+    #[serde(default)]
+    pub attachments: Vec<MailOutAttachment>,
+    /// The email in Blank this replies to. At most one of `reply_to` and `forward`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<i64>,
+    /// The email in Blank this forwards. At most one of `reply_to` and `forward`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward: Option<i64>,
+}
+
+/// The thread an email was sent in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailSent {
+    pub thread: i64,
+}
+
+/// Asks for one attachment's bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailAttachmentOf {
+    pub attachment: i64,
+}
+
+/// One attachment's name, type and bytes. It has no `Debug`, so that the bytes are never
+/// printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailAttachmentFile {
+    pub name: String,
+    pub mime_type: String,
+    /// The bytes, base64 encoded.
+    pub bytes: String,
+}
