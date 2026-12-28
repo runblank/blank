@@ -462,6 +462,109 @@ impl Database {
         })
     }
 
+    /// Keeps one batch of changes and its place together in one transaction. The same
+    /// batch kept twice changes nothing. One email that cannot be kept is skipped and
+    /// logged by its provider id.
+    pub fn store_mail_batch(
+        &self,
+        person: &str,
+        batch: NewMailBatch,
+    ) -> impl Future<Output = anyhow::Result<MailBatchOutcome>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            let mut tx = db
+                .core()
+                .begin()
+                .await
+                .context("begin keeping a mail batch")?;
+            let pass = lock_account(&mut tx, &person).await?;
+            let mut affected: HashSet<i64> = HashSet::new();
+            let mut changed = false;
+            let mut stored = 0usize;
+            let mut skipped = 0usize;
+            for email in &batch.emails {
+                sqlx::query("SAVEPOINT blank_mail_email")
+                    .execute(&mut *tx)
+                    .await
+                    .context("mark one email's place")?;
+                match store_one(&mut tx, &person, email, pass).await {
+                    Ok((thread_id, old_thread, did_change)) => {
+                        sqlx::query("RELEASE SAVEPOINT blank_mail_email")
+                            .execute(&mut *tx)
+                            .await
+                            .context("keep one email's place")?;
+                        affected.insert(thread_id);
+                        if let Some(old) = old_thread
+                            && old != thread_id
+                        {
+                            affected.insert(old);
+                        }
+                        changed |= did_change;
+                        stored += 1;
+                    }
+                    Err(error) => {
+                        sqlx::query("ROLLBACK TO SAVEPOINT blank_mail_email")
+                            .execute(&mut *tx)
+                            .await
+                            .context("roll back one email")?;
+                        sqlx::query("RELEASE SAVEPOINT blank_mail_email")
+                            .execute(&mut *tx)
+                            .await
+                            .context("release one email's place")?;
+                        if has_database_error(&error) {
+                            tracing::warn!(
+                                provider_id = %clean(&email.provider_id),
+                                "an email could not be kept and was skipped"
+                            );
+                            skipped += 1;
+                        } else {
+                            return Err(error).context("keep an email");
+                        }
+                    }
+                }
+            }
+            let gone: Vec<String> = batch
+                .gone
+                .iter()
+                .map(|id| clean(id))
+                .filter(|id| !id.is_empty())
+                .collect();
+            if !gone.is_empty() {
+                let removed: Vec<(i64,)> = sqlx::query_as(
+                    "DELETE FROM blank_core.mail_messages \
+                          WHERE person = $1 AND provider_id = ANY($2) RETURNING thread_id",
+                )
+                .bind(&person)
+                .bind(&gone)
+                .fetch_all(&mut *tx)
+                .await
+                .context("remove the emails that are gone")?;
+                for (thread_id,) in removed {
+                    affected.insert(thread_id);
+                    changed = true;
+                }
+            }
+            refresh_threads(&mut tx, &person, &affected).await?;
+            let moved =
+                sqlx::query("UPDATE blank_core.mail_accounts SET place = $2 WHERE person = $1")
+                    .bind(&person)
+                    .bind(&batch.place)
+                    .execute(&mut *tx)
+                    .await
+                    .context("keep the batch's place")?;
+            if moved.rows_affected() == 0 {
+                anyhow::bail!("there is no mailbox for this person");
+            }
+            tx.commit().await.context("commit keeping the mail batch")?;
+            Ok(MailBatchOutcome {
+                changed,
+                stored,
+                skipped,
+            })
+        })
+    }
+
     /// Keeps an email this person just sent, in its thread, and answers that thread's id.
     pub fn store_sent_mail(
         &self,
@@ -542,6 +645,15 @@ fn clean_parties(parties: &[MailParty]) -> Vec<MailParty> {
         .map(clean_party)
         .filter(|party| !party.address.is_empty())
         .collect()
+}
+
+fn has_database_error(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<sqlx::Error>(),
+            Some(sqlx::Error::Database(_))
+        )
+    })
 }
 
 async fn lock_account(tx: &mut Transaction<'_, Postgres>, person: &str) -> anyhow::Result<i64> {
