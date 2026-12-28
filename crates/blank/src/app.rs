@@ -5461,9 +5461,20 @@ impl Render for BlankWindow {
             Some(Mailbox::Connected { .. }) => open.view.clone().into_any_element(),
             Some(Mailbox::None) | None => open.connect.clone().into_any_element(),
         });
-        // A first run has no tabs to leave Email by, so it gets a link back.
+        // The connect screen leads back as Settings does. A mailbox needs that only in a first
+        // run, which has no tabs to leave it by.
+        let mailbox_shown = self.mail.as_ref().is_some_and(|open| match &mailbox {
+            Some(Mailbox::Connected { standing, .. }) => {
+                *standing != MailStanding::Refused || !open.connecting_again
+            }
+            Some(Mailbox::None) | None => false,
+        });
+        let back = match first_run_step {
+            Some(_) => "Back".to_string(),
+            None => self.place_title(),
+        };
         let mail = mail.map(|view| {
-            if first_run_step.is_none() {
+            if first_run_step.is_none() && mailbox_shown {
                 return view;
             }
             div()
@@ -5473,7 +5484,7 @@ impl Render for BlankWindow {
                 .min_h_0()
                 .child(
                     div().flex().flex_none().pt(px(16.0)).px(px(26.0)).child(
-                        BackLink::new("mail-back", "Back")
+                        BackLink::new("mail-back", back)
                             .on_click(cx.listener(|this, _, _, cx| this.close_mail(cx))),
                     ),
                 )
