@@ -48,6 +48,9 @@ pub struct Sheet {
     /// Buttons for the steps a person takes with this thing.
     #[serde(default)]
     pub actions: Vec<ActionButton>,
+    /// The addresses whose emails this record shows.
+    #[serde(default)]
+    pub emails: Vec<String>,
     /// How the record's parts are arranged, when the workspace says.
     #[serde(default)]
     pub layout: Option<SheetLayout>,
@@ -92,6 +95,8 @@ pub enum SheetPartKind {
     Group,
     /// The record's action buttons.
     Actions,
+    /// The person's emails with the record's addresses.
+    Emails,
     /// What happened to the thing.
     History,
     /// The words captured about it.
@@ -160,6 +165,7 @@ impl SheetPart {
             SheetPartKind::Fields => "fields",
             SheetPartKind::Group => "group",
             SheetPartKind::Actions => "actions",
+            SheetPartKind::Emails => "emails",
             SheetPartKind::History => "history",
             SheetPartKind::Memory => "memory",
         }
@@ -176,6 +182,7 @@ impl SheetPart {
             "fields" => SheetPartKind::Fields,
             "group" => SheetPartKind::Group,
             "actions" => SheetPartKind::Actions,
+            "emails" => SheetPartKind::Emails,
             "history" => SheetPartKind::History,
             "memory" => SheetPartKind::Memory,
             _ => return None,
@@ -430,6 +437,27 @@ impl Sheet {
                 .collect(),
             _ => Vec::new(),
         };
+        let emails = match built.get("emails") {
+            Some(serde_json::Value::Array(items)) => {
+                let mut emails: Vec<String> = Vec::new();
+                for item in items {
+                    let serde_json::Value::String(email) = item else {
+                        continue;
+                    };
+                    let email = email.trim().to_string();
+                    if email.is_empty()
+                        || emails
+                            .iter()
+                            .any(|known| known.eq_ignore_ascii_case(&email))
+                    {
+                        continue;
+                    }
+                    emails.push(email);
+                }
+                emails
+            }
+            _ => Vec::new(),
+        };
         let layout = built.get("layout").and_then(SheetLayout::from_value);
         Some(Sheet {
             title,
@@ -439,6 +467,7 @@ impl Sheet {
             groups,
             blocks,
             actions,
+            emails,
             layout,
             memory: Vec::new(),
         })
@@ -553,6 +582,7 @@ mod tests {
                 ],
                 blocks: Vec::new(),
                 actions: Vec::new(),
+                emails: Vec::new(),
                 layout: None,
                 memory: Vec::new(),
             })
@@ -607,6 +637,58 @@ mod tests {
                         choices: Vec::new(),
                     }),
                     missing: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sheet_reads_emails_and_email_actions_leniently() {
+        let built = r#"{
+            "title": "One customer",
+            "emails": [" Sam@Example.com ", "", 7, "sam@example.com", "other@example.com", null],
+            "actions": [
+                {"label": "Send email", "email": {"to": [" sam@example.com ", "", 4], "subject": "Hi", "text": "There"}, "ask": [{"name": "x", "label": "X"}]},
+                {"label": "Broken", "email": {"to": "not a list", "subject": 3, "text": true}},
+                {"label": "Mark paid", "act": "mark_paid"},
+                {"label": "Neither"},
+                {"label": "No object", "email": "x"}
+            ],
+            "layout": [[{"part": "fields"}], [{"part": "emails"}]]
+        }"#;
+        let sheet = Sheet::from_json(built).unwrap();
+        assert_eq!(
+            sheet.emails,
+            vec![
+                "Sam@Example.com".to_string(),
+                "other@example.com".to_string()
+            ]
+        );
+        assert_eq!(sheet.layout.unwrap().rows[1][0].kind, SheetPartKind::Emails);
+        assert_eq!(
+            sheet.actions,
+            vec![
+                ActionButton {
+                    label: "Send email".to_string(),
+                    act: String::new(),
+                    email: Some(crate::ActionEmail {
+                        to: vec!["sam@example.com".to_string()],
+                        subject: "Hi".to_string(),
+                        text: "There".to_string(),
+                    }),
+                    ask: Vec::new(),
+                },
+                ActionButton {
+                    label: "Broken".to_string(),
+                    act: String::new(),
+                    email: Some(crate::ActionEmail::default()),
+                    ask: Vec::new(),
+                },
+                ActionButton {
+                    label: "Mark paid".to_string(),
+                    act: "mark_paid".to_string(),
+                    email: None,
+                    ask: Vec::new(),
                 },
             ]
         );
