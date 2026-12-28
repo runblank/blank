@@ -213,6 +213,8 @@ pub struct Store {
     /// Whether the person using Blank is the workspace's admin, as the server last said.
     /// True until it says otherwise.
     admin: bool,
+    /// How the person's mailbox stands, as the server last said.
+    pub(crate) mail_state: crate::store_mail::MailState,
     /// How signing in to Blank stands, as the server last said. Missing reads as not asked.
     pub(crate) account: AccountStanding,
     /// The attempt to sign in that is under way.
@@ -888,6 +890,7 @@ impl Store {
         self.end_followed_page();
         self.ai_allowed = true;
         self.admin = true;
+        self.mail_state.clear();
         self.lists.clear();
         self.pages.clear();
         self.today.clear();
@@ -1167,6 +1170,7 @@ impl Store {
             page_blocked: false,
             ai_allowed: true,
             admin: true,
+            mail_state: crate::store_mail::MailState::default(),
             account: AccountStanding::NotAsked,
             sign_in_attempt: None,
             sign_in_problem: None,
@@ -1402,8 +1406,7 @@ impl Store {
                 self.read(cx)
             }
             Notice::Picture(asked) => self.draw_picture(*asked, cx),
-            // Nothing shows mail yet.
-            Notice::Mail(_) => {}
+            Notice::Mail(mailbox) => self.mail_changed(*mailbox, cx),
         }
     }
 
@@ -1476,6 +1479,7 @@ impl Store {
         self.end_followed_page();
         self.ai_allowed = true;
         self.admin = true;
+        self.mail_state.clear();
         let was_signing_in = self.sign_in_attempt.is_some();
         self.give_up_sign_in();
         if was_signing_in {
@@ -1535,7 +1539,7 @@ impl Store {
     }
 
     /// The connection, while the server has the workspace open.
-    fn open_link(&self) -> Option<&Connection> {
+    pub(crate) fn open_link(&self) -> Option<&Connection> {
         self.link.as_ref().filter(|_| self.ready)
     }
 
@@ -1552,6 +1556,7 @@ impl Store {
         let Some(link) = self.open_link().cloned() else {
             return;
         };
+        self.read_mail(cx);
         // All three are asked at once, and the server works on them side by side.
         let lists = link.call::<call::Lists>(Nothing {});
         let today = link.call::<call::Today>(Nothing {});
@@ -3231,6 +3236,7 @@ impl Store {
         self.sign_in_muted = false;
         self.signing_out = None;
         self.account = AccountStanding::NotAsked;
+        self.mail_state.clear();
         self.following.clear();
         self.conversation = None;
         self.generation += 1;
