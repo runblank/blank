@@ -5,9 +5,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use blank_protocol::{MailMarkReadOf, MailMessage, MailThreadFound, MailThreadOf, Mailbox};
+use blank_protocol::{
+    MailDeleteOf, MailKind, MailMarkReadOf, MailMessage, MailThreadFound, MailThreadOf, Mailbox,
+};
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{Button, TextStyles, Toast, ToastHolder, ToastTone, TooltipExt, icons};
 use gpui::{
     App, Context, Entity, EventEmitter, IntoElement, Render, ScrollHandle, Subscription, Window,
     div, prelude::*, px,
@@ -70,11 +72,17 @@ pub struct MailThreadView {
     observation: Option<Subscription>,
     /// Where the thread's emails are scrolled.
     scroll: ScrollHandle,
+    /// The short messages shown above the thread's content.
+    toasts: Entity<ToastHolder>,
+    /// The next number for a toast.
+    next_toast: u64,
+    /// Whether the shown thread is being moved to the trash.
+    deleting: bool,
 }
 
 impl MailThreadView {
     /// A thread view that shows nothing yet.
-    pub fn new(_cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             store: None,
             preview_mailbox: None,
@@ -86,6 +94,9 @@ impl MailThreadView {
             marked_read: HashSet::new(),
             observation: None,
             scroll: ScrollHandle::new(),
+            toasts: cx.new(ToastHolder::new),
+            next_toast: 0,
+            deleting: false,
         }
     }
 
@@ -153,6 +164,71 @@ impl MailThreadView {
             message.recipients_expanded = !message.recipients_expanded;
             cx.notify();
         }
+    }
+
+    /// Shows one short line above the thread's content.
+    fn say(&mut self, words: &str, tone: ToastTone, cx: &mut Context<Self>) {
+        let id = self.next_toast;
+        self.next_toast = self.next_toast.wrapping_add(1);
+        self.toasts.update(cx, |holder, cx| {
+            holder.push(Toast::new(id, words).tone(tone), cx)
+        });
+    }
+
+    /// Moves the shown thread to the provider's trash.
+    fn delete(&mut self, cx: &mut Context<Self>) {
+        if self.deleting {
+            return;
+        }
+        let Some(id) = self.thread_id else {
+            return;
+        };
+        let kind = match self.mailbox(cx) {
+            Some(Mailbox::Connected { kind, .. }) => kind,
+            _ => {
+                self.say("Couldn't delete this. Try again.", ToastTone::Bad, cx);
+                return;
+            }
+        };
+        let Some(store) = self.store.clone() else {
+            self.say("Couldn't delete this. Try again.", ToastTone::Bad, cx);
+            return;
+        };
+        let Some(asked) = store
+            .read(cx)
+            .mail_delete(MailDeleteOf { threads: vec![id] }, cx)
+        else {
+            self.say("Couldn't delete this. Try again.", ToastTone::Bad, cx);
+            return;
+        };
+        self.deleting = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |this, cx| {
+                this.deleting = false;
+                match result {
+                    Ok(_) => {
+                        let words = match kind {
+                            MailKind::Gmail => "Moved to Gmail's trash.",
+                            MailKind::Outlook => "Moved to Outlook's trash.",
+                        };
+                        this.thread_id = None;
+                        this.thread = None;
+                        this.asking = None;
+                        this.load_seq += 1;
+                        this.say(words, ToastTone::Good, cx);
+                        cx.emit(MailThreadEvent::Deleted);
+                    }
+                    Err(_) => {
+                        this.say("Couldn't delete this. Try again.", ToastTone::Bad, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Reads the thread with `id` from the server.
@@ -352,7 +428,10 @@ impl Render for MailThreadView {
                 div()
                     .flex()
                     .flex_none()
+                    .flex_row()
                     .items_center()
+                    .justify_between()
+                    .gap(px(16.0))
                     .h(px(54.0))
                     .px(px(26.0))
                     .border_b_1()
@@ -364,7 +443,21 @@ impl Render for MailThreadView {
                             .text_title()
                             .text_color(colors.ink)
                             .child(subject),
-                    ),
+                    )
+                    .when(self.thread.is_some(), |this| {
+                        let delete = Button::new("mail-thread-delete", "")
+                            .quiet()
+                            .icon_only(icons::TRASH_2)
+                            .disabled(self.deleting)
+                            .on_click(cx.listener(|this, _, _, cx| this.delete(cx)));
+                        this.child(
+                            div()
+                                .id("mail-thread-delete-tip")
+                                .flex_none()
+                                .with_tooltip("Delete")
+                                .child(delete),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -374,15 +467,32 @@ impl Render for MailThreadView {
                     .min_h_0()
                     .child(
                         div()
-                            .id(("mail-thread-scroll", entity))
+                            .relative()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .child(content),
+                            .child(
+                                div()
+                                    .id(("mail-thread-scroll", entity))
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .child(content),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(16.0))
+                                    .left(px(16.0))
+                                    .right(px(16.0))
+                                    .child(self.toasts.clone()),
+                            ),
                     )
                     .child(
                         div()
