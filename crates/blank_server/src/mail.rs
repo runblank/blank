@@ -403,8 +403,8 @@ async fn tell_mail(shared: &Shared, login: &str, db: &Database, account: &MailAc
     }
 }
 
-/// How long the first wait for a change lets the provider go without answering.
-const WAIT_STEP: Duration = Duration::from_secs(30);
+/// How long a provider may wait for a change before Blank looks at the mailbox again.
+const WAIT_STEP: Duration = Duration::from_secs(5 * 60);
 
 /// How long to wait before trying an unreachable mailbox again.
 const INITIAL_BACKOFF: Duration = Duration::from_secs(5);
