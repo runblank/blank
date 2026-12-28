@@ -573,7 +573,8 @@ impl Provider for Gmail {
         Box::pin(async move { self.mark_read_at(&ids, read).await })
     }
 
-    fn attachment(&self, _fetch: &Place) -> BoxFuture<'_, Result<Vec<u8>, Error>> {
-        Box::pin(async { Err(Error::Other("Gmail attachments are not ready".to_string())) })
+    fn attachment(&self, fetch: &Place) -> BoxFuture<'_, Result<Vec<u8>, Error>> {
+        let fetch = fetch.clone();
+        Box::pin(async move { self.attachment_at(&fetch).await })
     }
 }

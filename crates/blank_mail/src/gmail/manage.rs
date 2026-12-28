@@ -1,11 +1,49 @@
 //! Moving Gmail messages to its trash and marking them read.
 
 use async_imap::imap_proto::NameAttribute;
+use mail_parser::MessageParser;
 
+use super::read::fetch_body;
 use super::{Gmail, ImapSession, find_special, map_imap, search_uids, select_all};
-use crate::Error;
+use crate::{Error, Place};
+
+#[derive(serde::Deserialize)]
+struct AttachmentPlace {
+    uidvalidity: u32,
+    uid: u32,
+    msgid: u64,
+    part: u32,
+}
 
 impl Gmail {
+    pub(super) async fn attachment_at(&self, fetch: &Place) -> Result<Vec<u8>, Error> {
+        let place: AttachmentPlace =
+            serde_json::from_value(fetch.0.clone()).map_err(|_| Error::PlaceTooOld)?;
+        let mut session = self.connect_imap().await?;
+        let selected = select_all(&mut session).await?;
+        let uid = if selected.uidvalidity == place.uidvalidity && place.uid != 0 {
+            place.uid
+        } else {
+            uid_of_msgid(&mut session, &place.msgid.to_string())
+                .await?
+                .ok_or_else(|| {
+                    Error::Other("the attachment is no longer in the mailbox".to_string())
+                })?
+        };
+        let raw = fetch_body(&mut session, uid)
+            .await?
+            .ok_or_else(|| Error::Other("the attachment could not be read".to_string()))?;
+        let _ = session.logout().await;
+        let message = MessageParser::new()
+            .parse(&raw)
+            .ok_or_else(|| Error::Other("the email could not be read".to_string()))?;
+        let part = message
+            .attachments()
+            .find(|part| part.id() == place.part)
+            .ok_or_else(|| Error::Other("the attachment is no longer in the email".to_string()))?;
+        Ok(part.decoded().into_owned())
+    }
+
     pub(super) async fn trash_at(&self, ids: &[String]) -> Result<(), Error> {
         let mut session = self.connect_imap().await?;
         let _ = select_all(&mut session).await?;
