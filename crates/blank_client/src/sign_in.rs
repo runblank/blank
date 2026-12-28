@@ -183,6 +183,9 @@ pub struct Catcher {
     listener: TcpListener,
     address: String,
     stop: Arc<AtomicBool>,
+    path: &'static str,
+    success: &'static str,
+    failure: &'static str,
 }
 
 /// Ends a catcher's wait early from another thread. Cheap to clone.
@@ -213,10 +216,37 @@ impl Catcher {
             listener,
             address,
             stop: Arc::new(AtomicBool::new(false)),
+            path: "/callback",
+            success: SUCCESS_WORDS,
+            failure: FAILED_WORDS,
         })
     }
 
-    /// The address the browser comes back to: `http://127.0.0.1:<port>/callback`.
+    /// Starts listening on `127.0.0.1`, on a port the system picks, for a sign-in that comes
+    /// back to `http://localhost:<port>` and whose page says `words`.
+    pub fn start_localhost(words: &'static str) -> anyhow::Result<Catcher> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).context("listen for the sign-in")?;
+        let port = listener
+            .local_addr()
+            .context("find the sign-in listener's port")?
+            .port();
+        listener
+            .set_nonblocking(true)
+            .context("watch for the sign-in")?;
+        let address = format!("http://localhost:{port}");
+        tracing::info!(port, "the localhost catcher listens");
+        Ok(Catcher {
+            listener,
+            address,
+            stop: Arc::new(AtomicBool::new(false)),
+            path: "/",
+            success: words,
+            failure: words,
+        })
+    }
+
+    /// The address the browser comes back to: `http://127.0.0.1:<port>/callback`, or
+    /// `http://localhost:<port>` when started for a localhost sign-in.
     pub fn address(&self) -> &str {
         &self.address
     }
@@ -236,7 +266,8 @@ impl Catcher {
             }
             match self.listener.accept() {
                 Ok((mut stream, _)) => {
-                    if let Some(result) = answer(&mut stream) {
+                    if let Some(result) = answer(&mut stream, self.path, self.success, self.failure)
+                    {
                         return result;
                     }
                 }
@@ -336,7 +367,12 @@ impl CameBack {
 }
 
 /// Answers one request from the browser. `None` keeps waiting; `Some` ends the wait.
-fn answer(stream: &mut TcpStream) -> Option<Option<Callback>> {
+fn answer(
+    stream: &mut TcpStream,
+    expected: &str,
+    success: &str,
+    failure: &str,
+) -> Option<Option<Callback>> {
     let Some((method, target)) = read_request(stream) else {
         respond(stream, "400 Bad Request", "text/plain", "Bad request.");
         return None;
@@ -346,16 +382,16 @@ fn answer(stream: &mut TcpStream) -> Option<Option<Callback>> {
         return None;
     }
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
-    if path != "/callback" {
+    if path != expected {
         respond(stream, "404 Not Found", "text/plain", "Not found.");
         return None;
     }
     if let (Some(code), Some(state)) = (query_value(query, "code"), query_value(query, "state")) {
-        respond(stream, "200 OK", "text/html", &page(SUCCESS_WORDS));
+        respond(stream, "200 OK", "text/html", &page(success));
         return Some(Some(Callback { code, state }));
     }
     if query_value(query, "error").is_some() {
-        respond(stream, "200 OK", "text/html", &page(FAILED_WORDS));
+        respond(stream, "200 OK", "text/html", &page(failure));
         return Some(None);
     }
     respond(stream, "400 Bad Request", "text/plain", "Bad request.");
@@ -482,5 +518,27 @@ mod tests {
         give_up.give_up();
         assert!(waiting.join().unwrap().is_none());
         TcpListener::bind(("127.0.0.1", port)).unwrap();
+    }
+
+    #[test]
+    fn the_localhost_catcher_answers_at_the_root_with_its_words() {
+        let catcher = Catcher::start_localhost("You can go back to Blank.").unwrap();
+        let address = catcher.address().to_string();
+        assert!(address.starts_with("http://localhost:"));
+        let port: u16 = address
+            .rsplit_once(':')
+            .and_then(|(_, port)| port.parse().ok())
+            .unwrap();
+        let waiting = std::thread::spawn(move || catcher.wait());
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .write_all(b"GET /?code=a%2Fb&state=xyz HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.contains("You can go back to Blank."));
+        let callback = waiting.join().unwrap().unwrap();
+        assert_eq!(callback.code, "a/b");
+        assert_eq!(callback.state, "xyz");
     }
 }
