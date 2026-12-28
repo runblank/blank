@@ -462,6 +462,90 @@ impl Database {
         })
     }
 
+    /// Marks a person's threads read or unread, and answers whether any email changed.
+    pub fn mail_mark_read(
+        &self,
+        person: &str,
+        threads: Vec<i64>,
+        read: bool,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            if threads.is_empty() {
+                return Ok(false);
+            }
+            let mut tx = db
+                .core()
+                .begin()
+                .await
+                .context("begin marking the threads")?;
+            sqlx::query(
+                "UPDATE blank_core.mail_messages SET read = $3 \
+                  WHERE person = $1 AND thread_id = ANY($2)",
+            )
+            .bind(&person)
+            .bind(&threads)
+            .bind(read)
+            .execute(&mut *tx)
+            .await
+            .context("mark the threads")?;
+            let affected: HashSet<i64> = threads.into_iter().collect();
+            refresh_threads(&mut tx, &person, &affected).await?;
+            tx.commit().await.context("commit marking the threads")?;
+            Ok(true)
+        })
+    }
+
+    /// Deletes a person's threads and their emails, and answers whether any thread went.
+    pub fn mail_delete(
+        &self,
+        person: &str,
+        threads: Vec<i64>,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            if threads.is_empty() {
+                return Ok(false);
+            }
+            let done = sqlx::query(
+                "DELETE FROM blank_core.mail_threads WHERE person = $1 AND id = ANY($2)",
+            )
+            .bind(&person)
+            .bind(&threads)
+            .execute(db.core())
+            .await
+            .context("delete the threads")?;
+            Ok(done.rows_affected() > 0)
+        })
+    }
+
+    /// The provider ids of every email in these threads of this person.
+    pub fn mail_message_provider_ids(
+        &self,
+        person: &str,
+        threads: Vec<i64>,
+    ) -> impl Future<Output = anyhow::Result<Vec<String>>> + Send + 'static {
+        let db = self.clone();
+        let person = person.to_string();
+        self.run(async move {
+            if threads.is_empty() {
+                return Ok(Vec::new());
+            }
+            let ids: Vec<String> = sqlx::query_scalar(
+                "SELECT provider_id FROM blank_core.mail_messages \
+                  WHERE person = $1 AND thread_id = ANY($2) ORDER BY time ASC, id ASC",
+            )
+            .bind(&person)
+            .bind(&threads)
+            .fetch_all(db.core())
+            .await
+            .context("read the provider ids of the threads")?;
+            Ok(ids)
+        })
+    }
+
     /// One person's thread with all its emails, oldest first. `None` when the person has
     /// no such thread, whoever it belongs to.
     pub fn mail_thread(
