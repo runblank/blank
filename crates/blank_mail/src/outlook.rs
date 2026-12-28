@@ -677,6 +677,9 @@ impl Outlook {
         }
         .await;
         if let Err(error) = sent {
+            if matches!(error, Error::MaybeSent) {
+                return Err(error);
+            }
             let _ = self.delete_draft(&draft.id).await;
             return Err(error);
         }
@@ -877,13 +880,73 @@ impl Outlook {
     /// Sends a draft, which moves its copy to Sent Items.
     async fn send_draft(&self, draft_id: &str) -> Result<(), Error> {
         let url = self.message_url(draft_id, "/send");
-        let response = self
-            .graph(Method::POST, &url, &[("Prefer", PREFER_ID)], None)
-            .await?;
-        if !response.status().is_success() {
-            return Err(answer_error(response.status()));
+        let mut refreshed = false;
+        let mut throttles = 0;
+        loop {
+            let token = self.access_token(refreshed).await?;
+            let sent = self
+                .http
+                .post(&url)
+                .bearer_auth(&token)
+                .header("Prefer", PREFER_ID)
+                .send()
+                .await;
+            let response = match sent {
+                Ok(response) => response,
+                Err(error) if error.is_connect() => return Err(Error::Unreachable),
+                Err(_) => return self.after_send_lost(draft_id, Error::Unreachable).await,
+            };
+            let status = response.status();
+            if status == StatusCode::UNAUTHORIZED && !refreshed {
+                refreshed = true;
+                continue;
+            }
+            if status == StatusCode::TOO_MANY_REQUESTS && throttles < 4 {
+                let wait = retry_after(response.headers()).unwrap_or(1);
+                tokio::time::sleep(Duration::from_secs(wait.min(300))).await;
+                throttles += 1;
+                continue;
+            }
+            if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+                return Err(Error::Refused);
+            }
+            if status.is_server_error() {
+                return self.after_send_lost(draft_id, answer_error(status)).await;
+            }
+            if !status.is_success() {
+                return Err(answer_error(status));
+            }
+            return Ok(());
         }
-        Ok(())
+    }
+
+    /// When a send's answer was lost, asks whether the draft is still a draft. A draft
+    /// still there was not sent and is taken away. One that is gone was sent. When nobody
+    /// answers, it may have been sent and must be neither deleted nor sent again.
+    async fn after_send_lost(&self, draft_id: &str, not_sent: Error) -> Result<(), Error> {
+        match self.draft_still_draft(draft_id).await {
+            Some(true) => Err(not_sent),
+            Some(false) => Ok(()),
+            None => Err(Error::MaybeSent),
+        }
+    }
+
+    /// Whether the message with this id is still a draft, when Microsoft answers.
+    async fn draft_still_draft(&self, draft_id: &str) -> Option<bool> {
+        let url = format!(
+            "{}?{}",
+            self.message_url(draft_id, ""),
+            query_pairs(&[("$select", "id,isDraft")])
+        );
+        let response = self
+            .graph(Method::GET, &url, &[("Prefer", PREFER_ID)], None)
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let document: serde_json::Value = response.json().await.ok()?;
+        document.get("isDraft").and_then(|value| value.as_bool())
     }
 
     /// Removes a draft that will not be sent.
