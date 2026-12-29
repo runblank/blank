@@ -585,6 +585,10 @@ pub struct CalendarView {
     loading_more: Option<String>,
     /// What the items and the grid are doing as they move between drawings.
     motion: CalendarMotion,
+    /// Where the dragged item was pressed, counted from its top left corner.
+    drag_grip: Point<Pixels>,
+    /// The top left corner of the dragged item as it hangs on the pointer.
+    drag_origin: Option<Point<Pixels>>,
 }
 
 /// What the calendar's items and grid are doing as they move between drawings.
@@ -599,6 +603,14 @@ struct CalendarMotion {
     /// Turns made by clicking, each with the side its days come from.
     turns: u64,
     from: Option<motion::Side>,
+    /// The item flying home from a dragged place, while it is drawn.
+    flying: RefCell<Option<Flight>>,
+}
+
+/// An item starting from a point in the window and gliding home.
+struct Flight {
+    key: u64,
+    from: Point<Pixels>,
 }
 
 impl CalendarMotion {
@@ -635,6 +647,16 @@ impl CalendarMotion {
         }
     }
 
+    /// Takes the flight for `key` when this is the item it belongs to.
+    fn take_flight(&self, key: u64) -> Option<Point<Pixels>> {
+        let mut flying = self.flying.borrow_mut();
+        if flying.as_ref().is_some_and(|flight| flight.key == key) {
+            flying.take().map(|flight| flight.from)
+        } else {
+            None
+        }
+    }
+
     /// Notes a turn made by a click toward `delta`, positive for later.
     fn turned(&mut self, delta: i32) {
         self.turns = self.turns.wrapping_add(1);
@@ -644,6 +666,14 @@ impl CalendarMotion {
             motion::Side::Right
         });
     }
+}
+
+/// A stable key for one table row's calendar item.
+fn json_key(row: &Json) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    0u8.hash(&mut hasher);
+    row.to_string().hash(&mut hasher);
+    hasher.finish()
 }
 
 /// A stable key for one item of the calendar.
@@ -701,6 +731,8 @@ impl CalendarView {
             list_days: None,
             loading_more: None,
             motion: CalendarMotion::default(),
+            drag_grip: Point::default(),
+            drag_origin: None,
         }
     }
 
@@ -1128,6 +1160,11 @@ impl EventEmitter<CalendarEvent> for CalendarView {}
 impl Render for CalendarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.dragging.is_some() && !cx.has_active_drag() {
+            if let (Some(row), Some(from)) = (&self.dragging, self.drag_origin) {
+                let key = json_key(row);
+                self.motion.entering.remove(&key);
+                *self.motion.flying.borrow_mut() = Some(Flight { key, from });
+            }
             self.dragging = None;
             self.drag_hover = None;
             self.drag_bar = None;
@@ -1479,6 +1516,9 @@ impl Render for CalendarView {
                             let sheet = item_sheet(&entry.item);
                             let movable = self.move_enabled && entry.item.row.is_some();
                             let faint = self.dragging.is_some() && self.dragging == entry.item.row;
+                            if faint {
+                                continue;
+                            }
                             let item_scene = self.scene.clone();
                             let item_row = entry.item.row.as_ref().map(|row| row.to_string());
                             let item_day = day_text(day);
@@ -1533,11 +1573,14 @@ impl Render for CalendarView {
                                     })
                                     .child(block.cursor_grab().on_drag(
                                         drag,
-                                        move |drag: &CalendarDrag, _, window, cx| {
+                                        move |drag: &CalendarDrag, offset, window, cx| {
                                             let _ = entity.update(cx, |this, cx| {
                                                 this.dragging = Some(drag.row.clone());
                                                 this.drag_hover = Some(drag.day.get());
                                                 this.drag_bar = None;
+                                                this.drag_grip = offset;
+                                                this.drag_origin =
+                                                    Some(window.mouse_position() - offset);
                                                 window.focus(&this.focus_handle, cx);
                                                 cx.notify();
                                             });
@@ -1560,27 +1603,31 @@ impl Render for CalendarView {
                                 block.into_any_element()
                             };
                             let key = entry_key(entry);
-                            let content: AnyElement =
-                                if let Some(generation) = self.motion.entering.get(&key) {
-                                    motion::Appear::new(
-                                        (
-                                            gpui::ElementId::from(("calendar-item-appear", key)),
-                                            generation.to_string(),
-                                        ),
-                                        div().flex_none().w_full().min_w_0().child(element),
-                                    )
-                                    .duration(motion::QUICK)
-                                    .into_any_element()
-                                } else {
-                                    element
-                                };
-                            list = list.child(
-                                space
-                                    .glide(("calendar-item-glide", key), content)
-                                    .ground(colors.bg)
-                                    .ground_radius(px(4.0))
-                                    .skip(snap),
-                            );
+                            let flight = self.motion.take_flight(key);
+                            let content: AnyElement = if flight.is_none()
+                                && let Some(generation) = self.motion.entering.get(&key)
+                            {
+                                motion::Appear::new(
+                                    (
+                                        gpui::ElementId::from(("calendar-item-appear", key)),
+                                        generation.to_string(),
+                                    ),
+                                    div().flex_none().w_full().min_w_0().child(element),
+                                )
+                                .duration(motion::QUICK)
+                                .into_any_element()
+                            } else {
+                                element
+                            };
+                            let mut glided = space
+                                .glide(("calendar-item-glide", key), content)
+                                .ground(colors.bg)
+                                .ground_radius(px(4.0))
+                                .skip(snap);
+                            if let Some(from) = flight {
+                                glided = glided.from(from);
+                            }
+                            list = list.child(glided);
                         }
                         if more > 0 {
                             let words = if list_mode {
@@ -1605,6 +1652,11 @@ impl Render for CalendarView {
                     if self.move_enabled {
                         cell =
                             cell.on_drop(cx.listener(move |this, drag: &CalendarDrag, _, cx| {
+                                if let Some(from) = this.drag_origin {
+                                    let key = json_key(&drag.row);
+                                    this.motion.entering.remove(&key);
+                                    *this.motion.flying.borrow_mut() = Some(Flight { key, from });
+                                }
                                 if let Some(first) = drag.moved_first_day(day) {
                                     cx.emit(CalendarEvent::Moved {
                                         row: drag.row.clone(),
@@ -1661,6 +1713,7 @@ impl Render for CalendarView {
                             else {
                                 return;
                             };
+                            this.drag_origin = Some(event.event.position - this.drag_grip);
                             let bar = drag.bar.then_some((drag.day.get(), drag.start, drag.end));
                             if this.drag_hover != Some(day) || this.drag_bar != bar {
                                 this.drag_hover = Some(day);
@@ -1689,6 +1742,9 @@ impl Render for CalendarView {
                     let width = (piece.last - piece.first + 1) as f32 / 7.0;
                     let movable = self.move_enabled && entry.item.row.is_some();
                     let faint = self.dragging.is_some() && self.dragging == entry.item.row;
+                    if faint {
+                        continue;
+                    }
                     let mut face = bar_block(
                         &entry.item.name,
                         &entry.item.detail,
@@ -1774,6 +1830,8 @@ impl Render for CalendarView {
                                         this.dragging = Some(drag.row.clone());
                                         this.drag_hover = Some(taken);
                                         this.drag_bar = Some((taken, drag.start, drag.end));
+                                        this.drag_grip = offset;
+                                        this.drag_origin = Some(window.mouse_position() - offset);
                                         window.focus(&this.focus_handle, cx);
                                         cx.notify();
                                     });
@@ -1800,27 +1858,31 @@ impl Render for CalendarView {
                         piece.week.hash(&mut hasher);
                         hasher.finish()
                     };
-                    let content: AnyElement =
-                        if let Some(generation) = self.motion.entering.get(&bar_key) {
-                            motion::Appear::new(
-                                (
-                                    gpui::ElementId::from(("calendar-bar-appear", bar_key)),
-                                    generation.to_string(),
-                                ),
-                                slot,
-                            )
-                            .duration(motion::QUICK)
-                            .into_any_element()
-                        } else {
-                            slot.into_any_element()
-                        };
-                    overlay = overlay.child(
-                        bar_space
-                            .glide(("calendar-bar-glide", bar_key), content)
-                            .ground(colors.bg)
-                            .ground_radius(px(4.0))
-                            .skip(snap),
-                    );
+                    let flight = self.motion.take_flight(entry_key(entry));
+                    let content: AnyElement = if flight.is_none()
+                        && let Some(generation) = self.motion.entering.get(&bar_key)
+                    {
+                        motion::Appear::new(
+                            (
+                                gpui::ElementId::from(("calendar-bar-appear", bar_key)),
+                                generation.to_string(),
+                            ),
+                            slot,
+                        )
+                        .duration(motion::QUICK)
+                        .into_any_element()
+                    } else {
+                        slot.into_any_element()
+                    };
+                    let mut glided = bar_space
+                        .glide(("calendar-bar-glide", bar_key), content)
+                        .ground(colors.bg)
+                        .ground_radius(px(4.0))
+                        .skip(snap);
+                    if let Some(from) = flight {
+                        glided = glided.from(from);
+                    }
+                    overlay = overlay.child(glided);
                 }
                 let overlay = bar_space.frame(point(px(0.0), px(0.0)), overlay);
                 row = row.child(overlay);
