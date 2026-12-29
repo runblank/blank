@@ -641,7 +641,19 @@ impl CalendarMotion {
         }
         self.snap = false;
         self.entering.retain(|key, _| after.contains_key(key));
+        let flying = self.flying.borrow();
+        let flying_key = flying.as_ref().map(|flight| flight.key);
+        if let Some(flight) = flying.as_ref()
+            && !after.contains_key(&flight.key)
+        {
+            drop(flying);
+            self.flying.borrow_mut().take();
+        }
         for key in fresh {
+            if Some(key) == flying_key {
+                self.entering.remove(&key);
+                continue;
+            }
             self.next = self.next.wrapping_add(1);
             self.entering.insert(key, self.next);
         }
