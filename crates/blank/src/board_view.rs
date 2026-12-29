@@ -316,6 +316,12 @@ pub struct BoardView {
     cards_motion: BoardMotion,
 }
 
+/// A card starting from a point in the window and gliding home.
+struct Flight {
+    key: u64,
+    from: Point<Pixels>,
+}
+
 /// What the board's cards are doing as they move between drawings.
 #[derive(Default)]
 struct BoardMotion {
@@ -325,6 +331,10 @@ struct BoardMotion {
     next: u64,
     /// Whether the next drawing puts every card straight at its place.
     snap: bool,
+    /// The card flying home from a dragged place, while it is drawn.
+    flying: RefCell<Option<Flight>>,
+    /// Where each card was last drawn, by its key.
+    places: Rc<RefCell<HashMap<u64, Point<Pixels>>>>,
 }
 
 impl BoardMotion {
@@ -343,13 +353,17 @@ impl BoardMotion {
         let mut after: HashMap<u64, usize> = HashMap::new();
         let mut total = 0usize;
         let mut fresh = Vec::new();
+        let mut changed_columns = Vec::new();
         for (column_index, column) in new.iter().enumerate() {
             for card in &column.cards {
                 total += 1;
                 let key = card_key(card);
                 after.insert(key, column_index);
                 match before.get(&key) {
-                    Some(&old_column) if old_column != column_index => fresh.push(key),
+                    Some(&old_column) if old_column != column_index => {
+                        fresh.push(key);
+                        changed_columns.push(key);
+                    }
                     Some(_) => {}
                     None => fresh.push(key),
                 }
@@ -358,14 +372,52 @@ impl BoardMotion {
         if fresh.len() * 2 > total.max(before.len()) && total > 1 {
             self.snap = true;
             self.entering.clear();
+            self.flying.borrow_mut().take();
             return;
         }
         self.snap = false;
         self.entering.retain(|key, _| after.contains_key(key));
+        let mut flying = self.flying.borrow_mut();
+        if let Some(flight) = flying.as_ref()
+            && !after.contains_key(&flight.key)
+        {
+            flying.take();
+        }
+        for key in changed_columns {
+            if flying.is_none()
+                && let Some(&from) = self.places.borrow().get(&key)
+            {
+                *flying = Some(Flight { key, from });
+            }
+        }
+        let flying_key = flying.as_ref().map(|flight| flight.key);
+        drop(flying);
         for key in fresh {
+            if Some(key) == flying_key {
+                self.entering.remove(&key);
+                continue;
+            }
             self.next = self.next.wrapping_add(1);
             self.entering.insert(key, self.next);
         }
+    }
+
+    /// Takes the flight for `key` when this is the card it belongs to.
+    fn take_flight(&self, key: u64) -> Option<Point<Pixels>> {
+        let mut flying = self.flying.borrow_mut();
+        if flying.as_ref().is_some_and(|flight| flight.key == key) {
+            flying.take().map(|flight| flight.from)
+        } else {
+            None
+        }
+    }
+
+    /// Whether `key` is the card flying home.
+    fn is_flying(&self, key: u64) -> bool {
+        self.flying
+            .borrow()
+            .as_ref()
+            .is_some_and(|flight| flight.key == key)
     }
 
     /// Notes the cards added under one column by Show more.
@@ -424,6 +476,8 @@ struct DragState {
     spot: Spot,
     /// The pointer on the window, last seen.
     pointer: Point<Pixels>,
+    /// Where the card was pressed, counted from its top left corner.
+    grip: Point<Pixels>,
     /// The column the pointer is over that can take the card, other than its own.
     target: Option<usize>,
     /// Which way the board follows the pointer at its side: -1 left, 1 right, 0 still.
@@ -1038,7 +1092,13 @@ impl BoardView {
     }
 
     /// Notes that the card at `spot` has started to be dragged.
-    fn begin_drag(&mut self, spot: Spot, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+    fn begin_drag(
+        &mut self,
+        spot: Spot,
+        pointer: Point<Pixels>,
+        grip: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         if self.drag.is_some() {
             return;
         }
@@ -1047,6 +1107,7 @@ impl BoardView {
         self.drag = Some(DragState {
             spot,
             pointer,
+            grip,
             target,
             scroll,
         });
@@ -1072,9 +1133,15 @@ impl BoardView {
         Some((press, release))
     }
 
-    /// Ends a drag in progress without moving the card.
+    /// Ends a drag in progress, sending the card home from where it hung.
     fn finish_drag(&mut self, cx: &mut Context<Self>) {
-        if self.drag.take().is_some() {
+        if let Some(drag) = self.drag.take() {
+            if let Some(card) = self.card_at(drag.spot) {
+                let key = card_key(card);
+                let from = drag.pointer - drag.grip;
+                *self.cards_motion.flying.borrow_mut() = Some(Flight { key, from });
+                self.cards_motion.entering.remove(&key);
+            }
             self.edge_scroll = None;
             cx.notify();
         }
@@ -1401,9 +1468,11 @@ impl BoardView {
                 if self.drag.as_ref().is_some_and(|drag| drag.spot == spot) {
                     continue;
                 }
+                let key = card_key(card);
                 let kept = self.cursor == Some(spot)
                     || self.open_menu == Some(spot)
-                    || self.reveal == Some(spot);
+                    || self.reveal == Some(spot)
+                    || self.cards_motion.is_flying(key);
                 let draw = !all_known
                     || viewport_height <= 0.0
                     || kept
@@ -1413,9 +1482,11 @@ impl BoardView {
                         bottom >= view_top && top <= view_bottom
                     });
                 if draw {
-                    let key = card_key(card);
+                    let flight = self.cards_motion.take_flight(key);
                     let mut element = self.render_card(column_index, card_index, card, cx);
-                    if let Some(generation) = self.cards_motion.entering.get(&key) {
+                    if flight.is_none()
+                        && let Some(generation) = self.cards_motion.entering.get(&key)
+                    {
                         element = motion::Appear::new(
                             (
                                 gpui::ElementId::from(("board-card-appear", key)),
@@ -1426,13 +1497,15 @@ impl BoardView {
                         .duration(motion::QUICK)
                         .into_any_element();
                     }
-                    body = body.child(
-                        space
-                            .glide(("board-card-glide", key), element)
-                            .ground(colors.bg)
-                            .ground_radius(px(6.0))
-                            .skip(snap),
-                    );
+                    let mut glided = space
+                        .glide(("board-card-glide", key), element)
+                        .ground(colors.bg)
+                        .ground_radius(px(6.0))
+                        .skip(snap);
+                    if let Some(from) = flight {
+                        glided = glided.from(from);
+                    }
+                    body = body.child(glided);
                 } else if let Some(height) = height {
                     body = body.child(div().flex_none().w_full().h(height));
                 }
@@ -1549,6 +1622,8 @@ impl BoardView {
         let background = if is_cursor { colors.pick } else { colors.tile };
         let card_width = Rc::new(Cell::new(px(0.0)));
         let measured_width = card_width.clone();
+        let card_key_number = card_key(card);
+        let places = self.cards_motion.places.clone();
         let click_opens = opens.clone();
         let mut element = div()
             .id((
@@ -1579,6 +1654,7 @@ impl BoardView {
                 canvas(
                     move |bounds, window, app_cx| {
                         measured_width.set(px(f32::from(bounds.size.width) + 2.0));
+                        places.borrow_mut().insert(card_key_number, bounds.origin);
                         let height = px(f32::from(bounds.size.height) + 2.0);
                         let changed = {
                             let mut all = heights.borrow_mut();
@@ -1627,13 +1703,13 @@ impl BoardView {
                     card: card.clone(),
                     move_to,
                 },
-                move |drag: &CardDrag, _offset, window, cx| {
+                move |drag: &CardDrag, offset, window, cx| {
                     let width = preview_width.get();
                     let preview = drag.card.clone();
                     if let Some(board) = board.upgrade() {
                         let pointer = window.mouse_position();
                         let handle = board.update(cx, |this, cx| {
-                            this.begin_drag(drag.from, pointer, cx);
+                            this.begin_drag(drag.from, pointer, offset, cx);
                             this.focus_handle.clone()
                         });
                         window.focus(&handle, cx);
