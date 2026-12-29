@@ -364,7 +364,7 @@ pub struct LeaveView<E> {
     side: Side,
 }
 
-const LEAVE_SPRING: SpringConfig = SpringConfig::new(5000.0, 141.42, 1.0);
+const LEAVE_SPRING: SpringConfig = SpringConfig::new(8100.0, 180.0, 1.0);
 const LEAVE_EPSILON: f32 = 0.01;
 
 struct LeaveSpringState {
@@ -602,7 +602,7 @@ impl<E: IntoElement + 'static> Element for GlideFrame<E> {
     }
 }
 
-const GLIDE_SPRING: SpringConfig = SpringConfig::new(58.2, 15.258, 1.0);
+const GLIDE_SPRING: SpringConfig = SpringConfig::new(2025.0, 90.0, 1.0);
 const GLIDE_EPSILON: f32 = 0.5;
 
 struct GlideState {
