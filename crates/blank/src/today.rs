@@ -957,7 +957,7 @@ impl Render for Today {
         let old_action: Option<AnyElement> = self
             .action_leave
             .draw(
-                ("today-action-old", picked_id.unwrap_or(0) as u64),
+                ("today-action-old", self.action_gen),
                 Side::None,
                 |old, _open| old_action_view(old),
             )
@@ -1115,7 +1115,7 @@ impl Render for Today {
         let open_menu = open_menu && can_delete(picked.state);
         let picked_id = picked.id;
         let mut title = div()
-            .id(("today-title", picked_index))
+            .id(("today-title", picked.id as u64))
             .flex_1()
             .min_w_0()
             .text_title()
