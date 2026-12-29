@@ -1,12 +1,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
-    SharedString, Window, WindowControlArea, canvas, div, prelude::*, px,
+    Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Element, ElementId, FontWeight,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, RenderOnce, SharedString,
+    Window, WindowControlArea, canvas, div, prelude::*, px,
 };
 
+use crate::motion::{self, Appear, Side};
 use crate::sizes::TOP_BAR_HEIGHT;
 use crate::{Badge, Button, Logo, Mark, MarkKind, TextStyles, TooltipExt, icons};
 
@@ -29,6 +32,9 @@ const STEP_GAP: f32 = 28.0;
 
 /// How far a step's number or check sits from its word.
 const STEP_MARK_GAP: f32 = 7.0;
+
+/// How far a mark's words sit from its count or badge.
+const MARK_GAP: f32 = 6.0;
 
 /// Where one step of a [`TopBarStep`] row stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -594,6 +600,132 @@ impl RenderOnce for TopBarNotice {
     }
 }
 
+/// The badge after a mark's name, keeping its place while a fading number leaves.
+struct BadgeSlot {
+    count: Option<u64>,
+}
+
+struct BadgeSlotState {
+    initialized: bool,
+    shown: Option<u64>,
+    leaving: Option<(u64, Instant)>,
+}
+
+impl Element for BadgeSlot {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(ElementId::from("top-bar-badge-slot"))
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let global_id = global_id.expect("a badge slot always has an id");
+        let reduce = cx.reduce_motion();
+        let now = cx.background_executor().now();
+        let count = self.count;
+        window.with_element_state::<BadgeSlotState, _>(global_id, |state, window| {
+            let mut state = state.unwrap_or(BadgeSlotState {
+                initialized: false,
+                shown: None,
+                leaving: None,
+            });
+            let first = !state.initialized;
+            state.initialized = true;
+            if let Some((_, started)) = state.leaving
+                && (reduce || now.saturating_duration_since(started) >= motion::CLOSE)
+            {
+                state.leaving = None;
+            }
+            let element: AnyElement = match count {
+                Some(n) if n > 0 => {
+                    state.leaving = None;
+                    state.shown = Some(n);
+                    let badge = div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .child(Badge::new(n).prepared());
+                    Appear::new(("top-bar-badge", n), badge)
+                        .from(Side::Below)
+                        .skip(first)
+                        .into_any_element()
+                }
+                _ => {
+                    if let Some(prev) = state.shown.filter(|prev| *prev > 0)
+                        && !first
+                        && !reduce
+                        && state.leaving.is_none()
+                    {
+                        state.leaving = Some((prev, now));
+                    }
+                    state.shown = Some(0);
+                    let mut anchor = div().relative().w(px(0.0)).ml(px(-MARK_GAP));
+                    if let Some((old, _)) = state.leaving {
+                        anchor = anchor.child(
+                            div()
+                                .absolute()
+                                .left(px(MARK_GAP))
+                                .top_0()
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .with_animation(
+                                            ("top-bar-badge-out", old),
+                                            Animation::new(motion::CLOSE).with_easing(motion::ease),
+                                            |this, delta| this.opacity(1.0 - delta),
+                                        )
+                                        .child(Badge::new(old).prepared()),
+                                ),
+                        );
+                    }
+                    anchor.into_any_element()
+                }
+            };
+            let mut child = element;
+            let layout_id = child.request_layout(window, cx);
+            ((layout_id, child), state)
+        })
+    }
+
+    fn prepaint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.paint(window, cx);
+    }
+}
+
 /// One clickable view mark in the [`TopBar`].
 #[derive(IntoElement)]
 pub struct TopBarMark {
@@ -674,7 +806,7 @@ impl RenderOnce for TopBarMark {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(MARK_GAP))
             .h_full()
             .text_strong()
             .text_color(text_color)
@@ -684,9 +816,7 @@ impl RenderOnce for TopBarMark {
                 this.on_click(move |event, window, cx| handler(event, window, cx))
             })
             .child(label)
-            .when_some(badge, |this, count| {
-                this.child(Badge::new(count).prepared())
-            })
+            .child(BadgeSlot { count: badge })
             .when(badge.is_none(), |this| {
                 this.when_some(count, |this, count| {
                     this.child(
