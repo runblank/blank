@@ -4,7 +4,12 @@
 //! The speeds below are the only times a piece uses, and every moving thing
 //! follows the same curve, [`ease`].
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
+    LayoutId, Pixels, Point, Styled, Window, point, px,
+};
 
 /// Time for menus, choices and small things that appear.
 pub const QUICK: Duration = Duration::from_millis(120);
@@ -53,6 +58,38 @@ fn bezier(t: f32, first_handle: f32, second_handle: f32) -> f32 {
     3.0 * from_end * from_end * t * first_handle
         + 3.0 * from_end * t * t * second_handle
         + t * t * t
+}
+
+/// How far a small slide moves, in points.
+const SLIDE_DISTANCE: f32 = 8.0;
+
+/// Which side an element slides from when it appears, or toward when it leaves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    /// Fade only, with no slide.
+    #[default]
+    None,
+    /// From or toward the right.
+    Right,
+    /// From or toward the left.
+    Left,
+    /// From or toward the top.
+    Above,
+    /// From or toward the bottom.
+    Below,
+}
+
+impl Side {
+    /// The offset toward this side by `amount` points.
+    pub(crate) fn offset(self, amount: f32) -> Point<Pixels> {
+        match self {
+            Side::None => point(px(0.0), px(0.0)),
+            Side::Right => point(px(amount), px(0.0)),
+            Side::Left => point(px(-amount), px(0.0)),
+            Side::Above => point(px(0.0), px(-amount)),
+            Side::Below => point(px(0.0), px(amount)),
+        }
+    }
 }
 
 #[cfg(test)]
