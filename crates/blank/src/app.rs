@@ -5122,6 +5122,25 @@ fn grouped(number: u64) -> String {
     grouped
 }
 
+/// How the mail screen takes the room its parent gives it.
+fn mail_style() -> StyleRefinement {
+    StyleRefinement::default()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+}
+
+/// How the connect screen takes the room its parent gives it.
+fn mail_connect_style() -> StyleRefinement {
+    StyleRefinement::default()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+}
+
 /// How Settings takes the room its parent gives it.
 fn settings_style() -> StyleRefinement {
     StyleRefinement::default()
@@ -5518,9 +5537,19 @@ impl Render for BlankWindow {
             Some(Mailbox::Connected {
                 standing: MailStanding::Refused,
                 ..
-            }) if open.connecting_again => open.connect.clone().into_any_element(),
-            Some(Mailbox::Connected { .. }) => open.view.clone().into_any_element(),
-            Some(Mailbox::None) | None => open.connect.clone().into_any_element(),
+            }) if open.connecting_again => open
+                .connect
+                .clone()
+                .cached(mail_connect_style())
+                .into_any_element(),
+            Some(Mailbox::Connected { .. }) => {
+                open.view.clone().cached(mail_style()).into_any_element()
+            }
+            Some(Mailbox::None) | None => open
+                .connect
+                .clone()
+                .cached(mail_connect_style())
+                .into_any_element(),
         });
         // The connect screen leads back as Settings does. A mailbox needs that only in a first
         // run, which has no tabs to leave it by.

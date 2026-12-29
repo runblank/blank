@@ -121,6 +121,10 @@ pub struct MailView {
     seen_heard: u64,
     /// Tells when the store changes in a way the list follows.
     store_observation: Option<Subscription>,
+    /// The time words in the list, as last drawn.
+    clock_key: Option<String>,
+    /// The timer that checks whether those words have changed.
+    _clock: Option<Task<()>>,
 }
 
 impl MailView {
@@ -160,7 +164,61 @@ impl MailView {
             preview_ai_ready: None,
             seen_heard: 0,
             store_observation: None,
+            clock_key: None,
+            _clock: None,
         }
+    }
+
+    /// The time words in the rows now.
+    fn time_key(&self, now: i64) -> String {
+        let mut key = String::new();
+        for line in &self.threads {
+            key.push_str(&thread_time(line.time, now));
+            key.push('\n');
+        }
+        key
+    }
+
+    /// Checks the time words in the list at each new minute, and draws again only when
+    /// one of them changes.
+    fn watch_clock(&mut self, key: String, cx: &mut Context<Self>) {
+        if key.is_empty() {
+            self.clock_key = None;
+            self._clock = None;
+            return;
+        }
+        self.clock_key = Some(key);
+        if self._clock.is_some() {
+            return;
+        }
+        self._clock = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|elapsed| elapsed.as_millis() as u64)
+                    .unwrap_or(0);
+                let wait = 60_000u64.saturating_sub(now % 60_000).max(1);
+                cx.background_executor()
+                    .timer(Duration::from_millis(wait))
+                    .await;
+                let alive = this
+                    .update(cx, |view, cx| {
+                        let now = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map(|elapsed| elapsed.as_secs() as i64)
+                            .unwrap_or(0);
+                        let key = view.time_key(now);
+                        if view.clock_key.as_ref() != Some(&key) {
+                            view.clock_key = Some(key);
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        }));
     }
 
     /// Shows a mailbox and its threads as they are, for pictures without a server.
@@ -1223,6 +1281,8 @@ impl Render for MailView {
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| elapsed.as_secs() as i64)
             .unwrap_or(0);
+        let clock_key = self.time_key(now);
+        self.watch_clock(clock_key, cx);
         let mut header = div()
             .flex()
             .flex_none()
@@ -1445,6 +1505,7 @@ impl Render for MailView {
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .size_full()
             .child(
                 div()
                     .flex()
