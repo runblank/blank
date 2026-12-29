@@ -347,6 +347,13 @@ impl FirstRunView {
                 ..
             }
         );
+        let was_done = matches!(
+            &self.screen,
+            FirstRunScreen::Ready {
+                answer: Some(ReadyAnswer::Done(_)),
+                ..
+            }
+        );
         if let FirstRunScreen::Ready {
             changing,
             said,
@@ -358,12 +365,14 @@ impl FirstRunView {
             if !was_ready {
                 self.focus_ready = true;
             }
+            // The answer can come a moment after the change has ended.
+            if !was_done
+                && matches!(answer, Some(ReadyAnswer::Done(_)))
+                && let Some(field) = &self.field
+            {
+                field.update(cx, |field, cx| field.clear(cx));
+            }
             if was_changing && !changing {
-                if matches!(answer, Some(ReadyAnswer::Done(_)))
-                    && let Some(field) = &self.field
-                {
-                    field.update(cx, |field, cx| field.clear(cx));
-                }
                 self.focus_ready = true;
             }
             if !changing && matches!(answer, Some(ReadyAnswer::Failed(_))) && !was_failed {
