@@ -475,6 +475,94 @@ impl<E: Styled + IntoElement + 'static> Element for LeaveView<E> {
     }
 }
 
+/// The container whose places a [`Glide`] measures.
+///
+/// Make one per scrolling container or column, wrap the container in
+/// [`GlideSpace::frame`] with its scroll offset, and give the same space to
+/// every child that should glide inside it. Places are counted relative to
+/// this container without its scroll, so scrolling, moving or resizing the
+/// container never starts a glide.
+#[derive(Clone, Default)]
+pub struct GlideSpace;
+
+impl GlideSpace {
+    /// Creates a space with no container yet.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Wraps the container so the space learns its origin and `scroll` offset
+    /// each frame.
+    pub fn frame<E: IntoElement>(&self, scroll: Point<Pixels>, child: E) -> GlideFrame<E> {
+        GlideFrame {
+            scroll,
+            child: Some(child),
+        }
+    }
+}
+
+/// The container element made by [`GlideSpace::frame`].
+#[doc(hidden)]
+pub struct GlideFrame<E> {
+    scroll: Point<Pixels>,
+    child: Option<E>,
+}
+
+impl<E: IntoElement + 'static> Element for GlideFrame<E> {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut child = self
+            .child
+            .take()
+            .expect("a glide frame is laid out once")
+            .into_any_element();
+        let layout_id = child.request_layout(window, cx);
+        (layout_id, child)
+    }
+
+    fn prepaint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let _ = self.scroll;
+        let _ = child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.paint(window, cx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
