@@ -188,6 +188,7 @@ impl SheetGroupAdd {
     /// Closes the open group form without adding anything.
     pub(crate) fn close_group_form(&mut self, cx: &mut Context<SheetView>) {
         if self.open.take().is_some() {
+            self.motion.snap = false;
             cx.notify();
         }
     }
@@ -204,7 +205,15 @@ impl SheetGroupAdd {
             return Some(
                 div()
                     .flex_none()
-                    .child(open.form.clone())
+                    .child(
+                        motion::Appear::new(
+                            "sheet-group-form-appear",
+                            div().child(open.form.clone()),
+                        )
+                        .from(motion::Side::Above)
+                        .distance(6.0)
+                        .duration(motion::OPEN),
+                    )
                     .into_any_element(),
             );
         }
@@ -297,6 +306,7 @@ impl SheetView {
         });
         self.group_add.loading = None;
         self.group_add.error = None;
+        self.group_add.motion.snap = true;
         cx.notify();
     }
 
@@ -338,7 +348,9 @@ impl SheetView {
             return;
         }
         self.close_action_form(cx);
-        self.group_add.open = None;
+        if self.group_add.open.take().is_some() {
+            self.group_add.motion.snap = false;
+        }
         self.group_add.error = None;
         self.group_add.loading = Some(group_index);
         self.group_add.seq = self.group_add.seq.wrapping_add(1);
@@ -444,6 +456,7 @@ impl SheetView {
                 |this: &mut SheetView, _, event: &FormEvent, cx| match event {
                     FormEvent::Added { change } => {
                         this.group_add.open = None;
+                        this.group_add.motion.snap = false;
                         cx.emit(SheetEvent::Told {
                             words: "Added".to_string(),
                             tone: ToastTone::Good,
@@ -453,6 +466,7 @@ impl SheetView {
                     }
                     FormEvent::Closed => {
                         this.group_add.open = None;
+                        this.group_add.motion.snap = false;
                         cx.notify();
                     }
                 },
@@ -462,6 +476,7 @@ impl SheetView {
             form,
             _events: events,
         });
+        self.group_add.motion.snap = true;
         cx.notify();
     }
 }
