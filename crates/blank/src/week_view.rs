@@ -614,8 +614,8 @@ fn timed_block(
             .right_0()
             .h(px(6.0))
             .cursor_ns_resize()
-            .on_drag(drag, move |drag: &StretchDrag, _, window, cx| {
-                let _ = entity.update(cx, |this, cx| this.begin_stretch(drag, window, cx));
+            .on_drag(drag, move |drag: &StretchDrag, offset, window, cx| {
+                let _ = entity.update(cx, |this, cx| this.begin_stretch(drag, offset, window, cx));
                 cx.new(|_| WeekDragGhost)
             })
             .on_drop(cx.listener(|this, drag: &StretchDrag, _, cx| {
@@ -763,6 +763,10 @@ pub struct WeekView {
     day_more: HashMap<String, u64>,
     /// What the items and the days are doing as they move between drawings.
     motion: WeekMotion,
+    /// Where the dragged item was pressed, counted from its top left corner.
+    drag_grip: Point<Pixels>,
+    /// The top left corner of the dragged item as it hangs on the pointer.
+    drag_origin: Option<Point<Pixels>>,
 }
 
 /// What the week's items and days are doing as they move between drawings.
@@ -777,6 +781,14 @@ struct WeekMotion {
     /// Turns made by clicking, each with the side its days come from.
     turns: u64,
     from: Option<motion::Side>,
+    /// The item flying home from a dragged place, while it is drawn.
+    flying: RefCell<Option<Flight>>,
+}
+
+/// An item starting from a point in the window and gliding home.
+struct Flight {
+    key: u64,
+    from: Point<Pixels>,
 }
 
 impl WeekMotion {
@@ -812,9 +824,31 @@ impl WeekMotion {
         }
         self.snap = false;
         self.entering.retain(|key, _| after.contains_key(key));
+        let flying = self.flying.borrow();
+        let flying_key = flying.as_ref().map(|flight| flight.key);
+        if let Some(flight) = flying.as_ref()
+            && !after.contains_key(&flight.key)
+        {
+            drop(flying);
+            self.flying.borrow_mut().take();
+        }
         for key in fresh {
+            if Some(key) == flying_key {
+                self.entering.remove(&key);
+                continue;
+            }
             self.next = self.next.wrapping_add(1);
             self.entering.insert(key, self.next);
+        }
+    }
+
+    /// Takes the flight for `key` when this is the item it belongs to.
+    fn take_flight(&self, key: u64) -> Option<Point<Pixels>> {
+        let mut flying = self.flying.borrow_mut();
+        if flying.as_ref().is_some_and(|flight| flight.key == key) {
+            flying.take().map(|flight| flight.from)
+        } else {
+            None
         }
     }
 
@@ -884,6 +918,8 @@ impl WeekView {
             scene: Rc::new(RefCell::new(WeekScene::default())),
             day_more: HashMap::new(),
             motion: WeekMotion::default(),
+            drag_grip: Point::default(),
+            drag_origin: None,
         };
         view._now_task = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -1127,6 +1163,8 @@ impl WeekView {
             pointer,
             target,
         });
+        self.drag_grip = offset;
+        self.drag_origin = Some(pointer - offset);
         self.edge_scroll = None;
         if drag.timed {
             self.start_edge_scroll(cx);
@@ -1235,6 +1273,11 @@ impl WeekView {
 
     /// Lets a dragged item go where its preview stands, telling the owner.
     fn drop_move(&mut self, drag: &MoveDrag, cx: &mut Context<Self>) {
+        if let (Some(from), Some(item)) = (self.drag_origin, self.items.get(drag.index)) {
+            let key = week_item_key(item);
+            self.motion.entering.remove(&key);
+            *self.motion.flying.borrow_mut() = Some(Flight { key, from });
+        }
         let Some((day_index, minute)) = self.move_state.as_ref().and_then(|state| state.target)
         else {
             self.move_state = None;
@@ -1327,7 +1370,13 @@ impl WeekView {
     }
 
     /// Notes that a timed block's end has started being stretched.
-    fn begin_stretch(&mut self, drag: &StretchDrag, window: &mut Window, cx: &mut Context<Self>) {
+    fn begin_stretch(
+        &mut self,
+        drag: &StretchDrag,
+        offset: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let pointer = window.mouse_position();
         self.stretch_state = Some(StretchState {
             index: drag.index,
@@ -1335,6 +1384,8 @@ impl WeekView {
             end: drag.end,
             pointer,
         });
+        self.drag_grip = offset;
+        self.drag_origin = Some(pointer - offset);
         self.edge_scroll = None;
         self.start_edge_scroll(cx);
         window.focus(&self.focus_handle, cx);
@@ -1346,6 +1397,7 @@ impl WeekView {
         let Some(start) = self.stretch_state.as_ref().map(|state| state.start) else {
             return;
         };
+        self.drag_origin = Some(pointer - self.drag_grip);
         let end = self.stretch_end_at(pointer, start);
         if let Some(state) = self.stretch_state.as_mut() {
             let mut changed = false;
@@ -1393,6 +1445,15 @@ impl WeekView {
     /// Escape puts a dragged item back where it was.
     fn on_dismiss(&mut self, _: &WeekDismiss, window: &mut Window, cx: &mut Context<Self>) {
         if self.move_state.is_some() || self.stretch_state.is_some() {
+            if let (Some(index), Some(from)) = (
+                self.move_state.as_ref().map(|state| state.drag.index),
+                self.drag_origin,
+            ) && let Some(item) = self.items.get(index)
+            {
+                let key = week_item_key(item);
+                self.motion.entering.remove(&key);
+                *self.motion.flying.borrow_mut() = Some(Flight { key, from });
+            }
             cx.stop_active_drag(window);
             self.move_state = None;
             self.stretch_state = None;
@@ -1440,6 +1501,7 @@ impl WeekView {
             Some(state) => (state.drag.timed, state.grab_y),
             None => return,
         };
+        self.drag_origin = Some(pointer - self.drag_grip);
         let target = if timed {
             self.move_target(grab_y, pointer)
         } else {
@@ -1620,9 +1682,14 @@ impl WeekView {
                 .move_state
                 .as_ref()
                 .is_some_and(|state| !state.drag.timed && state.drag.index == bar.index);
+            if faint {
+                continue;
+            }
             let slot = all_day_bar(bar, item, movable, faint, colors, self.scene.clone(), cx);
             let key = week_item_key(item);
-            let content_slot: AnyElement = if let Some(generation) = self.motion.entering.get(&key)
+            let flight = self.motion.take_flight(key);
+            let content_slot: AnyElement = if flight.is_none()
+                && let Some(generation) = self.motion.entering.get(&key)
             {
                 motion::Appear::new(
                     (
@@ -1636,13 +1703,15 @@ impl WeekView {
             } else {
                 slot.into_any_element()
             };
-            content = content.child(
-                bar_space
-                    .glide(("week-bar-glide", key), content_slot)
-                    .ground(colors.bg)
-                    .ground_radius(px(4.0))
-                    .skip(snap),
-            );
+            let mut glided = bar_space
+                .glide(("week-bar-glide", key), content_slot)
+                .ground(colors.bg)
+                .ground_radius(px(4.0))
+                .skip(snap);
+            if let Some(from) = flight {
+                glided = glided.from(from);
+            }
+            content = content.child(glided);
         }
         if let Some(state) = self.move_state.as_ref()
             && !state.drag.timed
@@ -1934,30 +2003,38 @@ impl WeekView {
                         .stretch_state
                         .as_ref()
                         .is_some_and(|state| state.index == block.index);
-                if active || visible(top, bottom) {
+                let moving = self
+                    .move_state
+                    .as_ref()
+                    .is_some_and(|state| state.drag.index == block.index);
+                if !moving && (active || visible(top, bottom)) {
                     let frame = timed_block(self, item, block, colors, cx);
                     let key = week_item_key(item);
-                    let content: AnyElement =
-                        if let Some(generation) = self.motion.entering.get(&key) {
-                            motion::Appear::new(
-                                (
-                                    gpui::ElementId::from(("week-block-appear", key)),
-                                    generation.to_string(),
-                                ),
-                                frame,
-                            )
-                            .duration(motion::QUICK)
-                            .into_any_element()
-                        } else {
-                            frame.into_any_element()
-                        };
-                    column = column.child(
-                        space
-                            .glide(("week-block-glide", key), content)
-                            .ground(colors.bg)
-                            .ground_radius(px(4.0))
-                            .skip(snap),
-                    );
+                    let flight = self.motion.take_flight(key);
+                    let content: AnyElement = if flight.is_none()
+                        && let Some(generation) = self.motion.entering.get(&key)
+                    {
+                        motion::Appear::new(
+                            (
+                                gpui::ElementId::from(("week-block-appear", key)),
+                                generation.to_string(),
+                            ),
+                            frame,
+                        )
+                        .duration(motion::QUICK)
+                        .into_any_element()
+                    } else {
+                        frame.into_any_element()
+                    };
+                    let mut glided = space
+                        .glide(("week-block-glide", key), content)
+                        .ground(colors.bg)
+                        .ground_radius(px(4.0))
+                        .skip(snap);
+                    if let Some(from) = flight {
+                        glided = glided.from(from);
+                    }
+                    column = column.child(glided);
                 }
             }
             if let Some(state) = &self.move_state
@@ -2137,6 +2214,15 @@ pub fn bind_week_keys(cx: &mut App) {
 impl Render for WeekView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !cx.has_active_drag() && (self.move_state.is_some() || self.stretch_state.is_some()) {
+            if let (Some(index), Some(from)) = (
+                self.move_state.as_ref().map(|state| state.drag.index),
+                self.drag_origin,
+            ) && let Some(item) = self.items.get(index)
+            {
+                let key = week_item_key(item);
+                self.motion.entering.remove(&key);
+                *self.motion.flying.borrow_mut() = Some(Flight { key, from });
+            }
             self.move_state = None;
             self.stretch_state = None;
             self.edge_scroll = None;
