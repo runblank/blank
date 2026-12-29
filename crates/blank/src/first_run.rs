@@ -251,6 +251,8 @@ pub struct FirstRunView {
     screen_animate: bool,
     /// The throwaway preview the Ready screen draws in its pane, when one is given.
     setup_preview: Option<Entity<SetupPreview>>,
+    /// Tells when the preview's pane changes, so the view draws it again.
+    _setup_preview_observation: Option<Subscription>,
     /// The field for asking for a change on the Ready screen, made on its first drawing.
     field: Option<Entity<LongTextInput>>,
     /// Keeps the field's events connected.
@@ -287,6 +289,7 @@ impl FirstRunView {
             screen_from: Side::Right,
             screen_animate: false,
             setup_preview: None,
+            _setup_preview_observation: None,
             field: None,
             _field_events: None,
             focus_ready: false,
@@ -298,6 +301,7 @@ impl FirstRunView {
     /// Gives the view the throwaway preview whose pane the Ready screen draws.
     pub fn set_setup_preview(&mut self, preview: Entity<SetupPreview>, cx: &mut Context<Self>) {
         if self.setup_preview.as_ref() != Some(&preview) {
+            self._setup_preview_observation = Some(cx.observe(&preview, |_, _, cx| cx.notify()));
             self.setup_preview = Some(preview);
             cx.notify();
         }
@@ -593,7 +597,8 @@ impl FirstRunView {
                     colors.on_main
                 } else {
                     colors.wait
-                });
+                })
+                .child("Ask");
             if has_text {
                 ask = ask
                     .cursor_pointer()
