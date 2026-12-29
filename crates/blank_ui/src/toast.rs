@@ -25,6 +25,9 @@ const MAX_SHOWN: usize = 3;
 const MAX_WIDTH: f32 = 480.0;
 /// How far apart the toasts in the stack stand.
 const STACK_GAP: f32 = 8.0;
+/// The room the stack keeps, so its top stays still and older toasts glide up from their
+/// places when a new one comes in under them.
+const STACK_ROOM: f32 = 136.0;
 /// How far a tone mark stands from the words.
 const MARK_GAP: f32 = 9.0;
 /// How large the check or mark in front of the words is.
@@ -386,6 +389,8 @@ impl Render for ToastHolder {
             .flex()
             .flex_col()
             .items_end()
+            .justify_end()
+            .h(px(STACK_ROOM))
             .gap(px(STACK_GAP))
             .children(toasts);
         self.space.frame(point(px(0.0), px(0.0)), stack)
