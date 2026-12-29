@@ -23,6 +23,7 @@ use crate::days::{
     first_weekday, month_len, parse_day, parse_month, shift_month, shift_month_to, weekday,
     weeks_in_month,
 };
+use crate::room::Room;
 
 actions!(
     calendar,
@@ -557,6 +558,8 @@ pub struct CalendarView {
     scroll: ScrollHandle,
     /// The height the calendar was laid out at last time, shared with its prepaint listener.
     layout_height: Rc<Cell<Option<f32>>>,
+    /// The room the calendar itself has on screen.
+    room: Room,
     /// The least number of week rows the calendar shows, when the page's layout gives one.
     weeks: Option<usize>,
     /// The day number chosen before turning months with Page Up or Page Down, kept while
@@ -785,6 +788,7 @@ impl CalendarView {
             focus_handle: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
             layout_height: Rc::new(Cell::new(None)),
+            room: Room::new(),
             weeks: None,
             remembered_day: None,
             keyboard_inside: false,
@@ -1320,7 +1324,7 @@ impl Render for CalendarView {
         let layout_height = self
             .layout_height
             .get()
-            .unwrap_or_else(|| f32::from(_window.viewport_size().height));
+            .unwrap_or_else(|| self.room.height(_window));
         let opened_height = match self.opened {
             None => 0.0,
             Some(day) => match self.opened_rows(day).len() {
@@ -2243,12 +2247,14 @@ impl Render for CalendarView {
         }
 
         let layout_height = self.layout_height.clone();
+        let room = self.room.clone();
         div()
             .on_children_prepainted(move |children, window, cx| {
                 let Some(bounds) = children.first() else {
                     return;
                 };
                 let height = f32::from(bounds.size.height);
+                room.fit(f32::from(bounds.size.width), height);
                 let changed = layout_height
                     .get()
                     .is_none_or(|old| (old - height).abs() > 0.01);

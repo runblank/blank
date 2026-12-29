@@ -34,6 +34,14 @@ impl Room {
             .unwrap_or_else(|| f32::from(window.viewport_size().width))
     }
 
+    /// The height of the room, or the window's height before the first drawing.
+    pub fn height(&self, window: &Window) -> f32 {
+        self.size
+            .get()
+            .map(|(_, height)| height)
+            .unwrap_or_else(|| f32::from(window.viewport_size().height))
+    }
+
     /// A transparent layer covering the view that records the room it is given and asks
     /// the view to draw again when the room changes.
     pub fn probe<E: 'static>(&self, entity: WeakEntity<E>) -> AnyElement {
