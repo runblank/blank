@@ -11,6 +11,7 @@ pub mod key_hint;
 pub mod logo;
 pub mod long_text;
 pub mod mark;
+pub mod motion;
 pub mod number_field;
 pub mod pick_list;
 pub mod sizes;
