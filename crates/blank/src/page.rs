@@ -19,6 +19,7 @@ use crate::{
     calendar_view::{CalendarEvent, CalendarView},
     page_chart::chart_block,
     page_timeline::{PageTimeline, show_timelines},
+    room::Room,
 };
 
 /// How a board, calendar or timeline block takes the room its frame gives it.
@@ -142,6 +143,8 @@ pub struct PageView {
     chosen_periods: HashMap<usize, String>,
     /// The period switches of the charts on the page, in the order of their blocks.
     period_switches: Vec<PeriodSwitch>,
+    /// The room the page itself has on screen.
+    room: Room,
 }
 
 impl EventEmitter<PageEvent> for PageView {}
@@ -162,6 +165,7 @@ impl PageView {
             running_actions: HashSet::new(),
             chosen_periods: HashMap::new(),
             period_switches: Vec::new(),
+            room: Room::new(),
         }
     }
 
@@ -958,13 +962,15 @@ impl Render for PageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = div()
             .id("page-view")
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .size_full();
+            .size_full()
+            .child(self.room.probe(cx.entity().downgrade()));
         let colors = cx.theme().colors;
         match &self.state {
             State::Reading => root.child(
@@ -1009,7 +1015,7 @@ impl Render for PageView {
                             .centered(),
                     );
                 }
-                let available = f32::from(window.viewport_size().width).max(0.0);
+                let available = self.room.width(window).max(0.0);
                 let row_lines: Vec<Vec<(usize, usize)>> = page
                     .rows
                     .iter()

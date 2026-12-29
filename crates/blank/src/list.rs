@@ -44,6 +44,7 @@ use crate::{
     list_form::{FormEvent, FormSlot, NewRowForm},
     list_select::{self, SelectionBar, SelectionEvent, SelectionTarget},
     list_tiles,
+    room::Room,
     store::Store,
 };
 
@@ -539,6 +540,8 @@ pub struct ListView {
     rows_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// How wide the list's own room is, measured when it is first drawn.
     room_width: Rc<StateCell<f32>>,
+    /// The room the list itself has on screen.
+    room: Room,
     /// The row the pointer is over.
     hovered_row: Option<usize>,
     /// Each row's menu, made when its mark is first shown.
@@ -607,6 +610,7 @@ impl Default for ListView {
             room_scroll_at: StateCell::new(px(0.0)),
             rows_bounds: Rc::new(RefCell::new(None)),
             room_width: Rc::new(StateCell::new(0.0)),
+            room: Room::new(),
             hovered_row: None,
             row_menus: Rc::new(RefCell::new(HashMap::new())),
             selected: Vec::new(),
@@ -2441,14 +2445,14 @@ impl ListView {
         }
     }
 
-    /// How wide the list's room is: the width it was last drawn at, or the window's width
+    /// How wide the list's room is: the width it was last drawn at, or its measured room
     /// before the first drawing.
     fn list_room_width(&self, window: &Window) -> f32 {
         let width = self.room_width.get();
         if width > 0.0 {
             width
         } else {
-            f32::from(window.viewport_size().width)
+            self.room.width(window)
         }
     }
 
@@ -2622,13 +2626,15 @@ impl Render for ListView {
         self.rows_motion.prune(now);
         let snap = std::mem::take(&mut self.rows_motion.snap);
         let mut root = div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .size_full();
-        let viewport_width = f32::from(window.viewport_size().width);
+            .size_full()
+            .child(self.room.probe(cx.entity().downgrade()));
+        let viewport_width = self.room.width(window);
         if let Some(strip) = list_tiles::tiles_strip(&self.tiles, viewport_width, cx) {
             root = root.child(strip);
         }

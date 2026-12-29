@@ -1797,7 +1797,7 @@ impl ListView {
             self.views.switch_events = Some(events);
             switch
         };
-        let narrow = f32::from(window.viewport_size().width) < NARROW_VIEW_WIDTH;
+        let narrow = self.room.width(window) < NARROW_VIEW_WIDTH;
         let chosen = key_of_view(self.shown_view());
         switch.update(cx, |switch, cx| {
             switch.set_choices(choices, cx);

@@ -15,6 +15,7 @@ use crate::cloud_time::{clock_text, local_time};
 use crate::mail_beside::changes_of;
 use crate::mail_thread_format::time_text;
 use crate::quote::quoted;
+use crate::room::Room;
 
 /// Which group on Today's list a row belongs to, in the order the groups show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -94,6 +95,8 @@ pub struct Today {
     shown_action: Option<(i64, Option<ActionKind>)>,
     action_gen: u64,
     action_leave: Leave<ActionOld>,
+    /// The room Today itself has on screen.
+    room: Room,
 }
 
 /// The buttons in Today's action row for the picked row.
@@ -199,6 +202,7 @@ impl Today {
             shown_action: None,
             action_gen: 0,
             action_leave: Leave::new(),
+            room: Room::new(),
         }
     }
 
@@ -772,7 +776,13 @@ fn email_time_key(items: &[TodayItem], now: i64) -> String {
 impl Render for Today {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.items.is_empty() {
-            return div().flex().flex_1().min_h_0().size_full();
+            return div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .size_full()
+                .child(self.room.probe(cx.entity().downgrade()));
         }
         let colors = cx.theme().colors;
         let now = now_seconds();
@@ -965,7 +975,7 @@ impl Render for Today {
         let space = self.space.clone();
         let scroll_offset = self.scroll.offset();
         let groups = self.groups();
-        let wide = f32::from(window.viewport_size().width) >= 1000.0;
+        let wide = self.room.width(window) >= 1000.0;
         let side_width = if wide { 330.0 } else { 264.0 };
 
         let mut list_children = Vec::new();
@@ -1107,10 +1117,22 @@ impl Render for Today {
         let side = space.frame(scroll_offset, list);
 
         let Some(picked) = picked else {
-            return div().flex().flex_1().min_h_0().child(side);
+            return div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(side)
+                .child(self.room.probe(cx.entity().downgrade()));
         };
         let Some((plan_text, plan_skip, plan_color_now)) = plan else {
-            return div().flex().flex_1().min_h_0().child(side);
+            return div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(side)
+                .child(self.room.probe(cx.entity().downgrade()));
         };
         let open_menu = open_menu && can_delete(picked.state);
         let picked_id = picked.id;
@@ -1247,12 +1269,14 @@ impl Render for Today {
         }
 
         div()
+            .relative()
             .flex()
             .flex_1()
             .min_h_0()
             .w_full()
             .child(side)
             .child(pane)
+            .child(self.room.probe(cx.entity().downgrade()))
             .size_full()
     }
 }

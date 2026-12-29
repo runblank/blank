@@ -43,6 +43,7 @@ pub mod plan;
 pub mod quote;
 pub mod reduce_motion;
 pub mod restore;
+mod room;
 pub mod settings;
 pub mod settings_cloud;
 pub mod sheet;

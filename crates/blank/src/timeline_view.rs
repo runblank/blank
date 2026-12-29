@@ -29,6 +29,7 @@ actions!(
 );
 
 use crate::days::{Day, MONTH_NAMES, day_from_days, day_text, days_from_civil, parse_day, weekday};
+use crate::room::Room;
 
 /// One job of a timeline: its row, its days and the bars that come before it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -819,6 +820,8 @@ pub struct TimelineView {
     opening: bool,
     /// The part's width and height, last measured.
     measured: Option<(f32, f32)>,
+    /// The room the timeline itself has on screen.
+    room: Room,
     /// The size last sent to be kept.
     size_state: Rc<Cell<Option<(f32, f32)>>>,
     /// The days shown, last told to the owner.
@@ -881,6 +884,7 @@ impl TimelineView {
             left_day: 0.0,
             opening: true,
             measured: None,
+            room: Room::new(),
             size_state: Rc::new(Cell::new(None)),
             shown: None,
             more: None,
@@ -1203,7 +1207,7 @@ impl TimelineView {
         let width = self
             .measured
             .map(|(width, _)| width)
-            .unwrap_or_else(|| f32::from(window.viewport_size().width));
+            .unwrap_or_else(|| self.room.width(window));
         Metrics::new(width)
     }
 
@@ -2914,6 +2918,7 @@ impl Render for TimelineView {
             .child(header)
             .child(body)
             .child(measure)
+            .child(self.room.probe(cx.entity().downgrade()))
             .when_some(drag_box, |this, drag_box| this.child(drag_box))
     }
 }

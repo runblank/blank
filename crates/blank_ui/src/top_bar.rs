@@ -661,6 +661,7 @@ impl TopBarBounds {
 #[derive(IntoElement, Default)]
 pub struct TopBar {
     brand: bool,
+    pane: bool,
     marks: Vec<TopBarMark>,
     steps: Vec<TopBarStep>,
     notice: Option<TopBarNotice>,
@@ -686,6 +687,13 @@ impl TopBar {
     /// never shows them.
     pub fn brand(mut self) -> Self {
         self.brand = true;
+        self
+    }
+
+    /// Makes the bar a pane's own top bar: 38 px high, no room for window buttons, 14 px
+    /// at the left and 12 px at the right, with its marks 12 px apart.
+    pub fn pane(mut self) -> Self {
+        self.pane = true;
         self
     }
 
@@ -765,13 +773,16 @@ impl TopBar {
 impl RenderOnce for TopBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let leading_inset = if cfg!(target_os = "macos") {
+        let leading_inset = if self.pane {
+            px(14.0)
+        } else if cfg!(target_os = "macos") {
             px(MACOS_INSET)
         } else {
             px(16.0)
         };
         let TopBar {
             brand,
+            pane,
             marks,
             steps,
             notice,
@@ -791,7 +802,7 @@ impl RenderOnce for TopBar {
         let has_notice = notice.is_some();
         let marks = if has_steps { Vec::new() } else { marks };
         let aside = if has_steps { None } else { aside };
-        let show_brand = brand && !has_steps;
+        let show_brand = brand && !has_steps && !pane;
         if has_steps && let Some(bounds) = bounds.as_ref() {
             bounds.clear_marks();
         }
@@ -856,7 +867,7 @@ impl RenderOnce for TopBar {
             .flex()
             .flex_row()
             .items_stretch()
-            .gap(px(22.0))
+            .gap(px(if pane { 12.0 } else { 22.0 }))
             .h_full()
             .flex_1()
             .min_w_0()
@@ -888,13 +899,15 @@ impl RenderOnce for TopBar {
             .items_stretch()
             .when(has_notice, |this| this.gap(px(2.0)))
             .w_full()
-            .h(px(TOP_BAR_HEIGHT))
+            .h(px(if pane { 38.0 } else { TOP_BAR_HEIGHT }))
             .bg(colors.bg)
             .border_b_1()
             .border_color(colors.line)
             .pl(leading_inset)
-            .pr(px(16.0))
-            .window_control_area(WindowControlArea::Drag)
+            .pr(px(if pane { 12.0 } else { 16.0 }))
+            .when(!pane, |this| {
+                this.window_control_area(WindowControlArea::Drag)
+            })
             .when(show_brand, |this| {
                 this.child(
                     div()

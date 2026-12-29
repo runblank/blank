@@ -53,6 +53,7 @@ use crate::{
     restore::{
         self, CopyDisplay, CopyDownload, CopyProblem, CopyTarget, DataState, DownloadPurpose,
     },
+    room::Room,
     settings::{
         AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsPart, SettingsValues,
         SettingsView, SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
@@ -375,6 +376,10 @@ pub struct BlankWindow {
     screen_skip: bool,
     /// The width of the window when it was last drawn.
     viewport_width: f32,
+    /// The room this window itself has on screen.
+    room: Room,
+    /// Whether this window lives inside another window's pane as a preview.
+    preview: bool,
     /// The record shown beside a list, while it is open or fading away.
     pane_leave: Leave<Entity<SheetView>>,
     /// Whether the pane just opened, so its first record stands still.
@@ -565,6 +570,8 @@ impl BlankWindow {
             screen_duration: QUICK,
             screen_skip: true,
             viewport_width: DEFAULT_WINDOW_WIDTH,
+            room: Room::new(),
+            preview: false,
             pane_leave: Leave::new().distance(16.0).appear(24.0, OPEN),
             pane_opening: false,
             pane_leaving: false,
@@ -671,6 +678,9 @@ impl BlankWindow {
     /// Shows the ended page when the Cloud workspace ended, and keeps its update words
     /// current.
     fn refresh_ended(&mut self, cx: &mut Context<Self>) {
+        if self.preview {
+            return;
+        }
         let reason = self.store.as_ref().and_then(|store| store.read(cx).ended());
         let Some(reason) = reason else {
             if self.ended.take().is_some() {
@@ -1227,7 +1237,38 @@ impl BlankWindow {
 
     /// A window on the app's workspace.
     pub fn with_store(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::on_store(store, false, None, window, cx)
+    }
+
+    /// A window that lives inside another window's pane on `store`, showing `place` or
+    /// Today when it is `None`.
+    pub fn for_preview(
+        store: Entity<Store>,
+        place: Option<Place>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::on_store(store, true, place, window, cx)
+    }
+
+    /// Where this window opens, when a preview was told.
+    pub fn place(&self) -> Place {
+        self.place.clone()
+    }
+
+    /// A window on `store` that is a preview when `preview` is true, opening at `place`.
+    fn on_store(
+        store: Entity<Store>,
+        preview: bool,
+        place: Option<Place>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut this = Self::new(Workspace::default(), Vec::new(), window, cx);
+        this.preview = preview;
+        if let Some(place) = place {
+            this.place = place;
+        }
         this.world = store.read(cx).world();
         this.copy_from(&store, cx);
         this.sync_prices(&store, cx);
@@ -1543,6 +1584,9 @@ impl BlankWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.preview {
+            return;
+        }
         let tabs = self.top_bar_bounds.clone();
         let bar_bounds = self.bar_bounds.clone();
         let bar = self.bar.clone();
@@ -1580,6 +1624,9 @@ impl BlankWindow {
 
     /// The sign-in screen the window shows, or `None` when it shows the workspace.
     pub(crate) fn sign_in_screen(&self, cx: &App) -> Option<SignInScreen> {
+        if self.preview {
+            return None;
+        }
         if let Some(screen) = &self.sign_in_preview {
             return Some(screen.clone());
         }
@@ -1591,6 +1638,9 @@ impl BlankWindow {
     /// Shows the sign-in screen for how the store stands now, or shows a file that waited
     /// for the person to sign in.
     fn refresh_sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.preview {
+            return;
+        }
         let Some(screen) = self.sign_in_screen(cx) else {
             if let Some(path) = self.waiting_file.take() {
                 self.open_file_from_outside(&path, cx);
@@ -1638,6 +1688,9 @@ impl BlankWindow {
 
     /// Which step of the first run the window is on, or `None` when it shows Today.
     fn first_run_step(&self, cx: &App) -> Option<FirstRunStep> {
+        if self.preview {
+            return None;
+        }
         if let Some(step) = self.first_run_preview {
             return Some(step);
         }
@@ -1649,6 +1702,9 @@ impl BlankWindow {
     /// Shows the first-run screen for how the store stands now, and sends the oldest held ask
     /// when nothing keeps it back.
     fn refresh_first_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview {
+            return;
+        }
         let step = self.first_run_step(cx);
         let previous = self.shown_step;
         self.shown_step = step;
@@ -2170,7 +2226,11 @@ impl BlankWindow {
     /// Opens Settings over what the window shows, on `part` when something asked for it.
     /// Does nothing while Settings is open.
     pub fn open_settings_on(&mut self, part: Option<SettingsPart>, cx: &mut Context<Self>) {
-        if self.settings.is_open() || self.moving.is_some() || self.sign_in_screen(cx).is_some() {
+        if self.preview
+            || self.settings.is_open()
+            || self.moving.is_some()
+            || self.sign_in_screen(cx).is_some()
+        {
             return;
         }
         tracing::info!("settings opened");
@@ -2225,7 +2285,11 @@ impl BlankWindow {
     /// Opens the mailbox as a view of its own. Does nothing while it is open or while
     /// another screen holds the window.
     pub fn open_mail(&mut self, cx: &mut Context<Self>) {
-        if self.mail.is_open() || self.moving.is_some() || self.sign_in_screen(cx).is_some() {
+        if self.preview
+            || self.mail.is_open()
+            || self.moving.is_some()
+            || self.sign_in_screen(cx).is_some()
+        {
             return;
         }
         if self.settings.is_open() {
@@ -2323,6 +2387,9 @@ impl BlankWindow {
 
     /// Takes what the mail screen asks the window to do.
     fn mail_view_event(&mut self, event: &MailViewEvent, cx: &mut Context<Self>) {
+        if self.preview {
+            return;
+        }
         match event {
             MailViewEvent::Write(draft) => self.open_mail_write(draft.clone(), cx),
             MailViewEvent::ConnectAgain => {
@@ -2336,6 +2403,9 @@ impl BlankWindow {
 
     /// Opens the writing window with `draft` filled in.
     pub fn open_mail_write(&mut self, draft: MailDraft, cx: &mut Context<Self>) {
+        if self.preview {
+            return;
+        }
         self.mail_write.update(cx, |view, cx| view.open(draft, cx));
         cx.notify();
     }
@@ -2343,6 +2413,9 @@ impl BlankWindow {
     /// Opens the writing window for an email action, or Email when the person has no
     /// mailbox yet.
     fn compose_mail(&mut self, draft: MailDraft, cx: &mut Context<Self>) {
+        if self.preview {
+            return;
+        }
         let connected = self.store.as_ref().is_some_and(|store| {
             matches!(store.read(cx).mailbox(), Some(Mailbox::Connected { .. }))
         });
@@ -2355,6 +2428,9 @@ impl BlankWindow {
 
     /// Takes what the writing window says.
     fn mail_write_event(&mut self, event: &MailWriteEvent, cx: &mut Context<Self>) {
+        if self.preview {
+            return;
+        }
         match event {
             MailWriteEvent::Closed => {}
             // The mail notice brings a sent email into the mailbox.
@@ -3075,6 +3151,9 @@ impl BlankWindow {
     }
 
     fn settings_event(&mut self, event: &SettingsEvent, cx: &mut Context<Self>) {
+        if self.preview {
+            return;
+        }
         match event {
             SettingsEvent::Back => self.close_settings(cx),
             SettingsEvent::Upgrade => self.open_upgrade(cx),
@@ -3247,6 +3326,10 @@ impl BlankWindow {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.preview {
+            cx.propagate();
+            return;
+        }
         let was_open = self.settings.is_open();
         self.top_bar_snap = true;
         self.open_settings(cx);
@@ -3257,6 +3340,10 @@ impl BlankWindow {
 
     /// Command+O or the File menu asks the system for one file and shows it in this window.
     fn open_file_action(&mut self, _: &OpenFile, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview {
+            cx.propagate();
+            return;
+        }
         let asked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -3283,6 +3370,10 @@ impl BlankWindow {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.preview {
+            cx.propagate();
+            return;
+        }
         self.ask_new_file(blank_editor_wire::FileKind::Sheet, cx);
     }
 
@@ -3293,11 +3384,19 @@ impl BlankWindow {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.preview {
+            cx.propagate();
+            return;
+        }
         self.ask_new_file(blank_editor_wire::FileKind::Word, cx);
     }
 
     /// The File menu or the bar asks for a new PDF: asks where to put it.
     fn new_pdf_action(&mut self, _: &NewPdf, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview {
+            cx.propagate();
+            return;
+        }
         self.ask_new_file(blank_editor_wire::FileKind::Pdf, cx);
     }
 
@@ -3308,6 +3407,10 @@ impl BlankWindow {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.preview {
+            cx.propagate();
+            return;
+        }
         let dropped = paths.paths();
         let chosen = dropped
             .iter()
@@ -4774,7 +4877,11 @@ impl BlankWindow {
         }
     }
 
-    fn close_window(&mut self, _: &CloseWindow, window: &mut Window, _cx: &mut Context<Self>) {
+    fn close_window(&mut self, _: &CloseWindow, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview {
+            cx.propagate();
+            return;
+        }
         window.remove_window();
     }
 
@@ -4828,6 +4935,9 @@ impl BlankWindow {
             self.list.update(cx, |list, cx| list.clear_cursor(cx));
             self.today.update(cx, |today, cx| today.clear_cursor(cx));
         }
+        if self.preview {
+            cx.propagate();
+        }
     }
 
     /// Whether a text field has the keys, so what is typed and Cmd+Z belong to the field.
@@ -4842,6 +4952,9 @@ impl BlankWindow {
     /// Typing goes to the bar unless the focused element sits in a text field's key context.
     /// When it does, the field itself takes what is typed and this leaves the key alone.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview {
+            return;
+        }
         if self.sign_in_screen(cx).is_some() {
             return;
         }
@@ -4887,6 +5000,10 @@ impl BlankWindow {
     }
 
     fn paste_in_bar(&mut self, _: &PasteInBar, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview {
+            cx.propagate();
+            return;
+        }
         if self.sign_in_screen(cx).is_some()
             || self.bar.read(cx).has_keyboard(window, cx)
             || Self::text_field_has_keys(window)
@@ -4904,7 +5021,7 @@ impl BlankWindow {
         self.sheets.last().is_some_and(|open| {
             !(open.from_list
                 && matches!(self.current_place(), Place::List(_))
-                && f32::from(window.viewport_size().width) >= 1000.0)
+                && self.room.width(window) >= 1000.0)
         })
     }
 
@@ -5447,6 +5564,7 @@ impl BlankWindow {
             .font_family(UI_FONT)
             .text_body()
             .font_features(ui_font_features())
+            .child(self.room.probe(cx.entity().downgrade()))
     }
 }
 
@@ -5459,7 +5577,7 @@ impl Focusable for BlankWindow {
 impl Render for BlankWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        self.viewport_width = f32::from(window.viewport_size().width);
+        self.viewport_width = self.room.width(window);
         if self.refocus_window {
             self.refocus_window = false;
             self.focus_handle.focus(window, cx);
@@ -5468,7 +5586,9 @@ impl Render for BlankWindow {
         if self.sign_in_screen(cx).is_some() {
             return root.child(self.sign_in.clone()).into_any_element();
         }
-        if let Some(ended) = &self.ended {
+        if !self.preview
+            && let Some(ended) = &self.ended
+        {
             return root
                 .child(TopBar::new().brand())
                 .child(ended.clone())
@@ -5500,6 +5620,9 @@ impl Render for BlankWindow {
             *self.bar_bounds.borrow_mut() = None;
         }
         let mut top_bar = TopBar::new().motion(!top_bar_snap);
+        if self.preview {
+            top_bar = top_bar.pane();
+        }
         let moving = self.moving.as_ref().map(|open| open.view.clone());
         let moving_open = moving.is_some();
         if moving_open {
@@ -5517,7 +5640,9 @@ impl Render for BlankWindow {
                 top_bar = top_bar.step(TopBarStep::new(word).state(state));
             }
         } else {
-            top_bar = top_bar.brand();
+            if !self.preview {
+                top_bar = top_bar.brand();
+            }
             // Email and Settings cover the place under them, so only their own mark is lit.
             let place_shows = !self.mail.is_open() && !self.settings.is_open();
             let today = TopBarMark::new("top-bar-today", "Today")
@@ -5553,7 +5678,7 @@ impl Render for BlankWindow {
                 };
                 top_bar = top_bar.mark(mark);
             }
-            if !self.settings.is_open() && self.file.is_none() {
+            if !self.preview && !self.settings.is_open() && self.file.is_none() {
                 if let Some(notice) = self.cloud_notice(cx) {
                     match notice {
                         CloudNotice::Reconnecting => {
@@ -5639,7 +5764,8 @@ impl Render for BlankWindow {
                     }
                 }
             }
-            if matches!(&place, Place::Today)
+            if !self.preview
+                && matches!(&place, Place::Today)
                 && self.sheets.is_empty()
                 && !self.settings.is_open()
                 && !self.mail.is_open()
@@ -5650,7 +5776,7 @@ impl Render for BlankWindow {
             }
         }
 
-        if !moving_open {
+        if !moving_open && !self.preview {
             let mail_unread = self
                 .store
                 .as_ref()
@@ -5822,8 +5948,12 @@ impl Render for BlankWindow {
             root.child(div().flex().flex_col().flex_1().min_h_0().child(view))
         });
         let mail_open = self.mail.is_open();
-        let bar_showing =
-            first_run_step.is_none() && ai_allowed && !moving_open && !mail_open && !settings_open;
+        let bar_showing = !self.preview
+            && first_run_step.is_none()
+            && ai_allowed
+            && !moving_open
+            && !mail_open
+            && !settings_open;
 
         if first_run_showing {
             self.screen_skip = true;
@@ -6009,9 +6139,11 @@ impl Render for BlankWindow {
                                         .text_center()
                                         .text_body()
                                         .text_color(colors.soft)
-                                        .child(
-                                            "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve.",
-                                        ),
+                                        .child(if self.preview {
+                                            "Nothing is waiting."
+                                        } else {
+                                            "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve."
+                                        }),
                                 ),
                         );
                     }
@@ -6155,14 +6287,18 @@ impl Render for BlankWindow {
             Some(bounds) if bar_showing => bounds.size.height,
             _ => px(0.0),
         };
-        root = root.child(
-            div()
-                .absolute()
-                .right(px(16.0))
-                .bottom(above_bar + px(12.0))
-                .child(self.mail_write.clone()),
-        );
-        if let Some(tour) = self.tour.clone() {
+        if !self.preview {
+            root = root.child(
+                div()
+                    .absolute()
+                    .right(px(16.0))
+                    .bottom(above_bar + px(12.0))
+                    .child(self.mail_write.clone()),
+            );
+        }
+        if !self.preview
+            && let Some(tour) = self.tour.clone()
+        {
             root = root.child(deferred(tour).with_priority(200));
         }
         root.into_any_element()

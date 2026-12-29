@@ -26,6 +26,7 @@ use gpui::{
 };
 
 use crate::actions::{CancelSheetEdit, EditSheetField, SheetTabNext, SheetTabPrev};
+use crate::room::Room;
 use crate::sheet_edit::{
     cleared_text, key_text, money_sign, normalize_time, read_moment, shown_number, stored_text,
     value_equal,
@@ -392,6 +393,8 @@ pub struct SheetView {
     clock_key: Option<String>,
     /// The timer that checks whether those words have changed.
     _clock: Option<Task<()>>,
+    /// The room the sheet itself has on screen.
+    room: Room,
 }
 
 impl EventEmitter<SheetEvent> for SheetView {}
@@ -421,6 +424,7 @@ impl SheetView {
             emails: crate::sheet_emails::SheetEmails::new(cx),
             clock_key: None,
             _clock: None,
+            room: Room::new(),
         }
     }
 
@@ -3801,7 +3805,7 @@ impl Render for SheetView {
         self.group_add.motion.prune(motion_now);
         self.group_snap.set(self.group_add.motion.snap);
         self.group_add.motion.snap = false;
-        let width = f32::from(window.viewport_size().width);
+        let width = self.room.width(window);
         let beside = self.from_list && width >= 1000.0;
         let wide = !beside && width >= 900.0;
         let now = SystemTime::now()
@@ -3816,12 +3820,14 @@ impl Render for SheetView {
 
         let root = div()
             .id("sheet-root")
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .min_w_0()
             .size_full()
+            .child(self.room.probe(cx.entity().downgrade()))
             .on_action(cx.listener(Self::edit_field_action))
             .on_action(cx.listener(Self::cancel_edit_action))
             .on_action(cx.listener(Self::sheet_tab_next))
