@@ -5122,6 +5122,16 @@ fn grouped(number: u64) -> String {
     grouped
 }
 
+/// How a screen's reusable view takes the room its parent gives it.
+fn list_style() -> StyleRefinement {
+    StyleRefinement::default()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+}
+
 impl BlankWindow {
     /// The root of the window, carrying its keys, its actions and its base styling.
     fn root(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -5564,7 +5574,7 @@ impl Render for BlankWindow {
                                             .min_h_0()
                                             .min_w_0()
                                             .child(header)
-                                            .child(self.list.clone()),
+                                            .child(self.list.clone().cached(list_style())),
                                     )
                                     .child(
                                         div()
@@ -5678,7 +5688,9 @@ impl Render for BlankWindow {
                                     )),
                                     }
                                 })
-                                .when(active_list.is_some(), |this| this.child(self.list.clone()))
+                                .when(active_list.is_some(), |this| {
+                                    this.child(self.list.clone().cached(list_style()))
+                                })
                                 .when(active_page, |this| this.child(self.page.clone()))
                             })
                         }

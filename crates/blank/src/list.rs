@@ -2101,7 +2101,13 @@ impl ListView {
 impl Render for ListView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let mut root = div().flex().flex_col().flex_1().min_h_0().min_w_0();
+        let mut root = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .size_full();
         let viewport_width = f32::from(window.viewport_size().width);
         if let Some(strip) = list_tiles::tiles_strip(&self.tiles, viewport_width, cx) {
             root = root.child(strip);
