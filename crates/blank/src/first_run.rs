@@ -7,21 +7,22 @@ use std::{
 
 use blank_core::{TurnNewest, TurnPreview, TurnTab};
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::motion::{Appear, Lit, OPEN, Press, Side};
+use blank_ui::motion::{Appear, Lit, OPEN, Press, QUICK, Side};
 use blank_ui::{
     Button, Logo, LongTextInput, LongTextInputEvent, Mark, MarkKind, ProgressLine, TextStyles,
     WorkingRing, WorkingRingSize, icons,
     sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK},
 };
 use gpui::{
-    BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    Hsla, IntoElement, KeyDownEvent, Render, Subscription, Task, Window, div, prelude::*, px,
-    relative, svg,
+    AnyElement, BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, Hsla, IntoElement, KeyDownEvent, Render, Subscription, Task, Window, div,
+    prelude::*, px, relative, svg,
 };
 
 use crate::{
     ai_logo::{ai_logo, ai_name},
     bar::Bar,
+    setup_preview::{SetupPane, SetupPreview},
 };
 
 /// The hint in the field while the first run asks the person to describe the business.
@@ -248,6 +249,8 @@ pub struct FirstRunView {
     screen_from: Side,
     /// Whether the newest step should slide in.
     screen_animate: bool,
+    /// The throwaway preview the Ready screen draws in its pane, when one is given.
+    setup_preview: Option<Entity<SetupPreview>>,
     /// The field for asking for a change on the Ready screen, made on its first drawing.
     field: Option<Entity<LongTextInput>>,
     /// Keeps the field's events connected.
@@ -283,11 +286,20 @@ impl FirstRunView {
             screen_gen: 0,
             screen_from: Side::Right,
             screen_animate: false,
+            setup_preview: None,
             field: None,
             _field_events: None,
             focus_ready: false,
             ready_lit: Vec::new(),
             ready_lit_gen: 0,
+        }
+    }
+
+    /// Gives the view the throwaway preview whose pane the Ready screen draws.
+    pub fn set_setup_preview(&mut self, preview: Entity<SetupPreview>, cx: &mut Context<Self>) {
+        if self.setup_preview.as_ref() != Some(&preview) {
+            self.setup_preview = Some(preview);
+            cx.notify();
         }
     }
 
@@ -491,7 +503,8 @@ impl FirstRunView {
         &mut self,
         rows: &[FirstRunRow],
         approving: bool,
-        pane_content: &PaneContent,
+        pane: SetupPane,
+        pane_fallback: &PaneContent,
         changing: bool,
         answer: Option<&ReadyAnswer>,
         lit: &[usize],
@@ -707,7 +720,14 @@ impl FirstRunView {
             }
         }
         rail = rail.child(list);
-        workspace_screen(rail, pane_content, colors)
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .overflow_hidden()
+            .child(rail)
+            .child(preview_pane(pane, pane_fallback, colors))
     }
 
     /// The screen for describing the business.
@@ -941,17 +961,25 @@ impl Render for FirstRunView {
                 answer,
                 lit,
                 ..
-            } => self.ready(
-                rows,
-                *approving,
-                pane,
-                *changing,
-                answer.as_ref(),
-                lit,
-                logo,
-                window,
-                cx,
-            ),
+            } => {
+                let setup_pane = self
+                    .setup_preview
+                    .as_ref()
+                    .map(|preview| preview.read(cx).pane())
+                    .unwrap_or(SetupPane::Opening);
+                self.ready(
+                    rows,
+                    *approving,
+                    setup_pane,
+                    pane,
+                    *changing,
+                    answer.as_ref(),
+                    lit,
+                    logo,
+                    window,
+                    cx,
+                )
+            }
         };
         Appear::new(("first-run-screen", self.screen_gen), body)
             .from(self.screen_from)
@@ -1263,6 +1291,25 @@ fn pane_tab(name: &str, newest: bool, colors: ThemeColors) -> Div {
 /// The pane on the right: a bordered container holding a 36 px strip above the workspace
 /// view. `content` says what the strip and view show.
 fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .mt(px(16.0))
+        .mr(px(16.0))
+        .mb(px(16.0))
+        .border_1()
+        .border_color(colors.line)
+        .rounded(px(CORNER_CONTAINER))
+        .bg(colors.raise)
+        .overflow_hidden()
+        .child(pane_content(content, colors))
+}
+
+/// The inside of a pane of build bars: a strip of tabs or quiet bars above the view.
+fn pane_content(content: &PaneContent, colors: ThemeColors) -> Div {
     let (strip, view, dim) = match content {
         PaneContent::NothingYet { working } => (
             pane_strip(None, *working, colors),
@@ -1290,14 +1337,6 @@ fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .mt(px(16.0))
-        .mr(px(16.0))
-        .mb(px(16.0))
-        .border_1()
-        .border_color(colors.line)
-        .rounded(px(CORNER_CONTAINER))
-        .bg(colors.raise)
-        .overflow_hidden()
         .child(strip)
         .child(
             div()
@@ -1318,6 +1357,113 @@ fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
                         .when(dim, |this| this.opacity(0.55))
                         .child(view),
                 ),
+        )
+}
+
+/// The Ready screen's pane: the throwaway preview window, or what stands in its place
+/// while it opens or when it could not open.
+fn preview_pane(pane: SetupPane, fallback: &PaneContent, colors: ThemeColors) -> Div {
+    let body: AnyElement = match pane {
+        SetupPane::Open(window) => {
+            let key = window.entity_id();
+            let view = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(window);
+            Appear::new(("setup-preview-window", key), view)
+                .from(Side::None)
+                .distance(0.0)
+                .duration(QUICK)
+                .into_any_element()
+        }
+        SetupPane::Opening => {
+            let placeholder = pane_content(&PaneContent::NothingYet { working: false }, colors);
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .opacity(0.55)
+                        .child(placeholder),
+                )
+                .child(pane_message("Opening your preview", true, colors))
+                .into_any_element()
+        }
+        SetupPane::NotOpened => {
+            let build = pane_content(fallback, colors);
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .opacity(0.45)
+                        .child(build),
+                )
+                .child(pane_message(
+                    "Blank could not open the preview. You can still ask for changes or approve.",
+                    false,
+                    colors,
+                ))
+                .into_any_element()
+        }
+    };
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .mt(px(14.0))
+        .mr(px(14.0))
+        .mb(px(14.0))
+        .border_1()
+        .border_color(colors.line)
+        .rounded(px(CORNER_CONTROL))
+        .bg(colors.field)
+        .overflow_hidden()
+        .child(body)
+}
+
+/// Words in the middle of a pane, with a turning ring before them when `ring` is true.
+fn pane_message(text: &str, ring: bool, colors: ThemeColors) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(24.0))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .max_w(px(320.0))
+                .text_body()
+                .text_color(colors.soft)
+                .when(ring, |this| {
+                    this.child(WorkingRing::new(WorkingRingSize::Small))
+                })
+                .child(div().min_w_0().text_center().child(text.to_string())),
         )
 }
 

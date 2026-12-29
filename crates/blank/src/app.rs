@@ -1744,6 +1744,9 @@ impl BlankWindow {
         if self.preview {
             return;
         }
+        let setup_preview = self.setup_preview.clone();
+        self.first_run
+            .update(cx, |view, cx| view.set_setup_preview(setup_preview, cx));
         let step = self.first_run_step(cx);
         let previous = self.shown_step;
         self.shown_step = step;
