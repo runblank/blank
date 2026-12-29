@@ -608,18 +608,23 @@ struct GlideState {
     target_x: f32,
     target_y: f32,
     updated_at: Instant,
+    viewport_width: f32,
+    viewport_height: f32,
 }
 
 /// Moves a child from its old place to its new place when its place changes.
 ///
 /// The child keeps its final size in the layout from the first frame, so its
-/// neighbours take their final places at once. A child that is new or was not
-/// drawn on the last frame does not move. While it glides, a new place
-/// continues from where it is seen.
+/// neighbours take their final places at once. It is drawn above its
+/// neighbours while moving and is painted at its final place once still.
+/// A child that is new, was not drawn on the last frame, or whose container
+/// was resized does not move. While it glides, a new place continues from
+/// where it is seen.
 pub struct Glide<E> {
     id: ElementId,
     space: GlideSpace,
     child: Option<E>,
+    skip: bool,
 }
 
 impl<E: IntoElement + 'static> Glide<E> {
@@ -628,13 +633,22 @@ impl<E: IntoElement + 'static> Glide<E> {
             id,
             space,
             child: Some(child),
+            skip: false,
         }
+    }
+
+    /// Turns the glide off for this frame and places the child at its new
+    /// place at once. Use this when everything changes at once, such as
+    /// another list or a new sort of the whole list.
+    pub fn skip(mut self, skip: bool) -> Self {
+        self.skip = skip;
+        self
     }
 }
 
 impl<E: IntoElement + 'static> Element for Glide<E> {
     type RequestLayoutState = Option<AnyElement>;
-    type PrepaintState = ();
+    type PrepaintState = Option<AnyElement>;
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -668,10 +682,16 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
         request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Self::PrepaintState {
         let global_id = global_id.expect("a glide always has an id");
-        let offset = window.with_element_state::<GlideState, _>(global_id, |state, window| {
+        let mut child = request_layout
+            .take()
+            .expect("a glide child is laid out once");
+        window.with_element_state::<GlideState, _>(global_id, |state, window| {
             let now = cx.background_executor().now();
+            let viewport = window.viewport_size();
+            let viewport_width = viewport.width.as_f32();
+            let viewport_height = viewport.height.as_f32();
             let target = self.space.place(bounds);
             let target_x = target.x.as_f32();
             let target_y = target.y.as_f32();
@@ -687,6 +707,8 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
                 target_x,
                 target_y,
                 updated_at: now,
+                viewport_width,
+                viewport_height,
             });
             let elapsed = now
                 .saturating_duration_since(state.updated_at)
@@ -695,12 +717,10 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
                 state.x = GLIDE_SPRING.step(state.x, state.target_x, elapsed);
                 state.y = GLIDE_SPRING.step(state.y, state.target_y, elapsed);
             }
-            state.target_x = target_x;
-            state.target_y = target_y;
-            if cx.reduce_motion()
-                || (GLIDE_SPRING.is_settled(state.x, target_x, GLIDE_EPSILON)
-                    && GLIDE_SPRING.is_settled(state.y, target_y, GLIDE_EPSILON))
-            {
+            let resized =
+                state.viewport_width != viewport_width || state.viewport_height != viewport_height;
+            let snap = self.skip || cx.reduce_motion() || resized;
+            if snap {
                 state.x = SpringState {
                     position: target_x,
                     velocity: 0.0,
@@ -709,24 +729,43 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
                     position: target_y,
                     velocity: 0.0,
                 };
-            } else {
+            }
+            state.target_x = target_x;
+            state.target_y = target_y;
+            if !snap
+                && !(GLIDE_SPRING.is_settled(state.x, target_x, GLIDE_EPSILON)
+                    && GLIDE_SPRING.is_settled(state.y, target_y, GLIDE_EPSILON))
+            {
                 window.request_animation_frame();
+            } else {
+                state.x = SpringState {
+                    position: target_x,
+                    velocity: 0.0,
+                };
+                state.y = SpringState {
+                    position: target_y,
+                    velocity: 0.0,
+                };
             }
             state.updated_at = now;
+            state.viewport_width = viewport_width;
+            state.viewport_height = viewport_height;
+
             let offset = point(
                 px(state.x.position - target_x),
                 px(state.y.position - target_y),
             );
-            (offset, state)
-        });
-        let child = request_layout
-            .as_mut()
-            .expect("a glide child is laid out once");
-        if offset == Point::default() {
-            let _ = child.prepaint(window, cx);
-        } else {
-            let _ = window.with_element_offset(offset, |window| child.prepaint(window, cx));
-        }
+            let prepaint = if offset == Point::default() {
+                let _ = child.prepaint(window, cx);
+                Some(child)
+            } else {
+                let mask = window.content_mask();
+                let absolute = window.element_offset() + offset;
+                window.defer_draw(child, absolute, 0, Some(mask));
+                None
+            };
+            (prepaint, state)
+        })
     }
 
     fn paint(
@@ -734,12 +773,12 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
         _global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
-        request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
+        _request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(child) = request_layout {
+        if let Some(child) = prepaint {
             child.paint(window, cx);
         }
     }
