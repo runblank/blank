@@ -57,6 +57,9 @@ pub struct Proposal {
     pub card: String,
     /// The row changes approving makes, as JSON text (a list, see `sql/0008_apply_changes.sql`).
     pub changes: String,
+    /// The example rows kept with the structure change, as JSON text (a list; empty when
+    /// none). They are never applied on approval.
+    pub examples: String,
     /// Why approving or undoing it failed, if it did.
     pub error: Option<String>,
     /// The structure change this row stands for, if it stands for one.
@@ -127,7 +130,15 @@ enum StepOutcome {
     Failed(StepFailure),
 }
 
-type ProposalDbRow = (i64, String, String, String, Option<String>, Option<i64>);
+type ProposalDbRow = (
+    i64,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<i64>,
+);
 
 type WaitingSetupRow = (i64, String, String, String, Option<String>, Option<String>);
 
@@ -338,14 +349,15 @@ async fn record_undo_failure(
     Ok(())
 }
 
-/// Stores a proposed structure change on Today as a row, with the row changes that go
-/// with it as JSON text.
+/// Stores a proposed structure change on Today as a row, with the row changes and example
+/// rows that go with it as JSON text.
 async fn add_rule_work(
     db: &Database,
     actor: String,
     migration_id: i64,
     card: String,
     changes: String,
+    examples: String,
 ) -> anyhow::Result<Proposal> {
     let mut tx = db
         .core()
@@ -371,11 +383,12 @@ async fn add_rule_work(
     if taken {
         anyhow::bail!("migration {migration_id} already has a row on Today");
     }
-    let (id, status, card, changes, error, migration): ProposalDbRow = sqlx::query_as(
-        "INSERT INTO blank_core.proposals (card, changes, status, migration_id, person) VALUES ($1::jsonb, $2::jsonb, 'waiting', $3, $4) RETURNING id, status, card::text, changes::text, error, migration_id",
+    let (id, status, card, changes, examples, error, migration): ProposalDbRow = sqlx::query_as(
+        "INSERT INTO blank_core.proposals (card, changes, examples, status, migration_id, person) VALUES ($1::jsonb, $2::jsonb, $3::jsonb, 'waiting', $4, $5) RETURNING id, status, card::text, changes::text, examples::text, error, migration_id",
     )
     .bind(&card)
     .bind(&changes)
+    .bind(&examples)
     .bind(migration_id)
     .bind(db.person())
     .fetch_one(&mut *tx)
@@ -395,6 +408,7 @@ async fn add_rule_work(
         status: ProposalStatus::from_db(&status)?,
         card,
         changes,
+        examples,
         error,
         migration,
     })
@@ -416,16 +430,17 @@ impl Database {
                 .begin()
                 .await
                 .context("begin the proposal transaction")?;
-            let (id, status, card, changes, error, migration): ProposalDbRow = sqlx::query_as(
-                "INSERT INTO blank_core.proposals (card, changes, status, person) VALUES ($1::jsonb, $2::jsonb, $3, $4) RETURNING id, status, card::text, changes::text, error, migration_id",
-            )
-            .bind(&proposal.card)
-            .bind(&proposal.changes)
-            .bind(status)
-            .bind(db.person())
-            .fetch_one(&mut *tx)
-            .await
-            .context("store the proposal")?;
+            let (id, status, card, changes, examples, error, migration): ProposalDbRow =
+                sqlx::query_as(
+                    "INSERT INTO blank_core.proposals (card, changes, status, person) VALUES ($1::jsonb, $2::jsonb, $3, $4) RETURNING id, status, card::text, changes::text, examples::text, error, migration_id",
+                )
+                .bind(&proposal.card)
+                .bind(&proposal.changes)
+                .bind(status)
+                .bind(db.person())
+                .fetch_one(&mut *tx)
+                .await
+                .context("store the proposal")?;
             audit::record(
                 &mut tx,
                 &actor,
@@ -442,6 +457,7 @@ impl Database {
                 status: ProposalStatus::from_db(&status)?,
                 card,
                 changes,
+                examples,
                 error,
                 migration,
             })
@@ -460,9 +476,17 @@ impl Database {
         let actor = actor.into();
         let card = card.into();
         let db = self.clone();
-        self.run(
-            async move { add_rule_work(&db, actor, migration_id, card, "[]".to_string()).await },
-        )
+        self.run(async move {
+            add_rule_work(
+                &db,
+                actor,
+                migration_id,
+                card,
+                "[]".to_string(),
+                "[]".to_string(),
+            )
+            .await
+        })
     }
 
     /// Shows a proposed structure change on Today as a row, with the row changes that go
@@ -480,7 +504,28 @@ impl Database {
         let card = card.into();
         let rows = rows.into();
         let db = self.clone();
-        self.run(async move { add_rule_work(&db, actor, migration_id, card, rows).await })
+        self.run(async move {
+            add_rule_work(&db, actor, migration_id, card, rows, "[]".to_string()).await
+        })
+    }
+
+    /// Shows a proposed structure change on Today as a row, with the row changes and
+    /// example rows that go with it, when either is given. Example rows are kept for the
+    /// setup preview and are never applied when the row is approved.
+    pub fn add_rule_with_rows_and_examples(
+        &self,
+        actor: impl Into<String>,
+        migration_id: i64,
+        card: impl Into<String>,
+        rows: Option<String>,
+        examples: Option<String>,
+    ) -> impl Future<Output = anyhow::Result<Proposal>> + Send + 'static {
+        let actor = actor.into();
+        let card = card.into();
+        let rows = rows.unwrap_or_else(|| "[]".to_string());
+        let examples = examples.unwrap_or_else(|| "[]".to_string());
+        let db = self.clone();
+        self.run(async move { add_rule_work(&db, actor, migration_id, card, rows, examples).await })
     }
 
     /// Tries a list of row changes the way approving would apply them, and keeps none.
@@ -504,24 +549,55 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             let rows: Vec<ProposalDbRow> = sqlx::query_as(
-                "SELECT id, status, card::text, changes::text, error, migration_id FROM blank_core.proposals WHERE person = $1 ORDER BY id DESC",
+                "SELECT id, status, card::text, changes::text, examples::text, error, migration_id FROM blank_core.proposals WHERE person = $1 ORDER BY id DESC",
             )
             .bind(db.person())
             .fetch_all(db.core())
             .await
             .context("read the proposals")?;
             rows.into_iter()
-                .map(|(id, status, card, changes, error, migration)| {
+                .map(|(id, status, card, changes, examples, error, migration)| {
                     Ok(Proposal {
                         id,
                         status: ProposalStatus::from_db(&status)?,
                         card,
                         changes,
+                        examples,
                         error,
                         migration,
                     })
                 })
                 .collect()
+        })
+    }
+
+    /// The proposal with this id for the person the database is open as, if it is there.
+    pub fn proposal(
+        &self,
+        id: i64,
+    ) -> impl Future<Output = anyhow::Result<Option<Proposal>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let row: Option<ProposalDbRow> = sqlx::query_as(
+                "SELECT id, status, card::text, changes::text, examples::text, error, migration_id FROM blank_core.proposals WHERE id = $1 AND person = $2",
+            )
+            .bind(id)
+            .bind(db.person())
+            .fetch_optional(db.core())
+            .await
+            .context("read the proposal")?;
+            match row {
+                Some((id, status, card, changes, examples, error, migration)) => Ok(Some(Proposal {
+                    id,
+                    status: ProposalStatus::from_db(&status)?,
+                    card,
+                    changes,
+                    examples,
+                    error,
+                    migration,
+                })),
+                None => Ok(None),
+            }
         })
     }
 

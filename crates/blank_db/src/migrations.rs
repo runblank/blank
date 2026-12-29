@@ -12,7 +12,7 @@ pub(crate) async fn apply_in_tx(
     up: &str,
     down: &str,
 ) -> anyhow::Result<Outcome> {
-    let report = dry_run::attempt(conn, up, down, None)
+    let report = dry_run::attempt(conn, up, down, None, None)
         .await
         .context("check the change before applying it")?;
     if let Some(reason) = report.problem() {
@@ -222,7 +222,8 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// Checks a change and its row changes, if any, and stores the change waiting for approval.
+/// Checks a change, its row changes and its example rows, if any, and stores the change
+/// waiting for approval.
 async fn propose_migration_work(
     db: &Database,
     actor: String,
@@ -230,6 +231,7 @@ async fn propose_migration_work(
     up: String,
     down: String,
     rows: Option<String>,
+    examples: Option<String>,
 ) -> anyhow::Result<MigrationProposal> {
     let title = title.trim().to_string();
     if title.is_empty() {
@@ -237,7 +239,8 @@ async fn propose_migration_work(
     }
     let up = up.trim().to_string();
     let down = down.trim().to_string();
-    let report = dry_run::check(db, &up, &down, rows.as_deref()).await?;
+    let report =
+        dry_run::check_with_examples(db, &up, &down, rows.as_deref(), examples.as_deref()).await?;
     if report.problem().is_some() {
         return Ok(MigrationProposal::Refused(report));
     }
@@ -422,7 +425,9 @@ impl Database {
         let up = up.into();
         let down = down.into();
         let db = self.clone();
-        self.run(async move { propose_migration_work(&db, actor, title, up, down, None).await })
+        self.run(
+            async move { propose_migration_work(&db, actor, title, up, down, None, None).await },
+        )
     }
 
     /// Stores a change to the workspace's structure together with the row changes that go
@@ -441,9 +446,32 @@ impl Database {
         let down = down.into();
         let rows = rows.into();
         let db = self.clone();
-        self.run(
-            async move { propose_migration_work(&db, actor, title, up, down, Some(rows)).await },
-        )
+        self.run(async move {
+            propose_migration_work(&db, actor, title, up, down, Some(rows), None).await
+        })
+    }
+
+    /// Stores a change to the workspace's structure together with the row changes and
+    /// example rows that go with it, when either is given, if their trials pass. Example
+    /// rows are kept with the change and never applied when it is approved. Returns why
+    /// they cannot be used otherwise.
+    pub fn propose_migration_with_rows_and_examples(
+        &self,
+        actor: impl Into<String>,
+        title: impl Into<String>,
+        up: impl Into<String>,
+        down: impl Into<String>,
+        rows: Option<String>,
+        examples: Option<String>,
+    ) -> impl Future<Output = anyhow::Result<MigrationProposal>> + Send + 'static {
+        let actor = actor.into();
+        let title = title.into();
+        let up = up.into();
+        let down = down.into();
+        let db = self.clone();
+        self.run(async move {
+            propose_migration_work(&db, actor, title, up, down, rows, examples).await
+        })
     }
 
     pub fn reject_migration(

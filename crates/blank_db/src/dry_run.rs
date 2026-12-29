@@ -207,6 +207,9 @@ pub struct DryRun {
     /// Why the row changes that go with this change failed their trial, if they did.
     #[serde(default)]
     pub rows_failure: Option<String>,
+    /// Why the example rows kept with this change failed their trial, if they did.
+    #[serde(default)]
+    pub examples_failure: Option<String>,
     /// True when the up or the down script altered the workspace role's settings.
     #[serde(default)]
     pub role_settings_altered: bool,
@@ -254,9 +257,12 @@ impl DryRun {
                 parts.join(", ")
             ));
         }
-        self.rows_failure
+        if let Some(why) = &self.rows_failure {
+            return Some(format!("The row changes would not work: {why}"));
+        }
+        self.examples_failure
             .as_ref()
-            .map(|why| format!("The row changes would not work: {why}"))
+            .map(|why| format!("The example rows would not work: {why}"))
     }
 }
 
@@ -661,13 +667,28 @@ pub(crate) async fn attempt(
     up: &str,
     down: &str,
     rows: Option<&str>,
+    examples: Option<&str>,
 ) -> anyhow::Result<DryRun> {
-    attempt_with_before(conn, None, up, down, rows, &[]).await
+    attempt_with_before(conn, None, up, down, rows, &[], examples).await
 }
 
-/// Tries a change, its row changes and its checks inside a transaction that is always
-/// rolled back. When `before` is given, it runs first and everything the trial says is
-/// compared with how things stood after it.
+/// Adds the example rows after the row changes, as one list for a trial.
+fn joined_row_changes(rows: Option<&str>, examples: &str) -> anyhow::Result<String> {
+    let mut all: Vec<serde_json::Value> = Vec::new();
+    if let Some(rows) = rows {
+        let mut parsed: Vec<serde_json::Value> =
+            serde_json::from_str(rows).context("read the row changes for the trial")?;
+        all.append(&mut parsed);
+    }
+    let mut parsed: Vec<serde_json::Value> =
+        serde_json::from_str(examples).context("read the example rows for the trial")?;
+    all.append(&mut parsed);
+    Ok(serde_json::Value::Array(all).to_string())
+}
+
+/// Tries a change, its row changes, its example rows and its checks inside a transaction
+/// that is always rolled back. When `before` is given, it runs first and everything the
+/// trial says is compared with how things stood after it.
 async fn attempt_with_before(
     conn: &mut PgConnection,
     before: Option<&str>,
@@ -675,6 +696,7 @@ async fn attempt_with_before(
     down: &str,
     rows: Option<&str>,
     checks: &[DryRunCheck],
+    examples: Option<&str>,
 ) -> anyhow::Result<DryRun> {
     sqlx::query("SET LOCAL statement_timeout = '30s'")
         .execute(&mut *conn)
@@ -695,6 +717,7 @@ async fn attempt_with_before(
             left_after_undo: Vec::new(),
             rows_not_restored: Vec::new(),
             rows_failure: None,
+            examples_failure: None,
             role_settings_altered: false,
             checks: Vec::new(),
         });
@@ -716,6 +739,7 @@ async fn attempt_with_before(
             left_after_undo: Vec::new(),
             rows_not_restored: Vec::new(),
             rows_failure: None,
+            examples_failure: None,
             role_settings_altered: false,
             checks: Vec::new(),
         });
@@ -729,9 +753,17 @@ async fn attempt_with_before(
         Some(rows) => trial_rows(conn, rows).await?,
         None => None,
     };
-    let check_results = match rows_failure {
-        Some(_) => Vec::new(),
-        None => run_checks(conn, checks).await?,
+    let examples_failure = match (examples, &rows_failure) {
+        (Some(examples), None) if checks.is_empty() => {
+            let combined = joined_row_changes(rows, examples)?;
+            trial_rows(conn, &combined).await?
+        }
+        (Some(examples), None) => trial_rows(conn, examples).await?,
+        _ => None,
+    };
+    let check_results = match (&rows_failure, &examples_failure) {
+        (None, None) => run_checks(conn, checks).await?,
+        _ => Vec::new(),
     };
     if checks_see_rows && rows.is_some() && rows_failure.is_none() {
         take_rows_back(conn).await?;
@@ -750,6 +782,7 @@ async fn attempt_with_before(
             left_after_undo: Vec::new(),
             rows_not_restored: Vec::new(),
             rows_failure,
+            examples_failure,
             role_settings_altered: changed_by_up,
             checks: check_results,
         });
@@ -766,6 +799,7 @@ async fn attempt_with_before(
         left_after_undo,
         rows_not_restored,
         rows_failure,
+        examples_failure,
         role_settings_altered: changed_by_up || changed_by_down,
         checks: check_results,
     })
@@ -846,6 +880,18 @@ pub(crate) async fn check(
     check_with_checks(db, up, down, rows, &[]).await
 }
 
+/// Tries a change, its row changes and its example rows inside a transaction that is
+/// always rolled back.
+pub(crate) async fn check_with_examples(
+    db: &Database,
+    up: &str,
+    down: &str,
+    rows: Option<&str>,
+    examples: Option<&str>,
+) -> anyhow::Result<DryRun> {
+    check_with_before(db, None, up, down, rows, &[], examples).await
+}
+
 /// Tries a change and the checks that go with it inside a transaction that is always
 /// rolled back.
 pub(crate) async fn check_with_checks(
@@ -855,12 +901,13 @@ pub(crate) async fn check_with_checks(
     rows: Option<&str>,
     checks: &[DryRunCheck],
 ) -> anyhow::Result<DryRun> {
-    check_with_before(db, None, up, down, rows, checks).await
+    check_with_before(db, None, up, down, rows, checks, None).await
 }
 
-/// Tries what came before, then a change, its rows and its checks, and its undo inside
-/// a transaction that is always rolled back. Everything the trial reports is about the
-/// change and its undo alone, against how things stood after what came before.
+/// Tries what came before, then a change, its rows, its example rows and its checks, and
+/// its undo inside a transaction that is always rolled back. Everything the trial reports
+/// is about the change and its undo alone, against how things stood after what came
+/// before.
 async fn check_with_before(
     db: &Database,
     before: Option<&str>,
@@ -868,6 +915,7 @@ async fn check_with_before(
     down: &str,
     rows: Option<&str>,
     checks: &[DryRunCheck],
+    examples: Option<&str>,
 ) -> anyhow::Result<DryRun> {
     let up = up.trim().to_string();
     let down = down.trim().to_string();
@@ -913,8 +961,16 @@ async fn check_with_before(
                     return Err(error);
                 }
             };
-            let outcome =
-                attempt_with_before(&mut tx, before.as_deref(), &up, &down, rows, checks).await;
+            let outcome = attempt_with_before(
+                &mut tx,
+                before.as_deref(),
+                &up,
+                &down,
+                rows,
+                checks,
+                examples,
+            )
+            .await;
             let rollback = tx
                 .rollback()
                 .await
@@ -1001,7 +1057,16 @@ impl Database {
         let checks = checks.unwrap_or_default();
         let db = self.clone();
         self.run(async move {
-            check_with_before(&db, Some(&before), &up, &down, rows.as_deref(), &checks).await
+            check_with_before(
+                &db,
+                Some(&before),
+                &up,
+                &down,
+                rows.as_deref(),
+                &checks,
+                None,
+            )
+            .await
         })
     }
 }

@@ -223,7 +223,10 @@ const TOOLS: &[Tool] = &[
                       that go with the change: approving applies them after the change, and \
                       undoing takes them back before it, as one step with the change. Blank \
                       tries the change and the rows first, the way try_change does, and \
-                      refuses what does not pass. card is what the row on Today says: read \
+                      refuses what does not pass. With examples, give the number try_change \
+                      answered with for sample rows tried on the change with no scripts: \
+                      Blank tries those rows on the change again and keeps them with the \
+                      row for the setup preview. card is what the row on Today says: read \
                       the guide on cards.",
         takes: propose_change_takes,
     },
@@ -1487,6 +1490,8 @@ struct ProposeChangeAsked {
     card: Value,
     #[serde(default)]
     rows: Option<Vec<Value>>,
+    #[serde(default)]
+    examples: Option<i64>,
 }
 
 fn propose_change_takes() -> Value {
@@ -1514,6 +1519,13 @@ fn propose_change_takes() -> Value {
                                 exactly as it was.",
             },
             "rows": rows_takes(),
+            "examples": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The number try_change answered with for sample rows tried \
+                                on the change with no scripts. Blank tries those rows on the \
+                                change again and keeps them for the setup preview.",
+            },
             "card": card_takes(),
         },
         "required": ["title", "card"],
@@ -1591,16 +1603,48 @@ async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedC
             Err(said) => return said,
         },
     };
-    let proposed = match rows.as_deref() {
-        Some(rows) => {
-            db.propose_migration_with_rows(actor, title, up, down, rows)
-                .await
-        }
-        None => db.propose_migration(actor, title, up, down).await,
+    let examples = match asked.examples {
+        Some(examples) => match tried.get(examples) {
+            None => {
+                return Said::no(format!(
+                    "Nothing was prepared. Blank no longer has the change tried as {examples}. \
+                     Try the examples again on the change's own number with try_change, and \
+                     give that try's number as examples."
+                ));
+            }
+            Some(found) => match found.rows.clone() {
+                Some(rows) => Some(rows),
+                None => {
+                    return Said::no(format!(
+                        "The change tried as {examples} carries no sample rows. Try sample rows \
+                         with try_change on the change's own number and give that try's number \
+                         as examples."
+                    ));
+                }
+            },
+        },
+        None => None,
     };
+    let proposed = db
+        .propose_migration_with_rows_and_examples(
+            actor,
+            title,
+            up,
+            down,
+            rows.clone(),
+            examples.clone(),
+        )
+        .await;
     let change = match proposed {
         Ok(MigrationProposal::Recorded(change)) => change,
         Ok(MigrationProposal::Refused(trial)) => {
+            if let Some(why) = &trial.examples_failure {
+                return Said::no(format!(
+                    "Nothing was prepared. The examples no longer fit the change: {why} Try \
+                     them again on the change's own number with try_change, and give that \
+                     try's number as examples."
+                ));
+            }
             let problem = trial
                 .problem()
                 .unwrap_or_else(|| "The change did not pass its trial.".to_string());
@@ -1611,10 +1655,9 @@ async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedC
         }
         Err(error) => return broke(error),
     };
-    let added = match rows.as_deref() {
-        Some(rows) => db.add_rule_with_rows(actor, change.id, card, rows).await,
-        None => db.add_rule(actor, change.id, card).await,
-    };
+    let added = db
+        .add_rule_with_rows_and_examples(actor, change.id, card, rows, examples)
+        .await;
     match added {
         Ok(_) => {
             if let Some(number) = number {
