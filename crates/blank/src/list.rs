@@ -1,9 +1,10 @@
 use std::{
     cell::{Cell as StateCell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{Hash, Hasher},
+    ops::Range,
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[path = "list_columns.rs"]
@@ -203,6 +204,15 @@ struct RowsMotion {
     keyed: bool,
     /// Whether the next drawing puts every row straight at its place.
     snap: bool,
+    /// Whether the next page read must still the rows.
+    standing: bool,
+}
+
+impl RowsMotion {
+    /// Forgets what rows were doing and stands the next page read still.
+    fn stand(&mut self) {
+        self.standing = true;
+    }
 }
 
 /// The stable number of a row's own key, or `None` when it has none.
@@ -213,6 +223,41 @@ fn row_key_hash(key: &Json) -> Option<u64> {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     key.hash(&mut hasher);
     Some(hasher.finish())
+}
+
+/// Whether every row of `page` has a key that can tell it apart.
+fn page_keyed(page: &ListPage) -> bool {
+    page.row_keys.len() == page.rows.len()
+        && !page.row_keys.is_empty()
+        && !page.row_keys.iter().any(Json::is_null)
+}
+
+/// The rows of `count` that fall in the sight of a list scrolled to `offset_y`.
+fn visible_rows(count: usize, offset_y: Pixels, height: Pixels) -> Range<usize> {
+    if count == 0 || height <= px(0.0) {
+        return 0..0;
+    }
+    let top = (-f32::from(offset_y)).max(0.0) as f64;
+    let sight = f32::from(height) as f64;
+    let row = sizes::ROW_HEIGHT as f64;
+    let first = ((top / row).floor() as usize).min(count);
+    let last = (((top + sight) / row).ceil() as usize).clamp(first, count);
+    first..last
+}
+
+/// The key number and page place of every row in `range`, or `None` when one has no
+/// key or two share one.
+fn visible_keys(page: &ListPage, range: Range<usize>) -> Option<Vec<(usize, u64)>> {
+    let mut seen = HashSet::new();
+    let mut keys = Vec::with_capacity(range.len());
+    for index in range {
+        let hash = row_key_hash(page.row_keys.get(index)?)?;
+        if !seen.insert(hash) {
+            return None;
+        }
+        keys.push((index, hash));
+    }
+    Some(keys)
 }
 
 /// One list's rows under its column names.
@@ -357,6 +402,7 @@ impl ListView {
             self.selection_events = None;
             self.search_debounce = None;
             self.views.clear();
+            self.rows_motion.stand();
             self.drop_filter_bar();
             let text = self
                 .choices
@@ -384,6 +430,7 @@ impl ListView {
     pub fn set_scope(&mut self, scope: Option<String>, cx: &mut Context<Self>) {
         if self.scope != scope {
             self.scope = scope;
+            self.rows_motion.stand();
             self.drop_filter_bar();
             cx.notify();
         }
@@ -749,6 +796,7 @@ impl ListView {
         cx: &mut Context<Self>,
     ) {
         self.search_debounce = None;
+        self.rows_motion.stand();
         let search = search.to_string();
         self.change_choices(|choices| {
             choices.sort = sort;
@@ -839,6 +887,7 @@ impl ListView {
     /// is true.
     pub fn restart(&mut self, clear_selection: bool, cx: &mut Context<Self>) {
         self.pages.restart();
+        self.rows_motion.stand();
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
         if clear_selection {
@@ -907,10 +956,8 @@ impl ListView {
         self.cursor = self.cursor.filter(|&row| row < page.rows.len());
         self.picked_row = self.picked_row.filter(|&row| row < page.rows.len());
         self.matching.set(page.matching);
-        self.page = Some(page);
-        self.rows_motion.keyed = self.page.as_ref().is_some_and(|page| {
-            !page.row_keys.is_empty() && page.row_keys.len() == page.rows.len()
-        });
+        let old_page = self.page.replace(page);
+        self.note_rows(old_page.as_ref(), page_changed);
         self.problem = None;
         self.sync_views_after_show();
         self.reload_calendar(cx);
@@ -919,9 +966,76 @@ impl ListView {
         cx.notify();
     }
 
+    /// Compares the rows now in sight with those of the page shown before and tells the
+    /// rows how to move.
+    fn note_rows(&mut self, old: Option<&ListPage>, page_changed: bool) {
+        let hidden = self.shows_board() || self.shows_calendar() || self.shows_timeline();
+        let scroll = self.sideways_handle();
+        let offset_y = scroll.offset().y;
+        let height = scroll.bounds().size.height;
+        let standing = std::mem::take(&mut self.rows_motion.standing);
+        let Some(new) = self.page.as_ref() else {
+            return;
+        };
+        let new_keyed = page_keyed(new);
+        let motion = &mut self.rows_motion;
+        motion.keyed = new_keyed;
+        if !new_keyed {
+            motion.snap = false;
+            return;
+        }
+        let Some(old) = old.filter(|old| page_keyed(old)) else {
+            motion.snap = true;
+            return;
+        };
+        if standing || page_changed || hidden {
+            motion.snap = true;
+            return;
+        }
+        let appended = new.rows.len() > old.rows.len()
+            && !old.rows.is_empty()
+            && old.row_keys.iter().zip(&new.row_keys).all(|(a, b)| a == b);
+        if appended {
+            motion.snap = true;
+            return;
+        }
+        let (Some(old_keys), Some(new_keys)) = (
+            visible_keys(old, visible_rows(old.rows.len(), offset_y, height)),
+            visible_keys(new, visible_rows(new.rows.len(), offset_y, height)),
+        ) else {
+            motion.snap = true;
+            return;
+        };
+        let old_map: HashMap<u64, usize> = old_keys
+            .iter()
+            .map(|&(index, hash)| (hash, index))
+            .collect();
+        let new_set: HashSet<u64> = new_keys.iter().map(|&(_, hash)| hash).collect();
+        let added = new_keys
+            .iter()
+            .filter(|&&(_, hash)| !old_map.contains_key(&hash))
+            .count();
+        let removed = old_keys
+            .iter()
+            .filter(|&&(_, hash)| !new_set.contains(&hash))
+            .count();
+        let mut changed_rows = 0usize;
+        for &(new_index, hash) in &new_keys {
+            let Some(&old_index) = old_map.get(&hash) else {
+                continue;
+            };
+            if old.rows[old_index] != new.rows[new_index] {
+                changed_rows += 1;
+            }
+        }
+        let sight = old_keys.len().max(new_keys.len());
+        motion.snap = sight >= 2 && (added + removed + changed_rows) * 2 > sight;
+    }
+
     /// Shows nothing, while another list is being read.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.pages.reset();
+        self.rows_motion.stand();
         self.close_form();
         self.search_debounce = None;
         self.column_state.clear();
@@ -951,6 +1065,7 @@ impl ListView {
     /// Goes back to the first row.
     pub fn to_top(&mut self, cx: &mut Context<Self>) {
         self.pages.first_page();
+        self.rows_motion.stand();
         self.close_form();
         self.column_state.show();
         self.row_menus.borrow_mut().clear();
@@ -1189,6 +1304,7 @@ impl ListView {
     /// Says why this list could not be read and drops the page.
     pub fn fail(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
         self.pages.failed();
+        self.rows_motion.stand();
         self.problem = Some(reason.into());
         self.close_form();
         self.column_state.clear();
