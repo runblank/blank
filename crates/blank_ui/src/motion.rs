@@ -264,6 +264,9 @@ pub struct Leave<T> {
     value: Option<T>,
     open: bool,
     distance: f32,
+    open_distance: f32,
+    open_duration: Duration,
+    skip_open: bool,
     expired: Rc<Cell<bool>>,
     closing: Option<Task<()>>,
 }
@@ -281,6 +284,9 @@ impl<T> Leave<T> {
             value: None,
             open: false,
             distance: DEFAULT_SLIDE_DISTANCE,
+            open_distance: DEFAULT_SLIDE_DISTANCE,
+            open_duration: Duration::ZERO,
+            skip_open: false,
             expired: Rc::new(Cell::new(false)),
             closing: None,
         }
@@ -290,6 +296,20 @@ impl<T> Leave<T> {
     pub fn distance(mut self, distance: f32) -> Self {
         self.distance = distance;
         self
+    }
+
+    /// Makes the thing fade and slide in toward [`Side`] when it first shows,
+    /// moving `distance` pixels over `duration`. Without this it appears at
+    /// rest. The side is the one passed to [`Leave::draw`].
+    pub fn appear(mut self, distance: f32, duration: Duration) -> Self {
+        self.open_distance = distance;
+        self.open_duration = duration;
+        self
+    }
+
+    /// Makes the next showing of the thing stand in its end state at once.
+    pub fn skip_next_appear(&mut self) {
+        self.skip_open = true;
     }
 
     /// Shows `value` at once, replacing any value already held and coming back
@@ -355,12 +375,16 @@ impl<T> Leave<T> {
         let open = self.open;
         let value = self.value.as_ref()?;
         let child = build(value, open);
+        let skip_open = std::mem::take(&mut self.skip_open);
         Some(LeaveView {
             id: id.into(),
             child: Some(child),
             open,
             side,
             distance: self.distance,
+            open_distance: self.open_distance,
+            open_duration: self.open_duration,
+            skip_open,
         })
     }
 
@@ -381,6 +405,9 @@ pub struct LeaveView<E> {
     open: bool,
     side: Side,
     distance: f32,
+    open_distance: f32,
+    open_duration: Duration,
+    skip_open: bool,
 }
 
 const LEAVE_SPRING: SpringConfig = SpringConfig::new(8100.0, 180.0, 1.0);
@@ -390,6 +417,7 @@ struct LeaveSpringState {
     spring: SpringState,
     target: f32,
     updated_at: Instant,
+    opened_at: Instant,
 }
 
 impl<E: Styled + IntoElement + 'static> Element for LeaveView<E> {
@@ -415,20 +443,29 @@ impl<E: Styled + IntoElement + 'static> Element for LeaveView<E> {
         window.with_element_state::<LeaveSpringState, _>(global_id, |state, window| {
             let now = cx.background_executor().now();
             let target = if self.open { 1.0 } else { 0.0 };
-            let mut state = state.unwrap_or(LeaveSpringState {
+            let reduce_motion = cx.reduce_motion();
+            let opening =
+                !reduce_motion && self.open && !self.skip_open && !self.open_duration.is_zero();
+            let mut state = state.unwrap_or_else(|| LeaveSpringState {
                 spring: SpringState {
-                    position: target,
+                    position: 1.0,
                     velocity: 0.0,
                 },
                 target,
                 updated_at: now,
+                opened_at: if opening {
+                    now
+                } else {
+                    now.checked_sub(self.open_duration).unwrap_or(now)
+                },
             });
-            if cx.reduce_motion() {
+            if reduce_motion {
                 state.spring = SpringState {
                     position: target,
                     velocity: 0.0,
                 };
                 state.target = target;
+                state.opened_at = now.checked_sub(self.open_duration).unwrap_or(now);
             } else {
                 let elapsed = now
                     .saturating_duration_since(state.updated_at)
@@ -447,16 +484,32 @@ impl<E: Styled + IntoElement + 'static> Element for LeaveView<E> {
                 }
             }
             state.updated_at = now;
-            let phase = state.spring.position.clamp(0.0, 1.0);
-            let mut element = self.child.take().expect("a leave view is laid out once");
-            if phase < 1.0 {
-                element = element.opacity(phase);
-            }
-            let offset = if self.side == Side::None {
-                Point::default()
+            let open_amount = if reduce_motion || self.open_duration.is_zero() {
+                1.0
             } else {
-                self.side.offset(self.distance * (1.0 - phase))
+                let elapsed = now.saturating_duration_since(state.opened_at);
+                if elapsed >= self.open_duration {
+                    1.0
+                } else {
+                    window.request_animation_frame();
+                    ease(elapsed.as_secs_f32() / self.open_duration.as_secs_f32())
+                }
             };
+            let phase = state.spring.position.clamp(0.0, 1.0);
+            let opacity = phase * open_amount;
+            let mut element = self.child.take().expect("a leave view is laid out once");
+            if opacity < 1.0 {
+                element = element.opacity(opacity);
+            }
+            let mut offset = Point::default();
+            if self.side != Side::None {
+                if phase < 1.0 {
+                    offset += self.side.offset(self.distance * (1.0 - phase));
+                }
+                if open_amount < 1.0 {
+                    offset += self.side.offset(self.open_distance * (1.0 - open_amount));
+                }
+            }
             let mut child = element.into_any_element();
             let layout_id = child.request_layout(window, cx);
             ((layout_id, (child, offset, self.open)), state)
