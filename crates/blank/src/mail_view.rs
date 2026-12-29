@@ -1,8 +1,9 @@
 //! The mail screen: the thread list on the left and the open thread on the right.
 
 use std::{
+    collections::{HashMap, HashSet},
     ops::Range,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use blank_protocol::{
@@ -10,14 +11,16 @@ use blank_protocol::{
     MailThreadFound, MailThreadLine, MailThreadPage, MailThreadsOf, Mailbox,
 };
 use blank_theme::ActiveTheme;
+use blank_ui::motion::{self, Appear, Side};
 use blank_ui::{
     Button, EmptyState, TextInput, TextInputEvent, TextStyles, field_box, icons,
     sizes::CORNER_CONTROL,
 };
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    IntoElement, Render, ScrollEvent, ScrollStrategy, SharedString, Subscription, Task,
-    UniformListScrollHandle, Window, div, point, prelude::*, px, svg, uniform_list,
+    Animation, AnimationExt, AnyElement, App, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, IntoElement, Render, ScrollEvent, ScrollStrategy, SharedString,
+    Subscription, Task, UniformListScrollHandle, Window, div, point, prelude::*, px, svg,
+    uniform_list,
 };
 
 use crate::actions::{Dismiss, MoveDown, MoveUp};
@@ -35,6 +38,28 @@ const ROW_HEIGHT: f32 = 77.0;
 
 /// How many threads one page holds.
 const PAGE_LIMIT: u32 = 50;
+
+/// What the thread rows are doing in the shared glide space.
+#[derive(Default)]
+struct MailMotion {
+    /// The space rows glide in.
+    space: motion::GlideSpace,
+    /// Threads that just arrived, by id, and when they did.
+    entering: HashMap<i64, Instant>,
+    /// Threads marked read just now, and when, so their mark can fade.
+    read_at: HashMap<i64, Instant>,
+    /// Whether the next drawing puts every row straight at its place.
+    snap_next: bool,
+}
+
+impl MailMotion {
+    /// Forgets what the rows were doing and stands the next drawing still.
+    fn stand(&mut self) {
+        self.entering.clear();
+        self.read_at.clear();
+        self.snap_next = true;
+    }
+}
 
 /// How close to the end of the list, in pixels, the next page is asked for.
 const LOAD_MORE_PX: f32 = 240.0;
@@ -75,6 +100,8 @@ pub struct MailView {
     folder: MailFolder,
     /// The threads read so far, in the order they show.
     threads: Vec<MailThreadLine>,
+    /// What the rows are doing in the shared glide space.
+    mail_motion: MailMotion,
     /// How many threads the whole list holds.
     total: u64,
     /// Whether the first page has been read.
@@ -141,6 +168,7 @@ impl MailView {
             mailbox: None,
             folder: MailFolder::Inbox,
             threads: Vec::new(),
+            mail_motion: MailMotion::default(),
             total: 0,
             loaded: false,
             loading: false,
@@ -234,6 +262,7 @@ impl MailView {
         self.mailbox = Some(mailbox);
         self.folder = folder;
         self.threads = threads;
+        self.mail_motion.stand();
         self.total = total;
         self.loaded = true;
         self.loading = false;
@@ -327,6 +356,7 @@ impl MailView {
             Mailbox::None => {
                 self.generation = self.generation.wrapping_add(1);
                 self.threads.clear();
+                self.mail_motion.stand();
                 self.total = 0;
                 self.loaded = false;
                 self.loading = false;
@@ -443,9 +473,44 @@ impl MailView {
             let old_selected = self.selected;
             let old_selected_index =
                 old_selected.and_then(|id| self.threads.iter().position(|line| line.id == id));
+            let previous: Vec<(i64, bool)> = self
+                .threads
+                .iter()
+                .map(|line| (line.id, line.unread))
+                .collect();
             self.threads = page.threads;
             self.total = page.total;
             self.loaded = true;
+            if self.query.is_empty() && !previous.is_empty() && !self.threads.is_empty() {
+                let now = cx.background_executor().now();
+                let old_ids: HashSet<i64> = previous.iter().map(|(id, _)| *id).collect();
+                let new_ids: HashSet<i64> = self.threads.iter().map(|line| line.id).collect();
+                let added: Vec<i64> = new_ids
+                    .iter()
+                    .copied()
+                    .filter(|id| !old_ids.contains(id))
+                    .collect();
+                let removed = old_ids.iter().filter(|id| !new_ids.contains(id)).count();
+                let sight = previous.len().max(self.threads.len());
+                if sight >= 2 && (added.len() + removed) * 2 > sight {
+                    self.mail_motion.stand();
+                } else {
+                    self.mail_motion
+                        .entering
+                        .retain(|id, _| new_ids.contains(id));
+                    for id in added {
+                        self.mail_motion.entering.insert(id, now);
+                    }
+                    for (id, was_unread) in &previous {
+                        if *was_unread
+                            && let Some(line) = self.threads.iter().find(|line| line.id == *id)
+                            && !line.unread
+                        {
+                            self.mail_motion.read_at.entry(*id).or_insert(now);
+                        }
+                    }
+                }
+            }
             self.ticks
                 .retain(|id| self.threads.iter().any(|line| line.id == *id));
             if self.pending_thread.is_some() {
@@ -537,6 +602,7 @@ impl MailView {
         if let Ok(page) = result {
             self.threads = page.threads;
             self.total = page.total;
+            self.mail_motion.stand();
         }
         if self.pending_thread.is_some() {
             self.open_pending(cx);
@@ -930,6 +996,9 @@ impl MailView {
         let was_unread = self.threads.get(index).is_some_and(|line| line.unread);
         if was_unread {
             self.threads[index].unread = false;
+            self.mail_motion
+                .read_at
+                .insert(id, cx.background_executor().now());
             if let Some(store) = self.store.clone()
                 && let Some(task) = store.read(cx).mail_mark_read(
                     MailMarkReadOf {
@@ -1048,10 +1117,23 @@ impl MailView {
     }
 
     /// One line of the thread list.
-    fn render_row(&self, index: usize, now: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_row(
+        &self,
+        index: usize,
+        now: i64,
+        snap: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let line = self.threads.get(index)?;
         let id = line.id;
         let colors = cx.theme().colors;
+        let fading_mark = !line.unread
+            && self
+                .mail_motion
+                .read_at
+                .get(&id)
+                .is_some_and(|at| at.elapsed() < motion::CLOSE);
+        let show_mark = line.unread || fading_mark;
         let selected = self.selected == Some(line.id);
         let next_selected = self
             .threads
@@ -1087,7 +1169,19 @@ impl MailView {
             .h(px(15.0))
             .mt(px(11.0));
         if eligible {
-            if line.unread && !boxes_all {
+            if show_mark && !boxes_all {
+                let dot = div().w(px(7.0)).h(px(7.0)).rounded(px(2.0)).bg(colors.main);
+                let dot: AnyElement = if line.unread {
+                    dot.group_hover(group.clone(), |style| style.opacity(0.0))
+                        .into_any_element()
+                } else {
+                    dot.with_animation(
+                        ("mail-unread-fade", id as u64),
+                        Animation::new(motion::CLOSE),
+                        |el, delta| el.opacity(1.0 - delta),
+                    )
+                    .into_any_element()
+                };
                 slot = slot.child(
                     div()
                         .absolute()
@@ -1097,14 +1191,7 @@ impl MailView {
                         .items_center()
                         .justify_center()
                         .size(px(15.0))
-                        .child(
-                            div()
-                                .w(px(7.0))
-                                .h(px(7.0))
-                                .rounded(px(2.0))
-                                .bg(colors.main)
-                                .group_hover(group.clone(), |style| style.opacity(0.0)),
-                        ),
+                        .child(dot),
                 );
             }
             let mut mark = div()
@@ -1150,11 +1237,22 @@ impl MailView {
             }
             slot = slot.child(box_wrap.child(mark));
         } else {
-            slot = slot.flex().items_center().justify_center().child(
-                div().when(line.unread, |this| {
-                    this.w(px(7.0)).h(px(7.0)).rounded(px(2.0)).bg(colors.main)
-                }),
-            );
+            slot = slot
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(div().when(show_mark, |this| {
+                    let dot = div().w(px(7.0)).h(px(7.0)).rounded(px(2.0)).bg(colors.main);
+                    if line.unread {
+                        this.child(dot)
+                    } else {
+                        this.child(dot.with_animation(
+                            ("mail-unread-fade", id as u64),
+                            Animation::new(motion::CLOSE),
+                            |el, delta| el.opacity(1.0 - delta),
+                        ))
+                    }
+                }));
         }
         let text = div()
             .flex()
@@ -1235,15 +1333,29 @@ impl MailView {
                 this.border_b_1().border_color(colors.line)
             })
             .child(content);
+        let row = div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .px(px(8.0))
+            .child(inner);
+        let content: AnyElement = if self.mail_motion.entering.contains_key(&id) {
+            Appear::new(("mail-row-appear", id as u64), div().child(row))
+                .from(Side::Above)
+                .distance(8.0)
+                .duration(motion::QUICK)
+                .into_any_element()
+        } else {
+            row.into_any_element()
+        };
         Some(
-            div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .w_full()
-                .h(px(ROW_HEIGHT))
-                .px(px(8.0))
-                .child(inner)
+            self.mail_motion
+                .space
+                .glide(("mail-row", id as u64), content)
+                .ground(colors.bg)
+                .skip(snap)
                 .into_any_element(),
         )
     }
@@ -1272,6 +1384,14 @@ fn grouped(number: u64) -> String {
 
 impl Render for MailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let motion_now = cx.background_executor().now();
+        self.mail_motion.entering.retain(|_, at| {
+            motion_now.saturating_duration_since(*at) < motion::QUICK + Duration::from_millis(80)
+        });
+        self.mail_motion.read_at.retain(|_, at| {
+            motion_now.saturating_duration_since(*at) < motion::CLOSE + Duration::from_millis(60)
+        });
+        let snap = std::mem::take(&mut self.mail_motion.snap_next);
         if !self.focus_placed {
             self.focus_placed = true;
             window.focus(&self.focus_handle, cx);
@@ -1473,10 +1593,18 @@ impl Render for MailView {
                 self.threads.len(),
                 cx.processor(move |this, range: Range<usize>, _window, cx| {
                     range
-                        .filter_map(|index| this.render_row(index, now, cx))
+                        .filter_map(|index| this.render_row(index, now, snap, cx))
                         .collect::<Vec<_>>()
                 }),
             );
+            let offset = self.scroll.0.borrow().base_handle.offset();
+            let listed = rows
+                .track_scroll(&self.scroll)
+                .on_scroll(cx.listener(Self::list_scrolled))
+                .flex_1()
+                .min_h_0()
+                .min_w_0();
+            let framed = self.mail_motion.space.frame(offset, listed);
             div()
                 .flex()
                 .flex_col()
@@ -1484,13 +1612,7 @@ impl Render for MailView {
                 .min_h_0()
                 .min_w_0()
                 .pt(px(6.0))
-                .child(
-                    rows.track_scroll(&self.scroll)
-                        .on_scroll(cx.listener(Self::list_scrolled))
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0(),
-                )
+                .child(framed)
                 .into_any_element()
         };
         let status = self.status_line(cx);
