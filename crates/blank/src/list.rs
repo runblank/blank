@@ -1189,7 +1189,7 @@ impl ListView {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.pages.reset();
         self.rows_motion.stand();
-        self.close_form();
+        self.close_form(cx);
         self.search_debounce = None;
         self.column_state.clear();
         self.row_menus.borrow_mut().clear();
@@ -1219,7 +1219,7 @@ impl ListView {
     pub fn to_top(&mut self, cx: &mut Context<Self>) {
         self.pages.first_page();
         self.rows_motion.stand();
-        self.close_form();
+        self.close_form(cx);
         self.column_state.show();
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
@@ -1237,11 +1237,14 @@ impl ListView {
     }
 
     /// Drops the open form of a new row, if there is one.
-    fn close_form(&mut self) {
+    fn close_form(&mut self, cx: &mut Context<Self>) {
         if self.form.take().is_some() {
             let x = self.form_scroll.offset().x;
             let base = self.scroll.0.borrow().base_handle.clone();
             base.set_offset(point(x, base.offset().y));
+            self.rows_motion.snap = false;
+            self.rows_motion.gliding_until =
+                Some(cx.background_executor().now() + motion::GLIDE + Duration::from_millis(120));
         }
         self.form_events = None;
     }
@@ -1265,7 +1268,7 @@ impl ListView {
     ) {
         if let Some(form) = self.form.clone() {
             if form.read(cx).is_untouched() {
-                self.close_form();
+                self.close_form(cx);
             } else {
                 form.update(cx, |form, cx| form.focus_start(window, cx));
                 return;
@@ -1335,12 +1338,12 @@ impl ListView {
         let events = cx.subscribe(&form, |this, _, event: &FormEvent, cx| match event {
             FormEvent::Added { change } => {
                 let change = *change;
-                this.close_form();
+                this.close_form(cx);
                 this.tell("Added.", ToastTone::Good, change, cx);
                 cx.notify();
             }
             FormEvent::Closed => {
-                this.close_form();
+                this.close_form(cx);
                 cx.notify();
             }
         });
@@ -1349,6 +1352,7 @@ impl ListView {
         self.form_scroll.set_offset(point(x, y));
         self.form = Some(form);
         self.form_events = Some(events);
+        self.rows_motion.snap = true;
         cx.notify();
     }
 
@@ -1459,7 +1463,7 @@ impl ListView {
         self.pages.failed();
         self.rows_motion.stand();
         self.problem = Some(reason.into());
-        self.close_form();
+        self.close_form(cx);
         self.column_state.clear();
         self.row_menus.borrow_mut().clear();
         self.tick_boxes.borrow_mut().clear();
@@ -1791,7 +1795,7 @@ impl ListView {
             return true;
         }
         if self.form.is_some() {
-            self.close_form();
+            self.close_form(cx);
             cx.notify();
             return true;
         }
@@ -2758,8 +2762,21 @@ impl Render for ListView {
             for row_index in 0..count {
                 rows = rows.child(self.render_row(row_index, snap, window, cx));
             }
+            let scroll = self.form_scroll.clone();
+            let scroll_offset = scroll.offset();
+            let form_block = div()
+                .flex_none()
+                .mx(px(PAGE_EDGE - 6.0))
+                .mt(px(8.0))
+                .mb(px(7.0))
+                .child(
+                    motion::Appear::new("list-form-appear", div().child(form))
+                        .from(motion::Side::Above)
+                        .distance(6.0)
+                        .duration(motion::OPEN),
+                );
             let body = div()
-                .id("list-rows-form")
+                .id("list-rows")
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -2767,18 +2784,15 @@ impl Render for ListView {
                 .min_w_0()
                 .overflow_x_scroll()
                 .overflow_y_scroll()
-                .track_scroll(&self.form_scroll)
+                .track_scroll(&scroll)
                 .child(rows);
             let tracker = self.pointer_tracker(cx);
-            let form_block = div()
-                .flex_none()
-                .mx(px(PAGE_EDGE - 6.0))
-                .mt(px(8.0))
-                .mb(px(7.0))
-                .child(form);
-            let scroll = self.form_scroll.clone();
-            return root
-                .child(header)
+            let inner = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
                 .child(form_block)
                 .child(
                     div()
@@ -2791,7 +2805,11 @@ impl Render for ListView {
                         .child(body)
                         .child(tracker)
                         .child(sideways_scroll_area(scroll.clone(), false, None)),
-                )
+                );
+            let framed = self.rows_motion.space.frame(scroll_offset, inner);
+            return root
+                .child(header)
+                .child(framed)
                 .child(self.rows_scrollbar(&bar_scroll, bar_room))
                 .when_some(page_line.take(), |root, line| root.child(line));
         }
