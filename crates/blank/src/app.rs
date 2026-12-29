@@ -5790,6 +5790,7 @@ impl Render for BlankWindow {
                         .flex_1()
                         .min_h_0()
                         .min_w_0()
+                        .bg(colors.bg)
                         .border_l_1()
                         .border_color(colors.line)
                         .child(
