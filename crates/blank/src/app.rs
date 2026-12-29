@@ -41,6 +41,7 @@ use crate::{
     first_run::{
         BuildFoot, ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT,
         FirstRunEvent, FirstRunRow, FirstRunRowState, FirstRunScreen, FirstRunView, PaneContent,
+        ReadyAnswer,
     },
     list::{ListEvent, ListNotice, ListView, page_count},
     list_choices::{FindBook, ListChoices, MatchingCell, matching_words, view_changed},
@@ -161,15 +162,24 @@ pub struct ShownTell {
     pub undo: Option<i64>,
 }
 
+/// What kind of turn completed and waited for the store to finish reading.
+enum CompletionKind {
+    /// A turn during the first run's Build step, which only notifies the computer.
+    Build,
+    /// A change asked for from the Ready screen, which lights the rows it brought.
+    ReadyChange,
+    /// An ordinary turn of the workspace.
+    Turn,
+}
+
 /// A completed turn whose prepared rows wait for the store to finish reading.
 struct PendingCompletion {
     /// The ids of the rows on Today that asked when the request was sent.
     before: Vec<i64>,
     /// The reply's words.
     summary: String,
-    /// Whether this was a turn during the first run's Build step, which only notifies the
-    /// computer.
-    first_run: bool,
+    /// The kind of turn that completed.
+    kind: CompletionKind,
 }
 
 /// What a copy being opened on this computer was asked for from.
@@ -224,6 +234,15 @@ pub struct BlankWindow {
     held: VecDeque<String>,
     /// The words of the request this window sent last, for the first-run build screen.
     request_words: Option<String>,
+    /// The answer to the last change asked for from the Ready screen.
+    ready_answer: Option<ReadyAnswer>,
+    /// Whether a change was made from the Ready screen, so its field asks for anything
+    /// else.
+    ready_said: bool,
+    /// The rows of the Ready screen that the last change brought anew.
+    ready_lit: Vec<usize>,
+    /// The Ready screen's rows before the change under way, to tell what it brought anew.
+    ready_old_lines: Option<Vec<String>>,
     _first_run_events: Subscription,
     list: Entity<ListView>,
     list_load: Option<Task<()>>,
@@ -496,6 +515,10 @@ impl BlankWindow {
             _setup_preview_observation: setup_preview_observation,
             held: VecDeque::new(),
             request_words: None,
+            ready_answer: None,
+            ready_said: false,
+            ready_lit: Vec::new(),
+            ready_old_lines: None,
             _first_run_events: first_run_events,
             list,
             list_load: None,
@@ -648,6 +671,10 @@ impl BlankWindow {
         self.completion_watch = None;
         self.request = None;
         self.request_words = None;
+        self.ready_answer = None;
+        self.ready_said = false;
+        self.ready_lit.clear();
+        self.ready_old_lines = None;
         self.asking_before.clear();
         self.list_load = None;
         self.page_load = None;
@@ -1256,7 +1283,11 @@ impl BlankWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::on_store(store, true, place, window, cx)
+        let mut this = Self::on_store(store, true, place, window, cx);
+        // The store is open already, so nothing else would read what the first tab shows.
+        this.load_list(cx);
+        this.load_page(cx);
+        this
     }
 
     /// Where this window opens, when a preview was told.
@@ -1825,10 +1856,16 @@ impl BlankWindow {
             }
             FirstRunEvent::OpenSettings => self.open_settings_on(Some(SettingsPart::Ai), cx),
             FirstRunEvent::Approve => {
-                tracing::info!("approving what the first run prepared");
-                self.tour_approved = true;
-                if let Some(store) = self.store.clone() {
-                    store.update(cx, |store, cx| store.approve_all(cx));
+                let changing = self
+                    .store
+                    .as_ref()
+                    .is_some_and(|store| store.read(cx).is_changing_setup());
+                if !changing {
+                    tracing::info!("approving what the first run prepared");
+                    self.tour_approved = true;
+                    if let Some(store) = self.store.clone() {
+                        store.update(cx, |store, cx| store.approve_all(cx));
+                    }
                 }
             }
             FirstRunEvent::Pick(adapter) => {
@@ -1849,8 +1886,49 @@ impl BlankWindow {
                 }
             }
             FirstRunEvent::Stop => {
-                tracing::info!("stopping the first run build");
+                tracing::info!("stopping the first run request");
                 self.stop_request(cx);
+            }
+            FirstRunEvent::Ask(words) => {
+                if self.first_run_step(cx) == Some(FirstRunStep::Ready) {
+                    self.ask_change(words.clone(), window, cx);
+                }
+            }
+        }
+        self.refresh_first_run(window, cx);
+    }
+
+    /// Asks the AI for `words` as a change to the workspace, from the Ready screen's field.
+    /// The request goes on in the conversation the build ran in, with nothing in view.
+    fn ask_change(&mut self, words: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let (old_lines, changing, approving) = {
+            let checking = store.read(cx);
+            (
+                waiting_lines(checking.today()),
+                checking.is_changing_setup(),
+                checking.is_approving_all(),
+            )
+        };
+        if changing || approving {
+            return;
+        }
+        self.ready_old_lines = Some(old_lines);
+        self.ready_answer = None;
+        self.ready_lit.clear();
+        let sent = store.update(cx, |store, cx| store.say(words.clone(), Vec::new(), cx));
+        match sent {
+            Ok(request) => {
+                self.request = Some(request);
+                self.request_words = Some(words);
+                self.asking_before.clear();
+            }
+            Err(reason) => {
+                tracing::warn!("a change asked for from the ready screen could not be sent");
+                self.ready_old_lines = None;
+                self.ready_answer = Some(ReadyAnswer::Failed(reason));
             }
         }
         self.refresh_first_run(window, cx);
@@ -1954,44 +2032,13 @@ impl BlankWindow {
                 }
             }
             FirstRunStep::Ready => {
-                let mut asking: Vec<&TodayItem> =
-                    store.today().iter().filter(|item| item.asks()).collect();
-                asking.sort_by_key(|item| item.id);
-                let sub = asking
-                    .first()
-                    .map(|item| item.plan.trim())
-                    .filter(|plan| !plan.is_empty())
-                    .map(str::to_string);
-                let rows = match store.turns().last().filter(|turn| !turn.steps.is_empty()) {
-                    Some(turn) => turn
-                        .steps
-                        .iter()
-                        .map(|step| FirstRunRow {
-                            state: FirstRunRowState::Done,
-                            words: step.name.clone(),
-                        })
-                        .collect(),
-                    None => {
-                        let mut rows = Vec::new();
-                        for item in asking {
-                            match item.proof.as_ref().filter(|proof| !proof.lines.is_empty()) {
-                                Some(proof) => {
-                                    for line in &proof.lines {
-                                        rows.push(FirstRunRow {
-                                            state: FirstRunRowState::Done,
-                                            words: line.name.clone(),
-                                        });
-                                    }
-                                }
-                                None => rows.push(FirstRunRow {
-                                    state: FirstRunRowState::Done,
-                                    words: item.name.clone(),
-                                }),
-                            }
-                        }
-                        rows
-                    }
-                };
+                let rows = waiting_lines(store.today())
+                    .into_iter()
+                    .map(|words| FirstRunRow {
+                        state: FirstRunRowState::Done,
+                        words,
+                    })
+                    .collect();
                 let pane = match store
                     .turns()
                     .last()
@@ -2005,9 +2052,12 @@ impl BlankWindow {
                 };
                 FirstRunScreen::Ready {
                     rows,
-                    sub,
                     approving: store.is_approving_all(),
                     pane,
+                    changing: store.is_changing_setup(),
+                    said: self.ready_said,
+                    answer: self.ready_answer.clone(),
+                    lit: self.ready_lit.clone(),
                 }
             }
         };
@@ -3669,7 +3719,13 @@ impl BlankWindow {
                 }
                 self.request = None;
                 self.request_words = None;
-                if self.first_run_step(cx).is_some() {
+                let ready = self.first_run_step(cx) == Some(FirstRunStep::Ready);
+                if ready {
+                    tracing::warn!("a change asked for from the ready screen was refused");
+                    self.ready_old_lines = None;
+                    self.ready_lit.clear();
+                    self.ready_answer = Some(ReadyAnswer::Failed(reason.clone()));
+                } else if self.first_run_step(cx).is_some() {
                     tracing::warn!("a first-run request could not be sent");
                 } else {
                     self.bar
@@ -3689,7 +3745,11 @@ impl BlankWindow {
                 self.end_file_work(cx);
                 self.request = None;
                 self.request_words = None;
-                if self.first_run_step(cx).is_none() {
+                let ready = self.first_run_step(cx) == Some(FirstRunStep::Ready);
+                if ready {
+                    self.ready_old_lines = None;
+                    self.ready_lit.clear();
+                } else if self.first_run_step(cx).is_none() {
                     self.bar.update(cx, |bar, cx| bar.restore(window, cx));
                 }
             }
@@ -3704,8 +3764,11 @@ impl BlankWindow {
         }
         let step = self.first_run_step(cx);
         let first_run = step.is_some();
-        let build_step =
-            step == Some(FirstRunStep::Build) || self.shown_step == Some(FirstRunStep::Build);
+        // A build can be on Ready before its turn ends, so what was asked tells them apart.
+        let ready_change = first_run && self.ready_old_lines.is_some();
+        let build_step = !ready_change
+            && (matches!(step, Some(FirstRunStep::Build | FirstRunStep::Ready))
+                || self.shown_step == Some(FirstRunStep::Build));
         match turn.state {
             TurnState::Queued | TurnState::Running => {
                 if !first_run {
@@ -3725,7 +3788,7 @@ impl BlankWindow {
                                 self.pending_completion = Some(PendingCompletion {
                                     before,
                                     summary: String::new(),
-                                    first_run: true,
+                                    kind: CompletionKind::Build,
                                 });
                                 if self.completion_watch.is_none() {
                                     self.completion_watch = Some(cx.observe_in(
@@ -3741,6 +3804,37 @@ impl BlankWindow {
                             }
                             _ => self.finish_first_run_completion(before, window, cx),
                         }
+                    } else if ready_change {
+                        let summary = turn
+                            .summary
+                            .as_deref()
+                            .map(reply_text)
+                            .filter(|words| !words.is_empty())
+                            .unwrap_or_else(|| "Done.".to_string());
+                        self.ready_answer = Some(ReadyAnswer::Done(summary.clone()));
+                        self.ready_said = true;
+                        self.ready_lit.clear();
+                        match self.store.clone() {
+                            Some(store) if store.read(cx).is_busy() => {
+                                self.pending_completion = Some(PendingCompletion {
+                                    before: Vec::new(),
+                                    summary,
+                                    kind: CompletionKind::ReadyChange,
+                                });
+                                if self.completion_watch.is_none() {
+                                    self.completion_watch = Some(cx.observe_in(
+                                        &store,
+                                        window,
+                                        |this, store, window, cx| {
+                                            if !store.read(cx).is_busy() {
+                                                this.finish_completion(window, cx);
+                                            }
+                                        },
+                                    ));
+                                }
+                            }
+                            _ => self.finish_ready_change(window, cx),
+                        }
                     }
                     return;
                 }
@@ -3755,7 +3849,7 @@ impl BlankWindow {
                         self.pending_completion = Some(PendingCompletion {
                             before,
                             summary,
-                            first_run: false,
+                            kind: CompletionKind::Turn,
                         });
                         if self.completion_watch.is_none() {
                             self.completion_watch =
@@ -3774,7 +3868,10 @@ impl BlankWindow {
                 self.request = None;
                 self.request_words = None;
                 self.asking_before.clear();
-                if !first_run {
+                if ready_change {
+                    self.ready_old_lines = None;
+                    self.ready_lit.clear();
+                } else if !first_run {
                     self.bar.update(cx, |bar, cx| bar.restore(window, cx));
                 }
             }
@@ -3783,7 +3880,11 @@ impl BlankWindow {
                 self.request = None;
                 self.request_words = None;
                 self.asking_before.clear();
-                if !first_run {
+                if ready_change {
+                    self.ready_old_lines = None;
+                    self.ready_lit.clear();
+                    self.ready_answer = Some(ReadyAnswer::Failed(failure_sentence(turn)));
+                } else if !first_run {
                     let summary = failure_sentence(turn);
                     self.bar
                         .update(cx, |bar, cx| bar.set_failed(summary, window, cx));
@@ -3801,11 +3902,35 @@ impl BlankWindow {
         let Some(pending) = self.pending_completion.take() else {
             return;
         };
-        if pending.first_run {
-            self.finish_first_run_completion(pending.before, window, cx);
-            return;
+        match pending.kind {
+            CompletionKind::Build => {
+                self.finish_first_run_completion(pending.before, window, cx);
+            }
+            CompletionKind::ReadyChange => {
+                self.finish_ready_change(window, cx);
+            }
+            CompletionKind::Turn => {
+                self.finish_turn_completion(pending.before, pending.summary, window, cx);
+            }
         }
-        self.finish_turn_completion(pending.before, pending.summary, window, cx);
+    }
+
+    /// Lights the Ready screen's rows that a completed change brought that were not there
+    /// before, once the store has finished reading.
+    fn finish_ready_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let today = self
+            .store
+            .as_ref()
+            .map(|store| store.read(cx).today().to_vec())
+            .unwrap_or_default();
+        let old = self.ready_old_lines.take().unwrap_or_default();
+        self.ready_lit = waiting_lines(&today)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, words)| !old.contains(words))
+            .map(|(index, _)| index)
+            .collect();
+        self.refresh_first_run(window, cx);
     }
 
     /// Tells the computer about a turn that completed during the first run's Build step,
@@ -5177,6 +5302,20 @@ impl BlankWindow {
             Place::Today => self.today.update(cx, |today, cx| today.toggle_cursor(cx)),
         }
     }
+}
+
+/// The names on the cards of Today's waiting rows, one for each card line, in row id order.
+fn waiting_lines(today: &[TodayItem]) -> Vec<String> {
+    let mut asking: Vec<&TodayItem> = today.iter().filter(|item| item.asks()).collect();
+    asking.sort_by_key(|item| item.id);
+    let mut lines = Vec::new();
+    for item in asking {
+        match item.proof.as_ref().filter(|proof| !proof.lines.is_empty()) {
+            Some(proof) => lines.extend(proof.lines.iter().map(|line| line.name.clone())),
+            None => lines.push(item.name.clone()),
+        }
+    }
+    lines
 }
 
 /// What Settings is told about the signed-in account.

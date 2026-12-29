@@ -7,14 +7,16 @@ use std::{
 
 use blank_core::{TurnNewest, TurnPreview, TurnTab};
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::motion::{Appear, OPEN, Side};
+use blank_ui::motion::{Appear, Lit, OPEN, Press, Side};
 use blank_ui::{
-    Button, Logo, Mark, MarkKind, ProgressLine, TextStyles, WorkingRing, WorkingRingSize, icons,
+    Button, Logo, LongTextInput, LongTextInputEvent, Mark, MarkKind, ProgressLine, TextStyles,
+    WorkingRing, WorkingRingSize, icons,
     sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK},
 };
 use gpui::{
-    BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, Hsla,
-    IntoElement, KeyDownEvent, Render, Task, Window, div, prelude::*, px, relative, svg,
+    BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    Hsla, IntoElement, KeyDownEvent, Render, Subscription, Task, Window, div, prelude::*, px,
+    relative, svg,
 };
 
 use crate::{
@@ -66,8 +68,19 @@ pub enum FirstRunEvent {
     Pick(String),
     /// Continue was clicked for the picked AI.
     Continue,
-    /// Stop was clicked on the Build page.
+    /// Stop was clicked on the Build page or while a change is made.
     Stop,
+    /// Ask was sent from the Ready screen with the words typed.
+    Ask(String),
+}
+
+/// What the AI said about the last change asked for from the Ready screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadyAnswer {
+    /// The AI's answer, in words.
+    Done(String),
+    /// Why the change could not be made, in words.
+    Failed(String),
 }
 
 /// How one offered AI stands, as a choice row on the Connect step shows it.
@@ -201,12 +214,18 @@ pub enum FirstRunScreen {
     Ready {
         /// The rows of the rail, all in the done form, in order.
         rows: Vec<FirstRunRow>,
-        /// The sentence shown under the title, when there is one.
-        sub: Option<String>,
         /// Whether an approval is under way.
         approving: bool,
         /// What the pane on the right shows.
         pane: PaneContent,
+        /// Whether a change asked for from this screen is being made.
+        changing: bool,
+        /// Whether a change was made before, so the field asks for anything else.
+        said: bool,
+        /// The answer to the last change, when there is one.
+        answer: Option<ReadyAnswer>,
+        /// The rows the last change brought that were not there before.
+        lit: Vec<usize>,
     },
 }
 
@@ -229,6 +248,16 @@ pub struct FirstRunView {
     screen_from: Side,
     /// Whether the newest step should slide in.
     screen_animate: bool,
+    /// The field for asking for a change on the Ready screen, made on its first drawing.
+    field: Option<Entity<LongTextInput>>,
+    /// Keeps the field's events connected.
+    _field_events: Option<Subscription>,
+    /// Whether the next drawing gives the keyboard to the Ready screen's field.
+    focus_ready: bool,
+    /// The rows of the last change shown lit, to tell a new light-up from the same one.
+    ready_lit: Vec<usize>,
+    /// Which lighting of rows is shown, so it runs once for each change.
+    ready_lit_gen: u64,
 }
 
 impl EventEmitter<FirstRunEvent> for FirstRunView {}
@@ -254,6 +283,11 @@ impl FirstRunView {
             screen_gen: 0,
             screen_from: Side::Right,
             screen_animate: false,
+            field: None,
+            _field_events: None,
+            focus_ready: false,
+            ready_lit: Vec::new(),
+            ready_lit_gen: 0,
         }
     }
 
@@ -288,12 +322,91 @@ impl FirstRunView {
             };
             self.screen_animate = true;
         }
+        let was_ready = matches!(&self.screen, FirstRunScreen::Ready { .. });
+        let was_changing = matches!(&self.screen, FirstRunScreen::Ready { changing: true, .. });
+        if let FirstRunScreen::Ready {
+            changing,
+            said,
+            answer,
+            lit,
+            ..
+        } = &screen
+        {
+            if !was_ready {
+                self.focus_ready = true;
+            }
+            if was_changing && !changing {
+                if matches!(answer, Some(ReadyAnswer::Done(_)))
+                    && let Some(field) = &self.field
+                {
+                    field.update(cx, |field, cx| field.clear(cx));
+                }
+                self.focus_ready = true;
+            }
+            if let Some(field) = &self.field {
+                let placeholder = if *said {
+                    "Anything else to change?"
+                } else {
+                    "What should change?"
+                };
+                field.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
+            }
+            if *lit != self.ready_lit {
+                self.ready_lit = lit.clone();
+                self.ready_lit_gen = self.ready_lit_gen.wrapping_add(1);
+            }
+        }
         self.screen = screen;
         self.now = (self.clock)();
         if self.needs_clock() {
             self.ensure_tick(cx);
         }
         cx.notify();
+    }
+
+    /// Puts `text` in the Ready screen's field. The picture tool uses this.
+    pub fn set_ready_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_field(window, cx);
+        if let Some(field) = &self.field {
+            field.update(cx, |field, cx| field.set_text(text, cx));
+        }
+    }
+
+    /// Makes the Ready screen's field once, with its events connected.
+    fn ensure_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.field.is_some() {
+            return;
+        }
+        let placeholder = if matches!(&self.screen, FirstRunScreen::Ready { said: true, .. }) {
+            "Anything else to change?"
+        } else {
+            "What should change?"
+        };
+        let field = cx.new(|cx| {
+            LongTextInput::new(window, cx)
+                .with_placeholder(placeholder)
+                .with_max_lines(5)
+                .submit_on_enter()
+                .unboxed(px(40.0))
+        });
+        let events = cx.subscribe_in(
+            &field,
+            window,
+            |this, _, event: &LongTextInputEvent, _window, cx| match event {
+                LongTextInputEvent::Changed => cx.notify(),
+                LongTextInputEvent::Submitted(text) => {
+                    let changing =
+                        matches!(&this.screen, FirstRunScreen::Ready { changing: true, .. });
+                    let words = text.trim();
+                    if !changing && !words.is_empty() {
+                        cx.emit(FirstRunEvent::Ask(words.to_string()));
+                    }
+                }
+                LongTextInputEvent::Cancelled => {}
+            },
+        );
+        self.field = Some(field);
+        self._field_events = Some(events);
     }
 
     /// Whether the screen shows something whose time moves.
@@ -373,53 +486,227 @@ impl FirstRunView {
     }
 
     /// The screen for approving the workspace once it is ready.
+    #[allow(clippy::too_many_arguments)]
     fn ready(
-        &self,
+        &mut self,
         rows: &[FirstRunRow],
-        sub: &Option<String>,
         approving: bool,
         pane_content: &PaneContent,
+        changing: bool,
+        answer: Option<&ReadyAnswer>,
+        lit: &[usize],
         logo: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = cx.theme().colors;
-        let button = Button::new(
-            "first-run-approve",
-            if approving { "Approving" } else { "Approve" },
-        )
-        .working(approving)
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Approve)));
+        self.ensure_field(window, cx);
+        let field = self.field.clone().expect("the ready screen's field");
+        field.update(cx, |field, cx| {
+            field.set_read_only(changing, window, cx);
+        });
+        if self.focus_ready {
+            self.focus_ready = false;
+            let handle = field.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| handle.focus(window, cx));
+        }
+        let focused = field.read(cx).focus_handle(cx).is_focused(window);
+        let has_text = !field.read(cx).text().trim().is_empty();
         let mut rail = rail()
             .when(logo, |this| {
                 this.child(
                     div()
                         .flex_none()
-                        .mb(px(22.0))
+                        .mb(px(18.0))
                         .child(Logo::new().height(18.0)),
                 )
             })
-            .child(rail_title("Your workspace is ready.", colors).flex_none());
-        if let Some(sub) = sub {
-            rail = rail.child(rail_sub(sub, Some(6), colors).flex_none());
-        }
-        let rail = rail
+            .child(rail_title("Your workspace\nis set up.", colors).flex_none())
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .mt(px(16.0))
-                    .overflow_hidden()
-                    .children(rows.iter().map(|row| rail_row(row, colors))),
+                rail_body(
+                    "This is a preview with example records. Look around and ask for any changes.",
+                    7.0,
+                    colors,
+                )
+                .flex_none(),
             )
             .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .flex_none()
-                    .mt(px(18.0))
-                    .child(button),
+                rail_body(
+                    "When it looks right, approve it and take the tour.",
+                    7.0,
+                    colors,
+                )
+                .flex_none(),
             );
+
+        let mut footer = div().flex().items_center().gap(px(8.0)).h(px(28.0));
+        if changing {
+            footer = footer
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child(WorkingRing::new(WorkingRingSize::Small))
+                        .child("Making your change"),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .id("first-run-change-stop")
+                        .text_body()
+                        .text_color(colors.soft)
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .hover(move |style| style.text_color(colors.ink))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Stop)))
+                        .child("Stop"),
+                );
+        } else {
+            let mut ask = div()
+                .id("first-run-ask")
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .h(px(28.0))
+                .px(px(13.0))
+                .rounded(px(5.0))
+                .text_button()
+                .bg(if has_text { colors.main } else { colors.pick })
+                .text_color(if has_text {
+                    colors.on_main
+                } else {
+                    colors.wait
+                });
+            if has_text {
+                ask = ask
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(colors.over))
+                    .active(move |style| style.bg(colors.down))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let Some(field) = this.field.clone() else {
+                            return;
+                        };
+                        let words = field.read(cx).text().trim().to_string();
+                        if !words.is_empty() {
+                            cx.emit(FirstRunEvent::Ask(words));
+                        }
+                    }));
+            }
+            footer = footer.child(div().flex_1()).child(ask);
+        }
+
+        let ring = if focused { 0.24 } else { 0.12 };
+        let spread = if focused { 4.0 } else { 3.0 };
+        rail = rail.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .mt(px(16.0))
+                .pl(px(11.0))
+                .pr(px(7.0))
+                .pt(px(9.0))
+                .pb(px(7.0))
+                .rounded(px(CORNER_CONTROL))
+                .border(px(1.5))
+                .border_color(colors.main)
+                .bg(colors.raise)
+                .shadow(vec![
+                    BoxShadow::new(px(0.0), px(0.0), colors.main.opacity(ring))
+                        .spread_radius(px(spread)),
+                ])
+                .child(field)
+                .child(footer),
+        );
+
+        if let Some(answer) = answer {
+            let (words, colour) = match answer {
+                ReadyAnswer::Done(words) => (words, colors.soft),
+                ReadyAnswer::Failed(words) => (words, colors.bad),
+            };
+            rail = rail.child(
+                div()
+                    .flex_none()
+                    .mt(px(8.0))
+                    .w_full()
+                    .min_w_0()
+                    .line_clamp(5)
+                    .text_body()
+                    .text_color(colour)
+                    .child(words.clone()),
+            );
+        }
+
+        let label = if approving {
+            "Approving"
+        } else {
+            "Approve workspace"
+        };
+        let (background, words) = if changing {
+            (colors.off_fill, colors.off_ink)
+        } else {
+            (colors.main, colors.on_main)
+        };
+        let mut approve = div()
+            .id("first-run-approve")
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(7.0))
+            .h(px(34.0))
+            .w_full()
+            .rounded(px(CORNER_CONTROL))
+            .text_button()
+            .whitespace_nowrap()
+            .bg(background)
+            .text_color(words);
+        if approving {
+            approve = approve.child(WorkingRing::new(WorkingRingSize::Small));
+        }
+        approve = approve.child(label.to_string());
+        if !changing && !approving {
+            approve = approve
+                .cursor_pointer()
+                .hover(move |style| style.bg(colors.over))
+                .active(move |style| style.bg(colors.down))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(FirstRunEvent::Approve)));
+        }
+        rail = rail.child(
+            div()
+                .flex_none()
+                .mt(px(10.0))
+                .w_full()
+                .child(Press::new("first-run-approve-press", approve)),
+        );
+
+        let mut list = div()
+            .id("first-run-set")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .mt(px(18.0))
+            .pt(px(12.0))
+            .border_t_1()
+            .border_color(colors.line)
+            .overflow_y_scroll();
+        for (index, row) in rows.iter().enumerate() {
+            let item = rail_row(row, colors).rounded(px(4.0));
+            if lit.contains(&index) {
+                let key = self
+                    .ready_lit_gen
+                    .wrapping_mul(10_000)
+                    .wrapping_add(index as u64);
+                list = list.child(Lit::new(("first-run-ready-lit", key), colors.pick, item));
+            } else {
+                list = list.child(item);
+            }
+        }
+        rail = rail.child(list);
         workspace_screen(rail, pane_content, colors)
     }
 
@@ -639,7 +926,8 @@ fn activates_row(event: &KeyDownEvent) -> bool {
 impl Render for FirstRunView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let logo = f32::from(window.viewport_size().height) >= LOGO_MIN_HEIGHT;
-        let body = match &self.screen {
+        let screen = self.screen.clone();
+        let body = match &screen {
             FirstRunScreen::Connect(state) => room(self.connect(state, window, cx)),
             FirstRunScreen::Describe { note } => room(self.describe(note, cx)),
             FirstRunScreen::Build { rows, foot, pane } => {
@@ -647,10 +935,23 @@ impl Render for FirstRunView {
             }
             FirstRunScreen::Ready {
                 rows,
-                sub,
                 approving,
                 pane,
-            } => self.ready(rows, sub, *approving, pane, logo, cx),
+                changing,
+                answer,
+                lit,
+                ..
+            } => self.ready(
+                rows,
+                *approving,
+                pane,
+                *changing,
+                answer.as_ref(),
+                lit,
+                logo,
+                window,
+                cx,
+            ),
         };
         Appear::new(("first-run-screen", self.screen_gen), body)
             .from(self.screen_from)
@@ -725,6 +1026,19 @@ fn rail_sub(text: &str, lines: Option<usize>, colors: ThemeColors) -> Div {
         sub = sub.line_clamp(lines);
     }
     sub
+}
+
+/// One paragraph on the rail: body text in `soft`, wrapping, `top` pixels under what is
+/// above it.
+fn rail_body(text: &str, top: f32, colors: ThemeColors) -> Div {
+    div()
+        .mt(px(top))
+        .w_full()
+        .min_w_0()
+        .text_body()
+        .text_color(colors.soft)
+        .text_left()
+        .child(text.to_string())
 }
 
 /// One row of the rail: a 12 px mark, a 10 px gap, and the words on one line cut with an

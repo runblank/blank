@@ -4137,20 +4137,20 @@ mod macos {
         )
     }
 
-    /// The sentence under the ready title in most ready pictures.
-    const FIRST_RUN_READY_SUB: &str = "Add lists for customers, orders, products and stock, invoices and payments, and expenses, with an overview page and a rule for low stock.";
-
     fn first_run_ready(_window: &mut Window, cx: &mut App) -> AnyView {
         first_run_scene(
             cx,
             FirstRunScreen::Ready {
                 rows: first_run_step_rows_done(),
-                sub: Some(FIRST_RUN_READY_SUB.to_string()),
                 approving: false,
                 pane: PaneContent::Preview {
                     preview: preview_five_lists_invoices(),
                     working: false,
                 },
+                changing: false,
+                said: false,
+                answer: None,
+                lit: Vec::new(),
             },
         )
     }
@@ -4160,12 +4160,15 @@ mod macos {
             cx,
             FirstRunScreen::Ready {
                 rows: first_run_proof_rows(),
-                sub: Some("Add a list of orders with their status.".to_string()),
                 approving: false,
                 pane: PaneContent::Preview {
                     preview: preview_two_tabs(),
                     working: false,
                 },
+                changing: false,
+                said: false,
+                answer: None,
+                lit: Vec::new(),
             },
         )
     }
@@ -4175,12 +4178,15 @@ mod macos {
             cx,
             FirstRunScreen::Ready {
                 rows: first_run_step_rows_done(),
-                sub: Some(FIRST_RUN_READY_SUB.to_string()),
                 approving: true,
                 pane: PaneContent::Preview {
                     preview: preview_five_lists_invoices(),
                     working: false,
                 },
+                changing: false,
+                said: false,
+                answer: None,
+                lit: Vec::new(),
             },
         )
     }
@@ -4189,20 +4195,20 @@ mod macos {
         first_run_ready(_window, cx)
     }
 
-    /// The sub line of the smallest ready picture, which wraps to four lines in its rail.
-    const FIRST_RUN_READY_SUB_FOUR_LINES: &str = "Add lists for customers, orders, products, invoices and expenses, with an overview page and a rule for low stock.";
-
     fn first_run_ready_tiny(_window: &mut Window, cx: &mut App) -> AnyView {
         first_run_scene(
             cx,
             FirstRunScreen::Ready {
                 rows: first_run_step_rows_done(),
-                sub: Some(FIRST_RUN_READY_SUB_FOUR_LINES.to_string()),
                 approving: false,
                 pane: PaneContent::Preview {
                     preview: preview_two_tabs(),
                     working: false,
                 },
+                changing: false,
+                said: false,
+                answer: None,
+                lit: Vec::new(),
             },
         )
     }
@@ -4309,12 +4315,15 @@ mod macos {
             FirstRunStep::Ready,
             FirstRunScreen::Ready {
                 rows: first_run_step_rows_done(),
-                sub: Some(FIRST_RUN_READY_SUB.to_string()),
                 approving: false,
                 pane: PaneContent::Preview {
                     preview: preview_five_lists_invoices(),
                     working: false,
                 },
+                changing: false,
+                said: false,
+                answer: None,
+                lit: Vec::new(),
             },
             window,
             cx,
@@ -4326,12 +4335,15 @@ mod macos {
             FirstRunStep::Ready,
             FirstRunScreen::Ready {
                 rows: first_run_step_rows_done(),
-                sub: Some(FIRST_RUN_READY_SUB_FOUR_LINES.to_string()),
                 approving: false,
                 pane: PaneContent::Preview {
                     preview: preview_two_tabs(),
                     working: false,
                 },
+                changing: false,
+                said: false,
+                answer: None,
+                lit: Vec::new(),
             },
             window,
             cx,

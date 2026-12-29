@@ -181,6 +181,19 @@ impl LongTextInput {
         self
     }
 
+    /// Changes the quiet words shown while the field is empty.
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
+            cx.notify();
+        }
+    }
+
     /// Builder: draws the text without a box, on what is behind it, at least this high.
     pub fn unboxed(mut self, min_height: Pixels) -> Self {
         self.unboxed = Some(min_height);
