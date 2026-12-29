@@ -1448,6 +1448,91 @@ async fn load_screen(
     Ok(Ok(ScreenContent { workspace, view }))
 }
 
+/// Runs `work` inside a transaction that is always rolled back, after applying `up` and
+/// then the row changes `rows` when given. Nothing is kept, the sequences are put back and
+/// the workspace's write lock is held while it runs. The inner error says why the change
+/// or its rows could not be applied.
+pub(crate) async fn in_trial<T>(
+    db: &Database,
+    up: &str,
+    rows: Option<&str>,
+    work: impl AsyncFnOnce(&mut PgConnection) -> anyhow::Result<T>,
+) -> anyhow::Result<Result<T, String>> {
+    let _guard = db.inner.org_writes.lock().await;
+    let mut conn = db.org().acquire().await.context("take an org connection")?;
+    let result: anyhow::Result<Result<T, String>> = async {
+        let mut tx = sqlx::Connection::begin(&mut *conn)
+            .await
+            .context("begin the trial transaction")?;
+        sqlx::query("SET LOCAL statement_timeout = '30s'")
+            .execute(&mut *tx)
+            .await
+            .context("set the trial statement timeout")?;
+        sqlx::query("SET LOCAL jit = off")
+            .execute(&mut *tx)
+            .await
+            .context("turn just-in-time compiling off for the trial")?;
+        sqlx::query(
+            "SELECT set_config('role', 'org', true) \
+             WHERE pg_has_role(session_user, 'org', 'SET')",
+        )
+        .execute(&mut *tx)
+        .await
+        .context("switch to org for the trial")?;
+        let sequences = match read_sequences(&mut tx).await {
+            Ok(sequences) => sequences,
+            Err(error) => {
+                let _ = tx.rollback().await;
+                return Err(error);
+            }
+        };
+        let outcome: anyhow::Result<Result<T, String>> = async {
+            if let ScriptOutcome::Refused(message) = run_script(&mut tx, up)
+                .await
+                .context("try the up script for a trial")?
+            {
+                return Ok(Err(format!("The change could not run: {message}")));
+            }
+            if let Some(rows) = rows {
+                match sqlx::query("SELECT blank.apply_changes($1::jsonb)")
+                    .bind(rows)
+                    .execute(&mut *tx)
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(sqlx::Error::Database(database)) => {
+                        return Ok(Err(format!(
+                            "The row changes would not work: {}",
+                            refusal_message(database.as_ref())
+                        )));
+                    }
+                    Err(error) => {
+                        return Err(error).context("apply the tried row changes for a trial");
+                    }
+                }
+            }
+            let value = work(&mut tx).await?;
+            Ok(Ok(value))
+        }
+        .await;
+        let rollback = tx.rollback().await.context("roll back the trial");
+        let reset = if rollback.is_ok() {
+            restore_sequences(&mut conn, &sequences).await
+        } else {
+            Ok(())
+        };
+        match (outcome, rollback, reset) {
+            (Ok(value), Ok(()), Ok(())) => Ok(value),
+            (Err(error), _, _) => Err(error),
+            (Ok(_), Err(error), _) => Err(error),
+            (Ok(_), Ok(()), Err(error)) => Err(error),
+        }
+    }
+    .await;
+    crate::close_quietly(conn).await;
+    result
+}
+
 impl Database {
     /// Loads what one screen would show after `up` and its row `rows` are applied inside a
     /// transaction that is always rolled back. Nothing is kept, and the workspace's write
@@ -1462,84 +1547,15 @@ impl Database {
         let up = up.into();
         let db = self.clone();
         self.run(async move {
-            let _guard = db.inner.org_writes.lock().await;
-            let mut conn = db.org().acquire().await.context("take an org connection")?;
-            let result: anyhow::Result<Result<ScreenContent, ScreenProblem>> = async {
-                let mut tx = sqlx::Connection::begin(&mut *conn)
-                    .await
-                    .context("begin the trial transaction")?;
-                sqlx::query("SET LOCAL statement_timeout = '30s'")
-                    .execute(&mut *tx)
-                    .await
-                    .context("set the trial statement timeout")?;
-                sqlx::query("SET LOCAL jit = off")
-                    .execute(&mut *tx)
-                    .await
-                    .context("turn just-in-time compiling off for the trial's screen")?;
-                sqlx::query(
-                    "SELECT set_config('role', 'org', true) \
-                     WHERE pg_has_role(session_user, 'org', 'SET')",
-                )
-                .execute(&mut *tx)
-                .await
-                .context("switch to org for the trial")?;
-                let sequences = match read_sequences(&mut tx).await {
-                    Ok(sequences) => sequences,
-                    Err(error) => {
-                        let _ = tx.rollback().await;
-                        return Err(error);
-                    }
-                };
-                let outcome = async {
-                    if let ScriptOutcome::Refused(message) = run_script(&mut tx, &up)
-                        .await
-                        .context("try the up script for a look")?
-                    {
-                        return Ok(Err(ScreenProblem::Trial(format!(
-                            "The change could not run: {message}"
-                        ))));
-                    }
-                    if let Some(rows) = rows.as_deref() {
-                        match sqlx::query("SELECT blank.apply_changes($1::jsonb)")
-                            .bind(rows)
-                            .execute(&mut *tx)
-                            .await
-                        {
-                            Ok(_) => {}
-                            Err(sqlx::Error::Database(database)) => {
-                                return Ok(Err(ScreenProblem::Trial(format!(
-                                    "The row changes would not work: {}",
-                                    refusal_message(database.as_ref())
-                                ))));
-                            }
-                            Err(error) => {
-                                return Err(error)
-                                    .context("apply the tried row changes for a look");
-                            }
-                        }
-                    }
-                    load_screen(&db, &mut tx, &screen).await
-                }
-                .await;
-                let rollback = tx
-                    .rollback()
-                    .await
-                    .context("roll back the trial for a look");
-                let reset = if rollback.is_ok() {
-                    restore_sequences(&mut conn, &sequences).await
-                } else {
-                    Ok(())
-                };
-                match (outcome, rollback, reset) {
-                    (Ok(value), Ok(()), Ok(())) => Ok(value),
-                    (Err(error), _, _) => Err(error),
-                    (Ok(_), Err(error), _) => Err(error),
-                    (Ok(_), Ok(()), Err(error)) => Err(error),
-                }
-            }
-            .await;
-            crate::close_quietly(conn).await;
-            result
+            let loaded = in_trial(&db, &up, rows.as_deref(), async |conn| {
+                load_screen(&db, conn, &screen).await
+            })
+            .await?;
+            Ok(match loaded {
+                Ok(Ok(content)) => Ok(content),
+                Ok(Err(problem)) => Err(problem),
+                Err(reason) => Err(ScreenProblem::Trial(reason)),
+            })
         })
     }
 

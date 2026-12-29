@@ -143,7 +143,9 @@ const TOOLS: &[Tool] = &[
                       table with its columns and rules, the lists in the order of the top bar, \
                       the sheets, the facts the workspace handles, and its other views and \
                       functions. With show it gives one thing in full, as the SQL statements \
-                      that make it. Call it before you read rows or prepare a change.",
+                      that make it. With tried it answers as the workspace would be after \
+                      that change, and nothing is kept. Call it before you read rows or \
+                      prepare a change.",
         takes: workspace_takes,
     },
     Tool {
@@ -153,8 +155,9 @@ const TOOLS: &[Tool] = &[
                       transaction as the person you work for: it sees what they may see and \
                       can change nothing. With as, it runs as that login instead, when the \
                       person you work for may act as them; the admin may act as anyone. Write \
-                      every name with its schema, as in org.customers. It gives 100 rows unless \
-                      limit says otherwise, and never more than 500.",
+                      every name with its schema, as in org.customers. With tried it answers \
+                      as the workspace would be after that change, and nothing is kept. It \
+                      gives 100 rows unless limit says otherwise, and never more than 500.",
         takes: read_takes,
     },
     Tool {
@@ -348,8 +351,8 @@ pub(crate) async fn call(
 ) -> Said {
     match name {
         "guide" if reading.is_none() => guide(given, shared.on_machine()),
-        "workspace" => workspace(db, given).await,
-        "read" => read(db, given, reading).await,
+        "workspace" => workspace(db, given, person).await,
+        "read" => read(db, given, reading, person).await,
         "today" => today(db, given).await,
         "withdraw" => withdraw(db, actor, given).await,
         "plan" => plan(given, shared, person, turn),
@@ -436,6 +439,8 @@ fn checked_login(what: &str, text: &str) -> Result<String, Said> {
 struct WorkspaceAsked {
     #[serde(default)]
     show: Option<String>,
+    #[serde(default)]
+    tried: Option<i64>,
 }
 
 fn workspace_takes() -> Value {
@@ -447,28 +452,58 @@ fn workspace_takes() -> Value {
                 "description": "The name of one thing to see in full, as the map writes it: \
                                 a table, a view, a function or a type. Leave it out for the map.",
             },
+            "tried": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The number try_change answered with. Answers as the \
+                                workspace would be after that change, and nothing is kept.",
+            },
         },
         "additionalProperties": false,
     })
 }
 
 /// Gives the workspace's map, or one of its things in full.
-async fn workspace(db: &Database, given: Value) -> Said {
+async fn workspace(db: &Database, given: Value, person: &Person) -> Said {
     let asked: WorkspaceAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
     };
     let show = asked.show.as_deref().map(str::trim).unwrap_or_default();
+    // The map writes a name with its schema, and a function with what it takes.
+    let name = show.strip_prefix("org.").unwrap_or(show);
+    let name = name.split('(').next().unwrap_or(name);
+    let name = name.trim().trim_matches('"');
+    if let Some(number) = asked.tried {
+        let Some(kept) = person.tried().get(number) else {
+            return Said::no(format!(
+                "Blank no longer keeps the change tried as {number}, so there is no workspace."
+            ));
+        };
+        let rows = kept.rows_for_preview().map(str::to_string);
+        if show.is_empty() {
+            return match db.workspace_map_in_trial(kept.up.clone(), rows).await {
+                Ok(Ok(map)) => Said::yes(map),
+                Ok(Err(reason)) => Said::no(reason),
+                Err(error) => broke(error),
+            };
+        }
+        return match db
+            .workspace_item_in_trial(name.to_string(), kept.up.clone(), rows)
+            .await
+        {
+            Ok(Ok(Some(item))) => Said::yes(item),
+            Ok(Ok(None)) => Said::yes(format!("The workspace has nothing named {name}.")),
+            Ok(Err(reason)) => Said::no(reason),
+            Err(error) => broke(error),
+        };
+    }
     if show.is_empty() {
         return match db.workspace_map().await {
             Ok(map) => Said::yes(map),
             Err(error) => broke(error),
         };
     }
-    // The map writes a name with its schema, and a function with what it takes.
-    let name = show.strip_prefix("org.").unwrap_or(show);
-    let name = name.split('(').next().unwrap_or(name);
-    let name = name.trim().trim_matches('"');
     match db.workspace_item(name).await {
         Ok(Some(item)) => Said::yes(item),
         Ok(None) => Said::yes(format!("The workspace has nothing named {name}.")),
@@ -527,6 +562,8 @@ struct ReadAsked {
     limit: Option<u32>,
     #[serde(default, rename = "as")]
     as_login: Option<String>,
+    #[serde(default)]
+    tried: Option<i64>,
 }
 
 fn read_takes() -> Value {
@@ -549,6 +586,12 @@ fn read_takes() -> Value {
                 "description": "A person's login, such as priya, to read as them instead of \
                                 the person you work for.",
             },
+            "tried": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The number try_change answered with. Answers as the \
+                                workspace would be after that change, and nothing is kept.",
+            },
         },
         "required": ["sql"],
         "additionalProperties": false,
@@ -556,7 +599,12 @@ fn read_takes() -> Value {
 }
 
 /// Runs one query that reads the workspace, and gives its rows.
-async fn read(db: &Database, given: Value, reading: Option<&ReadingPassInfo>) -> Said {
+async fn read(
+    db: &Database,
+    given: Value,
+    reading: Option<&ReadingPassInfo>,
+    person: &Person,
+) -> Said {
     let asked: ReadAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -579,8 +627,35 @@ async fn read(db: &Database, given: Value, reading: Option<&ReadingPassInfo>) ->
         None => None,
     };
     let limit = asked.limit.unwrap_or(USUAL_ROWS).clamp(1, MOST_READ_ROWS);
-    match db.read_rows(asked.sql, limit, as_login).await {
-        Ok(ReadOutcome::Rows(read)) => {
+    let outcome = match asked.tried {
+        Some(number) => {
+            let Some(kept) = person.tried().get(number) else {
+                return Said::no(format!(
+                    "Blank no longer keeps the change tried as {number}, so there is no reading."
+                ));
+            };
+            match db
+                .read_rows_in_trial(
+                    kept.up.clone(),
+                    kept.rows_for_preview().map(str::to_string),
+                    asked.sql,
+                    limit,
+                    as_login,
+                )
+                .await
+            {
+                Ok(Ok(outcome)) => outcome,
+                Ok(Err(reason)) => return Said::no(reason),
+                Err(error) => return broke(error),
+            }
+        }
+        None => match db.read_rows(asked.sql, limit, as_login).await {
+            Ok(outcome) => outcome,
+            Err(error) => return broke(error),
+        },
+    };
+    match outcome {
+        ReadOutcome::Rows(read) => {
             if read.rows.is_empty() {
                 return Said::yes("(no rows)");
             }
@@ -596,8 +671,7 @@ async fn read(db: &Database, given: Value, reading: Option<&ReadingPassInfo>) ->
             }
             Said::yes(text)
         }
-        Ok(ReadOutcome::Refused(why)) => Said::no(format!("The query was refused: {why}")),
-        Err(error) => broke(error),
+        ReadOutcome::Refused(why) => Said::no(format!("The query was refused: {why}")),
     }
 }
 
