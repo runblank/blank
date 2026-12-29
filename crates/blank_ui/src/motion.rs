@@ -9,9 +9,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Point, SpringConfig, SpringState, Styled, Task, Window, point,
-    px,
+    AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, HitboxBehavior,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Point, SpringConfig, SpringState, Styled,
+    Task, Window, point, px,
 };
 
 /// Time for menus, choices and small things that appear.
@@ -445,16 +445,19 @@ impl<E: Styled + IntoElement + 'static> Element for LeaveView<E> {
         &mut self,
         _global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (child, offset, _open) = request_layout;
+        let (child, offset, open) = request_layout;
         if *offset == Point::default() {
             let _ = child.prepaint(window, cx);
         } else {
             let _ = window.with_element_offset(*offset, |window| child.prepaint(window, cx));
+        }
+        if !*open {
+            window.insert_hitbox(bounds + *offset, HitboxBehavior::BlockMouse);
         }
     }
 
