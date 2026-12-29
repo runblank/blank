@@ -25,7 +25,8 @@ use blank_protocol::{
     AccountStanding, AiBack, AiCode, AiPick, Ask, Asked, BoardColumnMore, BoardColumnShowing,
     BoardOf, CalendarDayMore, CalendarDayShowing, CalendarOf, ContextItem, Decided, Decision,
     Failure, Halt, Lists, LookSize, Nothing, Notice, PictureAnswer, PictureAsked, RowsOf,
-    SignInCode, SignInRedirect, Status, TimelineOf, TodayRows, WorkspacePhase, call, code,
+    SetupPreview, SignInCode, SignInRedirect, Status, TimelineOf, TodayRows, WorkspacePhase, call,
+    code,
 };
 use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{ChangeRef, Changed, HandChange, Options, OptionsOf, RowOf, RowValues};
@@ -246,6 +247,10 @@ pub struct Store {
     turns: Vec<Turn>,
     /// The requests the windows sent that are still under way.
     following: Vec<Follow>,
+    /// The request sent from the Ready screen while it runs, which keeps that screen.
+    changing_setup: Option<String>,
+    /// Whether this store opens a throwaway setup preview workspace.
+    preview: bool,
     /// The conversation the window's requests go on in, while it is still fresh.
     conversation: Option<Conversation>,
     /// The times the server was started again after it ended unexpectedly.
@@ -286,6 +291,32 @@ impl Store {
     /// returns at once.
     pub fn open(state_dir: Option<PathBuf>, cx: &mut App) -> Entity<Store> {
         Store::open_with(state_dir, None, None, None, cx)
+    }
+
+    /// Opens a throwaway setup preview workspace on `plan` in `folder`, and returns at once.
+    /// It never has a first run, never opens Cloud and asks no prices.
+    pub fn open_preview(plan: SetupPreview, folder: PathBuf, cx: &mut App) -> Entity<Store> {
+        let setup = Setup {
+            state_dir: Some(folder.clone()),
+            preview: Some(plan),
+            ..Setup::default()
+        };
+        cx.new(|cx| {
+            let mut store = Store {
+                folder: Some(folder),
+                server_setup: setup,
+                preview: true,
+                ..Store::empty(Phase::Opening)
+            };
+            store.cloud.home = Home::Local;
+            store.begin_local(cx);
+            store
+        })
+    }
+
+    /// Whether this store opens a throwaway setup preview workspace.
+    pub fn is_preview(&self) -> bool {
+        self.preview
     }
 
     /// Starts the app's own server on the workspace in `state_dir`, or on the normal one,
@@ -902,6 +933,7 @@ impl Store {
         self.picked = false;
         self.turns.clear();
         self.following.clear();
+        self.changing_setup = None;
         self.conversation = None;
         self.writes = 0;
         self.ready = false;
@@ -915,9 +947,9 @@ impl Store {
     }
 
     /// Asks Blank's Cloud service for the prices of Cloud, in silence. Does nothing while a
-    /// request is under way or while the business is on Cloud.
+    /// request is under way, while the business is on Cloud or in a preview store.
     pub fn ask_prices(&mut self, cx: &mut Context<Self>) {
-        if self.cloud.asking_prices || self.is_on_cloud() {
+        if self.preview || self.cloud.asking_prices || self.is_on_cloud() {
             return;
         }
         self.cloud.asking_prices = true;
@@ -960,7 +992,8 @@ impl Store {
     /// in silence. Does nothing while a request is under way or while the business is on
     /// Cloud.
     pub fn ask_me(&mut self, cx: &mut Context<Self>) {
-        if self.cloud.asking_me
+        if self.preview
+            || self.cloud.asking_me
             || self.is_on_cloud()
             || !matches!(self.account, AccountStanding::SignedIn { .. })
         {
@@ -1185,6 +1218,8 @@ impl Store {
             approving_all: None,
             turns: Vec::new(),
             following: Vec::new(),
+            changing_setup: None,
+            preview: false,
             conversation: None,
             restarts: Restarts::new(),
             generation: 0,
@@ -1489,12 +1524,13 @@ impl Store {
         self.signing_out = None;
         self.conversation = None;
         let following = std::mem::take(&mut self.following);
+        self.changing_setup = None;
         for follow in following {
             cx.emit(StoreEvent::Lost {
                 request: follow.request,
             });
         }
-        if !self.restarts.allow(Instant::now()) {
+        if self.preview || !self.restarts.allow(Instant::now()) {
             self.server = None;
             self.phase = Phase::Failed(SERVER_GONE.to_string());
             if self.opening_copy {
@@ -1787,7 +1823,7 @@ impl Store {
     /// Which step of the first run a workspace is on, or `None` when it is past the first
     /// run or could not be opened.
     pub fn first_run(&self) -> Option<FirstRunStep> {
-        if !self.admin {
+        if self.preview || !self.admin {
             return None;
         }
         let step = first_run_step(
@@ -1798,12 +1834,31 @@ impl Store {
             &self.turns,
             self.ai.as_ref(),
         )?;
+        // A request sent from the Ready screen keeps that screen until its turn is over.
+        if self.changing_setup.is_some() && step == FirstRunStep::Build {
+            return Some(FirstRunStep::Ready);
+        }
         // With more than one AI offered, a ready AI does not move on by itself until a
         // person has picked one.
         if step == FirstRunStep::Describe && self.ais.len() > 1 && !self.picked {
             return Some(FirstRunStep::Connect);
         }
         Some(step)
+    }
+
+    /// Whether a change asked for from the Ready screen is still being made.
+    pub fn is_changing_setup(&self) -> bool {
+        self.changing_setup.is_some()
+    }
+
+    /// Asks the server what the throwaway setup preview workspace is made from. `None` while
+    /// the workspace is not open or is itself a preview.
+    pub fn setup_preview(&self, cx: &App) -> Option<Task<anyhow::Result<SetupPreview>>> {
+        if self.preview {
+            return None;
+        }
+        let link = self.open_link()?.clone();
+        Some(cx.background_spawn(async move { link.call::<call::SetupPreview>(Nothing {}).await }))
     }
 
     /// The work asked of the AI, as the server last told it, oldest first.
@@ -2714,6 +2769,7 @@ impl Store {
             };
             (result, forgot)
         };
+        let keeps_ready = self.first_run() == Some(FirstRunStep::Ready);
         self.following.push(Follow {
             request: request.clone(),
             turn: None,
@@ -2721,6 +2777,10 @@ impl Store {
             asked_to_stop: false,
             agent,
         });
+        if keeps_ready {
+            self.changing_setup = Some(request.clone());
+            cx.notify();
+        }
         let named = request.clone();
         cx.spawn(async move |this, cx| {
             let (result, forgot) = asked.await;
@@ -2827,6 +2887,10 @@ impl Store {
                     .map(ToString::to_string)
                     .unwrap_or_else(|| format!("{error:#}"));
                 tracing::warn!("a request could not be sent");
+                if self.changing_setup.as_deref() == Some(request.as_str()) {
+                    self.changing_setup = None;
+                    cx.notify();
+                }
                 cx.emit(StoreEvent::Refused {
                     request: follow.request,
                     reason,
@@ -2835,6 +2899,10 @@ impl Store {
             Err(_) => {
                 let follow = self.following.remove(at);
                 tracing::warn!("a request was lost with the connection");
+                if self.changing_setup.as_deref() == Some(request.as_str()) {
+                    self.changing_setup = None;
+                    cx.notify();
+                }
                 cx.emit(StoreEvent::Lost {
                     request: follow.request,
                 });
@@ -2851,6 +2919,7 @@ impl Store {
             .as_ref()
             .map(|conversation| conversation.thread);
         let mut ended = false;
+        let mut changed_setup = false;
         for follow in &mut self.following {
             let Some(id) = follow.turn else {
                 continue;
@@ -2864,6 +2933,9 @@ impl Store {
             follow.told = Some(now.clone());
             if now.state.is_over() {
                 finished.push(follow.request.clone());
+                if self.changing_setup.as_deref() == Some(follow.request.as_str()) {
+                    changed_setup = true;
+                }
                 if conversation == Some(now.thread) {
                     ended = true;
                 }
@@ -2875,6 +2947,10 @@ impl Store {
         }
         self.following
             .retain(|follow| !finished.contains(&follow.request));
+        if changed_setup {
+            self.changing_setup = None;
+            cx.notify();
+        }
         if ended && let Some(conversation) = self.conversation.as_mut() {
             conversation.at = Instant::now();
         }
@@ -3238,6 +3314,7 @@ impl Store {
         self.account = AccountStanding::NotAsked;
         self.mail_state.clear();
         self.following.clear();
+        self.changing_setup = None;
         self.conversation = None;
         self.generation += 1;
         self._watching = None;
@@ -3730,6 +3807,24 @@ mod tests {
             step(&open, true, &[], &[], &[], Some(&ready)),
             Some(FirstRunStep::Describe)
         );
+    }
+
+    #[test]
+    fn a_change_from_the_ready_screen_keeps_it_until_its_turn_is_over() {
+        let mut store = Store::empty(Phase::Open);
+        store.ai = Some(ai(AiState::Ready));
+        store.today = vec![row(1, ItemState::Waiting)];
+        store.turns = vec![turn(1, TurnState::Running)];
+        assert_eq!(store.first_run(), Some(FirstRunStep::Build));
+        store.changing_setup = Some("request".to_string());
+        assert_eq!(store.first_run(), Some(FirstRunStep::Ready));
+        store.changing_setup = None;
+        assert_eq!(store.first_run(), Some(FirstRunStep::Build));
+        assert!(!store.is_changing_setup());
+
+        let mut preview = Store::empty(Phase::Open);
+        preview.preview = true;
+        assert_eq!(preview.first_run(), None);
     }
 
     #[test]

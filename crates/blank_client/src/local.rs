@@ -50,7 +50,7 @@ const MOST_RESTARTS: usize = 3;
 const RESTART_SPAN: Duration = Duration::from_secs(10 * 60);
 
 /// What a server of the app's own is started with. `None` is the normal choice for each.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Setup {
     /// The workspace's folder.
     pub state_dir: Option<PathBuf>,
@@ -69,6 +69,8 @@ pub struct Setup {
     pub open_copy: Option<PathBuf>,
     /// The id of the person's wish to open that copy, new for each try.
     pub open_copy_id: Option<String>,
+    /// What the throwaway setup preview workspace is made from, when this server opens one.
+    pub preview: Option<blank_protocol::SetupPreview>,
 }
 
 /// A Blank server that runs as a process of its own for as long as this is kept.
@@ -139,7 +141,7 @@ impl LocalServer {
             sign_in: self.setup.sign_in.clone(),
             open_copy: self.setup.open_copy.clone(),
             open_copy_id: self.setup.open_copy_id.clone(),
-            preview: None,
+            preview: self.setup.preview.clone(),
         };
         let mut line = serde_json::to_string(&boot).context("write the server's first line")?;
         line.push('\n');
