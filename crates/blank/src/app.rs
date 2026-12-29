@@ -4763,7 +4763,11 @@ impl BlankWindow {
             self.stop_request(cx);
             return;
         }
-        if self.list.update(cx, |list, cx| list.dismiss(cx)) {
+        // The list takes Escape only while it can be seen, never from under something else.
+        let list_shows = matches!(self.current_place(), Place::List(_))
+            && !self.settings.is_open()
+            && !self.sheet_takes_whole_view(window);
+        if list_shows && self.list.update(cx, |list, cx| list.dismiss(cx)) {
             return;
         }
         if self.bar.read(cx).is_done() {
