@@ -9,9 +9,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, HitboxBehavior,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Point, SpringConfig, SpringState, Styled,
-    Task, Window, point, px,
+    Animation, AnimationElement, AnimationExt, AnyElement, App, Bounds, Context, Element,
+    ElementId, GlobalElementId, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
+    Pixels, Point, SpringConfig, SpringState, Styled, Task, Window, point, px,
 };
 
 /// Time for menus, choices and small things that appear.
@@ -841,6 +841,47 @@ impl<E: Styled + IntoElement + 'static> IntoElement for Room<E> {
             .duration(QUICK)
             .skip(!fade);
         space.glide(key, content)
+    }
+}
+
+/// Paints a pale colour behind a new element and lets it calm to nothing over
+/// [`LIT`].
+///
+/// `color` is the caller's colour, and `id` is the element's stable id. The
+/// colour fades at most thirty times a second and leaves the element exactly
+/// as it was once [`LIT`] has passed. With reduced motion the colour is never
+/// painted. `element` must be a styled element, such as a `div`.
+pub struct Lit<E> {
+    id: ElementId,
+    color: Hsla,
+    element: E,
+}
+
+impl<E: Styled + IntoElement + 'static> Lit<E> {
+    /// Marks `element` as new with `color`, using `id` to remember the moment
+    /// it appeared.
+    pub fn new(id: impl Into<ElementId>, color: Hsla, element: E) -> Self {
+        Self {
+            id: id.into(),
+            color,
+            element,
+        }
+    }
+}
+
+impl<E: Styled + IntoElement + 'static> IntoElement for Lit<E> {
+    type Element = AnimationElement<E>;
+
+    fn into_element(self) -> Self::Element {
+        let Lit { id, color, element } = self;
+        let animation = Animation::new(LIT).with_easing(ease).with_max_fps(30.0);
+        element.with_animation(id, animation, move |element, amount| {
+            if amount >= 1.0 {
+                element
+            } else {
+                element.bg(color.opacity(1.0 - amount))
+            }
+        })
     }
 }
 
