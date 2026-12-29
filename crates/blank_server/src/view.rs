@@ -149,8 +149,9 @@ fn when_line(now: &Now) -> String {
 
 /// What waits on Today at this moment, on one line for the AI: the rows a person could
 /// approve now, by the numbers the `today` tool uses and in its order, at most
-/// [`MOST_NAMED`] of them named, or that nothing waits.
-fn waiting_line(items: &[TodayItem]) -> String {
+/// [`MOST_NAMED`] of them named, or that nothing waits. When `setup` is given, it names the
+/// waiting setup row and the tried number its scripts were kept as.
+fn waiting_line(items: &[TodayItem], setup: Option<(i64, i64)>) -> String {
     let waiting: Vec<&TodayItem> = items.iter().filter(|item| item.asks()).collect();
     if waiting.is_empty() {
         return "Nothing waits on Today.".to_string();
@@ -158,7 +159,16 @@ fn waiting_line(items: &[TodayItem]) -> String {
     let named = waiting
         .iter()
         .take(MOST_NAMED)
-        .map(|item| format!("#{} {}", item.id, name_word(&item.name)))
+        .map(|item| {
+            let base = format!("#{} {}", item.id, name_word(&item.name));
+            match setup {
+                Some((row, number)) if row == item.id => format!(
+                    "{base}. It is the setup, kept as {number}: the guide's topic start says \
+                     how to change it"
+                ),
+                _ => base,
+            }
+        })
         .collect::<Vec<_>>()
         .join("; ");
     let left = waiting.len().saturating_sub(MOST_NAMED);
@@ -193,6 +203,7 @@ pub(crate) async fn write(
     turn: i64,
     workspace: Option<&Path>,
     machine: bool,
+    setup: Option<(i64, i64)>,
 ) -> anyhow::Result<String> {
     let now = db
         .now()
@@ -204,7 +215,7 @@ pub(crate) async fn write(
         .await
         .context("read who the AI works for")?;
     let first = when_line(&now);
-    let second = waiting_line(&today);
+    let second = waiting_line(&today, setup);
     let third = if admin {
         format!("You work for {}, the workspace's admin.", db.person())
     } else {
@@ -721,7 +732,7 @@ mod tests {
 
     #[test]
     fn the_today_line_names_the_rows_a_person_could_approve() {
-        assert_eq!(waiting_line(&[]), "Nothing waits on Today.");
+        assert_eq!(waiting_line(&[], None), "Nothing waits on Today.");
 
         let rows = vec![
             waiting_row(15, "New rule", ItemState::Waiting),
@@ -731,7 +742,7 @@ mod tests {
             waiting_row(11, "Failed row", ItemState::Failed),
         ];
         assert_eq!(
-            waiting_line(&rows),
+            waiting_line(&rows, None),
             "Waiting on Today: #15 New rule; #14 Mrs Patel: lemon drizzle cake."
         );
 
@@ -741,20 +752,31 @@ mod tests {
             .map(|id| waiting_row(id, &format!("Row {id}"), ItemState::Waiting))
             .collect();
         assert_eq!(
-            waiting_line(&many),
+            waiting_line(&many, None),
             "Waiting on Today: #16 Row 16; #15 Row 15; #14 Row 14; #13 Row 13; #12 Row 12; \
              #11 Row 11; #10 Row 10; #9 Row 9; #8 Row 8; #7 Row 7 and 6 more."
+        );
+
+        // The waiting setup names the tried number its scripts were kept as.
+        let setup = vec![
+            waiting_row(5, "Your workspace", ItemState::Waiting),
+            waiting_row(4, "Other", ItemState::Waiting),
+        ];
+        assert_eq!(
+            waiting_line(&setup, Some((5, 14))),
+            "Waiting on Today: #5 Your workspace. It is the setup, kept as 14: the guide's \
+             topic start says how to change it; #4 Other."
         );
 
         // A name is cut after 60 characters and ends in `…`, and never breaks the line.
         let long = "a".repeat(MOST_NAME + 1);
         assert_eq!(
-            waiting_line(&[waiting_row(1, &long, ItemState::Waiting)]),
+            waiting_line(&[waiting_row(1, &long, ItemState::Waiting)], None),
             format!("Waiting on Today: #1 {}….", "a".repeat(MOST_NAME))
         );
         let broken = waiting_row(2, "Two\nlines\r\nhere", ItemState::Waiting);
         assert_eq!(
-            waiting_line(&[broken]),
+            waiting_line(&[broken], None),
             "Waiting on Today: #2 Two lines here."
         );
     }

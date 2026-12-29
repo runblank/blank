@@ -21,6 +21,7 @@ use crate::{
     manual,
     person::Person,
     shared::{Nudge, Shared},
+    tried::Tried,
     view,
 };
 
@@ -438,6 +439,38 @@ async fn stopped_before(shared: &Arc<Shared>, db: &Database, login: &str, mut tu
     }
     shared.tell(Notice::Changed);
 }
+/// Keeps the first waiting structure change's scripts as a tried change when the workspace
+/// has no lists yet, so the AI can build on the setup. Gives the Today row's id and the
+/// tried number, when there is a setup to keep.
+async fn keep_waiting_setup(db: &Database, person: &Person) -> Option<(i64, i64)> {
+    let lists = match db.lists().await {
+        Ok(lists) => lists,
+        Err(error) => {
+            tracing::warn!(reason = %format!("{error:#}"), "the lists could not be read for the setup");
+            return None;
+        }
+    };
+    if !lists.is_empty() {
+        return None;
+    }
+    let waiting = match db.setup_waiting().await {
+        Ok(waiting) => waiting,
+        Err(error) => {
+            tracing::warn!(reason = %format!("{error:#}"), "the waiting setup could not be read");
+            return None;
+        }
+    };
+    let setup = waiting.into_iter().next()?;
+    let id = setup.id;
+    let number = person.tried().keep(Tried {
+        up: setup.up,
+        down: setup.down,
+        rows: None,
+        examples: setup.examples,
+    });
+    Some((id, number))
+}
+
 /// Runs one turn on its conversation's AI, and keeps how it went.
 async fn run(
     shared: &Arc<Shared>,
@@ -529,7 +562,16 @@ async fn run(
         .await;
         return;
     };
-    let view = match view::write(db, &context, turn.id, workspace_folder, shared.on_machine()).await
+    let setup = keep_waiting_setup(db, person).await;
+    let view = match view::write(
+        db,
+        &context,
+        turn.id,
+        workspace_folder,
+        shared.on_machine(),
+        setup,
+    )
+    .await
     {
         Ok(view) => view,
         Err(error) => {

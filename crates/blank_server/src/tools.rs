@@ -1029,7 +1029,12 @@ async fn try_change(
                 Some(problem) => Said::no(refused_change(&problem, &trial)),
                 None => {
                     let has_rows = rows.is_some();
-                    let number = tried.keep(Tried { up, down, rows });
+                    let number = tried.keep(Tried {
+                        up,
+                        down,
+                        rows,
+                        examples: None,
+                    });
                     show_preview(db, shared, person, turn, number).await;
                     let mut text = format!(
                         "The change works, and its undo puts everything back.\n{}\nTried as \
@@ -1105,6 +1110,7 @@ async fn try_change(
             up: kept.up.clone(),
             down: kept.down.clone(),
             rows: Some(rows),
+            examples: kept.examples.clone(),
         });
         let mut text = format!("The rows work on top of {after}.");
         if let Some(block) = checks_block(&trial) {
@@ -1140,6 +1146,7 @@ async fn try_change(
         up: join_scripts(&kept.up, &up),
         down: join_scripts(&down, &kept.down),
         rows,
+        examples: kept.examples.clone(),
     });
     show_preview(db, shared, person, turn, number).await;
     let mut text = format!(
@@ -2439,8 +2446,12 @@ async fn look(db: &Database, given: Value, person: &Person) -> Said {
                     "Blank no longer keeps the change tried as {number}, so there is no picture."
                 ));
             };
-            db.screen_in_trial(kept.up.clone(), kept.rows.clone(), screen)
-                .await
+            db.screen_in_trial(
+                kept.up.clone(),
+                kept.rows_for_preview().map(str::to_string),
+                screen,
+            )
+            .await
         }
         None => db.screen(screen).await,
     };

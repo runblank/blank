@@ -21,6 +21,16 @@ pub(crate) struct Tried {
     pub(crate) down: String,
     /// The row changes that go with it, as JSON text, when it had any.
     pub(crate) rows: Option<String>,
+    /// The waiting setup row's example rows, when this number stands for the setup.
+    pub(crate) examples: Option<String>,
+}
+
+impl Tried {
+    /// The rows to apply when a screen or the workspace is read with this tried change in
+    /// place: its row changes, or the setup's example rows when it is the kept setup.
+    pub(crate) fn rows_for_preview(&self) -> Option<&str> {
+        self.rows.as_deref().or(self.examples.as_deref())
+    }
 }
 
 /// One tried change, with the number it was given and when it was tried.
@@ -128,6 +138,7 @@ mod tests {
             up: up.to_string(),
             down: "down".to_string(),
             rows: None,
+            examples: None,
         }
     }
 
