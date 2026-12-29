@@ -90,6 +90,8 @@ fn run() -> anyhow::Result<()> {
         .init();
 
     let boot = boot::read()?;
+    let preview = boot.preview.clone();
+    let is_preview = preview.is_some();
     let config = boot::db_config(&boot);
     // A server that starts anew has carried on: the copy file a pack left goes.
     if let Ok(config) = &config {
@@ -107,19 +109,31 @@ fn run() -> anyhow::Result<()> {
         boot.agent.clone(),
         boot.offered.clone(),
         nudges,
-        boot.sign_in.clone(),
+        if is_preview {
+            None
+        } else {
+            boot.sign_in.clone()
+        },
         folder.clone(),
         false,
     ));
+    if is_preview {
+        shared.mark_preview();
+    }
     let app_gone = boot::watch_for_the_end()?;
 
     // Looking how the AI stands blocks, and must not happen on the runtime's own threads.
-    let looking = {
+    // A preview server never looks for an AI.
+    let looking = if is_preview {
+        None
+    } else {
         let shared = shared.clone();
-        std::thread::Builder::new()
-            .name("blank-ai-look".to_string())
-            .spawn(move || shared.look())
-            .context("start the thread that looks at how the AI stands")?
+        Some(
+            std::thread::Builder::new()
+                .name("blank-ai-look".to_string())
+                .spawn(move || shared.look())
+                .context("start the thread that looks at how the AI stands")?,
+        )
     };
 
     // Starting the database blocks, and must not happen on the runtime's own threads.
@@ -127,17 +141,21 @@ fn run() -> anyhow::Result<()> {
         let shared = shared.clone();
         let open_copy = boot.open_copy.clone();
         let open_copy_id = boot.open_copy_id.clone();
+        let preview = preview.clone();
         std::thread::Builder::new()
             .name("blank-db-start".to_string())
             .spawn(move || {
                 let started = match config {
                     Err(error) => Err(error),
-                    Ok(config) => open_local_workspace(
-                        config,
-                        open_copy.as_deref(),
-                        open_copy_id.as_deref(),
-                        &shared,
-                    ),
+                    Ok(config) => match preview {
+                        Some(plan) => open_preview_workspace(config, plan),
+                        None => open_local_workspace(
+                            config,
+                            open_copy.as_deref(),
+                            open_copy_id.as_deref(),
+                            &shared,
+                        ),
+                    },
                 };
                 shared.opened(started)
             })
@@ -150,12 +168,14 @@ fn run() -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("start the server's runtime")?;
-    {
-        let shared = shared.clone();
-        runtime.spawn(async move { shared.refresh_at_start().await });
+    if !is_preview {
+        {
+            let shared = shared.clone();
+            runtime.spawn(async move { shared.refresh_at_start().await });
+        }
+        runtime.spawn(crate::mail::start_on_open(shared.clone()));
+        runtime.spawn(crate::mail_readings::start_on_open(shared.clone()));
     }
-    runtime.spawn(crate::mail::start_on_open(shared.clone()));
-    runtime.spawn(crate::mail_readings::start_on_open(shared.clone()));
     let served = runtime.block_on(serve(shared.clone(), nudged, app_gone, folder));
     // The app is gone, so a look that is still under way ends the program it started.
     shared.stop_looking();
@@ -168,7 +188,9 @@ fn run() -> anyhow::Result<()> {
 
     // The look at how the AI stands and a database that is still starting are waited for, so
     // that nothing either of them started is left running.
-    if looking.join().is_err() {
+    if let Some(looking) = looking
+        && looking.join().is_err()
+    {
         tracing::error!("the thread that looks at how the AI stands broke down");
     }
     if starting.join().is_err() {
@@ -388,6 +410,41 @@ fn open_local_workspace(
     }
 }
 
+/// Opens a throwaway preview workspace: starts its empty database, applies each waiting
+/// change in order with its rows, then the example rows. A refused change fails the open
+/// with the reason; refused example rows are logged and the preview opens without them.
+/// Blocks, and is not for the runtime's threads.
+fn open_preview_workspace(
+    config: DbConfig,
+    plan: blank_protocol::SetupPreview,
+) -> anyhow::Result<(Database, Vec<Turn>)> {
+    let db = Database::start(config)?;
+    let applied = db.block_on(async {
+        for change in &plan.changes {
+            if let Err(error) = db
+                .apply_preview_change(change.up.clone(), change.rows.clone())
+                .await
+            {
+                anyhow::bail!("{}: {error:#}", change.title);
+            }
+        }
+        if let Some(examples) = &plan.examples
+            && let Err(error) = db.apply_preview_rows(examples.clone()).await
+        {
+            tracing::warn!(
+                reason = %format!("{error:#}"),
+                "the preview's example rows were refused; opening without them"
+            );
+        }
+        Ok(())
+    });
+    if let Err(error) = applied {
+        let _ = db.stop();
+        return Err(error);
+    }
+    Ok((db, Vec::new()))
+}
+
 /// Starts the workspace's database and reads the work asked of the AI. What an earlier run
 /// left waiting or running is ended first, and is never run again. Blocks, and is not for
 /// the runtime's threads.
@@ -431,11 +488,13 @@ async fn serve(
     boot::say_ready(port)?;
     tracing::info!(port, "the Blank server is listening");
 
-    tokio::spawn(watch_the_day(shared.clone()));
-    // Where a session with an AI reaches Blank's tools.
-    let tools_url = format!("http://{}:{port}{}", Ipv4Addr::LOCALHOST, mcp::PATH);
-    shared.set_tools_url(tools_url.clone());
-    tokio::spawn(turns::work(shared.clone(), nudged, tools_url, folder));
+    if !shared.is_preview() {
+        tokio::spawn(watch_the_day(shared.clone()));
+        // Where a session with an AI reaches Blank's tools.
+        let tools_url = format!("http://{}:{port}{}", Ipv4Addr::LOCALHOST, mcp::PATH);
+        shared.set_tools_url(tools_url.clone());
+        tokio::spawn(turns::work(shared.clone(), nudged, tools_url, folder));
+    }
     tokio::select! {
         served = axum::serve(listener, routes).into_future() => served.context("serve the app"),
         // The app closed the server's standard input, or it died. Either way it is gone.

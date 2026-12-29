@@ -27,6 +27,10 @@ pub(crate) fn db_config(boot: &Boot) -> anyhow::Result<DbConfig> {
     if let Some(install_dir) = &boot.install_dir {
         config.install_dir = install_dir.clone();
     }
+    config.preview = boot.preview.is_some();
+    if config.preview && boot.state_dir.is_none() {
+        anyhow::bail!("A preview workspace needs a folder of its own.");
+    }
     Ok(config)
 }
 

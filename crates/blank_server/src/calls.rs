@@ -6,8 +6,8 @@ use blank_core::SheetRef;
 use blank_db::{Database, DecisionOutcome, Outcome};
 use blank_protocol::{
     Ask, BoardOf, CalendarOf, Decided, Decision, Failure, Halt, Lists, Method, Nothing, Notice,
-    PictureAnswer, RowsOf, SheetFound, SignInCode, SignInRedirect, TimelineOf, TodayRows, call,
-    code,
+    PictureAnswer, PreviewChange, RowsOf, SetupPreview, SheetFound, SignInCode, SignInRedirect,
+    TimelineOf, TodayRows, call, code,
 };
 use serde_json::Value;
 
@@ -185,6 +185,44 @@ pub(crate) async fn answer(
                     }
                 };
                 Ok(TodayRows { day, date, items })
+            })
+            .await
+        }
+        name if name == call::SetupPreview::NAME => {
+            reply::<call::SetupPreview, _, _>(params, |_: Nothing| async move {
+                let admin = match &caller.person {
+                    Some(person) => person.admin(),
+                    None => caller
+                        .claims
+                        .as_ref()
+                        .is_some_and(|claims| claims.role == Role::Admin),
+                };
+                if !admin {
+                    return Err(Failure::new(
+                        code::NOT_YOURS,
+                        "Only the workspace's admin can do this.".to_string(),
+                    ));
+                }
+                let waiting = open(&caller)?.setup_waiting().await.map_err(failed)?;
+                let rows = waiting.iter().map(|waiting| waiting.id).collect();
+                let examples = waiting
+                    .iter()
+                    .rev()
+                    .find_map(|waiting| waiting.examples.clone());
+                let changes = waiting
+                    .into_iter()
+                    .map(|waiting| PreviewChange {
+                        title: waiting.title,
+                        up: waiting.up,
+                        down: waiting.down,
+                        rows: waiting.rows,
+                    })
+                    .collect();
+                Ok(SetupPreview {
+                    rows,
+                    changes,
+                    examples,
+                })
             })
             .await
         }

@@ -293,6 +293,8 @@ pub(crate) struct Shared {
     pub(crate) mail_readings: crate::mail_readings::Worker,
     /// Where a session with an AI reaches Blank's tools, once the server listens.
     tools_url: Mutex<Option<String>>,
+    /// Whether this server opens a throwaway setup preview workspace.
+    preview: AtomicBool,
 }
 
 impl Shared {
@@ -361,7 +363,18 @@ impl Shared {
             mail: crate::mail::Runners::new(),
             mail_readings: crate::mail_readings::Worker::new(),
             tools_url: Mutex::new(None),
+            preview: AtomicBool::new(false),
         }
+    }
+
+    /// Makes this server the one that opens a throwaway setup preview workspace.
+    pub(crate) fn mark_preview(&self) {
+        self.preview.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether this server opens a throwaway setup preview workspace.
+    pub(crate) fn is_preview(&self) -> bool {
+        self.preview.load(Ordering::SeqCst)
     }
 
     /// Makes this server run as a machine, letting people in with passes for `workspace`.
@@ -940,25 +953,30 @@ impl Shared {
     pub(crate) fn opened(&self, started: anyhow::Result<(Database, Vec<Turn>)>) {
         let workspace = match started {
             Ok((db, turns)) => {
-                let ai_allowed = match db.block_on(db.ai_allowed()) {
-                    Ok(allowed) => allowed,
-                    Err(error) => {
-                        tracing::warn!(
-                            reason = %format!("{error:#}"),
-                            "could not ask whether the person may ask the AI"
-                        );
-                        false
-                    }
-                };
-                let admin = match db.block_on(db.person_is_admin()) {
-                    Ok(admin) => admin,
-                    Err(error) => {
-                        tracing::warn!(
-                            reason = %format!("{error:#}"),
-                            "could not ask whether the person is the workspace's admin"
-                        );
-                        false
-                    }
+                let (ai_allowed, admin) = if self.is_preview() {
+                    (false, true)
+                } else {
+                    let ai_allowed = match db.block_on(db.ai_allowed()) {
+                        Ok(allowed) => allowed,
+                        Err(error) => {
+                            tracing::warn!(
+                                reason = %format!("{error:#}"),
+                                "could not ask whether the person may ask the AI"
+                            );
+                            false
+                        }
+                    };
+                    let admin = match db.block_on(db.person_is_admin()) {
+                        Ok(admin) => admin,
+                        Err(error) => {
+                            tracing::warn!(
+                                reason = %format!("{error:#}"),
+                                "could not ask whether the person is the workspace's admin"
+                            );
+                            false
+                        }
+                    };
+                    (ai_allowed, admin)
                 };
                 tracing::info!(ai_allowed, admin, "the workspace is open");
                 self.local.set_flags(ai_allowed, admin);
@@ -1019,7 +1037,7 @@ impl Shared {
     /// Where the server stands for one person, or for a line that waits for the workspace
     /// to open with `claims`.
     pub(crate) fn status_for(&self, person: Option<&Person>, claims: Option<&Claims>) -> Status {
-        let (workspace, ai_allowed, admin) = match &*self.workspace.read().unwrap() {
+        let (workspace, mut ai_allowed, admin) = match &*self.workspace.read().unwrap() {
             Workspace::Opening => (
                 WorkspacePhase::Opening,
                 person.is_none_or(Person::ai_allowed),
@@ -1045,6 +1063,9 @@ impl Shared {
                 true,
             ),
         };
+        if self.is_preview() {
+            ai_allowed = false;
+        }
         let agent = self.agent();
         let offered = offers(&agent);
         let view = self.ais();
