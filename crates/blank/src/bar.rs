@@ -730,8 +730,10 @@ impl Render for Bar {
                                                             ("bar-status-old", old_gen),
                                                             Animation::new(motion::QUICK),
                                                             |el, delta| {
-                                                                el.opacity(1.0 - delta)
-                                                                    .top(px(-6.0 * delta))
+                                                                el.opacity(
+                                                                    (1.0 - 2.5 * delta).max(0.0),
+                                                                )
+                                                                .top(px(-6.0 * delta))
                                                             },
                                                         ),
                                                 )
