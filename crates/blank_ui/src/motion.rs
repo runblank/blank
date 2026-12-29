@@ -9,10 +9,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationElement, AnimationExt, AnyElement, App, Bounds, Context, Element,
-    ElementId, GlobalElementId, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
-    ParentElement, Pixels, Point, SharedString, SpringConfig, SpringState, Styled, Task, Window,
-    div, point, px,
+    Animation, AnimationElement, AnimationExt, AnyElement, App, Bounds, Context, DispatchPhase,
+    Element, ElementId, GlobalElementId, HitboxBehavior, Hsla, InspectorElementId, IntoElement,
+    LayoutId, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    SharedString, SpringConfig, SpringState, Styled, Task, Window, div, point, px,
 };
 
 use crate::ui_font_features;
@@ -1096,6 +1096,115 @@ impl ChartSlide {
     /// Whether the values are still moving at `now`.
     pub fn moving(&self, now: Instant) -> bool {
         self.moving && self.share(now) < 1.0
+    }
+}
+
+/// Gives a control by one pixel while the mouse is held down on it.
+///
+/// The shift is immediate, with no animation frames, and moves only this
+/// control's painting: its layout size and its neighbours stay still. `id`
+/// must be stable and unique for the control.
+pub struct Press {
+    id: ElementId,
+    child: Option<AnyElement>,
+}
+
+impl Press {
+    /// Wraps `child` with `id` so it gives while held down.
+    pub fn new(id: impl Into<ElementId>, child: impl IntoElement + 'static) -> Self {
+        Self {
+            id: id.into(),
+            child: Some(child.into_any_element()),
+        }
+    }
+}
+
+#[derive(Default)]
+struct PressState {
+    pressed: Rc<Cell<bool>>,
+}
+
+impl Element for Press {
+    type RequestLayoutState = Option<AnyElement>;
+    type PrepaintState = (AnyElement, Rc<Cell<bool>>, Bounds<Pixels>);
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut child = self.child.take().expect("a press is laid out once");
+        let layout_id = child.request_layout(window, cx);
+        (layout_id, Some(child))
+    }
+
+    fn prepaint(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let global_id = global_id.expect("a press always has an id");
+        let pressed = window.with_element_state::<PressState, _>(global_id, |state, _| {
+            let state = state.unwrap_or_default();
+            (state.pressed.clone(), state)
+        });
+        let mut child = request_layout
+            .take()
+            .expect("a press child is laid out once");
+        if pressed.get() {
+            let offset = point(px(0.0), px(1.0));
+            let _ = window.with_element_offset(offset, |window| child.prepaint(window, cx));
+        } else {
+            let _ = child.prepaint(window, cx);
+        }
+        (child, pressed, bounds)
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        (child, pressed, bounds): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let down_state = pressed.clone();
+        let hit_bounds = *bounds;
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _cx| {
+            if phase == DispatchPhase::Capture
+                && event.button == MouseButton::Left
+                && hit_bounds.contains(&event.position)
+                && !down_state.replace(true)
+            {
+                window.refresh();
+            }
+        });
+        let up_state = pressed.clone();
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _cx| {
+            if phase == DispatchPhase::Capture
+                && event.button == MouseButton::Left
+                && up_state.replace(false)
+            {
+                window.refresh();
+            }
+        });
+        child.paint(window, cx);
     }
 }
 
