@@ -11,8 +11,11 @@ use std::time::{Duration, Instant};
 use gpui::{
     Animation, AnimationElement, AnimationExt, AnyElement, App, Bounds, Context, Element,
     ElementId, GlobalElementId, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
-    Pixels, Point, SpringConfig, SpringState, Styled, Task, Window, point, px,
+    ParentElement, Pixels, Point, SharedString, SpringConfig, SpringState, Styled, Task, Window,
+    div, point, px,
 };
+
+use crate::ui_font_features;
 
 /// Time for menus, choices and small things that appear.
 pub const QUICK: Duration = Duration::from_millis(120);
@@ -882,6 +885,133 @@ impl<E: Styled + IntoElement + 'static> IntoElement for Lit<E> {
                 element.bg(color.opacity(1.0 - amount))
             }
         })
+    }
+}
+
+/// Text of a number that runs from the value shown to a new value over
+/// [`COUNT`].
+///
+/// The caller gives the value and how to write it, so money, percent and plain
+/// counts all work; the last text is written with the exact value given. Style
+/// it through the text style around it, as it inherits size and colour and
+/// turns on equal-width figures so digits do not jiggle. If the value changes
+/// while it is running, it goes on from the value shown.
+pub struct Count {
+    id: ElementId,
+    value: f64,
+    write: Rc<dyn Fn(f64) -> String>,
+}
+
+impl Count {
+    /// Makes a count of `value` that writes each shown value with `write`.
+    pub fn new(
+        id: impl Into<ElementId>,
+        value: f64,
+        write: impl Fn(f64) -> String + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            value,
+            write: Rc::new(write),
+        }
+    }
+}
+
+struct CountState {
+    from: f64,
+    to: f64,
+    start: Instant,
+}
+
+impl CountState {
+    fn shown(&self, now: Instant) -> (f64, bool) {
+        if self.from == self.to {
+            return (self.to, true);
+        }
+        let elapsed = now.saturating_duration_since(self.start);
+        if elapsed >= COUNT {
+            return (self.to, true);
+        }
+        let progress = elapsed.as_secs_f32() / COUNT.as_secs_f32();
+        let amount = ease(progress) as f64;
+        (self.from + (self.to - self.from) * amount, false)
+    }
+}
+
+impl Element for Count {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let global_id = global_id.expect("a count always has an id");
+        window.with_element_state::<CountState, _>(global_id, |state, window| {
+            let now = cx.background_executor().now();
+            let mut state = state.unwrap_or(CountState {
+                from: self.value,
+                to: self.value,
+                start: now,
+            });
+            if cx.reduce_motion() {
+                state.from = self.value;
+                state.to = self.value;
+                state.start = now;
+            } else if self.value != state.to {
+                let (shown, _) = state.shown(now);
+                state.from = shown;
+                state.to = self.value;
+                state.start = now;
+            }
+            let (shown, done) = state.shown(now);
+            if !done {
+                window.request_animation_frame();
+            }
+            let text: SharedString = (self.write)(if done { self.value } else { shown }).into();
+            let mut element = div()
+                .font_features(ui_font_features())
+                .child(text)
+                .into_any_element();
+            let layout_id = element.request_layout(window, cx);
+            ((layout_id, element), state)
+        })
+    }
+
+    fn prepaint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        element: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let _ = element.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        element: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.paint(window, cx);
     }
 }
 
