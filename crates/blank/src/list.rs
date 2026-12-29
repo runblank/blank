@@ -408,6 +408,8 @@ pub struct ListView {
     tick_boxes: Rc<RefCell<HashMap<usize, TickBoxEntry>>>,
     /// The quiet line above the column names while rows are ticked.
     selection_bar: Option<Entity<SelectionBar>>,
+    /// Keeps the selection line for its leave fade after the last row is unticked.
+    selection_leave: motion::Leave<Entity<SelectionBar>>,
     /// The subscription to the selection line's events.
     selection_events: Option<Subscription>,
     /// A row whose menu the picture tool asks to see open.
@@ -467,6 +469,7 @@ impl Default for ListView {
             selected: Vec::new(),
             tick_boxes: Rc::new(RefCell::new(HashMap::new())),
             selection_bar: None,
+            selection_leave: motion::Leave::new(),
             selection_events: None,
             open_menu_row: StateCell::new(None),
             tiles: Vec::new(),
@@ -503,6 +506,7 @@ impl ListView {
             self.selected.clear();
             self.tick_boxes.borrow_mut().clear();
             self.selection_bar = None;
+            self.selection_leave = motion::Leave::new();
             self.selection_events = None;
             self.search_debounce = None;
             self.views.clear();
@@ -997,6 +1001,7 @@ impl ListView {
         if clear_selection {
             self.selected.clear();
             self.selection_bar = None;
+            self.selection_leave = motion::Leave::new();
             self.selection_events = None;
         }
         self.hovered_row = None;
@@ -1043,6 +1048,9 @@ impl ListView {
         }
         list_select::prune(&mut self.selected, &page.row_keys);
         if self.selected.is_empty() {
+            if self.selection_bar.is_some() {
+                self.selection_leave.close(cx);
+            }
             self.selection_bar = None;
             self.selection_events = None;
         } else if let Some(bar) = &self.selection_bar {
@@ -1196,6 +1204,7 @@ impl ListView {
         self.tick_boxes.borrow_mut().clear();
         self.selected.clear();
         self.selection_bar = None;
+        self.selection_leave = motion::Leave::new();
         self.selection_events = None;
         self.hovered_row = None;
         self.tiles.clear();
@@ -1225,6 +1234,7 @@ impl ListView {
         self.tick_boxes.borrow_mut().clear();
         self.selected.clear();
         self.selection_bar = None;
+        self.selection_leave = motion::Leave::new();
         self.selection_events = None;
         self.hovered_row = None;
         self.cursor = None;
@@ -1469,6 +1479,7 @@ impl ListView {
         self.tick_boxes.borrow_mut().clear();
         self.selected.clear();
         self.selection_bar = None;
+        self.selection_leave = motion::Leave::new();
         self.selection_events = None;
         self.hovered_row = None;
         self.matching.set(None);
@@ -1810,6 +1821,7 @@ impl ListView {
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.selected.clear();
         self.refresh_tick_boxes(cx);
+        self.selection_leave.close(cx);
         self.selection_bar = None;
         self.selection_events = None;
         cx.notify();
@@ -2503,6 +2515,9 @@ impl Render for ListView {
         }
 
         if self.selected.is_empty() {
+            if self.selection_leave.is_open() {
+                self.selection_leave.close(cx);
+            }
             self.selection_bar = None;
             self.selection_events = None;
         } else {
@@ -2549,8 +2564,21 @@ impl Render for ListView {
                 if bar.read(cx).count() != count {
                     bar.update(cx, |bar, cx| bar.set_count(count, cx));
                 }
-                root = root.child(bar);
+                self.selection_leave.show(bar);
             }
+        }
+        if let Some(view) =
+            self.selection_leave
+                .draw("list-selection-leave", motion::Side::Above, |bar, _open| {
+                    div().flex_none().child(
+                        motion::Appear::new("list-selection-appear", div().child(bar.clone()))
+                            .from(motion::Side::Above)
+                            .distance(8.0)
+                            .duration(motion::OPEN),
+                    )
+                })
+        {
+            root = root.child(view);
         }
 
         if let Some(row) = filter_row.take() {
