@@ -13,7 +13,7 @@
 
 <p align="center">
   Open-source, local-first desktop workspace for macOS, Windows and Linux.<br>
-  Built in Rust on GPUI with a private PostgreSQL database, native Excel, Word and PDF editors, and your own Claude Code or OpenAI Codex plan.
+  Built in Rust on GPUI with a private PostgreSQL database, native Excel, Word and PDF editors, your Gmail or Outlook, and your own Claude Code or OpenAI Codex plan.
 </p>
 
 <p align="center">
@@ -66,9 +66,10 @@
 
 Blank is a desktop workspace for small businesses. It opens empty. You describe how your
 business runs and the tools you use today, and your AI builds the workspace around it:
-the lists, record sheets, boards, calendars, charts, pages and rules. There are no
-templates to pick, and nothing about a particular kind of business is hardcoded into the
-app.
+the lists, record sheets, boards, calendars, charts, pages and rules. You look around a
+preview filled with example records, ask for changes, and approve it when it looks right.
+There are no templates to pick, and nothing about a particular kind of business is
+hardcoded into the app.
 
 After that, Blank works like real software:
 
@@ -80,6 +81,11 @@ After that, Blank works like real software:
   Blank's window. Your AI can read and edit those files directly too. The editors are
   built from the open-source GridCraft, WordCraft and PdfCraft projects by the ArtCraft
   team.
+- **You read and send email inside Blank.** Connect your own Gmail or Outlook. Each person
+  sees only their own mailbox, and the owner cannot read anyone else's. When you email
+  with someone in your records, your AI reads that thread and suggests the update on
+  Today, such as a new date or phone number. It reads other threads only when you ask,
+  and it cannot send an email. You press Send.
 - **You hand work to the AI in one sentence.** Type what you want changed, or paste an
   email, a note or a CSV. The AI prepares the change and puts it on Today.
 - **Nothing happens until you approve it.** Every change the AI prepares waits on Today,
@@ -99,8 +105,9 @@ After that, Blank works like real software:
 | Platforms | macOS, Windows and Linux |
 | AI | [Claude Code](https://www.anthropic.com/claude-code) and [OpenAI Codex](https://openai.com/codex) (ChatGPT). Blank installs them and starts sign-in for you. |
 | Office files | Built-in Excel, Word and PDF editors, plus file attachments on rows. |
+| Email | Gmail (with an app password) and Outlook (with Microsoft sign-in). New: run from source to use it today. It comes to the download with the next beta. |
 | Account | A free Blank account. You sign in once in your browser. |
-| Downloads | Packaged releases are rolling out via [GitHub Releases](https://github.com/runblank/blank/releases); run from source below today. |
+| Downloads | macOS, Windows and Linux at [runblank.com/download](https://runblank.com/download), or from [GitHub Releases](https://github.com/runblank/blank/releases). Run from source for what is newest. |
 
 Blank is free to run locally on your own computer. For hosted team workspaces (Blank Cloud), done-for-you setup and current pricing, see [runblank.com/#pricing](https://runblank.com/#pricing) or estimate your stack in the [SaaS cost calculator](https://runblank.com/calculator).
 
@@ -108,14 +115,14 @@ Blank is free to run locally on your own computer. For hosted team workspaces (B
 
 Blank keeps internal records, rules and files. Today it cannot:
 
-- send email, SMS, chat messages or notifications
+- send SMS, chat messages or notifications, or send an email without you pressing Send
 - take, refund or move money, or run payroll
-- connect to outside apps or publish public web forms or customer portals
+- connect to outside apps other than your mailbox, or publish public web forms or customer portals
 - run scheduled reminders, timers or recurring tasks by itself
 - print, or open file types other than Excel, Word and PDF inside its own editors (rows can still hold any file)
 - give other people their own sign-in on a Local workspace, or run on a phone or tablet
 
-Keep your card processor, till, email tool or payroll provider alongside Blank.
+Keep your card processor, till, newsletter tool or payroll provider alongside Blank.
 
 ## Run it from source
 
@@ -147,10 +154,11 @@ Then, in the window:
 1. **Sign in.** Your browser opens. Create a free Blank account or sign in, and come back.
 2. **Connect your AI.** Pick Claude Code or OpenAI Codex (ChatGPT). Blank installs it and
    starts sign-in for you.
-3. **Describe your business.** Say what you do and what you want to track. Blank shows
-   the workspace it prepared. Approve it on Today and start working.
+3. **Describe your business.** Say what you do and what you want to track. Blank builds
+   the workspace and opens a preview with example records. Look around, ask for changes,
+   then approve it and take the tour.
 
-Settings are behind the gear at the top right, or `Cmd+,` (`Ctrl+,` on Windows/Linux).
+Email is behind the envelope at the top right. Settings are behind the gear beside it, or `Cmd+,` (`Ctrl+,` on Windows/Linux).
 
 To try Blank without touching your real workspace, point it at a separate folder:
 
@@ -173,8 +181,11 @@ crates/
 ├── blank_protocol/     What the app and the Blank server say to each other
 ├── blank_client/       The app's side of the protocol, and the browser sign-in
 ├── blank_server/       The Blank server: answers the app, runs turns, serves the AI's tools
+├── blank_account/      The Blank account, its sign-in service and Blank Cloud
 ├── blank_agent/        One adapter per AI (Claude Code and OpenAI Codex)
 ├── blank_db/           The workspace's private PostgreSQL and everything read from it
+├── blank_mail/         Gmail and Outlook: fetching, sending and sorting email
+├── blank_update/       Finding, downloading and installing a newer Blank
 ├── blank_editors/      Downloading, launching and talking to the Excel, Word and PDF editors
 └── blank_editor_wire/  Wire protocol between Blank and its editor programs
 ```
