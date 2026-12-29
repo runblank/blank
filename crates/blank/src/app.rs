@@ -216,6 +216,10 @@ pub struct BlankWindow {
     first_run_preview: Option<FirstRunStep>,
     /// The first-run step shown last, so that falling back to Describe forgets held asks.
     shown_step: Option<FirstRunStep>,
+    /// The throwaway preview the Ready screen shows in its pane.
+    pub(crate) setup_preview: Entity<crate::setup_preview::SetupPreview>,
+    /// Tells when the setup preview's pane changed, so the window draws it again.
+    _setup_preview_observation: Subscription,
     /// The asks typed during the first run that wait to be sent, oldest first.
     held: VecDeque<String>,
     /// The words of the request this window sent last, for the first-run build screen.
@@ -466,6 +470,8 @@ impl BlankWindow {
         let sign_in_events = cx.subscribe(&sign_in, |this, _, event: &SignInEvent, cx| {
             this.sign_in_event(event, cx);
         });
+        let setup_preview = cx.new(crate::setup_preview::SetupPreview::new);
+        let setup_preview_observation = cx.observe(&setup_preview, |_, _, cx| cx.notify());
         let toasts = cx.new(ToastHolder::new);
         let toast_events = cx.subscribe(&toasts, |this, _, event: &ToastEvent, cx| {
             this.toast_event(event, cx);
@@ -486,6 +492,8 @@ impl BlankWindow {
             first_run,
             first_run_preview: None,
             shown_step: None,
+            setup_preview,
+            _setup_preview_observation: setup_preview_observation,
             held: VecDeque::new(),
             request_words: None,
             _first_run_events: first_run_events,
@@ -1739,6 +1747,12 @@ impl BlankWindow {
             let bar_shown = self.sign_in_screen(cx).is_none() && self.ai_allowed(cx);
             let cards = first_run_cards(&self.workspace, &today, bar_shown);
             self.open_tour(cards, 0, window, cx);
+        }
+        if let Some(store) = self.store.clone() {
+            let setup_preview = self.setup_preview.clone();
+            setup_preview.update(cx, |preview, cx| {
+                preview.refresh(step, &store, window, cx);
+            });
         }
     }
 

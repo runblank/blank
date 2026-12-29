@@ -124,6 +124,52 @@ struct Started {
     notices: Notices,
 }
 
+/// What is needed to stop a store's server off the window's thread.
+pub(crate) struct StoreCloser {
+    /// The server once it runs.
+    server: Option<LocalServer>,
+    /// A start that is still on its way, when the server does not run yet.
+    starting: Option<mpsc::Receiver<anyhow::Result<Started>>>,
+}
+
+impl StoreCloser {
+    /// Stops the server, waiting for one still starting. Blocks.
+    pub(crate) fn stop(mut self) {
+        let mut server = self.server.take();
+        if let Some(starting) = self.starting.take() {
+            match starting.recv_timeout(STARTING_WAIT) {
+                Ok(Ok(Started {
+                    server: started,
+                    link,
+                    notices,
+                })) => {
+                    drop(link);
+                    drop(notices);
+                    if server.is_none() {
+                        server = Some(started);
+                    }
+                }
+                Ok(Err(error)) => {
+                    tracing::warn!(
+                        reason = %format!("{error:#}"),
+                        "the Blank server could not be started before it was closed"
+                    );
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        "the Blank server did not start in time to be closed; it stops on its own"
+                    );
+                }
+            }
+        }
+        if let Some(mut server) = server
+            && !server.stop()
+        {
+            tracing::error!("the Blank server did not stop by itself");
+        }
+    }
+}
+
 /// The conversation the window keeps its requests in.
 #[derive(Clone, Debug)]
 struct Conversation {
@@ -3279,6 +3325,32 @@ impl Store {
 
     pub fn phase(&self) -> &Phase {
         &self.phase
+    }
+
+    /// Takes the app's own server and any start still on its way out of the store, and
+    /// forgets its connection, so the caller can stop it off the window's thread.
+    pub(crate) fn take_closer(&mut self) -> StoreCloser {
+        self.generation += 1;
+        self._watching = None;
+        self._hearing = None;
+        self.link = None;
+        self.ready = false;
+        self.reading = None;
+        self.looking = None;
+        self.picking_ai = None;
+        self.setting_up = None;
+        self.stopping_set_up = None;
+        self.approving_all = None;
+        self.signing_out = None;
+        self.setup = AiSetup::default();
+        self.end_followed_page();
+        self.following.clear();
+        self.changing_setup = None;
+        self.conversation = None;
+        StoreCloser {
+            server: self.server.take(),
+            starting: self.starting.take(),
+        }
     }
 
     /// Stops the app's own server, which stops the database. Blocks for about a second, and

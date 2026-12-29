@@ -46,6 +46,7 @@ pub mod restore;
 mod room;
 pub mod settings;
 pub mod settings_cloud;
+pub mod setup_preview;
 pub mod sheet;
 pub mod sheet_actions;
 pub mod sheet_edit;
