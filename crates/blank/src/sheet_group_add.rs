@@ -1,7 +1,14 @@
 //! Adding a row to a group of a sheet by hand, using the list's own new-row form.
 
-use blank_core::{FieldSpec, GroupAdd, Json, JsonMap, ListPage, Origin, SheetGroup};
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
+    time::{Duration, Instant},
+};
+
+use blank_core::{FieldSpec, GroupAdd, Json, JsonMap, ListPage, Origin, SheetGroup, SheetRow};
 use blank_theme::ActiveTheme;
+use blank_ui::motion;
 use blank_ui::sizes::CORNER_SMALL;
 use blank_ui::{TextStyles, ToastTone};
 use gpui::{
@@ -12,6 +19,68 @@ use gpui::{
 use crate::actions::FormActivate;
 use crate::list_form::{FormEvent, NewRowForm};
 use crate::sheet::{SheetEvent, SheetView};
+
+/// The number that names a group row apart from another row with the same value.
+pub(crate) fn group_row_identity(group: &str, row: &SheetRow) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    group.hash(&mut hasher);
+    match &row.opens {
+        Some(opens) => {
+            opens.kind.hash(&mut hasher);
+            opens.key.hash(&mut hasher);
+        }
+        None => {
+            row.name.hash(&mut hasher);
+            row.detail.hash(&mut hasher);
+            row.amount.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+/// The stable number of one group row, telling equal rows apart by their place among them.
+pub(crate) fn group_row_key(group: &str, row: &SheetRow, occurrence: usize) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    group_row_identity(group, row).hash(&mut hasher);
+    occurrence.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The stable numbers of a group's rows, in order.
+fn group_row_keys(group: &SheetGroup) -> Vec<u64> {
+    let mut seen = HashMap::new();
+    group
+        .rows
+        .iter()
+        .map(|row| {
+            let base = group_row_identity(&group.name, row);
+            let occurrence = seen.entry(base).or_insert(0usize);
+            let key = group_row_key(&group.name, row, *occurrence);
+            *occurrence += 1;
+            key
+        })
+        .collect()
+}
+
+/// What a sheet's group rows are doing in their shared glide space.
+#[derive(Default)]
+pub(crate) struct GroupMotion {
+    /// The space group rows glide in.
+    pub(crate) space: motion::GlideSpace,
+    /// Rows that just appeared, by key number, and when they did.
+    pub(crate) entering: HashMap<u64, Instant>,
+    /// Whether the next drawing puts every row straight at its place.
+    pub(crate) snap: bool,
+}
+
+impl GroupMotion {
+    /// Drops rows old enough to have finished their new-row mark.
+    pub(crate) fn prune(&mut self, now: Instant) {
+        let keep = motion::LIT + Duration::from_millis(60);
+        self.entering
+            .retain(|_, at| now.saturating_duration_since(*at) < keep);
+    }
+}
 
 /// The message a line under a group gives when its form could not be opened.
 const COULD_NOT_OPEN: &str = "Blank could not open this form.";
@@ -38,6 +107,8 @@ pub struct SheetGroupAdd {
     seq: u64,
     /// The open new-row form, if one is open.
     open: Option<OpenGroupForm>,
+    /// How the group rows move.
+    pub(crate) motion: GroupMotion,
 }
 
 impl Default for SheetGroupAdd {
@@ -55,6 +126,33 @@ impl SheetGroupAdd {
             error: None,
             seq: 0,
             open: None,
+            motion: GroupMotion::default(),
+        }
+    }
+
+    /// Notes which group rows are new and keeps the rest of the motion as it was.
+    pub(crate) fn note_rows(
+        &mut self,
+        old: Option<&[SheetGroup]>,
+        new: &[SheetGroup],
+        now: Instant,
+    ) {
+        let keys = |groups: &[SheetGroup]| -> HashSet<u64> {
+            groups.iter().flat_map(group_row_keys).collect()
+        };
+        let new_keys = keys(new);
+        match old {
+            Some(old) => {
+                let old_keys = keys(old);
+                self.motion.entering.retain(|key, _| new_keys.contains(key));
+                for key in new_keys.difference(&old_keys) {
+                    self.motion.entering.entry(*key).or_insert(now);
+                }
+            }
+            None => {
+                self.motion.entering.clear();
+                self.motion.snap = true;
+            }
         }
     }
 

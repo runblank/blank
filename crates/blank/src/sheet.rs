@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::HashMap,
     path::PathBuf,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -10,6 +11,7 @@ use blank_core::{
 };
 use blank_protocol::{Changed, MailFolder, Options, RowValues};
 use blank_theme::{ActiveTheme, ThemeColors};
+use blank_ui::motion;
 use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTROL, CORNER_SMALL};
 use blank_ui::{
     BackLink, DatePicker, DatePickerEvent, FieldSize, LongTextInput, LongTextInputEvent, Mark,
@@ -382,6 +384,8 @@ pub struct SheetView {
     pub(crate) actions: crate::sheet_actions::SheetActions,
     /// The new-row form a group of the sheet can open.
     pub(crate) group_add: crate::sheet_group_add::SheetGroupAdd,
+    /// Whether this drawing of the group rows stands still.
+    group_snap: Cell<bool>,
     /// The person's emails with the record's addresses.
     pub(crate) emails: crate::sheet_emails::SheetEmails,
     /// The time words on the email lines, as last shown.
@@ -413,6 +417,7 @@ impl SheetView {
             field_errors: HashMap::new(),
             actions: crate::sheet_actions::SheetActions::new(),
             group_add: crate::sheet_group_add::SheetGroupAdd::new(),
+            group_snap: Cell::new(false),
             emails: crate::sheet_emails::SheetEmails::new(cx),
             clock_key: None,
             _clock: None,
@@ -611,6 +616,13 @@ impl SheetView {
         let offered = sheet.actions.clone();
         let emails = sheet.emails.clone();
         self.actions.sync(&offered, cx);
+        let now = cx.background_executor().now();
+        if let State::Shown(old) = &self.state {
+            self.group_add
+                .note_rows(Some(&old.groups), &sheet.groups, now);
+        } else {
+            self.group_add.note_rows(None, &sheet.groups, now);
+        }
         self.group_add.sync(&sheet.groups, cx);
         self.state = State::Shown(Box::new(sheet));
         self.emails.sync(emails, self.store.clone(), cx);
@@ -3349,7 +3361,6 @@ impl SheetView {
         &self,
         group_index: usize,
         group: &SheetGroup,
-        row_number: &mut usize,
         top_padding: bool,
         colors: ThemeColors,
         cx: &mut Context<Self>,
@@ -3375,9 +3386,14 @@ impl SheetView {
                     .child(group.rows.len().to_string()),
             );
         part = part.child(heading);
+        let mut seen: HashMap<u64, usize> = HashMap::new();
         for row in &group.rows {
+            let base = crate::sheet_group_add::group_row_identity(&group.name, row);
+            let occurrence = seen.entry(base).or_insert(0usize);
+            let key = crate::sheet_group_add::group_row_key(&group.name, row, *occurrence);
+            *occurrence += 1;
             let mut line = div()
-                .id(("sheet-row", *row_number))
+                .id(("sheet-row-key", key))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -3395,8 +3411,8 @@ impl SheetView {
                         cx.listener(move |_, _, _, cx| cx.emit(SheetEvent::Opened(opens.clone()))),
                     );
             }
-            part = part.child(
-                line.child(
+            let line = line
+                .child(
                     div()
                         .min_w_0()
                         .truncate()
@@ -3425,9 +3441,23 @@ impl SheetView {
                         .whitespace_nowrap()
                         .text_color(colors.ink)
                         .child(row.amount.clone()),
-                ),
+                );
+            let content: AnyElement = if self.group_add.motion.entering.contains_key(&key) {
+                let lit = motion::Lit::new(("sheet-row-lit", key), colors.wait_fill, line);
+                motion::Appear::new(("sheet-row-appear", key), div().child(lit))
+                    .duration(motion::QUICK)
+                    .into_any_element()
+            } else {
+                line.into_any_element()
+            };
+            part = part.child(
+                self.group_add
+                    .motion
+                    .space
+                    .glide(("sheet-row-glide", key), content)
+                    .ground(colors.bg)
+                    .skip(self.group_snap.get()),
             );
-            *row_number += 1;
         }
         if group.add.is_some()
             && let Some(footer) = self.group_add.render_footer(group_index, cx)
@@ -3472,7 +3502,6 @@ impl SheetView {
         let mut seen_memory = false;
         let mut first_fields_block = true;
         let mut line_seq = 0usize;
-        let mut row_number = 0usize;
         let mut arranged = div().flex().flex_col().gap(px(12.0)).pt(px(16.0)).w_full();
         for row in &layout.rows {
             let mut row_div = div()
@@ -3622,14 +3651,7 @@ impl SheetView {
                             .find(|(_, group)| group.name == name)
                         {
                             seen_groups.push(name);
-                            Some(self.group_part(
-                                group_index,
-                                group,
-                                &mut row_number,
-                                false,
-                                colors,
-                                cx,
-                            ))
+                            Some(self.group_part(group_index, group, false, colors, cx))
                         } else {
                             None
                         }
@@ -3758,6 +3780,11 @@ impl SheetView {
             column = column.child(div().flex_none().pt(px(12.0)).child(form));
         }
         column = column.child(self.render_layout(sheet, wide, width, window, cx));
+        let column = self
+            .group_add
+            .motion
+            .space
+            .frame(self.scroll.offset(), column);
         div()
             .id("sheet-body")
             .flex()
@@ -3774,6 +3801,10 @@ impl SheetView {
 impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let motion_now = cx.background_executor().now();
+        self.group_add.motion.prune(motion_now);
+        self.group_snap.set(self.group_add.motion.snap);
+        self.group_add.motion.snap = false;
         let width = f32::from(window.viewport_size().width);
         let beside = self.from_list && width >= 1000.0;
         let wide = !beside && width >= 900.0;
@@ -3928,21 +3959,18 @@ impl Render for SheetView {
                     main = main.child(block);
                 }
 
-                let mut row_number = 0usize;
                 for (group_index, group) in sheet.groups.iter().enumerate() {
-                    main = main.child(self.group_part(
-                        group_index,
-                        group,
-                        &mut row_number,
-                        true,
-                        colors,
-                        cx,
-                    ));
+                    main = main.child(self.group_part(group_index, group, true, colors, cx));
                 }
 
                 if let Some(emails) = self.emails_render(window, colors, true, cx) {
                     main = main.child(emails);
                 }
+                let main = self
+                    .group_add
+                    .motion
+                    .space
+                    .frame(self.scroll.offset(), main);
 
                 if !wide {
                     let mut body = div()
