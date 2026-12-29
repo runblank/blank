@@ -497,13 +497,8 @@ impl<E: Styled + IntoElement + 'static> Element for LeaveView<E> {
     }
 }
 
-/// The container whose places a [`Glide`] measures.
-///
-/// Make one per scrolling container or column, wrap the container in
-/// [`GlideSpace::frame`] with its scroll offset, and give the same space to
-/// every child that should glide inside it. Places are counted relative to
-/// this container without its scroll, so scrolling, moving or resizing the
-/// container never starts a glide.
+/// Where the container stood and how far it was scrolled on the last frame,
+/// shared between the frame and the children gliding inside it.
 #[derive(Clone, Default)]
 struct SpaceState {
     origin: Point<Pixels>,
