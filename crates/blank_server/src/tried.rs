@@ -23,6 +23,9 @@ pub(crate) struct Tried {
     pub(crate) rows: Option<String>,
     /// The waiting setup row's example rows, when this number stands for the setup.
     pub(crate) examples: Option<String>,
+    /// The waiting setup row's own row changes, kept aside to carry over to a replacing
+    /// proposal before any new rows.
+    pub(crate) setup_rows: Option<String>,
 }
 
 impl Tried {
@@ -139,6 +142,7 @@ mod tests {
             down: "down".to_string(),
             rows: None,
             examples: None,
+            setup_rows: None,
         }
     }
 

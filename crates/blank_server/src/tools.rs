@@ -4,7 +4,7 @@ use blank_core::{ItemState, ListViewKind, SheetRef, TodayItem, TurnNewest, TurnP
 use blank_db::{
     ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, DryRunStep, FactOutcome,
     MOST_READ_ROWS, MailSuggestionAdded, MigrationProposal, NewFact, NewProposal, Outcome,
-    PersonState, ReadOutcome, Screen, ScreenContent, ScreenView,
+    PersonState, ProposalStatus, ReadOutcome, Screen, ScreenContent, ScreenView,
 };
 use blank_editors::FileKind;
 use blank_protocol::{LookAt, LookContent, LookSize, LookView, LookWorkspace};
@@ -229,8 +229,10 @@ const TOOLS: &[Tool] = &[
                       refuses what does not pass. With examples, give the number try_change \
                       answered with for sample rows tried on the change with no scripts: \
                       Blank tries those rows on the change again and keeps them with the \
-                      row for the setup preview. card is what the row on Today says: read \
-                      the guide on cards.",
+                      row for the setup preview. With replaces, the new row takes the place \
+                      of that waiting structure row and keeps the parts of its card and \
+                      examples that you do not give. card is what the row on Today says: \
+                      read the guide on cards.",
         takes: propose_change_takes,
     },
     Tool {
@@ -959,13 +961,30 @@ fn checks_takes() -> Value {
 /// What the optional `rows` argument of the change tools takes: the row changes in the
 /// shape `propose_rows` takes them.
 fn rows_takes() -> Value {
+    row_changes_takes(
+        "Row changes that go with the structure change, applied after it when the person \
+         approves and taken back before it when they undo. The guide on rows says how one \
+         is written.",
+    )
+}
+
+/// What the optional `add_examples` argument of `propose_change` takes: example rows in
+/// the shape `rows` takes them.
+fn add_examples_takes() -> Value {
+    row_changes_takes(
+        "Example rows to add after any already kept, for a new list the person asked for. \
+         Goes with replaces.",
+    )
+}
+
+/// A list of row changes in the shape `propose_rows` takes them, with `description` saying
+/// what the list is for.
+fn row_changes_takes(description: &str) -> Value {
     json!({
         "type": "array",
         "minItems": 1,
         "maxItems": MOST_CHANGES,
-        "description": "Row changes that go with the structure change, applied after it \
-                        when the person approves and taken back before it when they undo. \
-                        The guide on rows says how one is written.",
+        "description": description,
         "items": {
             "type": "object",
             "properties": {
@@ -1108,6 +1127,7 @@ async fn try_change(
                         down,
                         rows,
                         examples: None,
+                        setup_rows: None,
                     });
                     show_preview(db, shared, person, turn, number).await;
                     let mut text = format!(
@@ -1185,6 +1205,7 @@ async fn try_change(
             down: kept.down.clone(),
             rows: Some(rows),
             examples: kept.examples.clone(),
+            setup_rows: kept.setup_rows.clone(),
         });
         let mut text = format!("The rows work on top of {after}.");
         if let Some(block) = checks_block(&trial) {
@@ -1221,6 +1242,7 @@ async fn try_change(
         down: join_scripts(&down, &kept.down),
         rows,
         examples: kept.examples.clone(),
+        setup_rows: kept.setup_rows.clone(),
     });
     show_preview(db, shared, person, turn, number).await;
     let mut text = format!(
@@ -1573,6 +1595,10 @@ struct ProposeChangeAsked {
     rows: Option<Vec<Value>>,
     #[serde(default)]
     examples: Option<i64>,
+    #[serde(default)]
+    replaces: Option<i64>,
+    #[serde(default)]
+    add_examples: Option<Vec<Value>>,
 }
 
 fn propose_change_takes() -> Value {
@@ -1607,10 +1633,39 @@ fn propose_change_takes() -> Value {
                                 on the change with no scripts. Blank tries those rows on the \
                                 change again and keeps them for the setup preview.",
             },
-            "card": card_takes(),
+            "replaces": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The number of the waiting row on Today that this change \
+                                takes the place of. Only a waiting structure change can be \
+                                replaced.",
+            },
+            "add_examples": add_examples_takes(),
+            "card": propose_card_takes(),
         },
         "required": ["title", "card"],
         "additionalProperties": false,
+    })
+}
+
+/// What a card is when proposing a structure change: it needs name and plan, except that a
+/// replacement may give only the keys that change.
+fn propose_card_takes() -> Value {
+    json!({
+        "type": "object",
+        "description": "What the row on Today says, written for a person who is not \
+                        technical. It needs name and plan, and with replaces may hold only \
+                        the keys that change. The guide on cards lists the rest.",
+        "properties": {
+            "name": {
+                "type": "string",
+                "description": "Who or what the row is about.",
+            },
+            "plan": {
+                "type": "string",
+                "description": "What approving will do, in a sentence or two.",
+            },
+        },
     })
 }
 
@@ -1645,12 +1700,38 @@ async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedC
     if let Err(said) = written("The title", title, Some(MOST_TITLE)) {
         return said;
     }
+    if asked.add_examples.is_some() && asked.replaces.is_none() {
+        return Said::no(
+            "add_examples goes with replaces, the row the new change takes the place of.",
+        );
+    }
+    let old = match asked.replaces {
+        Some(id) => match db.proposal(id).await {
+            Ok(Some(old)) => {
+                if old.status != ProposalStatus::Waiting {
+                    return Said::no(format!(
+                        "Row {id} is not waiting, so it cannot be replaced."
+                    ));
+                }
+                if old.migration.is_none() {
+                    return Said::no(format!(
+                        "Row {id} does not stand for a structure change, so it cannot be \
+                         replaced."
+                    ));
+                }
+                Some(old)
+            }
+            Ok(None) => return Said::no(format!("There is no row with number {id}.")),
+            Err(error) => return broke(error),
+        },
+        None => None,
+    };
     let number = asked.tried;
     let scripts_given = asked.up.is_some() || asked.down.is_some() || asked.rows.is_some();
     if number.is_some() && scripts_given {
         return Said::no("Give tried or the scripts, not both.");
     }
-    let (up, down, kept_rows) = match number {
+    let (up, down, kept_rows, kept_setup_rows) = match number {
         Some(number) => {
             let Some(found) = tried.get(number) else {
                 return Said::no(format!(
@@ -1658,7 +1739,12 @@ async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedC
                      Send up, down and rows again in propose_change."
                 ));
             };
-            (found.up.clone(), found.down.clone(), found.rows.clone())
+            (
+                found.up.clone(),
+                found.down.clone(),
+                found.rows.clone(),
+                found.setup_rows.clone(),
+            )
         }
         None => {
             let (Some(up), Some(down)) = (asked.up, asked.down) else {
@@ -1670,21 +1756,27 @@ async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedC
             if let Err(said) = scripts(&up, &down) {
                 return said;
             }
-            (up, down, None)
+            (up, down, None, None)
         }
     };
-    let card = match card_text(&asked.card) {
-        Ok(card) => card,
-        Err(said) => return said,
+    let card = match &old {
+        Some(old) => match replace_card(&old.card, &asked.card) {
+            Ok(card) => card,
+            Err(said) => return said,
+        },
+        None => match card_text(&asked.card) {
+            Ok(card) => card,
+            Err(said) => return said,
+        },
     };
-    let rows = match number {
+    let new_rows = match number {
         Some(_) => kept_rows,
         None => match optional_rows(asked.rows) {
             Ok(rows) => rows,
             Err(said) => return said,
         },
     };
-    let examples = match asked.examples {
+    let given_examples = match asked.examples {
         Some(examples) => match tried.get(examples) {
             None => {
                 return Said::no(format!(
@@ -1705,6 +1797,40 @@ async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedC
             },
         },
         None => None,
+    };
+    let add_examples = match optional_rows(asked.add_examples) {
+        Ok(rows) => rows,
+        Err(said) => return said,
+    };
+    let carried_examples = match (&old, &given_examples) {
+        (Some(old), None) if old.examples != "[]" => {
+            let tables = match db.org_tables_in_trial(up.clone()).await {
+                Ok(Ok(tables)) => tables,
+                Ok(Err(reason)) => return Said::no(format!("Nothing was prepared. {reason}")),
+                Err(error) => return broke(error),
+            };
+            match keep_examples_of_tables(&old.examples, &tables) {
+                Ok(examples) => examples,
+                Err(said) => return said,
+            }
+        }
+        (_, given) => given.clone(),
+    };
+    let examples = match append_changes(carried_examples.as_deref(), add_examples.as_deref()) {
+        Ok(examples) => examples,
+        Err(said) => return said,
+    };
+    let carried_rows = match &old {
+        Some(old) => match kept_setup_rows {
+            Some(rows) => Some(rows),
+            None if old.changes != "[]" => Some(old.changes.clone()),
+            None => None,
+        },
+        None => None,
+    };
+    let rows = match append_changes(carried_rows.as_deref(), new_rows.as_deref()) {
+        Ok(rows) => rows,
+        Err(said) => return said,
     };
     let proposed = db
         .propose_migration_with_rows_and_examples(
@@ -1739,22 +1865,48 @@ async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedC
     let added = db
         .add_rule_with_rows_and_examples(actor, change.id, card, rows, examples)
         .await;
-    match added {
-        Ok(_) => {
-            if let Some(number) = number {
-                tried.forget(number);
-            }
-            Said::changed(
-                "The change now waits on Today for a person's yes. Nothing changes until then.",
-            )
-        }
+    let added = match added {
+        Ok(added) => added,
         Err(error) => {
             // Without a row on Today nobody could ever decide on the change.
             if let Err(error) = db.reject_migration(change.id, actor).await {
                 tracing::warn!(doing = %error, "a change without a row could not be set aside");
             }
-            broke(error)
+            return broke(error);
         }
+    };
+    if let Some(old) = old {
+        match db.withdraw_proposal(old.id, actor).await {
+            Ok(decided) => match decided.outcome {
+                Outcome::Done => {}
+                Outcome::Failed(reason) => {
+                    withdraw_new_row(db, actor, added.id).await;
+                    return Said::no(format!(
+                        "Nothing was replaced. Row {} could not be taken off Today: {reason}",
+                        old.id
+                    ));
+                }
+            },
+            Err(error) => {
+                withdraw_new_row(db, actor, added.id).await;
+                return broke(error);
+            }
+        }
+    }
+    if let Some(number) = number {
+        tried.forget(number);
+    }
+    Said::changed("The change now waits on Today for a person's yes. Nothing changes until then.")
+}
+
+/// Takes the new row of a failed replacement off Today again, and says in the log when that
+/// itself fails.
+async fn withdraw_new_row(db: &Database, actor: &str, id: i64) {
+    if let Err(error) = db.withdraw_proposal(id, actor).await {
+        tracing::warn!(
+            doing = %format!("{error:#}"),
+            "the replacement row could not be taken off Today again"
+        );
     }
 }
 
@@ -1852,6 +2004,60 @@ fn check_tour(tour: &Value) -> Result<(), Said> {
         return Err(Said::no("Only a tour's first step is for Today."));
     }
     Ok(())
+}
+
+/// Fills in a replacement card from the old row's card: keys the new card gives win, and
+/// the rest come from the old card.
+fn replace_card(old: &str, card: &Value) -> Result<String, Said> {
+    let Some(given) = card.as_object() else {
+        return Err(Said::no(
+            "The card must be a JSON object. The guide on cards says what goes in it.",
+        ));
+    };
+    let old_fields: Value = serde_json::from_str(old)
+        .map_err(|_| Said::no("The row on Today has a card Blank cannot read."))?;
+    let Some(mut merged) = old_fields.as_object().cloned() else {
+        return Err(Said::no("The row on Today has a card Blank cannot read."));
+    };
+    for (key, value) in given {
+        merged.insert(key.clone(), value.clone());
+    }
+    card_text(&Value::Object(merged))
+}
+
+/// Adds the row changes in `extra` after the ones in `base`, as JSON text. `None` when
+/// there are none in either.
+fn append_changes(base: Option<&str>, extra: Option<&str>) -> Result<Option<String>, Said> {
+    let mut all: Vec<Value> = Vec::new();
+    for part in [base, extra].into_iter().flatten() {
+        let parsed: Vec<Value> = serde_json::from_str(part)
+            .map_err(|_| Said::no("The row changes could not be read."))?;
+        all.extend(parsed);
+    }
+    if all.is_empty() {
+        return Ok(None);
+    }
+    changes_text(all).map(Some)
+}
+
+/// Keeps only the example rows whose table exists once the change has run, as JSON text.
+/// `None` when no example rows remain.
+fn keep_examples_of_tables(examples: &str, tables: &[String]) -> Result<Option<String>, Said> {
+    let parsed: Vec<Value> = serde_json::from_str(examples)
+        .map_err(|_| Said::no("The example rows could not be read."))?;
+    let kept: Vec<Value> = parsed
+        .into_iter()
+        .filter(|change| {
+            change
+                .get("table")
+                .and_then(Value::as_str)
+                .is_some_and(|table| tables.iter().any(|name| name == table))
+        })
+        .collect();
+    if kept.is_empty() {
+        return Ok(None);
+    }
+    changes_text(kept).map(Some)
 }
 
 /// What the `propose_rows` tool takes.
@@ -2999,5 +3205,27 @@ mod tests {
             .is_ok()
         );
         assert!(card_text(&json!({"name": "A", "plan": "B"})).is_ok());
+    }
+
+    #[test]
+    fn a_replaced_setup_keeps_the_parts_of_the_card_that_were_not_given() {
+        let old = json!({
+            "name": "Your workspace",
+            "plan": "Builds your lists.",
+            "tour": [{"today": true, "title": "Today", "words": "What waits."}],
+            "proof": {"lines": ["Customers and jobs"]},
+        });
+        let merged = match replace_card(
+            &old.to_string(),
+            &json!({"plan": "Builds your lists and pages."}),
+        ) {
+            Ok(card) => card,
+            Err(said) => panic!("{}", said.text),
+        };
+        let fields: Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(fields["name"], "Your workspace");
+        assert_eq!(fields["plan"], "Builds your lists and pages.");
+        assert_eq!(fields["tour"], old["tour"]);
+        assert_eq!(fields["proof"], old["proof"]);
     }
 }

@@ -467,6 +467,7 @@ async fn keep_waiting_setup(db: &Database, person: &Person) -> Option<(i64, i64)
         down: setup.down,
         rows: None,
         examples: setup.examples,
+        setup_rows: setup.rows,
     });
     Some((id, number))
 }
