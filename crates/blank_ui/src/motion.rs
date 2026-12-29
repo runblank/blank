@@ -9,8 +9,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, Point, Styled, Task, Window, point, px,
+    AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, Pixels, Point, SpringConfig, SpringState, Styled, Task, Window, point,
+    px,
 };
 
 /// Time for menus, choices and small things that appear.
@@ -316,6 +317,158 @@ impl<T> Leave<T> {
     /// Whether the thing is still drawn only to fade out.
     pub fn is_leaving(&self) -> bool {
         self.value.is_some() && !self.open
+    }
+
+    /// Draws the held value with `id`, fading and sliding toward `side` while
+    /// it leaves.
+    ///
+    /// `build` receives the value and whether it is still open. While it is
+    /// leaving it takes no clicks and shows no hover; build it without
+    /// interactive handlers or tab stops when the open flag is false.
+    pub fn draw<E: Styled + IntoElement + 'static>(
+        &mut self,
+        id: impl Into<ElementId>,
+        side: Side,
+        build: impl FnOnce(&T, bool) -> E,
+    ) -> Option<LeaveView<E>> {
+        self.expire();
+        let open = self.open;
+        let value = self.value.as_ref()?;
+        let child = build(value, open);
+        Some(LeaveView {
+            id: id.into(),
+            child: Some(child),
+            open,
+            side,
+        })
+    }
+
+    /// Drops the value when its fade has ended.
+    fn expire(&mut self) {
+        if self.expired.replace(false) {
+            self.value = None;
+            self.closing.take();
+        }
+    }
+}
+
+/// The element drawn by [`Leave::draw`] for a thing that is open or leaving.
+#[doc(hidden)]
+pub struct LeaveView<E> {
+    id: ElementId,
+    child: Option<E>,
+    open: bool,
+    side: Side,
+}
+
+const LEAVE_SPRING: SpringConfig = SpringConfig::new(5000.0, 141.42, 1.0);
+const LEAVE_EPSILON: f32 = 0.01;
+
+struct LeaveSpringState {
+    spring: SpringState,
+    target: f32,
+    updated_at: Instant,
+}
+
+impl<E: Styled + IntoElement + 'static> Element for LeaveView<E> {
+    type RequestLayoutState = (AnyElement, Point<Pixels>, bool);
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let global_id = global_id.expect("a leave view always has an id");
+        window.with_element_state::<LeaveSpringState, _>(global_id, |state, window| {
+            let now = cx.background_executor().now();
+            let target = if self.open { 1.0 } else { 0.0 };
+            let mut state = state.unwrap_or(LeaveSpringState {
+                spring: SpringState {
+                    position: target,
+                    velocity: 0.0,
+                },
+                target,
+                updated_at: now,
+            });
+            if cx.reduce_motion() {
+                state.spring = SpringState {
+                    position: target,
+                    velocity: 0.0,
+                };
+                state.target = target;
+            } else {
+                let elapsed = now
+                    .saturating_duration_since(state.updated_at)
+                    .as_secs_f32();
+                if elapsed > 0.0 {
+                    state.spring = LEAVE_SPRING.step(state.spring, state.target, elapsed);
+                }
+                state.target = target;
+                if LEAVE_SPRING.is_settled(state.spring, target, LEAVE_EPSILON) {
+                    state.spring = SpringState {
+                        position: target,
+                        velocity: 0.0,
+                    };
+                } else {
+                    window.request_animation_frame();
+                }
+            }
+            state.updated_at = now;
+            let phase = state.spring.position.clamp(0.0, 1.0);
+            let mut element = self.child.take().expect("a leave view is laid out once");
+            if phase < 1.0 {
+                element = element.opacity(phase);
+            }
+            let offset = if self.side == Side::None {
+                Point::default()
+            } else {
+                self.side.offset(SLIDE_DISTANCE * (1.0 - phase))
+            };
+            let mut child = element.into_any_element();
+            let layout_id = child.request_layout(window, cx);
+            ((layout_id, (child, offset, self.open)), state)
+        })
+    }
+
+    fn prepaint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (child, offset, _open) = request_layout;
+        if *offset == Point::default() {
+            let _ = child.prepaint(window, cx);
+        } else {
+            let _ = window.with_element_offset(*offset, |window| child.prepaint(window, cx));
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        request_layout.0.paint(window, cx);
     }
 }
 
