@@ -314,6 +314,8 @@ pub struct BoardView {
     open_menu: Option<Spot>,
     /// What the cards are doing as they move between drawings.
     cards_motion: BoardMotion,
+    /// The card just dropped on another column, while its change is being saved.
+    landing: Option<Landing>,
 }
 
 /// A card starting from a point in the window and gliding home.
@@ -321,6 +323,21 @@ struct Flight {
     key: u64,
     from: Point<Pixels>,
 }
+
+/// A dropped card shown in its new column until the board is read again with it there.
+struct Landing {
+    card: BoardCard,
+    key: u64,
+    /// Where the card still is in the cards read before the drop.
+    from: Spot,
+    /// The column it was dropped on.
+    target: usize,
+    /// Sends the card home when the change does not come back.
+    _wait: Task<()>,
+}
+
+/// How long a dropped card stays in its new column without the change coming back.
+const LANDING_WAIT: Duration = Duration::from_millis(1500);
 
 /// What the board's cards are doing as they move between drawings.
 #[derive(Default)]
@@ -609,6 +626,7 @@ impl BoardView {
             reveal: None,
             open_menu: None,
             cards_motion: BoardMotion::default(),
+            landing: None,
         };
         view.show(block, cx);
         view
@@ -645,6 +663,16 @@ impl BoardView {
         self.open_menu = None;
         let cursor = carry_cursor(&self.columns, self.cursor, &columns);
         let column_scrolls = keep_column_scrolls(&self.columns, &self.column_scrolls, &columns);
+        if self.landing.as_ref().is_some_and(|landing| {
+            !columns.get(landing.from.column).is_some_and(|column| {
+                column
+                    .cards
+                    .iter()
+                    .any(|card| card_key(card) == landing.key)
+            })
+        }) {
+            self.landing = None;
+        }
         self.cards_motion.show(&self.columns, &columns);
         let old_columns = std::mem::replace(&mut self.columns, columns);
         let old_menus = std::mem::take(&mut self.menus);
@@ -991,6 +1019,33 @@ impl BoardView {
             column: drag.move_to.column.clone(),
             value: value.to_string(),
         });
+        let wait = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LANDING_WAIT).await;
+            this.update(cx, |this, cx| this.end_landing(cx)).ok();
+        });
+        self.landing = Some(Landing {
+            card: drag.card.clone(),
+            key: card_key(&drag.card),
+            from: drag.from,
+            target,
+            _wait: wait,
+        });
+        cx.notify();
+    }
+
+    /// Sends a dropped card back to its old column when its change did not come back.
+    fn end_landing(&mut self, cx: &mut Context<Self>) {
+        let Some(landing) = self.landing.take() else {
+            return;
+        };
+        let seen = self.cards_motion.places.borrow().get(&landing.key).copied();
+        if let Some(from) = seen {
+            *self.cards_motion.flying.borrow_mut() = Some(Flight {
+                key: landing.key,
+                from,
+            });
+        }
+        cx.notify();
     }
 
     /// Which way the board follows a dragged card at `pointer`: -1 left, 1 right, 0 still.
@@ -1102,6 +1157,7 @@ impl BoardView {
         if self.drag.is_some() {
             return;
         }
+        self.landing = None;
         let target = self.drag_target(pointer, spot.column);
         let scroll = self.edge_scroll_dir(pointer);
         self.drag = Some(DragState {
@@ -1469,6 +1525,13 @@ impl BoardView {
                     continue;
                 }
                 let key = card_key(card);
+                if self
+                    .landing
+                    .as_ref()
+                    .is_some_and(|landing| landing.key == key)
+                {
+                    continue;
+                }
                 let kept = self.cursor == Some(spot)
                     || self.open_menu == Some(spot)
                     || self.reveal == Some(spot)
@@ -1513,6 +1576,19 @@ impl BoardView {
                     y += f32::from(height) + CARD_GAP;
                 }
             }
+        }
+        if let Some(landing) = self.landing.as_ref()
+            && landing.target == column_index
+        {
+            let card = self.render_card(landing.from.column, landing.from.card, &landing.card, cx);
+            let mut glided = space
+                .glide(("board-card-glide", landing.key), card)
+                .ground(colors.bg)
+                .ground_radius(px(6.0));
+            if let Some(from) = self.cards_motion.take_flight(landing.key) {
+                glided = glided.from(from);
+            }
+            body = body.child(glided);
         }
         if let Some(drag) = self.drag.as_ref()
             && drag.target == Some(column_index)
@@ -1654,7 +1730,9 @@ impl BoardView {
                 canvas(
                     move |bounds, window, app_cx| {
                         measured_width.set(px(f32::from(bounds.size.width) + 2.0));
-                        places.borrow_mut().insert(card_key_number, bounds.origin);
+                        places
+                            .borrow_mut()
+                            .insert(card_key_number, bounds.origin - point(px(1.0), px(1.0)));
                         let height = px(f32::from(bounds.size.height) + 2.0);
                         let changed = {
                             let mut all = heights.borrow_mut();
