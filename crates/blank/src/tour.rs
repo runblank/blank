@@ -5,10 +5,11 @@ use std::rc::Rc;
 
 use blank_core::{Place, TodayItem, Workspace};
 use blank_theme::ActiveTheme;
+use blank_ui::motion::{Appear, GlideValue, OPEN};
 use blank_ui::sizes::{CORNER_CONTAINER, TOP_BAR_HEIGHT};
 use blank_ui::{Button, TextStyles, TopBarBounds, icons};
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, Context, Entity, EntityId, EventEmitter, FocusHandle,
+    AnyElement, App, Bounds, BoxShadow, Context, Div, Entity, EntityId, EventEmitter, FocusHandle,
     Focusable, Hsla, IntoElement, Pixels, Render, Size, Window, WindowControlArea, canvas, div,
     fill, point, prelude::*, px, size,
 };
@@ -209,6 +210,8 @@ pub struct Tour {
     bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     bar: Entity<Bar>,
     focus_handle: FocusHandle,
+    /// The light spot's left, top, width and height as shown now.
+    spot: [GlideValue; 4],
 }
 
 impl Tour {
@@ -233,6 +236,12 @@ impl Tour {
             bar_bounds,
             bar,
             focus_handle: cx.focus_handle(),
+            spot: [
+                GlideValue::new(0.0),
+                GlideValue::new(0.0),
+                GlideValue::new(0.0),
+                GlideValue::new(0.0),
+            ],
         }
     }
 
@@ -289,7 +298,7 @@ impl Tour {
         scrim: Hsla,
         line: Hsla,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> gpui::Stateful<Div> {
         let width = f32::from(viewport.width);
         let height = f32::from(viewport.height);
         let placed = card.map(|(body, placement)| match placement {
@@ -352,7 +361,6 @@ impl Tour {
                     .window_control_area(WindowControlArea::Drag),
             )
             .when_some(placed, |this, card| this.child(card))
-            .into_any_element()
     }
 
     fn render_card(
@@ -454,7 +462,11 @@ impl Render for Tour {
             if missing && self.waits < BOUNDS_WAIT_FRAMES {
                 self.waits += 1;
                 self.ask_again(window, cx);
-                return self.layer(None, None, viewport, scrim, line, cx);
+                return Appear::new(
+                    "tour-layer",
+                    self.layer(None, None, viewport, scrim, line, cx),
+                )
+                .duration(OPEN);
             }
             self.cards.retain(|card| match card.spot {
                 Spot::Tab(index) => row.is_some_and(|row| {
@@ -470,7 +482,11 @@ impl Render for Tour {
         }
 
         let Some(card) = self.cards.get(self.at).cloned() else {
-            return self.layer(None, None, viewport, scrim, line, cx);
+            return Appear::new(
+                "tour-layer",
+                self.layer(None, None, viewport, scrim, line, cx),
+            )
+            .duration(OPEN);
         };
         let width = if card.spot == Spot::Middle {
             MIDDLE_CARD_WIDTH
@@ -480,28 +496,23 @@ impl Render for Tour {
         let entity = cx.entity_id();
         let body = self.render_card(&card, width, entity, cx);
 
-        let mut bright = None;
-        let placement = match card.spot {
-            Spot::Middle => Some(Placement::Middle),
+        let mut target: Option<Bounds<Pixels>> = None;
+        let mut tab_top: Option<Pixels> = None;
+        let region: Option<u8> = match card.spot {
+            Spot::Middle => Some(0),
             Spot::Tab(index) => match (self.tabs.mark(index), self.tabs.bar()) {
                 (Some(tab), Some(bar)) => {
-                    let lit = inside_window(tab_box(tab, bar), viewport);
-                    bright = Some(lit);
-                    Some(Placement::Tab {
-                        left: f32::from(lit.left()),
-                        top: f32::from(bar.bottom()) + TAB_CARD_GAP,
-                    })
+                    target = Some(inside_window(tab_box(tab, bar), viewport));
+                    tab_top = Some(bar.bottom());
+                    Some(1)
                 }
                 _ => None,
             },
             Spot::Email => match (self.tabs.email(), self.tabs.bar()) {
                 (Some(mark), Some(bar)) => {
-                    let lit = inside_window(mark_box(mark, bar), viewport);
-                    bright = Some(lit);
-                    Some(Placement::Tab {
-                        left: f32::from(lit.left()),
-                        top: f32::from(bar.bottom()) + TAB_CARD_GAP,
-                    })
+                    target = Some(inside_window(mark_box(mark, bar), viewport));
+                    tab_top = Some(bar.bottom());
+                    Some(1)
                 }
                 _ => None,
             },
@@ -516,34 +527,89 @@ impl Render for Tour {
                     self.bar_field().map(|bounds| grown(bounds, FIELD_BOX_GROW))
                 };
                 raw.map(|raw| {
-                    let lit = inside_window(raw, viewport);
-                    bright = Some(lit);
-                    Placement::Bar {
-                        left: f32::from(lit.left()),
-                        bottom: f32::from(lit.top()) - BAR_CARD_GAP,
-                    }
+                    target = Some(inside_window(raw, viewport));
+                    2
                 })
             }
         };
-        let Some(placement) = placement else {
+        let Some(region) = region else {
             if self.waits < BOUNDS_WAIT_FRAMES {
                 self.waits += 1;
                 self.ask_again(window, cx);
-                return self.layer(None, None, viewport, scrim, line, cx);
+                return Appear::new(
+                    "tour-layer",
+                    self.layer(None, None, viewport, scrim, line, cx),
+                )
+                .duration(OPEN);
             }
             self.cards.remove(self.at);
             self.at = self.at.min(self.cards.len().saturating_sub(1));
             self.waits = 0;
             if self.cards.is_empty() {
                 cx.emit(TourEvent::Ended);
-                return self.layer(None, None, viewport, scrim, line, cx);
+                return Appear::new(
+                    "tour-layer",
+                    self.layer(None, None, viewport, scrim, line, cx),
+                )
+                .duration(OPEN);
             }
             self.ask_again(window, cx);
-            return self.layer(None, None, viewport, scrim, line, cx);
+            return Appear::new(
+                "tour-layer",
+                self.layer(None, None, viewport, scrim, line, cx),
+            )
+            .duration(OPEN);
         };
         self.waits = 0;
-        self.layer(bright, Some((body, placement)), viewport, scrim, line, cx)
-            .into_any_element()
+
+        let now = cx.background_executor().now();
+        let reduce = cx.reduce_motion();
+        let bright = target.map(|target| {
+            let values = [
+                f32::from(target.left()),
+                f32::from(target.top()),
+                f32::from(target.size.width),
+                f32::from(target.size.height),
+            ];
+            let mut moving = false;
+            for (value, next) in self.spot.iter_mut().zip(values) {
+                if value.set(next, now, reduce) {
+                    moving = true;
+                }
+            }
+            if moving {
+                window.request_animation_frame();
+            }
+            let [left, top, width, height] = self.spot;
+            Bounds::new(
+                point(px(left.value().max(0.0)), px(top.value().max(0.0))),
+                size(px(width.value().max(0.0)), px(height.value().max(0.0))),
+            )
+        });
+
+        let placement = match region {
+            0 => Some(Placement::Middle),
+            1 => bright.zip(tab_top).map(|(lit, bottom)| Placement::Tab {
+                left: f32::from(lit.left()),
+                top: f32::from(bottom) + TAB_CARD_GAP,
+            }),
+            _ => bright.map(|lit| Placement::Bar {
+                left: f32::from(lit.left()),
+                bottom: f32::from(lit.top()) - BAR_CARD_GAP,
+            }),
+        };
+        Appear::new(
+            "tour-layer",
+            self.layer(
+                bright,
+                placement.map(|placement| (body, placement)),
+                viewport,
+                scrim,
+                line,
+                cx,
+            ),
+        )
+        .duration(OPEN)
     }
 }
 
