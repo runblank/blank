@@ -526,7 +526,7 @@ impl Render for MailThreadView {
                 let fresh = self.fresh.contains(&mid);
                 let space = self.space.clone();
                 let piece =
-                    |tag: &'static str, key: (&'static str, u64), child: gpui::Div, fade: bool| {
+                    |tag: &'static str, key: (&'static str, u64), child: AnyElement, fade: bool| {
                         let content: AnyElement = if fade {
                             Appear::new(
                                 gpui::SharedString::from(format!("mail-piece-{tag}-{mid}")),

@@ -454,50 +454,140 @@ impl TopBarStep {
     }
 }
 
-impl RenderOnce for TopBarStep {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+struct StepTintState {
+    tint: Tint,
+    ink: Hsla,
+    soft: Hsla,
+}
+
+/// One step of a step row, its colour moving softly as its state changes.
+struct StepTint {
+    id: ElementId,
+    word: SharedString,
+    state: StepState,
+    number: usize,
+}
+
+impl Element for StepTint {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let global_id = global_id.expect("a step always has an id");
         let colors = cx.theme().colors;
+        let now = cx.background_executor().now();
+        let reduce = cx.reduce_motion();
+        let target = match self.state {
+            StepState::Later => colors.soft,
+            StepState::Now | StepState::Done => colors.ink,
+        };
+        let root = window.with_element_state::<StepTintState, _>(global_id, |state_box, window| {
+            let fresh = state_box.is_none();
+            let mut state = state_box.unwrap_or_else(|| StepTintState {
+                tint: Tint::new(target).duration(motion::QUICK),
+                ink: colors.ink,
+                soft: colors.soft,
+            });
+            let theme_changed = state.ink != colors.ink || state.soft != colors.soft;
+            state.ink = colors.ink;
+            state.soft = colors.soft;
+            if fresh || reduce || theme_changed {
+                state.tint.snap(target, now);
+            } else if state.tint.set(target, now, reduce) {
+                window.request_animation_frame();
+            }
+            let color = state.tint.color(now);
+            let element = div()
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(STEP_MARK_GAP))
+                .h_full()
+                .text_strong()
+                .text_color(color)
+                .whitespace_nowrap()
+                .child(match self.state {
+                    StepState::Done => Mark::new(MarkKind::Check).into_any_element(),
+                    StepState::Later | StepState::Now => div()
+                        .text_body()
+                        .text_color(color)
+                        .child(self.number.to_string())
+                        .into_any_element(),
+                })
+                .child(self.word.clone())
+                .when(self.state == StepState::Now, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .bottom(px(-1.0))
+                            .h(px(2.0))
+                            .bg(color),
+                    )
+                })
+                .into_any_element();
+            (element, state)
+        });
+        let mut child = root;
+        let layout_id = child.request_layout(window, cx);
+        (layout_id, child)
+    }
+
+    fn prepaint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.paint(window, cx);
+    }
+}
+
+impl RenderOnce for TopBarStep {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let TopBarStep {
             word,
             state,
             number,
         } = self;
-        let text_color = match state {
-            StepState::Later => colors.soft,
-            StepState::Now => colors.ink,
-            StepState::Done => colors.ink,
-        };
-
-        div()
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(STEP_MARK_GAP))
-            .h_full()
-            .text_strong()
-            .text_color(text_color)
-            .whitespace_nowrap()
-            .child(match state {
-                StepState::Done => Mark::new(MarkKind::Check).into_any_element(),
-                StepState::Later | StepState::Now => div()
-                    .text_body()
-                    .text_color(text_color)
-                    .child(number.to_string())
-                    .into_any_element(),
-            })
-            .child(word)
-            .when(state == StepState::Now, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .left(px(0.0))
-                        .right(px(0.0))
-                        .bottom(px(-1.0))
-                        .h(px(2.0))
-                        .bg(colors.ink),
-                )
-            })
+        StepTint {
+            id: word.clone().into(),
+            word,
+            state,
+            number,
+        }
     }
 }
 
