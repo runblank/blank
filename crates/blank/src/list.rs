@@ -204,6 +204,14 @@ struct RowsMotion {
     keyed: bool,
     /// Whether the next drawing puts every row straight at its place.
     snap: bool,
+    /// Rows that just appeared, by key number, and when they did.
+    entering: HashMap<u64, Instant>,
+    /// Cells whose value changed, with a number for each change and when it happened.
+    changed: HashMap<(u64, usize), (u64, Instant)>,
+    /// Rows that changed place through a changed value, to draw above the others.
+    on_top: HashMap<u64, Instant>,
+    /// The number the next changed cell gets.
+    next_change: u64,
     /// Whether the next page read must still the rows.
     standing: bool,
 }
@@ -212,6 +220,22 @@ impl RowsMotion {
     /// Forgets what rows were doing and stands the next page read still.
     fn stand(&mut self) {
         self.standing = true;
+        self.entering.clear();
+        self.changed.clear();
+        self.on_top.clear();
+    }
+
+    /// Drops what is old enough to be finished.
+    fn prune(&mut self, now: Instant) {
+        let keep_lit = motion::LIT + Duration::from_millis(60);
+        self.entering
+            .retain(|_, at| now.saturating_duration_since(*at) < keep_lit);
+        let keep_quick = motion::QUICK + Duration::from_millis(50);
+        self.changed
+            .retain(|_, (_, at)| now.saturating_duration_since(*at) < keep_quick);
+        let keep_top = motion::GLIDE + Duration::from_millis(120);
+        self.on_top
+            .retain(|_, at| now.saturating_duration_since(*at) < keep_top);
     }
 }
 
@@ -957,7 +981,8 @@ impl ListView {
         self.picked_row = self.picked_row.filter(|&row| row < page.rows.len());
         self.matching.set(page.matching);
         let old_page = self.page.replace(page);
-        self.note_rows(old_page.as_ref(), page_changed);
+        let now = cx.background_executor().now();
+        self.note_rows(old_page.as_ref(), now, page_changed);
         self.problem = None;
         self.sync_views_after_show();
         self.reload_calendar(cx);
@@ -968,7 +993,7 @@ impl ListView {
 
     /// Compares the rows now in sight with those of the page shown before and tells the
     /// rows how to move.
-    fn note_rows(&mut self, old: Option<&ListPage>, page_changed: bool) {
+    fn note_rows(&mut self, old: Option<&ListPage>, now: Instant, page_changed: bool) {
         let hidden = self.shows_board() || self.shows_calendar() || self.shows_timeline();
         let scroll = self.sideways_handle();
         let offset_y = scroll.offset().y;
@@ -979,31 +1004,39 @@ impl ListView {
         };
         let new_keyed = page_keyed(new);
         let motion = &mut self.rows_motion;
+        motion.prune(now);
         motion.keyed = new_keyed;
+        let still = |motion: &mut RowsMotion| {
+            motion.entering.clear();
+            motion.changed.clear();
+            motion.on_top.clear();
+            motion.snap = true;
+        };
         if !new_keyed {
+            still(motion);
             motion.snap = false;
             return;
         }
         let Some(old) = old.filter(|old| page_keyed(old)) else {
-            motion.snap = true;
+            still(motion);
             return;
         };
         if standing || page_changed || hidden {
-            motion.snap = true;
+            still(motion);
             return;
         }
         let appended = new.rows.len() > old.rows.len()
             && !old.rows.is_empty()
             && old.row_keys.iter().zip(&new.row_keys).all(|(a, b)| a == b);
         if appended {
-            motion.snap = true;
+            still(motion);
             return;
         }
         let (Some(old_keys), Some(new_keys)) = (
             visible_keys(old, visible_rows(old.rows.len(), offset_y, height)),
             visible_keys(new, visible_rows(new.rows.len(), offset_y, height)),
         ) else {
-            motion.snap = true;
+            still(motion);
             return;
         };
         let old_map: HashMap<u64, usize> = old_keys
@@ -1011,25 +1044,57 @@ impl ListView {
             .map(|&(index, hash)| (hash, index))
             .collect();
         let new_set: HashSet<u64> = new_keys.iter().map(|&(_, hash)| hash).collect();
-        let added = new_keys
+        let added: Vec<u64> = new_keys
             .iter()
             .filter(|&&(_, hash)| !old_map.contains_key(&hash))
-            .count();
+            .map(|&(_, hash)| hash)
+            .collect();
         let removed = old_keys
             .iter()
             .filter(|&&(_, hash)| !new_set.contains(&hash))
             .count();
+        let mut changed_cells = Vec::new();
+        let mut moved_changed = Vec::new();
         let mut changed_rows = 0usize;
         for &(new_index, hash) in &new_keys {
             let Some(&old_index) = old_map.get(&hash) else {
                 continue;
             };
-            if old.rows[old_index] != new.rows[new_index] {
-                changed_rows += 1;
+            let old_cells = &old.rows[old_index];
+            let new_cells = &new.rows[new_index];
+            if old_cells == new_cells {
+                continue;
+            }
+            changed_rows += 1;
+            if old_index == new_index {
+                for column in 0..old_cells.len().max(new_cells.len()) {
+                    if old_cells.get(column) != new_cells.get(column) {
+                        changed_cells.push((hash, column));
+                    }
+                }
+            } else {
+                moved_changed.push(hash);
             }
         }
         let sight = old_keys.len().max(new_keys.len());
-        motion.snap = sight >= 2 && (added + removed + changed_rows) * 2 > sight;
+        if sight >= 2 && (added.len() + removed + changed_rows) * 2 > sight {
+            still(motion);
+            return;
+        }
+        motion.entering.retain(|hash, _| new_set.contains(hash));
+        motion.changed.retain(|(hash, _), _| new_set.contains(hash));
+        motion.on_top.retain(|hash, _| new_set.contains(hash));
+        for &hash in &added {
+            motion.entering.entry(hash).or_insert(now);
+        }
+        for (hash, column) in changed_cells {
+            motion.next_change = motion.next_change.wrapping_add(1);
+            let generation = motion.next_change;
+            motion.changed.insert((hash, column), (generation, now));
+        }
+        for hash in moved_changed {
+            motion.on_top.entry(hash).or_insert(now);
+        }
     }
 
     /// Shows nothing, while another list is being read.
@@ -1875,6 +1940,15 @@ impl ListView {
             } else {
                 row_cell.child(text)
             };
+            let generation = key_hash
+                .and_then(|hash| self.rows_motion.changed.get(&(hash, index)))
+                .map(|(generation, _)| *generation);
+            let cell: AnyElement = match generation {
+                Some(generation) => motion::Appear::new(("list-cell-appear", generation), cell)
+                    .duration(motion::QUICK)
+                    .into_any_element(),
+                None => cell.into_any_element(),
+            };
             if let Some(cells) = sideways_cells.take() {
                 sideways_cells = Some(cells.child(cell));
             } else {
@@ -1932,12 +2006,25 @@ impl ListView {
             );
         }
         if let Some(hash) = key_hash {
-            self.rows_motion
+            let entering = self.rows_motion.entering.contains_key(&hash);
+            let content: AnyElement = if entering {
+                let lit = motion::Lit::new(("list-row-lit", hash), colors.wait_fill, element);
+                motion::Appear::new(("list-row-appear", hash), div().child(lit))
+                    .duration(motion::QUICK)
+                    .into_any_element()
+            } else {
+                element.into_any_element()
+            };
+            let mut glided = self
+                .rows_motion
                 .space
-                .glide(("list-row-glide", hash), element)
+                .glide(("list-row-glide", hash), content)
                 .ground(colors.bg)
-                .skip(snap)
-                .into_any_element()
+                .skip(snap);
+            if self.rows_motion.on_top.contains_key(&hash) {
+                glided = glided.on_top(true);
+            }
+            glided.into_any_element()
         } else {
             element.into_any_element()
         }
@@ -2266,6 +2353,8 @@ impl ListView {
 impl Render for ListView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let now = cx.background_executor().now();
+        self.rows_motion.prune(now);
         let snap = std::mem::take(&mut self.rows_motion.snap);
         let mut root = div()
             .flex()
