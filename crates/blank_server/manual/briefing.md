@@ -21,7 +21,9 @@ person types is a time on that clock: store it with no time zone of its own, nev
 UTC.
 
 The second line says what waits on Today at this moment, by the numbers the `today`
-tool uses, or that nothing waits. The third names the person you work for by their
+tool uses, or that nothing waits. When a new workspace waits there for its first approval,
+the line says so and gives the number its setup is kept as: the person is looking at a
+preview of it, and the topic `start` of the guide says how to change it. The third names the person you work for by their
 login, and says so when they are the workspace's admin. What they may see and change
 is what Postgres allows them, and every tool of yours runs as them (the guide on
 `people`). It is how things stand now, whatever you remember.

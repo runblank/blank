@@ -124,7 +124,9 @@ To see the parts work together, try sample rows on top of them: call `try_change
 `after`, `rows` and `checks`, and no scripts. The rows are in place while the checks
 run, and `look` shows any screen with them in it, by the number the answer gives. That
 number is for testing alone, and nothing can be built on it. Go on with the number
-before it, and propose that one, so that no sample row reaches the person's workspace.
+before it, and propose that one, so that no sample row reaches the person's workspace. For
+a new workspace, give the number with the samples too, in `examples`: the person sees them
+in the preview, and they never reach the workspace either.
 
 ## What propose_change takes
 
@@ -133,6 +135,14 @@ before it, and propose that one, so that no sample row reaches the person's work
   `rows` as they were tried.
 - `up` and `down`: the scripts, only when you give no `tried`.
 - `card`: what the row on Today says (the guide on `cards`).
+- `examples`: only for a new workspace: the number of a try whose rows are its example
+  records (the topic `start`).
+- `replaces`: the number of a row on Today that this change takes the place of. The old row
+  goes, its examples and what you leave out of `card` stay. Use it for a change to a
+  workspace the person has not approved yet (the topic `start`), and when they correct a
+  change to the structure that still waits.
+- `add_examples`: with `replaces`, example rows for what is new, in the shape the topic
+  `rows` describes.
 
 ## A change with its rows
 
