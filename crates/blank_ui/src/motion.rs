@@ -66,8 +66,8 @@ fn bezier(t: f32, first_handle: f32, second_handle: f32) -> f32 {
         + t * t * t
 }
 
-/// How far a small slide moves, in points.
-const SLIDE_DISTANCE: f32 = 8.0;
+/// How far a slide moves when the caller gives no distance, in pixels.
+const DEFAULT_SLIDE_DISTANCE: f32 = 8.0;
 
 /// Which side an element slides from when it appears, or toward when it leaves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,6 +109,7 @@ pub struct Appear<E> {
     id: ElementId,
     element: Option<E>,
     from: Side,
+    distance: f32,
     duration: Duration,
     skip: bool,
 }
@@ -120,6 +121,7 @@ impl<E: Styled + IntoElement + 'static> Appear<E> {
             id: id.into(),
             element: Some(element),
             from: Side::None,
+            distance: DEFAULT_SLIDE_DISTANCE,
             duration: QUICK,
             skip: false,
         }
@@ -128,6 +130,12 @@ impl<E: Styled + IntoElement + 'static> Appear<E> {
     /// Sets the side the element slides in from.
     pub fn from(mut self, from: Side) -> Self {
         self.from = from;
+        self
+    }
+
+    /// Sets how many pixels the element slides in from. Defaults to 8.
+    pub fn distance(mut self, distance: f32) -> Self {
+        self.distance = distance;
         self
     }
 
@@ -203,7 +211,7 @@ impl<E: Styled + IntoElement + 'static> Element for Appear<E> {
             let offset = if self.from == Side::None {
                 Point::default()
             } else {
-                self.from.offset(SLIDE_DISTANCE * (1.0 - amount))
+                self.from.offset(self.distance * (1.0 - amount))
             };
             let mut child = element.into_any_element();
             let layout_id = child.request_layout(window, cx);
@@ -254,6 +262,7 @@ impl<E: Styled + IntoElement + 'static> Element for Appear<E> {
 pub struct Leave<T> {
     value: Option<T>,
     open: bool,
+    distance: f32,
     expired: Rc<Cell<bool>>,
     closing: Option<Task<()>>,
 }
@@ -270,9 +279,16 @@ impl<T> Leave<T> {
         Self {
             value: None,
             open: false,
+            distance: DEFAULT_SLIDE_DISTANCE,
             expired: Rc::new(Cell::new(false)),
             closing: None,
         }
+    }
+
+    /// Sets how many pixels the thing slides as it leaves. Defaults to 8.
+    pub fn distance(mut self, distance: f32) -> Self {
+        self.distance = distance;
+        self
     }
 
     /// Shows `value` at once, replacing any value already held and coming back
@@ -343,6 +359,7 @@ impl<T> Leave<T> {
             child: Some(child),
             open,
             side,
+            distance: self.distance,
         })
     }
 
@@ -362,6 +379,7 @@ pub struct LeaveView<E> {
     child: Option<E>,
     open: bool,
     side: Side,
+    distance: f32,
 }
 
 const LEAVE_SPRING: SpringConfig = SpringConfig::new(8100.0, 180.0, 1.0);
@@ -436,7 +454,7 @@ impl<E: Styled + IntoElement + 'static> Element for LeaveView<E> {
             let offset = if self.side == Side::None {
                 Point::default()
             } else {
-                self.side.offset(SLIDE_DISTANCE * (1.0 - phase))
+                self.side.offset(self.distance * (1.0 - phase))
             };
             let mut child = element.into_any_element();
             let layout_id = child.request_layout(window, cx);
@@ -800,6 +818,7 @@ pub struct Room<E> {
     child: E,
     fade: bool,
     from: Side,
+    distance: f32,
 }
 
 impl<E: Styled + IntoElement + 'static> Room<E> {
@@ -811,6 +830,7 @@ impl<E: Styled + IntoElement + 'static> Room<E> {
             child,
             fade: true,
             from: Side::None,
+            distance: DEFAULT_SLIDE_DISTANCE,
         }
     }
 
@@ -826,6 +846,12 @@ impl<E: Styled + IntoElement + 'static> Room<E> {
         self.from = from;
         self
     }
+
+    /// Sets how many pixels the new item slides in. Defaults to 8.
+    pub fn distance(mut self, distance: f32) -> Self {
+        self.distance = distance;
+        self
+    }
 }
 
 impl<E: Styled + IntoElement + 'static> IntoElement for Room<E> {
@@ -838,9 +864,11 @@ impl<E: Styled + IntoElement + 'static> IntoElement for Room<E> {
             child,
             fade,
             from,
+            distance,
         } = self;
         let content = Appear::new("room-appear", child)
             .from(from)
+            .distance(distance)
             .duration(QUICK)
             .skip(!fade);
         space.glide(key, content)
