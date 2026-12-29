@@ -5,11 +5,11 @@ use std::time::Instant;
 use blank_theme::ActiveTheme;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Element, ElementId, FontWeight,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, RenderOnce, SharedString,
-    Window, WindowControlArea, canvas, div, prelude::*, px,
+    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, RenderOnce,
+    SharedString, Window, WindowControlArea, canvas, div, prelude::*, px,
 };
 
-use crate::motion::{self, Appear, Side};
+use crate::motion::{self, Appear, Side, Tint};
 use crate::sizes::TOP_BAR_HEIGHT;
 use crate::{Badge, Button, Logo, Mark, MarkKind, TextStyles, TooltipExt, icons};
 
@@ -938,9 +938,138 @@ impl TopBarMark {
     }
 }
 
-impl RenderOnce for TopBarMark {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+struct MarkTintState {
+    tint: Tint,
+    ink: Hsla,
+    soft: Hsla,
+}
+
+/// A mark's root, moving its name's colour between soft and dark.
+struct AnimatedMark {
+    id: ElementId,
+    label: SharedString,
+    count: Option<SharedString>,
+    pencil_count: bool,
+    badge: Option<u64>,
+    active: bool,
+    snap: bool,
+    on_click: Option<ClickHandler>,
+}
+
+impl Element for AnimatedMark {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let global_id = global_id.expect("a mark always has an id");
         let colors = cx.theme().colors;
+        let now = cx.background_executor().now();
+        let reduce = cx.reduce_motion();
+        let target = if self.active { colors.ink } else { colors.soft };
+        let snap = self.snap || reduce;
+        let included = self.badge.is_none();
+        let mut root =
+            window.with_element_state::<MarkTintState, _>(global_id, |state_box, window| {
+                let fresh = state_box.is_none();
+                let mut state = state_box.unwrap_or_else(|| MarkTintState {
+                    tint: Tint::new(target).duration(motion::QUICK),
+                    ink: colors.ink,
+                    soft: colors.soft,
+                });
+                let theme_changed = state.ink != colors.ink || state.soft != colors.soft;
+                state.ink = colors.ink;
+                state.soft = colors.soft;
+                if fresh || snap || theme_changed {
+                    state.tint.snap(target, now);
+                } else if state.tint.set(target, now, reduce) {
+                    window.request_animation_frame();
+                }
+                let color = state.tint.color(now);
+                let mut root = div()
+                    .id(self.id.clone())
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(MARK_GAP))
+                    .h_full()
+                    .text_strong()
+                    .text_color(color)
+                    .cursor_pointer()
+                    .hover(move |style| style.text_color(colors.ink));
+                if let Some(handler) = self.on_click.take() {
+                    root = root.on_click(move |event, window, cx| handler(event, window, cx));
+                }
+                root = root
+                    .child(self.label.clone())
+                    .child(BadgeSlot { count: self.badge });
+                if included {
+                    root = root.child(CountSlot {
+                        count: self.count.clone(),
+                        pencil_count: self.pencil_count,
+                        snap: self.snap,
+                    });
+                }
+                if self.active {
+                    root = root.child(
+                        div()
+                            .absolute()
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .bottom(px(-1.0))
+                            .h(px(2.0))
+                            .bg(colors.ink),
+                    );
+                }
+                (root, state)
+            });
+        let mut child = root.into_any_element();
+        let layout_id = child.request_layout(window, cx);
+        (layout_id, child)
+    }
+
+    fn prepaint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.paint(window, cx);
+    }
+}
+
+impl RenderOnce for TopBarMark {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let TopBarMark {
             id,
             label,
@@ -951,42 +1080,15 @@ impl RenderOnce for TopBarMark {
             snap,
             on_click,
         } = self;
-        let text_color = if active { colors.ink } else { colors.soft };
-
-        div()
-            .id(id)
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(MARK_GAP))
-            .h_full()
-            .text_strong()
-            .text_color(text_color)
-            .cursor_pointer()
-            .hover(move |style| style.text_color(colors.ink))
-            .when_some(on_click, |this, handler| {
-                this.on_click(move |event, window, cx| handler(event, window, cx))
-            })
-            .child(label)
-            .child(BadgeSlot { count: badge })
-            .when(badge.is_none(), |this| {
-                this.child(CountSlot {
-                    count,
-                    pencil_count,
-                    snap,
-                })
-            })
-            .when(active, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .left(px(0.0))
-                        .right(px(0.0))
-                        .bottom(px(-1.0))
-                        .h(px(2.0))
-                        .bg(colors.ink),
-                )
-            })
+        AnimatedMark {
+            id,
+            label,
+            count,
+            pencil_count,
+            badge,
+            active,
+            snap,
+            on_click,
+        }
     }
 }
