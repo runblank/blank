@@ -16,7 +16,7 @@ use blank_ui::{
     BackLink, Button, HeaderScope, StepState, TextStyles, Toast, ToastEvent, ToastHolder,
     ToastTone, TopBar, TopBarBounds, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader,
     WorkingRing, WorkingRingSize,
-    motion::{Appear, OPEN, QUICK, Side},
+    motion::{Appear, Leave, OPEN, QUICK, Side},
     ui_font_features,
 };
 use gpui::{
@@ -375,6 +375,12 @@ pub struct BlankWindow {
     screen_skip: bool,
     /// The width of the window when it was last drawn.
     viewport_width: f32,
+    /// The record shown beside a list, while it is open or fading away.
+    pane_leave: Leave<Entity<SheetView>>,
+    /// Whether the pane just opened, so its first record stands still.
+    pane_opening: bool,
+    /// Whether the pane that just closed is still fading over the list.
+    pane_leaving: bool,
 }
 
 impl BlankWindow {
@@ -555,6 +561,9 @@ impl BlankWindow {
             screen_duration: QUICK,
             screen_skip: true,
             viewport_width: DEFAULT_WINDOW_WIDTH,
+            pane_leave: Leave::new().distance(16.0).appear(24.0, OPEN),
+            pane_opening: false,
+            pane_leaving: false,
         }
     }
 
@@ -2196,6 +2205,11 @@ impl BlankWindow {
         self.upgrade = None;
         self.close_file(cx);
         self.sheets.clear();
+        if self.pane_leave.is_open() {
+            self.pane_leave.close(cx);
+        }
+        self.pane_leaving = false;
+        self.pane_opening = false;
         let view = cx.new(MailView::new);
         let connect = cx.new(MailConnectView::new);
         if let Some(store) = self.store.clone() {
@@ -3812,6 +3826,11 @@ impl BlankWindow {
         self.upgrade = None;
         self.close_file(cx);
         self.sheets.clear();
+        if self.pane_leave.is_open() {
+            self.pane_leave.close(cx);
+        }
+        self.pane_leaving = false;
+        self.pane_opening = false;
         self.list
             .update(cx, |list, cx| list.set_picked_row(None, cx));
         if self.place != place {
@@ -4350,6 +4369,7 @@ impl BlankWindow {
     /// Opens the record of a list's row. In a wide window it shows in a pane beside the
     /// list, replacing a record already open there.
     pub fn open_list_row(&mut self, at: SheetRef, cx: &mut Context<Self>) {
+        let mut replacing = false;
         if let Some(open) = self.sheets.last()
             && open.from_list
         {
@@ -4357,7 +4377,9 @@ impl BlankWindow {
                 return;
             }
             self.sheets.pop();
+            replacing = true;
         }
+        self.pane_opening = !replacing;
         self.push_sheet(at, true, cx);
     }
 
@@ -4384,6 +4406,9 @@ impl BlankWindow {
                 this.open_thread_in_mail(*thread, *folder, cx);
             }
         });
+        if from_list {
+            self.pane_leave.show(view.clone());
+        }
         self.sheets.push(OpenSheet {
             at,
             view,
@@ -4449,11 +4474,21 @@ impl BlankWindow {
             return;
         };
         self.sheets.pop();
-        let pane_closed = from_list
-            && matches!(self.current_place(), Place::List(_))
-            && self.viewport_width >= 1000.0;
-        if !pane_closed {
+        let wide_list =
+            matches!(self.current_place(), Place::List(_)) && self.viewport_width >= 1000.0;
+        let pane_closed = from_list && wide_list;
+        if pane_closed {
+            self.pane_leave.close(cx);
+            self.pane_leaving = true;
+        } else {
             self.screen_from(Side::Left, 20.0, OPEN);
+            if from_list {
+                self.pane_leave.close(cx);
+            }
+            self.pane_leaving = false;
+        }
+        if self.sheets.last().is_some_and(|open| open.from_list) && wide_list {
+            self.pane_leave.skip_next_appear();
         }
         if !self.sheets.last().is_some_and(|open| open.from_list) {
             self.list
@@ -5667,6 +5702,52 @@ impl Render for BlankWindow {
         if first_run_showing {
             self.screen_skip = true;
         }
+        let pane_open_now = pane_sheet.is_some();
+        let pane_show = pane_open_now
+            || (self.pane_leaving
+                && matches!(&place, Place::List(_))
+                && self.viewport_width >= 1000.0);
+        let pane_skip_content = self.pane_opening || !pane_open_now;
+        let pane_drawn = if pane_show {
+            self.pane_leave
+                .draw(("list-pane",), Side::Right, |view, open| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .border_l_1()
+                        .border_color(colors.line)
+                        .child(
+                            Appear::new(
+                                ("pane-sheet", view.entity_id()),
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .min_w_0()
+                                    .child(view.clone().cached(sheet_style())),
+                            )
+                            .from(Side::Below)
+                            .distance(4.0)
+                            .duration(QUICK)
+                            .skip(pane_skip_content || !open),
+                        )
+                })
+        } else {
+            None
+        };
+        self.pane_opening = false;
+        let (pane_for_row, pane_for_overlay) = if pane_open_now {
+            (pane_drawn, None)
+        } else {
+            (None, pane_drawn)
+        };
+        if !pane_open_now && pane_for_overlay.is_none() {
+            self.pane_leaving = false;
+        }
         let screen_key = if first_run_showing {
             ElementId::from("screen-first-run")
         } else if pane_sheet.is_some() {
@@ -5687,40 +5768,33 @@ impl Render for BlankWindow {
         let mut screen = div().flex().flex_col().flex_1().min_h_0().min_w_0();
         if first_run_showing {
             screen = screen.child(self.first_run.clone().cached(first_run_style()));
-        } else if let Some(pane) = pane_sheet.clone() {
-            screen = screen.child(
+        } else if pane_open_now {
+            let mut row = div().flex().flex_row().flex_1().min_h_0().min_w_0().child(
                 div()
                     .flex()
-                    .flex_row()
-                    .flex_1()
+                    .flex_col()
+                    .flex_grow(1.5)
+                    .flex_shrink(1.0)
+                    .flex_basis(px(0.0))
                     .min_h_0()
                     .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_grow(1.5)
-                            .flex_shrink(1.0)
-                            .flex_basis(px(0.0))
-                            .min_h_0()
-                            .min_w_0()
-                            .child(header)
-                            .child(self.list.clone().cached(list_style())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_grow(1.0)
-                            .flex_shrink(1.0)
-                            .flex_basis(px(0.0))
-                            .min_h_0()
-                            .min_w_0()
-                            .border_l_1()
-                            .border_color(colors.line)
-                            .child(pane.cached(sheet_style())),
-                    ),
+                    .child(header)
+                    .child(self.list.clone().cached(list_style())),
             );
+            if let Some(pane_view) = pane_for_row {
+                row = row.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_grow(1.0)
+                        .flex_shrink(1.0)
+                        .flex_basis(px(0.0))
+                        .min_h_0()
+                        .min_w_0()
+                        .child(pane_view),
+                );
+            }
+            screen = screen.child(row);
         } else if let Some(open) = self.sheets.last() {
             screen = screen.child(open.view.clone().cached(sheet_style()));
         } else {
@@ -5862,6 +5936,19 @@ impl Render for BlankWindow {
                             })
                             .when(!settings_open && !mail_open && !file_open, |this| {
                                 this.child(screen_content)
+                            })
+                            .when_some(pane_for_overlay, |this, view| {
+                                this.child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .right_0()
+                                        .bottom_0()
+                                        .w(relative(0.4))
+                                        .flex()
+                                        .flex_col()
+                                        .child(view),
+                                )
                             }),
                     )
                     .when(!first_run_showing, |this| {
