@@ -298,6 +298,13 @@ pub struct BoardView {
     edge_scroll: Option<Task<()>>,
     /// Where each column stands on screen, last drawn.
     column_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
+    /// The height of each card last measured, by column and card, and the width it was
+    /// measured at.
+    card_heights: Rc<RefCell<Vec<Vec<Option<Pixels>>>>>,
+    /// Set while a fresh card measurement waits to draw the board once more.
+    heights_pending: Rc<Cell<bool>>,
+    /// The board's width when its cards were last measured.
+    measured_width: Rc<Cell<f32>>,
 }
 
 /// A card being dragged to another column.
@@ -442,6 +449,9 @@ impl BoardView {
             drag: None,
             edge_scroll: None,
             column_bounds: Rc::new(RefCell::new(Vec::new())),
+            card_heights: Rc::new(RefCell::new(Vec::new())),
+            heights_pending: Rc::new(Cell::new(false)),
+            measured_width: Rc::new(Cell::new(0.0)),
         };
         view.show(block, cx);
         view
@@ -449,7 +459,10 @@ impl BoardView {
 
     /// Sets the width each column takes, when the page's layout gives one.
     pub fn set_column_width(&mut self, width: Option<f32>) {
-        self.column_width = width;
+        if self.column_width != width {
+            self.column_width = width;
+            self.card_heights.borrow_mut().clear();
+        }
     }
 
     /// Shows the board block `block` in place of the one shown before, as a page gives
@@ -471,6 +484,7 @@ impl BoardView {
         };
         self.counts = counts;
         self.loading_more.clear();
+        self.card_heights.borrow_mut().clear();
         let cursor = carry_cursor(&self.columns, self.cursor, &columns);
         let column_scrolls = keep_column_scrolls(&self.columns, &self.column_scrolls, &columns);
         let old_columns = std::mem::replace(&mut self.columns, columns);
@@ -510,7 +524,11 @@ impl BoardView {
         let old_menus = std::mem::take(&mut self.menus);
         let old_subscriptions = std::mem::take(&mut self._menu_subscriptions);
         let old_move_to = self.move_to.clone();
+        let added = cards.len();
         self.columns[column_index].cards.extend(cards);
+        if let Some(heights) = self.card_heights.borrow_mut().get_mut(column_index) {
+            heights.resize(heights.len() + added, None);
+        }
         self.loading_more.retain(|loading| loading != &value);
         if let Some(slot) = self.counts.get_mut(column_index) {
             *slot = count;
@@ -1345,18 +1363,48 @@ impl BoardView {
                 gpui::ElementId::from(("board-card-hit", column_index)),
                 card_index.to_string(),
             )))
-            .child(
+            .child({
+                let heights = self.card_heights.clone();
+                let pending = self.heights_pending.clone();
+                let view = cx.entity().downgrade();
                 canvas(
-                    move |bounds, _, _| {
+                    move |bounds, window, app_cx| {
                         measured_width.set(px(f32::from(bounds.size.width) + 2.0));
+                        let height = px(f32::from(bounds.size.height) + 2.0);
+                        let changed = {
+                            let mut all = heights.borrow_mut();
+                            if all.len() <= column_index {
+                                all.resize_with(column_index + 1, Vec::new);
+                            }
+                            let column = &mut all[column_index];
+                            if column.len() <= card_index {
+                                column.resize(card_index + 1, None);
+                            }
+                            if column[card_index] != Some(height) {
+                                column[card_index] = Some(height);
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if changed && !pending.replace(true) {
+                            let pending = pending.clone();
+                            let view = view.clone();
+                            window.defer(app_cx, move |_window, app_cx| {
+                                pending.set(false);
+                                if let Some(view) = view.upgrade() {
+                                    view.update(app_cx, |_, cx| cx.notify());
+                                }
+                            });
+                        }
                     },
                     |_, _, _, _| {},
                 )
                 .absolute()
                 .top_0()
                 .left_0()
-                .size_full(),
-            )
+                .size_full()
+            })
             .when_some(menu, |this, menu| {
                 this.child(div().absolute().top(px(6.0)).right(px(6.0)).child(menu))
             });
@@ -1421,13 +1469,13 @@ impl Focusable for BoardView {
 }
 
 impl Render for BoardView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self._focus_subscriptions.is_empty() {
             let focus_handle = self.focus_handle.clone();
-            let on_focus = cx.on_focus(&focus_handle, _window, |this, _window, _cx| {
+            let on_focus = cx.on_focus(&focus_handle, window, |this, _window, _cx| {
                 this.keyboard_here = true;
             });
-            let on_blur = cx.on_blur(&focus_handle, _window, |this, window, cx| {
+            let on_blur = cx.on_blur(&focus_handle, window, |this, window, cx| {
                 let on_menu = this
                     .menus
                     .iter()
@@ -1436,14 +1484,14 @@ impl Render for BoardView {
                     .any(|menu| menu.read(cx).focus_handle(cx).is_focused(window));
                 this.keyboard_here = on_menu;
             });
-            let on_focus_lost = cx.on_focus_lost(_window, |this, window, cx| {
+            let on_focus_lost = cx.on_focus_lost(window, |this, window, cx| {
                 if this.keyboard_here {
                     window.focus(&this.focus_handle, cx);
                 }
             });
             self._focus_subscriptions = vec![on_focus, on_blur, on_focus_lost];
         }
-        self.watch_menus(_window, cx);
+        self.watch_menus(window, cx);
         let tracker = self.drag_tracker(cx);
         let drag_moves = cx.entity().downgrade();
         let mut root = div()
@@ -1494,6 +1542,37 @@ impl Render for BoardView {
         for (column_index, column) in self.columns.iter().enumerate() {
             columns = columns.child(self.render_column(column_index, column, cx));
         }
+        let heights = self.card_heights.clone();
+        let pending = self.heights_pending.clone();
+        let measured_width = self.measured_width.clone();
+        let measure_view = cx.entity().downgrade();
+        let width_measure = canvas(
+            move |bounds, window, app_cx| {
+                let width = f32::from(bounds.size.width);
+                let old = measured_width.get();
+                if old > 0.0 && (old - width).abs() > 0.5 {
+                    for column in heights.borrow_mut().iter_mut() {
+                        column.fill(None);
+                    }
+                    if !pending.replace(true) {
+                        let pending = pending.clone();
+                        let view = measure_view.clone();
+                        window.defer(app_cx, move |_window, app_cx| {
+                            pending.set(false);
+                            if let Some(view) = view.upgrade() {
+                                view.update(app_cx, |_, cx| cx.notify());
+                            }
+                        });
+                    }
+                }
+                measured_width.set(width);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         root = root
             .child(
                 div()
@@ -1505,7 +1584,8 @@ impl Render for BoardView {
                     .child(columns)
                     .child(Scrollbar::horizontal("board-scrollbar", &self.board_scroll)),
             )
-            .child(tracker);
+            .child(tracker)
+            .child(width_measure);
         root
     }
 }
