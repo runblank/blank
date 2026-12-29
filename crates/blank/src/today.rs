@@ -1,8 +1,9 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use blank_core::{ItemState, Proof, SheetRef, TodayEmail, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
-use blank_ui::motion::GlideSpace;
+use blank_ui::motion::{Appear, GlideSpace, LIT, Lit, QUICK};
 use blank_ui::sizes::CORNER_CONTROL;
 use blank_ui::{Button, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, icons};
 use gpui::{
@@ -76,6 +77,26 @@ pub struct Today {
     space: GlideSpace,
     /// The row picked on the last drawing, to tell a pick change from a list change.
     shown_pick: Option<i64>,
+    /// The rows and groups the last drawing showed, to tell what changed.
+    shown_rows: HashMap<i64, Group>,
+    shown_groups: HashSet<Group>,
+    /// Rows that have been shown at least once, to tell new rows from returning ones.
+    known_rows: HashSet<i64>,
+    /// Rows whose new-row colour and fade-in are still running.
+    lit_at: HashMap<i64, Instant>,
+    fade_at: HashMap<i64, Instant>,
+}
+
+/// Marks that Today was drawn in the frame just ended.
+struct ShownFrame;
+
+/// Whether this is the first drawing of Today after it was away.
+fn first_draw(window: &mut Window) -> bool {
+    window.with_global_id("today-shown".into(), |global_id, window| {
+        window.with_element_state::<ShownFrame, _>(global_id, |state, _| {
+            (state.is_none(), ShownFrame)
+        })
+    })
 }
 
 /// A row menu kept with the subscription that listens to it.
@@ -118,6 +139,11 @@ impl Today {
             _clock: None,
             space: GlideSpace::new(),
             shown_pick: None,
+            shown_rows: HashMap::new(),
+            shown_groups: HashSet::new(),
+            known_rows: HashSet::new(),
+            lit_at: HashMap::new(),
+            fade_at: HashMap::new(),
         }
     }
 
@@ -699,6 +725,9 @@ impl Render for Today {
         self.watch_clock(clock_key, cx);
         let menu = self.ensure_menu(cx);
         let open_menu = std::mem::take(&mut self.open_menu_scene);
+        let fresh = first_draw(window);
+        let reduce = cx.reduce_motion();
+        let now_at = cx.background_executor().now();
         let total_rows = self.ordered_items().len();
         let picked_index = self
             .cursor_index()
@@ -707,11 +736,75 @@ impl Render for Today {
         let picked_id = self.ordered_items().get(picked_index).map(|item| item.id);
         let pick_changed = self.shown_pick.is_some() && self.shown_pick != picked_id;
         self.shown_pick = picked_id;
+        let current_rows: Vec<(i64, Group)> = self
+            .ordered_items()
+            .into_iter()
+            .map(|item| (item.id, Group::of(item.state)))
+            .collect();
+        let current_groups: Vec<Group> = GROUPS
+            .iter()
+            .copied()
+            .filter(|&group| self.items.iter().any(|item| Group::of(item.state) == group))
+            .collect();
+        let rows_changed = current_rows.len() != self.shown_rows.len()
+            || current_rows
+                .iter()
+                .any(|(id, group)| self.shown_rows.get(id) != Some(group));
         let first_visible = self.top_row_index().min(total_rows.saturating_sub(1));
-        let last_visible = self.bottom_row_index().min(total_rows.saturating_sub(1));
+        let last_visible = self
+            .bottom_row_index()
+            .min(total_rows.saturating_sub(1))
+            .max(first_visible);
         let first_wrapped = first_visible.saturating_sub(2);
         let last_wrapped = (last_visible + 2).min(total_rows.saturating_sub(1));
-        let snap = pick_changed;
+        let wrapped_ids: HashSet<i64> = current_rows[first_wrapped..=last_wrapped]
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        let mut moved_ids = HashSet::new();
+        let mut new_groups = HashSet::new();
+        if fresh {
+            self.shown_rows = current_rows.iter().copied().collect();
+            self.shown_groups = current_groups.iter().copied().collect();
+            self.known_rows
+                .extend(current_rows.iter().map(|(id, _)| *id));
+            self.lit_at.clear();
+            self.fade_at.clear();
+        } else {
+            self.lit_at.retain(|id, at| {
+                wrapped_ids.contains(id) && now_at.saturating_duration_since(*at) < LIT
+            });
+            self.fade_at.retain(|id, at| {
+                wrapped_ids.contains(id) && now_at.saturating_duration_since(*at) < QUICK
+            });
+            for &(id, group) in &current_rows {
+                if let Some(previous) = self.shown_rows.get(&id)
+                    && *previous != group
+                {
+                    moved_ids.insert(id);
+                }
+            }
+            for (index, &(id, _)) in current_rows.iter().enumerate() {
+                if self.shown_rows.contains_key(&id) {
+                    continue;
+                }
+                if index >= first_visible && index <= last_visible {
+                    self.fade_at.insert(id, now_at);
+                    if !self.known_rows.contains(&id) && !reduce {
+                        self.lit_at.insert(id, now_at);
+                    }
+                }
+                self.known_rows.insert(id);
+            }
+            for &group in &current_groups {
+                if !self.shown_groups.contains(&group) {
+                    new_groups.insert(group);
+                }
+            }
+            self.shown_rows = current_rows.iter().copied().collect();
+            self.shown_groups = current_groups.iter().copied().collect();
+        }
+        let snap = !fresh && pick_changed && !rows_changed;
         let space = self.space.clone();
         let scroll_offset = self.scroll.offset();
         let groups = self.groups();
@@ -729,6 +822,8 @@ impl Render for Today {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(colors.soft)
                 .child(group.title());
+            let title = Appear::new(("today-group-appear", group.key() as u64), title)
+                .skip(!new_groups.contains(group));
             list_children.push(
                 space
                     .glide(("today-group", group.key() as u64), title)
@@ -805,10 +900,29 @@ impl Render for Today {
                     row = row.hover(move |style| style.bg(colors.hover));
                 }
                 if index >= first_wrapped && index <= last_wrapped {
+                    let fading = self.fade_at.contains_key(&id);
+                    let lit = self.lit_at.contains_key(&id);
+                    let content = if lit {
+                        let body = div().flex().flex_col().w_full().child(Lit::new(
+                            ("today-lit", id as u64),
+                            colors.pick,
+                            row,
+                        ));
+                        if fading {
+                            Appear::new(("today-appear", id as u64), body).into_any_element()
+                        } else {
+                            body.into_any_element()
+                        }
+                    } else if fading {
+                        Appear::new(("today-appear", id as u64), row).into_any_element()
+                    } else {
+                        row.into_any_element()
+                    };
                     list_children.push(
                         space
-                            .glide(("today-row-glide", id as u64), row)
+                            .glide(("today-row-glide", id as u64), content)
                             .ground(colors.bg)
+                            .on_top(!fresh && moved_ids.contains(&id))
                             .skip(snap)
                             .into_any_element(),
                     );
