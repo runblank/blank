@@ -675,7 +675,8 @@ fn block_cell(
                 label.clone(),
                 done.as_f64().unwrap_or(0.0),
                 of.as_f64().unwrap_or(0.0),
-            );
+            )
+            .id(("page-progress", index));
             if let Some(note) = note {
                 bar = bar.note(note.clone());
             }
