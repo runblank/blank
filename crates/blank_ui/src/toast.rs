@@ -1,13 +1,16 @@
 //! Toasts: short lines that tell the person something happened and leave by themselves.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use blank_theme::ActiveTheme;
 use gpui::{
     Animation, AnimationExt, AnyElement, BoxShadow, ClickEvent, Context, EventEmitter, IntoElement,
-    Render, SharedString, Task, Window, div, prelude::*, px,
+    Render, SharedString, Task, Window, div, point, prelude::*, px,
 };
 
+use crate::motion::{self, Appear, CLOSE, OPEN, Side};
 use crate::{Button, Mark, MarkKind, TextStyles};
 
 /// How long a toast stays before it fades away.
@@ -207,6 +210,7 @@ pub struct ToastHolder {
     queue: ToastQueue,
     started: Instant,
     timer: Option<Task<()>>,
+    space: motion::GlideSpace,
 }
 
 impl ToastHolder {
@@ -216,6 +220,7 @@ impl ToastHolder {
             queue: ToastQueue::default(),
             started: Instant::now(),
             timer: None,
+            space: motion::GlideSpace::new(),
         }
     }
 
@@ -310,14 +315,18 @@ impl Render for ToastHolder {
                 if let Some(kind) = mark {
                     words_row = words_row.child(Mark::new(kind).size(MARK_SIZE));
                 }
-                words_row = words_row.child(
+                let mut hasher = DefaultHasher::new();
+                (id, words.as_ref()).hash(&mut hasher);
+                let words_key = hasher.finish();
+                words_row = words_row.child(Appear::new(
+                    ("toast-words", words_key),
                     div()
                         .min_w_0()
                         .truncate()
                         .text_body()
                         .text_color(colors.ink)
                         .child(words),
-                );
+                ));
 
                 let has_action = action.is_some();
                 let mut toast = div()
@@ -350,25 +359,36 @@ impl Render for ToastHolder {
                     toast = toast.child(div().flex_none().child(button));
                 }
 
-                let element: AnyElement = match shown.fade {
+                let body: AnyElement = match shown.fade {
                     Some(_) if !reduce_motion => toast
-                        .with_animation(("toast-fade", id), Animation::new(FADE), |toast, delta| {
-                            toast.opacity(1.0 - delta)
-                        })
+                        .with_animation(
+                            ("toast-fade", id),
+                            Animation::new(CLOSE),
+                            |toast, delta| toast.opacity(1.0 - delta),
+                        )
                         .into_any_element(),
                     _ => toast.into_any_element(),
                 };
-                element
+                let appear = Appear::new(("toast-appear", id), div().child(body))
+                    .from(Side::Below)
+                    .distance(8.0)
+                    .duration(OPEN);
+                self.space
+                    .glide(("toast-glide", id), appear)
+                    .ground(colors.raise)
+                    .ground_radius(px(8.0))
+                    .into_any_element()
             })
             .collect::<Vec<_>>();
 
-        div()
+        let stack = div()
             .w_full()
             .flex()
             .flex_col()
             .items_end()
             .gap(px(STACK_GAP))
-            .children(toasts)
+            .children(toasts);
+        self.space.frame(point(px(0.0), px(0.0)), stack)
     }
 }
 
