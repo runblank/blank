@@ -1,11 +1,162 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, ClickEvent, Context, ElementId, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, Render, SharedString, Window, div, prelude::*, px, svg,
+    App, BorderStyle, Bounds, ClickEvent, Context, Corners, Edges, Element, ElementId,
+    EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla, InspectorElementId, IntoElement,
+    KeyDownEvent, LayoutId, Pixels, Render, SharedString, Window, canvas, div, point, prelude::*,
+    px, quad, size, svg, transparent_black,
 };
 
+use crate::motion::GlideValue;
 use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
 use crate::{PickChoice, TextStyles, TooltipExt};
+
+/// Where the chosen ground of a segmented control stands and how wide it is.
+struct GroundState {
+    x: GlideValue,
+    width: GlideValue,
+    chosen: Option<usize>,
+    viewport_width: f32,
+    viewport_height: f32,
+}
+
+/// Paints the chosen ground behind the words, moving it from the last choice to the
+/// new one. It measures the words while laying them out so the ground lands exactly.
+struct ChoiceGround<E> {
+    id: ElementId,
+    child: Option<E>,
+    chosen: Option<usize>,
+    snap_change: bool,
+    color: Hsla,
+    geometry: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
+}
+
+impl<E: IntoElement + 'static> Element for ChoiceGround<E> {
+    type RequestLayoutState = Option<gpui::AnyElement>;
+    type PrepaintState = (Option<gpui::AnyElement>, Option<Bounds<Pixels>>);
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut child = self
+            .child
+            .take()
+            .expect("a choice ground is laid out once")
+            .into_any_element();
+        let layout_id = child.request_layout(window, cx);
+        (layout_id, Some(child))
+    }
+
+    fn prepaint(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let global_id = global_id.expect("a choice ground always has an id");
+        let mut child = child.take().expect("a choice ground is laid out once");
+        let _ = child.prepaint(window, cx);
+        let now = cx.background_executor().now();
+        let reduce = cx.reduce_motion();
+        let viewport = window.viewport_size();
+        let viewport_width = viewport.width.as_f32();
+        let viewport_height = viewport.height.as_f32();
+        let geometry = self.geometry.borrow();
+        let target = self
+            .chosen
+            .and_then(|index| geometry.get(index).copied().flatten());
+        let marker = window.with_element_state::<GroundState, _>(global_id, |state, window| {
+            let fresh = state.is_none();
+            let mut state = state.unwrap_or_else(|| GroundState {
+                x: GlideValue::new(0.0),
+                width: GlideValue::new(0.0),
+                chosen: None,
+                viewport_width,
+                viewport_height,
+            });
+            let resized =
+                state.viewport_width != viewport_width || state.viewport_height != viewport_height;
+            state.viewport_width = viewport_width;
+            state.viewport_height = viewport_height;
+            let changed = state.chosen != self.chosen;
+            let snap = fresh || resized || reduce || (changed && self.snap_change);
+            let mut moving = false;
+            let marker = match target {
+                Some(place) => {
+                    let target_x = f32::from(place.left());
+                    let target_width = f32::from(place.size.width);
+                    if snap {
+                        state.x.snap(target_x, now);
+                        state.width.snap(target_width, now);
+                    } else {
+                        moving |= state.x.set(target_x, now, reduce);
+                        moving |= state.width.set(target_width, now, reduce);
+                    }
+                    state.chosen = self.chosen;
+                    if moving {
+                        window.request_animation_frame();
+                    }
+                    Some(Bounds::new(
+                        point(px(state.x.value()), bounds.top()),
+                        size(px(state.width.value()), bounds.size.height),
+                    ))
+                }
+                None => {
+                    state.x.snap(0.0, now);
+                    state.width.snap(0.0, now);
+                    state.chosen = None;
+                    None
+                }
+            };
+            (marker, state)
+        });
+        (Some(child), marker)
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _child: &mut Self::RequestLayoutState,
+        (child_element, marker): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(marker) = marker
+            && f32::from(marker.size.width) > 0.0
+        {
+            window.paint_quad(quad(
+                *marker,
+                Corners::all(px(0.0)),
+                self.color,
+                Edges::<Pixels>::default(),
+                transparent_black(),
+                BorderStyle::default(),
+            ));
+        }
+        if let Some(element) = child_element.as_mut() {
+            element.paint(window, cx);
+        }
+    }
+}
 
 /// Events emitted by a [`Segmented`].
 #[derive(Clone, PartialEq, Eq)]
@@ -26,6 +177,8 @@ pub struct Segmented {
     icons: Vec<(SharedString, &'static [u8])>,
     /// Whether the choices show only their icons, with their words as tooltips.
     icon_only: bool,
+    /// Whether the next change of choice should glide rather than snap.
+    animate_choice: bool,
 }
 
 impl Segmented {
@@ -39,6 +192,7 @@ impl Segmented {
             small: false,
             icons: Vec::new(),
             icon_only: false,
+            animate_choice: false,
         }
     }
 
@@ -105,13 +259,15 @@ impl Segmented {
     pub fn set_chosen(&mut self, chosen: Option<SharedString>, cx: &mut Context<Self>) {
         if self.selected != chosen {
             self.selected = chosen;
+            self.animate_choice = false;
             cx.notify();
         }
     }
 
     /// Chooses the word and tells the caller it was clicked.
-    fn pick(&mut self, key: SharedString, cx: &mut Context<Self>) {
+    fn pick(&mut self, key: SharedString, eases: bool, cx: &mut Context<Self>) {
         self.selected = Some(key.clone());
+        self.animate_choice = eases;
         cx.emit(SegmentedEvent::Picked(key));
         cx.notify();
     }
@@ -135,7 +291,7 @@ impl Segmented {
             return;
         }
         let key = self.choices[next].key.clone();
-        self.pick(key, cx);
+        self.pick(key, false, cx);
     }
 
     /// Left and right move the choice while the control holds the keyboard.
@@ -161,18 +317,19 @@ impl Render for Segmented {
         let entity = cx.entity_id();
         let focused = self.focus_handle.is_focused(window);
         let small = self.small;
+        let animate = std::mem::take(&mut self.animate_choice);
+        let geometry: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>> =
+            Rc::new(RefCell::new(vec![None; self.choices.len()]));
+        let chosen_index = self
+            .selected
+            .as_deref()
+            .and_then(|key| self.choices.iter().position(|c| c.key == key));
 
-        let track = div()
-            .flex()
-            .items_center()
-            .h(px(if small { 24.0 } else { CONTROL_HEIGHT }))
-            .when(self.full, |this| this.w_full())
-            .when(!self.full, |this| this.w_auto())
-            .border_1()
-            .border_color(colors.edge)
-            .rounded(px(CORNER_CONTROL))
-            .overflow_hidden()
-            .children(self.choices.iter().enumerate().map(|(index, choice)| {
+        let words = self
+            .choices
+            .iter()
+            .enumerate()
+            .map(|(index, choice)| {
                 let chosen = self.selected.as_deref() == Some(choice.key.as_ref());
                 let color = if chosen { colors.ink } else { colors.soft };
                 let icon = self
@@ -182,11 +339,13 @@ impl Render for Segmented {
                     .map(|(_, icon)| *icon);
                 let show_word = !(self.icon_only && icon.is_some());
                 let key = choice.key.clone();
+                let cells = geometry.clone();
                 let mut word = div()
                     .id(ElementId::from((
                         ElementId::from(("segmented", entity)),
                         index.to_string(),
                     )))
+                    .relative()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -203,8 +362,20 @@ impl Render for Segmented {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.focus_handle.focus(window, cx);
-                        this.pick(key.clone(), cx);
-                    }));
+                        this.pick(key.clone(), true, cx);
+                    }))
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                cells.borrow_mut()[index] = Some(bounds);
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    );
                 if let Some(icon) = icon {
                     word = word.child(
                         svg()
@@ -219,13 +390,34 @@ impl Render for Segmented {
                 } else if !choice.label.is_empty() {
                     word = word.with_tooltip(choice.label.clone());
                 }
-                if chosen {
-                    word = word.bg(colors.pick);
-                } else {
+                if !chosen {
                     word = word.hover(move |style| style.bg(colors.btn_over));
                 }
                 word
-            }));
+            })
+            .collect::<Vec<_>>();
+        let inner = div()
+            .flex()
+            .items_center()
+            .h_full()
+            .when(self.full, |this| this.w_full())
+            .children(words);
+        let track = div()
+            .h(px(if small { 24.0 } else { CONTROL_HEIGHT }))
+            .when(self.full, |this| this.w_full())
+            .when(!self.full, |this| this.w_auto())
+            .border_1()
+            .border_color(colors.edge)
+            .rounded(px(CORNER_CONTROL))
+            .overflow_hidden()
+            .child(ChoiceGround {
+                id: ElementId::from(("segmented-ground", entity)),
+                child: Some(inner),
+                chosen: chosen_index,
+                snap_change: !animate,
+                color: colors.pick,
+                geometry,
+            });
 
         let mut root = div()
             .id(("segmented", entity))
