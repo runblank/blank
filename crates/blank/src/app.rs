@@ -5122,6 +5122,15 @@ fn grouped(number: u64) -> String {
     grouped
 }
 
+/// How the first-run screen takes the room its parent gives it.
+fn first_run_style() -> StyleRefinement {
+    StyleRefinement::default()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+}
+
 /// How a file takes the room its parent gives it.
 fn file_style() -> StyleRefinement {
     StyleRefinement::default()
@@ -5627,7 +5636,7 @@ impl Render for BlankWindow {
                             })
                     .when(!settings_open && !mail_open && !file_open, |this| {
                         if first_run_showing {
-                            this.child(self.first_run.clone())
+                            this.child(self.first_run.clone().cached(first_run_style()))
                         } else if let Some(pane) = pane_sheet {
                             this.child(
                                 div()
