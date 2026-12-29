@@ -11,7 +11,7 @@ use gpui::{
     div, point, prelude::*, px, quad, size, transparent_black,
 };
 
-use crate::motion::{self, Appear, GlideSpace, Side, Tint};
+use crate::motion::{self, Appear, GlideSpace, GlideValue, Side, Tint};
 use crate::sizes::TOP_BAR_HEIGHT;
 use crate::{Badge, Button, Logo, Mark, MarkKind, TextStyles, TooltipExt, icons};
 
@@ -86,14 +86,113 @@ enum LineTarget {
 
 /// The one line under the open section, cut off with the row of sections.
 struct SectionLine {
-    target: LineTarget,
+    target: Option<LineTarget>,
     geometry: SectionGeometry,
     color: Hsla,
+    snap: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LineFade {
+    from: f32,
+    to: f32,
+    start: Instant,
+}
+
+impl LineFade {
+    fn new(value: f32, now: Instant) -> Self {
+        Self {
+            from: value,
+            to: value,
+            start: now,
+        }
+    }
+
+    fn snap(&mut self, value: f32, now: Instant) {
+        self.from = value;
+        self.to = value;
+        self.start = now;
+    }
+
+    fn set(&mut self, value: f32, now: Instant) {
+        let current = self.value(now);
+        self.from = current;
+        self.to = value;
+        self.start = now;
+    }
+
+    fn value(&self, now: Instant) -> f32 {
+        if self.from == self.to {
+            return self.to;
+        }
+        let elapsed = now.saturating_duration_since(self.start);
+        if elapsed >= motion::QUICK {
+            return self.to;
+        }
+        let share = motion::ease(elapsed.as_secs_f32() / motion::QUICK.as_secs_f32());
+        self.from + (self.to - self.from) * share
+    }
+
+    fn moving(&self, now: Instant) -> bool {
+        self.from != self.to && now.saturating_duration_since(self.start) < motion::QUICK
+    }
+}
+
+struct LineTrack {
+    target: Option<LineTarget>,
+    x: GlideValue,
+    width: GlideValue,
+    fade: LineFade,
+}
+
+#[derive(Clone, Copy)]
+struct LineQuad {
+    x: f32,
+    width: f32,
+    opacity: f32,
+    clip: (f32, f32),
+}
+
+struct LineDraw {
+    y: f32,
+    row: Option<LineQuad>,
+    right: Option<LineQuad>,
+}
+
+struct SectionLineState {
+    viewport_width: f32,
+    viewport_height: f32,
+    row: LineTrack,
+    right: LineTrack,
+}
+
+/// The line's place and width for one target, counted from the window.
+fn line_metrics(target: &LineTarget, geometry: &SectionGeometryState) -> Option<(f32, f32)> {
+    match target {
+        LineTarget::Mark(key) => {
+            let mark = geometry.marks.get(key)?;
+            Some((f32::from(mark.left()), f32::from(mark.size.width)))
+        }
+        LineTarget::Email => {
+            let email = geometry.email?;
+            Some((
+                f32::from(email.left()) + 4.0,
+                (f32::from(email.size.width) - 8.0).max(0.0),
+            ))
+        }
+        LineTarget::Settings => {
+            let settings = geometry.settings?;
+            Some((
+                f32::from(settings.left()) + 4.0,
+                (f32::from(settings.size.width) - 8.0).max(0.0),
+            ))
+        }
+    }
 }
 
 impl Element for SectionLine {
     type RequestLayoutState = AnyElement;
-    type PrepaintState = ();
+    type PrepaintState = Option<LineDraw>;
 
     fn id(&self) -> Option<ElementId> {
         Some(ElementId::from("top-bar-line"))
@@ -117,14 +216,156 @@ impl Element for SectionLine {
 
     fn prepaint(
         &mut self,
-        _global_id: Option<&GlobalElementId>,
+        global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         child: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Option<LineDraw> {
+        let global_id = global_id.expect("the section line always has an id");
+        let now = cx.background_executor().now();
+        let reduce = cx.reduce_motion();
+        let viewport = window.viewport_size();
+        let viewport_width = viewport.width.as_f32();
+        let viewport_height = viewport.height.as_f32();
+        let geometry = self.geometry.inner.borrow();
+        let bar = geometry.bar?;
+        let y = f32::from(bar.bottom()) - 1.0;
+        let clip_row = geometry
+            .row
+            .map(|row| (f32::from(row.left()), f32::from(row.right())))
+            .unwrap_or((f32::from(bar.left()), f32::from(bar.right())));
+        let clip_bar = (f32::from(bar.left()), f32::from(bar.right()));
+        let desired = self.target.as_ref();
+        let snap = self.snap || reduce;
+
+        let draw = window.with_element_state::<SectionLineState, _>(global_id, |state, window| {
+            let fresh = state.is_none();
+            let mut state = state.unwrap_or_else(|| SectionLineState {
+                viewport_width,
+                viewport_height,
+                row: LineTrack {
+                    target: None,
+                    x: GlideValue::new(0.0),
+                    width: GlideValue::new(0.0),
+                    fade: LineFade::new(0.0, now),
+                },
+                right: LineTrack {
+                    target: None,
+                    x: GlideValue::new(0.0),
+                    width: GlideValue::new(0.0),
+                    fade: LineFade::new(0.0, now),
+                },
+            });
+            let resized =
+                state.viewport_width != viewport_width || state.viewport_height != viewport_height;
+            let snap = snap || fresh || resized;
+            state.viewport_width = viewport_width;
+            state.viewport_height = viewport_height;
+            let mut moving = false;
+
+            // The line under the row of sections.
+            let row_visible = state.row.fade.value(now);
+            if matches!(desired, Some(LineTarget::Mark(_))) {
+                if let Some((x, width)) = desired.and_then(|target| line_metrics(target, &geometry))
+                {
+                    let changed = state.row.target.as_ref() != desired;
+                    if snap {
+                        state.row.fade.snap(1.0, now);
+                        state.row.x.snap(x, now);
+                        state.row.width.snap(width, now);
+                    } else {
+                        let hidden = row_visible <= 0.0;
+                        state.row.fade.set(1.0, now);
+                        if hidden {
+                            state.row.x.snap(x, now);
+                            state.row.width.snap(width, now);
+                        } else {
+                            moving |= state.row.x.set(x, now, reduce);
+                            if changed || state.row.width.moving() {
+                                moving |= state.row.width.set(width, now, reduce);
+                            } else {
+                                state.row.width.snap(width, now);
+                            }
+                        }
+                    }
+                    state.row.target = desired.cloned();
+                }
+            } else if snap {
+                state.row.fade.snap(0.0, now);
+            } else {
+                state.row.fade.set(0.0, now);
+            }
+            moving |= state.row.fade.moving(now);
+
+            // The line under Email and Settings at the far end.
+            let right_visible = state.right.fade.value(now);
+            let right_wanted = matches!(
+                desired,
+                Some(LineTarget::Email) | Some(LineTarget::Settings)
+            );
+            if right_wanted {
+                if let Some((x, width)) = desired.and_then(|target| line_metrics(target, &geometry))
+                {
+                    let changed = state.right.target.as_ref() != desired;
+                    if snap {
+                        state.right.fade.snap(1.0, now);
+                        state.right.x.snap(x, now);
+                        state.right.width.snap(width, now);
+                    } else {
+                        let hidden = right_visible <= 0.0;
+                        state.right.fade.set(1.0, now);
+                        if hidden {
+                            state.right.x.snap(x, now);
+                            state.right.width.snap(width, now);
+                        } else if changed {
+                            moving |= state.right.x.set(x, now, reduce);
+                            moving |= state.right.width.set(width, now, reduce);
+                        } else {
+                            if state.right.x.moving() {
+                                moving |= state.right.x.set(x, now, reduce);
+                            } else {
+                                state.right.x.snap(x, now);
+                            }
+                            if state.right.width.moving() {
+                                moving |= state.right.width.set(width, now, reduce);
+                            } else {
+                                state.right.width.snap(width, now);
+                            }
+                        }
+                    }
+                    state.right.target = desired.cloned();
+                }
+            } else if snap {
+                state.right.fade.snap(0.0, now);
+            } else {
+                state.right.fade.set(0.0, now);
+            }
+            moving |= state.right.fade.moving(now);
+
+            if moving {
+                window.request_animation_frame();
+            }
+
+            let row_opacity = state.row.fade.value(now);
+            let right_opacity = state.right.fade.value(now);
+            let row = (row_opacity > 0.001).then(|| LineQuad {
+                x: state.row.x.value(),
+                width: state.row.width.value(),
+                opacity: row_opacity,
+                clip: clip_row,
+            });
+            let right = (right_opacity > 0.001).then(|| LineQuad {
+                x: state.right.x.value(),
+                width: state.right.width.value(),
+                opacity: right_opacity,
+                clip: clip_bar,
+            });
+            (Some(LineDraw { y, row, right }), state)
+        });
         child.prepaint(window, cx);
+        draw
     }
 
     fn paint(
@@ -133,68 +374,39 @@ impl Element for SectionLine {
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         child: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
+        draw: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let geometry = self.geometry.inner.borrow();
-        let Some(bar) = geometry.bar else {
+        let Some(draw) = draw else {
             return;
         };
-        let y = bar.bottom() - px(2.0);
-        let (x, width, clip) = match &self.target {
-            LineTarget::Mark(key) => {
-                let Some(mark) = geometry.marks.get(key) else {
-                    return;
-                };
-                let clip = geometry
-                    .row
-                    .map(|row| (row.left(), row.right()))
-                    .unwrap_or((bar.left(), bar.right()));
-                (mark.left(), mark.size.width, clip)
-            }
-            LineTarget::Email => {
-                let Some(email) = geometry.email else {
-                    return;
-                };
-                (
-                    email.left() + px(4.0),
-                    (email.size.width - px(8.0)).max(px(0.0)),
-                    (bar.left(), bar.right()),
-                )
-            }
-            LineTarget::Settings => {
-                let Some(settings) = geometry.settings else {
-                    return;
-                };
-                (
-                    settings.left() + px(4.0),
-                    (settings.size.width - px(8.0)).max(px(0.0)),
-                    (bar.left(), bar.right()),
-                )
-            }
-        };
-        if width <= px(0.0) || clip.1 <= clip.0 {
-            return;
-        }
-        let mask = ContentMask {
-            bounds: Bounds::new(
-                point(clip.0, px(0.0)),
-                size(clip.1 - clip.0, bar.bottom() + px(4.0)),
-            ),
-        };
-        let line = Bounds::new(point(x, y), size(width, px(2.0)));
         let color = self.color;
-        window.with_content_mask(Some(mask), |window| {
-            window.paint_quad(quad(
-                line,
-                Corners::all(px(0.0)),
-                color,
-                Edges::<Pixels>::default(),
-                transparent_black(),
-                BorderStyle::default(),
-            ));
-        });
+        for piece in [draw.row, draw.right].into_iter().flatten() {
+            if piece.width <= 0.0 || piece.clip.1 <= piece.clip.0 {
+                continue;
+            }
+            let mask = ContentMask {
+                bounds: Bounds::new(
+                    point(px(piece.clip.0), px(0.0)),
+                    size(px(piece.clip.1 - piece.clip.0), px(draw.y + 6.0)),
+                ),
+            };
+            let line = Bounds::new(
+                point(px(piece.x), px(draw.y)),
+                size(px(piece.width), px(2.0)),
+            );
+            window.with_content_mask(Some(mask), |window| {
+                window.paint_quad(quad(
+                    line,
+                    Corners::all(px(0.0)),
+                    color.opacity(piece.opacity),
+                    Edges::<Pixels>::default(),
+                    transparent_black(),
+                    BorderStyle::default(),
+                ));
+            });
+        }
         child.paint(window, cx);
     }
 }
@@ -518,6 +730,7 @@ impl RenderOnce for TopBar {
                     mark.snap = true;
                 }
                 let key = mark.id.clone();
+                let active = mark.active;
                 let mark_geometry = geometry.clone();
                 let mark_key = key.clone();
                 let cell = bounds.as_ref().cloned();
@@ -536,7 +749,13 @@ impl RenderOnce for TopBar {
                     .left_0()
                     .size_full(),
                 );
-                wrapper = wrapper.child(space.glide(key, mark).skip(snap).ground(colors.bg));
+                let glide = space.glide(key, mark).skip(snap);
+                let glide = if active {
+                    glide
+                } else {
+                    glide.ground(colors.bg)
+                };
+                wrapper = wrapper.child(glide);
                 wrapper.into_any_element()
             })
             .collect();
@@ -735,20 +954,19 @@ impl RenderOnce for TopBar {
             .left_0()
             .size_full(),
         );
-        if let Some(target) = line_target {
-            bar = bar.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .child(SectionLine {
-                        target,
-                        geometry: geometry.clone(),
-                        color: colors.ink,
-                    }),
-            );
-        }
+        bar = bar.child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(SectionLine {
+                    target: line_target,
+                    geometry: geometry.clone(),
+                    color: colors.ink,
+                    snap,
+                }),
+        );
         bar
     }
 }
