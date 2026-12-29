@@ -9,9 +9,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationElement, AnimationExt, AnyElement, App, BorderStyle, Bounds, Context,
-    Corners, DispatchPhase, Edges, Element, ElementId, GlobalElementId, HitboxBehavior, Hsla,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseUpEvent,
+    Animation, AnimationElement, AnimationExt, AnyElement, App, BorderStyle, Bounds, ContentMask,
+    Context, Corners, DispatchPhase, Edges, Element, ElementId, GlobalElementId, HitboxBehavior,
+    Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseUpEvent,
     ParentElement, Pixels, Point, Rgba, SharedString, SpringConfig, SpringState, Styled, Task,
     Window, div, point, px, quad, transparent_black,
 };
@@ -578,6 +578,7 @@ impl<E: Styled + IntoElement + 'static> Element for LeaveView<E> {
 struct SpaceState {
     origin: Point<Pixels>,
     scroll: Point<Pixels>,
+    mask: Option<ContentMask<Pixels>>,
 }
 
 /// The container whose places a child glides inside.
@@ -622,6 +623,12 @@ impl GlideSpace {
             bounds.origin.x - space.origin.x - space.scroll.x,
             bounds.origin.y - space.origin.y - space.scroll.y,
         )
+    }
+
+    /// The clipping put on the container by what holds it, for a child that
+    /// started outside it and glides home across another container's edges.
+    fn mask(&self) -> Option<ContentMask<Pixels>> {
+        self.state.borrow().mask
     }
 }
 
@@ -673,6 +680,7 @@ impl<E: IntoElement + 'static> Element for GlideFrame<E> {
         *self.space.state.borrow_mut() = SpaceState {
             origin: bounds.origin,
             scroll: self.scroll,
+            mask: Some(window.content_mask()),
         };
         let _ = child.prepaint(window, cx);
     }
@@ -723,6 +731,7 @@ pub struct Glide<E> {
     ground: Option<Hsla>,
     ground_radius: Pixels,
     on_top: bool,
+    from: Option<Point<Pixels>>,
 }
 
 const GLIDE_UNDER_PRIORITY: usize = 0;
@@ -738,6 +747,7 @@ impl<E: IntoElement + 'static> Glide<E> {
             ground: None,
             ground_radius: Pixels::ZERO,
             on_top: false,
+            from: None,
         }
     }
 
@@ -766,6 +776,14 @@ impl<E: IntoElement + 'static> Glide<E> {
     /// time. Mark the row the person acted on; the others stay under it.
     pub fn on_top(mut self, on_top: bool) -> Self {
         self.on_top = on_top;
+        self
+    }
+
+    /// Tells a child drawn again after being gone where its top left corner
+    /// was last seen, in the window, so it glides home from there when it has
+    /// no move of its own yet. The point is ignored once the child moves.
+    pub fn from(mut self, origin: Point<Pixels>) -> Self {
+        self.from = Some(origin);
         self
     }
 }
@@ -902,13 +920,21 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
             let target = self.space.place(bounds);
             let target_x = target.x.as_f32();
             let target_y = target.y.as_f32();
+            let fresh = state.is_none();
+            let start = if fresh {
+                self.from.map(|origin| target + (origin - bounds.origin))
+            } else {
+                None
+            };
+            let started_from = start.is_some();
+            let start = start.unwrap_or(target);
             let mut state = state.unwrap_or(GlideState {
                 x: SpringState {
-                    position: target_x,
+                    position: start.x.as_f32(),
                     velocity: 0.0,
                 },
                 y: SpringState {
-                    position: target_y,
+                    position: start.y.as_f32(),
                     velocity: 0.0,
                 },
                 target_x,
@@ -967,9 +993,13 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
                 let _ = body.prepaint(window, cx);
                 Some(body)
             } else {
-                let mask = window.content_mask();
+                let mask = if started_from {
+                    self.space.mask().unwrap_or_else(|| window.content_mask())
+                } else {
+                    window.content_mask()
+                };
                 let absolute = window.element_offset() + offset;
-                let priority = if self.on_top {
+                let priority = if self.on_top || started_from {
                     GLIDE_TOP_PRIORITY
                 } else {
                     GLIDE_UNDER_PRIORITY
