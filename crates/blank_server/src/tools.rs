@@ -231,8 +231,9 @@ const TOOLS: &[Tool] = &[
                       Blank tries those rows on the change again and keeps them with the \
                       row for the setup preview. With replaces, the new row takes the place \
                       of that waiting structure row and keeps the parts of its card and \
-                      examples that you do not give. card is what the row on Today says: \
-                      read the guide on cards.",
+                      examples that you do not give, and add_examples gives example rows to \
+                      put after them. card is what the row on Today says: read the guide on \
+                      cards.",
         takes: propose_change_takes,
     },
     Tool {
@@ -482,7 +483,7 @@ async fn workspace(db: &Database, given: Value, person: &Person) -> Said {
                 "Blank no longer keeps the change tried as {number}, so there is no workspace."
             ));
         };
-        let rows = kept.rows_for_preview().map(str::to_string);
+        let rows = kept.rows_for_preview();
         if show.is_empty() {
             return match db.workspace_map_in_trial(kept.up.clone(), rows).await {
                 Ok(Ok(map)) => Said::yes(map),
@@ -639,7 +640,7 @@ async fn read(
             match db
                 .read_rows_in_trial(
                     kept.up.clone(),
-                    kept.rows_for_preview().map(str::to_string),
+                    kept.rows_for_preview(),
                     asked.sql,
                     limit,
                     as_login,
@@ -2726,12 +2727,8 @@ async fn look(db: &Database, given: Value, person: &Person) -> Said {
                     "Blank no longer keeps the change tried as {number}, so there is no picture."
                 ));
             };
-            db.screen_in_trial(
-                kept.up.clone(),
-                kept.rows_for_preview().map(str::to_string),
-                screen,
-            )
-            .await
+            db.screen_in_trial(kept.up.clone(), kept.rows_for_preview(), screen)
+                .await
         }
         None => db.screen(screen).await,
     };

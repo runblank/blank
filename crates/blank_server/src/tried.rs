@@ -30,9 +30,21 @@ pub(crate) struct Tried {
 
 impl Tried {
     /// The rows to apply when a screen or the workspace is read with this tried change in
-    /// place: its row changes, or the setup's example rows when it is the kept setup.
-    pub(crate) fn rows_for_preview(&self) -> Option<&str> {
-        self.rows.as_deref().or(self.examples.as_deref())
+    /// place: its row changes, or the kept setup's own row changes and example rows.
+    pub(crate) fn rows_for_preview(&self) -> Option<String> {
+        if let Some(rows) = &self.rows {
+            return Some(rows.clone());
+        }
+        let mut all: Vec<serde_json::Value> = Vec::new();
+        for part in [&self.setup_rows, &self.examples].into_iter().flatten() {
+            let parsed: Vec<serde_json::Value> = serde_json::from_str(part).ok()?;
+            all.extend(parsed);
+        }
+        if all.is_empty() {
+            None
+        } else {
+            Some(serde_json::Value::Array(all).to_string())
+        }
     }
 }
 
