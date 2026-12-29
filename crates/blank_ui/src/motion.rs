@@ -4,11 +4,13 @@
 //! The speeds below are the only times a piece uses, and every moving thing
 //! follows the same curve, [`ease`].
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, Point, Styled, Window, point, px,
+    AnyElement, App, Context, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
+    LayoutId, Pixels, Point, Styled, Task, Window, point, px,
 };
 
 /// Time for menus, choices and small things that appear.
@@ -233,6 +235,87 @@ impl<E: Styled + IntoElement + 'static> Element for Appear<E> {
         cx: &mut App,
     ) {
         request_layout.0.paint(window, cx);
+    }
+}
+
+/// Holds a thing an owner shows and closes, keeping it for [`CLOSE`] while
+/// it fades out.
+///
+/// Call [`Leave::show`] with the thing to show, and [`Leave::close`] when it
+/// closes. The close takes effect at once: `is_open` is false and the owner's
+/// builder is told it is not open, so clicks, hover and focus are dropped from
+/// the first instant. The value stays available for one [`CLOSE`] while it
+/// fades, then is dropped and the owner is notified once. Showing again during
+/// the fade cancels the drop and comes back from where the fade is.
+pub struct Leave<T> {
+    value: Option<T>,
+    open: bool,
+    expired: Rc<Cell<bool>>,
+    closing: Option<Task<()>>,
+}
+
+impl<T> Default for Leave<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> Leave<T> {
+    /// Creates an empty holder.
+    pub fn new() -> Self {
+        Self {
+            value: None,
+            open: false,
+            expired: Rc::new(Cell::new(false)),
+            closing: None,
+        }
+    }
+
+    /// Shows `value` at once, replacing any value already held and coming back
+    /// from a fade that was in progress.
+    pub fn show(&mut self, value: T) {
+        self.closing.take();
+        self.expired.set(false);
+        self.open = true;
+        self.value = Some(value);
+    }
+
+    /// Closes the thing at once, keeping its value for [`CLOSE`] to fade out.
+    ///
+    /// With reduced motion the value is dropped at once. Closing an already
+    /// closed holder does nothing.
+    pub fn close<V: 'static>(&mut self, cx: &mut Context<V>) {
+        if !self.open {
+            return;
+        }
+        self.open = false;
+        if cx.reduce_motion() {
+            self.closing.take();
+            self.expired.set(false);
+            self.value = None;
+            cx.notify();
+            return;
+        }
+        let expired = self.expired.clone();
+        self.closing = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CLOSE).await;
+            let _ = this.update(cx, |_, cx| {
+                expired.set(true);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Whether the thing is open now. It is false from the instant it starts
+    /// leaving.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Whether the thing is still drawn only to fade out.
+    pub fn is_leaving(&self) -> bool {
+        self.value.is_some() && !self.open
     }
 }
 
