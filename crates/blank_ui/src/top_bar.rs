@@ -600,6 +600,156 @@ impl RenderOnce for TopBarNotice {
     }
 }
 
+/// The quiet count after a mark's name, fading a changed number in place without
+/// changing the room it takes after the first frame.
+struct CountSlot {
+    count: Option<SharedString>,
+    pencil_count: bool,
+    snap: bool,
+}
+
+struct CountSlotState {
+    initialized: bool,
+    shown: Option<SharedString>,
+    generation: u64,
+    leaving: Option<(SharedString, u64, Instant)>,
+}
+
+impl Element for CountSlot {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(ElementId::from("top-bar-count"))
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let global_id = global_id.expect("a count slot always has an id");
+        let colors = cx.theme().colors;
+        let reduce = cx.reduce_motion();
+        let now = cx.background_executor().now();
+        let text = self.count.clone();
+        let pencil = self.pencil_count;
+        let snap = self.snap || reduce;
+        let words_color = if pencil { colors.wait } else { colors.soft };
+        window.with_element_state::<CountSlotState, _>(global_id, |state, window| {
+            let mut state = state.unwrap_or(CountSlotState {
+                initialized: false,
+                shown: None,
+                generation: 0,
+                leaving: None,
+            });
+            let first = !state.initialized;
+            state.initialized = true;
+            if let Some((_, _, started)) = &state.leaving {
+                if snap || now.saturating_duration_since(*started) >= motion::QUICK {
+                    state.leaving = None;
+                } else {
+                    window.request_animation_frame();
+                }
+            }
+            if first || snap {
+                if first || state.shown != text {
+                    state.generation = state.generation.wrapping_add(1);
+                    state.shown = text.clone();
+                }
+                state.leaving = None;
+            } else if state.shown != text {
+                if let Some(old) = state.shown.take() {
+                    state.leaving = Some((old, state.generation, now));
+                }
+                state.generation = state.generation.wrapping_add(1);
+                state.shown = text.clone();
+            }
+            let mut wrapper = div()
+                .relative()
+                .flex()
+                .items_center()
+                .h_full()
+                .ml(px(-MARK_GAP));
+            match &state.shown {
+                Some(shown) => {
+                    let flow = div()
+                        .flex()
+                        .items_center()
+                        .h_full()
+                        .pl(px(MARK_GAP))
+                        .text_meta()
+                        .when(pencil, |this| this.font_weight(FontWeight::SEMIBOLD))
+                        .text_color(words_color)
+                        .child(shown.clone());
+                    wrapper = wrapper.child(
+                        Appear::new(("top-bar-count-in", state.generation), flow)
+                            .duration(motion::QUICK)
+                            .skip(first || snap),
+                    );
+                }
+                None => {
+                    wrapper = wrapper.child(div().h_full().w(px(0.0)));
+                }
+            }
+            if let Some((old, generation, _)) = &state.leaving {
+                let leaving = div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .pl(px(MARK_GAP))
+                    .text_meta()
+                    .when(pencil, |this| this.font_weight(FontWeight::SEMIBOLD))
+                    .text_color(words_color)
+                    .child(old.clone())
+                    .with_animation(
+                        ("top-bar-count-out", *generation),
+                        Animation::new(motion::QUICK).with_easing(motion::ease),
+                        |this, delta| this.opacity(1.0 - delta),
+                    );
+                wrapper = wrapper.child(leaving);
+            }
+            let mut child = wrapper.into_any_element();
+            let layout_id = child.request_layout(window, cx);
+            ((layout_id, child), state)
+        })
+    }
+
+    fn prepaint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.paint(window, cx);
+    }
+}
+
 /// The badge after a mark's name, keeping its place while a fading number leaves.
 struct BadgeSlot {
     count: Option<u64>,
@@ -735,6 +885,7 @@ pub struct TopBarMark {
     pencil_count: bool,
     badge: Option<u64>,
     active: bool,
+    snap: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -748,6 +899,7 @@ impl TopBarMark {
             pencil_count: false,
             badge: None,
             active: false,
+            snap: false,
             on_click: None,
         }
     }
@@ -796,6 +948,7 @@ impl RenderOnce for TopBarMark {
             pencil_count,
             badge,
             active,
+            snap,
             on_click,
         } = self;
         let text_color = if active { colors.ink } else { colors.soft };
@@ -818,18 +971,10 @@ impl RenderOnce for TopBarMark {
             .child(label)
             .child(BadgeSlot { count: badge })
             .when(badge.is_none(), |this| {
-                this.when_some(count, |this, count| {
-                    this.child(
-                        div()
-                            .text_meta()
-                            .when(pencil_count, |this| this.font_weight(FontWeight::SEMIBOLD))
-                            .text_color(if pencil_count {
-                                colors.wait
-                            } else {
-                                colors.soft
-                            })
-                            .child(count),
-                    )
+                this.child(CountSlot {
+                    count,
+                    pencil_count,
+                    snap,
                 })
             })
             .when(active, |this| {
