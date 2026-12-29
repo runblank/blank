@@ -204,6 +204,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
         state_dir: settings.state_dir.clone(),
         person: None,
         on_machine: true,
+        preview: false,
     };
     let folder = Some(absolute(&settings.state_dir));
     let (nudges, nudged) = mpsc::unbounded_channel();
@@ -232,6 +233,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
                             state_dir: state_dir.clone(),
                             person: None,
                             on_machine: true,
+                            preview: false,
                         };
                         let moved = open_workspace(old_config()).and_then(|(db, turns)| {
                             let account = blank_db::Account {
@@ -321,6 +323,7 @@ fn open_local_workspace(
         install_dir: install_dir.clone(),
         person: None,
         on_machine: false,
+        preview: false,
     };
     match crate::local_copy::local_prepare(&state_dir, &install_dir, open_copy, open_copy_id) {
         crate::local_copy::LocalOpen::None | crate::local_copy::LocalOpen::Open => {

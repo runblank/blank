@@ -458,6 +458,7 @@ fn old_workspace_holds(state_dir: &Path, install_dir: &Path) -> bool {
         state_dir: state_dir.to_path_buf(),
         person: None,
         on_machine: false,
+        preview: false,
     };
     match Database::start(config) {
         Ok(db) => {

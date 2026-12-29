@@ -41,6 +41,7 @@ fn run(folder: PathBuf) -> anyhow::Result<()> {
         state_dir: folder,
         person: None,
         on_machine: false,
+        preview: false,
     })?;
 
     let work = db.block_on(async {

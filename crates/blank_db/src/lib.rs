@@ -29,6 +29,7 @@ mod migrations;
 mod org_schema;
 mod owner;
 mod people;
+mod preview;
 
 mod pages;
 mod views;
@@ -102,6 +103,8 @@ pub struct DbConfig {
     pub person: Option<String>,
     /// Whether this server runs on a machine of its own for a business.
     pub on_machine: bool,
+    /// Whether this workspace is a throwaway preview, which keeps Postgres quick and small.
+    pub preview: bool,
 }
 
 impl DbConfig {
@@ -115,6 +118,7 @@ impl DbConfig {
             state_dir: app_dir.join("workspace"),
             person: None,
             on_machine: false,
+            preview: false,
         })
     }
 }
@@ -199,6 +203,7 @@ impl Database {
             state_dir,
             person,
             on_machine,
+            preview,
         } = config;
         let person = person.unwrap_or_else(|| "admin".to_string());
         std::fs::create_dir_all(&state_dir)
@@ -222,9 +227,23 @@ impl Database {
             .password(&password)
             .temporary(false)
             .config("listen_addresses", "127.0.0.1")
-            .config("max_connections", MAX_CONNECTIONS.to_string());
+            .config(
+                "max_connections",
+                if preview {
+                    "24".to_string()
+                } else {
+                    MAX_CONNECTIONS.to_string()
+                },
+            );
         if on_machine {
             builder = builder.config("temp_file_limit", "1GB");
+        }
+        if preview {
+            builder = builder
+                .config("fsync", "off")
+                .config("synchronous_commit", "off")
+                .config("full_page_writes", "off")
+                .config("shared_buffers", "16MB");
         }
         let settings = builder.build();
 
