@@ -7,12 +7,14 @@ use blank_protocol::Values;
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, DatePicker, DatePickerEvent, FieldSize, NumberField, NumberFieldEvent, TextStyles,
-    TooltipExt, icons, sizes,
+    TooltipExt, icons,
+    motion::{Leave, QUICK, Side},
+    sizes,
 };
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, Pixels, Render, Subscription, Window, anchored, canvas, deferred, div,
-    point, prelude::*, px,
+    Anchor, AnchoredPositionMode, AnyElement, Bounds, Context, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, IntoElement, Pixels, Point, Render, Stateful, Subscription, Window,
+    anchored, canvas, deferred, div, point, prelude::*, px,
 };
 
 use crate::{
@@ -118,6 +120,8 @@ pub struct FilterBar {
     value_focus: FocusHandle,
     /// The subscriptions to the controls of the column being chosen.
     choosing_events: Vec<Subscription>,
+    /// The columns menu under `Filter`, while open or fading out.
+    add_leave: Leave<()>,
 }
 
 impl FilterBar {
@@ -147,6 +151,7 @@ impl FilterBar {
             value_bounds: Rc::new(RefCell::new(None)),
             value_focus: cx.focus_handle().tab_stop(true),
             choosing_events: Vec::new(),
+            add_leave: Leave::new().distance(4.0).appear(4.0, QUICK),
         }
     }
 
@@ -775,6 +780,81 @@ impl FilterBar {
     }
 }
 
+impl FilterBar {
+    /// Draws the columns menu under `Filter`, taking nothing while it fades out.
+    fn add_menu(&self, open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = cx.theme().colors;
+        let rows = self
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| {
+                let active = self.add_active == Some(index);
+                div()
+                    .id(("filter-add-row", index))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(26.0))
+                    .px(px(8.0))
+                    .rounded(px(sizes::CORNER_SMALL))
+                    .text_body()
+                    .text_color(colors.ink)
+                    .when(active, |this| this.bg(colors.pick))
+                    .when(open, |this| {
+                        this.cursor_pointer()
+                            .hover(move |style| style.bg(colors.pick))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.take_add(index, window, cx)
+                            }))
+                    })
+                    .child(div().min_w_0().truncate().child(column.name.clone()))
+            })
+            .collect::<Vec<_>>();
+        div()
+            .id("filter-add-menu")
+            .occlude()
+            .when(open, |this| {
+                this.track_focus(&self.add_focus)
+                    .on_mouse_down_out(cx.listener(Self::add_clicked_outside))
+            })
+            .flex()
+            .flex_col()
+            .min_w(px(160.0))
+            .max_w(px(280.0))
+            .p(px(4.0))
+            .rounded(px(sizes::CORNER_CONTAINER))
+            .bg(colors.raise)
+            .border_1()
+            .border_color(colors.edge)
+            .shadow(vec![
+                gpui::BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
+            ])
+            .children(rows)
+    }
+
+    /// Where a popup under `bounds` stands: below when it fits, else above.
+    fn popup_place(
+        window: &Window,
+        bounds: Option<Bounds<Pixels>>,
+        height: f32,
+    ) -> (Side, Point<Pixels>) {
+        let Some(bounds) = bounds else {
+            return (Side::Below, point(px(0.0), px(4.0)));
+        };
+        let viewport = window.viewport_size();
+        let below = bounds.bottom() + px(4.0);
+        let above = bounds.top() - px(4.0 + height);
+        if below + px(height) <= viewport.height - px(8.0) {
+            (Side::Below, below)
+        } else if above >= px(8.0) {
+            (Side::Above, above)
+        } else {
+            (Side::Below, below)
+        }
+    }
+}
+
 /// The rows a values menu shows: each value with its count, an empty value as `Empty`,
 /// a flag as `Yes` or `No`, and a last row when there are more.
 fn value_rows(kind: ColumnKind, values: &[ValueCount], more: bool) -> Vec<ValueRow> {
@@ -815,6 +895,14 @@ fn first_value_row(rows: &[ValueRow]) -> Option<usize> {
 impl Render for FilterBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let mut add_leave = std::mem::take(&mut self.add_leave);
+        if self.add_open {
+            if !add_leave.is_open() {
+                add_leave.show(());
+            }
+        } else if add_leave.is_open() {
+            add_leave.close(cx);
+        }
         let mut left = div()
             .flex()
             .flex_wrap()
@@ -908,68 +996,23 @@ impl Render for FilterBar {
                         .size_full(),
                     );
                 let mut wrapper = div().relative().flex_none().child(action);
-                if self.add_open {
-                    let position = match *self.add_bounds.borrow() {
-                        Some(bounds) => point(bounds.left(), bounds.bottom()),
-                        None => {
-                            let entity = cx.entity().downgrade();
-                            window.defer(cx, move |_window, cx| {
-                                entity.update(cx, |_, cx| cx.notify()).ok();
-                            });
-                            point(px(0.0), px(0.0))
-                        }
-                    };
-                    let rows = self
-                        .columns
-                        .iter()
-                        .enumerate()
-                        .map(|(index, column)| {
-                            let active = self.add_active == Some(index);
-                            div()
-                                .id(("filter-add-row", index))
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .h(px(26.0))
-                                .px(px(8.0))
-                                .rounded(px(sizes::CORNER_SMALL))
-                                .text_body()
-                                .text_color(colors.ink)
-                                .when(active, |this| this.bg(colors.pick))
-                                .cursor_pointer()
-                                .hover(move |style| style.bg(colors.pick))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.take_add(index, window, cx)
-                                }))
-                                .child(div().min_w_0().truncate().child(column.name.clone()))
-                        })
-                        .collect::<Vec<_>>();
-                    let menu = div()
-                        .id("filter-add-menu")
-                        .occlude()
-                        .track_focus(&self.add_focus)
-                        .on_mouse_down_out(cx.listener(Self::add_clicked_outside))
-                        .flex()
-                        .flex_col()
-                        .min_w(px(160.0))
-                        .max_w(px(280.0))
-                        .p(px(4.0))
-                        .rounded(px(sizes::CORNER_CONTAINER))
-                        .bg(colors.raise)
-                        .border_1()
-                        .border_color(colors.edge)
-                        .shadow(vec![
-                            gpui::BoxShadow::new(px(0.0), px(7.0), colors.shade)
-                                .blur_radius(px(20.0)),
-                        ])
-                        .children(rows);
+                let height = self.columns.len() as f32 * 26.0 + 8.0;
+                if self.add_bounds.borrow().is_none() {
+                    let entity = cx.entity().downgrade();
+                    window.defer(cx, move |_window, cx| {
+                        entity.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+                let (side, position) = Self::popup_place(window, *self.add_bounds.borrow(), height);
+                if let Some(menu) =
+                    add_leave.draw("filter-add-leave", side, |_, open| self.add_menu(open, cx))
+                {
                     wrapper = wrapper.child(
                         deferred(
                             anchored()
                                 .position_mode(AnchoredPositionMode::Window)
                                 .anchor(Anchor::TopLeft)
                                 .position(position)
-                                .offset(point(px(0.0), px(4.0)))
                                 .snap_to_window_with_margin(px(8.0))
                                 .child(menu),
                         )
@@ -1191,6 +1234,7 @@ impl Render for FilterBar {
                 div().w(px(128.0)).child(to.clone()).into_any_element(),
             ],
         };
+        self.add_leave = add_leave;
         left = left.children(cells);
         let mut root = div()
             .flex()
