@@ -305,7 +305,14 @@ pub struct BoardView {
     heights_pending: Rc<Cell<bool>>,
     /// The board's width when its cards were last measured.
     measured_width: Rc<Cell<f32>>,
+    /// The card a key move or a picture asked to bring into view this frame.
+    reveal: Option<Spot>,
+    /// The card whose move menu is open.
+    open_menu: Option<Spot>,
 }
+
+/// How far above and below the columns' view the cards are still drawn.
+const CARD_MARGIN: f32 = 160.0;
 
 /// A card being dragged to another column.
 #[derive(Clone)]
@@ -452,6 +459,8 @@ impl BoardView {
             card_heights: Rc::new(RefCell::new(Vec::new())),
             heights_pending: Rc::new(Cell::new(false)),
             measured_width: Rc::new(Cell::new(0.0)),
+            reveal: None,
+            open_menu: None,
         };
         view.show(block, cx);
         view
@@ -485,6 +494,7 @@ impl BoardView {
         self.counts = counts;
         self.loading_more.clear();
         self.card_heights.borrow_mut().clear();
+        self.open_menu = None;
         let cursor = carry_cursor(&self.columns, self.cursor, &columns);
         let column_scrolls = keep_column_scrolls(&self.columns, &self.column_scrolls, &columns);
         let old_columns = std::mem::replace(&mut self.columns, columns);
@@ -550,6 +560,10 @@ impl BoardView {
         card_index: usize,
         cx: &mut Context<Self>,
     ) {
+        self.reveal = Some(Spot {
+            column: column_index,
+            card: card_index,
+        });
         if let Some(handle) = self.column_scrolls.get_mut(column_index) {
             handle.scroll_to_top_of_item(card_index);
         }
@@ -732,6 +746,9 @@ impl BoardView {
         }
         for (spot, menu) in entries {
             let mut was_open = menu.read(cx).is_open();
+            if was_open {
+                self.open_menu = Some(spot);
+            }
             let observer = cx.observe_in(&menu, window, move |this, menu, window, cx| {
                 let open = menu.read(cx).is_open();
                 if open == was_open {
@@ -739,6 +756,7 @@ impl BoardView {
                 }
                 was_open = open;
                 if open {
+                    this.open_menu = Some(spot);
                     this.cursor = Some(spot);
                     this.keyboard_here = true;
                     cx.notify();
@@ -753,6 +771,11 @@ impl BoardView {
     /// Puts the keyboard back on the board after a menu closes, unless the person moved
     /// it somewhere else.
     fn menu_closed(&mut self, menu: &Entity<RowMenu>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(spot) = self.menu_spot(menu.entity_id())
+            && self.open_menu == Some(spot)
+        {
+            self.open_menu = None;
+        }
         let menu_focused = menu.read(cx).focus_handle(cx).is_focused(window);
         let board_focused = self.focus_handle.is_focused(window);
         let none_focused = window.focused(cx).is_none();
@@ -988,7 +1011,8 @@ impl BoardView {
     }
 
     /// Scrolls the board sideways and the card's column down so that the card is in view.
-    fn scroll_cursor(&self, spot: Spot) {
+    fn scroll_cursor(&mut self, spot: Spot) {
+        self.reveal = Some(spot);
         self.board_scroll.scroll_to_item(spot.column);
         if let Some(handle) = self.column_scrolls.get(spot.column) {
             handle.scroll_to_item(spot.card);
@@ -1000,6 +1024,7 @@ impl BoardView {
         if next == self.cursor {
             if let Some(spot) = next {
                 self.scroll_cursor(spot);
+                cx.notify();
             }
             return;
         }
@@ -1243,8 +1268,47 @@ impl BoardView {
                     .child("Nothing here."),
             );
         } else {
+            let heights: Vec<Option<Pixels>> = self
+                .card_heights
+                .borrow()
+                .get(column_index)
+                .cloned()
+                .unwrap_or_default();
+            let all_known = (0..column.cards.len())
+                .all(|index| heights.get(index).copied().flatten().is_some());
+            let scroll = &self.column_scrolls[column_index];
+            let viewport = scroll.bounds();
+            let viewport_height = f32::from(viewport.size.height);
+            let scroll_top = -f32::from(scroll.offset().y);
+            let view_top = scroll_top - CARD_MARGIN;
+            let view_bottom = scroll_top + viewport_height + CARD_MARGIN;
+            let mut y = 0.0f32;
             for (card_index, card) in column.cards.iter().enumerate() {
-                body = body.child(self.render_card(column_index, card_index, card, cx));
+                let height = heights.get(card_index).copied().flatten();
+                let spot = Spot {
+                    column: column_index,
+                    card: card_index,
+                };
+                let kept = self.cursor == Some(spot)
+                    || self.open_menu == Some(spot)
+                    || self.reveal == Some(spot)
+                    || self.drag.as_ref().is_some_and(|drag| drag.spot == spot);
+                let draw = !all_known
+                    || viewport_height <= 0.0
+                    || kept
+                    || height.is_none_or(|height| {
+                        let top = y;
+                        let bottom = y + f32::from(height);
+                        bottom >= view_top && top <= view_bottom
+                    });
+                if draw {
+                    body = body.child(self.render_card(column_index, card_index, card, cx));
+                } else if let Some(height) = height {
+                    body = body.child(div().flex_none().w_full().h(height));
+                }
+                if let Some(height) = height {
+                    y += f32::from(height) + CARD_GAP;
+                }
             }
         }
         if let Some(more) = self.render_show_more(column_index, column, cx) {
@@ -1586,6 +1650,12 @@ impl Render for BoardView {
             )
             .child(tracker)
             .child(width_measure);
+        if self.reveal.take().is_some() {
+            let view = cx.entity();
+            window.defer(cx, move |_window, cx| {
+                view.update(cx, |_, cx| cx.notify());
+            });
+        }
         root
     }
 }
