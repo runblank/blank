@@ -559,7 +559,7 @@ impl Theme {
             from,
             to,
             target: mode,
-            start: Instant::now(),
+            start: cx.background_executor().now(),
         });
         cx.set_global(Self { mode, colors: from });
         cx.refresh_windows();
@@ -575,7 +575,8 @@ impl Theme {
                     if mix.generation != generation {
                         return false;
                     }
-                    let elapsed = mix.start.elapsed();
+                    let now = cx.background_executor().now();
+                    let elapsed = now.saturating_duration_since(mix.start);
                     let share = if elapsed >= LOOK_MIX {
                         1.0
                     } else {
