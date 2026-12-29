@@ -101,30 +101,25 @@ impl RenderOnce for ViewHeader {
             .pb(px(12.0))
             .child(
                 div()
-                    .flex()
-                    .items_end()
-                    .gap(px(12.0))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_title()
-                            .text_color(colors.ink)
-                            .whitespace_nowrap()
-                            .child(title),
-                    )
-                    .when_some(aside, |this, aside| {
-                        this.child(
-                            div()
-                                .min_w_0()
-                                .pb(px(SCOPE_LIFT))
-                                .text_body()
-                                .text_color(colors.soft)
-                                .truncate()
-                                .child(aside),
-                        )
-                    }),
+                    .flex_none()
+                    .text_title()
+                    .text_color(colors.ink)
+                    .whitespace_nowrap()
+                    .child(title),
             )
+            .when_some(aside, |this, aside| {
+                this.child(
+                    div()
+                        .min_w_0()
+                        // 12 px from the title, where the rest of the header keeps 20.
+                        .ml(px(-8.0))
+                        .pb(px(SCOPE_LIFT))
+                        .text_body()
+                        .text_color(colors.soft)
+                        .truncate()
+                        .child(aside),
+                )
+            })
             .when(has_scopes || has_views, |this| {
                 this.child(
                     div()
