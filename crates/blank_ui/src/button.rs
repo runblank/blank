@@ -5,6 +5,7 @@ use gpui::{
 };
 
 use crate::TextStyles;
+use crate::motion::Press;
 use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
 use crate::{WorkingRing, WorkingRingSize};
 
@@ -250,6 +251,7 @@ impl RenderOnce for Button {
                 }
             };
 
+        let press_id = ElementId::from((id.clone(), "button-press"));
         let mut button = div()
             .id(id)
             .flex()
@@ -298,6 +300,6 @@ impl RenderOnce for Button {
             button = button.child(label);
         }
 
-        button.into_any_element()
+        Press::new(press_id, button).into_any_element()
     }
 }
