@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use blank_core::{ItemState, Proof, SheetRef, TodayEmail, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
@@ -6,7 +6,7 @@ use blank_ui::sizes::CORNER_CONTROL;
 use blank_ui::{Button, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, icons};
 use gpui::{
     App, Context, Div, Entity, EventEmitter, Focusable, FontWeight, IntoElement, Render,
-    ScrollHandle, Subscription, Window, div, prelude::*, px,
+    ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use crate::cloud_time::{clock_text, local_time};
@@ -57,6 +57,10 @@ pub struct Today {
     menu: Option<RowMenuEntry>,
     /// Whether the next render should open the menu, for pictures.
     open_menu_scene: bool,
+    /// The words that follow the time in the rows with an email, as last shown.
+    clock_key: Option<String>,
+    /// The timer that checks whether those words have changed.
+    _clock: Option<Task<()>>,
 }
 
 /// A row menu kept with the subscription that listens to it.
@@ -95,7 +99,48 @@ impl Today {
             cursor: None,
             menu: None,
             open_menu_scene: false,
+            clock_key: None,
+            _clock: None,
         }
+    }
+
+    /// Checks the words that follow the time in the rows with an email at each new minute,
+    /// and draws again only when one of them changes.
+    fn watch_clock(&mut self, key: String, cx: &mut Context<Self>) {
+        if key.is_empty() {
+            self.clock_key = None;
+            self._clock = None;
+            return;
+        }
+        self.clock_key = Some(key);
+        if self._clock.is_some() {
+            return;
+        }
+        self._clock = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|elapsed| elapsed.as_millis() as u64)
+                    .unwrap_or(0);
+                let wait = 60_000u64.saturating_sub(now % 60_000).max(1);
+                cx.background_executor()
+                    .timer(Duration::from_millis(wait))
+                    .await;
+                let alive = this
+                    .update(cx, |today, cx| {
+                        let now = now_seconds();
+                        let key = email_time_key(&today.items, now);
+                        if today.clock_key.as_ref() != Some(&key) {
+                            today.clock_key = Some(key);
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        }));
     }
 
     /// The menu of the picked row, made the first time it is shown.
@@ -614,16 +659,37 @@ fn proof_view(proof: &Proof, cx: &App) -> Div {
     view
 }
 
+fn now_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// The words in the rows that depend on the time now.
+fn email_time_key(items: &[TodayItem], now: i64) -> String {
+    let mut key = String::new();
+    for item in items {
+        let Some(email) = &item.email else {
+            continue;
+        };
+        key.push_str(&email_row_time(email.time, now));
+        key.push('\n');
+        key.push_str(&email_source_time(email.time, now));
+        key.push('\n');
+    }
+    key
+}
+
 impl Render for Today {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.items.is_empty() {
-            return div().flex().flex_1().min_h_0();
+            return div().flex().flex_1().min_h_0().size_full();
         }
         let colors = cx.theme().colors;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_secs() as i64)
-            .unwrap_or(0);
+        let now = now_seconds();
+        let clock_key = email_time_key(&self.items, now);
+        self.watch_clock(clock_key, cx);
         let menu = self.ensure_menu(cx);
         let open_menu = std::mem::take(&mut self.open_menu_scene);
         let groups = self.groups();
@@ -886,5 +952,6 @@ impl Render for Today {
             .w_full()
             .child(side)
             .child(pane)
+            .size_full()
     }
 }

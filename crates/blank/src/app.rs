@@ -20,8 +20,9 @@ use blank_ui::{
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable,
     FontWeight, Global, KeyDownEvent, Menu, MenuItem, PathPromptOptions, Pixels, Stateful,
-    Subscription, SystemMenuType, SystemNotification, Task, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowOptions, canvas, deferred, div, point, prelude::*, px, relative, size,
+    StyleRefinement, Subscription, SystemMenuType, SystemNotification, Task, TitlebarOptions,
+    WeakEntity, Window, WindowBounds, WindowOptions, canvas, deferred, div, point, prelude::*, px,
+    relative, size,
 };
 
 use crate::{
@@ -5669,7 +5670,12 @@ impl Render for BlankWindow {
                                                     ),
                                             ),
                                     ),
-                                    _ => this.child(self.today.clone()),
+                                    _ => this.child(self.today.clone().cached(
+                                        StyleRefinement::default()
+                                            .flex()
+                                            .flex_1()
+                                            .min_h_0(),
+                                    )),
                                     }
                                 })
                                 .when(active_list.is_some(), |this| this.child(self.list.clone()))
