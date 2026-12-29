@@ -105,7 +105,7 @@ After that, Blank works like real software:
 | Platforms | macOS, Windows and Linux |
 | AI | [Claude Code](https://www.anthropic.com/claude-code) and [OpenAI Codex](https://openai.com/codex) (ChatGPT). Blank installs them and starts sign-in for you. |
 | Office files | Built-in Excel, Word and PDF editors, plus file attachments on rows. |
-| Email | Gmail (with an app password) and Outlook (with Microsoft sign-in). New: run from source to use it today. It comes to the download with the next beta. |
+| Email | Gmail (with an app password) and Outlook (with Microsoft sign-in). |
 | Account | A free Blank account. You sign in once in your browser. |
 | Downloads | macOS, Windows and Linux at [runblank.com/download](https://runblank.com/download), or from [GitHub Releases](https://github.com/runblank/blank/releases). Run from source for what is newest. |
 
