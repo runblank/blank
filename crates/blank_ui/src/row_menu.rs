@@ -4,12 +4,13 @@ use std::{cell::RefCell, rc::Rc};
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, App, Bounds, BoxShadow, ClickEvent, ElementId,
-    EntityId, EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding, MouseDownEvent,
-    Pixels, Render, SharedString, Subscription, Window, actions, anchored, canvas, deferred, div,
-    point, prelude::*, px, svg,
+    Anchor, AnchoredPositionMode, App, Bounds, BoxShadow, ClickEvent, Div, ElementId, EntityId,
+    EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding, MouseDownEvent, Pixels, Render,
+    SharedString, Stateful, Subscription, Window, actions, anchored, canvas, deferred, div, point,
+    prelude::*, px, svg,
 };
 
+use crate::motion::{Leave, QUICK, Side};
 use crate::{TextStyles, icons};
 
 actions!(row_menu, [Activate, MoveDown, MoveUp, Dismiss]);
@@ -91,6 +92,7 @@ pub struct RowMenu {
     mark_hovered: bool,
     mark_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     blur_subscription: Option<Subscription>,
+    leave: Leave<()>,
 }
 
 impl RowMenu {
@@ -106,6 +108,7 @@ impl RowMenu {
             mark_hovered: false,
             mark_bounds: Rc::new(RefCell::new(None)),
             blur_subscription: None,
+            leave: Leave::new().distance(4.0).appear(4.0, QUICK),
         }
     }
 
@@ -159,8 +162,12 @@ impl RowMenu {
         (0..from).rev().find(|&index| self.enabled(index))
     }
 
-    /// Opens the list with its first item under the keys.
-    fn open_list(&mut self, cx: &mut Context<Self>) {
+    /// Opens the list with its first item under the keys. `instant` opens it
+    /// without motion, as a key press does.
+    fn open_list(&mut self, instant: bool, cx: &mut Context<Self>) {
+        if instant {
+            self.leave.skip_next_appear();
+        }
         self.open = true;
         self.active = self.first_enabled();
         cx.notify();
@@ -198,7 +205,7 @@ impl RowMenu {
         if self.open {
             self.take_active(window, cx);
         } else {
-            self.open_list(cx);
+            self.open_list(true, cx);
         }
     }
 
@@ -248,7 +255,7 @@ impl RowMenu {
             self.close_to_mark(window, cx);
         } else {
             window.focus(&self.focus_handle, cx);
-            self.open_list(cx);
+            self.open_list(false, cx);
         }
     }
 
@@ -303,8 +310,9 @@ impl RowMenu {
         cx.notify();
     }
 
-    /// Builds the floating list of items, put under the mark and kept inside the window.
-    fn render_list(&self, menu_id: EntityId, cx: &mut Context<Self>) -> AnyElement {
+    /// Builds the floating list of items. While `open` is false it is only
+    /// fading out and takes nothing.
+    fn render_list(&self, menu_id: EntityId, open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = cx.theme().colors;
         let mut items = Vec::new();
         let mut previous_dangerous = false;
@@ -349,7 +357,7 @@ impl RowMenu {
                     .text_body()
                     .text_color(words)
                     .when(active, |this| this.bg(pick))
-                    .when(!item.disabled, |this| {
+                    .when(!item.disabled && open, |this| {
                         this.hover(move |style| style.bg(pick))
                             .cursor_pointer()
                             .on_hover(cx.listener(move |this, hovered, window, cx| {
@@ -364,10 +372,12 @@ impl RowMenu {
             );
         }
 
-        let list = div()
+        div()
             .id(("row-menu-list", menu_id))
             .occlude()
-            .on_mouse_down_out(cx.listener(Self::on_click_outside))
+            .when(open, |this| {
+                this.on_mouse_down_out(cx.listener(Self::on_click_outside))
+            })
             .flex()
             .flex_col()
             .min_w(px(MIN_LIST_WIDTH))
@@ -380,32 +390,7 @@ impl RowMenu {
             .shadow(vec![
                 BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
             ])
-            .children(items);
-
-        let (anchor, position, offset) = if self.upward {
-            (
-                Anchor::BottomLeft,
-                point(px(0.0), px(-MARK_SIZE)),
-                point(px(0.0), px(-UPWARD_GAP)),
-            )
-        } else {
-            (
-                Anchor::TopRight,
-                point(px(MARK_SIZE), px(0.0)),
-                point(px(0.0), px(LIST_GAP)),
-            )
-        };
-        deferred(
-            anchored()
-                .position_mode(AnchoredPositionMode::Local)
-                .anchor(anchor)
-                .position(position)
-                .offset(offset)
-                .snap_to_window_with_margin(px(WINDOW_MARGIN))
-                .child(list),
-        )
-        .with_priority(LIST_PRIORITY)
-        .into_any_element()
+            .children(items)
     }
 }
 
@@ -471,9 +456,50 @@ impl Render for RowMenu {
                 .size_full(),
             );
 
-        let mut wrapper = div().relative().flex_none().child(mark);
+        let mut leave = std::mem::take(&mut self.leave);
         if self.open {
-            wrapper = wrapper.child(self.render_list(menu_id, cx));
+            if !leave.is_open() {
+                leave.show(());
+            }
+        } else if leave.is_open() {
+            leave.close(cx);
+        }
+        let side = if self.upward {
+            Side::Above
+        } else {
+            Side::Below
+        };
+        let menu = leave.draw(("row-menu-leave", menu_id), side, |_, open| {
+            self.render_list(menu_id, open, cx)
+        });
+        self.leave = leave;
+        let mut wrapper = div().relative().flex_none().child(mark);
+        if let Some(menu) = menu {
+            let (anchor, position, offset) = if self.upward {
+                (
+                    Anchor::BottomLeft,
+                    point(px(0.0), px(-MARK_SIZE)),
+                    point(px(0.0), px(-UPWARD_GAP)),
+                )
+            } else {
+                (
+                    Anchor::TopRight,
+                    point(px(MARK_SIZE), px(0.0)),
+                    point(px(0.0), px(LIST_GAP)),
+                )
+            };
+            wrapper = wrapper.child(
+                deferred(
+                    anchored()
+                        .position_mode(AnchoredPositionMode::Local)
+                        .anchor(anchor)
+                        .position(position)
+                        .offset(offset)
+                        .snap_to_window_with_margin(px(WINDOW_MARGIN))
+                        .child(menu),
+                )
+                .with_priority(LIST_PRIORITY),
+            );
         }
         wrapper
     }
