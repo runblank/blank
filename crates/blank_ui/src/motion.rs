@@ -354,6 +354,16 @@ impl<T> Leave<T> {
         self.open
     }
 
+    /// The thing shown, while it is open.
+    pub fn get(&self) -> Option<&T> {
+        if self.open { self.value.as_ref() } else { None }
+    }
+
+    /// The thing shown, while it is open, to change in place.
+    pub fn get_mut(&mut self) -> Option<&mut T> {
+        if self.open { self.value.as_mut() } else { None }
+    }
+
     /// Whether the thing is still drawn only to fade out.
     pub fn is_leaving(&self) -> bool {
         self.value.is_some() && !self.open
