@@ -15,14 +15,16 @@ use blank_theme::ActiveTheme;
 use blank_ui::{
     BackLink, Button, HeaderScope, StepState, TextStyles, Toast, ToastEvent, ToastHolder,
     ToastTone, TopBar, TopBarBounds, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader,
-    WorkingRing, WorkingRingSize, ui_font_features,
+    WorkingRing, WorkingRingSize,
+    motion::{Appear, OPEN, QUICK, Side},
+    ui_font_features,
 };
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable,
-    FontWeight, Global, KeyDownEvent, Menu, MenuItem, PathPromptOptions, Pixels, Stateful,
-    StyleRefinement, Subscription, SystemMenuType, SystemNotification, Task, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowOptions, canvas, deferred, div, point, prelude::*, px,
-    relative, size,
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, ExternalPaths, FocusHandle,
+    Focusable, FontWeight, Global, KeyDownEvent, Menu, MenuItem, PathPromptOptions, Pixels,
+    Stateful, StyleRefinement, Subscription, SystemMenuType, SystemNotification, Task,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, canvas, deferred, div, point,
+    prelude::*, px, relative, size,
 };
 
 use crate::{
@@ -366,6 +368,13 @@ pub struct BlankWindow {
     cloud_plan_preview: Option<CloudPlan>,
     /// The move this window last answered the store about saving its open file for.
     pub(crate) move_checked: u64,
+    /// How the main screen now showing enters, and whether it stays still.
+    screen_side: Side,
+    screen_distance: f32,
+    screen_duration: Duration,
+    screen_skip: bool,
+    /// The width of the window when it was last drawn.
+    viewport_width: f32,
 }
 
 impl BlankWindow {
@@ -541,6 +550,11 @@ impl BlankWindow {
             cloud_opening_preview: None,
             cloud_plan_preview: None,
             move_checked: 0,
+            screen_side: Side::None,
+            screen_distance: 0.0,
+            screen_duration: QUICK,
+            screen_skip: true,
+            viewport_width: DEFAULT_WINDOW_WIDTH,
         }
     }
 
@@ -3755,8 +3769,33 @@ impl BlankWindow {
         }
     }
 
+    /// Makes the next screen that appears stand at rest.
+    fn screen_still(&mut self) {
+        self.screen_side = Side::None;
+        self.screen_distance = 0.0;
+        self.screen_duration = QUICK;
+        self.screen_skip = true;
+    }
+
+    /// Makes the next screen that appears fade in place.
+    fn screen_fade(&mut self, duration: Duration) {
+        self.screen_side = Side::None;
+        self.screen_distance = 0.0;
+        self.screen_duration = duration;
+        self.screen_skip = false;
+    }
+
+    /// Makes the next screen that appears fade and slide in from `side`.
+    fn screen_from(&mut self, side: Side, distance: f32, duration: Duration) {
+        self.screen_side = side;
+        self.screen_distance = distance;
+        self.screen_duration = duration;
+        self.screen_skip = false;
+    }
+
     /// Opens Today, one of the pages or one of the lists.
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
+        self.screen_still();
         self.settings = None;
         self.mail = None;
         self.upgrade = None;
@@ -4314,6 +4353,7 @@ impl BlankWindow {
     /// Opens a thing's sheet on top of what the window shows. `from_list` says it was
     /// opened from a row of a list.
     fn push_sheet(&mut self, at: SheetRef, from_list: bool, cx: &mut Context<Self>) {
+        self.screen_from(Side::Right, 20.0, OPEN);
         let back = self.back_title(cx);
         let view = cx.new(|cx| SheetView::new(back, cx));
         if from_list {
@@ -4393,8 +4433,16 @@ impl BlankWindow {
 
     /// Closes the sheet on top and shows what was under it. Does nothing without one.
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        if self.sheets.pop().is_none() {
+        let popped = self.sheets.last().map(|open| open.from_list);
+        let Some(from_list) = popped else {
             return;
+        };
+        self.sheets.pop();
+        let pane_closed = from_list
+            && matches!(self.current_place(), Place::List(_))
+            && self.viewport_width >= 1000.0;
+        if !pane_closed {
+            self.screen_from(Side::Left, 20.0, OPEN);
         }
         if !self.sheets.last().is_some_and(|open| open.from_list) {
             self.list
@@ -5253,6 +5301,7 @@ impl Focusable for BlankWindow {
 impl Render for BlankWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        self.viewport_width = f32::from(window.viewport_size().width);
         let mut root = self.root(cx);
         if self.sign_in_screen(cx).is_some() {
             return root.child(self.sign_in.clone()).into_any_element();
@@ -5604,6 +5653,172 @@ impl Render for BlankWindow {
         let bar_showing =
             first_run_step.is_none() && ai_allowed && !moving_open && !mail_open && !settings_open;
 
+        if first_run_showing {
+            self.screen_skip = true;
+        }
+        let screen_key = if first_run_showing {
+            ElementId::from("screen-first-run")
+        } else if pane_sheet.is_some() {
+            ElementId::from(match &place {
+                Place::Today => "place-today".to_string(),
+                Place::List(id) => format!("place-list:{id}"),
+                Place::Page(id) => format!("place-page:{id}"),
+            })
+        } else if let Some(open) = self.sheets.last() {
+            ElementId::from(("sheet-screen", open.view.entity_id()))
+        } else {
+            ElementId::from(match &place {
+                Place::Today => "place-today".to_string(),
+                Place::List(id) => format!("place-list:{id}"),
+                Place::Page(id) => format!("place-page:{id}"),
+            })
+        };
+        let mut screen = div().flex().flex_col().flex_1().min_h_0().min_w_0();
+        if first_run_showing {
+            screen = screen.child(self.first_run.clone().cached(first_run_style()));
+        } else if let Some(pane) = pane_sheet.clone() {
+            screen = screen.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_grow(1.5)
+                            .flex_shrink(1.0)
+                            .flex_basis(px(0.0))
+                            .min_h_0()
+                            .min_w_0()
+                            .child(header)
+                            .child(self.list.clone().cached(list_style())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_grow(1.0)
+                            .flex_shrink(1.0)
+                            .flex_basis(px(0.0))
+                            .min_h_0()
+                            .min_w_0()
+                            .border_l_1()
+                            .border_color(colors.line)
+                            .child(pane.cached(sheet_style())),
+                    ),
+            );
+        } else if let Some(open) = self.sheets.last() {
+            screen = screen.child(open.view.clone().cached(sheet_style()));
+        } else {
+            if !matches!(&place, Place::Today) {
+                screen = screen.child(header);
+            }
+            if active_list.is_some() {
+                screen = screen.child(self.list.clone().cached(list_style()));
+            } else if active_page {
+                screen = screen.child(self.page.clone().cached(page_style()));
+            } else if let Some(opening) = opening_screen {
+                screen = screen.child(opening);
+            } else {
+                match &phase {
+                    Some(Phase::Opening | Phase::Restarting) => {
+                        let widths = [1.0_f32, 0.84, 0.92, 0.70];
+                        screen = screen.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w_full()
+                                .gap(px(15.0))
+                                .pt(px(20.0))
+                                .px(px(26.0))
+                                .pb(px(22.0))
+                                .children(widths.into_iter().map(|share| {
+                                    div()
+                                        .flex_none()
+                                        .h(px(9.0))
+                                        .w(relative(share))
+                                        .rounded(px(3.0))
+                                        .bg(colors.bone)
+                                })),
+                        );
+                    }
+                    Some(Phase::Failed(reason)) => {
+                        screen = screen.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .pt(px(20.0))
+                                .px(px(26.0))
+                                .pb(px(22.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(7.0))
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .size(px(7.0))
+                                                .rounded(px(2.0))
+                                                .bg(colors.status_late),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_plan()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(colors.ink)
+                                                .child("Blank could not open your workspace."),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .mt(px(2.0))
+                                        .max_w(px(360.0))
+                                        .text_body()
+                                        .text_color(colors.soft)
+                                        .child(reason.clone()),
+                                ),
+                        );
+                    }
+                    _ if today_empty => {
+                        screen = screen.child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .items_center()
+                                .justify_center()
+                                .px(px(26.0))
+                                .child(
+                                    div()
+                                        .max_w(px(360.0))
+                                        .text_center()
+                                        .text_body()
+                                        .text_color(colors.soft)
+                                        .child(
+                                            "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve.",
+                                        ),
+                                ),
+                        );
+                    }
+                    _ => {
+                        screen = screen.child(
+                            self.today
+                                .clone()
+                                .cached(StyleRefinement::default().flex().flex_1().min_h_0()),
+                        );
+                    }
+                }
+            }
+        }
+        let screen_content = Appear::new(screen_key, screen)
+            .from(self.screen_side)
+            .distance(self.screen_distance)
+            .duration(self.screen_duration)
+            .skip(self.screen_skip || first_run_showing);
+
         root = root
             .child(top_bar)
             .child(
@@ -5634,150 +5849,9 @@ impl Render for BlankWindow {
                                     this.child(view.cached(file_style()))
                                 })
                             })
-                    .when(!settings_open && !mail_open && !file_open, |this| {
-                        if first_run_showing {
-                            this.child(self.first_run.clone().cached(first_run_style()))
-                        } else if let Some(pane) = pane_sheet {
-                            this.child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .flex_grow(1.5)
-                                            .flex_shrink(1.0)
-                                            .flex_basis(px(0.0))
-                                            .min_h_0()
-                                            .min_w_0()
-                                            .child(header)
-                                            .child(self.list.clone().cached(list_style())),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .flex_grow(1.0)
-                                            .flex_shrink(1.0)
-                                            .flex_basis(px(0.0))
-                                            .min_h_0()
-                                            .min_w_0()
-                                            .border_l_1()
-                                            .border_color(colors.line)
-                                            .child(pane.cached(sheet_style())),
-                                    ),
-                            )
-                        } else {
-                            this.when_some(self.sheets.last(), |this, open| {
-                                this.child(open.view.clone().cached(sheet_style()))
-                            })
-                            .when(self.sheets.is_empty(), |this| {
-                                this.when(!matches!(&place, Place::Today), |this| {
-                                    this.child(header)
-                                })
-                                .when(active_list.is_none() && !active_page, |this| {
-                                    if let Some(screen) = opening_screen {
-                                        return this.child(screen);
-                                    }
-                                    match &phase {
-                                    Some(Phase::Opening | Phase::Restarting) => {
-                                        let widths = [1.0_f32, 0.84, 0.92, 0.70];
-                                        this.child(
-                                            div()
-                                                .flex()
-                                                .flex_col()
-                                                .w_full()
-                                                .gap(px(15.0))
-                                                .pt(px(20.0))
-                                                .px(px(26.0))
-                                                .pb(px(22.0))
-                                                .children(widths.into_iter().map(|share| {
-                                                    div()
-                                                        .flex_none()
-                                                        .h(px(9.0))
-                                                        .w(relative(share))
-                                                        .rounded(px(3.0))
-                                                        .bg(colors.bone)
-                                                })),
-                                        )
-                                    }
-                                    Some(Phase::Failed(reason)) => this.child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .pt(px(20.0))
-                                            .px(px(26.0))
-                                            .pb(px(22.0))
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(7.0))
-                                                    .child(
-                                                        div()
-                                                            .flex_none()
-                                                            .size(px(7.0))
-                                                            .rounded(px(2.0))
-                                                            .bg(colors.status_late),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_plan()
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .text_color(colors.ink)
-                                                            .child(
-                                                                "Blank could not open your workspace.",
-                                                            ),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .mt(px(2.0))
-                                                    .max_w(px(360.0))
-                                                    .text_body()
-                                                    .text_color(colors.soft)
-                                                    .child(reason.clone()),
-                                            ),
-                                    ),
-                                    _ if today_empty => this.child(
-                                        div()
-                                            .flex()
-                                            .flex_1()
-                                            .items_center()
-                                            .justify_center()
-                                            .px(px(26.0))
-                                            .child(
-                                                div()
-                                                    .max_w(px(360.0))
-                                                    .text_center()
-                                                    .text_body()
-                                                    .text_color(colors.soft)
-                                                    .child(
-                                                        "Nothing is waiting. Paste an email, a note or a customer list below and Blank will prepare it for you to approve.",
-                                                    ),
-                                            ),
-                                    ),
-                                    _ => this.child(self.today.clone().cached(
-                                        StyleRefinement::default()
-                                            .flex()
-                                            .flex_1()
-                                            .min_h_0(),
-                                    )),
-                                    }
-                                })
-                                .when(active_list.is_some(), |this| {
-                                    this.child(self.list.clone().cached(list_style()))
-                                })
-                                .when(active_page, |this| {
-                                    this.child(self.page.clone().cached(page_style()))
-                                })
-                            })
-                        }
-                    }),
+                            .when(!settings_open && !mail_open && !file_open, |this| {
+                                this.child(screen_content)
+                            }),
                     )
                     .when(!first_run_showing, |this| {
                         this.child(
