@@ -6,12 +6,13 @@ use std::{
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    Anchor, AnchoredPositionMode, App, Bounds, BoxShadow, ClickEvent, Context, Entity,
+    Anchor, AnchoredPositionMode, App, Bounds, BoxShadow, ClickEvent, Context, Div, Entity,
     EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseDownEvent, Pixels,
-    Render, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions,
-    anchored, canvas, deferred, div, point, prelude::*, px, size, svg, uniform_list,
+    Render, ScrollStrategy, SharedString, Stateful, Subscription, UniformListScrollHandle, Window,
+    actions, anchored, canvas, deferred, div, point, prelude::*, px, size, svg, uniform_list,
 };
 
+use crate::motion::{Leave, QUICK, Side};
 use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL, CORNER_SMALL};
 use crate::{TextInput, TextInputEvent, TextStyles, icons};
 
@@ -93,6 +94,7 @@ pub struct PickList {
     field_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     search: Entity<TextInput>,
     search_handle: FocusHandle,
+    menu: Leave<()>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -157,6 +159,7 @@ impl PickList {
             field_bounds: Rc::new(RefCell::new(None)),
             search,
             search_handle,
+            menu: Leave::new().distance(4.0).appear(4.0, QUICK),
             _subscriptions: [search_events, self_blur, search_blur],
         }
     }
@@ -281,10 +284,19 @@ impl PickList {
         cx.notify();
     }
 
-    /// Opens the list under the field. Does nothing while disabled or already open.
+    /// Opens the list under the field without motion. Does nothing while disabled or already
+    /// open.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_with(window, cx, true);
+    }
+
+    /// Opens the list, standing still at once when `instant` is true.
+    fn open_with(&mut self, window: &mut Window, cx: &mut Context<Self>, instant: bool) {
         if self.disabled || self.open {
             return;
+        }
+        if instant {
+            self.menu.skip_next_appear();
         }
         self.open = true;
         let row = self.initial_highlight();
@@ -474,7 +486,7 @@ impl PickList {
         if self.open {
             self.close_without_pick(true, window, cx);
         } else {
-            self.open(window, cx);
+            self.open_with(window, cx, false);
         }
     }
 
@@ -514,7 +526,7 @@ impl PickList {
         } else if self.open {
             self.move_highlight(false, cx);
         } else {
-            self.open(window, cx);
+            self.open_with(window, cx, true);
         }
     }
 
@@ -547,7 +559,7 @@ impl PickList {
         } else if self.open {
             self.pick_highlighted(window, cx);
         } else {
-            self.open(window, cx);
+            self.open_with(window, cx, true);
         }
     }
 
@@ -556,7 +568,7 @@ impl PickList {
         if self.disabled {
             cx.propagate();
         } else if !self.open {
-            self.open(window, cx);
+            self.open_with(window, cx, true);
         }
     }
 
@@ -669,6 +681,172 @@ fn first_starting_with(words: &[&str], prefix: &str) -> Option<usize> {
     words
         .iter()
         .position(|words| words.to_lowercase().starts_with(&prefix))
+}
+
+impl PickList {
+    /// Which side of the field the open list has room on.
+    fn menu_side(&self, window: &Window) -> Side {
+        let rows = self.rows().len().clamp(1, VISIBLE_ROWS);
+        let height = rows as f32 * (ROW_HEIGHT + 8.0) + if self.searchable { 32.0 } else { 0.0 };
+        let fits_below = self.field_bounds.borrow().as_ref().is_none_or(|bounds| {
+            bounds.bottom() + px(4.0 + height) <= window.viewport_size().height
+        });
+        if fits_below { Side::Below } else { Side::Above }
+    }
+
+    /// Draws the open list under the field, or lets it fade away while `open` is false.
+    fn render_menu(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        open: bool,
+    ) -> Stateful<Div> {
+        let colors = cx.theme().colors;
+        let width = self
+            .field_bounds
+            .borrow()
+            .as_ref()
+            .map(|bounds| bounds.size.width.min(px(MAX_WIDTH)))
+            .filter(|width| *width > px(0.0))
+            .unwrap_or(px(240.0));
+        let rows = self.rows();
+        let visible = rows.len().clamp(1, VISIBLE_ROWS);
+        let viewport_height = px(visible as f32 * ROW_HEIGHT);
+        let mut menu = div()
+            .id(("pick-list-menu", cx.entity_id()))
+            .flex()
+            .flex_col()
+            .w(width)
+            .p(px(4.0))
+            .occlude()
+            .bg(colors.raise)
+            .border_1()
+            .border_color(colors.edge)
+            .rounded(px(CORNER_CONTAINER))
+            .shadow(vec![
+                BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
+            ])
+            .when(open, |this| {
+                this.on_mouse_down_out(cx.listener(Self::clicked_outside))
+            });
+        if self.searchable {
+            let search_focused = self.search_handle.is_focused(window);
+            let mut search_box = div()
+                .flex()
+                .items_center()
+                .h(px(28.0))
+                .mb(px(4.0))
+                .px(px(9.0))
+                .rounded(px(CORNER_CONTROL))
+                .border_1()
+                .border_color(if search_focused {
+                    colors.focus
+                } else {
+                    colors.edge
+                })
+                .bg(colors.field)
+                .child(self.search.clone());
+            if search_focused {
+                search_box = search_box.shadow(vec![
+                    BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+                ]);
+            }
+            menu = menu.child(search_box);
+        }
+        menu = menu.child(
+            uniform_list(
+                ("pick-list-rows", cx.entity_id()),
+                rows.len(),
+                cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                    let rows = this.rows();
+                    let selected = this.selected.clone();
+                    let highlighted = this.highlighted;
+                    let mut items = Vec::with_capacity(range.len());
+                    for index in range {
+                        let Some(row) = rows.get(index).copied() else {
+                            continue;
+                        };
+                        let is_highlighted = highlighted == Some(index);
+                        let words: SharedString = match row {
+                            Row::NoneChoice => this.none_label.clone().unwrap_or_default(),
+                            Row::Choice(choice) => this
+                                .choices
+                                .get(choice)
+                                .map(|choice| choice.label.clone())
+                                .unwrap_or_default(),
+                            Row::Quiet(words) => SharedString::from(words),
+                        };
+                        let is_chosen = match row {
+                            Row::Choice(choice) => this.choices.get(choice).is_some_and(|choice| {
+                                selected.as_ref().is_some_and(|key| &choice.key == key)
+                            }),
+                            _ => false,
+                        };
+
+                        let mut element = div()
+                            .id(("pick-list-row", index))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .w_full()
+                            .h(px(ROW_HEIGHT))
+                            .px(px(8.0))
+                            .rounded(px(CORNER_SMALL))
+                            .text_body();
+                        match row {
+                            Row::Quiet(_) => {
+                                element = element.text_color(colors.soft).child(words);
+                            }
+                            _ => {
+                                let words_color = if matches!(row, Row::NoneChoice) {
+                                    colors.soft
+                                } else {
+                                    colors.ink
+                                };
+                                if is_highlighted {
+                                    element = element.bg(colors.pick).text_color(words_color);
+                                } else {
+                                    element = element
+                                        .text_color(words_color)
+                                        .hover(move |style| style.bg(colors.pick));
+                                }
+                                element = element.child(
+                                    div()
+                                        .flex()
+                                        .flex_none()
+                                        .items_center()
+                                        .justify_center()
+                                        .size(px(14.0))
+                                        .when(is_chosen, |this| {
+                                            this.child(
+                                                svg()
+                                                    .data(icons::CHECK)
+                                                    .flex_none()
+                                                    .size(px(14.0))
+                                                    .text_color(colors.ink),
+                                            )
+                                        }),
+                                );
+                                element =
+                                    element.child(div().flex_1().min_w_0().truncate().child(words));
+                                if open {
+                                    element = element.cursor_pointer().on_click(cx.listener(
+                                        move |this, _, window, cx| this.pick_row(index, window, cx),
+                                    ));
+                                }
+                            }
+                        }
+                        items.push(element);
+                    }
+                    items
+                }),
+            )
+            .track_scroll(&self.list_scroll)
+            .h(viewport_height)
+            .w_full(),
+        );
+        menu
+    }
 }
 
 impl Render for PickList {
@@ -784,157 +962,30 @@ impl Render for PickList {
                 .size_full(),
             );
 
+        if self.open && self.scroll_to_highlight {
+            self.scroll_to_highlight = false;
+            if let Some(index) = self.highlighted {
+                self.list_scroll
+                    .scroll_to_item(index, ScrollStrategy::Nearest);
+            }
+        }
+        let mut menu_leave = std::mem::take(&mut self.menu);
         if self.open {
-            let width = self
-                .field_bounds
-                .borrow()
-                .as_ref()
-                .map(|bounds| bounds.size.width.min(px(MAX_WIDTH)))
-                .filter(|width| *width > px(0.0))
-                .unwrap_or(px(240.0));
-            let rows = self.rows();
-            if self.scroll_to_highlight {
-                self.scroll_to_highlight = false;
-                if let Some(index) = self.highlighted {
-                    self.list_scroll
-                        .scroll_to_item(index, ScrollStrategy::Nearest);
-                }
+            if !menu_leave.is_open() {
+                menu_leave.show(());
             }
-            let visible = rows.len().clamp(1, VISIBLE_ROWS);
-            let viewport_height = px(visible as f32 * ROW_HEIGHT);
-
-            let mut menu = div()
-                .id(("pick-list-menu", cx.entity_id()))
-                .flex()
-                .flex_col()
-                .w(width)
-                .p(px(4.0))
-                .occlude()
-                .bg(colors.raise)
-                .border_1()
-                .border_color(colors.edge)
-                .rounded(px(CORNER_CONTAINER))
-                .shadow(vec![
-                    BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
-                ])
-                .on_mouse_down_out(cx.listener(Self::clicked_outside));
-            if self.searchable {
-                let search_focused = self.search_handle.is_focused(window);
-                let mut search_box = div()
-                    .flex()
-                    .items_center()
-                    .h(px(28.0))
-                    .mb(px(4.0))
-                    .px(px(9.0))
-                    .rounded(px(CORNER_CONTROL))
-                    .border_1()
-                    .border_color(if search_focused {
-                        colors.focus
-                    } else {
-                        colors.edge
-                    })
-                    .bg(colors.field)
-                    .child(self.search.clone());
-                if search_focused {
-                    search_box = search_box.shadow(vec![
-                        BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
-                    ]);
-                }
-                menu = menu.child(search_box);
-            }
-            menu = menu.child(
-                uniform_list(
-                    ("pick-list-rows", cx.entity_id()),
-                    rows.len(),
-                    cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                        let rows = this.rows();
-                        let selected = this.selected.clone();
-                        let highlighted = this.highlighted;
-                        let mut items = Vec::with_capacity(range.len());
-                        for index in range {
-                            let Some(row) = rows.get(index).copied() else {
-                                continue;
-                            };
-                            let is_highlighted = highlighted == Some(index);
-                            let words: SharedString = match row {
-                                Row::NoneChoice => this.none_label.clone().unwrap_or_default(),
-                                Row::Choice(choice) => this
-                                    .choices
-                                    .get(choice)
-                                    .map(|choice| choice.label.clone())
-                                    .unwrap_or_default(),
-                                Row::Quiet(words) => SharedString::from(words),
-                            };
-                            let is_chosen = match row {
-                                Row::Choice(choice) => {
-                                    this.choices.get(choice).is_some_and(|choice| {
-                                        selected.as_ref().is_some_and(|key| &choice.key == key)
-                                    })
-                                }
-                                _ => false,
-                            };
-
-                            let mut element = div()
-                                .id(("pick-list-row", index))
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .w_full()
-                                .h(px(ROW_HEIGHT))
-                                .px(px(8.0))
-                                .rounded(px(CORNER_SMALL))
-                                .text_body();
-                            match row {
-                                Row::Quiet(_) => {
-                                    element = element.text_color(colors.soft).child(words);
-                                }
-                                _ => {
-                                    let words_color = if matches!(row, Row::NoneChoice) {
-                                        colors.soft
-                                    } else {
-                                        colors.ink
-                                    };
-                                    if is_highlighted {
-                                        element = element.bg(colors.pick).text_color(words_color);
-                                    } else {
-                                        element = element
-                                            .text_color(words_color)
-                                            .hover(move |style| style.bg(colors.pick));
-                                    }
-                                    element = element.child(
-                                        div()
-                                            .flex()
-                                            .flex_none()
-                                            .items_center()
-                                            .justify_center()
-                                            .size(px(14.0))
-                                            .when(is_chosen, |this| {
-                                                this.child(
-                                                    svg()
-                                                        .data(icons::CHECK)
-                                                        .flex_none()
-                                                        .size(px(14.0))
-                                                        .text_color(colors.ink),
-                                                )
-                                            }),
-                                    );
-                                    element = element
-                                        .child(div().flex_1().min_w_0().truncate().child(words));
-                                    element = element.cursor_pointer().on_click(cx.listener(
-                                        move |this, _, window, cx| this.pick_row(index, window, cx),
-                                    ));
-                                }
-                            }
-                            items.push(element);
-                        }
-                        items
-                    }),
-                )
-                .track_scroll(&self.list_scroll)
-                .h(viewport_height)
-                .w_full(),
-            );
-
+        } else if menu_leave.is_open() {
+            menu_leave.close(cx);
+        }
+        let side = self.menu_side(window);
+        let popup = {
+            let this = &*self;
+            menu_leave.draw(("pick-list-leave", cx.entity_id()), side, |_, open| {
+                this.render_menu(window, cx, open)
+            })
+        };
+        self.menu = menu_leave;
+        if let Some(popup) = popup {
             root = root.child(
                 deferred(
                     anchored()
@@ -949,12 +1000,11 @@ impl Render for PickList {
                         .position_mode(AnchoredPositionMode::Local)
                         .offset(point(px(0.0), px(4.0)))
                         .snap_to_window()
-                        .child(menu),
+                        .child(popup),
                 )
                 .with_priority(1),
             );
         }
-
         root
     }
 }
