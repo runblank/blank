@@ -331,9 +331,7 @@ fn row_key_hash(key: &Json) -> Option<u64> {
 
 /// Whether every row of `page` has a key that can tell it apart.
 fn page_keyed(page: &ListPage) -> bool {
-    page.row_keys.len() == page.rows.len()
-        && !page.row_keys.is_empty()
-        && !page.row_keys.iter().any(Json::is_null)
+    page.row_keys.len() == page.rows.len() && !page.row_keys.iter().any(Json::is_null)
 }
 
 /// The rows of `count` that fall in the sight of a list scrolled to `offset_y`.
@@ -2725,7 +2723,12 @@ impl Render for ListView {
                                 .mx(px(PAGE_EDGE - 6.0))
                                 .mt(px(8.0))
                                 .mb(px(7.0))
-                                .child(form),
+                                .child(
+                                    motion::Appear::new("list-form-appear", div().child(form))
+                                        .from(motion::Side::Above)
+                                        .distance(6.0)
+                                        .duration(motion::OPEN),
+                                ),
                         )
                         .child(body);
                 }
@@ -2744,7 +2747,12 @@ impl Render for ListView {
                         .mx(px(PAGE_EDGE - 6.0))
                         .mt(px(8.0))
                         .mb(px(7.0))
-                        .child(form),
+                        .child(
+                            motion::Appear::new("list-form-appear", div().child(form))
+                                .from(motion::Side::Above)
+                                .distance(6.0)
+                                .duration(motion::OPEN),
+                        ),
                 );
             }
             if can_add {
