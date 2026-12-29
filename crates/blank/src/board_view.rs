@@ -1471,6 +1471,7 @@ impl Render for BoardView {
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .size_full()
             .child(self.render_title(cx));
 
         if self.columns.is_empty() {

@@ -1931,6 +1931,7 @@ impl Render for CalendarView {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .size_full()
             .key_context("Calendar")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_left))

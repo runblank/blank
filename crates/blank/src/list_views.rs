@@ -12,7 +12,7 @@ use blank_ui::{
 };
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels, Point,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    SharedString, StyleRefinement, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::actions::OpenRow;
@@ -24,6 +24,16 @@ use super::{ChangeOutcome, ListEvent, ListNotice, ListView, PAGE_EDGE, ROW_EDGE}
 
 #[path = "list_calendar.rs"]
 mod list_calendar;
+
+/// How a board, calendar or week takes the room its parent gives it.
+fn view_style() -> StyleRefinement {
+    StyleRefinement::default()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+}
 
 /// How narrow a window is before the switch shows only its icons.
 const NARROW_VIEW_WIDTH: f32 = 1000.0;
@@ -1589,7 +1599,7 @@ impl ListView {
                             .min_h_0()
                             // The board part keeps room for a title; a list's board has none.
                             .mt(px(-32.0))
-                            .child(view),
+                            .child(view.cached(view_style())),
                     ),
             );
         }
@@ -1630,13 +1640,13 @@ impl ListView {
             view.update(cx, |view, cx| {
                 view.set_heading_switch(Some(switch.clone().into()), cx)
             });
-            view.into_any_element()
+            view.cached(view_style()).into_any_element()
         } else {
             let view = self.ensure_week_view(window, cx);
             view.update(cx, |view, cx| {
                 view.set_heading_switch(Some(switch.clone().into()), cx)
             });
-            view.into_any_element()
+            view.cached(view_style()).into_any_element()
         };
         body = body.child(
             div()

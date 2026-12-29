@@ -3,8 +3,8 @@
 use blank_core::{Json, JsonMap, Origin, TimelinePage};
 use blank_ui::ToastTone;
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable, Pixels, Point, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Entity, Focusable, Pixels, Point, StyleRefinement, Subscription,
+    Window, div, prelude::*, px,
 };
 
 use crate::days::{day_from_days, day_text, days_from_civil, parse_day};
@@ -106,6 +106,16 @@ fn timeline_bars(page: &TimelinePage) -> Vec<TimelineBar> {
             opens: row.opens.clone(),
         })
         .collect()
+}
+
+/// How a timeline takes the room its parent gives it.
+fn timeline_style() -> StyleRefinement {
+    StyleRefinement::default()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
 }
 
 impl ListView {
@@ -799,7 +809,14 @@ impl ListView {
                 .min_h_0()
                 .px(px(ROW_EDGE))
                 .pb(px(8.0))
-                .child(div().flex().flex_col().flex_1().min_h_0().child(view)),
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .child(view.cached(timeline_style())),
+                ),
         );
         if can_add && self.form.is_none() {
             body = body.child(self.board_new_row(cx));

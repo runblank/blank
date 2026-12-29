@@ -10,7 +10,7 @@ use blank_ui::{
 };
 use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, IntoElement, Pixels, Render, ScrollHandle,
-    Subscription, Window, div, point, prelude::*, px, relative,
+    StyleRefinement, Subscription, Window, div, point, prelude::*, px, relative,
 };
 
 use crate::{
@@ -20,6 +20,16 @@ use crate::{
     page_chart::chart_block,
     page_timeline::{PageTimeline, show_timelines},
 };
+
+/// How a board, calendar or timeline block takes the room its frame gives it.
+fn block_style() -> StyleRefinement {
+    StyleRefinement::default()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+}
 
 /// The space between two rows and between two blocks of a row.
 const GAP: f32 = 16.0;
@@ -851,21 +861,27 @@ fn block_cell(
         Block::Board { .. } => {
             let height = height.unwrap_or(BOARD_BLOCK_HEIGHT);
             match board {
-                Some(board) => frame(board.clone()).h(px(height)).into_any_element(),
+                Some(board) => frame(board.clone().cached(block_style()))
+                    .h(px(height))
+                    .into_any_element(),
                 None => frame(div()).h(px(height)).into_any_element(),
             }
         }
         Block::Calendar { .. } => {
             let height = height.unwrap_or(CALENDAR_BLOCK_HEIGHT);
             match calendar {
-                Some(calendar) => frame(calendar.clone()).h(px(height)).into_any_element(),
+                Some(calendar) => frame(calendar.clone().cached(block_style()))
+                    .h(px(height))
+                    .into_any_element(),
                 None => frame(div()).h(px(height)).into_any_element(),
             }
         }
         Block::Timeline { .. } => {
             let height = height.unwrap_or(CALENDAR_BLOCK_HEIGHT);
             match timeline {
-                Some(timeline) => frame(timeline.clone()).h(px(height)).into_any_element(),
+                Some(timeline) => frame(timeline.clone().cached(block_style()))
+                    .h(px(height))
+                    .into_any_element(),
                 None => frame(div()).h(px(height)).into_any_element(),
             }
         }

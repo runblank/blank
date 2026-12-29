@@ -1965,6 +1965,7 @@ impl Render for WeekView {
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .size_full()
             .child(heading)
             .child(heads)
             .child(all_day)

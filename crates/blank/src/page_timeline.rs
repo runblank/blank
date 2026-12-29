@@ -4,14 +4,24 @@ use blank_core::{Block, Open, Page, SheetRef};
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use gpui::{
-    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Window, div,
-    prelude::*, px,
+    Context, Entity, IntoElement, ParentElement, Render, StyleRefinement, Styled, Subscription,
+    Window, div, prelude::*, px,
 };
 
 use crate::{
     page::{PageEvent, PageView},
     timeline_view::{TimelineBar, TimelineEvent, TimelineView},
 };
+
+/// How the timeline part takes the room its block gives it.
+fn timeline_style() -> StyleRefinement {
+    StyleRefinement::default()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+}
 
 /// One timeline block of a page: its title over the timeline part.
 pub struct PageTimeline {
@@ -95,7 +105,7 @@ impl Render for PageTimeline {
                     .text_color(colors.ink)
                     .child(self.title.clone()),
             )
-            .child(self.view.clone())
+            .child(self.view.clone().cached(timeline_style()))
     }
 }
 
