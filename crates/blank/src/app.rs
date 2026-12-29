@@ -3228,7 +3228,7 @@ impl BlankWindow {
             }
             SettingsEvent::ChooseLook(mode) => {
                 let mode = *mode;
-                blank_theme::Theme::set_mode(cx, mode);
+                blank_theme::Theme::blend_to(cx, mode);
                 match crate::store::state_folder() {
                     Some(folder) => {
                         if let Err(error) = blank_theme::write_look(&folder, mode) {

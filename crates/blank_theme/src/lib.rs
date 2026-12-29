@@ -1,8 +1,9 @@
 //! Semantic design tokens and Light/Dark theme state for `blank`.
 
+use std::time::{Duration, Instant};
 use std::{fs, io, path::Path};
 
-use gpui::{App, Global, Hsla, WindowAppearance, rgb, rgba};
+use gpui::{App, Global, Hsla, Rgba, WindowAppearance, rgb, rgba};
 
 /// The name of the file in the workspace's state folder that keeps the look of the window.
 pub const LOOK_FILE: &str = "look";
@@ -343,6 +344,144 @@ impl ThemeColors {
             ThemeMode::Dark => Self::dark(),
         }
     }
+
+    /// The colours between two palettes, at `share` from `from` to `to`.
+    pub fn mix(from: &Self, to: &Self, share: f32) -> Self {
+        macro_rules! mixed {
+            ($($field:ident),* $(,)?) => {
+                ThemeColors {
+                    $($field: mix_color(from.$field, to.$field, share),)*
+                    chart: std::array::from_fn(|index| {
+                        mix_color(from.chart[index], to.chart[index], share)
+                    }),
+                }
+            };
+        }
+        mixed!(
+            ink,
+            bg,
+            raise,
+            field,
+            tile,
+            btn,
+            btn_over,
+            btn_down,
+            hover,
+            band,
+            shut,
+            fill,
+            bone,
+            line,
+            edge,
+            mark,
+            edge_over,
+            shade,
+            scrim,
+            soft,
+            soft_on,
+            hint,
+            on,
+            off,
+            off_line,
+            off_fill,
+            off_ink,
+            main,
+            on_main,
+            over,
+            down,
+            pick,
+            pick_line,
+            focus,
+            halo,
+            wait,
+            wait_line,
+            wait_fill,
+            wait_mark,
+            bad,
+            bad_fill,
+            bad_down,
+            bad_line,
+            status_new,
+            status_talk,
+            status_sent,
+            status_ok,
+            status_late,
+            now,
+            then,
+            past,
+            mid,
+            on_mid,
+            slot,
+            knob,
+            tag,
+            key,
+            sign_in_top,
+            sign_in_bottom,
+            sign_in_shade,
+            sign_in_shade_near,
+        )
+    }
+}
+
+/// Mixes two colours in straight RGB over `share` from `from` to `to`.
+fn mix_color(from: Hsla, to: Hsla, share: f32) -> Hsla {
+    if share <= 0.0 {
+        return from;
+    }
+    if share >= 1.0 {
+        return to;
+    }
+    let a = Rgba::from(from);
+    let b = Rgba::from(to);
+    Hsla::from(Rgba {
+        r: a.r + (b.r - a.r) * share,
+        g: a.g + (b.g - a.g) * share,
+        b: a.b + (b.b - a.b) * share,
+        a: a.a + (b.a - a.a) * share,
+    })
+}
+
+/// How long the colours take to mix from one look to the other.
+const LOOK_MIX: Duration = Duration::from_millis(120);
+
+/// A change of look in progress, so a new choice takes over from where the
+/// colours are shown and an older one stops.
+#[derive(Clone, Copy)]
+struct LookMix {
+    generation: u64,
+    from: ThemeColors,
+    to: ThemeColors,
+    target: ThemeMode,
+    start: Instant,
+}
+
+impl Global for LookMix {}
+
+/// The curve the look change follows: quick at the start, soft at the end.
+fn ease_look(progress: f32) -> f32 {
+    let target = progress.clamp(0.0, 1.0);
+    if target <= 0.0 {
+        return 0.0;
+    }
+    if target >= 1.0 {
+        return 1.0;
+    }
+    let cubic = |t: f32, first: f32, second: f32| {
+        let from_end = 1.0 - t;
+        3.0 * from_end * from_end * t * first + 3.0 * from_end * t * t * second + t * t * t
+    };
+    let mut low = 0.0_f32;
+    let mut high = 1.0_f32;
+    let mut t = target;
+    for _ in 0..20 {
+        t = (low + high) * 0.5;
+        if cubic(t, 0.23, 0.32) < target {
+            low = t;
+        } else {
+            high = t;
+        }
+    }
+    cubic(t, 1.0, 1.0)
 }
 
 /// Global GPUI theme state.
@@ -381,9 +520,85 @@ impl Theme {
     /// Switches every window between light and dark, with the native window chrome and title
     /// bar that match, and redraws them all.
     pub fn set_mode(cx: &mut App, mode: ThemeMode) {
+        let colors = Self::for_mode(mode).colors;
+        let generation = cx
+            .try_global::<LookMix>()
+            .map(|mix| mix.generation.wrapping_add(1))
+            .unwrap_or(1);
+        cx.set_global(LookMix {
+            generation,
+            from: colors,
+            to: colors,
+            target: mode,
+            start: Instant::now(),
+        });
         cx.set_global(Self::for_mode(mode));
         cx.set_window_appearance(Some(mode.appearance()));
         cx.refresh_windows();
+    }
+
+    /// Switches every window from one look to the other, mixing the two palettes
+    /// over a short moment so the whole window changes together.
+    pub fn blend_to(cx: &mut App, mode: ThemeMode) {
+        if cx.theme().mode == mode {
+            return;
+        }
+        let from = cx.theme().colors;
+        let to = Self::for_mode(mode).colors;
+        cx.set_window_appearance(Some(mode.appearance()));
+        if cx.reduce_motion() || LOOK_MIX.is_zero() {
+            Self::set_mode(cx, mode);
+            return;
+        }
+        let generation = cx
+            .try_global::<LookMix>()
+            .map(|mix| mix.generation.wrapping_add(1))
+            .unwrap_or(1);
+        cx.set_global(LookMix {
+            generation,
+            from,
+            to,
+            target: mode,
+            start: Instant::now(),
+        });
+        cx.set_global(Self { mode, colors: from });
+        cx.refresh_windows();
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let keep_going = cx.update(|cx| {
+                    let Some(mix) = cx.try_global::<LookMix>().copied() else {
+                        return false;
+                    };
+                    if mix.generation != generation {
+                        return false;
+                    }
+                    let elapsed = mix.start.elapsed();
+                    let share = if elapsed >= LOOK_MIX {
+                        1.0
+                    } else {
+                        ease_look(elapsed.as_secs_f32() / LOOK_MIX.as_secs_f32())
+                    };
+                    let colors = if share >= 1.0 {
+                        mix.to
+                    } else {
+                        ThemeColors::mix(&mix.from, &mix.to, share)
+                    };
+                    cx.set_global(Self {
+                        mode: mix.target,
+                        colors,
+                    });
+                    cx.refresh_windows();
+                    share < 1.0
+                });
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 }
 
