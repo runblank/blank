@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell as StateCell, RefCell},
     collections::HashMap,
+    hash::{Hash, Hasher},
     rc::Rc,
     time::Duration,
 };
@@ -22,15 +23,17 @@ use blank_core::{
 };
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
+use blank_ui::motion;
 use blank_ui::{
     Button, EmptyState, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, Scrollbar, TextInput,
     TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone, icons, sizes,
 };
 use gpui::{
-    AnyElement, Bounds, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, ListHorizontalSizingBehavior, MouseExitEvent, MouseMoveEvent, Pixels, Point,
-    Render, ScrollEvent, ScrollHandle, ScrollStrategy, Subscription, Task, UniformListScrollHandle,
-    WeakEntity, Window, canvas, div, point, prelude::*, px, relative, svg, uniform_list,
+    AnyElement, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, ListHorizontalSizingBehavior, MouseExitEvent, MouseMoveEvent, Pixels,
+    Point, Render, ScrollEvent, ScrollHandle, ScrollStrategy, Subscription, Task,
+    UniformListScrollHandle, WeakEntity, Window, canvas, div, point, prelude::*, px, relative, svg,
+    uniform_list,
 };
 
 use crate::{
@@ -191,6 +194,27 @@ impl ChangeOutcome {
     }
 }
 
+/// What the list's rows are doing in the shared glide space.
+#[derive(Default)]
+struct RowsMotion {
+    /// The space rows glide in.
+    space: motion::GlideSpace,
+    /// Whether the rows shown now have stable keys to glide by.
+    keyed: bool,
+    /// Whether the next drawing puts every row straight at its place.
+    snap: bool,
+}
+
+/// The stable number of a row's own key, or `None` when it has none.
+fn row_key_hash(key: &Json) -> Option<u64> {
+    if key.is_null() {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    Some(hasher.finish())
+}
+
 /// One list's rows under its column names.
 pub struct ListView {
     /// The id of the list this view shows, so changes name it as their origin.
@@ -266,6 +290,8 @@ pub struct ListView {
     picked_row: Option<usize>,
     /// The switch between the list's views and the board it shows.
     views: list_views::ListViewState,
+    /// How the rows move and settle.
+    rows_motion: RowsMotion,
 }
 
 impl Default for ListView {
@@ -309,6 +335,7 @@ impl Default for ListView {
             cursor: None,
             picked_row: None,
             views: list_views::ListViewState::default(),
+            rows_motion: RowsMotion::default(),
         }
     }
 }
@@ -881,6 +908,9 @@ impl ListView {
         self.picked_row = self.picked_row.filter(|&row| row < page.rows.len());
         self.matching.set(page.matching);
         self.page = Some(page);
+        self.rows_motion.keyed = self.page.as_ref().is_some_and(|page| {
+            !page.row_keys.is_empty() && page.row_keys.len() == page.rows.len()
+        });
         self.problem = None;
         self.sync_views_after_show();
         self.reload_calendar(cx);
@@ -1575,12 +1605,22 @@ impl ListView {
     fn render_row(
         &self,
         row_index: usize,
+        snap: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
         let Some(page) = self.page.as_ref() else {
             return div().into_any_element();
+        };
+        let key_hash = self
+            .rows_motion
+            .keyed
+            .then(|| page.row_keys.get(row_index).and_then(row_key_hash))
+            .flatten();
+        let row_id: ElementId = match key_hash {
+            Some(hash) => ("list-row-key", hash).into(),
+            None => ("list-row", row_index).into(),
         };
         let list_width = self.list_room_width(window);
         let geometry = self.table_geometry(page, list_width);
@@ -1621,7 +1661,7 @@ impl ListView {
         let last = row_index + 1 >= page.rows.len();
         let line = !last && !active && !next_active;
         let mut element = div()
-            .id(("list-row", row_index))
+            .id(row_id)
             .relative()
             .w(px(geometry.table_width))
             .flex()
@@ -1775,7 +1815,16 @@ impl ListView {
                     .child(menu),
             );
         }
-        element.into_any_element()
+        if let Some(hash) = key_hash {
+            self.rows_motion
+                .space
+                .glide(("list-row-glide", hash), element)
+                .ground(colors.bg)
+                .skip(snap)
+                .into_any_element()
+        } else {
+            element.into_any_element()
+        }
     }
 }
 
@@ -2101,6 +2150,7 @@ impl ListView {
 impl Render for ListView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let snap = std::mem::take(&mut self.rows_motion.snap);
         let mut root = div()
             .flex()
             .flex_col()
@@ -2413,7 +2463,7 @@ impl Render for ListView {
                 .flex_none()
                 .w(px(geometry.table_width));
             for row_index in 0..count {
-                rows = rows.child(self.render_row(row_index, window, cx));
+                rows = rows.child(self.render_row(row_index, snap, window, cx));
             }
             let body = div()
                 .id("list-rows-form")
@@ -2456,7 +2506,7 @@ impl Render for ListView {
         let rows = uniform_list(
             "list-rows",
             row_count,
-            cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
+            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                 let colors = cx.theme().colors;
                 let Some(page) = this.page.as_ref() else {
                     return Vec::new();
@@ -2517,7 +2567,7 @@ impl Render for ListView {
                             }
                             return new_row.into_any_element();
                         }
-                        this.render_row(row_index, window, cx)
+                        this.render_row(row_index, snap, window, cx)
                     })
                     .collect::<Vec<_>>()
             }),
@@ -2530,6 +2580,7 @@ impl Render for ListView {
 
         let tracker = self.pointer_tracker(cx);
         let scroll = self.scroll.0.borrow().base_handle.clone();
+        let rows = self.rows_motion.space.frame(scroll.offset(), rows);
         root.child(header)
             .child(
                 div()
