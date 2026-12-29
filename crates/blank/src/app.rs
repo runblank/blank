@@ -244,17 +244,17 @@ pub struct BlankWindow {
     list_notices: Option<Subscription>,
     /// The open sheets. The last one is on top.
     sheets: Vec<OpenSheet>,
-    /// Settings, when it is open over what the window shows.
-    settings: Option<ShownSettings>,
-    /// The mailbox, when it is open as a view of its own.
-    mail: Option<ShownMail>,
+    /// Settings, while open over what the window shows or fading away.
+    settings: Leave<ShownSettings>,
+    /// The mailbox, while open as a view of its own or fading away.
+    mail: Leave<ShownMail>,
     /// The writing window that floats at the bottom right over every view.
     mail_write: Entity<MailWriteView>,
     _mail_write_events: Subscription,
     /// The mailbox a window without a store shows, for pictures.
     mail_preview: Option<Mailbox>,
-    /// The upgrade page, when it is open over Settings.
-    upgrade: Option<ShownUpgrade>,
+    /// The upgrade page, while open over Settings or fading away.
+    upgrade: Leave<ShownUpgrade>,
     /// The moving screen, when it is open over everything else.
     moving: Option<ShownMoving>,
     /// The prices for Cloud, once the service has given them.
@@ -381,6 +381,8 @@ pub struct BlankWindow {
     pane_opening: bool,
     /// Whether the pane that just closed is still fading over the list.
     pane_leaving: bool,
+    /// Whether the window should take the keys back on the next drawing.
+    refocus_window: bool,
 }
 
 impl BlankWindow {
@@ -493,12 +495,12 @@ impl BlankWindow {
             list_matching,
             list_notices: None,
             sheets: Vec::new(),
-            settings: None,
-            mail: None,
+            settings: Leave::new().appearing(Side::Below, 8.0, OPEN),
+            mail: Leave::new().appearing(Side::Below, 8.0, OPEN),
             mail_write,
             _mail_write_events: mail_write_events,
             mail_preview: None,
-            upgrade: None,
+            upgrade: Leave::new().appearing(Side::Below, 8.0, OPEN),
             moving: None,
             prices: None,
             upgrade_seats: None,
@@ -564,6 +566,7 @@ impl BlankWindow {
             pane_leave: Leave::new().distance(16.0).appear(24.0, OPEN),
             pane_opening: false,
             pane_leaving: false,
+            refocus_window: false,
         }
     }
 
@@ -593,7 +596,9 @@ impl BlankWindow {
             Some(prices) if self.prices != Some(prices) => self.set_prices(prices, cx),
             None if self.prices.is_some() => {
                 self.prices = None;
-                self.upgrade = None;
+                if self.upgrade.is_open() {
+                    self.upgrade.close(cx);
+                }
                 self.refresh_settings(cx);
                 cx.notify();
             }
@@ -606,11 +611,15 @@ impl BlankWindow {
         self.place = Place::Today;
         self.workspace = Workspace::default();
         self.sheets.clear();
-        if self.copy_origin.is_none() {
-            self.settings = None;
+        if self.copy_origin.is_none() && self.settings.is_open() {
+            self.settings.close(cx);
         }
-        self.mail = None;
-        self.upgrade = None;
+        if self.mail.is_open() {
+            self.mail.close(cx);
+        }
+        if self.upgrade.is_open() {
+            self.upgrade.close(cx);
+        }
         self.file = None;
         self.file_work = None;
         self.file_work_active = false;
@@ -824,7 +833,7 @@ impl BlankWindow {
             self.waiting_copy = Some(path);
             self.copy_origin = Some(origin);
             self.settings_problem = None;
-            if self.settings.is_none() {
+            if !self.settings.is_open() {
                 self.open_settings_on(Some(SettingsPart::Data), cx);
             }
             self.refresh_settings(cx);
@@ -844,7 +853,7 @@ impl BlankWindow {
                 view.update(cx, |view, cx| view.set_copy(CopyDisplay::Opening, cx));
             }
         } else {
-            if self.settings.is_none() {
+            if !self.settings.is_open() {
                 self.open_settings_on(Some(SettingsPart::Data), cx);
             }
             self.refresh_settings(cx);
@@ -1017,7 +1026,7 @@ impl BlankWindow {
                 }
                 CopyOrigin::SettingsOpen | CopyOrigin::Outside => {
                     self.settings_problem = Some(problem);
-                    if self.settings.is_none() {
+                    if !self.settings.is_open() {
                         self.open_settings_on(Some(SettingsPart::Data), cx);
                     }
                     self.refresh_settings(cx);
@@ -1254,7 +1263,7 @@ impl BlankWindow {
                 cx.dismiss_system_notification(attention::NOTIFICATION_TAG)
                     .detach();
                 if let Some(store) = this.store.clone() {
-                    let settings_open = this.settings.is_some();
+                    let settings_open = this.settings.is_open();
                     store.update(cx, |store, cx| {
                         store.came_to_front(cx);
                         if settings_open {
@@ -1586,9 +1595,15 @@ impl BlankWindow {
             }
             return;
         };
-        self.settings = None;
-        self.mail = None;
-        self.upgrade = None;
+        if self.settings.is_open() {
+            self.settings.close(cx);
+        }
+        if self.mail.is_open() {
+            self.mail.close(cx);
+        }
+        if self.upgrade.is_open() {
+            self.upgrade.close(cx);
+        }
         self.close_file(cx);
         if self.sign_in.read(cx).screen() != &screen {
             self.sign_in.update(cx, |view, cx| view.show(screen, cx));
@@ -2047,7 +2062,7 @@ impl BlankWindow {
 
     /// Gives the open Settings view the values from the store again.
     fn refresh_settings(&mut self, cx: &mut Context<Self>) {
-        if self.settings.is_none() {
+        if !self.settings.is_open() {
             return;
         }
         let values = self.settings_values(cx);
@@ -2055,7 +2070,7 @@ impl BlankWindow {
             .store
             .as_ref()
             .map(|store| store.read(cx).cloud_snapshot());
-        if let Some(open) = &self.settings {
+        if let Some(open) = self.settings.get() {
             open.view.update(cx, |view, cx| view.show(values, cx));
             let mailbox = self
                 .store
@@ -2090,7 +2105,7 @@ impl BlankWindow {
         }
         let needs_settings = self
             .settings
-            .as_ref()
+            .get()
             .is_some_and(|open| open.view.read(cx).needs_settings());
         if needs_settings {
             self.load_settings(cx);
@@ -2100,7 +2115,7 @@ impl BlankWindow {
     /// Asks the store for the AI's model and effort choices and gives them to the open
     /// Settings view.
     fn load_settings(&mut self, cx: &mut Context<Self>) {
-        let Some(open) = &self.settings else {
+        let Some(open) = self.settings.get() else {
             return;
         };
         if !open.view.read(cx).needs_settings() {
@@ -2150,12 +2165,14 @@ impl BlankWindow {
     /// Opens Settings over what the window shows, on `part` when something asked for it.
     /// Does nothing while Settings is open.
     pub fn open_settings_on(&mut self, part: Option<SettingsPart>, cx: &mut Context<Self>) {
-        if self.settings.is_some() || self.moving.is_some() || self.sign_in_screen(cx).is_some() {
+        if self.settings.is_open() || self.moving.is_some() || self.sign_in_screen(cx).is_some() {
             return;
         }
         tracing::info!("settings opened");
         let part = part.or_else(|| self.notice_needed(cx).then_some(SettingsPart::Ai));
-        self.mail = None;
+        if self.mail.is_open() {
+            self.mail.close(cx);
+        }
         if let Some(store) = &self.store {
             store.update(cx, |store, cx| {
                 store.look_again(cx);
@@ -2175,7 +2192,7 @@ impl BlankWindow {
         let events = cx.subscribe(&view, |this, _, event: &SettingsEvent, cx| {
             this.settings_event(event, cx);
         });
-        self.settings = Some(ShownSettings {
+        self.settings.show(ShownSettings {
             view,
             _events: events,
         });
@@ -2189,20 +2206,29 @@ impl BlankWindow {
         if let Some(store) = &self.store {
             store.update(cx, |store, cx| store.cancel_payment_wait(cx));
         }
-        self.upgrade = None;
-        if self.settings.take().is_some() {
-            cx.notify();
+        if self.upgrade.is_open() {
+            self.upgrade.close(cx);
+        }
+        if self.settings.is_open() {
+            self.settings.close(cx);
+            self.screen_still();
+            self.skip_hidden_pane();
+            self.refocus_window = true;
         }
     }
 
     /// Opens the mailbox as a view of its own. Does nothing while it is open or while
     /// another screen holds the window.
     pub fn open_mail(&mut self, cx: &mut Context<Self>) {
-        if self.mail.is_some() || self.moving.is_some() || self.sign_in_screen(cx).is_some() {
+        if self.mail.is_open() || self.moving.is_some() || self.sign_in_screen(cx).is_some() {
             return;
         }
-        self.settings = None;
-        self.upgrade = None;
+        if self.settings.is_open() {
+            self.settings.close(cx);
+        }
+        if self.upgrade.is_open() {
+            self.upgrade.close(cx);
+        }
         self.close_file(cx);
         self.sheets.clear();
         if self.pane_leave.is_open() {
@@ -2222,7 +2248,7 @@ impl BlankWindow {
         let events = cx.subscribe(&view, |this, _, event: &MailViewEvent, cx| {
             this.mail_view_event(event, cx);
         });
-        self.mail = Some(ShownMail {
+        self.mail.show(ShownMail {
             view,
             connect,
             connecting_again: false,
@@ -2234,10 +2260,10 @@ impl BlankWindow {
 
     /// Opens the mailbox and one of its threads, in Inbox or Sent.
     fn open_thread_in_mail(&mut self, thread: i64, folder: MailFolder, cx: &mut Context<Self>) {
-        if self.mail.is_none() {
+        if !self.mail.is_open() {
             self.open_mail(cx);
         }
-        if let Some(open) = &self.mail {
+        if let Some(open) = self.mail.get() {
             open.view
                 .update(cx, |view, cx| view.open_thread_in(thread, folder, cx));
         }
@@ -2245,15 +2271,18 @@ impl BlankWindow {
 
     /// Closes the mailbox and shows the workspace under it.
     pub fn close_mail(&mut self, cx: &mut Context<Self>) {
-        if self.mail.take().is_some() {
-            cx.notify();
+        if self.mail.is_open() {
+            self.mail.close(cx);
+            self.screen_still();
+            self.skip_hidden_pane();
+            self.refocus_window = true;
         }
     }
 
     /// Gives a window without a store the mailbox it shows. The picture tool uses this.
     pub fn set_mail_preview(&mut self, mailbox: Mailbox, cx: &mut Context<Self>) {
         self.mail_preview = Some(mailbox.clone());
-        if let Some(open) = &self.mail {
+        if let Some(open) = self.mail.get() {
             open.view
                 .update(cx, |view, cx| view.show(mailbox.clone(), cx));
             open.connect.update(cx, |view, cx| view.show(mailbox, cx));
@@ -2264,7 +2293,7 @@ impl BlankWindow {
     /// Opens the mailbox on one thread, as a row on Today asks.
     pub fn open_mail_to(&mut self, thread: i64, cx: &mut Context<Self>) {
         self.open_mail(cx);
-        if let Some(open) = &self.mail {
+        if let Some(open) = self.mail.get() {
             open.view
                 .update(cx, |view, cx| view.open_thread(thread, cx));
         }
@@ -2280,7 +2309,7 @@ impl BlankWindow {
         else {
             return;
         };
-        if let Some(open) = &self.mail {
+        if let Some(open) = self.mail.get() {
             open.view
                 .update(cx, |view, cx| view.show(mailbox.clone(), cx));
             open.connect.update(cx, |view, cx| view.show(mailbox, cx));
@@ -2292,7 +2321,7 @@ impl BlankWindow {
         match event {
             MailViewEvent::Write(draft) => self.open_mail_write(draft.clone(), cx),
             MailViewEvent::ConnectAgain => {
-                if let Some(open) = &mut self.mail {
+                if let Some(open) = self.mail.get_mut() {
                     open.connecting_again = true;
                     cx.notify();
                 }
@@ -2330,7 +2359,7 @@ impl BlankWindow {
 
     /// The mailbox view, when it is open.
     pub fn mail(&self) -> Option<&Entity<MailView>> {
-        self.mail.as_ref().map(|open| &open.view)
+        self.mail.get().map(|open| &open.view)
     }
 
     /// The writing window that floats over every view of the window.
@@ -2341,7 +2370,7 @@ impl BlankWindow {
     /// Opens the upgrade page over Settings from the known prices. Does nothing when prices
     /// are not known or Settings is not open.
     pub fn open_upgrade(&mut self, cx: &mut Context<Self>) {
-        if self.upgrade.is_some() || self.settings.is_none() {
+        if self.upgrade.is_open() || !self.settings.is_open() {
             return;
         }
         let Some(prices) = self.prices else {
@@ -2359,7 +2388,7 @@ impl BlankWindow {
         let events = cx.subscribe(&view, |this, _, event: &UpgradeEvent, cx| {
             this.upgrade_event(event, cx);
         });
-        self.upgrade = Some(ShownUpgrade {
+        self.upgrade.show(ShownUpgrade {
             view,
             state,
             _events: events,
@@ -2372,8 +2401,10 @@ impl BlankWindow {
         if let Some(store) = &self.store {
             store.update(cx, |store, cx| store.cancel_payment_wait(cx));
         }
-        if self.upgrade.take().is_some() {
-            cx.notify();
+        if self.upgrade.is_open() {
+            self.upgrade.close(cx);
+            self.settings.skip_next_appear();
+            self.refocus_window = true;
         }
     }
 
@@ -2381,7 +2412,7 @@ impl BlankWindow {
     /// part and the upgrade page can open.
     pub fn set_prices(&mut self, prices: Prices, cx: &mut Context<Self>) {
         self.prices = Some(prices);
-        if let Some(open) = &self.upgrade {
+        if let Some(open) = self.upgrade.get() {
             let state = UpgradeState {
                 prices,
                 seats: prices.clamp_seats(open.state.seats),
@@ -2401,7 +2432,7 @@ impl BlankWindow {
 
     /// Sets the number of seats on the open upgrade page, within what the prices allow.
     pub fn set_upgrade_seats(&mut self, seats: u32, cx: &mut Context<Self>) {
-        if let Some(open) = &self.upgrade {
+        if let Some(open) = self.upgrade.get() {
             let state = UpgradeState {
                 seats: open.state.prices.clamp_seats(seats),
                 ..open.state
@@ -2414,7 +2445,7 @@ impl BlankWindow {
 
     /// Shows the upgrade page waiting for the payment in the browser.
     pub fn show_upgrade_waiting(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = &self.upgrade {
+        if let Some(open) = self.upgrade.get() {
             let state = UpgradeState {
                 payment: PaymentState::Waiting,
                 ..open.state
@@ -2425,7 +2456,7 @@ impl BlankWindow {
 
     /// Brings the upgrade page back from waiting as it was, with no problem line.
     pub fn finish_upgrade_waiting(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = &self.upgrade {
+        if let Some(open) = self.upgrade.get() {
             let state = UpgradeState {
                 payment: PaymentState::Ready,
                 ..open.state
@@ -2437,7 +2468,7 @@ impl BlankWindow {
     /// Brings the upgrade page back from waiting with the line that the payment page
     /// could not be opened.
     pub fn fail_upgrade_payment(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = &self.upgrade {
+        if let Some(open) = self.upgrade.get() {
             let state = UpgradeState {
                 payment: PaymentState::Unreachable,
                 ..open.state
@@ -2448,7 +2479,7 @@ impl BlankWindow {
 
     /// Shows the upgrade page while the interest in Cloud is on its way to us.
     pub fn show_upgrade_registering(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = &self.upgrade {
+        if let Some(open) = self.upgrade.get() {
             let state = UpgradeState {
                 payment: PaymentState::Registering,
                 ..open.state
@@ -2468,7 +2499,7 @@ impl BlankWindow {
         if arrived {
             self.interest = Some(seats);
         }
-        if let Some(open) = &self.upgrade
+        if let Some(open) = self.upgrade.get()
             && open.state.payment == PaymentState::Registering
         {
             let state = UpgradeState {
@@ -2485,7 +2516,7 @@ impl BlankWindow {
 
     /// Shows `state` on the open upgrade page and keeps it as the window's own.
     fn show_upgrade_state(&mut self, state: UpgradeState, cx: &mut Context<Self>) {
-        if let Some(open) = &mut self.upgrade {
+        if let Some(open) = self.upgrade.get_mut() {
             open.state = state;
             open.view.update(cx, |view, cx| view.show(state, cx));
             self.upgrade_seats = Some(state.seats);
@@ -2499,9 +2530,15 @@ impl BlankWindow {
         if self.moving.is_some() {
             return;
         }
-        self.settings = None;
-        self.mail = None;
-        self.upgrade = None;
+        if self.settings.is_open() {
+            self.settings.close(cx);
+        }
+        if self.mail.is_open() {
+            self.mail.close(cx);
+        }
+        if self.upgrade.is_open() {
+            self.upgrade.close(cx);
+        }
         let view = cx.new(MovingView::new);
         let events = cx.subscribe(&view, |this, _, event: &MovingEvent, cx| {
             this.moving_event(event, cx);
@@ -2522,6 +2559,8 @@ impl BlankWindow {
     /// Closes the moving screen and shows Blank as it was.
     pub fn close_moving(&mut self, cx: &mut Context<Self>) {
         if self.moving.take().is_some() {
+            self.screen_still();
+            self.skip_hidden_pane();
             cx.notify();
         }
     }
@@ -2595,14 +2634,14 @@ impl BlankWindow {
         match event {
             UpgradeEvent::Back => self.close_upgrade(cx),
             UpgradeEvent::Changed(state) => {
-                if let Some(open) = &mut self.upgrade {
+                if let Some(open) = self.upgrade.get_mut() {
                     open.state = *state;
                     self.upgrade_seats = Some(state.seats);
                 }
                 cx.notify();
             }
             UpgradeEvent::Continue(state) => {
-                if let Some(open) = &mut self.upgrade {
+                if let Some(open) = self.upgrade.get_mut() {
                     open.state = *state;
                     self.upgrade_seats = Some(state.seats);
                 }
@@ -2626,7 +2665,7 @@ impl BlankWindow {
             }
             UpgradeEvent::Register(state) => {
                 let seats = state.seats;
-                if let Some(open) = &mut self.upgrade {
+                if let Some(open) = self.upgrade.get_mut() {
                     open.state = *state;
                     self.upgrade_seats = Some(seats);
                 }
@@ -2644,7 +2683,7 @@ impl BlankWindow {
                 cx.notify();
             }
             UpgradeEvent::Cancel(state) => {
-                if let Some(open) = &mut self.upgrade {
+                if let Some(open) = self.upgrade.get_mut() {
                     open.state = *state;
                     self.upgrade_seats = Some(state.seats);
                 }
@@ -2801,6 +2840,8 @@ impl BlankWindow {
     /// Closes the file shown in the editor view, when one is shown.
     pub fn close_file(&mut self, cx: &mut Context<Self>) {
         if self.file.take().is_some() {
+            self.screen_still();
+            self.skip_hidden_pane();
             cx.notify();
         }
         self.file_work = None;
@@ -2854,8 +2895,12 @@ impl BlankWindow {
                     if saved {
                         self.close_file(cx);
                     } else {
-                        self.settings = None;
-                        self.upgrade = None;
+                        if self.settings.is_open() {
+                            self.settings.close(cx);
+                        }
+                        if self.upgrade.is_open() {
+                            self.upgrade.close(cx);
+                        }
                         cx.notify();
                     }
                 } else {
@@ -3120,7 +3165,7 @@ impl BlankWindow {
                 let asked = self.store.as_ref().and_then(|store| {
                     store.update(cx, |store, cx| store.set_ai(choice.clone(), cx))
                 });
-                let view = self.settings.as_ref().map(|open| open.view.clone());
+                let view = self.settings.get().map(|open| open.view.clone());
                 match (asked, view) {
                     (Some(asked), Some(view)) => {
                         cx.spawn(async move |_this, cx| {
@@ -3705,8 +3750,8 @@ impl BlankWindow {
     fn showing_today(&self) -> bool {
         self.current_place() == Place::Today
             && self.sheets.is_empty()
-            && self.settings.is_none()
-            && self.mail.is_none()
+            && !self.settings.is_open()
+            && !self.mail.is_open()
             && self.file.is_none()
     }
 
@@ -3807,6 +3852,16 @@ impl BlankWindow {
         self.screen_skip = false;
     }
 
+    /// Keeps the pane under an overlay at rest when the overlay goes away.
+    fn skip_hidden_pane(&mut self) {
+        if self.sheets.last().is_some_and(|open| open.from_list)
+            && matches!(self.current_place(), Place::List(_))
+            && self.viewport_width >= 1000.0
+        {
+            self.pane_leave.skip_next_appear();
+        }
+    }
+
     /// Opens Today, one of the pages or one of the lists at rest.
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.screen_still();
@@ -3821,9 +3876,15 @@ impl BlankWindow {
 
     /// Opens Today, one of the pages or one of the lists.
     fn go_to_place(&mut self, place: Place, cx: &mut Context<Self>) {
-        self.settings = None;
-        self.mail = None;
-        self.upgrade = None;
+        if self.settings.is_open() {
+            self.settings.close(cx);
+        }
+        if self.mail.is_open() {
+            self.mail.close(cx);
+        }
+        if self.upgrade.is_open() {
+            self.upgrade.close(cx);
+        }
         self.close_file(cx);
         self.sheets.clear();
         if self.pane_leave.is_open() {
@@ -4339,9 +4400,9 @@ impl BlankWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settings.is_some()
+        if self.settings.is_open()
             || self.moving.is_some()
-            || self.mail.is_some()
+            || self.mail.is_open()
             || self.sheet_takes_whole_view(window)
         {
             return;
@@ -4480,6 +4541,7 @@ impl BlankWindow {
         if pane_closed {
             self.pane_leave.close(cx);
             self.pane_leaving = true;
+            self.refocus_window = true;
         } else {
             self.screen_from(Side::Left, 20.0, OPEN);
             if from_list {
@@ -4487,8 +4549,8 @@ impl BlankWindow {
             }
             self.pane_leaving = false;
         }
-        if self.sheets.last().is_some_and(|open| open.from_list) && wide_list {
-            self.pane_leave.skip_next_appear();
+        if wide_list {
+            self.skip_hidden_pane();
         }
         if !self.sheets.last().is_some_and(|open| open.from_list) {
             self.list
@@ -4573,7 +4635,7 @@ impl BlankWindow {
 
     /// The Settings view, when Settings is open.
     pub fn settings(&self) -> Option<&Entity<SettingsView>> {
-        self.settings.as_ref().map(|open| &open.view)
+        self.settings.get().map(|open| &open.view)
     }
 
     /// Whether the sheet on top is still being read.
@@ -4685,11 +4747,11 @@ impl BlankWindow {
             return;
         }
         // Escape leaves what lies over the work before it stops the work.
-        if self.mail.is_some() && self.settings.is_none() && self.upgrade.is_none() {
+        if self.mail.is_open() && !self.settings.is_open() && !self.upgrade.is_open() {
             self.close_mail(cx);
             return;
         }
-        if self.settings.is_some() && self.upgrade.is_none() && self.first_run_step(cx).is_some() {
+        if self.settings.is_open() && !self.upgrade.is_open() && self.first_run_step(cx).is_some() {
             self.close_settings(cx);
             return;
         }
@@ -4706,9 +4768,9 @@ impl BlankWindow {
         }
         if self.bar.read(cx).is_done() {
             self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
-        } else if self.upgrade.is_some() {
+        } else if self.upgrade.is_open() {
             self.close_upgrade(cx);
-        } else if self.settings.is_some() {
+        } else if self.settings.is_open() {
             self.close_settings(cx);
         } else if !self.sheets.is_empty() {
             self.back(cx);
@@ -4737,10 +4799,10 @@ impl BlankWindow {
             cx.stop_propagation();
             return;
         }
-        if self.upgrade.is_some()
+        if self.upgrade.is_open()
             || self.moving.is_some()
-            || self.mail.is_some()
-            || self.settings.is_some()
+            || self.mail.is_open()
+            || self.settings.is_open()
         {
             return;
         }
@@ -4778,8 +4840,8 @@ impl BlankWindow {
         if self.sign_in_screen(cx).is_some()
             || self.bar.read(cx).has_keyboard(window, cx)
             || Self::text_field_has_keys(window)
-            || self.mail.is_some()
-            || self.settings.is_some()
+            || self.mail.is_open()
+            || self.settings.is_open()
         {
             return;
         }
@@ -4854,9 +4916,9 @@ impl BlankWindow {
     /// view and Settings have none.
     fn move_cursor(&mut self, by: isize, window: &Window, cx: &mut Context<Self>) {
         if self.sheet_takes_whole_view(window)
-            || self.settings.is_some()
+            || self.settings.is_open()
             || self.moving.is_some()
-            || self.mail.is_some()
+            || self.mail.is_open()
             || self.file.is_some()
         {
             return;
@@ -4872,9 +4934,9 @@ impl BlankWindow {
     /// the whole view and Settings have none.
     fn move_cursor_page(&mut self, down: bool, window: &Window, cx: &mut Context<Self>) {
         if self.sheet_takes_whole_view(window)
-            || self.settings.is_some()
+            || self.settings.is_open()
             || self.moving.is_some()
-            || self.mail.is_some()
+            || self.mail.is_open()
             || self.file.is_some()
         {
             return;
@@ -4894,9 +4956,9 @@ impl BlankWindow {
     /// that takes the whole view and Settings have none.
     fn move_cursor_to_end(&mut self, last: bool, window: &Window, cx: &mut Context<Self>) {
         if self.sheet_takes_whole_view(window)
-            || self.settings.is_some()
+            || self.settings.is_open()
             || self.moving.is_some()
-            || self.mail.is_some()
+            || self.mail.is_open()
             || self.file.is_some()
         {
             return;
@@ -4921,9 +4983,9 @@ impl BlankWindow {
             return;
         }
         if self.sheet_takes_whole_view(window)
-            || self.settings.is_some()
+            || self.settings.is_open()
             || self.moving.is_some()
-            || self.mail.is_some()
+            || self.mail.is_open()
             || self.file.is_some()
         {
             return;
@@ -5348,6 +5410,10 @@ impl Render for BlankWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         self.viewport_width = f32::from(window.viewport_size().width);
+        if self.refocus_window {
+            self.refocus_window = false;
+            self.focus_handle.focus(window, cx);
+        }
         let mut root = self.root(cx);
         if self.sign_in_screen(cx).is_some() {
             return root.child(self.sign_in.clone()).into_any_element();
@@ -5400,7 +5466,7 @@ impl Render for BlankWindow {
         } else {
             top_bar = top_bar.brand();
             // Email and Settings cover the place under them, so only their own mark is lit.
-            let place_shows = self.mail.is_none() && self.settings.is_none();
+            let place_shows = !self.mail.is_open() && !self.settings.is_open();
             let today = TopBarMark::new("top-bar-today", "Today")
                 .active(place_shows && matches!(&place, Place::Today))
                 .on_click(cx.listener(|this, _, _, cx| this.go_to_tab(Place::Today, cx)));
@@ -5434,7 +5500,7 @@ impl Render for BlankWindow {
                 };
                 top_bar = top_bar.mark(mark);
             }
-            if self.settings.is_none() && self.file.is_none() {
+            if !self.settings.is_open() && self.file.is_none() {
                 if let Some(notice) = self.cloud_notice(cx) {
                     match notice {
                         CloudNotice::Reconnecting => {
@@ -5522,8 +5588,8 @@ impl Render for BlankWindow {
             }
             if matches!(&place, Place::Today)
                 && self.sheets.is_empty()
-                && self.settings.is_none()
-                && self.mail.is_none()
+                && !self.settings.is_open()
+                && !self.mail.is_open()
                 && self.file.is_none()
                 && let Some(day) = self.aside()
             {
@@ -5539,9 +5605,9 @@ impl Render for BlankWindow {
                 .unwrap_or(0);
             top_bar = top_bar
                 .record_tabs(self.top_bar_bounds.clone())
-                .email(mail_unread, self.mail.is_some())
+                .email(mail_unread, self.mail.is_open())
                 .on_email_click(cx.listener(|this, _, _, cx| this.open_mail(cx)))
-                .settings(self.settings.is_some())
+                .settings(self.settings.is_open())
                 .on_settings_click(cx.listener(|this, _, _, cx| this.open_settings(cx)));
         }
 
@@ -5629,16 +5695,11 @@ impl Render for BlankWindow {
         {
             header = header.aside(aside);
         }
-        let settings = self.settings.as_ref().map(|open| open.view.clone());
-        let settings_open = settings.is_some() || moving_open;
-        let upgrade = self.upgrade.as_ref().map(|open| open.view.clone());
-        let upgrade_open = upgrade.is_some();
+        let settings_open = self.settings.is_open() || moving_open;
         let file = self.file.as_ref().map(|open| open.view.clone());
         let file_open = file.is_some();
         let pane_sheet = match (&place, self.sheets.last()) {
-            (Place::List(_), Some(open))
-                if open.from_list && f32::from(window.viewport_size().width) >= 1000.0 =>
-            {
+            (Place::List(_), Some(open)) if open.from_list && self.viewport_width >= 1000.0 => {
                 Some(open.view.clone())
             }
             _ => None,
@@ -5647,55 +5708,67 @@ impl Render for BlankWindow {
             Some(store) => store.read(cx).mailbox().cloned(),
             None => Some(self.mail_preview.clone().unwrap_or(Mailbox::None)),
         };
-        let mail: Option<AnyElement> = self.mail.as_ref().map(|open| match &mailbox {
-            Some(Mailbox::Connected {
-                standing: MailStanding::Refused,
-                ..
-            }) if open.connecting_again => open
-                .connect
-                .clone()
-                .cached(mail_connect_style())
-                .into_any_element(),
-            Some(Mailbox::Connected { .. }) => {
-                open.view.clone().cached(mail_style()).into_any_element()
-            }
-            Some(Mailbox::None) | None => open
-                .connect
-                .clone()
-                .cached(mail_connect_style())
-                .into_any_element(),
-        });
-        // The connect screen leads back as Settings does. A mailbox needs that only in a first
-        // run, which has no tabs to leave it by.
-        let mailbox_shown = self.mail.as_ref().is_some_and(|open| match &mailbox {
-            Some(Mailbox::Connected { standing, .. }) => {
-                *standing != MailStanding::Refused || !open.connecting_again
-            }
-            Some(Mailbox::None) | None => false,
-        });
         let back = match first_run_step {
             Some(_) => "Back".to_string(),
             None => self.place_title(),
         };
-        let mail = mail.map(|view| {
-            if first_run_step.is_none() && mailbox_shown {
-                return view;
-            }
+        let settings_view = self.settings.draw("settings-leave", Side::None, |open, _| {
             div()
                 .flex()
                 .flex_col()
                 .size_full()
                 .min_h_0()
-                .child(
+                .bg(colors.bg)
+                .child(open.view.clone().cached(settings_style()))
+        });
+        let upgrade_view = self.upgrade.draw("upgrade-leave", Side::None, |open, _| {
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .min_h_0()
+                .bg(colors.bg)
+                .child(open.view.clone())
+        });
+        let mail_view = self.mail.draw("mail-leave", Side::None, |open, _| {
+            let view: AnyElement = match &mailbox {
+                Some(Mailbox::Connected {
+                    standing: MailStanding::Refused,
+                    ..
+                }) if open.connecting_again => open
+                    .connect
+                    .clone()
+                    .cached(mail_connect_style())
+                    .into_any_element(),
+                Some(Mailbox::Connected { .. }) => {
+                    open.view.clone().cached(mail_style()).into_any_element()
+                }
+                Some(Mailbox::None) | None => open
+                    .connect
+                    .clone()
+                    .cached(mail_connect_style())
+                    .into_any_element(),
+            };
+            // The connect screen leads back as Settings does. A mailbox needs that only in a
+            // first run, which has no tabs to leave it by.
+            let mailbox_shown = match &mailbox {
+                Some(Mailbox::Connected { standing, .. }) => {
+                    *standing != MailStanding::Refused || !open.connecting_again
+                }
+                Some(Mailbox::None) | None => false,
+            };
+            let mut root = div().flex().flex_col().size_full().min_h_0().bg(colors.bg);
+            if !(!first_run_showing && mailbox_shown) {
+                root = root.child(
                     div().flex().flex_none().pt(px(16.0)).px(px(26.0)).child(
-                        BackLink::new("mail-back", back)
+                        BackLink::new("mail-back", back.clone())
                             .on_click(cx.listener(|this, _, _, cx| this.close_mail(cx))),
                     ),
-                )
-                .child(div().flex().flex_col().flex_1().min_h_0().child(view))
-                .into_any_element()
+                );
+            }
+            root.child(div().flex().flex_col().flex_1().min_h_0().child(view))
         });
-        let mail_open = mail.is_some();
+        let mail_open = self.mail.is_open();
         let bar_showing =
             first_run_step.is_none() && ai_allowed && !moving_open && !mail_open && !settings_open;
 
@@ -5710,7 +5783,7 @@ impl Render for BlankWindow {
         let pane_skip_content = self.pane_opening || !pane_open_now;
         let pane_drawn = if pane_show {
             self.pane_leave
-                .draw(("list-pane",), Side::Right, |view, open| {
+                .draw("list-pane", Side::Right, |view, open| {
                     div()
                         .flex()
                         .flex_col()
@@ -5919,35 +5992,71 @@ impl Render for BlankWindow {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .when_some(moving, |this, view| this.child(view))
-                            .when_some(upgrade, |this, view| this.child(view))
-                            .when(!upgrade_open, |this| {
-                                this.when_some(settings, |this, view| {
-                                    this.child(view.cached(settings_style()))
+                            .when(moving_open, |this| {
+                                this.when_some(moving, |this, view| this.child(view))
+                            })
+                            .when(!moving_open, |this| {
+                                this.when(!settings_open && !mail_open, |this| {
+                                    this.when_some(file, |this, view| {
+                                        this.child(view.cached(file_style()))
+                                    })
+                                    .when(
+                                        !file_open,
+                                        |this| {
+                                            this.child(screen_content).when_some(
+                                                pane_for_overlay,
+                                                |this, view| {
+                                                    this.child(
+                                                        div()
+                                                            .absolute()
+                                                            .top_0()
+                                                            .right_0()
+                                                            .bottom_0()
+                                                            .w(relative(0.4))
+                                                            .flex()
+                                                            .flex_col()
+                                                            .child(view),
+                                                    )
+                                                },
+                                            )
+                                        },
+                                    )
                                 })
-                            })
-                            .when(!settings_open, |this| {
-                                this.when_some(mail, |this, view| this.child(view))
-                            })
-                            .when(!settings_open && !mail_open, |this| {
-                                this.when_some(file, |this, view| {
-                                    this.child(view.cached(file_style()))
+                                .when_some(settings_view, |this, view| {
+                                    this.child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .left_0()
+                                            .size_full()
+                                            .occlude()
+                                            .child(view),
+                                    )
                                 })
-                            })
-                            .when(!settings_open && !mail_open && !file_open, |this| {
-                                this.child(screen_content)
-                            })
-                            .when_some(pane_for_overlay, |this, view| {
-                                this.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .right_0()
-                                        .bottom_0()
-                                        .w(relative(0.4))
-                                        .flex()
-                                        .flex_col()
-                                        .child(view),
+                                .when_some(upgrade_view, |this, view| {
+                                    this.child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .left_0()
+                                            .size_full()
+                                            .occlude()
+                                            .child(view),
+                                    )
+                                })
+                                .when_some(
+                                    mail_view,
+                                    |this, view| {
+                                        this.child(
+                                            div()
+                                                .absolute()
+                                                .top_0()
+                                                .left_0()
+                                                .size_full()
+                                                .occlude()
+                                                .child(view),
+                                        )
+                                    },
                                 )
                             }),
                     )
