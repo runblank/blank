@@ -8,12 +8,14 @@ use blank_core::{ListColumn, ListLook};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, PickChoice, PickList, PickListEvent, RowMenu, RowMenuEvent, RowMenuItem, TextInput,
-    TextInputEvent, TextStyles, ToastTone, sizes,
+    TextInputEvent, TextStyles, ToastTone,
+    motion::{Leave, QUICK, Side},
+    sizes,
 };
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, Bounds, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString, Subscription, Window,
-    anchored, canvas, deferred, div, point, prelude::*, px,
+    FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString, Stateful, Subscription,
+    Window, anchored, canvas, deferred, div, point, prelude::*, px,
 };
 
 use crate::actions::{Dismiss, FormActivate, FormNext, FormPrev, MoveDown, MoveUp, OpenRow};
@@ -61,6 +63,8 @@ pub(super) struct ColumnState {
     rename: Option<RenameState>,
     /// The open Columns list, when one is shown.
     popup: Option<PopupEntry>,
+    /// The Columns list that just closed, while it fades out.
+    closing_popup: Option<Entity<ColumnsList>>,
     /// Where the Columns action stands on screen, for anchoring its list under it.
     action_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// The tab stop of the Columns action.
@@ -109,11 +113,20 @@ struct ColumnsList {
     focus_handle: FocusHandle,
     items: Vec<ColumnsItem>,
     active: Option<usize>,
+    leave: Leave<()>,
+    skip_appear: bool,
+    side: Side,
 }
 
 impl ColumnsList {
     /// Builds the list for the hidden columns and whether the list has a look.
-    fn new(hidden: Vec<(String, String)>, has_look: bool, cx: &mut Context<Self>) -> Self {
+    fn new(
+        hidden: Vec<(String, String)>,
+        has_look: bool,
+        instant: bool,
+        side: Side,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut items = Vec::new();
         if hidden.is_empty() {
             items.push(ColumnsItem::Quiet("No hidden columns."));
@@ -133,7 +146,15 @@ impl ColumnsList {
             focus_handle: cx.focus_handle().tab_stop(true),
             items,
             active,
+            leave: Leave::new().distance(4.0).appear(4.0, QUICK),
+            skip_appear: instant,
+            side,
         }
+    }
+
+    /// Starts fading the list out.
+    fn begin_close(&mut self, cx: &mut Context<Self>) {
+        self.leave.close(cx);
     }
 
     /// The first item that can be taken.
@@ -250,8 +271,9 @@ impl Focusable for ColumnsList {
     }
 }
 
-impl Render for ColumnsList {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl ColumnsList {
+    /// Draws the short list of columns, taking nothing while `open` is false.
+    fn draw_list(&self, open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = cx.theme().colors;
         let list_id = cx.entity_id();
         let item = |index: usize, active: bool, words: String| {
@@ -266,12 +288,14 @@ impl Render for ColumnsList {
                 .text_body()
                 .text_color(colors.ink)
                 .when(active, |this| this.bg(colors.pick))
-                .cursor_pointer()
-                .hover(move |style| style.bg(colors.pick))
-                .on_hover(cx.listener(move |this, hovered, _window, cx| {
-                    this.on_item_hover(index, hovered, cx)
-                }))
-                .on_click(cx.listener(move |this, _, _, cx| this.on_item_click(index, cx)))
+                .when(open, |this| {
+                    this.cursor_pointer()
+                        .hover(move |style| style.bg(colors.pick))
+                        .on_hover(cx.listener(move |this, hovered, _window, cx| {
+                            this.on_item_hover(index, hovered, cx)
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.on_item_click(index, cx)))
+                })
                 .child(div().min_w_0().truncate().child(words))
                 .into_any_element()
         };
@@ -313,13 +337,15 @@ impl Render for ColumnsList {
         div()
             .id(("columns-list", list_id))
             .occlude()
-            .track_focus(&self.focus_handle)
-            .key_context("ColumnsList")
-            .on_action(cx.listener(Self::on_activate))
-            .on_action(cx.listener(Self::on_move_down))
-            .on_action(cx.listener(Self::on_move_up))
-            .on_action(cx.listener(Self::on_dismiss))
-            .on_mouse_down_out(cx.listener(Self::on_click_outside))
+            .when(open, |this| {
+                this.track_focus(&self.focus_handle)
+                    .key_context("ColumnsList")
+                    .on_action(cx.listener(Self::on_activate))
+                    .on_action(cx.listener(Self::on_move_down))
+                    .on_action(cx.listener(Self::on_move_up))
+                    .on_action(cx.listener(Self::on_dismiss))
+                    .on_mouse_down_out(cx.listener(Self::on_click_outside))
+            })
             .flex()
             .flex_col()
             .min_w(px(160.0))
@@ -333,6 +359,28 @@ impl Render for ColumnsList {
                 gpui::BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
             ])
             .children(entries)
+    }
+}
+
+impl Render for ColumnsList {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut leave = std::mem::take(&mut self.leave);
+        if !leave.is_open() && !leave.is_leaving() {
+            if self.skip_appear {
+                leave.skip_next_appear();
+                self.skip_appear = false;
+            }
+            leave.show(());
+        }
+        let list_id = cx.entity_id();
+        let view = leave.draw(("columns-list-leave", list_id), self.side, |_, open| {
+            self.draw_list(open, cx)
+        });
+        self.leave = leave;
+        match view {
+            Some(view) => view.into_any_element(),
+            None => div().into_any_element(),
+        }
     }
 }
 
@@ -1049,6 +1097,7 @@ impl ColumnState {
         self.menus.borrow_mut().clear();
         self.rename = None;
         self.popup = None;
+        self.closing_popup = None;
         self.add_form = None;
         *self.pending_menu.borrow_mut() = None;
     }
@@ -1507,7 +1556,7 @@ impl ListView {
 
     /// Opens the Columns list, for pictures.
     pub fn open_columns_list_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_columns_list(window, cx);
+        self.open_columns_list(window, cx, true);
     }
 
     /// Opens the add-column form, for pictures.
@@ -1525,22 +1574,23 @@ impl ListView {
                 .clone()
         };
         let bounds_cell = self.column_state.action_bounds.clone();
-        let action = div()
-            .id("list-columns-action")
-            .track_focus(&focus)
-            .cursor_pointer()
-            .text_strong()
-            .text_color(colors.ink)
-            .px(px(4.0))
-            .py(px(2.0))
-            .rounded(px(sizes::CORNER_SMALL))
-            .hover(move |style| style.bg(colors.fill))
-            .focus(move |style| style.bg(colors.fill))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_columns_list(window, cx)))
-            .on_action(
-                cx.listener(|this, _: &OpenRow, window, cx| this.open_columns_list(window, cx)),
-            )
-            .child("Columns");
+        let action =
+            div()
+                .id("list-columns-action")
+                .track_focus(&focus)
+                .cursor_pointer()
+                .text_strong()
+                .text_color(colors.ink)
+                .px(px(4.0))
+                .py(px(2.0))
+                .rounded(px(sizes::CORNER_SMALL))
+                .hover(move |style| style.bg(colors.fill))
+                .focus(move |style| style.bg(colors.fill))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_columns_list(window, cx)))
+                .on_action(cx.listener(|this, _: &OpenRow, window, cx| {
+                    this.open_columns_list(window, cx, true)
+                }))
+                .child("Columns");
         let mut wrapper = div()
             .relative()
             .flex()
@@ -1562,7 +1612,13 @@ impl ListView {
                 .left_0()
                 .size_full(),
             );
-        if let Some(popup) = &self.column_state.popup {
+        let shown = self
+            .column_state
+            .popup
+            .as_ref()
+            .map(|popup| &popup.list)
+            .or(self.column_state.closing_popup.as_ref());
+        if let Some(list) = shown {
             let position = match *self.column_state.action_bounds.borrow() {
                 Some(bounds) => point(bounds.right(), bounds.bottom()),
                 None => {
@@ -1581,7 +1637,7 @@ impl ListView {
                         .position(position)
                         .offset(point(px(0.0), px(4.0)))
                         .snap_to_window_with_margin(px(8.0))
-                        .child(popup.list.clone()),
+                        .child(list.clone()),
                 )
                 .with_priority(100),
             );
@@ -1594,15 +1650,17 @@ impl ListView {
         if self.column_state.popup.is_some() {
             self.close_columns_list(window, cx);
         } else {
-            self.open_columns_list(window, cx);
+            self.open_columns_list(window, cx, false);
         }
     }
 
-    /// Opens the Columns list under the Columns action.
-    fn open_columns_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the Columns list under the Columns action. `instant` opens it
+    /// without motion, as a key press does.
+    fn open_columns_list(&mut self, window: &mut Window, cx: &mut Context<Self>, instant: bool) {
         if self.column_state.popup.is_some() {
             return;
         }
+        self.column_state.closing_popup = None;
         let Some((hidden, has_look)) = self.page.as_ref().map(|page| {
             let hidden = page
                 .look
@@ -1614,7 +1672,17 @@ impl ListView {
         }) else {
             return;
         };
-        let list = cx.new(|cx| ColumnsList::new(hidden, has_look, cx));
+        let height = (hidden.len().max(1) + 4) as f32 * 26.0;
+        let below = self
+            .column_state
+            .action_bounds
+            .borrow()
+            .as_ref()
+            .is_none_or(|bounds| {
+                bounds.bottom() + px(4.0 + height) <= window.viewport_size().height - px(8.0)
+            });
+        let side = if below { Side::Below } else { Side::Above };
+        let list = cx.new(|cx| ColumnsList::new(hidden, has_look, instant, side, cx));
         let handle = list.focus_handle(cx);
         let events = cx.subscribe_in(
             &list,
@@ -1646,7 +1714,9 @@ impl ListView {
 
     /// Closes the Columns list and puts the keys back on the Columns action.
     fn close_columns_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.column_state.popup.take().is_some() {
+        if let Some(popup) = self.column_state.popup.take() {
+            popup.list.update(cx, |list, cx| list.begin_close(cx));
+            self.column_state.closing_popup = Some(popup.list);
             if let Some(focus) = self.column_state.action_focus.borrow().clone() {
                 window.focus(&focus, cx);
             }
