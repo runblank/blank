@@ -30,11 +30,11 @@ use blank_ui::{
     TextInputEvent, TextStyles, TickBox, TickBoxEvent, ToastTone, icons, sizes,
 };
 use gpui::{
-    AnyElement, Bounds, Context, DispatchPhase, Div, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, ListHorizontalSizingBehavior, MouseExitEvent, MouseMoveEvent, Pixels,
-    Point, Render, ScrollEvent, ScrollHandle, ScrollStrategy, Subscription, Task,
-    UniformListScrollHandle, WeakEntity, Window, canvas, div, point, prelude::*, px, relative, svg,
-    uniform_list,
+    AnyElement, App, Bounds, Context, DispatchPhase, Div, Element, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
+    ListHorizontalSizingBehavior, MouseExitEvent, MouseMoveEvent, Pixels, Point, Render,
+    ScrollEvent, ScrollHandle, ScrollStrategy, Subscription, Task, UniformListScrollHandle,
+    WeakEntity, Window, canvas, div, point, prelude::*, px, relative, svg, uniform_list,
 };
 
 use crate::{
@@ -212,6 +212,8 @@ struct RowsMotion {
     on_top: HashMap<u64, Instant>,
     /// The number the next changed cell gets.
     next_change: u64,
+    /// When rows may stop gliding, while the rows beyond the sight edge are drawn.
+    gliding_until: Option<Instant>,
     /// Whether the next page read must still the rows.
     standing: bool,
 }
@@ -223,6 +225,7 @@ impl RowsMotion {
         self.entering.clear();
         self.changed.clear();
         self.on_top.clear();
+        self.gliding_until = None;
     }
 
     /// Drops what is old enough to be finished.
@@ -236,6 +239,83 @@ impl RowsMotion {
         let keep_top = motion::GLIDE + Duration::from_millis(120);
         self.on_top
             .retain(|_, at| now.saturating_duration_since(*at) < keep_top);
+        if self.gliding_until.is_some_and(|until| now >= until) {
+            self.gliding_until = None;
+        }
+    }
+
+    /// Whether rows just beyond the sight edge should be drawn while they glide.
+    fn gliding(&self, now: Instant) -> bool {
+        self.gliding_until.is_some_and(|until| now < until)
+    }
+}
+
+/// Gives rows drawn outside the uniform list the same element path as the rows it draws,
+/// so a row crossing the sight edge keeps gliding without leaving a hole.
+struct RowNamespace<E> {
+    child: Option<E>,
+}
+
+impl<E: IntoElement + 'static> Element for RowNamespace<E> {
+    type RequestLayoutState = Option<AnyElement>;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut child = self
+            .child
+            .take()
+            .expect("a row namespace is laid out once")
+            .into_any_element();
+        let layout_id =
+            window.with_element_namespace("list-rows", |window| child.request_layout(window, cx));
+        (layout_id, Some(child))
+    }
+
+    fn prepaint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(child) = child.as_mut() {
+            window.with_element_namespace("list-rows", |window| {
+                let _ = child.prepaint(window, cx);
+            });
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(child) = child.as_mut() {
+            window.with_element_namespace("list-rows", |window| {
+                child.paint(window, cx);
+            });
+        }
     }
 }
 
@@ -1010,6 +1090,7 @@ impl ListView {
             motion.entering.clear();
             motion.changed.clear();
             motion.on_top.clear();
+            motion.gliding_until = None;
             motion.snap = true;
         };
         if !new_keyed {
@@ -1056,10 +1137,14 @@ impl ListView {
         let mut changed_cells = Vec::new();
         let mut moved_changed = Vec::new();
         let mut changed_rows = 0usize;
+        let mut moved_rows = false;
         for &(new_index, hash) in &new_keys {
             let Some(&old_index) = old_map.get(&hash) else {
                 continue;
             };
+            if old_index != new_index {
+                moved_rows = true;
+            }
             let old_cells = &old.rows[old_index];
             let new_cells = &new.rows[new_index];
             if old_cells == new_cells {
@@ -1094,6 +1179,9 @@ impl ListView {
         }
         for hash in moved_changed {
             motion.on_top.entry(hash).or_insert(now);
+        }
+        if !added.is_empty() || removed > 0 || moved_rows {
+            motion.gliding_until = Some(now + motion::GLIDE + Duration::from_millis(120));
         }
     }
 
@@ -2785,7 +2873,36 @@ impl Render for ListView {
 
         let tracker = self.pointer_tracker(cx);
         let scroll = self.scroll.0.borrow().base_handle.clone();
-        let rows = self.rows_motion.space.frame(scroll.offset(), rows);
+        let offset = scroll.offset();
+        let mut inner = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(rows);
+        if self.rows_motion.keyed && self.rows_motion.gliding(now) {
+            let rows_read = page.rows.len();
+            let visible = visible_rows(row_count, offset.y, scroll.bounds().size.height);
+            let above_end = visible.start.min(rows_read);
+            let above_start = above_end.saturating_sub(2);
+            let below_start = visible.end.min(rows_read);
+            let below_end = (visible.end + 2).min(rows_read);
+            let mut layer = div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .overflow_hidden();
+            for index in (above_start..above_end).chain(below_start..below_end) {
+                let row = self.render_row(index, false, window, cx);
+                let top = px(index as f32 * sizes::ROW_HEIGHT + f32::from(offset.y));
+                layer = layer.child(div().absolute().left(offset.x).top(top).child(row));
+            }
+            inner = inner.child(RowNamespace { child: Some(layer) });
+        }
+        let rows = self.rows_motion.space.frame(offset, inner);
         root.child(header)
             .child(
                 div()
