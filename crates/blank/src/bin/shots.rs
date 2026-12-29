@@ -83,7 +83,7 @@ mod macos {
 
     /// Where the button `Approve workspace` sits in the 1440 × 900 first-run window with
     /// two proof rows.
-    const FIRST_RUN_APPROVE_CLICK: (f32, f32) = (130.0, 347.0);
+    const FIRST_RUN_APPROVE_CLICK: (f32, f32) = (130.0, 389.0);
 
     /// Where the `Board` choice of a list's view switch sits in a 1440 × 900 window.
     const BOARD_VIEW_CLICK: (f32, f32) = (1045.0, 72.0);

@@ -340,6 +340,13 @@ impl FirstRunView {
         }
         let was_ready = matches!(&self.screen, FirstRunScreen::Ready { .. });
         let was_changing = matches!(&self.screen, FirstRunScreen::Ready { changing: true, .. });
+        let was_failed = matches!(
+            &self.screen,
+            FirstRunScreen::Ready {
+                answer: Some(ReadyAnswer::Failed(_)),
+                ..
+            }
+        );
         if let FirstRunScreen::Ready {
             changing,
             said,
@@ -357,6 +364,9 @@ impl FirstRunView {
                 {
                     field.update(cx, |field, cx| field.clear(cx));
                 }
+                self.focus_ready = true;
+            }
+            if !changing && matches!(answer, Some(ReadyAnswer::Failed(_))) && !was_failed {
                 self.focus_ready = true;
             }
             if let Some(field) = &self.field {
