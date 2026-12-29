@@ -3,7 +3,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use blank_core::{ItemState, Proof, SheetRef, TodayEmail, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
-use blank_ui::motion::{Appear, GlideSpace, LIT, Lit, QUICK};
+use blank_ui::motion::{Appear, GlideSpace, LIT, Lit, QUICK, Tint};
 use blank_ui::sizes::CORNER_CONTROL;
 use blank_ui::{Button, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, icons};
 use gpui::{
@@ -85,6 +85,11 @@ pub struct Today {
     /// Rows whose new-row colour and fade-in are still running.
     lit_at: HashMap<i64, Instant>,
     fade_at: HashMap<i64, Instant>,
+    /// The plan words and row last drawn, to fade changed words in place.
+    shown_plan: Option<(i64, String)>,
+    plan_gen: u64,
+    /// The plan colour moving between states.
+    plan_tint: Option<Tint>,
 }
 
 /// Marks that Today was drawn in the frame just ended.
@@ -144,6 +149,9 @@ impl Today {
             known_rows: HashSet::new(),
             lit_at: HashMap::new(),
             fade_at: HashMap::new(),
+            shown_plan: None,
+            plan_gen: 0,
+            plan_tint: None,
         }
     }
 
@@ -805,6 +813,47 @@ impl Render for Today {
             self.shown_groups = current_groups.iter().copied().collect();
         }
         let snap = !fresh && pick_changed && !rows_changed;
+        let picked = self.ordered_items().get(picked_index).copied().cloned();
+        let plan = picked.as_ref().map(|picked| {
+            let (plan_text, plan_color) = match picked.state {
+                ItemState::Waiting | ItemState::NeedsLook => (picked.plan.clone(), colors.wait),
+                ItemState::Approved => (
+                    picked.done.clone().unwrap_or_else(|| picked.plan.clone()),
+                    colors.ink,
+                ),
+                ItemState::Failed => (picked.plan.clone(), colors.bad),
+                ItemState::Held => (picked.plan.clone(), colors.soft_on),
+            };
+            let plan_pick_changed = self
+                .shown_plan
+                .as_ref()
+                .is_none_or(|(id, _)| *id != picked.id);
+            let plan_words_changed = self
+                .shown_plan
+                .as_ref()
+                .is_some_and(|(id, words)| *id == picked.id && *words != plan_text);
+            let mut plan_skip = true;
+            if fresh || plan_pick_changed {
+                self.plan_gen = self.plan_gen.wrapping_add(1);
+                self.plan_tint = Some(Tint::new(plan_color));
+            } else {
+                if plan_words_changed {
+                    self.plan_gen = self.plan_gen.wrapping_add(1);
+                    plan_skip = false;
+                }
+                let tint = self.plan_tint.get_or_insert_with(|| Tint::new(plan_color));
+                tint.set(plan_color, now_at, reduce);
+                if tint.moving(now_at) {
+                    window.request_animation_frame();
+                }
+            }
+            self.shown_plan = Some((picked.id, plan_text.clone()));
+            let plan_color_now = self
+                .plan_tint
+                .map(|tint| tint.color(now_at))
+                .unwrap_or(plan_color);
+            (plan_text, plan_skip, plan_color_now)
+        });
         let space = self.space.clone();
         let scroll_offset = self.scroll.offset();
         let groups = self.groups();
@@ -949,11 +998,10 @@ impl Render for Today {
             .children(list_children);
         let side = space.frame(scroll_offset, list);
 
-        let picked = groups
-            .iter()
-            .flat_map(|(_, items)| items.iter().copied())
-            .nth(picked_index);
         let Some(picked) = picked else {
+            return div().flex().flex_1().min_h_0().child(side);
+        };
+        let Some((plan_text, plan_skip, plan_color_now)) = plan else {
             return div().flex().flex_1().min_h_0().child(side);
         };
         let open_menu = open_menu && can_delete(picked.state);
@@ -976,20 +1024,12 @@ impl Render for Today {
             title_line = title_line.child(menu.clone());
         }
 
-        let (plan_text, plan_color) = match picked.state {
-            ItemState::Waiting | ItemState::NeedsLook => (picked.plan.clone(), colors.wait),
-            ItemState::Approved => (
-                picked.done.clone().unwrap_or_else(|| picked.plan.clone()),
-                colors.ink,
-            ),
-            ItemState::Failed => (picked.plan.clone(), colors.bad),
-            ItemState::Held => (picked.plan.clone(), colors.soft_on),
-        };
         let plan = div()
             .mt(px(3.0))
             .text_plan()
-            .text_color(plan_color)
-            .child(plan_text);
+            .text_color(plan_color_now)
+            .child(plan_text.clone());
+        let plan = Appear::new(("today-plan", self.plan_gen), plan).skip(plan_skip);
 
         let mut content = div()
             .flex()
@@ -1066,7 +1106,7 @@ impl Render for Today {
             )
         });
         if let Some(email) = picked.email.clone() {
-            content = content.child(email_proof_view(picked, &email, now, cx));
+            content = content.child(email_proof_view(&picked, &email, now, cx));
         } else if let Some(proof) = picked.proof.as_ref() {
             content = content.child(proof_view(proof, cx));
         }
