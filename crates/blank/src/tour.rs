@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use blank_core::{Place, TodayItem, Workspace};
 use blank_theme::ActiveTheme;
-use blank_ui::motion::{Appear, GlideValue, OPEN};
+use blank_ui::motion::{Appear, GlideValue, OPEN, QUICK};
 use blank_ui::sizes::{CORNER_CONTAINER, TOP_BAR_HEIGHT};
 use blank_ui::{Button, TextStyles, TopBarBounds, icons};
 use gpui::{
@@ -495,6 +495,9 @@ impl Render for Tour {
         };
         let entity = cx.entity_id();
         let body = self.render_card(&card, width, entity, cx);
+        let body = Appear::new(("tour-card", self.at), div().child(body))
+            .duration(QUICK)
+            .into_any_element();
 
         let mut target: Option<Bounds<Pixels>> = None;
         let mut tab_top: Option<Pixels> = None;
@@ -589,11 +592,11 @@ impl Render for Tour {
 
         let placement = match region {
             0 => Some(Placement::Middle),
-            1 => bright.zip(tab_top).map(|(lit, bottom)| Placement::Tab {
+            1 => target.zip(tab_top).map(|(lit, bottom)| Placement::Tab {
                 left: f32::from(lit.left()),
                 top: f32::from(bottom) + TAB_CARD_GAP,
             }),
-            _ => bright.map(|lit| Placement::Bar {
+            _ => target.map(|lit| Placement::Bar {
                 left: f32::from(lit.left()),
                 bottom: f32::from(lit.top()) - BAR_CARD_GAP,
             }),
