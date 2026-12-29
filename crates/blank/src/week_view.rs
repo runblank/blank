@@ -3,6 +3,7 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
+    hash::{Hash, Hasher},
     mem::MaybeUninit,
     rc::Rc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -10,7 +11,7 @@ use std::{
 
 use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{Button, Scrollbar, TextStyles, icons};
+use blank_ui::{Button, Scrollbar, TextStyles, icons, motion};
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
     KeyBinding, Pixels, Point, Render, ScrollHandle, SharedString, Task, Window, actions, canvas,
@@ -760,6 +761,88 @@ pub struct WeekView {
     scene: Rc<RefCell<WeekScene>>,
     /// How many more items each day holds than it shows, by its `YYYY-MM-DD`.
     day_more: HashMap<String, u64>,
+    /// What the items and the days are doing as they move between drawings.
+    motion: WeekMotion,
+}
+
+/// What the week's items and days are doing as they move between drawings.
+#[derive(Default)]
+struct WeekMotion {
+    /// Items that just appeared, with a number for each appearance.
+    entering: HashMap<u64, u64>,
+    /// The number the next appearing item gets.
+    next: u64,
+    /// Whether the next drawing puts every item straight at its place.
+    snap: bool,
+    /// Turns made by clicking, each with the side its days come from.
+    turns: u64,
+    from: Option<motion::Side>,
+}
+
+impl WeekMotion {
+    /// Notes the items that are new or moved to a new place.
+    fn show(&mut self, old: &[WeekItem], new: &[WeekItem]) {
+        if old.is_empty() {
+            self.snap = false;
+            return;
+        }
+        let before: HashMap<u64, (&str, Option<u16>, Option<u16>)> = old
+            .iter()
+            .map(|item| {
+                (
+                    week_item_key(item),
+                    (item.day.as_str(), item.minute, item.end_minute),
+                )
+            })
+            .collect();
+        let mut after = HashMap::new();
+        let mut fresh = Vec::new();
+        for item in new {
+            let key = week_item_key(item);
+            after.insert(key, (item.day.as_str(), item.minute, item.end_minute));
+            match before.get(&key) {
+                Some(place) if *place == (item.day.as_str(), item.minute, item.end_minute) => {}
+                _ => fresh.push(key),
+            }
+        }
+        if fresh.len() * 2 > new.len().max(old.len()) && new.len() > 1 {
+            self.snap = true;
+            self.entering.clear();
+            return;
+        }
+        self.snap = false;
+        self.entering.retain(|key, _| after.contains_key(key));
+        for key in fresh {
+            self.next = self.next.wrapping_add(1);
+            self.entering.insert(key, self.next);
+        }
+    }
+
+    /// Notes a turn made by a click toward `delta`, positive for later.
+    fn turned(&mut self, delta: i64) {
+        self.turns = self.turns.wrapping_add(1);
+        self.from = Some(if delta < 0 {
+            motion::Side::Left
+        } else {
+            motion::Side::Right
+        });
+    }
+}
+
+/// A stable key for one item of the week.
+fn week_item_key(item: &WeekItem) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Some(row) = &item.row {
+        0u8.hash(&mut hasher);
+        row.to_string().hash(&mut hasher);
+    } else {
+        1u8.hash(&mut hasher);
+        item.day.hash(&mut hasher);
+        item.name.hash(&mut hasher);
+        item.detail.hash(&mut hasher);
+        item.minute.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 impl WeekView {
@@ -800,6 +883,7 @@ impl WeekView {
             heading_switch: None,
             scene: Rc::new(RefCell::new(WeekScene::default())),
             day_more: HashMap::new(),
+            motion: WeekMotion::default(),
         };
         view._now_task = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -954,6 +1038,7 @@ impl WeekView {
 
     /// Gives the view the items it shows next, and forgets where a moved item was put.
     pub fn set_items(&mut self, items: Vec<WeekItem>, cx: &mut Context<Self>) {
+        self.motion.show(&self.items, &items);
         self.items = items;
         cx.notify();
     }
@@ -1379,6 +1464,29 @@ impl WeekView {
         window.focus(&self.focus_handle, cx);
     }
 
+    /// Turns the shown week by `delta` weeks from a click, sliding the days in.
+    fn turn_week_clicked(&mut self, delta: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.monday;
+        self.turn_week(delta, window, cx);
+        if self.monday != before {
+            self.motion.turned(delta);
+            cx.notify();
+        }
+    }
+
+    /// Shows the week with today in it from a click, sliding the days in.
+    fn go_today_clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.today.is_none() {
+            return;
+        }
+        let before = self.monday;
+        self.go_today(window, cx);
+        if self.monday != before {
+            self.motion
+                .turned(if self.monday < before { -1 } else { 1 });
+        }
+    }
+
     /// Shows the week with today in it.
     fn go_today(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(today) = self.today else {
@@ -1431,7 +1539,7 @@ impl WeekView {
     }
 
     /// The all-day line under the day heads.
-    fn all_day_line(&self, colors: ThemeColors, cx: &mut Context<Self>) -> gpui::Div {
+    fn all_day_line(&self, colors: ThemeColors, snap: bool, cx: &mut Context<Self>) -> gpui::Div {
         let bars = all_day_bars(&self.items, self.monday);
         let lanes = bars.iter().map(|bar| bar.lane + 1).max().unwrap_or(0);
         let overflow = lanes > ALL_DAY_MAX_ROWS;
@@ -1501,6 +1609,7 @@ impl WeekView {
                 );
             }
         }
+        let bar_space = motion::GlideSpace::new();
         for bar in &bars {
             if overflow && bar.lane >= ALL_DAY_MAX_ROWS - 1 {
                 continue;
@@ -1511,15 +1620,29 @@ impl WeekView {
                 .move_state
                 .as_ref()
                 .is_some_and(|state| !state.drag.timed && state.drag.index == bar.index);
-            content = content.child(all_day_bar(
-                bar,
-                item,
-                movable,
-                faint,
-                colors,
-                self.scene.clone(),
-                cx,
-            ));
+            let slot = all_day_bar(bar, item, movable, faint, colors, self.scene.clone(), cx);
+            let key = week_item_key(item);
+            let content_slot: AnyElement = if let Some(generation) = self.motion.entering.get(&key)
+            {
+                motion::Appear::new(
+                    (
+                        gpui::ElementId::from(("week-bar-appear", key)),
+                        generation.to_string(),
+                    ),
+                    slot,
+                )
+                .duration(motion::QUICK)
+                .into_any_element()
+            } else {
+                slot.into_any_element()
+            };
+            content = content.child(
+                bar_space
+                    .glide(("week-bar-glide", key), content_slot)
+                    .ground(colors.bg)
+                    .ground_radius(px(4.0))
+                    .skip(snap),
+            );
         }
         if let Some(state) = self.move_state.as_ref()
             && !state.drag.timed
@@ -1614,6 +1737,7 @@ impl WeekView {
                     .child(format!("{hidden} more")),
             );
         }
+        let content = bar_space.frame(point(px(0.0), px(0.0)), content);
         div()
             .relative()
             .flex_none()
@@ -1638,7 +1762,7 @@ impl WeekView {
     }
 
     /// The grid of 24 hours across the seven days, with the hours in the gutter.
-    fn hours_view(&self, colors: ThemeColors, cx: &mut Context<Self>) -> gpui::Div {
+    fn hours_view(&self, colors: ThemeColors, snap: bool, cx: &mut Context<Self>) -> gpui::Div {
         let height = HOURS as f32 * HOUR_HEIGHT;
         let blocks = timed_blocks(&self.items, self.monday);
         let week_id = cx.entity_id().as_non_zero_u64().get();
@@ -1694,6 +1818,7 @@ impl WeekView {
         for (index, _) in WEEKDAY_SHORT.iter().enumerate() {
             let day = add_days(self.monday, index as i64);
             let is_today = self.today == Some(day);
+            let space = motion::GlideSpace::new();
             let mut column = div()
                 .relative()
                 .flex_1()
@@ -1810,7 +1935,29 @@ impl WeekView {
                         .as_ref()
                         .is_some_and(|state| state.index == block.index);
                 if active || visible(top, bottom) {
-                    column = column.child(timed_block(self, item, block, colors, cx));
+                    let frame = timed_block(self, item, block, colors, cx);
+                    let key = week_item_key(item);
+                    let content: AnyElement =
+                        if let Some(generation) = self.motion.entering.get(&key) {
+                            motion::Appear::new(
+                                (
+                                    gpui::ElementId::from(("week-block-appear", key)),
+                                    generation.to_string(),
+                                ),
+                                frame,
+                            )
+                            .duration(motion::QUICK)
+                            .into_any_element()
+                        } else {
+                            frame.into_any_element()
+                        };
+                    column = column.child(
+                        space
+                            .glide(("week-block-glide", key), content)
+                            .ground(colors.bg)
+                            .ground_radius(px(4.0))
+                            .skip(snap),
+                    );
                 }
             }
             if let Some(state) = &self.move_state
@@ -1859,6 +2006,7 @@ impl WeekView {
                         ),
                 );
             }
+            let column = space.frame(self.scroll.offset(), column);
             grid = grid.child(column);
         }
         div()
@@ -1916,15 +2064,15 @@ impl WeekView {
     fn heading_line(&self, colors: ThemeColors, cx: &mut Context<Self>) -> gpui::Div {
         let today_button = Button::new("week-today", "Today")
             .plain()
-            .on_click(cx.listener(|this, _, window, cx| this.go_today(window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.go_today_clicked(window, cx)));
         let previous_button = Button::new("week-previous-week", "")
             .plain()
             .icon_only(icons::CHEVRON_LEFT)
-            .on_click(cx.listener(|this, _, window, cx| this.turn_week(-1, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.turn_week_clicked(-1, window, cx)));
         let next_button = Button::new("week-next-week", "")
             .plain()
             .icon_only(icons::CHEVRON_RIGHT)
-            .on_click(cx.listener(|this, _, window, cx| this.turn_week(1, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.turn_week_clicked(1, window, cx)));
         let has_switch = self.heading_switch.is_some();
         let controls_scene = self.scene.clone();
         let controls = div()
@@ -2001,10 +2149,31 @@ impl Render for WeekView {
             scene.switch = None;
         }
         let colors = cx.theme().colors;
+        let snap = self.motion.snap;
         let heading = self.heading_line(colors, cx);
         let heads = self.day_heads(colors);
-        let all_day = self.all_day_line(colors, cx);
-        let hours = self.hours_view(colors, cx);
+        let all_day = self.all_day_line(colors, snap, cx);
+        let hours = self.hours_view(colors, snap, cx);
+        let turns = self.motion.turns;
+        let turn_from = self.motion.from;
+        self.motion.snap = false;
+        let body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(all_day)
+            .child(hours);
+        let body: AnyElement = if turns == 0 {
+            body.into_any_element()
+        } else {
+            motion::Appear::new(("week-body-appear", turns), body)
+                .from(turn_from.unwrap_or(motion::Side::Left))
+                .distance(12.0)
+                .duration(motion::QUICK)
+                .into_any_element()
+        };
         let drag_moves = cx.entity().downgrade();
         div()
             .id("week-view")
@@ -2041,8 +2210,7 @@ impl Render for WeekView {
             .size_full()
             .child(heading)
             .child(heads)
-            .child(all_day)
-            .child(hours)
+            .child(body)
     }
 }
 
