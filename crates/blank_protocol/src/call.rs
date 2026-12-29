@@ -174,6 +174,16 @@ impl Method for Page {
     type Answer = crate::PageFound;
 }
 
+/// What the throwaway setup preview workspace is made from. Only the workspace's admin
+/// may ask.
+pub struct SetupPreview;
+
+impl Method for SetupPreview {
+    const NAME: &'static str = "workspace.setup_preview";
+    type Params = Nothing;
+    type Answer = crate::SetupPreview;
+}
+
 /// Approves a prepared row.
 pub struct Approve;
 

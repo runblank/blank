@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::SetupPreview;
+
 /// The argument that makes a Blank program run as the server.
 pub const SERVER_FLAG: &str = "--server";
 
@@ -47,6 +49,9 @@ pub struct Boot {
     /// The id of the person's wish to open that copy, new for each try.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_copy_id: Option<String>,
+    /// What the throwaway setup preview workspace is made from, when this server opens one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<SetupPreview>,
 }
 
 /// What the server writes to its standard output once it listens: one line of JSON.

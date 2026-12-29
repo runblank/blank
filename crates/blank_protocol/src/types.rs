@@ -220,6 +220,35 @@ pub struct HistoryOf {
     pub offset: u32,
 }
 
+/// What the throwaway preview workspace is made from: the waiting rows that stand for a
+/// structure change, their changes in the order they are approved, and the example rows.
+/// It has no `Debug`, so that the rows it holds are never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupPreview {
+    /// The Today rows it was made from, in id order.
+    pub rows: Vec<i64>,
+    /// The changes of those rows, in the order they are approved.
+    pub changes: Vec<PreviewChange>,
+    /// The example rows as JSON text in the shape `propose_rows` takes, when a row has
+    /// any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub examples: Option<String>,
+}
+
+/// One waiting change of the setup preview: its words and the rows it carries.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewChange {
+    /// The change's title.
+    pub title: String,
+    /// What the change does, in words.
+    pub up: String,
+    /// What taking the change back does, in words.
+    pub down: String,
+    /// The rows the change carries, as JSON text, when it carries any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<String>,
+}
+
 /// A decision about a prepared row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
