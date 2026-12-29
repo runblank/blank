@@ -9,10 +9,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationElement, AnimationExt, AnyElement, App, Bounds, Context, DispatchPhase,
-    Element, ElementId, GlobalElementId, HitboxBehavior, Hsla, InspectorElementId, IntoElement,
-    LayoutId, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    SharedString, SpringConfig, SpringState, Styled, Task, Window, div, point, px,
+    Animation, AnimationElement, AnimationExt, AnyElement, App, BorderStyle, Bounds, Context,
+    Corners, DispatchPhase, Edges, Element, ElementId, GlobalElementId, HitboxBehavior, Hsla,
+    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseUpEvent,
+    ParentElement, Pixels, Point, SharedString, SpringConfig, SpringState, Styled, Task, Window,
+    div, point, px, quad, transparent_black,
 };
 
 use crate::ui_font_features;
@@ -640,13 +641,22 @@ struct GlideState {
 /// neighbours while moving and is painted at its final place once still.
 /// A child that is new, was not drawn on the last frame, or whose container
 /// was resized does not move. While it glides, a new place continues from
-/// where it is seen.
+/// where it is seen. Give it a [`Glide::ground`] colour so words in the
+/// moving child do not lie over the words of the child beneath it, and mark
+/// the child the person acted on with [`Glide::on_top`] so it stays above the
+/// other moving children.
 pub struct Glide<E> {
     id: ElementId,
     space: GlideSpace,
     child: Option<E>,
     skip: bool,
+    ground: Option<Hsla>,
+    ground_radius: Pixels,
+    on_top: bool,
 }
+
+const GLIDE_UNDER_PRIORITY: usize = 0;
+const GLIDE_TOP_PRIORITY: usize = 1;
 
 impl<E: IntoElement + 'static> Glide<E> {
     fn new(space: GlideSpace, id: ElementId, child: E) -> Self {
@@ -655,6 +665,9 @@ impl<E: IntoElement + 'static> Glide<E> {
             space,
             child: Some(child),
             skip: false,
+            ground: None,
+            ground_radius: Pixels::ZERO,
+            on_top: false,
         }
     }
 
@@ -665,10 +678,106 @@ impl<E: IntoElement + 'static> Glide<E> {
         self.skip = skip;
         self
     }
+
+    /// Paints `color` behind the child only while it moves, and nothing at
+    /// rest. The ground is square unless [`Glide::ground_radius`] is given.
+    pub fn ground(mut self, color: Hsla) -> Self {
+        self.ground = Some(color);
+        self
+    }
+
+    /// Sets the corner radius of the moving ground. Defaults to square.
+    pub fn ground_radius(mut self, radius: Pixels) -> Self {
+        self.ground_radius = radius;
+        self
+    }
+
+    /// Puts this child above the other children that are gliding at the same
+    /// time. Mark the row the person acted on; the others stay under it.
+    pub fn on_top(mut self, on_top: bool) -> Self {
+        self.on_top = on_top;
+        self
+    }
+}
+
+struct GlideBody {
+    child: Option<AnyElement>,
+    ground: Option<Hsla>,
+    ground_radius: Pixels,
+    moving: Rc<Cell<bool>>,
+}
+
+impl Element for GlideBody {
+    type RequestLayoutState = Option<AnyElement>;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut child = self.child.take().expect("a glide body is laid out once");
+        let layout_id = child.request_layout(window, cx);
+        (layout_id, Some(child))
+    }
+
+    fn prepaint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let _ = child
+            .as_mut()
+            .expect("a glide child is laid out once")
+            .prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.moving.get()
+            && let Some(color) = self.ground
+        {
+            let radii = Corners::all(self.ground_radius).clamp_radii_for_quad_size(bounds.size);
+            window.paint_quad(quad(
+                bounds,
+                radii,
+                color,
+                Edges::<Pixels>::default(),
+                transparent_black(),
+                BorderStyle::default(),
+            ));
+        }
+        child
+            .as_mut()
+            .expect("a glide child is laid out once")
+            .paint(window, cx);
+    }
 }
 
 impl<E: IntoElement + 'static> Element for Glide<E> {
-    type RequestLayoutState = Option<AnyElement>;
+    type RequestLayoutState = (Option<AnyElement>, Rc<Cell<bool>>);
     type PrepaintState = Option<AnyElement>;
 
     fn id(&self) -> Option<ElementId> {
@@ -686,13 +795,21 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut child = self
-            .child
-            .take()
-            .expect("a glide is laid out once")
-            .into_any_element();
-        let layout_id = child.request_layout(window, cx);
-        (layout_id, Some(child))
+        let moving = Rc::new(Cell::new(false));
+        let mut body = GlideBody {
+            child: Some(
+                self.child
+                    .take()
+                    .expect("a glide is laid out once")
+                    .into_any_element(),
+            ),
+            ground: self.ground,
+            ground_radius: self.ground_radius,
+            moving: moving.clone(),
+        }
+        .into_any_element();
+        let layout_id = body.request_layout(window, cx);
+        (layout_id, (Some(body), moving))
     }
 
     fn prepaint(
@@ -705,9 +822,8 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let global_id = global_id.expect("a glide always has an id");
-        let mut child = request_layout
-            .take()
-            .expect("a glide child is laid out once");
+        let (body, moving) = request_layout;
+        let mut body = body.take().expect("a glide body is laid out once");
         window.with_element_state::<GlideState, _>(global_id, |state, window| {
             let now = cx.background_executor().now();
             let viewport = window.viewport_size();
@@ -776,13 +892,19 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
                 px(state.x.position - target_x),
                 px(state.y.position - target_y),
             );
+            moving.set(offset != Point::default());
             let prepaint = if offset == Point::default() {
-                let _ = child.prepaint(window, cx);
-                Some(child)
+                let _ = body.prepaint(window, cx);
+                Some(body)
             } else {
                 let mask = window.content_mask();
                 let absolute = window.element_offset() + offset;
-                window.defer_draw(child, absolute, 0, Some(mask));
+                let priority = if self.on_top {
+                    GLIDE_TOP_PRIORITY
+                } else {
+                    GLIDE_UNDER_PRIORITY
+                };
+                window.defer_draw(body, absolute, priority, Some(mask));
                 None
             };
             (prepaint, state)
