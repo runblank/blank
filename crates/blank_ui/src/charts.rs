@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::Instant;
 
 use blank_theme::ThemeColors;
 use gpui::{
@@ -8,15 +9,120 @@ use gpui::{
     TextRun, Window, fill, outline, point, px, size,
 };
 
+use crate::motion::ChartSlide;
 use crate::{UI_FONT, ui_font_features};
 
-/// What a part remembers between frames: the label under the pointer and where it is.
-#[derive(Clone, Copy, Default)]
+/// What a part remembers between frames: the label under the pointer, where it is,
+/// and how its values are moving to new ones.
 pub(crate) struct ChartMemory {
     /// The index of the label under the pointer, when there is one.
     pub hovered: Option<usize>,
     /// Where the pointer stands, when it is over a label.
     pub pointer: Option<Point<Pixels>>,
+    /// The values being shown, moving to the ones the chart was given.
+    slide: ChartSlide,
+    /// The values the chart was last given.
+    target: Vec<f64>,
+    /// Whether the chart has been drawn once already.
+    seen: bool,
+}
+
+impl Default for ChartMemory {
+    fn default() -> Self {
+        Self {
+            hovered: None,
+            pointer: None,
+            slide: ChartSlide::new(&[]),
+            target: Vec::new(),
+            seen: false,
+        }
+    }
+}
+
+impl ChartMemory {
+    /// The values shown now and whether they are still moving. The first
+    /// drawing stands at `values` at once.
+    fn values_at(&mut self, values: &[f64], now: Instant, reduce_motion: bool) -> (Vec<f64>, bool) {
+        if !self.seen {
+            self.seen = true;
+            self.slide = ChartSlide::new(values);
+            self.target = values.to_vec();
+            return (values.to_vec(), false);
+        }
+        let changed = self.target.len() != values.len()
+            || self
+                .target
+                .iter()
+                .zip(values)
+                .any(|(old, new)| old.to_bits() != new.to_bits());
+        if changed {
+            self.target = values.to_vec();
+            self.slide.set(values, now, reduce_motion);
+        }
+        let moving = self.slide.moving(now);
+        (self.slide.values(now), moving)
+    }
+}
+
+/// The values a chart shows at `now`, moving from the old ones to `values`.
+pub(crate) fn slide_values(
+    window: &mut Window,
+    state: &Entity<ChartMemory>,
+    values: &[f64],
+    cx: &mut App,
+) -> Vec<f64> {
+    let now = cx.background_executor().now();
+    let reduce = cx.reduce_motion();
+    let (shown, moving) = state.update(cx, |memory, _| memory.values_at(values, now, reduce));
+    if moving {
+        window.request_animation_frame();
+    }
+    shown
+}
+
+/// The series with each value replaced by the one shown now, keeping missing
+/// values missing.
+pub(crate) fn slide_series(
+    window: &mut Window,
+    state: &Entity<ChartMemory>,
+    series: &[ChartSeries],
+    labels: usize,
+    cx: &mut App,
+) -> Vec<ChartSeries> {
+    let mut flat = Vec::with_capacity(series.len() * labels);
+    for item in series {
+        for index in 0..labels {
+            flat.push(
+                item.values
+                    .get(index)
+                    .copied()
+                    .filter(|value| value.is_finite())
+                    .unwrap_or(0.0),
+            );
+        }
+    }
+    let shown = slide_values(window, state, &flat, cx);
+    series
+        .iter()
+        .enumerate()
+        .map(|(series_index, item)| {
+            let mut copy = item.clone();
+            copy.values = (0..labels)
+                .map(|index| {
+                    let original = item
+                        .values
+                        .get(index)
+                        .copied()
+                        .filter(|value| value.is_finite());
+                    match original {
+                        Some(_) => shown[series_index * labels + index],
+                        None => f64::NAN,
+                    }
+                })
+                .collect();
+            copy
+        })
+        .collect()
 }
 
 /// What a part calls when one of its labels is clicked.

@@ -10,7 +10,7 @@ use crate::charts::{
     FigureFormat, META, PlotArea, Scale, axis_labels, build_scale, draw_chart_box, draw_grid,
     draw_header, draw_no_data, draw_side_grid, draw_target_label, draw_target_line, draw_x_labels,
     ellipsize, even_spaced_indices, figure_text, format_figure_with, on_label_click, series_color,
-    shape_line, tap, target_row, text_on, text_width, track_pointer,
+    shape_line, slide_series, tap, target_row, text_on, text_width, track_pointer,
 };
 
 /// A bar chart: one group of bars per label, one bar per series in a group.
@@ -220,6 +220,16 @@ fn draw_bar_chart(
         }
         minimum = minimum.min(target.value);
     }
+    let animated = slide_series(window, state, series, labels.len(), cx);
+    let series: &[ChartSeries] = &animated;
+    let totals: Vec<f64> = (0..labels.len())
+        .map(|index| {
+            series
+                .iter()
+                .filter_map(|item| item.values.get(index).copied().filter(|v| v.is_finite()))
+                .sum()
+        })
+        .collect();
 
     let header_bottom = draw_header(window, cx, ctx.bounds, title, series, ctx.colors);
     let drawing_top = header_bottom + px(12.0);

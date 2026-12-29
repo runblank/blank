@@ -10,7 +10,7 @@ use gpui::{
 use crate::charts::{
     BODY, ChartBox, ChartBoxRow, ChartColor, ChartMemory, ChartSeries, ChartTap, ChartText,
     DrawContext, FigureFormat, META, draw_chart_box, draw_title, ellipsize, figure_text,
-    on_label_click, shape_line, tap, text_on, text_width, track_pointer,
+    on_label_click, shape_line, slide_values, tap, text_on, text_width, track_pointer,
 };
 
 /// A flat bar showing how a whole splits into parts, from the first series.
@@ -237,15 +237,34 @@ fn draw_share_chart(
             }
         }
     }
-    let total: f64 = parts.iter().map(|part| part.value).sum();
+    let mut total: f64 = parts.iter().map(|part| part.value).sum();
     if !total.is_finite() || total <= 0.0 {
         parts.clear();
     }
     if !parts.is_empty() {
-        let values: Vec<f64> = parts.iter().map(|part| part.value).collect();
-        let percents = whole_percents(&values);
-        for (part, percent) in parts.iter_mut().zip(percents) {
-            part.percent = percent;
+        let full: Vec<f64> = labels
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                series
+                    .first()
+                    .and_then(|first| first.values.get(index))
+                    .copied()
+                    .filter(|value| value.is_finite() && *value > 0.0)
+                    .unwrap_or(0.0)
+            })
+            .collect();
+        let shown = slide_values(window, state, &full, cx);
+        for part in parts.iter_mut() {
+            part.value = shown.get(part.index).copied().unwrap_or(part.value);
+        }
+        total = parts.iter().map(|part| part.value).sum();
+        if total.is_finite() && total > 0.0 {
+            let values: Vec<f64> = parts.iter().map(|part| part.value).collect();
+            let percents = whole_percents(&values);
+            for (part, percent) in parts.iter_mut().zip(percents) {
+                part.percent = percent;
+            }
         }
     }
 
@@ -271,7 +290,11 @@ fn draw_share_chart(
     let mut hit_areas: Vec<(usize, Pixels, Pixels)> = Vec::new();
     let mut scan = ctx.bounds.left();
     for part in &parts {
-        let fraction = (part.value / total).clamp(0.0, 1.0) as f32;
+        let fraction = if total > 0.0 {
+            (part.value / total).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
         let width = px(f32::from(usable_width) * fraction);
         if width > px(0.0) {
             hit_areas.push((part.index, scan, scan + width));
@@ -292,7 +315,11 @@ fn draw_share_chart(
     on_label_click(window, on_click.as_ref(), locate);
     let mut left = ctx.bounds.left();
     for (index, part) in parts.iter().enumerate() {
-        let fraction = (part.value / total).clamp(0.0, 1.0) as f32;
+        let fraction = if total > 0.0 {
+            (part.value / total).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
         let width = px(f32::from(usable_width) * fraction);
         if width > px(0.0) {
             let fill_color = share_color(ctx.colors, chosen, index, part.index);

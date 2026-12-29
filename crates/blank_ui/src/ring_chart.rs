@@ -8,7 +8,7 @@ use gpui::{
 use crate::charts::{
     BODY, ChartBox, ChartBoxRow, ChartColor, ChartMemory, ChartSeries, ChartTap, ChartText,
     FigureFormat, META, draw_chart_box, draw_title, ellipsize, figure_text, format_figure_with,
-    on_label_click, shape_line, tap, text_width, track_pointer,
+    on_label_click, shape_line, slide_values, tap, text_width, track_pointer,
 };
 use crate::share_chart::{share_color, whole_percents};
 
@@ -198,7 +198,7 @@ fn draw_ring_chart(
             }
         }
     }
-    let total: f64 = parts.iter().map(|part| part.value).sum();
+    let mut total: f64 = parts.iter().map(|part| part.value).sum();
     if !total.is_finite() || total <= 0.0 {
         parts.clear();
     }
@@ -215,9 +215,28 @@ fn draw_ring_chart(
         );
         return;
     }
-    let values: Vec<f64> = parts.iter().map(|part| part.value).collect();
-    for (part, percent) in parts.iter_mut().zip(whole_percents(&values)) {
-        part.percent = percent;
+    let full: Vec<f64> = labels
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            series
+                .first()
+                .and_then(|first| first.values.get(index))
+                .copied()
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .unwrap_or(0.0)
+        })
+        .collect();
+    let shown = slide_values(window, state, &full, cx);
+    for part in parts.iter_mut() {
+        part.value = shown.get(part.index).copied().unwrap_or(part.value);
+    }
+    total = parts.iter().map(|part| part.value).sum();
+    if total.is_finite() && total > 0.0 {
+        let values: Vec<f64> = parts.iter().map(|part| part.value).collect();
+        for (part, percent) in parts.iter_mut().zip(whole_percents(&values)) {
+            part.percent = percent;
+        }
     }
     let room_height = f32::from((bounds.bottom() - title_bottom).max(px(0.0)));
     let room_width = f32::from(bounds.size.width.max(px(0.0)));
@@ -261,7 +280,11 @@ fn draw_ring_chart(
     let mut spans: Vec<(usize, f32, f32)> = Vec::with_capacity(parts.len());
     let mut cursor = gap * 0.5;
     for part in &mut parts {
-        let span = (part.value / total) as f32 * usable;
+        let span = if total > 0.0 {
+            (part.value / total) as f32 * usable
+        } else {
+            0.0
+        };
         part.start = cursor;
         part.span = span;
         spans.push((part.index, cursor, cursor + span));

@@ -9,7 +9,7 @@ use crate::charts::{
     ChartBox, ChartBoxRow, ChartMemory, ChartSeries, ChartTap, ChartTarget, DrawContext,
     FigureFormat, PlotArea, axis_labels, build_scale, draw_chart_box, draw_grid, draw_header,
     draw_no_data, draw_target_label, draw_target_line, draw_x_labels, fitting_labels,
-    format_figure_with, on_label_click, series_color, tap, target_row, track_pointer,
+    format_figure_with, on_label_click, series_color, slide_series, tap, target_row, track_pointer,
 };
 
 /// A line chart: one line per series through its values in label order.
@@ -167,6 +167,8 @@ fn draw_line_chart(
         }
         minimum = minimum.min(target.value);
     }
+    let animated = slide_series(window, state, series, labels.len(), cx);
+    let series: &[ChartSeries] = &animated;
 
     let header_bottom = draw_header(window, cx, ctx.bounds, title, series, ctx.colors);
     let drawing_top = header_bottom + px(12.0);
