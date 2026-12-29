@@ -516,6 +516,12 @@ impl GlideSpace {
         }
     }
 
+    /// Wraps `child` so it glides when its place inside this space changes
+    /// since the last frame. `key` must be stable for that child.
+    pub fn glide<E: IntoElement + 'static>(&self, key: impl Into<ElementId>, child: E) -> Glide<E> {
+        Glide::new(self.clone(), key.into(), child)
+    }
+
     /// The place of a box in the container, counted from the container's
     /// origin without its scroll.
     pub fn place(&self, bounds: Bounds<Pixels>) -> Point<Pixels> {
@@ -590,6 +596,152 @@ impl<E: IntoElement + 'static> Element for GlideFrame<E> {
         cx: &mut App,
     ) {
         child.paint(window, cx);
+    }
+}
+
+const GLIDE_SPRING: SpringConfig = SpringConfig::new(58.2, 15.258, 1.0);
+const GLIDE_EPSILON: f32 = 0.5;
+
+struct GlideState {
+    x: SpringState,
+    y: SpringState,
+    target_x: f32,
+    target_y: f32,
+    updated_at: Instant,
+}
+
+/// Moves a child from its old place to its new place when its place changes.
+///
+/// The child keeps its final size in the layout from the first frame, so its
+/// neighbours take their final places at once. A child that is new or was not
+/// drawn on the last frame does not move. While it glides, a new place
+/// continues from where it is seen.
+pub struct Glide<E> {
+    id: ElementId,
+    space: GlideSpace,
+    child: Option<E>,
+}
+
+impl<E: IntoElement + 'static> Glide<E> {
+    fn new(space: GlideSpace, id: ElementId, child: E) -> Self {
+        Self {
+            id,
+            space,
+            child: Some(child),
+        }
+    }
+}
+
+impl<E: IntoElement + 'static> Element for Glide<E> {
+    type RequestLayoutState = Option<AnyElement>;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut child = self
+            .child
+            .take()
+            .expect("a glide is laid out once")
+            .into_any_element();
+        let layout_id = child.request_layout(window, cx);
+        (layout_id, Some(child))
+    }
+
+    fn prepaint(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let global_id = global_id.expect("a glide always has an id");
+        let offset = window.with_element_state::<GlideState, _>(global_id, |state, window| {
+            let now = cx.background_executor().now();
+            let target = self.space.place(bounds);
+            let target_x = target.x.as_f32();
+            let target_y = target.y.as_f32();
+            let mut state = state.unwrap_or(GlideState {
+                x: SpringState {
+                    position: target_x,
+                    velocity: 0.0,
+                },
+                y: SpringState {
+                    position: target_y,
+                    velocity: 0.0,
+                },
+                target_x,
+                target_y,
+                updated_at: now,
+            });
+            let elapsed = now
+                .saturating_duration_since(state.updated_at)
+                .as_secs_f32();
+            if elapsed > 0.0 {
+                state.x = GLIDE_SPRING.step(state.x, state.target_x, elapsed);
+                state.y = GLIDE_SPRING.step(state.y, state.target_y, elapsed);
+            }
+            state.target_x = target_x;
+            state.target_y = target_y;
+            if cx.reduce_motion()
+                || (GLIDE_SPRING.is_settled(state.x, target_x, GLIDE_EPSILON)
+                    && GLIDE_SPRING.is_settled(state.y, target_y, GLIDE_EPSILON))
+            {
+                state.x = SpringState {
+                    position: target_x,
+                    velocity: 0.0,
+                };
+                state.y = SpringState {
+                    position: target_y,
+                    velocity: 0.0,
+                };
+            } else {
+                window.request_animation_frame();
+            }
+            state.updated_at = now;
+            let offset = point(
+                px(state.x.position - target_x),
+                px(state.y.position - target_y),
+            );
+            (offset, state)
+        });
+        let child = request_layout
+            .as_mut()
+            .expect("a glide child is laid out once");
+        if offset == Point::default() {
+            let _ = child.prepaint(window, cx);
+        } else {
+            let _ = window.with_element_offset(offset, |window| child.prepaint(window, cx));
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(child) = request_layout {
+            child.paint(window, cx);
+        }
     }
 }
 
