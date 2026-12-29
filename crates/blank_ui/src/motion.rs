@@ -264,6 +264,7 @@ pub struct Leave<T> {
     value: Option<T>,
     open: bool,
     distance: f32,
+    open_from: Option<Side>,
     open_distance: f32,
     open_duration: Duration,
     skip_open: bool,
@@ -284,6 +285,7 @@ impl<T> Leave<T> {
             value: None,
             open: false,
             distance: DEFAULT_SLIDE_DISTANCE,
+            open_from: None,
             open_distance: DEFAULT_SLIDE_DISTANCE,
             open_duration: Duration::ZERO,
             skip_open: false,
@@ -298,10 +300,19 @@ impl<T> Leave<T> {
         self
     }
 
-    /// Makes the thing fade and slide in toward [`Side`] when it first shows,
-    /// moving `distance` pixels over `duration`. Without this it appears at
-    /// rest. The side is the one passed to [`Leave::draw`].
+    /// Makes the thing fade and slide in from the side passed to [`Leave::draw`]
+    /// when it first shows, moving `distance` pixels over `duration`. Without
+    /// this it appears at rest.
     pub fn appear(mut self, distance: f32, duration: Duration) -> Self {
+        self.open_distance = distance;
+        self.open_duration = duration;
+        self
+    }
+
+    /// Makes the thing fade and slide in from `from` when it first shows, while
+    /// leaving toward the side passed to [`Leave::draw`].
+    pub fn appearing(mut self, from: Side, distance: f32, duration: Duration) -> Self {
+        self.open_from = Some(from);
         self.open_distance = distance;
         self.open_duration = duration;
         self
@@ -392,6 +403,7 @@ impl<T> Leave<T> {
             open,
             side,
             distance: self.distance,
+            open_from: self.open_from,
             open_distance: self.open_distance,
             open_duration: self.open_duration,
             skip_open,
@@ -415,6 +427,7 @@ pub struct LeaveView<E> {
     open: bool,
     side: Side,
     distance: f32,
+    open_from: Option<Side>,
     open_distance: f32,
     open_duration: Duration,
     skip_open: bool,
@@ -512,13 +525,12 @@ impl<E: Styled + IntoElement + 'static> Element for LeaveView<E> {
                 element = element.opacity(opacity);
             }
             let mut offset = Point::default();
-            if self.side != Side::None {
-                if phase < 1.0 {
-                    offset += self.side.offset(self.distance * (1.0 - phase));
-                }
-                if open_amount < 1.0 {
-                    offset += self.side.offset(self.open_distance * (1.0 - open_amount));
-                }
+            if self.side != Side::None && phase < 1.0 {
+                offset += self.side.offset(self.distance * (1.0 - phase));
+            }
+            let open_from = self.open_from.unwrap_or(self.side);
+            if open_from != Side::None && open_amount < 1.0 {
+                offset += open_from.offset(self.open_distance * (1.0 - open_amount));
             }
             let mut child = element.into_any_element();
             let layout_id = child.request_layout(window, cx);
