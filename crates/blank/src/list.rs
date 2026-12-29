@@ -2936,9 +2936,11 @@ impl Render for ListView {
             .min_h_0()
             .min_w_0()
             .child(rows);
-        if self.rows_motion.keyed && self.rows_motion.gliding(now) {
+        // A list not drawn yet does not know its sight, so nothing lies beyond it.
+        let sight = scroll.bounds().size.height;
+        if self.rows_motion.keyed && self.rows_motion.gliding(now) && sight > px(0.0) {
             let rows_read = page.rows.len();
-            let visible = visible_rows(row_count, offset.y, scroll.bounds().size.height);
+            let visible = visible_rows(row_count, offset.y, sight);
             let above_end = visible.start.min(rows_read);
             let above_start = above_end.saturating_sub(2);
             let below_start = visible.end.min(rows_read);
