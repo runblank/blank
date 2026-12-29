@@ -1396,6 +1396,9 @@ impl Tint {
             return self.to;
         }
         let elapsed = now.saturating_duration_since(self.start);
+        if elapsed.is_zero() {
+            return self.from;
+        }
         if elapsed >= OPEN {
             return self.to;
         }
