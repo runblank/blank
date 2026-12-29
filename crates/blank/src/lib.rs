@@ -41,6 +41,7 @@ pub mod page_timeline;
 pub mod picture;
 pub mod plan;
 pub mod quote;
+pub mod reduce_motion;
 pub mod restore;
 pub mod settings;
 pub mod settings_cloud;
@@ -113,7 +114,10 @@ pub fn run(opening: Option<PathBuf>) {
         week_view::bind_week_keys(cx);
 
         cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.on_action(|_: &NewWindow, cx| open_blank_window(cx));
+        cx.on_action(|_: &NewWindow, cx| {
+            open_blank_window(cx);
+            reduce_motion::watch(cx);
+        });
 
         cx.on_window_closed(|cx, _window_id| {
             if cx.windows().is_empty() {
@@ -126,6 +130,7 @@ pub fn run(opening: Option<PathBuf>) {
         update::open_shared(cx, update::UpdateSteps::real());
         install_menus(cx);
         open_blank_window_with(cx, opening);
+        reduce_motion::start(cx);
         watch_inbox(cx, inbox);
         cx.activate(true);
     });
