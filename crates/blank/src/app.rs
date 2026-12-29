@@ -5122,6 +5122,16 @@ fn grouped(number: u64) -> String {
     grouped
 }
 
+/// How a file takes the room its parent gives it.
+fn file_style() -> StyleRefinement {
+    StyleRefinement::default()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+}
+
 /// How the mail screen takes the room its parent gives it.
 fn mail_style() -> StyleRefinement {
     StyleRefinement::default()
@@ -5611,7 +5621,9 @@ impl Render for BlankWindow {
                                 this.when_some(mail, |this, view| this.child(view))
                             })
                             .when(!settings_open && !mail_open, |this| {
-                                this.when_some(file, |this, view| this.child(view))
+                                this.when_some(file, |this, view| {
+                                    this.child(view.cached(file_style()))
+                                })
                             })
                     .when(!settings_open && !mail_open && !file_open, |this| {
                         if first_run_showing {
