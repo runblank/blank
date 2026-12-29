@@ -12,8 +12,8 @@ use gpui::{
     Animation, AnimationElement, AnimationExt, AnyElement, App, BorderStyle, Bounds, Context,
     Corners, DispatchPhase, Edges, Element, ElementId, GlobalElementId, HitboxBehavior, Hsla,
     InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, SharedString, SpringConfig, SpringState, Styled, Task, Window,
-    div, point, px, quad, transparent_black,
+    ParentElement, Pixels, Point, Rgba, SharedString, SpringConfig, SpringState, Styled, Task,
+    Window, div, point, px, quad, transparent_black,
 };
 
 use crate::ui_font_features;
@@ -1334,6 +1334,95 @@ impl ChartSlide {
     }
 }
 
+/// Moves a colour from the colour shown to a new one over [`OPEN`].
+///
+/// This is plain arithmetic: call [`Tint::set`] when the colour changes, read
+/// [`Tint::color`] at a moment, and request animation frames while
+/// [`Tint::moving`] is true. If the target changes while moving, it goes on
+/// from the colour shown at that moment. With `reduce_motion` it jumps to the
+/// new colour at once.
+#[derive(Clone, Copy, Debug)]
+pub struct Tint {
+    from: Hsla,
+    to: Hsla,
+    start: Instant,
+    moving: bool,
+}
+
+impl Tint {
+    /// Starts at rest showing `color`.
+    pub fn new(color: Hsla) -> Self {
+        Self {
+            from: color,
+            to: color,
+            start: Instant::now(),
+            moving: false,
+        }
+    }
+
+    /// Starts moving from `color` at rest, without an animation.
+    pub fn snap(&mut self, color: Hsla, now: Instant) {
+        self.from = color;
+        self.to = color;
+        self.start = now;
+        self.moving = false;
+    }
+
+    /// Starts moving to `color` from the colour shown at `now`, and returns
+    /// whether it is moving. With `reduce_motion` it jumps to `color` at once.
+    pub fn set(&mut self, color: Hsla, now: Instant, reduce_motion: bool) -> bool {
+        if reduce_motion {
+            self.snap(color, now);
+            return false;
+        }
+        if same_color(self.to, color) && self.moving(now) {
+            return true;
+        }
+        let current = self.color(now);
+        if same_color(current, color) {
+            self.snap(color, now);
+            return false;
+        }
+        self.from = current;
+        self.to = color;
+        self.start = now;
+        self.moving = true;
+        true
+    }
+
+    /// The colour shown at `now`.
+    pub fn color(&self, now: Instant) -> Hsla {
+        if !self.moving {
+            return self.to;
+        }
+        let elapsed = now.saturating_duration_since(self.start);
+        if elapsed >= OPEN {
+            return self.to;
+        }
+        let share = ease(elapsed.as_secs_f32() / OPEN.as_secs_f32());
+        let from = Rgba::from(self.from);
+        let to = Rgba::from(self.to);
+        Hsla::from(Rgba {
+            r: from.r + (to.r - from.r) * share,
+            g: from.g + (to.g - from.g) * share,
+            b: from.b + (to.b - from.b) * share,
+            a: from.a + (to.a - from.a) * share,
+        })
+    }
+
+    /// Whether the colour is still moving at `now`.
+    pub fn moving(&self, now: Instant) -> bool {
+        self.moving && now.saturating_duration_since(self.start) < OPEN
+    }
+}
+
+fn same_color(a: Hsla, b: Hsla) -> bool {
+    a.h.to_bits() == b.h.to_bits()
+        && a.s.to_bits() == b.s.to_bits()
+        && a.l.to_bits() == b.l.to_bits()
+        && a.a.to_bits() == b.a.to_bits()
+}
+
 /// Gives a control by one pixel while the mouse is held down on it.
 ///
 /// The shift is immediate, with no animation frames, and moves only this
@@ -1470,6 +1559,31 @@ mod tests {
         assert!(!slide.set(&[5.0, 5.0], t1, true));
         assert_eq!(slide.values(t1), vec![5.0, 5.0]);
         assert!(!slide.moving(t1));
+    }
+
+    #[test]
+    fn tint_moves_from_where_it_is_and_ends_exact() {
+        let t0 = Instant::now();
+        let blue: Hsla = gpui::rgb(0x2e6199).into();
+        let ink: Hsla = gpui::rgb(0x222a34).into();
+        let mut tint = Tint::new(blue);
+        assert_eq!(tint.color(t0), blue);
+        assert!(tint.set(ink, t0, false));
+        let mid = tint.color(t0 + Duration::from_millis(60));
+        let (from, to) = (Rgba::from(blue), Rgba::from(ink));
+        assert_ne!(mid, blue);
+        assert_ne!(mid, ink);
+        assert!(mid.to_rgb().g > from.g.min(to.g));
+        assert_eq!(tint.color(t0 + OPEN), ink);
+        assert!(!tint.moving(t0 + OPEN));
+
+        let t1 = t0 + Duration::from_millis(60);
+        let shown = tint.color(t1);
+        assert!(tint.set(blue, t1, false));
+        assert_eq!(tint.color(t1), shown);
+        assert_eq!(tint.color(t1 + OPEN), blue);
+        assert!(!tint.set(ink, t1, true));
+        assert_eq!(tint.color(t1), ink);
     }
 
     #[test]
