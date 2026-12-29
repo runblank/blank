@@ -272,6 +272,22 @@ impl SheetEmails {
         self.addresses.clone()
     }
 
+    /// The time words on the thread lines now, when the section shows them.
+    pub(crate) fn time_key(&self, now: i64) -> Option<String> {
+        let Some(Mailbox::Connected { .. }) = &self.mailbox else {
+            return None;
+        };
+        if !self.loaded || self.total == 0 || self.threads.is_empty() {
+            return None;
+        }
+        let mut key = String::new();
+        for line in &self.threads {
+            key.push_str(&thread_time(line.time, now));
+            key.push('\n');
+        }
+        Some(key)
+    }
+
     /// Shows the record's emails, heading, AI line and thread lines.
     pub(crate) fn render(
         &self,

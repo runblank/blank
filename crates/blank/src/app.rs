@@ -5122,6 +5122,16 @@ fn grouped(number: u64) -> String {
     grouped
 }
 
+/// How a record takes the room its parent gives it, alone or in a pane.
+fn sheet_style() -> StyleRefinement {
+    StyleRefinement::default()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+}
+
 /// How a screen's reusable view takes the room its parent gives it.
 fn list_style() -> StyleRefinement {
     StyleRefinement::default()
@@ -5587,12 +5597,12 @@ impl Render for BlankWindow {
                                             .min_w_0()
                                             .border_l_1()
                                             .border_color(colors.line)
-                                            .child(pane),
+                                            .child(pane.cached(sheet_style())),
                                     ),
                             )
                         } else {
                             this.when_some(self.sheets.last(), |this, open| {
-                                this.child(open.view.clone())
+                                this.child(open.view.clone().cached(sheet_style()))
                             })
                             .when(self.sheets.is_empty(), |this| {
                                 this.when(!matches!(&place, Place::Today), |this| {

@@ -1,4 +1,8 @@
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use blank_core::{
     FieldKind, FieldSpec, Json, JsonMap, Origin, QuotePiece, Sheet, SheetField, SheetGroup,
@@ -380,6 +384,10 @@ pub struct SheetView {
     pub(crate) group_add: crate::sheet_group_add::SheetGroupAdd,
     /// The person's emails with the record's addresses.
     pub(crate) emails: crate::sheet_emails::SheetEmails,
+    /// The time words on the email lines, as last shown.
+    clock_key: Option<String>,
+    /// The timer that checks whether those words have changed.
+    _clock: Option<Task<()>>,
 }
 
 impl EventEmitter<SheetEvent> for SheetView {}
@@ -406,7 +414,51 @@ impl SheetView {
             actions: crate::sheet_actions::SheetActions::new(),
             group_add: crate::sheet_group_add::SheetGroupAdd::new(),
             emails: crate::sheet_emails::SheetEmails::new(cx),
+            clock_key: None,
+            _clock: None,
         }
+    }
+
+    /// Checks the time words on the email lines at each new minute, and draws again only
+    /// when one of them changes.
+    fn watch_clock(&mut self, key: Option<String>, cx: &mut Context<Self>) {
+        let Some(key) = key else {
+            self.clock_key = None;
+            self._clock = None;
+            return;
+        };
+        self.clock_key = Some(key);
+        if self._clock.is_some() {
+            return;
+        }
+        self._clock = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|elapsed| elapsed.as_millis() as u64)
+                    .unwrap_or(0);
+                let wait = 60_000u64.saturating_sub(now % 60_000).max(1);
+                cx.background_executor()
+                    .timer(Duration::from_millis(wait))
+                    .await;
+                let alive = this
+                    .update(cx, |sheet, cx| {
+                        let now = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map(|elapsed| elapsed.as_secs() as i64)
+                            .unwrap_or(0);
+                        let key = sheet.emails.time_key(now);
+                        if sheet.clock_key != key {
+                            sheet.clock_key = key;
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        }));
     }
 
     /// Tells the sheet its record was opened from a row of a list. In a window at least
@@ -3725,6 +3777,12 @@ impl Render for SheetView {
         let width = f32::from(window.viewport_size().width);
         let beside = self.from_list && width >= 1000.0;
         let wide = !beside && width >= 900.0;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0);
+        let clock_key = self.emails.time_key(now);
+        self.watch_clock(clock_key, cx);
 
         let back = BackLink::new("sheet-back", self.back.clone())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SheetEvent::Back)));
@@ -3736,6 +3794,7 @@ impl Render for SheetView {
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .size_full()
             .on_action(cx.listener(Self::edit_field_action))
             .on_action(cx.listener(Self::cancel_edit_action))
             .on_action(cx.listener(Self::sheet_tab_next))
