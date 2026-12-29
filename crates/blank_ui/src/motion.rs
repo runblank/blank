@@ -92,6 +92,150 @@ impl Side {
     }
 }
 
+/// Fades a new element in while sliding it a few pixels to its place.
+///
+/// The element plays only when its `id` is first drawn; while the same `id`
+/// stays on screen it is left alone. Pass `skip(true)` when the element was
+/// not opened by a click, such as the first drawing of a screen or something
+/// opened by a keyboard shortcut. `element` must be a styled element, such as
+/// a `div`, because its opacity is set while it fades.
+pub struct Appear<E> {
+    id: ElementId,
+    element: Option<E>,
+    from: Side,
+    duration: Duration,
+    skip: bool,
+}
+
+impl<E: Styled + IntoElement + 'static> Appear<E> {
+    /// Fades `element` in with `id`.
+    pub fn new(id: impl Into<ElementId>, element: E) -> Self {
+        Self {
+            id: id.into(),
+            element: Some(element),
+            from: Side::None,
+            duration: QUICK,
+            skip: false,
+        }
+    }
+
+    /// Sets the side the element slides in from.
+    pub fn from(mut self, from: Side) -> Self {
+        self.from = from;
+        self
+    }
+
+    /// Sets how long the appear takes. Use [`QUICK`], [`OPEN`] or another
+    /// speed from this module.
+    pub fn duration(mut self, duration: Duration) -> Self {
+        self.duration = duration;
+        self
+    }
+
+    /// Says whether this drawing of a new element should stay still.
+    ///
+    /// A skip on the first drawing keeps that `id` at rest for as long as it
+    /// stays on screen; it does not delay the motion to a later drawing.
+    pub fn skip(mut self, skip: bool) -> Self {
+        self.skip = skip;
+        self
+    }
+}
+
+struct AppearState {
+    start: Instant,
+}
+
+impl<E: Styled + IntoElement + 'static> Element for Appear<E> {
+    type RequestLayoutState = (AnyElement, Point<Pixels>);
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let global_id = global_id.expect("an appear element always has an id");
+        window.with_element_state::<AppearState, _>(global_id, |state, window| {
+            let now = cx.background_executor().now();
+            let reduce_motion = cx.reduce_motion();
+            let state = state.unwrap_or_else(|| AppearState {
+                start: if reduce_motion || self.skip || self.duration.is_zero() {
+                    now.checked_sub(self.duration).unwrap_or(now)
+                } else {
+                    now
+                },
+            });
+            let elapsed = now.saturating_duration_since(state.start);
+            let done = reduce_motion || self.duration.is_zero() || elapsed >= self.duration;
+            let progress = if done {
+                1.0
+            } else {
+                elapsed.as_secs_f32() / self.duration.as_secs_f32()
+            };
+            if !done {
+                window.request_animation_frame();
+            }
+            let amount = ease(progress);
+            let mut element = self
+                .element
+                .take()
+                .expect("an appear element is laid out once");
+            if amount < 1.0 {
+                element = element.opacity(amount);
+            }
+            let offset = if self.from == Side::None {
+                Point::default()
+            } else {
+                self.from.offset(SLIDE_DISTANCE * (1.0 - amount))
+            };
+            let mut child = element.into_any_element();
+            let layout_id = child.request_layout(window, cx);
+            ((layout_id, (child, offset)), state)
+        })
+    }
+
+    fn prepaint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: gpui::Bounds<Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (child, offset) = request_layout;
+        if *offset == Point::default() {
+            let _ = child.prepaint(window, cx);
+        } else {
+            let _ = window.with_element_offset(*offset, |window| child.prepaint(window, cx));
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: gpui::Bounds<Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        request_layout.0.paint(window, cx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
