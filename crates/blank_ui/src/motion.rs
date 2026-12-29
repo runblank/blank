@@ -1334,18 +1334,94 @@ impl ChartSlide {
     }
 }
 
+/// One number that moves to a new value with the glide spring.
+///
+/// Call [`GlideValue::new`] with the value at rest, [`GlideValue::set`] at a
+/// moment, and [`GlideValue::value`] each frame. A new target goes on from the
+/// value and speed shown. With `reduce_motion` it jumps to the value at once.
+#[derive(Clone, Copy, Debug)]
+pub struct GlideValue {
+    spring: SpringState,
+    target: f32,
+    updated_at: Option<Instant>,
+}
+
+impl GlideValue {
+    /// Starts at rest showing `value`.
+    pub fn new(value: f32) -> Self {
+        Self {
+            spring: SpringState {
+                position: value,
+                velocity: 0.0,
+            },
+            target: value,
+            updated_at: None,
+        }
+    }
+
+    /// Moves toward `value` at `now`, returning whether it is still moving.
+    /// The first call stands at `value` at once.
+    pub fn set(&mut self, value: f32, now: Instant, reduce_motion: bool) -> bool {
+        if let Some(updated_at) = self.updated_at {
+            let elapsed = now.saturating_duration_since(updated_at).as_secs_f32();
+            if elapsed > 0.0 {
+                self.spring = GLIDE_SPRING.step(self.spring, self.target, elapsed);
+            }
+        }
+        let snap = reduce_motion || self.updated_at.is_none();
+        if snap {
+            self.spring = SpringState {
+                position: value,
+                velocity: 0.0,
+            };
+            self.target = value;
+        } else {
+            self.target = value;
+            if GLIDE_SPRING.is_settled(self.spring, value, GLIDE_EPSILON) {
+                self.spring = SpringState {
+                    position: value,
+                    velocity: 0.0,
+                };
+            }
+        }
+        self.updated_at = Some(now);
+        !GLIDE_SPRING.is_settled(self.spring, self.target, GLIDE_EPSILON)
+    }
+
+    /// Stands at `value` at once, without losing the pace of a later move.
+    pub fn snap(&mut self, value: f32, now: Instant) {
+        self.spring = SpringState {
+            position: value,
+            velocity: 0.0,
+        };
+        self.target = value;
+        self.updated_at = Some(now);
+    }
+
+    /// The value shown now.
+    pub fn value(&self) -> f32 {
+        self.spring.position
+    }
+
+    /// Whether the value is still moving toward its target.
+    pub fn moving(&self) -> bool {
+        !GLIDE_SPRING.is_settled(self.spring, self.target, GLIDE_EPSILON)
+    }
+}
+
 /// Moves a colour from the colour shown to a new one over [`OPEN`].
 ///
 /// This is plain arithmetic: call [`Tint::set`] when the colour changes, read
 /// [`Tint::color`] at a moment, and request animation frames while
 /// [`Tint::moving`] is true. If the target changes while moving, it goes on
 /// from the colour shown at that moment. With `reduce_motion` it jumps to the
-/// new colour at once.
+/// new colour at once. [`Tint::duration`] changes the time it takes.
 #[derive(Clone, Copy, Debug)]
 pub struct Tint {
     from: Hsla,
     to: Hsla,
     start: Instant,
+    duration: Duration,
     moving: bool,
 }
 
@@ -1356,8 +1432,15 @@ impl Tint {
             from: color,
             to: color,
             start: Instant::now(),
+            duration: OPEN,
             moving: false,
         }
+    }
+
+    /// Sets how long the colour takes to move. Defaults to [`OPEN`].
+    pub fn duration(mut self, duration: Duration) -> Self {
+        self.duration = duration;
+        self
     }
 
     /// Starts moving from `color` at rest, without an animation.
@@ -1399,10 +1482,13 @@ impl Tint {
         if elapsed.is_zero() {
             return self.from;
         }
-        if elapsed >= OPEN {
+        if elapsed >= self.duration {
             return self.to;
         }
-        let share = ease(elapsed.as_secs_f32() / OPEN.as_secs_f32());
+        if self.duration.is_zero() {
+            return self.to;
+        }
+        let share = ease(elapsed.as_secs_f32() / self.duration.as_secs_f32());
         let from = Rgba::from(self.from);
         let to = Rgba::from(self.to);
         Hsla::from(Rgba {
@@ -1415,7 +1501,7 @@ impl Tint {
 
     /// Whether the colour is still moving at `now`.
     pub fn moving(&self, now: Instant) -> bool {
-        self.moving && now.saturating_duration_since(self.start) < OPEN
+        self.moving && now.saturating_duration_since(self.start) < self.duration
     }
 }
 
