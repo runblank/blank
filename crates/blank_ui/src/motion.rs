@@ -4,7 +4,7 @@
 //! The speeds below are the only times a piece uses, and every moving thing
 //! follows the same curve, [`ease`].
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -483,27 +483,54 @@ impl<E: Styled + IntoElement + 'static> Element for LeaveView<E> {
 /// this container without its scroll, so scrolling, moving or resizing the
 /// container never starts a glide.
 #[derive(Clone, Default)]
-pub struct GlideSpace;
+struct SpaceState {
+    origin: Point<Pixels>,
+    scroll: Point<Pixels>,
+}
+
+/// The container whose places a child glides inside.
+///
+/// Make one per scrolling container or column, wrap the container in
+/// [`GlideSpace::frame`] with its scroll offset, and give the same space to
+/// every child that should glide inside it. Places are counted relative to
+/// this container without its scroll, so scrolling, moving or resizing the
+/// container never starts a glide.
+#[derive(Clone, Default)]
+pub struct GlideSpace {
+    state: Rc<RefCell<SpaceState>>,
+}
 
 impl GlideSpace {
     /// Creates a space with no container yet.
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     /// Wraps the container so the space learns its origin and `scroll` offset
     /// each frame.
     pub fn frame<E: IntoElement>(&self, scroll: Point<Pixels>, child: E) -> GlideFrame<E> {
         GlideFrame {
+            space: self.clone(),
             scroll,
             child: Some(child),
         }
+    }
+
+    /// The place of a box in the container, counted from the container's
+    /// origin without its scroll.
+    pub fn place(&self, bounds: Bounds<Pixels>) -> Point<Pixels> {
+        let space = self.state.borrow();
+        point(
+            bounds.origin.x - space.origin.x - space.scroll.x,
+            bounds.origin.y - space.origin.y - space.scroll.y,
+        )
     }
 }
 
 /// The container element made by [`GlideSpace::frame`].
 #[doc(hidden)]
 pub struct GlideFrame<E> {
+    space: GlideSpace,
     scroll: Point<Pixels>,
     child: Option<E>,
 }
@@ -540,12 +567,15 @@ impl<E: IntoElement + 'static> Element for GlideFrame<E> {
         &mut self,
         _global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         child: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let _ = self.scroll;
+        *self.space.state.borrow_mut() = SpaceState {
+            origin: bounds.origin,
+            scroll: self.scroll,
+        };
         let _ = child.prepaint(window, cx);
     }
 
