@@ -3793,9 +3793,20 @@ impl BlankWindow {
         self.screen_skip = false;
     }
 
-    /// Opens Today, one of the pages or one of the lists.
+    /// Opens Today, one of the pages or one of the lists at rest.
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.screen_still();
+        self.go_to_place(place, cx);
+    }
+
+    /// Moves to a tab clicked in the top bar, fading its content in.
+    fn go_to_tab(&mut self, place: Place, cx: &mut Context<Self>) {
+        self.screen_fade(QUICK);
+        self.go_to_place(place, cx);
+    }
+
+    /// Opens Today, one of the pages or one of the lists.
+    fn go_to_place(&mut self, place: Place, cx: &mut Context<Self>) {
         self.settings = None;
         self.mail = None;
         self.upgrade = None;
@@ -5357,7 +5368,7 @@ impl Render for BlankWindow {
             let place_shows = self.mail.is_none() && self.settings.is_none();
             let today = TopBarMark::new("top-bar-today", "Today")
                 .active(place_shows && matches!(&place, Place::Today))
-                .on_click(cx.listener(|this, _, _, cx| this.go_to(Place::Today, cx)));
+                .on_click(cx.listener(|this, _, _, cx| this.go_to_tab(Place::Today, cx)));
             let today = if waiting > 0 {
                 today.badge(u64::try_from(waiting).unwrap_or(u64::MAX))
             } else {
@@ -5370,7 +5381,7 @@ impl Render for BlankWindow {
                 let mark = TopBarMark::new(("top-bar-page", index), page.name.clone())
                     .active(active)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.go_to(Place::Page(page_id.clone()), cx)
+                        this.go_to_tab(Place::Page(page_id.clone()), cx)
                     }));
                 top_bar = top_bar.mark(mark);
             }
@@ -5380,7 +5391,7 @@ impl Render for BlankWindow {
                 let mark = TopBarMark::new(("top-bar-list", index), list.name.clone())
                     .active(active)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.go_to(Place::List(list_id.clone()), cx)
+                        this.go_to_tab(Place::List(list_id.clone()), cx)
                     }));
                 let mark = match list.count {
                     Some(count) => mark.count(grouped(count)),
