@@ -1015,9 +1015,115 @@ impl Element for Count {
     }
 }
 
+/// Moves a chart's values from the values shown to new ones over [`COUNT`].
+///
+/// A chart with bars or a line asks for the values at a moment (the app clock
+/// from `cx.background_executor().now()`) and draws those. Each value moves
+/// from its old value to its new one, and values with no old counterpart grow
+/// from zero. If new values arrive while moving, the move continues from the
+/// values shown at that moment without a jump. The helper is plain arithmetic:
+/// request animation frames while it is moving.
+pub struct ChartSlide {
+    from: Vec<f64>,
+    to: Vec<f64>,
+    start: Instant,
+    moving: bool,
+}
+
+impl ChartSlide {
+    /// Starts at rest showing `values`.
+    pub fn new(values: &[f64]) -> Self {
+        Self {
+            from: Vec::new(),
+            to: values.to_vec(),
+            start: Instant::now(),
+            moving: false,
+        }
+    }
+
+    /// Starts moving to `values` from what is shown at `now`. Returns whether
+    /// it is moving.
+    pub fn set(&mut self, values: &[f64], now: Instant) -> bool {
+        let current = self.values(now);
+        self.moving = current.len() != values.len()
+            || current
+                .iter()
+                .zip(values)
+                .any(|(shown, new)| shown.to_bits() != new.to_bits());
+        if self.moving {
+            self.from = current;
+            self.to = values.to_vec();
+            self.start = now;
+        } else {
+            self.to = values.to_vec();
+        }
+        self.moving
+    }
+
+    /// The share, from 0 to 1, of the way from the old values to the new ones
+    /// at `now`.
+    pub fn share(&self, now: Instant) -> f32 {
+        if !self.moving {
+            return 1.0;
+        }
+        let elapsed = now.saturating_duration_since(self.start);
+        if elapsed >= COUNT {
+            return 1.0;
+        }
+        ease(elapsed.as_secs_f32() / COUNT.as_secs_f32())
+    }
+
+    /// Each value shown at `now`.
+    pub fn values(&self, now: Instant) -> Vec<f64> {
+        if !self.moving {
+            return self.to.clone();
+        }
+        let share = self.share(now);
+        if share >= 1.0 {
+            return self.to.clone();
+        }
+        let share = share as f64;
+        self.to
+            .iter()
+            .enumerate()
+            .map(|(index, &to)| {
+                let from = self.from.get(index).copied().unwrap_or(0.0);
+                from + (to - from) * share
+            })
+            .collect()
+    }
+
+    /// Whether the values are still moving at `now`.
+    pub fn moving(&self, now: Instant) -> bool {
+        self.moving && self.share(now) < 1.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chart_slide_starts_exactly_where_it_is_and_ends_exact() {
+        let t0 = Instant::now();
+        let mut slide = ChartSlide::new(&[10.0, 20.0]);
+        assert!(!slide.moving(t0));
+        assert_eq!(slide.values(t0), vec![10.0, 20.0]);
+
+        assert!(slide.set(&[20.0, 0.0], t0));
+        assert_eq!(slide.values(t0), vec![10.0, 20.0]);
+        let middle = slide.values(t0 + Duration::from_millis(80));
+        assert!(middle[0] > 10.0 && middle[0] < 20.0);
+        assert!(middle[1] < 20.0 && middle[1] > 0.0);
+        assert_eq!(slide.values(t0 + COUNT), vec![20.0, 0.0]);
+        assert!(!slide.moving(t0 + COUNT));
+
+        let t1 = t0 + Duration::from_millis(100);
+        let before = slide.values(t1);
+        assert!(slide.set(&[30.0, 10.0], t1));
+        assert_eq!(slide.values(t1), before);
+        assert_eq!(slide.values(t1 + COUNT), vec![30.0, 10.0]);
+    }
 
     #[test]
     fn ease_has_exact_ends_and_rises_fast_then_slows() {
