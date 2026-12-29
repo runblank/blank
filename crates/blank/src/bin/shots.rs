@@ -11,7 +11,7 @@ mod macos {
     use blank::file_view::{DownloadFailure, FilePreview, FileState, OpenFailure};
     use blank::first_run::{
         BuildFoot, ChoiceRow, ChooseAction, ChooseState, ConnectState, DESCRIBE_HINT, FirstRunRow,
-        FirstRunRowState, FirstRunScreen, FirstRunView, PaneContent,
+        FirstRunRowState, FirstRunScreen, FirstRunView, PaneContent, ReadyAnswer,
     };
     use blank::mail_view::MailView;
     use blank::mail_write::{MailDraft, reply_draft};
@@ -3879,14 +3879,6 @@ mod macos {
         }
     }
 
-    /// The sample build's step names, all ticked, as the ready screen shows them.
-    fn first_run_step_rows_done() -> Vec<FirstRunRow> {
-        FIRST_RUN_STEPS
-            .iter()
-            .map(|name| first_run_rail_row(FirstRunRowState::Done, name))
-            .collect()
-    }
-
     /// The names of the sample proof lines, all ticked, as the ready screen shows them.
     fn first_run_proof_rows() -> Vec<FirstRunRow> {
         ["Orders", "Order status", "Customers", "Products and stock"]
@@ -4137,22 +4129,26 @@ mod macos {
         )
     }
 
+    /// The rows the Ready screen shows in its pictures.
+    fn first_run_ready_rows() -> Vec<FirstRunRow> {
+        first_run_proof_rows()
+    }
+
+    /// A Ready screen with its box asking for a change.
+    fn first_run_ready_screen() -> FirstRunScreen {
+        FirstRunScreen::Ready {
+            rows: first_run_ready_rows(),
+            approving: false,
+            pane: PaneContent::NothingYet { working: false },
+            changing: false,
+            said: false,
+            answer: None,
+            lit: Vec::new(),
+        }
+    }
+
     fn first_run_ready(_window: &mut Window, cx: &mut App) -> AnyView {
-        first_run_scene(
-            cx,
-            FirstRunScreen::Ready {
-                rows: first_run_step_rows_done(),
-                approving: false,
-                pane: PaneContent::Preview {
-                    preview: preview_five_lists_invoices(),
-                    working: false,
-                },
-                changing: false,
-                said: false,
-                answer: None,
-                lit: Vec::new(),
-            },
-        )
+        first_run_scene(cx, first_run_ready_screen())
     }
 
     fn first_run_ready_proof(_window: &mut Window, cx: &mut App) -> AnyView {
@@ -4161,10 +4157,7 @@ mod macos {
             FirstRunScreen::Ready {
                 rows: first_run_proof_rows(),
                 approving: false,
-                pane: PaneContent::Preview {
-                    preview: preview_two_tabs(),
-                    working: false,
-                },
+                pane: PaneContent::NothingYet { working: false },
                 changing: false,
                 said: false,
                 answer: None,
@@ -4177,12 +4170,9 @@ mod macos {
         first_run_scene(
             cx,
             FirstRunScreen::Ready {
-                rows: first_run_step_rows_done(),
+                rows: first_run_ready_rows(),
                 approving: true,
-                pane: PaneContent::Preview {
-                    preview: preview_five_lists_invoices(),
-                    working: false,
-                },
+                pane: PaneContent::NothingYet { working: false },
                 changing: false,
                 said: false,
                 answer: None,
@@ -4196,18 +4186,42 @@ mod macos {
     }
 
     fn first_run_ready_tiny(_window: &mut Window, cx: &mut App) -> AnyView {
+        first_run_scene(cx, first_run_ready_screen())
+    }
+
+    /// The Ready screen while a change is being made, with the person's words still in the
+    /// box.
+    fn first_run_ready_changing(window: &mut Window, cx: &mut App) -> AnyView {
+        let screen = FirstRunScreen::Ready {
+            rows: first_run_ready_rows(),
+            approving: false,
+            pane: PaneContent::NothingYet { working: false },
+            changing: true,
+            said: false,
+            answer: None,
+            lit: Vec::new(),
+        };
+        let view = first_run_view(cx, screen);
+        view.update(cx, |view, cx| {
+            view.set_ready_text("Add a deposit to orders", window, cx);
+        });
+        cx.new(|_| FirstRunScene { view }).into()
+    }
+
+    /// The Ready screen with the AI's answer to the last change under the box.
+    fn first_run_ready_answer(_window: &mut Window, cx: &mut App) -> AnyView {
         first_run_scene(
             cx,
             FirstRunScreen::Ready {
-                rows: first_run_step_rows_done(),
+                rows: ["Orders", "Order status", "Deposit on orders"]
+                    .into_iter()
+                    .map(|name| first_run_rail_row(FirstRunRowState::Done, name))
+                    .collect(),
                 approving: false,
-                pane: PaneContent::Preview {
-                    preview: preview_two_tabs(),
-                    working: false,
-                },
+                pane: PaneContent::NothingYet { working: false },
                 changing: false,
-                said: false,
-                answer: None,
+                said: true,
+                answer: Some(ReadyAnswer::Done("Orders now have a deposit.".to_string())),
                 lit: Vec::new(),
             },
         )
@@ -4311,43 +4325,11 @@ mod macos {
     }
 
     fn window_first_run_ready(window: &mut Window, cx: &mut App) -> AnyView {
-        blank_window_first_run(
-            FirstRunStep::Ready,
-            FirstRunScreen::Ready {
-                rows: first_run_step_rows_done(),
-                approving: false,
-                pane: PaneContent::Preview {
-                    preview: preview_five_lists_invoices(),
-                    working: false,
-                },
-                changing: false,
-                said: false,
-                answer: None,
-                lit: Vec::new(),
-            },
-            window,
-            cx,
-        )
+        blank_window_first_run(FirstRunStep::Ready, first_run_ready_screen(), window, cx)
     }
 
     fn window_first_run_ready_tiny(window: &mut Window, cx: &mut App) -> AnyView {
-        blank_window_first_run(
-            FirstRunStep::Ready,
-            FirstRunScreen::Ready {
-                rows: first_run_step_rows_done(),
-                approving: false,
-                pane: PaneContent::Preview {
-                    preview: preview_two_tabs(),
-                    working: false,
-                },
-                changing: false,
-                said: false,
-                answer: None,
-                lit: Vec::new(),
-            },
-            window,
-            cx,
-        )
+        blank_window_first_run(FirstRunStep::Ready, first_run_ready_screen(), window, cx)
     }
 
     /// A window without a store showing `screen` of signing in.
@@ -13402,6 +13384,18 @@ mod macos {
                 name: "first-run-ready-tiny",
                 size: (640.0, 420.0),
                 build: first_run_ready_tiny,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-ready-changing",
+                size: (1440.0, 900.0),
+                build: first_run_ready_changing,
+                hover: None,
+            },
+            Scene {
+                name: "first-run-ready-answer",
+                size: (1440.0, 900.0),
+                build: first_run_ready_answer,
                 hover: None,
             },
             Scene {
