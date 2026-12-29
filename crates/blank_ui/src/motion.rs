@@ -879,9 +879,11 @@ impl<E: Styled + IntoElement + 'static> IntoElement for Room<E> {
 /// [`LIT`].
 ///
 /// `color` is the caller's colour, and `id` is the element's stable id. The
-/// colour fades at most thirty times a second and leaves the element exactly
-/// as it was once [`LIT`] has passed. With reduced motion the colour is never
-/// painted. `element` must be a styled element, such as a `div`.
+/// colour stays at full strength for the first third of [`LIT`], then fades
+/// evenly to nothing by the end, redrawing at most thirty times a second. It
+/// leaves the element exactly as it was once [`LIT`] has passed. With reduced
+/// motion the colour is never painted. `element` must be a styled element,
+/// such as a `div`.
 pub struct Lit<E> {
     id: ElementId,
     color: Hsla,
@@ -905,9 +907,15 @@ impl<E: Styled + IntoElement + 'static> IntoElement for Lit<E> {
 
     fn into_element(self) -> Self::Element {
         let Lit { id, color, element } = self;
-        let animation = Animation::new(LIT).with_easing(ease).with_max_fps(30.0);
-        element.with_animation(id, animation, move |element, amount| {
-            if amount >= 1.0 {
+        let hold = LIT / 3;
+        let animations = vec![
+            Animation::new(hold).with_steps(1),
+            Animation::new(LIT - hold).with_max_fps(30.0),
+        ];
+        element.with_animations(id, animations, move |element, index, amount| {
+            if index == 0 {
+                element.bg(color)
+            } else if amount >= 1.0 {
                 element
             } else {
                 element.bg(color.opacity(1.0 - amount))
