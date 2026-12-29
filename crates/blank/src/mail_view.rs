@@ -886,7 +886,7 @@ impl MailView {
             if self.selected == Some(id) {
                 self.thread.update(cx, |thread, cx| thread.show(id, cx));
             } else {
-                self.select_thread(id, cx);
+                self.select_thread(id, false, cx);
             }
             self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
         } else {
@@ -985,13 +985,16 @@ impl MailView {
     }
 
     /// Chooses the thread with `id`, marks it read and shows it on the right.
-    fn select_thread(&mut self, id: i64, cx: &mut Context<Self>) {
+    fn select_thread(&mut self, id: i64, clicked: bool, cx: &mut Context<Self>) {
         let Some(index) = self.threads.iter().position(|line| line.id == id) else {
             return;
         };
         if self.selected == Some(id) {
             return;
         }
+        let old_index = self
+            .selected
+            .and_then(|old| self.threads.iter().position(|line| line.id == old));
         self.selected = Some(id);
         let was_unread = self.threads.get(index).is_some_and(|line| line.unread);
         if was_unread {
@@ -1014,7 +1017,13 @@ impl MailView {
                 .detach();
             }
         }
-        self.thread.update(cx, |thread, cx| thread.show(id, cx));
+        let from = if old_index.is_some_and(|old| index < old) {
+            Side::Left
+        } else {
+            Side::Right
+        };
+        self.thread
+            .update(cx, |thread, cx| thread.show_from(id, from, clicked, cx));
         self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
         if index + 5 >= self.threads.len() {
             self.fetch_more(cx);
@@ -1051,7 +1060,7 @@ impl MailView {
             self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
             return;
         }
-        self.select_thread(id, cx);
+        self.select_thread(id, false, cx);
     }
 
     /// Down moves the choice to the next thread.
@@ -1110,7 +1119,7 @@ impl MailView {
         };
         if let Some(next_index) = next {
             let next_id = self.threads[next_index].id;
-            self.select_thread(next_id, cx);
+            self.select_thread(next_id, false, cx);
         } else {
             cx.notify();
         }
@@ -1316,7 +1325,7 @@ impl MailView {
             .rounded(px(CORNER_CONTROL))
             .overflow_hidden()
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| this.select_thread(id, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.select_thread(id, true, cx)))
             .when(selected, |this| this.bg(colors.pick))
             .when(!selected, |this| {
                 this.hover(move |style| style.bg(colors.hover))

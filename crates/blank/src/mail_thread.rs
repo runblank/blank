@@ -10,10 +10,11 @@ use blank_protocol::{
     MailThreadFound, MailThreadOf, Mailbox,
 };
 use blank_theme::ActiveTheme;
+use blank_ui::motion::{Appear, GlideSpace, OPEN, QUICK, Side};
 use blank_ui::{Button, Scrollbar, TextStyles, Toast, ToastHolder, ToastTone, TooltipExt, icons};
 use gpui::{
-    App, Context, Entity, EventEmitter, IntoElement, Render, ScrollHandle, Subscription, Window,
-    div, prelude::*, px,
+    AnyElement, App, Context, Entity, EventEmitter, IntoElement, Render, ScrollHandle,
+    Subscription, Window, div, prelude::*, px,
 };
 
 use crate::mail_beside::MailBesideView;
@@ -100,6 +101,16 @@ pub struct MailThreadView {
     beside: Entity<MailBesideView>,
     /// Tells the thread when the column beside it changes what it shows.
     _beside_observation: Subscription,
+    /// The space the thread's pieces glide in.
+    space: GlideSpace,
+    /// Which drawing of the open conversation is shown, so it slides in once.
+    conv_gen: u64,
+    /// The side the conversation slides in from.
+    conv_from: Side,
+    /// Whether the newest conversation should slide in.
+    conv_animate: bool,
+    /// Messages that just arrived, so they fade in once.
+    fresh: HashSet<i64>,
 }
 
 impl MailThreadView {
@@ -125,6 +136,11 @@ impl MailThreadView {
             saving: HashSet::new(),
             beside,
             _beside_observation: beside_observation,
+            space: GlideSpace::new(),
+            conv_gen: 0,
+            conv_from: Side::Right,
+            conv_animate: false,
+            fresh: HashSet::new(),
         }
     }
 
@@ -157,6 +173,11 @@ impl MailThreadView {
 
     /// Shows the thread with `thread` as its id.
     pub fn show(&mut self, thread: i64, cx: &mut Context<Self>) {
+        self.show_from(thread, Side::Right, false, cx);
+    }
+
+    /// Shows the thread with `thread` as its id, sliding in from `from` when `animate`.
+    pub fn show_from(&mut self, thread: i64, from: Side, animate: bool, cx: &mut Context<Self>) {
         if self.thread_id == Some(thread) && (self.thread.is_some() || self.asking == Some(thread))
         {
             return;
@@ -165,6 +186,10 @@ impl MailThreadView {
         self.thread = None;
         self.asking = None;
         self.read_marked = None;
+        self.conv_gen = self.conv_gen.wrapping_add(1);
+        self.conv_from = from;
+        self.conv_animate = animate;
+        self.fresh.clear();
         self.beside.update(cx, |beside, cx| beside.show(thread, cx));
         if self.store.is_some() {
             self.fetch(thread, cx);
@@ -211,6 +236,8 @@ impl MailThreadView {
         };
         self.preview_mailbox = Some(mailbox);
         self.thread = Some(build_thread(found, &own, cx, HashMap::new()));
+        self.conv_gen = self.conv_gen.wrapping_add(1);
+        self.conv_animate = false;
         self.beside.update(cx, |beside, cx| beside.clear(cx));
         self.scroll.scroll_to_bottom();
         cx.notify();
@@ -437,11 +464,22 @@ impl MailThreadView {
                     .messages
                     .into_iter()
                     .map(|message| (message.message.id, message))
-                    .collect()
+                    .collect::<HashMap<_, _>>()
             })
             .unwrap_or_default();
+        let old_ids: HashSet<i64> = old.keys().copied().collect();
         let own = self.own_address(cx);
         self.thread = Some(build_thread(found, &own, cx, old));
+        if !first_load {
+            self.fresh.clear();
+            if let Some(thread) = &self.thread {
+                for message in &thread.messages {
+                    if !old_ids.contains(&message.message.id) {
+                        self.fresh.insert(message.message.id);
+                    }
+                }
+            }
+        }
         if first_load {
             self.scroll.scroll_to_bottom();
         }
@@ -481,21 +519,43 @@ impl Render for MailThreadView {
             .as_ref()
             .map(|thread| thread.subject.clone())
             .unwrap_or_default();
-        let mut content = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .max_w(px(READING_WIDTH + 2.0 * SIDE_ROOM))
-            .px(px(SIDE_ROOM))
-            .pt(px(18.0))
-            .pb(px(32.0));
+        let mut pieces: Vec<AnyElement> = Vec::new();
         if let Some(thread) = &self.thread {
             for (index, message) in thread.messages.iter().enumerate() {
+                let mid = message.message.id;
+                let fresh = self.fresh.contains(&mid);
+                let space = self.space.clone();
+                let piece =
+                    |tag: &'static str, key: (&'static str, u64), child: gpui::Div, fade: bool| {
+                        let content: AnyElement = if fade {
+                            Appear::new(
+                                gpui::SharedString::from(format!("mail-piece-{tag}-{mid}")),
+                                div().child(child),
+                            )
+                            .into_any_element()
+                        } else {
+                            child.into_any_element()
+                        };
+                        space
+                            .glide(key, content)
+                            .ground(colors.bg)
+                            .into_any_element()
+                    };
                 if index > 0 {
-                    content = content.child(div().w_full().h(px(1.0)).bg(colors.line).my(px(16.0)));
+                    pieces.push(piece(
+                        "sep",
+                        ("mail-sep", mid as u64),
+                        div()
+                            .w_full()
+                            .h(px(1.0))
+                            .bg(colors.line)
+                            .my(px(16.0))
+                            .into_any_element(),
+                        fresh,
+                    ));
                 }
                 let summary = div()
-                    .id(("mail-recipients", message.message.id as usize))
+                    .id(("mail-recipients", mid as usize))
                     .min_w_0()
                     .text_body()
                     .text_color(colors.soft)
@@ -529,7 +589,12 @@ impl Render for MailThreadView {
                             .text_color(colors.soft)
                             .child(message.time.clone()),
                     );
-                let mut body = div().flex().flex_col().w_full().child(meta);
+                pieces.push(piece(
+                    "meta",
+                    ("mail-meta", mid as u64),
+                    meta.into_any_element(),
+                    fresh,
+                ));
                 if message.recipients_expanded {
                     let mut people = div().flex().flex_col().gap(px(3.0)).pt(px(6.0));
                     for (label, words) in recipient_rows(&message.message) {
@@ -556,34 +621,53 @@ impl Render for MailThreadView {
                                 ),
                         );
                     }
-                    body = body.child(people);
-                }
-                let mut email = body.child(div().mt(px(8.0)).child(message.text_view.clone()));
-                if message.fold_start.is_some() && !message.expanded {
-                    email = email.child(
-                        div()
-                            .id(("mail-quote-more", message.message.id as usize))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(30.0))
-                            .h(px(20.0))
-                            .mt(px(2.0))
-                            .rounded(px(4.0))
-                            .cursor_pointer()
-                            .text_color(colors.soft)
-                            .hover(move |style| style.bg(colors.fill).text_color(colors.ink))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.expand_quote(index, cx);
-                            }))
-                            .child(
-                                gpui::svg()
-                                    .data(icons::ELLIPSIS)
-                                    .flex_none()
-                                    .size(px(14.0))
-                                    .text_color(colors.soft),
-                            ),
+                    let faded: AnyElement =
+                        Appear::new(("mail-people", mid as u64), div().child(people))
+                            .duration(QUICK)
+                            .into_any_element();
+                    pieces.push(
+                        self.space
+                            .glide(("mail-people", mid as u64), faded)
+                            .ground(colors.bg)
+                            .into_any_element(),
                     );
+                }
+                let text_wrap = div().mt(px(8.0)).child(message.text_view.clone());
+                pieces.push(piece(
+                    "text",
+                    ("mail-text", mid as u64),
+                    text_wrap.into_any_element(),
+                    fresh,
+                ));
+                if message.fold_start.is_some() && !message.expanded {
+                    let quote = div()
+                        .id(("mail-quote-more", mid as usize))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(30.0))
+                        .h(px(20.0))
+                        .mt(px(2.0))
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .text_color(colors.soft)
+                        .hover(move |style| style.bg(colors.fill).text_color(colors.ink))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.expand_quote(index, cx);
+                        }))
+                        .child(
+                            gpui::svg()
+                                .data(icons::ELLIPSIS)
+                                .flex_none()
+                                .size(px(14.0))
+                                .text_color(colors.soft),
+                        );
+                    pieces.push(piece(
+                        "quote",
+                        ("mail-quote", mid as u64),
+                        quote.into_any_element(),
+                        fresh,
+                    ));
                 }
                 if !message.message.attachments.is_empty() {
                     let mut pills = div()
@@ -642,9 +726,13 @@ impl Render for MailThreadView {
                                 ),
                         );
                     }
-                    email = email.child(pills);
+                    pieces.push(piece(
+                        "attachments",
+                        ("mail-attach", mid as u64),
+                        pills.into_any_element(),
+                        fresh,
+                    ));
                 }
-                content = content.child(email);
             }
             if let Some(latest) = thread.messages.last() {
                 let reply_message = latest.message.clone();
@@ -679,10 +767,36 @@ impl Render for MailThreadView {
                             })),
                     );
                 }
-                content = content.child(actions.child(forward));
+                actions = actions.child(forward);
+                pieces.push(
+                    self.space
+                        .glide(("mail-actions", 0u64), actions)
+                        .ground(colors.bg)
+                        .into_any_element(),
+                );
             }
         }
-        div()
+        let content = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_w(px(READING_WIDTH + 2.0 * SIDE_ROOM))
+            .px(px(SIDE_ROOM))
+            .pt(px(18.0))
+            .pb(px(32.0))
+            .children(pieces);
+        let scrolling = div()
+            .id(("mail-thread-scroll", entity))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(content);
+        let framed = self.space.frame(self.scroll.offset(), scrolling);
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
@@ -737,18 +851,7 @@ impl Render for MailThreadView {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
-                            .child(
-                                div()
-                                    .id(("mail-thread-scroll", entity))
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .track_scroll(&self.scroll)
-                                    .child(content),
-                            )
+                            .child(framed)
                             .child(
                                 div()
                                     .absolute()
@@ -773,7 +876,12 @@ impl Render for MailThreadView {
                     .when(self.beside.read(cx).visible(cx), |this| {
                         this.child(self.beside.clone())
                     }),
-            )
+            );
+        Appear::new(("mail-conv", self.conv_gen), root)
+            .from(self.conv_from)
+            .distance(12.0)
+            .duration(OPEN)
+            .skip(!self.conv_animate)
     }
 }
 
