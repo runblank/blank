@@ -1131,9 +1131,21 @@ impl ListView {
             .map(|&(index, hash)| (hash, index))
             .collect();
         let new_set: HashSet<u64> = new_keys.iter().map(|&(_, hash)| hash).collect();
+        let old_cut_off = old
+            .matching
+            .is_some_and(|total| total > old.rows.len() as u64);
         let added: Vec<u64> = new_keys
             .iter()
-            .filter(|&&(_, hash)| !old_map.contains_key(&hash))
+            .filter(|&&(index, hash)| {
+                if old_map.contains_key(&hash) {
+                    return false;
+                }
+                let key = &new.row_keys[index];
+                if old.row_keys.iter().any(|old_key| old_key == key) {
+                    return false;
+                }
+                !(old_cut_off && index + 1 == new.rows.len())
+            })
             .map(|&(_, hash)| hash)
             .collect();
         let removed = old_keys
