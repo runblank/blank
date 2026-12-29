@@ -710,6 +710,8 @@ struct GlideState {
     updated_at: Instant,
     viewport_width: f32,
     viewport_height: f32,
+    /// Whether the child is on its way home from outside the container.
+    from_outside: bool,
 }
 
 /// Moves a child from its old place to its new place when its place changes.
@@ -926,7 +928,7 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
             } else {
                 None
             };
-            let started_from = start.is_some();
+            let from_outside = start.is_some();
             let start = start.unwrap_or(target);
             let mut state = state.unwrap_or(GlideState {
                 x: SpringState {
@@ -942,6 +944,7 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
                 updated_at: now,
                 viewport_width,
                 viewport_height,
+                from_outside,
             });
             let elapsed = now
                 .saturating_duration_since(state.updated_at)
@@ -980,6 +983,7 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
                     velocity: 0.0,
                 };
             }
+            state.from_outside &= state.x.position != target_x || state.y.position != target_y;
             state.updated_at = now;
             state.viewport_width = viewport_width;
             state.viewport_height = viewport_height;
@@ -993,13 +997,13 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
                 let _ = body.prepaint(window, cx);
                 Some(body)
             } else {
-                let mask = if started_from {
+                let mask = if state.from_outside {
                     self.space.mask().unwrap_or_else(|| window.content_mask())
                 } else {
                     window.content_mask()
                 };
                 let absolute = window.element_offset() + offset;
-                let priority = if self.on_top || started_from {
+                let priority = if self.on_top || state.from_outside {
                     GLIDE_TOP_PRIORITY
                 } else {
                     GLIDE_UNDER_PRIORITY
