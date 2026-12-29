@@ -776,6 +776,8 @@ pub struct TimelineView {
     entries: Vec<Entry>,
     /// The row the keys are on, if any.
     selected: Option<usize>,
+    /// The row a key move or a picture asked to bring into view this frame.
+    reveal: Option<usize>,
     /// The keyboard's handle on the timeline.
     focus_handle: FocusHandle,
     /// Whether bars with a row may be dragged, stretched at the start, or at the end.
@@ -853,6 +855,7 @@ impl TimelineView {
             today: parse_day(today).map(days_from_civil),
             entries: Vec::new(),
             selected: None,
+            reveal: None,
             focus_handle: cx.focus_handle().tab_stop(true),
             move_enabled: false,
             start_stretch_enabled: false,
@@ -1027,6 +1030,7 @@ impl TimelineView {
 
     /// Scrolls the rows down to a row, for a picture.
     pub fn scroll_rows_for_scene(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.reveal = Some(row);
         self.rows_scroll.scroll_to_top_of_item(row);
         cx.notify();
     }
@@ -2081,6 +2085,7 @@ impl TimelineView {
             (Some(index), false) => index.saturating_sub(1),
         };
         self.selected = Some(next);
+        self.reveal = Some(next);
         self.rows_scroll.scroll_to_item(next);
         cx.notify();
     }
@@ -2556,7 +2561,7 @@ impl Render for TimelineView {
         let arrow_bars = self.arrow_bars();
         let arrow_scroll = self.rows_scroll.clone();
         let arrow_width = scale.day_width();
-        let marked = self.marked.clone();
+        let marked_for_arrows = self.marked.clone();
         let dependencies = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -2569,7 +2574,7 @@ impl Render for TimelineView {
                     arrow_width,
                     scroll_y,
                     &arrow_bars,
-                    marked.as_ref(),
+                    marked_for_arrows.as_ref(),
                     colors,
                 );
             },
@@ -2737,6 +2742,52 @@ impl Render for TimelineView {
         .left_0()
         .size_full();
         let more = self.more.clone();
+        let viewport_height = f32::from(self.rows_scroll.bounds().size.height);
+        let scroll_top = -f32::from(self.rows_scroll.offset().y);
+        let margin = 4.0 * ROW_HEIGHT;
+        let first_visible = ((scroll_top - margin) / ROW_HEIGHT).floor().max(0.0) as usize;
+        let last_visible = ((scroll_top + viewport_height + margin) / ROW_HEIGHT)
+            .ceil()
+            .max(0.0) as usize;
+        let marked = self.marked.clone();
+        let rows_list = (0..self.entries.len())
+            .map(|index| {
+                let entry = &self.entries[index];
+                let kept = viewport_height <= 0.0
+                    || (index >= first_visible && index <= last_visible)
+                    || self.selected == Some(index)
+                    || self.reveal == Some(index)
+                    || self.hovered_row == Some(index)
+                    || self.hovered_bar == Some(index)
+                    || self.pressed_row.map(|(row, _)| row) == Some(index)
+                    || self.pressed_arrow.map(|(row, _, _)| row) == Some(index)
+                    || self.drag.as_ref().is_some_and(|drag| drag.row == index)
+                    || self
+                        .link_drag
+                        .as_ref()
+                        .is_some_and(|drag| drag.from == index)
+                    || self.link_target == Some(index)
+                    || marked.as_ref().is_some_and(|mark| {
+                        entry.bar.row.as_ref() == Some(&mark.later_row)
+                            || entry.bar.id.as_deref() == Some(mark.earlier_id.as_str())
+                    });
+                if kept {
+                    self.render_row(index, entry, metrics, left, colors)
+                } else {
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .h(px(ROW_HEIGHT))
+                        .into_any_element()
+                }
+            })
+            .collect::<Vec<_>>();
+        if self.reveal.take().is_some() {
+            let view = cx.entity();
+            window.defer(cx, move |_window, cx| {
+                view.update(cx, |_, cx| cx.notify());
+            });
+        }
         let rows = div()
             .id(("timeline-rows", cx.entity_id()))
             .flex()
@@ -2746,12 +2797,7 @@ impl Render for TimelineView {
             .min_w_0()
             .overflow_y_scroll()
             .track_scroll(&self.rows_scroll)
-            .children(
-                self.entries
-                    .iter()
-                    .enumerate()
-                    .map(|(index, entry)| self.render_row(index, entry, metrics, left, colors)),
-            )
+            .children(rows_list)
             .when_some(more, |rows, more| {
                 rows.child(render_more(more, metrics, colors, cx))
             });
