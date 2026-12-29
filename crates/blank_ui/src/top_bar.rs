@@ -670,7 +670,7 @@ impl Element for BadgeSlot {
                         state.leaving = Some((prev, now));
                     }
                     state.shown = Some(0);
-                    let mut anchor = div().relative().w(px(0.0)).ml(px(-MARK_GAP));
+                    let mut anchor = div().relative().w(px(0.0)).h_full().ml(px(-MARK_GAP));
                     if let Some((old, _)) = state.leaving {
                         anchor = anchor.child(
                             div()
