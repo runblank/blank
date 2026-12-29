@@ -1,15 +1,16 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use blank_theme::ActiveTheme;
+use blank_ui::motion::{self, Appear, OPEN, QUICK, Side};
 use blank_ui::sizes::{BAR_FIELD_HEIGHT, CORNER_CONTAINER};
 use blank_ui::{
     Button, RowMenu, RowMenuEvent, RowMenuItem, TextInput, TextInputEvent, TextStyles, WorkingRing,
     WorkingRingSize, icons,
 };
 use gpui::{
-    Action, App, Bounds, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
-    IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Window, canvas, div,
-    fill, point, prelude::*, px, size,
+    Action, Animation, AnimationExt, App, Bounds, BoxShadow, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, Hsla, IntoElement, Pixels, Render, ScrollHandle, SharedString,
+    Subscription, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 
 use crate::actions::{NewExcelFile, NewPdf, NewWordFile, OpenFile};
@@ -70,6 +71,16 @@ pub struct Bar {
     reply_scroll: ScrollHandle,
     /// Where the plus button was last drawn, in window coordinates.
     plus_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// Which drawing of the step words is shown, so each new step animates once.
+    status_gen: u64,
+    /// The step words just replaced, still fading out.
+    status_old: Option<(SharedString, u64)>,
+    /// Whether the newest step words should slide in, or stand still when steps came fast.
+    status_animate: bool,
+    /// When the step words last changed.
+    status_changed_at: Option<Instant>,
+    /// Which drawing of the reply is shown, so it animates once when it arrives.
+    reply_gen: u64,
     _subscription: Subscription,
     _plus_subscription: Subscription,
 }
@@ -114,6 +125,11 @@ impl Bar {
             frameless: false,
             reply_scroll: ScrollHandle::new(),
             plus_bounds: Rc::new(RefCell::new(None)),
+            status_gen: 0,
+            status_old: None,
+            status_animate: false,
+            status_changed_at: None,
+            reply_gen: 0,
             _subscription: subscription,
             _plus_subscription: plus_subscription,
         }
@@ -206,14 +222,35 @@ impl Bar {
             sent,
             status: status.into(),
         };
+        self.status_gen = self.status_gen.wrapping_add(1);
+        self.status_old = None;
+        self.status_animate = true;
+        self.status_changed_at = Some(cx.background_executor().now());
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
     /// Changes the few words shown under the sent words while work is under way.
     pub fn set_status(&mut self, status: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let status = status.into();
+        let now = cx.background_executor().now();
         if let BarState::Working { status: shown, .. } = &mut self.state {
-            *shown = status.into();
+            if *shown == status {
+                return;
+            }
+            let fast = self
+                .status_changed_at
+                .is_some_and(|at| now.saturating_duration_since(at) < QUICK);
+            if fast {
+                self.status_old = None;
+                self.status_animate = false;
+            } else {
+                self.status_old = Some((shown.clone(), self.status_gen));
+                self.status_animate = true;
+            }
+            *shown = status;
+            self.status_gen = self.status_gen.wrapping_add(1);
+            self.status_changed_at = Some(now);
             cx.notify();
         }
     }
@@ -233,6 +270,7 @@ impl Bar {
             review: None,
             restore: None,
         };
+        self.reply_gen = self.reply_gen.wrapping_add(1);
         self.reply_scroll = ScrollHandle::new();
         self.focus_handle.focus(window, cx);
         cx.notify();
@@ -273,6 +311,7 @@ impl Bar {
             review: None,
             restore: Some(sent),
         };
+        self.reply_gen = self.reply_gen.wrapping_add(1);
         self.reply_scroll = ScrollHandle::new();
         self.focus_handle.focus(window, cx);
         cx.notify();
@@ -304,6 +343,8 @@ impl Bar {
         let sent = self.field.read(cx).text().to_owned();
         self.field.update(cx, |field, cx| field.set_text(sent, cx));
         self.state = BarState::Ready;
+        self.status_old = None;
+        self.status_changed_at = None;
         self.focus_field(window, cx);
         cx.notify();
     }
@@ -382,6 +423,8 @@ impl Bar {
             None => self.field.update(cx, |field, cx| field.clear(cx)),
         }
         self.state = BarState::Ready;
+        self.status_old = None;
+        self.status_changed_at = None;
         self.reply_scroll = ScrollHandle::new();
         self.focus_field(window, cx);
         cx.notify();
@@ -601,6 +644,11 @@ impl Render for Bar {
                         .h(px(REPLY_MARK_WIDTH)),
                     );
 
+                let reply = Appear::new(("bar-reply-appear", self.reply_gen), reply)
+                    .from(Side::Below)
+                    .distance(8.0)
+                    .duration(OPEN);
+
                 div()
                     .flex()
                     .flex_col()
@@ -622,6 +670,9 @@ impl Render for Bar {
             BarState::Working { sent, status } => {
                 let sent = sent.clone();
                 let status = status.clone();
+                let status_old = self.status_old.clone();
+                let status_gen = self.status_gen;
+                let status_animate = self.status_animate;
                 div()
                     .flex()
                     .items_center()
@@ -660,7 +711,42 @@ impl Render for Bar {
                                     .text_meta()
                                     .text_color(colors.soft)
                                     .child(WorkingRing::new(WorkingRingSize::Small))
-                                    .child(div().flex_1().min_w_0().truncate().child(status)),
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .when_some(status_old, |this, (old, old_gen)| {
+                                                this.child(
+                                                    div()
+                                                        .absolute()
+                                                        .top_0()
+                                                        .left_0()
+                                                        .w_full()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .child(old)
+                                                        .with_animation(
+                                                            ("bar-status-old", old_gen),
+                                                            Animation::new(motion::QUICK),
+                                                            |el, delta| {
+                                                                el.opacity(1.0 - delta)
+                                                                    .top(px(-6.0 * delta))
+                                                            },
+                                                        ),
+                                                )
+                                            })
+                                            .child(
+                                                Appear::new(
+                                                    ("bar-status", status_gen),
+                                                    div().min_w_0().truncate().child(status),
+                                                )
+                                                .from(Side::Below)
+                                                .distance(6.0)
+                                                .duration(QUICK)
+                                                .skip(!status_animate),
+                                            ),
+                                    ),
                             ),
                     )
                     .child(
