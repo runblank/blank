@@ -62,11 +62,11 @@ fn group_row_keys(group: &SheetGroup) -> Vec<u64> {
         .collect()
 }
 
-/// What a sheet's group rows are doing in their shared glide space.
+/// What a sheet's group rows are doing, each group in its own glide space.
 #[derive(Default)]
 pub(crate) struct GroupMotion {
-    /// The space group rows glide in.
-    pub(crate) space: motion::GlideSpace,
+    /// One space for each group, by its place among the sheet's groups.
+    pub(crate) spaces: Vec<motion::GlideSpace>,
     /// Rows that just appeared, by key number, and when they did.
     pub(crate) entering: HashMap<u64, Instant>,
     /// Whether the next drawing puts every row straight at its place.
@@ -162,6 +162,10 @@ impl SheetGroupAdd {
             self.handles.push(cx.focus_handle().tab_stop(true));
         }
         self.handles.truncate(groups.len());
+        while self.motion.spaces.len() < groups.len() {
+            self.motion.spaces.push(motion::GlideSpace::new());
+        }
+        self.motion.spaces.truncate(groups.len());
         if let Some(open) = &self.open
             && groups
                 .get(open.group)

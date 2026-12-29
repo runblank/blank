@@ -21,7 +21,7 @@ use blank_ui::{
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, EventEmitter, ExternalPaths, FocusHandle,
     Focusable, FontWeight, HighlightStyle, IntoElement, Render, ScrollHandle, SharedString,
-    StyledText, Subscription, Task, UnderlineStyle, Window, div, prelude::*, px, relative,
+    StyledText, Subscription, Task, UnderlineStyle, Window, div, point, prelude::*, px, relative,
     transparent_black,
 };
 
@@ -3387,6 +3387,7 @@ impl SheetView {
             );
         part = part.child(heading);
         let mut seen: HashMap<u64, usize> = HashMap::new();
+        let mut rows = div().flex().flex_col().flex_none().min_w_0();
         for row in &group.rows {
             let base = crate::sheet_group_add::group_row_identity(&group.name, row);
             let occurrence = seen.entry(base).or_insert(0usize);
@@ -3450,15 +3451,15 @@ impl SheetView {
             } else {
                 line.into_any_element()
             };
-            part = part.child(
-                self.group_add
-                    .motion
-                    .space
+            rows = rows.child(
+                self.group_add.motion.spaces[group_index]
                     .glide(("sheet-row-glide", key), content)
                     .ground(colors.bg)
                     .skip(self.group_snap.get()),
             );
         }
+        part = part
+            .child(self.group_add.motion.spaces[group_index].frame(point(px(0.0), px(0.0)), rows));
         if group.add.is_some()
             && let Some(footer) = self.group_add.render_footer(group_index, cx)
         {
@@ -3780,11 +3781,6 @@ impl SheetView {
             column = column.child(div().flex_none().pt(px(12.0)).child(form));
         }
         column = column.child(self.render_layout(sheet, wide, width, window, cx));
-        let column = self
-            .group_add
-            .motion
-            .space
-            .frame(self.scroll.offset(), column);
         div()
             .id("sheet-body")
             .flex()
@@ -3966,11 +3962,6 @@ impl Render for SheetView {
                 if let Some(emails) = self.emails_render(window, colors, true, cx) {
                     main = main.child(emails);
                 }
-                let main = self
-                    .group_add
-                    .motion
-                    .space
-                    .frame(self.scroll.offset(), main);
 
                 if !wide {
                     let mut body = div()
