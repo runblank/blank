@@ -40,6 +40,15 @@ struct ValueRow {
     count: String,
 }
 
+/// The values menu's contents, kept while it fades out.
+#[derive(Clone)]
+struct ValuesPopup {
+    column: String,
+    rows: Vec<ValueRow>,
+    loading: bool,
+    active: Option<usize>,
+}
+
 /// What the row of filters tells the list.
 #[derive(Clone, PartialEq, Eq)]
 pub enum FilterBarEvent {
@@ -122,6 +131,8 @@ pub struct FilterBar {
     choosing_events: Vec<Subscription>,
     /// The columns menu under `Filter`, while open or fading out.
     add_leave: Leave<()>,
+    /// The values menu of the column being chosen, while open or fading out.
+    values_leave: Leave<ValuesPopup>,
 }
 
 impl FilterBar {
@@ -152,6 +163,7 @@ impl FilterBar {
             value_focus: cx.focus_handle().tab_stop(true),
             choosing_events: Vec::new(),
             add_leave: Leave::new().distance(4.0).appear(4.0, QUICK),
+            values_leave: Leave::new().distance(4.0).appear(4.0, QUICK),
         }
     }
 
@@ -833,6 +845,137 @@ impl FilterBar {
             .children(rows)
     }
 
+    /// Draws the values menu, taking nothing while `open` is false.
+    fn values_menu(
+        &self,
+        popup: &ValuesPopup,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let colors = cx.theme().colors;
+        let mut items: Vec<AnyElement> = Vec::new();
+        if popup.loading {
+            items.push(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(26.0))
+                    .px(px(8.0))
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child("Loading")
+                    .into_any_element(),
+            );
+        } else if popup.rows.is_empty() {
+            items.push(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(26.0))
+                    .px(px(8.0))
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child("Nothing found")
+                    .into_any_element(),
+            );
+        } else {
+            for (index, row) in popup.rows.iter().enumerate() {
+                if row.key == MORE_KEY {
+                    items.push(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .h(px(26.0))
+                            .px(px(8.0))
+                            .text_body()
+                            .text_color(colors.soft)
+                            .child(row.words.clone())
+                            .into_any_element(),
+                    );
+                    continue;
+                }
+                let kept = self.value_kept(&popup.column, &row.key);
+                let is_active = popup.active == Some(index);
+                let key = row.key.clone();
+                let marker = div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .rounded(px(sizes::CORNER_SMALL))
+                    .border_1()
+                    .border_color(if kept { colors.main } else { colors.mark })
+                    .bg(if kept { colors.main } else { colors.field })
+                    .when(kept, |this| {
+                        this.child(
+                            gpui::svg()
+                                .data(icons::CHECK)
+                                .flex_none()
+                                .size(px(13.0))
+                                .text_color(colors.on_main),
+                        )
+                    });
+                items.push(
+                    div()
+                        .id(("filter-value-row", index))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(8.0))
+                        .h(px(26.0))
+                        .px(px(8.0))
+                        .rounded(px(sizes::CORNER_SMALL))
+                        .text_body()
+                        .text_color(colors.ink)
+                        .when(is_active, |this| this.bg(colors.pick))
+                        .when(open, |this| {
+                            this.cursor_pointer()
+                                .hover(move |style| style.bg(colors.pick))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.value_toggled(&key, cx);
+                                }))
+                        })
+                        .child(marker)
+                        .child(div().flex_1().min_w_0().truncate().child(row.words.clone()))
+                        .when(!row.count.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .flex_none()
+                                    .text_meta()
+                                    .text_color(colors.soft)
+                                    .child(row.count.clone()),
+                            )
+                        })
+                        .into_any_element(),
+                );
+            }
+        }
+        div()
+            .id("filter-values-menu")
+            .occlude()
+            .when(open, |this| {
+                this.track_focus(&self.value_focus)
+                    .on_mouse_down_out(cx.listener(Self::values_clicked_outside))
+            })
+            .flex()
+            .flex_col()
+            .w(px(160.0))
+            .p(px(4.0))
+            .rounded(px(sizes::CORNER_CONTAINER))
+            .bg(colors.raise)
+            .border_1()
+            .border_color(colors.edge)
+            .shadow(vec![
+                gpui::BoxShadow::new(px(0.0), px(7.0), colors.shade).blur_radius(px(20.0)),
+            ])
+            .children(items)
+    }
+
     /// Where a popup under `bounds` stands: below when it fits, else above.
     fn popup_place(
         window: &Window,
@@ -843,14 +986,15 @@ impl FilterBar {
             return (Side::Below, point(px(0.0), px(4.0)));
         };
         let viewport = window.viewport_size();
+        let x = bounds.left();
         let below = bounds.bottom() + px(4.0);
         let above = bounds.top() - px(4.0 + height);
         if below + px(height) <= viewport.height - px(8.0) {
-            (Side::Below, below)
+            (Side::Below, point(x, below))
         } else if above >= px(8.0) {
-            (Side::Above, above)
+            (Side::Above, point(x, above))
         } else {
-            (Side::Below, below)
+            (Side::Below, point(x, below))
         }
     }
 }
@@ -896,12 +1040,40 @@ impl Render for FilterBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let mut add_leave = std::mem::take(&mut self.add_leave);
+        let mut values_leave = std::mem::take(&mut self.values_leave);
         if self.add_open {
             if !add_leave.is_open() {
                 add_leave.show(());
             }
         } else if add_leave.is_open() {
             add_leave.close(cx);
+        }
+        let values_now = match &self.choosing {
+            Choosing::Values {
+                column,
+                rows,
+                loading,
+                open,
+                active,
+                ..
+            } => Some((
+                ValuesPopup {
+                    column: column.clone(),
+                    rows: rows.clone(),
+                    loading: *loading,
+                    active: *active,
+                },
+                *open,
+            )),
+            _ => None,
+        };
+        match &values_now {
+            Some((popup, true)) => values_leave.show(popup.clone()),
+            _ => {
+                if values_leave.is_open() {
+                    values_leave.close(cx);
+                }
+            }
         }
         let mut left = div()
             .flex()
@@ -1021,14 +1193,7 @@ impl Render for FilterBar {
                 }
                 vec![wrapper.into_any_element()]
             }
-            Choosing::Values {
-                column,
-                rows,
-                loading,
-                open,
-                active,
-                ..
-            } => {
+            Choosing::Values { column, open, .. } => {
                 let bounds_cell = self.value_bounds.clone();
                 let is_open = *open;
                 let field = div()
@@ -1055,7 +1220,7 @@ impl Render for FilterBar {
                     .text_color(colors.ink)
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_values(window, cx)))
-                    .child(div().min_w_0().truncate().child(column.clone()))
+                    .child(div().min_w(px(0.0)).truncate().child(column.clone()))
                     .child(
                         gpui::svg()
                             .data(icons::CHEVRON_DOWN)
@@ -1075,148 +1240,34 @@ impl Render for FilterBar {
                     .left_0()
                     .size_full(),
                 );
-                if is_open {
-                    let position = match *self.value_bounds.borrow() {
-                        Some(bounds) => point(bounds.left(), bounds.bottom()),
-                        None => {
-                            let entity = cx.entity().downgrade();
-                            window.defer(cx, move |_window, cx| {
-                                entity.update(cx, |_, cx| cx.notify()).ok();
-                            });
-                            point(px(0.0), px(0.0))
-                        }
-                    };
-                    let mut items: Vec<AnyElement> = Vec::new();
-                    if *loading {
-                        items.push(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .h(px(26.0))
-                                .px(px(8.0))
-                                .text_body()
-                                .text_color(colors.soft)
-                                .child("Loading")
-                                .into_any_element(),
-                        );
-                    } else if rows.is_empty() {
-                        items.push(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .h(px(26.0))
-                                .px(px(8.0))
-                                .text_body()
-                                .text_color(colors.soft)
-                                .child("Nothing found")
-                                .into_any_element(),
-                        );
-                    } else {
-                        for (index, row) in rows.iter().enumerate() {
-                            if row.key == MORE_KEY {
-                                items.push(
-                                    div()
-                                        .flex()
-                                        .flex_none()
-                                        .items_center()
-                                        .h(px(26.0))
-                                        .px(px(8.0))
-                                        .text_body()
-                                        .text_color(colors.soft)
-                                        .child(row.words.clone())
-                                        .into_any_element(),
-                                );
-                                continue;
-                            }
-                            let kept = self.value_kept(column, &row.key);
-                            let is_active = *active == Some(index);
-                            let key = row.key.clone();
-                            let marker = div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .w(px(15.0))
-                                .h(px(15.0))
-                                .rounded(px(sizes::CORNER_SMALL))
-                                .border_1()
-                                .border_color(if kept { colors.main } else { colors.mark })
-                                .bg(if kept { colors.main } else { colors.field })
-                                .when(kept, |this| {
-                                    this.child(
-                                        gpui::svg()
-                                            .data(icons::CHECK)
-                                            .flex_none()
-                                            .size(px(13.0))
-                                            .text_color(colors.on_main),
-                                    )
-                                });
-                            items.push(
-                                div()
-                                    .id(("filter-value-row", index))
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .h(px(26.0))
-                                    .px(px(8.0))
-                                    .rounded(px(sizes::CORNER_SMALL))
-                                    .text_body()
-                                    .text_color(colors.ink)
-                                    .when(is_active, |this| this.bg(colors.pick))
-                                    .cursor_pointer()
-                                    .hover(move |style| style.bg(colors.pick))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.value_toggled(&key, cx);
-                                    }))
-                                    .child(marker)
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(row.words.clone()),
-                                    )
-                                    .when(!row.count.is_empty(), |this| {
-                                        this.child(
-                                            div()
-                                                .flex_none()
-                                                .text_meta()
-                                                .text_color(colors.soft)
-                                                .child(row.count.clone()),
-                                        )
-                                    })
-                                    .into_any_element(),
-                            );
-                        }
+                if self.value_bounds.borrow().is_none() {
+                    let entity = cx.entity().downgrade();
+                    window.defer(cx, move |_window, cx| {
+                        entity.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+                let height = match &values_now {
+                    Some((popup, _)) => {
+                        let count = if popup.loading || popup.rows.is_empty() {
+                            1
+                        } else {
+                            popup.rows.len()
+                        };
+                        count as f32 * 26.0 + 8.0
                     }
-                    let menu = div()
-                        .id("filter-values-menu")
-                        .occlude()
-                        .track_focus(&self.value_focus)
-                        .on_mouse_down_out(cx.listener(Self::values_clicked_outside))
-                        .flex()
-                        .flex_col()
-                        .w(px(160.0))
-                        .p(px(4.0))
-                        .rounded(px(sizes::CORNER_CONTAINER))
-                        .bg(colors.raise)
-                        .border_1()
-                        .border_color(colors.edge)
-                        .shadow(vec![
-                            gpui::BoxShadow::new(px(0.0), px(7.0), colors.shade)
-                                .blur_radius(px(20.0)),
-                        ])
-                        .children(items);
+                    None => 34.0,
+                };
+                let (side, position) =
+                    Self::popup_place(window, *self.value_bounds.borrow(), height);
+                if let Some(menu) = values_leave.draw("filter-values-leave", side, |popup, open| {
+                    self.values_menu(popup, open, cx)
+                }) {
                     wrapper = wrapper.child(
                         deferred(
                             anchored()
                                 .position_mode(AnchoredPositionMode::Window)
                                 .anchor(Anchor::TopLeft)
                                 .position(position)
-                                .offset(point(px(0.0), px(4.0)))
                                 .snap_to_window_with_margin(px(8.0))
                                 .child(menu),
                         )
@@ -1235,6 +1286,7 @@ impl Render for FilterBar {
             ],
         };
         self.add_leave = add_leave;
+        self.values_leave = values_leave;
         left = left.children(cells);
         let mut root = div()
             .flex()
