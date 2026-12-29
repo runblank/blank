@@ -3,12 +3,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use blank_core::{ItemState, Proof, SheetRef, TodayEmail, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
-use blank_ui::motion::{Appear, GlideSpace, LIT, Lit, QUICK, Tint};
+use blank_ui::motion::{Appear, GlideSpace, LIT, Leave, Lit, QUICK, Side, Tint};
 use blank_ui::sizes::CORNER_CONTROL;
 use blank_ui::{Button, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, icons};
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, Focusable, FontWeight, IntoElement, Render,
-    ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, Focusable, FontWeight, IntoElement,
+    Render, ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use crate::cloud_time::{clock_text, local_time};
@@ -90,6 +90,50 @@ pub struct Today {
     plan_gen: u64,
     /// The plan colour moving between states.
     plan_tint: Option<Tint>,
+    /// The action shown last for the picked row, to fade buttons when it changes.
+    shown_action: Option<(i64, Option<ActionKind>)>,
+    action_gen: u64,
+    action_leave: Leave<ActionOld>,
+}
+
+/// The buttons in Today's action row for the picked row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ActionKind {
+    Approve { label: String, email: bool },
+    Undo,
+}
+
+/// An action row that is fading out after being replaced.
+#[derive(Clone)]
+struct ActionOld {
+    id: i64,
+    kind: ActionKind,
+}
+
+/// Draws an action row without handlers, for the old buttons to fade out.
+fn old_action_view(old: &ActionOld) -> Div {
+    let mut row = div().flex().items_center().gap(px(4.0));
+    match &old.kind {
+        ActionKind::Undo => {
+            row = row.child(Button::new(("today-old-undo", old.id as u64), "Undo").quiet());
+        }
+        ActionKind::Approve { label, email } => {
+            let approve = Button::new(("today-old-approve", old.id as u64), label.clone());
+            if *email {
+                row = row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(approve)
+                        .child(Button::new(("today-old-no", old.id as u64), "No").plain()),
+                );
+            } else {
+                row = row.child(approve);
+            }
+        }
+    }
+    row
 }
 
 /// Marks that Today was drawn in the frame just ended.
@@ -152,6 +196,9 @@ impl Today {
             shown_plan: None,
             plan_gen: 0,
             plan_tint: None,
+            shown_action: None,
+            action_gen: 0,
+            action_leave: Leave::new(),
         }
     }
 
@@ -854,6 +901,67 @@ impl Render for Today {
                 .unwrap_or(plan_color);
             (plan_text, plan_skip, plan_color_now)
         });
+        let action = picked.as_ref().map(|picked| {
+            let kind = match picked.state {
+                ItemState::Waiting | ItemState::NeedsLook => {
+                    let label = match picked.count {
+                        Some(count) if count > 1 => format!("Approve {count}"),
+                        _ => "Approve".to_string(),
+                    };
+                    Some(ActionKind::Approve {
+                        label,
+                        email: picked.email.is_some(),
+                    })
+                }
+                ItemState::Approved => Some(ActionKind::Undo),
+                ItemState::Held | ItemState::Failed => None,
+            };
+            let pick_changed = fresh
+                || self
+                    .shown_action
+                    .as_ref()
+                    .is_none_or(|(id, _)| *id != picked.id);
+            let mut skip = true;
+            if pick_changed {
+                self.action_leave = Leave::new();
+                self.action_gen = self.action_gen.wrapping_add(1);
+                self.shown_action = Some((picked.id, kind.clone()));
+            } else {
+                let old = self.shown_action.as_ref().and_then(|(_, old)| old.clone());
+                if old != kind {
+                    match (&old, &kind) {
+                        (Some(old_kind), Some(_)) => {
+                            self.action_leave.show(ActionOld {
+                                id: picked.id,
+                                kind: old_kind.clone(),
+                            });
+                            self.action_leave.close(cx);
+                            self.action_gen = self.action_gen.wrapping_add(1);
+                            skip = false;
+                        }
+                        (None, Some(_)) => {
+                            self.action_gen = self.action_gen.wrapping_add(1);
+                            skip = false;
+                        }
+                        (Some(_), None) => {
+                            self.action_leave = Leave::new();
+                            self.action_gen = self.action_gen.wrapping_add(1);
+                        }
+                        (None, None) => {}
+                    }
+                    self.shown_action = Some((picked.id, kind.clone()));
+                }
+            }
+            (kind, skip)
+        });
+        let old_action: Option<AnyElement> = self
+            .action_leave
+            .draw(
+                ("today-action-old", picked_id.unwrap_or(0) as u64),
+                Side::None,
+                |old, _open| old_action_view(old),
+            )
+            .map(IntoElement::into_any_element);
         let space = self.space.clone();
         let scroll_offset = self.scroll.offset();
         let groups = self.groups();
@@ -1046,44 +1154,40 @@ impl Render for Today {
                 )
             });
 
-        let action = match picked.state {
-            ItemState::Waiting | ItemState::NeedsLook => {
+        let action_kind = action.as_ref().and_then(|(kind, _)| kind.as_ref());
+        let action_skip = action.as_ref().is_some_and(|(_, skip)| *skip);
+        let new_action: Option<AnyElement> = match action_kind {
+            Some(ActionKind::Approve { label, email }) => {
                 let id = picked.id;
-                let label = match picked.count {
-                    Some(count) if count > 1 => format!("Approve {count}"),
-                    _ => "Approve".to_string(),
-                };
-                let approve = Button::new(("today-approve", picked_index), label).on_click(
+                let approve = Button::new(("today-approve", id as u64), label.clone()).on_click(
                     cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.approve(id, cx);
                     }),
                 );
-                if picked.email.is_some() {
+                if *email {
                     Some(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(8.0))
                             .child(approve)
-                            .child(
-                                Button::new(("today-no", picked_index), "No")
-                                    .plain()
-                                    .on_click(cx.listener(move |_this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        cx.emit(TodayEvent::Deleted(id));
-                                    })),
-                            )
+                            .child(Button::new(("today-no", id as u64), "No").plain().on_click(
+                                cx.listener(move |_this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(TodayEvent::Deleted(id));
+                                }),
+                            ))
                             .into_any_element(),
                     )
                 } else {
                     Some(approve.into_any_element())
                 }
             }
-            ItemState::Approved => {
+            Some(ActionKind::Undo) => {
                 let id = picked.id;
                 Some(
-                    Button::new(("today-undo", picked_index), "Undo")
+                    Button::new(("today-undo", id as u64), "Undo")
                         .quiet()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -1092,19 +1196,30 @@ impl Render for Today {
                         .into_any_element(),
                 )
             }
-            ItemState::Held | ItemState::Failed => None,
+            None => None,
         };
-        content = content.when_some(action, |this, action| {
-            this.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .mt(px(14.0))
-                    .mb(px(18.0))
-                    .child(action),
-            )
-        });
+        if new_action.is_some() || old_action.is_some() {
+            let mut area = div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .mt(px(14.0))
+                .mb(px(18.0));
+            if let Some(old) = old_action {
+                area = area.child(div().absolute().top_0().left_0().child(old));
+            }
+            if let Some(new) = new_action {
+                area = area.child(
+                    Appear::new(
+                        ("today-action", self.action_gen),
+                        div().flex().items_center().gap(px(4.0)).child(new),
+                    )
+                    .skip(action_skip),
+                );
+            }
+            content = content.child(area);
+        }
         if let Some(email) = picked.email.clone() {
             content = content.child(email_proof_view(&picked, &email, now, cx));
         } else if let Some(proof) = picked.proof.as_ref() {
