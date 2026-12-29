@@ -5122,6 +5122,15 @@ fn grouped(number: u64) -> String {
     grouped
 }
 
+/// How a page takes the room its parent gives it.
+fn page_style() -> StyleRefinement {
+    StyleRefinement::default()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+}
+
 /// How a record takes the room its parent gives it, alone or in a pane.
 fn sheet_style() -> StyleRefinement {
     StyleRefinement::default()
@@ -5701,7 +5710,9 @@ impl Render for BlankWindow {
                                 .when(active_list.is_some(), |this| {
                                     this.child(self.list.clone().cached(list_style()))
                                 })
-                                .when(active_page, |this| this.child(self.page.clone()))
+                                .when(active_page, |this| {
+                                    this.child(self.page.clone().cached(page_style()))
+                                })
                             })
                         }
                     }),

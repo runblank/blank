@@ -946,7 +946,8 @@ impl Render for PageView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .track_scroll(&self.scroll);
+            .track_scroll(&self.scroll)
+            .size_full();
         let colors = cx.theme().colors;
         match &self.state {
             State::Reading => root.child(
