@@ -95,6 +95,11 @@ pub struct LongTextInput {
     /// The least height of a field without a box of its own. `None` draws the box.
     unboxed: Option<Pixels>,
     disabled: bool,
+    /// Whether Enter sends the text instead of making a new line. Shift+Enter still makes
+    /// a new line.
+    submit_on_enter: bool,
+    /// Whether the field keeps its words and takes no edits, without looking switched off.
+    read_only: bool,
     /// The text the field had when it got the keyboard, for Esc to put back.
     baseline: SharedString,
     selected_range: Range<usize>,
@@ -134,6 +139,8 @@ impl LongTextInput {
             max_lines: DEFAULT_MAX_LINES,
             unboxed: None,
             disabled: false,
+            submit_on_enter: false,
+            read_only: false,
             baseline: "".into(),
             selected_range: 0..0,
             selection_reversed: false,
@@ -185,6 +192,33 @@ impl LongTextInput {
         self.disabled = disabled;
         self.focus_handle = self.focus_handle.clone().tab_stop(!disabled);
         self
+    }
+
+    /// Builder: Enter sends the text and Shift+Enter makes a new line.
+    pub fn submit_on_enter(mut self) -> Self {
+        self.submit_on_enter = true;
+        self
+    }
+
+    /// Keeps the words as they are and takes no edits, while still looking like an ordinary
+    /// field.
+    pub fn set_read_only(&mut self, read_only: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.read_only == read_only {
+            return;
+        }
+        self.read_only = read_only;
+        if read_only {
+            self.blink = None;
+            self.caret_on = false;
+        } else if self.focus_handle.is_focused(window) {
+            self.start_blink(cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether the field takes no edits.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Exactly what is in the field, line breaks included.
@@ -496,14 +530,27 @@ impl LongTextInput {
     }
 
     fn enter(&mut self, _: &Enter, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
+        if self.submit_on_enter && !window.modifiers().shift {
+            cx.emit(LongTextInputEvent::Submitted(self.content.to_string()));
+            return;
+        }
         self.replace_text_in_range(None, "\n", window, cx);
     }
 
     fn submit(&mut self, _: &Submit, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         cx.emit(LongTextInputEvent::Submitted(self.content.to_string()));
     }
 
     fn escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         self.keep_caret_on(cx);
         let changed = self.content != self.baseline;
         if changed {
@@ -587,7 +634,7 @@ impl LongTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.disabled {
+        if self.disabled || self.read_only {
             return;
         }
         window.focus(&self.focus_handle, cx);
@@ -943,6 +990,9 @@ impl EntityInputHandler for LongTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.disabled || self.read_only {
+            return;
+        }
         self.keep_caret_on(cx);
         let range = range_utf16
             .as_ref()
@@ -980,6 +1030,9 @@ impl EntityInputHandler for LongTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.disabled || self.read_only {
+            return;
+        }
         self.keep_caret_on(cx);
         let range = range_utf16
             .as_ref()
@@ -1130,6 +1183,7 @@ impl Element for LongTextElement {
             marked_range,
             placeholder,
             disabled,
+            read_only,
             old_scroll,
             caret_needs_view,
         ) = {
@@ -1142,6 +1196,7 @@ impl Element for LongTextElement {
                 input.marked_range.clone(),
                 input.placeholder.clone(),
                 input.disabled,
+                input.read_only,
                 input.scroll_offset,
                 input.caret_needs_view,
             )
@@ -1270,7 +1325,9 @@ impl Element for LongTextElement {
         }
 
         let mut cursor = None;
-        if content.is_empty() {
+        if read_only {
+            cursor = None;
+        } else if content.is_empty() {
             cursor = Some(fill(
                 Bounds::new(
                     point(bounds.left(), bounds.top() + px(1.0)),
@@ -1311,16 +1368,16 @@ impl Element for LongTextElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (focus_handle, caret_on) = {
+        let (focus_handle, caret_on, read_only) = {
             let input = self.input.read(cx);
-            (input.focus_handle.clone(), input.caret_on)
+            (input.focus_handle.clone(), input.caret_on, input.read_only)
         };
         window.handle_input(
             &focus_handle,
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        let cursor = if caret_on && focus_handle.is_focused(window) {
+        let cursor = if caret_on && !read_only && focus_handle.is_focused(window) {
             prepaint.cursor.take()
         } else {
             None
