@@ -4,6 +4,93 @@ use gpui::{
 };
 
 use crate::TextStyles;
+use crate::motion::Count;
+
+/// A figure written ready to read, read back as a number that can count to a new
+/// figure in the same form.
+struct FigureText {
+    value: f64,
+    prefix: String,
+    suffix: String,
+    decimals: u8,
+    grouped: bool,
+    original: SharedString,
+}
+
+impl FigureText {
+    /// Reads a figure with an optional prefix and suffix around a plain number.
+    fn parse(text: &str) -> Option<Self> {
+        let first = text
+            .char_indices()
+            .find(|(_, ch)| ch.is_ascii_digit())
+            .map(|(index, _)| index)?;
+        let last = text
+            .char_indices()
+            .rev()
+            .find(|(_, ch)| ch.is_ascii_digit())
+            .map(|(index, ch)| index + ch.len_utf8())?;
+        let core = &text[first..last];
+        if !core
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || ch == ',' || ch == '.')
+            || core.matches('.').count() > 1
+        {
+            return None;
+        }
+        let plain: String = core.chars().filter(|ch| *ch != ',').collect();
+        let value: f64 = plain.parse().ok()?;
+        if !value.is_finite() {
+            return None;
+        }
+        let prefix = text[..first].to_string();
+        let value = if prefix.trim_end().ends_with('-') {
+            -value
+        } else {
+            value
+        };
+        let decimals = plain
+            .split_once('.')
+            .map(|(_, fraction)| fraction.len().min(4) as u8)
+            .unwrap_or(0);
+        Some(Self {
+            value,
+            prefix,
+            suffix: text[last..].to_string(),
+            decimals,
+            grouped: core.contains(','),
+            original: text.to_owned().into(),
+        })
+    }
+
+    /// Writes the figure at `value` in the same form as the original.
+    fn write(&self, value: f64) -> String {
+        if value == self.value {
+            return self.original.to_string();
+        }
+        if !value.is_finite() {
+            return String::new();
+        }
+        let magnitude = value.abs();
+        let mut number = format!("{:.*}", self.decimals as usize, magnitude);
+        if self.grouped {
+            let (whole, fraction) = match number.find('.') {
+                Some(index) => (number[..index].to_string(), number[index..].to_string()),
+                None => (number.clone(), String::new()),
+            };
+            let mut grouped = String::with_capacity(whole.len() + whole.len() / 3);
+            for (index, ch) in whole.chars().enumerate() {
+                if index > 0 && (whole.len() - index) % 3 == 0 {
+                    grouped.push(',');
+                }
+                grouped.push(ch);
+            }
+            number = grouped + &fraction;
+        }
+        let negative = value < 0.0 && magnitude > 0.0 && !self.prefix.trim_end().ends_with('-');
+        let sign = if negative { "-" } else { "" };
+        format!("{sign}{}{}{}", self.prefix, number, self.suffix)
+    }
+}
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -88,6 +175,15 @@ impl RenderOnce for NumberTile {
             TileTone::Wait => colors.wait,
         };
 
+        let shown_value: gpui::AnyElement = match FigureText::parse(&value) {
+            Some(figure) => Count::new(
+                ElementId::from((id.clone(), "number-count")),
+                figure.value,
+                move |shown| figure.write(shown),
+            )
+            .into_any_element(),
+            None => div().child(value.clone()).into_any_element(),
+        };
         let tile = div()
             .flex()
             .flex_col()
@@ -108,7 +204,7 @@ impl RenderOnce for NumberTile {
                     .truncate()
                     .text_figure()
                     .text_color(colors.ink)
-                    .child(value),
+                    .child(shown_value),
             )
             .when_some(note, |this, note| {
                 this.child(
