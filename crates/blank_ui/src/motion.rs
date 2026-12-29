@@ -784,6 +784,66 @@ impl<E: IntoElement + 'static> Element for Glide<E> {
     }
 }
 
+/// One item in a column that makes room for an insertion or a removal.
+///
+/// This is [`Glide`] used well: each item glides when its place changes, and
+/// its content fades in through [`Appear`] when it first appears. It works in
+/// plain columns and in fixed-height rows of a `uniform_list`. Pass
+/// `fade(false)` for rows that only scrolled into sight, and `fade(true)` for
+/// a row that was just inserted.
+pub struct Room<E> {
+    space: GlideSpace,
+    key: ElementId,
+    child: E,
+    fade: bool,
+    from: Side,
+}
+
+impl<E: Styled + IntoElement + 'static> Room<E> {
+    /// Makes an item with a stable `key` inside `space`.
+    pub fn new(space: &GlideSpace, key: impl Into<ElementId>, child: E) -> Self {
+        Self {
+            space: space.clone(),
+            key: key.into(),
+            child,
+            fade: true,
+            from: Side::None,
+        }
+    }
+
+    /// Sets whether a newly seen item fades in. Turn it off when the row only
+    /// came into sight by scrolling.
+    pub fn fade(mut self, fade: bool) -> Self {
+        self.fade = fade;
+        self
+    }
+
+    /// Sets the side the new item slides in from while it fades.
+    pub fn from(mut self, from: Side) -> Self {
+        self.from = from;
+        self
+    }
+}
+
+impl<E: Styled + IntoElement + 'static> IntoElement for Room<E> {
+    type Element = Glide<Appear<E>>;
+
+    fn into_element(self) -> Self::Element {
+        let Room {
+            space,
+            key,
+            child,
+            fade,
+            from,
+        } = self;
+        let content = Appear::new("room-appear", child)
+            .from(from)
+            .duration(QUICK)
+            .skip(!fade);
+        space.glide(key, content)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
