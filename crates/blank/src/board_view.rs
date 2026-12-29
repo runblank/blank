@@ -2,6 +2,9 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
+    hash::{Hash, Hasher},
+    mem,
     rc::Rc,
     time::Duration,
 };
@@ -9,8 +12,8 @@ use std::{
 use blank_core::{BOARD_CARDS, Block, BoardCard, BoardColumn, BoardMove, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
-    EmptyState, RowMenu, RowMenuEvent, RowMenuItem, Scrollbar, TextStyles, UI_FONT, icons, sizes,
-    ui_font_features,
+    EmptyState, RowMenu, RowMenuEvent, RowMenuItem, Scrollbar, TextStyles, UI_FONT, icons, motion,
+    sizes, ui_font_features,
 };
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, CursorStyle, DispatchPhase, Div,
@@ -309,6 +312,96 @@ pub struct BoardView {
     reveal: Option<Spot>,
     /// The card whose move menu is open.
     open_menu: Option<Spot>,
+    /// What the cards are doing as they move between drawings.
+    cards_motion: BoardMotion,
+}
+
+/// What the board's cards are doing as they move between drawings.
+#[derive(Default)]
+struct BoardMotion {
+    /// Cards that just appeared, with a number for each appearance.
+    entering: HashMap<u64, u64>,
+    /// The number the next appearing card gets.
+    next: u64,
+    /// Whether the next drawing puts every card straight at its place.
+    snap: bool,
+}
+
+impl BoardMotion {
+    /// Notes the cards that are new or changed column in a new board.
+    fn show(&mut self, old: &[BoardColumn], new: &[BoardColumn]) {
+        if old.is_empty() {
+            self.snap = false;
+            return;
+        }
+        let mut before: HashMap<u64, usize> = HashMap::new();
+        for (column_index, column) in old.iter().enumerate() {
+            for card in &column.cards {
+                before.insert(card_key(card), column_index);
+            }
+        }
+        let mut after: HashMap<u64, usize> = HashMap::new();
+        let mut total = 0usize;
+        let mut fresh = Vec::new();
+        for (column_index, column) in new.iter().enumerate() {
+            for card in &column.cards {
+                total += 1;
+                let key = card_key(card);
+                after.insert(key, column_index);
+                match before.get(&key) {
+                    Some(&old_column) if old_column != column_index => fresh.push(key),
+                    Some(_) => {}
+                    None => fresh.push(key),
+                }
+            }
+        }
+        if fresh.len() * 2 > total.max(before.len()) && total > 1 {
+            self.snap = true;
+            self.entering.clear();
+            return;
+        }
+        self.snap = false;
+        self.entering.retain(|key, _| after.contains_key(key));
+        for key in fresh {
+            self.next = self.next.wrapping_add(1);
+            self.entering.insert(key, self.next);
+        }
+    }
+
+    /// Notes the cards added under one column by Show more.
+    fn appended(
+        &mut self,
+        old_keys: &HashMap<u64, usize>,
+        columns: &[BoardColumn],
+        column_index: usize,
+    ) {
+        let mut fresh = Vec::new();
+        for card in &columns[column_index].cards {
+            let key = card_key(card);
+            if !old_keys.contains_key(&key) {
+                fresh.push(key);
+            }
+        }
+        for key in fresh {
+            self.next = self.next.wrapping_add(1);
+            self.entering.insert(key, self.next);
+        }
+    }
+}
+
+/// A stable key for one card, from its row when it has one and its words otherwise.
+fn card_key(card: &BoardCard) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Some(row) = &card.row {
+        0u8.hash(&mut hasher);
+        row.to_string().hash(&mut hasher);
+    } else {
+        1u8.hash(&mut hasher);
+        card.name.hash(&mut hasher);
+        card.detail.hash(&mut hasher);
+        card.amount.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// How far above and below the columns' view the cards are still drawn.
@@ -461,6 +554,7 @@ impl BoardView {
             measured_width: Rc::new(Cell::new(0.0)),
             reveal: None,
             open_menu: None,
+            cards_motion: BoardMotion::default(),
         };
         view.show(block, cx);
         view
@@ -497,6 +591,7 @@ impl BoardView {
         self.open_menu = None;
         let cursor = carry_cursor(&self.columns, self.cursor, &columns);
         let column_scrolls = keep_column_scrolls(&self.columns, &self.column_scrolls, &columns);
+        self.cards_motion.show(&self.columns, &columns);
         let old_columns = std::mem::replace(&mut self.columns, columns);
         let old_menus = std::mem::take(&mut self.menus);
         let old_move_to = std::mem::replace(&mut self.move_to, move_to);
@@ -531,11 +626,23 @@ impl BoardView {
         };
         let value = column.value.clone();
         let old_columns = self.columns.clone();
+        let old_keys: HashMap<u64, usize> = old_columns
+            .iter()
+            .enumerate()
+            .flat_map(|(column_index, column)| {
+                column
+                    .cards
+                    .iter()
+                    .map(move |card| (card_key(card), column_index))
+            })
+            .collect();
         let old_menus = std::mem::take(&mut self.menus);
         let old_subscriptions = std::mem::take(&mut self._menu_subscriptions);
         let old_move_to = self.move_to.clone();
         let added = cards.len();
         self.columns[column_index].cards.extend(cards);
+        self.cards_motion
+            .appended(&old_keys, &self.columns, column_index);
         if let Some(heights) = self.card_heights.borrow_mut().get_mut(column_index) {
             heights.resize(heights.len() + added, None);
         }
@@ -1216,6 +1323,7 @@ impl BoardView {
         &self,
         column_index: usize,
         column: &BoardColumn,
+        snap: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
@@ -1247,6 +1355,7 @@ impl BoardView {
                     .child(grouped(count)),
             );
 
+        let space = motion::GlideSpace::new();
         let mut body = div()
             .id(("board-column-body", column_index))
             .flex()
@@ -1289,10 +1398,12 @@ impl BoardView {
                     column: column_index,
                     card: card_index,
                 };
+                if self.drag.as_ref().is_some_and(|drag| drag.spot == spot) {
+                    continue;
+                }
                 let kept = self.cursor == Some(spot)
                     || self.open_menu == Some(spot)
-                    || self.reveal == Some(spot)
-                    || self.drag.as_ref().is_some_and(|drag| drag.spot == spot);
+                    || self.reveal == Some(spot);
                 let draw = !all_known
                     || viewport_height <= 0.0
                     || kept
@@ -1302,7 +1413,26 @@ impl BoardView {
                         bottom >= view_top && top <= view_bottom
                     });
                 if draw {
-                    body = body.child(self.render_card(column_index, card_index, card, cx));
+                    let key = card_key(card);
+                    let mut element = self.render_card(column_index, card_index, card, cx);
+                    if let Some(generation) = self.cards_motion.entering.get(&key) {
+                        element = motion::Appear::new(
+                            (
+                                gpui::ElementId::from(("board-card-appear", key)),
+                                generation.to_string(),
+                            ),
+                            div().flex_none().w_full().child(element),
+                        )
+                        .duration(motion::QUICK)
+                        .into_any_element();
+                    }
+                    body = body.child(
+                        space
+                            .glide(("board-card-glide", key), element)
+                            .ground(colors.bg)
+                            .ground_radius(px(6.0))
+                            .skip(snap),
+                    );
                 } else if let Some(height) = height {
                     body = body.child(div().flex_none().w_full().h(height));
                 }
@@ -1311,9 +1441,24 @@ impl BoardView {
                 }
             }
         }
+        if let Some(drag) = self.drag.as_ref()
+            && drag.target == Some(column_index)
+        {
+            let height = self
+                .card_heights
+                .borrow()
+                .get(drag.spot.column)
+                .and_then(|heights| heights.get(drag.spot.card))
+                .copied()
+                .flatten()
+                .unwrap_or(px(72.0));
+            body = body.child(div().flex_none().w_full().h(height));
+        }
         if let Some(more) = self.render_show_more(column_index, column, cx) {
             body = body.child(more);
         }
+        let scroll = self.column_scrolls[column_index].offset();
+        let body = space.frame(scroll, body);
 
         let lit = self.drag.as_ref().and_then(|drag| drag.target) == Some(column_index);
         let bounds_cell = self.column_bounds.clone();
@@ -1603,8 +1748,9 @@ impl Render for BoardView {
             .w_full()
             .overflow_x_scroll()
             .track_scroll(&self.board_scroll);
+        let snap = mem::take(&mut self.cards_motion.snap);
         for (column_index, column) in self.columns.iter().enumerate() {
-            columns = columns.child(self.render_column(column_index, column, cx));
+            columns = columns.child(self.render_column(column_index, column, snap, cx));
         }
         let heights = self.card_heights.clone();
         let pending = self.heights_pending.clone();
