@@ -1,12 +1,14 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Element, ElementId, FontWeight,
-    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, RenderOnce,
-    SharedString, Window, WindowControlArea, canvas, div, point, prelude::*, px,
+    Animation, AnimationExt, AnyElement, App, BorderStyle, Bounds, ClickEvent, ContentMask,
+    Corners, Edges, Element, ElementId, FontWeight, GlobalElementId, Hsla, InspectorElementId,
+    IntoElement, LayoutId, Pixels, RenderOnce, SharedString, Window, WindowControlArea, canvas,
+    div, point, prelude::*, px, quad, size, transparent_black,
 };
 
 use crate::motion::{self, Appear, GlideSpace, Side, Tint};
@@ -35,6 +37,167 @@ const STEP_MARK_GAP: f32 = 7.0;
 
 /// How far a mark's words sit from its count or badge.
 const MARK_GAP: f32 = 6.0;
+
+/// Where the sections and the bar stood on the last drawing, for the line under the
+/// open section.
+#[derive(Clone, Default)]
+struct SectionGeometry {
+    inner: Rc<RefCell<SectionGeometryState>>,
+}
+
+#[derive(Default)]
+struct SectionGeometryState {
+    bar: Option<Bounds<Pixels>>,
+    row: Option<Bounds<Pixels>>,
+    marks: HashMap<ElementId, Bounds<Pixels>>,
+    email: Option<Bounds<Pixels>>,
+    settings: Option<Bounds<Pixels>>,
+}
+
+impl SectionGeometry {
+    fn set_bar(&self, bounds: Bounds<Pixels>) {
+        self.inner.borrow_mut().bar = Some(bounds);
+    }
+
+    fn set_row(&self, bounds: Bounds<Pixels>) {
+        self.inner.borrow_mut().row = Some(bounds);
+    }
+
+    fn set_mark(&self, key: ElementId, bounds: Bounds<Pixels>) {
+        self.inner.borrow_mut().marks.insert(key, bounds);
+    }
+
+    fn set_email(&self, bounds: Bounds<Pixels>) {
+        self.inner.borrow_mut().email = Some(bounds);
+    }
+
+    fn set_settings(&self, bounds: Bounds<Pixels>) {
+        self.inner.borrow_mut().settings = Some(bounds);
+    }
+}
+
+/// Which place the line under the open section belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LineTarget {
+    Mark(ElementId),
+    Email,
+    Settings,
+}
+
+/// The one line under the open section, cut off with the row of sections.
+struct SectionLine {
+    target: LineTarget,
+    geometry: SectionGeometry,
+    color: Hsla,
+}
+
+impl Element for SectionLine {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(ElementId::from("top-bar-line"))
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut child = div().size_full().into_any_element();
+        let layout_id = child.request_layout(window, cx);
+        (layout_id, child)
+    }
+
+    fn prepaint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let geometry = self.geometry.inner.borrow();
+        let Some(bar) = geometry.bar else {
+            return;
+        };
+        let y = bar.bottom() - px(2.0);
+        let (x, width, clip) = match &self.target {
+            LineTarget::Mark(key) => {
+                let Some(mark) = geometry.marks.get(key) else {
+                    return;
+                };
+                let clip = geometry
+                    .row
+                    .map(|row| (row.left(), row.right()))
+                    .unwrap_or((bar.left(), bar.right()));
+                (mark.left(), mark.size.width, clip)
+            }
+            LineTarget::Email => {
+                let Some(email) = geometry.email else {
+                    return;
+                };
+                (
+                    email.left() + px(4.0),
+                    (email.size.width - px(8.0)).max(px(0.0)),
+                    (bar.left(), bar.right()),
+                )
+            }
+            LineTarget::Settings => {
+                let Some(settings) = geometry.settings else {
+                    return;
+                };
+                (
+                    settings.left() + px(4.0),
+                    (settings.size.width - px(8.0)).max(px(0.0)),
+                    (bar.left(), bar.right()),
+                )
+            }
+        };
+        if width <= px(0.0) || clip.1 <= clip.0 {
+            return;
+        }
+        let mask = ContentMask {
+            bounds: Bounds::new(
+                point(clip.0, px(0.0)),
+                size(clip.1 - clip.0, bar.bottom() + px(4.0)),
+            ),
+        };
+        let line = Bounds::new(point(x, y), size(width, px(2.0)));
+        let color = self.color;
+        window.with_content_mask(Some(mask), |window| {
+            window.paint_quad(quad(
+                line,
+                Corners::all(px(0.0)),
+                color,
+                Edges::<Pixels>::default(),
+                transparent_black(),
+                BorderStyle::default(),
+            ));
+        });
+        child.paint(window, cx);
+    }
+}
 
 /// Where one step of a [`TopBarStep`] row stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -331,6 +494,20 @@ impl RenderOnce for TopBar {
             bounds.clear_marks();
         }
 
+        let geometry = SectionGeometry::default();
+        let active_mark = marks
+            .iter()
+            .find(|mark| mark.active)
+            .map(|mark| mark.id.clone());
+        let line_target = if let Some(id) = active_mark {
+            Some(LineTarget::Mark(id))
+        } else if email_active {
+            Some(LineTarget::Email)
+        } else if settings_active {
+            Some(LineTarget::Settings)
+        } else {
+            None
+        };
         let snap = !moving;
         let space = GlideSpace::new();
         let marks: Vec<AnyElement> = marks
@@ -341,20 +518,24 @@ impl RenderOnce for TopBar {
                     mark.snap = true;
                 }
                 let key = mark.id.clone();
-                let mut wrapper = div().relative().flex_none().h_full();
-                if let Some(bounds) = bounds.as_ref() {
-                    let cell = bounds.clone();
-                    wrapper = wrapper.child(
-                        canvas(
-                            move |bounds, _, _| cell.set_mark(index, bounds),
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    );
-                }
+                let mark_geometry = geometry.clone();
+                let mark_key = key.clone();
+                let cell = bounds.as_ref().cloned();
+                let mut wrapper = div().relative().flex_none().h_full().child(
+                    canvas(
+                        move |bounds, _, _| {
+                            mark_geometry.set_mark(mark_key.clone(), bounds);
+                            if let Some(cell) = &cell {
+                                cell.set_mark(index, bounds);
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                );
                 wrapper = wrapper.child(space.glide(key, mark).skip(snap).ground(colors.bg));
                 wrapper.into_any_element()
             })
@@ -372,16 +553,23 @@ impl RenderOnce for TopBar {
             .min_w_0()
             .overflow_hidden()
             .children(marks);
-        if let Some(bounds) = bounds.as_ref() {
-            let cell = bounds.clone();
-            row_inner = row_inner.child(
-                canvas(move |bounds, _, _| cell.set_row(bounds), |_, _, _, _| {})
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-            );
-        }
+        let row_geometry = geometry.clone();
+        let row_cell = bounds.clone();
+        row_inner = row_inner.child(
+            canvas(
+                move |bounds, _, _| {
+                    row_geometry.set_row(bounds);
+                    if let Some(cell) = &row_cell {
+                        cell.set_row(bounds);
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        );
         let row = space.frame(point(px(0.0), px(0.0)), row_inner);
 
         let mut bar = div()
@@ -470,31 +658,27 @@ impl RenderOnce for TopBar {
                     .h_full()
                     .ml(px(8.0))
                     .cursor_pointer()
-                    .when(email_active, |this| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .left(px(4.0))
-                                .right(px(4.0))
-                                .bottom(px(-1.0))
-                                .h(px(2.0))
-                                .bg(colors.ink),
-                        )
-                    })
                     .child(button)
                     .when(email_unread > 0, |this| {
                         this.child(Badge::new(email_unread).prepared())
                     });
-                if let Some(bounds) = bounds.as_ref() {
-                    let cell = bounds.clone();
-                    wrapper = wrapper.child(
-                        canvas(move |bounds, _, _| cell.set_email(bounds), |_, _, _, _| {})
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full(),
-                    );
-                }
+                let email_geometry = geometry.clone();
+                let email_cell = bounds.clone();
+                wrapper = wrapper.child(
+                    canvas(
+                        move |bounds, _, _| {
+                            email_geometry.set_email(bounds);
+                            if let Some(cell) = &email_cell {
+                                cell.set_email(bounds);
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                );
                 if let Some(handler) = on_email_click {
                     wrapper = wrapper.on_click(move |event, window, cx| handler(event, window, cx));
                 }
@@ -507,6 +691,7 @@ impl RenderOnce for TopBar {
                 if let Some(handler) = on_settings_click {
                     button = button.on_click(move |event, window, cx| handler(event, window, cx));
                 }
+                let settings_geometry = geometry.clone();
                 this.child(
                     div()
                         .relative()
@@ -515,33 +700,53 @@ impl RenderOnce for TopBar {
                         .items_center()
                         .h_full()
                         .ml(px(8.0))
-                        .when(settings_active, |this| {
-                            this.child(
-                                div()
-                                    .absolute()
-                                    .left(px(4.0))
-                                    .right(px(4.0))
-                                    .bottom(px(-1.0))
-                                    .h(px(2.0))
-                                    .bg(colors.ink),
-                            )
-                        })
                         .child(
                             div()
                                 .id("top-bar-settings")
                                 .with_tooltip("Settings")
                                 .child(button),
+                        )
+                        .child(
+                            canvas(
+                                move |bounds, _, _| settings_geometry.set_settings(bounds),
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
                         ),
                 )
             });
-        if let Some(bounds) = bounds.as_ref() {
-            let cell = bounds.clone();
+        let bar_geometry = geometry.clone();
+        let bar_cell = bounds.clone();
+        bar = bar.child(
+            canvas(
+                move |bounds, _, _| {
+                    bar_geometry.set_bar(bounds);
+                    if let Some(cell) = &bar_cell {
+                        cell.set_bar(bounds);
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        );
+        if let Some(target) = line_target {
             bar = bar.child(
-                canvas(move |bounds, _, _| cell.set_bar(bounds), |_, _, _, _| {})
+                div()
                     .absolute()
                     .top_0()
                     .left_0()
-                    .size_full(),
+                    .size_full()
+                    .child(SectionLine {
+                        target,
+                        geometry: geometry.clone(),
+                        color: colors.ink,
+                    }),
             );
         }
         bar
@@ -1040,17 +1245,6 @@ impl Element for AnimatedMark {
                     pencil_count: self.pencil_count,
                     snap: self.snap,
                 });
-            }
-            if self.active {
-                root = root.child(
-                    div()
-                        .absolute()
-                        .left(px(0.0))
-                        .right(px(0.0))
-                        .bottom(px(-1.0))
-                        .h(px(2.0))
-                        .bg(colors.ink),
-                );
             }
             let shown = Appear::new("top-bar-mark-in", root)
                 .duration(motion::QUICK)
