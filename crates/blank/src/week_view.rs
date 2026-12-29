@@ -45,6 +45,8 @@ const EDGE_ZONE: f32 = 24.0;
 /// The height of a day's quiet `more` line under the all-day bars.
 const MORE_LINE_HEIGHT: f32 = 17.0;
 const EDGE_STEP: f32 = 8.0;
+/// How far above and below the hours' view the hour lines and items are drawn.
+const HOUR_MARGIN: f32 = HOUR_HEIGHT;
 
 /// One item of a week.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1640,12 +1642,27 @@ impl WeekView {
         let height = HOURS as f32 * HOUR_HEIGHT;
         let blocks = timed_blocks(&self.items, self.monday);
         let week_id = cx.entity_id().as_non_zero_u64().get();
+        let viewport_height = self
+            .hours_bounds
+            .borrow()
+            .map(|bounds| f32::from(bounds.size.height))
+            .unwrap_or(0.0);
+        let scroll_top = -f32::from(self.scroll.offset().y);
+        let view_top = scroll_top - HOUR_MARGIN;
+        let view_bottom = scroll_top + viewport_height + HOUR_MARGIN;
+        let visible = |top: f32, bottom: f32| -> bool {
+            viewport_height <= 0.0 || (bottom >= view_top && top <= view_bottom)
+        };
         let mut gutter = div().relative().flex_none().w(px(GUTTER_WIDTH)).h_full();
         for hour in 1..HOURS as u8 {
+            let top = f32::from(hour) * HOUR_HEIGHT + 3.0;
+            if !visible(top, top + 16.0) {
+                continue;
+            }
             gutter = gutter.child(
                 div()
                     .absolute()
-                    .top(px(f32::from(hour) * HOUR_HEIGHT + 3.0))
+                    .top(px(top))
                     .right(px(6.0))
                     .text_meta()
                     .text_color(colors.soft)
@@ -1653,10 +1670,14 @@ impl WeekView {
             );
         }
         for hour in 0..HOURS as u8 {
+            let top = f32::from(hour) * HOUR_HEIGHT;
+            if !visible(top, top + 1.0) {
+                continue;
+            }
             gutter = gutter.child(
                 div()
                     .absolute()
-                    .top(px(f32::from(hour) * HOUR_HEIGHT))
+                    .top(px(top))
                     .left_0()
                     .right_0()
                     .h(px(1.0))
@@ -1691,10 +1712,14 @@ impl WeekView {
                 );
             }
             for hour in 0..HOURS as u8 {
+                let top = f32::from(hour) * HOUR_HEIGHT;
+                if !visible(top, top + 1.0) {
+                    continue;
+                }
                 column = column.child(
                     div()
                         .absolute()
-                        .top(px(f32::from(hour) * HOUR_HEIGHT))
+                        .top(px(top))
                         .left_0()
                         .right_0()
                         .h(px(1.0))
@@ -1704,6 +1729,10 @@ impl WeekView {
             if self.add_enabled {
                 let day_name = day_text(day);
                 for slot in 0..HOURS * 2 {
+                    let top = slot as f32 * HOUR_HEIGHT / 2.0;
+                    if !visible(top, top + HOUR_HEIGHT / 2.0) {
+                        continue;
+                    }
                     let group = SharedString::from(format!("week-add-{week_id}-{index}-{slot}"));
                     let minute = slot as u16 * 30;
                     let day_for_slot = day_name.clone();
@@ -1714,7 +1743,7 @@ impl WeekView {
                                 slot.to_string(),
                             ))
                             .absolute()
-                            .top(px(slot as f32 * HOUR_HEIGHT / 2.0))
+                            .top(px(top))
                             .left_0()
                             .right_0()
                             .h(px(HOUR_HEIGHT / 2.0))
@@ -1764,7 +1793,25 @@ impl WeekView {
             }
             for block in blocks.iter().filter(|block| block.day_index == index) {
                 let item = &self.items[block.index];
-                column = column.child(timed_block(self, item, block, colors, cx));
+                let end = self
+                    .stretch_state
+                    .as_ref()
+                    .filter(|state| state.index == block.index)
+                    .map_or(block.end, |state| state.end);
+                let top = minute_to_y(block.start);
+                let bottom =
+                    top + minute_to_y(end.saturating_sub(block.start)).max(MIN_BLOCK_HEIGHT);
+                let active = self
+                    .move_state
+                    .as_ref()
+                    .is_some_and(|state| state.drag.index == block.index)
+                    || self
+                        .stretch_state
+                        .as_ref()
+                        .is_some_and(|state| state.index == block.index);
+                if active || visible(top, bottom) {
+                    column = column.child(timed_block(self, item, block, colors, cx));
+                }
             }
             if let Some(state) = &self.move_state
                 && state.drag.timed
@@ -1836,7 +1883,33 @@ impl WeekView {
                     .w(px(SCROLLBAR_ROOM))
                     .child(Scrollbar::vertical("week-hours-scrollbar", &self.scroll)),
             )
-            .child(track_bounds(self.hours_bounds.clone()))
+            .child({
+                let hours_bounds = self.hours_bounds.clone();
+                let view = cx.entity().downgrade();
+                canvas(
+                    move |bounds, window, cx| {
+                        let changed = {
+                            let mut slot = hours_bounds.borrow_mut();
+                            if slot.as_ref() != Some(&bounds) {
+                                *slot = Some(bounds);
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if changed && let Some(view) = view.upgrade() {
+                            window.defer(cx, move |_window, cx| {
+                                view.update(cx, |_, cx| cx.notify());
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+            })
     }
 
     /// The heading line: the week in words, and Today with the two arrows.
