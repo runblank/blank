@@ -6,10 +6,10 @@ use blank_theme::ActiveTheme;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Element, ElementId, FontWeight,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, RenderOnce,
-    SharedString, Window, WindowControlArea, canvas, div, prelude::*, px,
+    SharedString, Window, WindowControlArea, canvas, div, point, prelude::*, px,
 };
 
-use crate::motion::{self, Appear, Side, Tint};
+use crate::motion::{self, Appear, GlideSpace, Side, Tint};
 use crate::sizes::TOP_BAR_HEIGHT;
 use crate::{Badge, Button, Logo, Mark, MarkKind, TextStyles, TooltipExt, icons};
 
@@ -208,6 +208,7 @@ pub struct TopBar {
     settings_active: bool,
     on_settings_click: Option<ClickHandler>,
     bounds: Option<TopBarBounds>,
+    motion: bool,
 }
 
 impl TopBar {
@@ -279,6 +280,13 @@ impl TopBar {
         self
     }
 
+    /// Lets the marks glide and fade when they change. Without this they stand
+    /// at rest as they are drawn.
+    pub fn motion(mut self, motion: bool) -> Self {
+        self.motion = motion;
+        self
+    }
+
     /// Registers a click handler for the Settings button.
     pub fn on_settings_click(
         mut self,
@@ -311,6 +319,7 @@ impl RenderOnce for TopBar {
             settings_active,
             on_settings_click,
             bounds,
+            motion: moving,
         } = self;
         let has_steps = !steps.is_empty();
         let notice = if has_steps { None } else { notice };
@@ -322,11 +331,17 @@ impl RenderOnce for TopBar {
             bounds.clear_marks();
         }
 
+        let snap = !moving;
+        let space = GlideSpace::new();
         let marks: Vec<AnyElement> = marks
             .into_iter()
             .enumerate()
-            .map(|(index, mark)| {
-                let mut wrapper = div().relative().flex_none().h_full().child(mark);
+            .map(|(index, mut mark)| {
+                if snap {
+                    mark.snap = true;
+                }
+                let key = mark.id.clone();
+                let mut wrapper = div().relative().flex_none().h_full();
                 if let Some(bounds) = bounds.as_ref() {
                     let cell = bounds.clone();
                     wrapper = wrapper.child(
@@ -340,11 +355,13 @@ impl RenderOnce for TopBar {
                         .size_full(),
                     );
                 }
+                wrapper = wrapper.child(space.glide(key, mark).skip(snap).ground(colors.bg));
                 wrapper.into_any_element()
             })
             .collect();
 
-        let mut row = div()
+        let mut row_inner = div()
+            .id("top-bar-marks")
             .relative()
             .flex()
             .flex_row()
@@ -357,7 +374,7 @@ impl RenderOnce for TopBar {
             .children(marks);
         if let Some(bounds) = bounds.as_ref() {
             let cell = bounds.clone();
-            row = row.child(
+            row_inner = row_inner.child(
                 canvas(move |bounds, _, _| cell.set_row(bounds), |_, _, _, _| {})
                     .absolute()
                     .top_0()
@@ -365,6 +382,7 @@ impl RenderOnce for TopBar {
                     .size_full(),
             );
         }
+        let row = space.frame(point(px(0.0), px(0.0)), row_inner);
 
         let mut bar = div()
             .relative()
@@ -982,61 +1000,63 @@ impl Element for AnimatedMark {
         let target = if self.active { colors.ink } else { colors.soft };
         let snap = self.snap || reduce;
         let included = self.badge.is_none();
-        let mut root =
-            window.with_element_state::<MarkTintState, _>(global_id, |state_box, window| {
-                let fresh = state_box.is_none();
-                let mut state = state_box.unwrap_or_else(|| MarkTintState {
-                    tint: Tint::new(target).duration(motion::QUICK),
-                    ink: colors.ink,
-                    soft: colors.soft,
-                });
-                let theme_changed = state.ink != colors.ink || state.soft != colors.soft;
-                state.ink = colors.ink;
-                state.soft = colors.soft;
-                if fresh || snap || theme_changed {
-                    state.tint.snap(target, now);
-                } else if state.tint.set(target, now, reduce) {
-                    window.request_animation_frame();
-                }
-                let color = state.tint.color(now);
-                let mut root = div()
-                    .id(self.id.clone())
-                    .relative()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(MARK_GAP))
-                    .h_full()
-                    .text_strong()
-                    .text_color(color)
-                    .cursor_pointer()
-                    .hover(move |style| style.text_color(colors.ink));
-                if let Some(handler) = self.on_click.take() {
-                    root = root.on_click(move |event, window, cx| handler(event, window, cx));
-                }
-                root = root
-                    .child(self.label.clone())
-                    .child(BadgeSlot { count: self.badge });
-                if included {
-                    root = root.child(CountSlot {
-                        count: self.count.clone(),
-                        pencil_count: self.pencil_count,
-                        snap: self.snap,
-                    });
-                }
-                if self.active {
-                    root = root.child(
-                        div()
-                            .absolute()
-                            .left(px(0.0))
-                            .right(px(0.0))
-                            .bottom(px(-1.0))
-                            .h(px(2.0))
-                            .bg(colors.ink),
-                    );
-                }
-                (root, state)
+        let root = window.with_element_state::<MarkTintState, _>(global_id, |state_box, window| {
+            let fresh = state_box.is_none();
+            let mut state = state_box.unwrap_or_else(|| MarkTintState {
+                tint: Tint::new(target).duration(motion::QUICK),
+                ink: colors.ink,
+                soft: colors.soft,
             });
+            let theme_changed = state.ink != colors.ink || state.soft != colors.soft;
+            state.ink = colors.ink;
+            state.soft = colors.soft;
+            if fresh || snap || theme_changed {
+                state.tint.snap(target, now);
+            } else if state.tint.set(target, now, reduce) {
+                window.request_animation_frame();
+            }
+            let color = state.tint.color(now);
+            let mut root = div()
+                .id(self.id.clone())
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(MARK_GAP))
+                .h_full()
+                .text_strong()
+                .text_color(color)
+                .cursor_pointer()
+                .hover(move |style| style.text_color(colors.ink));
+            if let Some(handler) = self.on_click.take() {
+                root = root.on_click(move |event, window, cx| handler(event, window, cx));
+            }
+            root = root
+                .child(self.label.clone())
+                .child(BadgeSlot { count: self.badge });
+            if included {
+                root = root.child(CountSlot {
+                    count: self.count.clone(),
+                    pencil_count: self.pencil_count,
+                    snap: self.snap,
+                });
+            }
+            if self.active {
+                root = root.child(
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .bottom(px(-1.0))
+                        .h(px(2.0))
+                        .bg(colors.ink),
+                );
+            }
+            let shown = Appear::new("top-bar-mark-in", root)
+                .duration(motion::QUICK)
+                .skip(self.snap);
+            (shown, state)
+        });
         let mut child = root.into_any_element();
         let layout_id = child.request_layout(window, cx);
         (layout_id, child)
