@@ -31,6 +31,23 @@ impl ProposalStatus {
     }
 }
 
+/// A waiting structure change, with what the setup preview needs to show and apply it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitingSetup {
+    /// The row's id on Today.
+    pub id: i64,
+    /// The change's title.
+    pub title: String,
+    /// The script that makes the change.
+    pub up: String,
+    /// The script that undoes it.
+    pub down: String,
+    /// The row changes that go with the change, as JSON text, when it has any.
+    pub rows: Option<String>,
+    /// The example rows kept with the row, as JSON text, when it has any.
+    pub examples: Option<String>,
+}
+
 /// Something prepared for a person to approve.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Proposal {
@@ -111,6 +128,8 @@ enum StepOutcome {
 }
 
 type ProposalDbRow = (i64, String, String, String, Option<String>, Option<i64>);
+
+type WaitingSetupRow = (i64, String, String, String, Option<String>, Option<String>);
 
 /// What a decision about a Today row did, and whose login's windows should read again.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -632,6 +651,40 @@ impl Database {
                 }
             }
             Ok(items)
+        })
+    }
+
+    /// The waiting rows that stand for a structure change, in id order, each with its row
+    /// id, title, up, down, rows and examples. Only rows that ask and stand for a structure
+    /// change are given, for the person the database is open as.
+    pub fn setup_waiting(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<Vec<WaitingSetup>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let rows: Vec<WaitingSetupRow> = sqlx::query_as(
+                "SELECT p.id, m.title, m.up_sql, m.down_sql, \
+                        NULLIF(p.changes::text, '[]'), NULLIF(p.examples::text, '[]') \
+                 FROM blank_core.proposals p \
+                 JOIN blank_core.migrations m ON m.id = p.migration_id \
+                 WHERE p.person = $1 AND p.status = 'waiting' \
+                 ORDER BY p.id",
+            )
+            .bind(db.person())
+            .fetch_all(db.core())
+            .await
+            .context("read the waiting setup changes")?;
+            Ok(rows
+                .into_iter()
+                .map(|(id, title, up, down, rows, examples)| WaitingSetup {
+                    id,
+                    title,
+                    up,
+                    down,
+                    rows,
+                    examples,
+                })
+                .collect())
         })
     }
 

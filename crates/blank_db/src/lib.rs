@@ -64,7 +64,7 @@ pub use migrations::{Migration, MigrationProposal, MigrationStatus, Outcome};
 pub use org_schema::SchemaItem;
 pub use owner::{Account, OwnerClaim};
 pub use people::{Arrival, ComeInRefusal, Person, PersonState, Standing};
-pub use proposals::{DecisionOutcome, NewProposal, Proposal, ProposalStatus};
+pub use proposals::{DecisionOutcome, NewProposal, Proposal, ProposalStatus, WaitingSetup};
 pub use turns::{NewTurn, Now, TurnEnd, TurnWork};
 pub use views::{
     BoardColumnAsk, BoardColumnMore, BoardNarrow, CalendarDayAsk, CalendarDayMore, CalendarNarrow,
