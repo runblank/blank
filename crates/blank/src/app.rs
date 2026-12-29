@@ -383,6 +383,8 @@ pub struct BlankWindow {
     pane_leaving: bool,
     /// Whether the window should take the keys back on the next drawing.
     refocus_window: bool,
+    /// Whether the top bar's line and names should stand still on the next drawing.
+    top_bar_snap: bool,
 }
 
 impl BlankWindow {
@@ -567,6 +569,7 @@ impl BlankWindow {
             pane_opening: false,
             pane_leaving: false,
             refocus_window: false,
+            top_bar_snap: true,
         }
     }
 
@@ -608,6 +611,8 @@ impl BlankWindow {
 
     /// Forgets what the window showed of the business it left and shows Today again.
     fn reset_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.screen_still();
+        self.top_bar_snap = true;
         self.place = Place::Today;
         self.workspace = Workspace::default();
         self.sheets.clear();
@@ -3242,7 +3247,12 @@ impl BlankWindow {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let was_open = self.settings.is_open();
+        self.top_bar_snap = true;
         self.open_settings(cx);
+        if !was_open && self.settings.is_open() {
+            self.settings.skip_next_appear();
+        }
     }
 
     /// Command+O or the File menu asks the system for one file and shows it in this window.
@@ -3865,13 +3875,49 @@ impl BlankWindow {
     /// Opens Today, one of the pages or one of the lists at rest.
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.screen_still();
+        self.top_bar_snap = true;
         self.go_to_place(place, cx);
     }
 
-    /// Moves to a tab clicked in the top bar, fading its content in.
+    /// Moves to a section clicked in the top bar, sliding its screen in from the side
+    /// it sits on.
     fn go_to_tab(&mut self, place: Place, cx: &mut Context<Self>) {
-        self.screen_fade(QUICK);
+        let from = self.section_order(&self.current_place());
+        let to = self.section_order(&place);
+        if to > from {
+            self.screen_from(Side::Right, 12.0, OPEN);
+        } else if to < from {
+            self.screen_from(Side::Left, 12.0, OPEN);
+        } else {
+            self.screen_fade(QUICK);
+        }
         self.go_to_place(place, cx);
+    }
+
+    /// Where a section stands in the row at the top: Today first, then the pages and
+    /// the lists.
+    fn section_order(&self, place: &Place) -> usize {
+        let pages = self.workspace.pages.len();
+        match place {
+            Place::Today => 0,
+            Place::Page(id) => self
+                .workspace
+                .pages
+                .iter()
+                .position(|page| &page.id == id)
+                .map(|index| index + 1)
+                .unwrap_or(1),
+            Place::List(id) => {
+                pages
+                    + self
+                        .workspace
+                        .lists
+                        .iter()
+                        .position(|list| &list.id == id)
+                        .map(|index| index + 1)
+                        .unwrap_or(1)
+            }
+        }
     }
 
     /// Opens Today, one of the pages or one of the lists.
@@ -5446,11 +5492,14 @@ impl Render for BlankWindow {
             .map(|store| store.read(cx).phase().clone());
         let first_run_step = self.first_run_step(cx);
         let first_run_showing = first_run_step.is_some();
+        let business_opening = matches!(&phase, Some(Phase::Opening | Phase::Restarting));
+        let top_bar_snap = self.top_bar_snap || first_run_showing || business_opening;
+        self.top_bar_snap = first_run_showing || business_opening;
         let ai_allowed = self.ai_allowed(cx);
         if first_run_step.is_some() || !ai_allowed {
             *self.bar_bounds.borrow_mut() = None;
         }
-        let mut top_bar = TopBar::new();
+        let mut top_bar = TopBar::new().motion(!top_bar_snap);
         let moving = self.moving.as_ref().map(|open| open.view.clone());
         let moving_open = moving.is_some();
         if moving_open {
@@ -5480,20 +5529,20 @@ impl Render for BlankWindow {
                 today
             };
             top_bar = top_bar.mark(today);
-            for (index, page) in self.workspace.pages.iter().enumerate() {
+            for page in &self.workspace.pages {
                 let page_id = page.id.clone();
                 let active = place_shows && matches!(&place, Place::Page(open) if open == &page.id);
-                let mark = TopBarMark::new(("top-bar-page", index), page.name.clone())
+                let mark = TopBarMark::new(format!("top-bar-page:{}", page.id), page.name.clone())
                     .active(active)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.go_to_tab(Place::Page(page_id.clone()), cx)
                     }));
                 top_bar = top_bar.mark(mark);
             }
-            for (index, list) in self.workspace.lists.iter().enumerate() {
+            for list in &self.workspace.lists {
                 let list_id = list.id.clone();
                 let active = place_shows && matches!(&place, Place::List(open) if open == &list.id);
-                let mark = TopBarMark::new(("top-bar-list", index), list.name.clone())
+                let mark = TopBarMark::new(format!("top-bar-list:{}", list.id), list.name.clone())
                     .active(active)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.go_to_tab(Place::List(list_id.clone()), cx)
