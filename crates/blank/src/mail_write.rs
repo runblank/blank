@@ -9,12 +9,14 @@ use blank_protocol::{
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, LongTextInput, LongTextInputEvent, TextInput, TextInputEvent, TextStyles, TooltipExt,
-    icons, sizes,
+    icons,
+    motion::{Leave, OPEN, Side},
+    sizes,
 };
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, Entity, EventEmitter, ExternalPaths,
-    FocusHandle, Focusable, IntoElement, KeyBinding, PathPromptOptions, Render, Subscription,
-    Window, div, prelude::*, px, svg,
+    AnyElement, App, BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, ExternalPaths,
+    FocusHandle, Focusable, IntoElement, KeyBinding, PathPromptOptions, Render, Stateful,
+    Subscription, Window, div, prelude::*, px, svg,
 };
 
 use crate::actions::{Dismiss, FormActivate, FormNext, FormPrev};
@@ -165,8 +167,8 @@ impl WriteState {
 pub struct MailWriteView {
     /// The workspace's store, once the window has handed it over.
     store: Option<Entity<Store>>,
-    /// The draft being written, when the window is open.
-    state: Option<WriteState>,
+    /// The draft being written, while the window is open or fading away.
+    state: Leave<WriteState>,
     /// Counts the drafts opened, so an answer for an older one is left out.
     generation: u64,
 }
@@ -183,7 +185,7 @@ impl MailWriteView {
         ]);
         Self {
             store: None,
-            state: None,
+            state: Leave::new().distance(12.0).appear(16.0, OPEN),
             generation: 0,
         }
     }
@@ -198,8 +200,8 @@ impl MailWriteView {
 
     /// Opens the writing window with `draft` filled in.
     pub fn open(&mut self, draft: MailDraft, cx: &mut Context<Self>) {
-        if self.state.is_some() && self.has_written(cx) {
-            if let Some(state) = self.state.as_mut() {
+        if self.state.is_open() && self.has_written(cx) {
+            if let Some(state) = self.state.get_mut() {
                 state.confirm = Some(Confirm::Switch(draft));
             }
             cx.notify();
@@ -214,7 +216,7 @@ impl MailWriteView {
         let to = draft.to.iter().map(entry_from_party).collect();
         let cc = draft.cc.iter().map(entry_from_party).collect();
         let bcc = draft.bcc.iter().map(entry_from_party).collect();
-        self.state = Some(WriteState {
+        self.state.show(WriteState {
             show_cc: !draft.cc.is_empty(),
             show_bcc: !draft.bcc.is_empty(),
             draft,
@@ -233,7 +235,7 @@ impl MailWriteView {
 
     /// Whether anything in the open draft is not the way it was opened.
     fn has_written(&self, cx: &App) -> bool {
-        let Some(state) = &self.state else {
+        let Some(state) = self.state.get() else {
             return false;
         };
         if !state.files.is_empty() {
@@ -262,32 +264,34 @@ impl MailWriteView {
     }
 
     /// Closes the window, forgets the draft and tells the window.
-    fn close(&mut self, cx: &mut Context<Self>) {
-        if self.state.take().is_some() {
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.is_open() {
             self.generation = self.generation.wrapping_add(1);
+            self.state.close(cx);
+            window.blur(cx);
             cx.emit(MailWriteEvent::Closed);
             cx.notify();
         }
     }
 
     /// Asks before closing when something was written, or closes at once.
-    fn request_close(&mut self, cx: &mut Context<Self>) {
-        if self.state.is_none() {
+    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.is_open() {
             return;
         }
         if self.has_written(cx) {
-            if let Some(state) = self.state.as_mut() {
+            if let Some(state) = self.state.get_mut() {
                 state.confirm = Some(Confirm::Close);
             }
             cx.notify();
         } else {
-            self.close(cx);
+            self.close(window, cx);
         }
     }
 
     /// Creates the text controls of the open draft once, when it is first drawn.
     fn ensure_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.state.as_mut() else {
+        let Some(state) = self.state.get_mut() else {
             return;
         };
         if state.controls.is_some() {
@@ -316,11 +320,12 @@ impl MailWriteView {
         events.push(cx.subscribe(&bcc, |this, _, event: &TextInputEvent, cx| {
             this.address_event(AddressField::Bcc, event, cx)
         }));
-        events.push(cx.subscribe(
+        events.push(cx.subscribe_in(
             &body,
-            |this, _, event: &LongTextInputEvent, cx| match event {
+            window,
+            |this, _, event: &LongTextInputEvent, window, cx| match event {
                 LongTextInputEvent::Submitted(_) => this.send(cx),
-                LongTextInputEvent::Cancelled => this.request_close(cx),
+                LongTextInputEvent::Cancelled => this.request_close(window, cx),
                 LongTextInputEvent::Changed => {}
             },
         ));
@@ -352,7 +357,7 @@ impl MailWriteView {
     /// Moves the addresses a person finished with a comma, semicolon or line break out of
     /// the field and into small labels, leaving what is still being typed.
     fn take_finished_addresses(&mut self, field: AddressField, cx: &mut Context<Self>) {
-        let Some(state) = self.state.as_ref() else {
+        let Some(state) = self.state.get() else {
             return;
         };
         let Some(input) = state.input(field) else {
@@ -363,7 +368,7 @@ impl MailWriteView {
         if tokens.is_empty() {
             return;
         }
-        if let Some(state) = self.state.as_mut() {
+        if let Some(state) = self.state.get_mut() {
             for token in tokens {
                 state.entries_mut(field).push(entry_from_token(&token));
             }
@@ -375,7 +380,7 @@ impl MailWriteView {
 
     /// Turns everything typed in one address field into labels and clears the field.
     fn commit_addresses(&mut self, field: AddressField, cx: &mut Context<Self>) {
-        let Some(state) = self.state.as_ref() else {
+        let Some(state) = self.state.get() else {
             return;
         };
         let Some(input) = state.input(field) else {
@@ -389,7 +394,7 @@ impl MailWriteView {
         if tokens.is_empty() {
             return;
         }
-        if let Some(state) = self.state.as_mut() {
+        if let Some(state) = self.state.get_mut() {
             for token in tokens {
                 state.entries_mut(field).push(entry_from_token(&token));
             }
@@ -408,7 +413,7 @@ impl MailWriteView {
 
     /// Takes one address label away.
     fn remove_address(&mut self, field: AddressField, index: usize, cx: &mut Context<Self>) {
-        if let Some(state) = self.state.as_mut() {
+        if let Some(state) = self.state.get_mut() {
             let entries = state.entries_mut(field);
             if index < entries.len() {
                 entries.remove(index);
@@ -438,7 +443,7 @@ impl MailWriteView {
 
     /// Shows one of the two quiet address fields.
     fn reveal_field(&mut self, field: AddressField, cx: &App) -> Option<FocusHandle> {
-        let state = self.state.as_mut()?;
+        let state = self.state.get_mut()?;
         match field {
             AddressField::Cc => state.show_cc = true,
             AddressField::Bcc => state.show_bcc = true,
@@ -477,7 +482,7 @@ impl MailWriteView {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
-        if self.state.is_none() {
+        if !self.state.is_open() {
             return;
         }
         self.add_paths(paths.paths().to_vec(), cx);
@@ -510,7 +515,7 @@ impl MailWriteView {
 
     /// Adds the files read from disk while they fit under the limit.
     fn add_loaded_files(&mut self, loaded: Vec<(String, Vec<u8>)>, cx: &mut Context<Self>) {
-        let Some(state) = self.state.as_mut() else {
+        let Some(state) = self.state.get_mut() else {
             return;
         };
         let mut too_big = false;
@@ -534,7 +539,7 @@ impl MailWriteView {
 
     /// Takes one file the person added away.
     fn remove_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(state) = self.state.as_mut()
+        if let Some(state) = self.state.get_mut()
             && index < state.files.len()
         {
             state.files.remove(index);
@@ -545,7 +550,7 @@ impl MailWriteView {
 
     /// The fields the keyboard moves through with Tab, in order.
     fn tab_order(&self, cx: &App) -> Vec<FocusHandle> {
-        let Some(state) = &self.state else {
+        let Some(state) = self.state.get() else {
             return Vec::new();
         };
         let Some(controls) = &state.controls else {
@@ -584,7 +589,7 @@ impl MailWriteView {
     fn on_next_focus(&mut self, _: &FormNext, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .state
-            .as_ref()
+            .get()
             .is_some_and(|state| state.confirm.is_none())
         {
             self.move_focus(false, window, cx);
@@ -596,7 +601,7 @@ impl MailWriteView {
     fn on_prev_focus(&mut self, _: &FormPrev, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .state
-            .as_ref()
+            .get()
             .is_some_and(|state| state.confirm.is_none())
         {
             self.move_focus(true, window, cx);
@@ -608,7 +613,7 @@ impl MailWriteView {
     fn on_activate(&mut self, _: &FormActivate, _window: &mut Window, cx: &mut Context<Self>) {
         if self
             .state
-            .as_ref()
+            .get()
             .is_some_and(|state| state.confirm.is_none())
         {
             self.send(cx);
@@ -617,13 +622,13 @@ impl MailWriteView {
     }
 
     /// Esc keeps writing when asked, or asks before closing.
-    fn on_dismiss(&mut self, _: &Dismiss, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(state) = self.state.as_mut()
+    fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(state) = self.state.get_mut()
             && state.confirm.take().is_some()
         {
             cx.notify();
         } else {
-            self.request_close(cx);
+            self.request_close(window, cx);
         }
         cx.stop_propagation();
     }
@@ -632,14 +637,14 @@ impl MailWriteView {
     fn send(&mut self, cx: &mut Context<Self>) {
         if self
             .state
-            .as_ref()
+            .get()
             .is_none_or(|state| state.sending || state.confirm.is_some())
         {
             return;
         }
         self.commit_all_addresses(cx);
         let ask = {
-            let Some(state) = self.state.as_mut() else {
+            let Some(state) = self.state.get_mut() else {
                 return;
             };
             state.notice = None;
@@ -716,7 +721,7 @@ impl MailWriteView {
     fn send_finished(&mut self, result: anyhow::Result<MailSent>, cx: &mut Context<Self>) {
         match result {
             Ok(MailSent { thread }) => {
-                self.state = None;
+                self.state.close(cx);
                 self.generation = self.generation.wrapping_add(1);
                 cx.emit(MailWriteEvent::Sent(thread));
                 cx.notify();
@@ -725,7 +730,7 @@ impl MailWriteView {
                 let maybe_sent = error
                     .downcast_ref::<Failure>()
                     .is_some_and(|failure| failure.code == code::MAYBE_SENT);
-                if let Some(state) = self.state.as_mut() {
+                if let Some(state) = self.state.get_mut() {
                     state.sending = false;
                     state.notice = Some(if maybe_sent {
                         MAYBE_SENT_WORDS
@@ -739,19 +744,19 @@ impl MailWriteView {
     }
 
     /// Takes the choice made in the confirmation.
-    fn confirm_discard(&mut self, cx: &mut Context<Self>) {
-        let Some(confirm) = self.state.as_mut().and_then(|state| state.confirm.take()) else {
+    fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(confirm) = self.state.get_mut().and_then(|state| state.confirm.take()) else {
             return;
         };
         match confirm {
-            Confirm::Close => self.close(cx),
+            Confirm::Close => self.close(window, cx),
             Confirm::Switch(draft) => self.load(draft, cx),
         }
     }
 
     /// Keeps the draft open after the confirmation was shown.
     fn confirm_keep(&mut self, cx: &mut Context<Self>) {
-        if let Some(state) = self.state.as_mut() {
+        if let Some(state) = self.state.get_mut() {
             state.confirm = None;
             cx.notify();
         }
@@ -759,7 +764,7 @@ impl MailWriteView {
 
     /// Gives the keyboard to the first empty field of a newly opened draft.
     fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.state.as_mut() else {
+        let Some(state) = self.state.get_mut() else {
             return;
         };
         if !state.focus_first {
@@ -795,10 +800,9 @@ impl MailWriteView {
 
     /// Draws one address field with its labels and its input.
     fn address_field(
-        &self,
         field: AddressField,
         state: &WriteState,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
         let controls = state.controls.as_ref();
@@ -873,7 +877,7 @@ impl MailWriteView {
     }
 
     /// Draws the files the email will carry.
-    fn files(&self, state: &WriteState, cx: &Context<Self>) -> Option<AnyElement> {
+    fn files(state: &WriteState, cx: &mut Context<Self>) -> Option<AnyElement> {
         if state.draft.files.is_empty() && state.files.is_empty() {
             return None;
         }
@@ -956,7 +960,7 @@ impl MailWriteView {
     }
 
     /// Draws the card while a confirmation asks whether to throw the draft away.
-    fn confirm_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn confirm_body(cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
             .flex_col()
@@ -976,8 +980,8 @@ impl MailWriteView {
                     .child(
                         Button::new("mail-write-discard", "Discard")
                             .danger()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.confirm_discard(cx)
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.confirm_discard(window, cx)
                             })),
                     )
                     .child(
@@ -992,7 +996,7 @@ impl MailWriteView {
     }
 
     /// Draws the card while the email is being written.
-    fn write_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn write_body(state: &WriteState, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
         let label_style = |text: &'static str| {
             div()
@@ -1002,9 +1006,6 @@ impl MailWriteView {
                 .text_color(colors.soft)
                 .child(text)
         };
-        let Some(state) = self.state.as_ref() else {
-            return div().into_any_element();
-        };
         let Some(controls) = state.controls.as_ref() else {
             return div().into_any_element();
         };
@@ -1012,9 +1013,9 @@ impl MailWriteView {
         let body_input = controls.body.clone();
         let show_cc = state.show_cc;
         let show_bcc = state.show_bcc;
-        let to_field = self.address_field(AddressField::To, state, cx);
-        let cc_field = self.address_field(AddressField::Cc, state, cx);
-        let bcc_field = self.address_field(AddressField::Bcc, state, cx);
+        let to_field = Self::address_field(AddressField::To, state, cx);
+        let cc_field = Self::address_field(AddressField::Cc, state, cx);
+        let bcc_field = Self::address_field(AddressField::Bcc, state, cx);
 
         let mut body = div().flex().flex_col().w_full();
 
@@ -1091,7 +1092,7 @@ impl MailWriteView {
                 .py(px(12.0))
                 .child(body_input),
         );
-        if let Some(files) = self.files(state, cx) {
+        if let Some(files) = Self::files(state, cx) {
             body = body.child(files);
         }
         if let Some(notice) = state.notice {
@@ -1134,16 +1135,10 @@ impl MailWriteView {
     }
 }
 
-impl Render for MailWriteView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl MailWriteView {
+    /// Draws the writing card, taking nothing while `open` is false.
+    fn card(state: &WriteState, open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = cx.theme().colors;
-        if self.state.is_some() {
-            self.ensure_controls(window, cx);
-            self.take_focus(window, cx);
-        }
-        let Some(state) = self.state.as_ref() else {
-            return div().into_any_element();
-        };
         let title = if state.draft.forward.is_some() {
             "Forward"
         } else if state.draft.reply_to.is_some() {
@@ -1164,20 +1159,27 @@ impl Render for MailWriteView {
                 Button::new("mail-write-close", "")
                     .quiet()
                     .icon_only(icons::X)
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, _window, cx| this.request_close(cx)),
-                    ),
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.request_close(window, cx)
+                    })),
             );
         let confirming = state.confirm.is_some();
         let inner = if confirming {
-            self.confirm_body(cx)
+            Self::confirm_body(cx)
         } else {
-            self.write_body(cx)
+            Self::write_body(state, cx)
         };
         div()
             .id(("mail-write", cx.entity_id()))
             .occlude()
-            .key_context("MailWrite")
+            .when(open, |this| {
+                this.key_context("MailWrite")
+                    .on_drop(cx.listener(Self::files_dropped))
+                    .on_action(cx.listener(Self::on_next_focus))
+                    .on_action(cx.listener(Self::on_prev_focus))
+                    .on_action(cx.listener(Self::on_activate))
+                    .on_action(cx.listener(Self::on_dismiss))
+            })
             .w(px(WIDTH))
             .flex()
             .flex_col()
@@ -1190,14 +1192,27 @@ impl Render for MailWriteView {
             ])
             .text_body()
             .text_color(colors.ink)
-            .on_drop(cx.listener(Self::files_dropped))
-            .on_action(cx.listener(Self::on_next_focus))
-            .on_action(cx.listener(Self::on_prev_focus))
-            .on_action(cx.listener(Self::on_activate))
-            .on_action(cx.listener(Self::on_dismiss))
             .child(header)
             .child(inner)
-            .into_any_element()
+    }
+}
+
+impl Render for MailWriteView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.state.is_open() {
+            self.ensure_controls(window, cx);
+            self.take_focus(window, cx);
+        }
+        let view = {
+            let state = &mut self.state;
+            state.draw("mail-write-leave", Side::Below, |state, open| {
+                Self::card(state, open, cx)
+            })
+        };
+        match view {
+            Some(view) => view.into_any_element(),
+            None => div().into_any_element(),
+        }
     }
 }
 
