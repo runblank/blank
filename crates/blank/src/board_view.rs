@@ -663,16 +663,13 @@ impl BoardView {
         self.open_menu = None;
         let cursor = carry_cursor(&self.columns, self.cursor, &columns);
         let column_scrolls = keep_column_scrolls(&self.columns, &self.column_scrolls, &columns);
-        if self.landing.as_ref().is_some_and(|landing| {
-            !columns.get(landing.from.column).is_some_and(|column| {
-                column
-                    .cards
-                    .iter()
-                    .any(|card| card_key(card) == landing.key)
-            })
-        }) {
-            self.landing = None;
-        }
+        self.landing = self.landing.take().and_then(|mut landing| {
+            let cards = &columns.get(landing.from.column)?.cards;
+            landing.from.card = cards
+                .iter()
+                .position(|card| card_key(card) == landing.key)?;
+            Some(landing)
+        });
         self.cards_motion.show(&self.columns, &columns);
         let old_columns = std::mem::replace(&mut self.columns, columns);
         let old_menus = std::mem::take(&mut self.menus);
