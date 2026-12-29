@@ -5,10 +5,11 @@ use std::sync::{Arc, OnceLock};
 
 use blank_protocol::SignInFailure;
 use blank_theme::{ActiveTheme, ThemeColors, ThemeMode};
+use blank_ui::motion::{Appear, OPEN, QUICK, Side};
 use blank_ui::{Button, Logo, TextStyles, WorkingRing, WorkingRingSize};
 use gpui::{
-    BoxShadow, Context, Div, EventEmitter, FontWeight, Image, ImageFormat, IntoElement, Render,
-    Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
+    AnyElement, BoxShadow, Context, Div, EventEmitter, FontWeight, Image, ImageFormat, IntoElement,
+    Render, SharedString, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 /// Why the last sign-in attempt did not get through, as the sign-in screen says it. It
@@ -98,6 +99,12 @@ pub enum SignInEvent {
 /// The screen shown before anything else while nobody is signed in.
 pub struct SignInView {
     screen: SignInScreen,
+    /// Which drawing of the screen is shown, so a change of screen slides once.
+    screen_gen: u64,
+    /// The side the newest screen slides in from.
+    screen_from: Side,
+    /// Whether the newest screen should slide in.
+    screen_animate: bool,
 }
 
 impl EventEmitter<SignInEvent> for SignInView {}
@@ -113,11 +120,21 @@ impl SignInView {
     pub fn new() -> Self {
         Self {
             screen: SignInScreen::SignIn { problem: None },
+            screen_gen: 0,
+            screen_from: Side::Right,
+            screen_animate: false,
         }
     }
 
     /// Shows `screen`.
     pub fn show(&mut self, screen: SignInScreen, cx: &mut Context<Self>) {
+        let was_waiting = matches!(self.screen, SignInScreen::Waiting);
+        let now_waiting = matches!(screen, SignInScreen::Waiting);
+        if was_waiting != now_waiting {
+            self.screen_gen = self.screen_gen.wrapping_add(1);
+            self.screen_from = if now_waiting { Side::Right } else { Side::Left };
+            self.screen_animate = true;
+        }
         self.screen = screen;
         cx.notify();
     }
@@ -139,18 +156,27 @@ impl SignInView {
         let button = Button::new("sign-in", "Sign in")
             .large()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::SignIn)));
-        let after_button = match problem {
-            Some(problem) => div()
-                .mt(px(16.0))
-                .max_w(px(520.0))
-                .text_body()
-                .text_color(colors.bad)
-                .child(problem.line()),
+        let after_button: AnyElement = match problem {
+            Some(problem) => {
+                let line = problem.line();
+                Appear::new(
+                    SharedString::from(format!("sign-in-problem-{line}")),
+                    div()
+                        .mt(px(16.0))
+                        .max_w(px(520.0))
+                        .text_body()
+                        .text_color(colors.bad)
+                        .child(line),
+                )
+                .duration(QUICK)
+                .into_any_element()
+            }
             None => div()
                 .mt(px(16.0))
                 .text_body()
                 .text_color(colors.hint)
-                .child("Opens in your browser."),
+                .child("Opens in your browser.")
+                .into_any_element(),
         };
         let words = words()
             .child(headline(colors, layout))
@@ -487,10 +513,17 @@ impl Render for SignInView {
             linear_color_stop(colors.sign_in_bottom, 1.0),
         );
         let page = div().relative().size_full().bg(ground);
-        match &self.screen {
-            SignInScreen::SignIn { problem } => page.child(self.sign_in(problem, layout, cx)),
-            SignInScreen::Waiting => page.child(self.waiting(layout, cx)),
-        }
+        let body = match &self.screen {
+            SignInScreen::SignIn { problem } => self.sign_in(problem, layout, cx),
+            SignInScreen::Waiting => self.waiting(layout, cx),
+        };
+        page.child(
+            Appear::new(("sign-in-body", self.screen_gen), body)
+                .from(self.screen_from)
+                .distance(20.0)
+                .duration(OPEN)
+                .skip(!self.screen_animate),
+        )
     }
 }
 

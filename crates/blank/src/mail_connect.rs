@@ -8,6 +8,7 @@ use blank_protocol::{
     OutlookFinish,
 };
 use blank_theme::{ActiveTheme, ThemeColors};
+use blank_ui::motion::Appear;
 use blank_ui::sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL};
 use blank_ui::{Button, TextInput, TextInputEvent, TextStyles};
 use gpui::{
@@ -509,13 +510,14 @@ impl MailConnectView {
             )
             .child(div().mt(px(14.0)).flex().child(button));
         if let Some(line) = self.gmail_failure {
-            card = card.child(
+            card = card.child(Appear::new(
+                gpui::SharedString::from(format!("mail-connect-failure-{line}")),
                 div()
                     .mt(px(8.0))
                     .text_body()
                     .text_color(colors.bad)
                     .child(line),
-            );
+            ));
         }
         card
     }

@@ -7,6 +7,7 @@ use std::{
 
 use blank_core::{TurnNewest, TurnPreview, TurnTab};
 use blank_theme::{ActiveTheme, ThemeColors};
+use blank_ui::motion::{Appear, OPEN, Side};
 use blank_ui::{
     Button, Logo, Mark, MarkKind, ProgressLine, TextStyles, WorkingRing, WorkingRingSize, icons,
     sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK},
@@ -222,6 +223,12 @@ pub struct FirstRunView {
     now: u64,
     /// The once-a-second tick while a build shows its foot.
     tick: Option<Task<()>>,
+    /// Which drawing of the screen is shown, so a step change slides once.
+    screen_gen: u64,
+    /// The side the newest step slides in from.
+    screen_from: Side,
+    /// Whether the newest step should slide in.
+    screen_animate: bool,
 }
 
 impl EventEmitter<FirstRunEvent> for FirstRunView {}
@@ -244,6 +251,9 @@ impl FirstRunView {
             clock,
             now,
             tick: None,
+            screen_gen: 0,
+            screen_from: Side::Right,
+            screen_animate: false,
         }
     }
 
@@ -267,6 +277,17 @@ impl FirstRunView {
 
     /// Shows `screen`.
     pub fn show(&mut self, screen: FirstRunScreen, cx: &mut Context<Self>) {
+        let old_rank = screen_rank(&self.screen);
+        let new_rank = screen_rank(&screen);
+        if old_rank != new_rank {
+            self.screen_gen = self.screen_gen.wrapping_add(1);
+            self.screen_from = if new_rank > old_rank {
+                Side::Right
+            } else {
+                Side::Left
+            };
+            self.screen_animate = true;
+        }
         self.screen = screen;
         self.now = (self.clock)();
         if self.needs_clock() {
@@ -618,7 +639,7 @@ fn activates_row(event: &KeyDownEvent) -> bool {
 impl Render for FirstRunView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let logo = f32::from(window.viewport_size().height) >= LOGO_MIN_HEIGHT;
-        match &self.screen {
+        let body = match &self.screen {
             FirstRunScreen::Connect(state) => room(self.connect(state, window, cx)),
             FirstRunScreen::Describe { note } => room(self.describe(note, cx)),
             FirstRunScreen::Build { rows, foot, pane } => {
@@ -630,7 +651,22 @@ impl Render for FirstRunView {
                 approving,
                 pane,
             } => self.ready(rows, sub, *approving, pane, logo, cx),
-        }
+        };
+        Appear::new(("first-run-screen", self.screen_gen), body)
+            .from(self.screen_from)
+            .distance(20.0)
+            .duration(OPEN)
+            .skip(!self.screen_animate)
+    }
+}
+
+/// How far through first setup a screen stands.
+fn screen_rank(screen: &FirstRunScreen) -> u8 {
+    match screen {
+        FirstRunScreen::Connect(_) => 0,
+        FirstRunScreen::Describe { .. } => 1,
+        FirstRunScreen::Build { .. } => 2,
+        FirstRunScreen::Ready { .. } => 3,
     }
 }
 
