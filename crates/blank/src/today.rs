@@ -2,6 +2,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use blank_core::{ItemState, Proof, SheetRef, TodayEmail, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
+use blank_ui::motion::GlideSpace;
 use blank_ui::sizes::CORNER_CONTROL;
 use blank_ui::{Button, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, icons};
 use gpui::{
@@ -15,7 +16,7 @@ use crate::mail_thread_format::time_text;
 use crate::quote::quoted;
 
 /// Which group on Today's list a row belongs to, in the order the groups show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Group {
     Waiting,
     Failed,
@@ -43,6 +44,16 @@ impl Group {
             Group::Done => "Done today",
         }
     }
+
+    /// The stable number used in element ids for this group.
+    fn key(self) -> usize {
+        match self {
+            Group::Waiting => 0,
+            Group::Failed => 1,
+            Group::Held => 2,
+            Group::Done => 3,
+        }
+    }
 }
 
 /// The rows of Today.
@@ -61,6 +72,10 @@ pub struct Today {
     clock_key: Option<String>,
     /// The timer that checks whether those words have changed.
     _clock: Option<Task<()>>,
+    /// Where rows and group titles glide inside the list.
+    space: GlideSpace,
+    /// The row picked on the last drawing, to tell a pick change from a list change.
+    shown_pick: Option<i64>,
 }
 
 /// A row menu kept with the subscription that listens to it.
@@ -101,6 +116,8 @@ impl Today {
             open_menu_scene: false,
             clock_key: None,
             _clock: None,
+            space: GlideSpace::new(),
+            shown_pick: None,
         }
     }
 
@@ -313,16 +330,6 @@ impl Today {
         cx.notify();
     }
 
-    /// Keeps `id` picked and scrolls its row into view where it now stands.
-    fn pin_cursor(&mut self, id: i64) {
-        self.cursor = Some(id);
-        if let Some(index) = self.cursor_index()
-            && let Some(child) = self.row_child_indices().get(index)
-        {
-            self.scroll.scroll_to_item(*child);
-        }
-    }
-
     /// Moves the keyboard's row down by `by` rows, or up when `by` is negative, and keeps it
     /// in view. The first press puts it on the first row in view.
     pub fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -390,7 +397,7 @@ impl Today {
             }
             item.state = ItemState::Approved;
             item.approved = Some("just now".to_string());
-            self.pin_cursor(id);
+            self.cursor = Some(id);
             cx.notify();
             cx.emit(TodayEvent::Approved(id));
         }
@@ -406,7 +413,7 @@ impl Today {
             item.state = ItemState::Waiting;
             item.approved = None;
             item.refused = None;
-            self.pin_cursor(id);
+            self.cursor = Some(id);
             cx.notify();
             cx.emit(TodayEvent::Undone(id));
         }
@@ -692,27 +699,41 @@ impl Render for Today {
         self.watch_clock(clock_key, cx);
         let menu = self.ensure_menu(cx);
         let open_menu = std::mem::take(&mut self.open_menu_scene);
-        let groups = self.groups();
-        let total_rows: usize = groups.iter().map(|(_, items)| items.len()).sum();
+        let total_rows = self.ordered_items().len();
         let picked_index = self
             .cursor_index()
             .unwrap_or(0)
             .min(total_rows.saturating_sub(1));
+        let picked_id = self.ordered_items().get(picked_index).map(|item| item.id);
+        let pick_changed = self.shown_pick.is_some() && self.shown_pick != picked_id;
+        self.shown_pick = picked_id;
+        let first_visible = self.top_row_index().min(total_rows.saturating_sub(1));
+        let last_visible = self.bottom_row_index().min(total_rows.saturating_sub(1));
+        let first_wrapped = first_visible.saturating_sub(2);
+        let last_wrapped = (last_visible + 2).min(total_rows.saturating_sub(1));
+        let snap = pick_changed;
+        let space = self.space.clone();
+        let scroll_offset = self.scroll.offset();
+        let groups = self.groups();
         let wide = f32::from(window.viewport_size().width) >= 1000.0;
         let side_width = if wide { 330.0 } else { 264.0 };
 
         let mut list_children = Vec::new();
         let mut row_index = 0usize;
         for (group, items) in &groups {
+            let title = div()
+                .pt(px(14.0))
+                .pb(px(5.0))
+                .pl(px(10.0))
+                .text_meta()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.soft)
+                .child(group.title());
             list_children.push(
-                div()
-                    .pt(px(14.0))
-                    .pb(px(5.0))
-                    .pl(px(10.0))
-                    .text_meta()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(colors.soft)
-                    .child(group.title())
+                space
+                    .glide(("today-group", group.key() as u64), title)
+                    .ground(colors.bg)
+                    .skip(snap)
                     .into_any_element(),
             );
             for (in_group, item) in items.iter().enumerate() {
@@ -758,7 +779,7 @@ impl Render for Today {
                             .child(amount),
                     );
                 let mut row = div()
-                    .id(("today-row", index))
+                    .id(("today-row", id as u64))
                     .flex()
                     .flex_col()
                     .pt(px(7.0))
@@ -783,12 +804,22 @@ impl Render for Today {
                 } else {
                     row = row.hover(move |style| style.bg(colors.hover));
                 }
-                list_children.push(row.into_any_element());
+                if index >= first_wrapped && index <= last_wrapped {
+                    list_children.push(
+                        space
+                            .glide(("today-row-glide", id as u64), row)
+                            .ground(colors.bg)
+                            .skip(snap)
+                            .into_any_element(),
+                    );
+                } else {
+                    list_children.push(row.into_any_element());
+                }
                 row_index += 1;
             }
         }
 
-        let side = div()
+        let list = div()
             .id("today-list")
             .flex()
             .flex_col()
@@ -802,6 +833,7 @@ impl Render for Today {
             .px(px(8.0))
             .pb(px(8.0))
             .children(list_children);
+        let side = space.frame(scroll_offset, list);
 
         let picked = groups
             .iter()
