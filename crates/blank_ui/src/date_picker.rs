@@ -1,11 +1,12 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    Anchor, AnchoredPositionMode, App, Bounds, BoxShadow, ClickEvent, Context, CursorStyle,
+    Anchor, AnchoredPositionMode, App, Bounds, BoxShadow, ClickEvent, Context, CursorStyle, Div,
     ElementId, EntityId, EventEmitter, FocusHandle, Focusable, FontWeight, KeyBinding,
-    MouseDownEvent, Pixels, SharedString, Subscription, Window, actions, anchored, canvas,
-    deferred, div, point, prelude::*, px, size, svg,
+    MouseDownEvent, Pixels, SharedString, Stateful, Subscription, Window, actions, anchored,
+    canvas, deferred, div, point, prelude::*, px, size, svg,
 };
 
+use crate::motion::{Appear, Leave, QUICK, Side};
 use crate::sizes::{CORNER_CONTAINER, CORNER_SMALL};
 use crate::{
     Button, TextStyles,
@@ -247,6 +248,10 @@ pub struct DatePicker {
     cursor: Option<Day>,
     field_bounds: Option<Bounds<Pixels>>,
     popup_bounds: Option<Bounds<Pixels>>,
+    month: Leave<()>,
+    open_instant: bool,
+    days_from: Side,
+    days_skip: bool,
     _focus: [Subscription; 2],
 }
 
@@ -279,6 +284,10 @@ impl DatePicker {
             cursor: None,
             field_bounds: None,
             popup_bounds: None,
+            month: Leave::new().distance(4.0).appear(4.0, QUICK),
+            open_instant: false,
+            days_from: Side::Right,
+            days_skip: true,
             _focus: focus,
         }
     }
@@ -355,6 +364,7 @@ impl DatePicker {
             return;
         }
         window.focus(&self.focus_handle, cx);
+        self.open_instant = true;
         self.show_month();
         cx.notify();
     }
@@ -375,6 +385,7 @@ impl DatePicker {
             return;
         }
         self.open = true;
+        self.days_skip = true;
         let base = self.day.or(self.today).unwrap_or(Day {
             year: 2000,
             month: 1,
@@ -394,9 +405,13 @@ impl DatePicker {
 
     /// Turns the month the keys are on to the month before or after, keeping the day's number
     /// or the month's last day when it has fewer.
-    fn turn_months(&mut self, months: i32, cx: &mut Context<Self>) {
+    fn turn_months(&mut self, months: i32, animate: bool, cx: &mut Context<Self>) {
         if let Some(cursor) = self.cursor {
             self.cursor = Some(cursor.add_months(months));
+            self.days_skip = !animate;
+            if animate {
+                self.days_from = if months < 0 { Side::Left } else { Side::Right };
+            }
             cx.notify();
         }
     }
@@ -405,6 +420,7 @@ impl DatePicker {
         if self.disabled {
             return;
         }
+        self.open_instant = true;
         self.show_month();
         cx.notify();
     }
@@ -443,19 +459,19 @@ impl DatePicker {
     }
 
     fn on_prev_month(&mut self, _: &PrevMonth, _window: &mut Window, cx: &mut Context<Self>) {
-        self.turn_months(-1, cx);
+        self.turn_months(-1, false, cx);
     }
 
     fn on_next_month(&mut self, _: &NextMonth, _window: &mut Window, cx: &mut Context<Self>) {
-        self.turn_months(1, cx);
+        self.turn_months(1, false, cx);
     }
 
     fn on_prev_year(&mut self, _: &PrevYear, _window: &mut Window, cx: &mut Context<Self>) {
-        self.turn_months(-12, cx);
+        self.turn_months(-12, false, cx);
     }
 
     fn on_next_year(&mut self, _: &NextYear, _window: &mut Window, cx: &mut Context<Self>) {
-        self.turn_months(12, cx);
+        self.turn_months(12, false, cx);
     }
 
     fn on_first_day(&mut self, _: &FirstDay, _window: &mut Window, cx: &mut Context<Self>) {
@@ -521,6 +537,7 @@ impl DatePicker {
             self.open = false;
             cx.emit(DatePickerEvent::Closed);
         } else {
+            self.open_instant = false;
             self.show_month();
         }
         cx.notify();
@@ -546,11 +563,11 @@ impl DatePicker {
     }
 
     fn click_prev(&mut self, _: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.turn_months(-1, cx);
+        self.turn_months(-1, true, cx);
     }
 
     fn click_next(&mut self, _: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.turn_months(1, cx);
+        self.turn_months(1, true, cx);
     }
 
     fn click_today(&mut self, _: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -570,7 +587,7 @@ impl DatePicker {
     }
 
     /// The panel of one month, ready to stand under or above the field.
-    fn render_month(&mut self, entity: EntityId, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_month(&self, entity: EntityId, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = cx.theme().colors;
         let cursor = self.cursor.unwrap_or(Day {
             year: 2000,
@@ -794,7 +811,19 @@ impl DatePicker {
             ])
             .child(header)
             .child(weekday_row)
-            .child(grid)
+            .child(
+                Appear::new(
+                    {
+                        let base = ElementId::from(("date-days", entity));
+                        ElementId::from((base, format!("{}-{}", cursor.year, cursor.month)))
+                    },
+                    grid,
+                )
+                .from(self.days_from)
+                .distance(12.0)
+                .duration(QUICK)
+                .skip(self.days_skip),
+            )
             .child(footer)
     }
 }
@@ -922,7 +951,20 @@ impl Render for DatePicker {
         }
         root = root.child(measure);
 
+        let mut month_leave = std::mem::take(&mut self.month);
         if self.open {
+            if !month_leave.is_open() {
+                if self.open_instant {
+                    month_leave.skip_next_appear();
+                }
+                month_leave.show(());
+            }
+        } else if month_leave.is_open() {
+            month_leave.close(cx);
+        }
+        self.open_instant = false;
+        let mut side = Side::Below;
+        if self.open || month_leave.is_leaving() {
             let panel_height = HEADER_ROW + 4.0 + WEEKDAY_ROW + FOOTER_ROW + 18.0;
             let cursor = self.cursor.unwrap_or(Day {
                 year: 2000,
@@ -948,6 +990,7 @@ impl Render for DatePicker {
                 let popup_y = if below + px(popup_height) <= viewport.height {
                     below
                 } else if above >= px(0.0) {
+                    side = Side::Above;
                     above
                 } else {
                     (px(0.0)).max((viewport.height - px(popup_height)).min(below))
@@ -958,28 +1001,40 @@ impl Render for DatePicker {
                     point(popup_x, popup_y),
                     size(px(POPUP_WIDTH), px(popup_height)),
                 );
-                self.popup_bounds = Some(bounds);
+                if self.open {
+                    self.popup_bounds = Some(bounds);
+                }
                 (
                     popup_x - field_bounds.left(),
                     popup_y - field_bounds.bottom(),
                 )
             } else {
-                self.popup_bounds = None;
+                if self.open {
+                    self.popup_bounds = None;
+                }
                 (px(0.0), px(4.0))
             };
 
-            let month = self.render_month(entity, cx);
-            root = root.child(deferred(
-                anchored()
-                    .anchor(Anchor::TopLeft)
-                    .position(point(x_rel, y_rel))
-                    .position_mode(AnchoredPositionMode::Local)
-                    .snap_to_window()
-                    .child(month),
-            ));
+            let month = {
+                let this = &*self;
+                month_leave.draw(("date-month-leave", entity), side, |_, _| {
+                    this.render_month(entity, cx)
+                })
+            };
+            if let Some(month) = month {
+                root = root.child(deferred(
+                    anchored()
+                        .anchor(Anchor::TopLeft)
+                        .position(point(x_rel, y_rel))
+                        .position_mode(AnchoredPositionMode::Local)
+                        .snap_to_window()
+                        .child(month),
+                ));
+            }
         } else {
             self.popup_bounds = None;
         }
+        self.month = month_leave;
 
         root
     }
