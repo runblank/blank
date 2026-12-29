@@ -1122,6 +1122,7 @@ impl ListView {
         let colors = cx.theme().colors;
         let room = self.rooms[index];
         let is_name = self.name_column == Some(index);
+        let shift = self.columns_motion.offset(&column.name);
         if let Some(rename) = self
             .column_state
             .rename
@@ -1147,11 +1148,14 @@ impl ListView {
                 .child(rename.input.clone());
             return super::cell(room, is_name, super::column_side(column), width)
                 .relative()
+                .left(px(shift))
                 .child(editor)
                 .into_any_element();
         }
         let side = super::column_side(column);
-        let mut header_cell = super::cell(room, is_name, side, width).relative();
+        let mut header_cell = super::cell(room, is_name, side, width)
+            .relative()
+            .left(px(shift));
         header_cell = match side {
             super::Side::Left => header_cell,
             super::Side::Right => header_cell.text_right(),

@@ -250,6 +250,149 @@ impl RowsMotion {
     }
 }
 
+/// How far each column's contents are drawn from the column's new place while the
+/// columns make room or change order.
+#[derive(Default)]
+struct ColumnsMotion {
+    /// Each column's sideways place, moving toward its new one.
+    places: HashMap<String, motion::GlideValue>,
+    /// How far each column's contents are drawn from where they are laid out.
+    offsets: HashMap<String, f32>,
+    /// The list width the places were last worked out for.
+    width: f32,
+    /// Whether the next drawing puts every column at its place at once.
+    snap: bool,
+}
+
+impl ColumnsMotion {
+    /// Forgets every column's place, so the next drawing starts where the columns stand.
+    fn reset(&mut self) {
+        self.places.clear();
+        self.offsets.clear();
+        self.width = 0.0;
+        self.snap = true;
+    }
+
+    /// How far the contents of `name` move sideways right now.
+    fn offset(&self, name: &str) -> f32 {
+        self.offsets.get(name).copied().unwrap_or(0.0)
+    }
+
+    /// Moves each column toward its new sideways place and notes its offset for
+    /// this frame. Returns whether any column is still moving.
+    fn update(
+        &mut self,
+        names: &[String],
+        positions: &[f32],
+        width: f32,
+        now: Instant,
+        reduce: bool,
+    ) -> bool {
+        let resized = self.width != 0.0 && (self.width - width).abs() > 0.5;
+        let snap = std::mem::take(&mut self.snap) || resized;
+        self.width = width;
+        self.offsets.clear();
+        let mut moving = false;
+        for (name, &target) in names.iter().zip(positions.iter()) {
+            let place = self
+                .places
+                .entry(name.clone())
+                .or_insert_with(|| motion::GlideValue::new(target));
+            if snap {
+                place.snap(target, now);
+            } else {
+                moving |= place.set(target, now, reduce);
+            }
+            let offset = place.value() - target;
+            let offset = if offset.abs() < 0.01 { 0.0 } else { offset };
+            self.offsets.insert(name.clone(), offset);
+        }
+        moving
+    }
+}
+
+/// The sideways place of each of a list's columns in its table.
+fn column_positions(
+    page: &ListPage,
+    geometry: &TableGeometry,
+    list_width: f32,
+    rooms: &[ColumnRoom],
+    name_column: Option<usize>,
+) -> Vec<f32> {
+    let count = page.columns.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    let sizes: Vec<f32> = if geometry.sideways {
+        (0..count)
+            .map(|index| geometry.cell_width(index).unwrap_or(0.0))
+            .collect()
+    } else {
+        let gaps = COLUMN_GAP * count.saturating_sub(1) as f32;
+        let inner = (list_width - ROW_EDGE - COLUMNS_EDGE - gaps).max(0.0);
+        let mut sizes = vec![0.0_f32; count];
+        let mut grows = vec![0.0_f32; count];
+        let mut frozen = vec![false; count];
+        for index in 0..count {
+            let room = rooms.get(index).copied().unwrap_or(ColumnRoom::Share(1.0));
+            let is_name = name_column == Some(index);
+            match room {
+                ColumnRoom::Fixed(chars) => {
+                    let base = chars as f32 * 8.0 + 8.0;
+                    sizes[index] = if is_name { base.max(120.0) } else { base };
+                    frozen[index] = true;
+                }
+                ColumnRoom::Pixels(width) => {
+                    sizes[index] = if is_name { width.max(120.0) } else { width };
+                    frozen[index] = true;
+                }
+                ColumnRoom::Share(share) => {
+                    grows[index] = share.max(0.0);
+                    frozen[index] = grows[index] <= 0.0;
+                }
+            }
+        }
+        loop {
+            let used: f32 = (0..count)
+                .filter(|&index| frozen[index])
+                .map(|index| sizes[index])
+                .sum();
+            let free = (inner - used).max(0.0);
+            let grow_sum: f32 = (0..count)
+                .filter(|&index| !frozen[index])
+                .map(|index| grows[index])
+                .sum();
+            if grow_sum <= 0.0 {
+                break;
+            }
+            for index in 0..count {
+                if !frozen[index] {
+                    sizes[index] = free * grows[index] / grow_sum;
+                }
+            }
+            let mut fixed_one = false;
+            for index in 0..count {
+                if !frozen[index] && name_column == Some(index) && sizes[index] < 120.0 {
+                    sizes[index] = 120.0;
+                    frozen[index] = true;
+                    fixed_one = true;
+                }
+            }
+            if !fixed_one {
+                break;
+            }
+        }
+        sizes
+    };
+    let mut placed = Vec::with_capacity(count);
+    let mut x = ROW_EDGE;
+    for size in sizes {
+        placed.push(x);
+        x += size + COLUMN_GAP;
+    }
+    placed
+}
+
 /// Gives rows drawn outside the uniform list the same element path as the rows it draws,
 /// so a row crossing the sight edge keeps gliding without leaving a hole.
 struct RowNamespace<E> {
@@ -441,6 +584,8 @@ pub struct ListView {
     views: list_views::ListViewState,
     /// How the rows move and settle.
     rows_motion: RowsMotion,
+    /// How the columns slide sideways when they move, show or hide.
+    columns_motion: ColumnsMotion,
 }
 
 impl Default for ListView {
@@ -486,6 +631,7 @@ impl Default for ListView {
             picked_row: None,
             views: list_views::ListViewState::default(),
             rows_motion: RowsMotion::default(),
+            columns_motion: ColumnsMotion::default(),
         }
     }
 }
@@ -1043,6 +1189,7 @@ impl ListView {
             self.picked_row = None;
             self.scroll = UniformListScrollHandle::new();
             self.form_scroll = ScrollHandle::new();
+            self.columns_motion.reset();
         }
         list_select::prune(&mut self.selected, &page.row_keys);
         if self.selected.is_empty() {
@@ -1207,6 +1354,7 @@ impl ListView {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.pages.reset();
         self.rows_motion.stand();
+        self.columns_motion.reset();
         self.close_form(cx);
         self.search_debounce = None;
         self.column_state.clear();
@@ -2019,7 +2167,10 @@ impl ListView {
             } else {
                 shown_text(column.kind, value)
             };
-            let mut row_cell = cell(room, is_name, side, geometry.cell_width(index));
+            let shift = self.columns_motion.offset(&column.name);
+            let mut row_cell = cell(room, is_name, side, geometry.cell_width(index))
+                .relative()
+                .left(px(shift));
             if is_name {
                 row_cell = row_cell.text_name().text_color(colors.ink);
             } else if column.kind == ColumnKind::Number {
@@ -2611,6 +2762,21 @@ impl Render for ListView {
             return root;
         };
         let geometry = self.table_geometry(page, list_width);
+        let column_names: Vec<String> = page
+            .columns
+            .iter()
+            .map(|column| column.name.clone())
+            .collect();
+        let column_x = column_positions(page, &geometry, list_width, &self.rooms, self.name_column);
+        if self.columns_motion.update(
+            &column_names,
+            &column_x,
+            list_width,
+            now,
+            cx.reduce_motion(),
+        ) {
+            window.request_animation_frame();
+        }
         let room_width = list_width - COLUMNS_EDGE;
         let rows_empty = page.rows.is_empty();
         let base_scroll = self.scroll.0.borrow().base_handle.clone();
