@@ -5,6 +5,7 @@ use std::{
     collections::HashMap,
     hash::{Hash, Hasher},
     rc::Rc,
+    time::Duration,
 };
 
 use blank_core::{Block, CALENDAR_MORE_ITEMS, CalendarItem, CalendarItemRow, Json, SheetRef};
@@ -13,7 +14,7 @@ use blank_ui::{Button, TextStyles, UI_FONT, icons, motion, sizes, ui_font_featur
 use gpui::{
     AnyElement, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, DragMoveEvent, EventEmitter,
     FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, KeyDownEvent, Pixels, Point,
-    Render, ScrollHandle, SharedString, Stateful, Subscription, Window, actions, canvas, div,
+    Render, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, actions, canvas, div,
     point, prelude::*, px,
 };
 
@@ -589,6 +590,8 @@ pub struct CalendarView {
     drag_grip: Point<Pixels>,
     /// The top left corner of the dragged item as it hangs on the pointer.
     drag_origin: Option<Point<Pixels>>,
+    /// Ends a wait when the save has not moved the item in time.
+    wait_task: Option<Task<()>>,
 }
 
 /// What the calendar's items and grid are doing as they move between drawings.
@@ -605,6 +608,21 @@ struct CalendarMotion {
     from: Option<motion::Side>,
     /// The item flying home from a dragged place, while it is drawn.
     flying: RefCell<Option<Flight>>,
+    /// Number of the move a flying item started with, so it draws anew.
+    flights: HashMap<u64, u64>,
+    /// The number the next move gets.
+    next_flight: u64,
+    /// An item dropped on another day, waiting for its new place to come.
+    waiting: Option<Wait>,
+    /// The number the next wait gets.
+    waits: u64,
+}
+
+/// An item dropped on another day, waiting for the saved items to show it moved.
+struct Wait {
+    id: u64,
+    key: u64,
+    from: Point<Pixels>,
 }
 
 /// An item starting from a point in the window and gliding home.
@@ -640,6 +658,17 @@ impl CalendarMotion {
             return;
         }
         self.snap = false;
+        if let Some(wait) = self.waiting.take() {
+            match after.get(&wait.key) {
+                Some(day) if before.get(&wait.key) == Some(day) => {
+                    self.waiting = Some(wait);
+                }
+                Some(_) => {
+                    self.fly_home(wait.key, wait.from);
+                }
+                None => {}
+            }
+        }
         self.entering.retain(|key, _| after.contains_key(key));
         let flying = self.flying.borrow();
         let flying_key = flying.as_ref().map(|flight| flight.key);
@@ -657,6 +686,33 @@ impl CalendarMotion {
             self.next = self.next.wrapping_add(1);
             self.entering.insert(key, self.next);
         }
+    }
+
+    /// Starts `key` gliding home from `from` as a newly drawn item.
+    fn fly_home(&mut self, key: u64, from: Point<Pixels>) {
+        self.waiting = None;
+        self.entering.remove(&key);
+        self.next_flight = self.next_flight.wrapping_add(1);
+        self.flights.insert(key, self.next_flight);
+        *self.flying.borrow_mut() = Some(Flight { key, from });
+    }
+
+    /// Waits for a saved item to show `key` at its new day.
+    fn wait(&mut self, key: u64, from: Point<Pixels>) -> u64 {
+        self.waits = self.waits.wrapping_add(1);
+        let id = self.waits;
+        self.waiting = Some(Wait { id, key, from });
+        id
+    }
+
+    /// Whether `key` is waiting for its new place.
+    fn is_waiting(&self, key: u64) -> bool {
+        self.waiting.as_ref().is_some_and(|wait| wait.key == key)
+    }
+
+    /// The number of moves `key` has started, so a moved item draws anew.
+    fn flight_generation(&self, key: u64) -> u64 {
+        self.flights.get(&key).copied().unwrap_or(0)
     }
 
     /// Takes the flight for `key` when this is the item it belongs to.
@@ -745,7 +801,40 @@ impl CalendarView {
             motion: CalendarMotion::default(),
             drag_grip: Point::default(),
             drag_origin: None,
+            wait_task: None,
         }
+    }
+
+    /// Ends an earlier wait, sending its item home from where it was let go.
+    fn end_waiting(&mut self, cx: &mut Context<Self>) {
+        self.wait_task = None;
+        if let Some(wait) = self.motion.waiting.take() {
+            self.motion.fly_home(wait.key, wait.from);
+            cx.notify();
+        }
+    }
+
+    /// Waits for the save of a dropped item to show it at its new day.
+    fn begin_wait(&mut self, key: u64, from: Point<Pixels>, cx: &mut Context<Self>) {
+        let id = self.motion.wait(key, from);
+        let view = cx.entity().downgrade();
+        self.wait_task = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                if this
+                    .motion
+                    .waiting
+                    .as_ref()
+                    .is_some_and(|wait| wait.id == id)
+                    && let Some(wait) = this.motion.waiting.take()
+                {
+                    this.motion.fly_home(wait.key, wait.from);
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// Gives the view the list days with their true counts and first items.
@@ -1041,11 +1130,17 @@ impl CalendarView {
     /// while dragging cancels the drag and does nothing else.
     fn on_dismiss(&mut self, _: &CalendarDismiss, window: &mut Window, cx: &mut Context<Self>) {
         if self.dragging.is_some() {
+            if let (Some(row), Some(from)) = (&self.dragging, self.drag_origin) {
+                let key = json_key(row);
+                self.motion.fly_home(key, from);
+            }
             cx.stop_active_drag(window);
             self.dragging = None;
             self.drag_hover = None;
             self.drag_bar = None;
             cx.notify();
+        } else if self.motion.waiting.is_some() {
+            self.end_waiting(cx);
         } else if self.opened.is_some() {
             self.close_opened(window, cx);
         } else {
@@ -1174,8 +1269,7 @@ impl Render for CalendarView {
         if self.dragging.is_some() && !cx.has_active_drag() {
             if let (Some(row), Some(from)) = (&self.dragging, self.drag_origin) {
                 let key = json_key(row);
-                self.motion.entering.remove(&key);
-                *self.motion.flying.borrow_mut() = Some(Flight { key, from });
+                self.motion.fly_home(key, from);
             }
             self.dragging = None;
             self.drag_hover = None;
@@ -1527,10 +1621,9 @@ impl Render for CalendarView {
                         for (slot, entry) in day_entries.iter().take(shown).enumerate() {
                             let sheet = item_sheet(&entry.item);
                             let movable = self.move_enabled && entry.item.row.is_some();
-                            let faint = self.dragging.is_some() && self.dragging == entry.item.row;
-                            if faint {
-                                continue;
-                            }
+                            let faint = (self.dragging.is_some()
+                                && self.dragging == entry.item.row)
+                                || self.motion.is_waiting(entry_key(entry));
                             let item_scene = self.scene.clone();
                             let item_row = entry.item.row.as_ref().map(|row| row.to_string());
                             let item_day = day_text(day);
@@ -1587,6 +1680,7 @@ impl Render for CalendarView {
                                         drag,
                                         move |drag: &CalendarDrag, offset, window, cx| {
                                             let _ = entity.update(cx, |this, cx| {
+                                                this.end_waiting(cx);
                                                 this.dragging = Some(drag.row.clone());
                                                 this.drag_hover = Some(drag.day.get());
                                                 this.drag_bar = None;
@@ -1632,7 +1726,13 @@ impl Render for CalendarView {
                                 element
                             };
                             let mut glided = space
-                                .glide(("calendar-item-glide", key), content)
+                                .glide(
+                                    (
+                                        gpui::ElementId::from(("calendar-item-glide", key)),
+                                        self.motion.flight_generation(key).to_string(),
+                                    ),
+                                    content,
+                                )
                                 .ground(colors.bg)
                                 .ground_radius(px(4.0))
                                 .skip(snap);
@@ -1664,16 +1764,19 @@ impl Render for CalendarView {
                     if self.move_enabled {
                         cell =
                             cell.on_drop(cx.listener(move |this, drag: &CalendarDrag, _, cx| {
-                                if let Some(from) = this.drag_origin {
-                                    let key = json_key(&drag.row);
-                                    this.motion.entering.remove(&key);
-                                    *this.motion.flying.borrow_mut() = Some(Flight { key, from });
-                                }
+                                let from = this.drag_origin;
                                 if let Some(first) = drag.moved_first_day(day) {
+                                    if let Some(from) = from {
+                                        let key = json_key(&drag.row);
+                                        this.begin_wait(key, from, cx);
+                                    }
                                     cx.emit(CalendarEvent::Moved {
                                         row: drag.row.clone(),
                                         day: day_text(first),
                                     });
+                                } else if let Some(from) = from {
+                                    let key = json_key(&drag.row);
+                                    this.motion.fly_home(key, from);
                                 }
                                 this.dragging = None;
                                 this.drag_hover = None;
@@ -1753,10 +1856,8 @@ impl Render for CalendarView {
                     let left = piece.first as f32 / 7.0;
                     let width = (piece.last - piece.first + 1) as f32 / 7.0;
                     let movable = self.move_enabled && entry.item.row.is_some();
-                    let faint = self.dragging.is_some() && self.dragging == entry.item.row;
-                    if faint {
-                        continue;
-                    }
+                    let faint = (self.dragging.is_some() && self.dragging == entry.item.row)
+                        || self.motion.is_waiting(entry_key(entry));
                     let mut face = bar_block(
                         &entry.item.name,
                         &entry.item.detail,
@@ -1839,6 +1940,7 @@ impl Render for CalendarView {
                                     }
                                     let _ = entity.update(cx, |this, cx| {
                                         let taken = drag.day.get();
+                                        this.end_waiting(cx);
                                         this.dragging = Some(drag.row.clone());
                                         this.drag_hover = Some(taken);
                                         this.drag_bar = Some((taken, drag.start, drag.end));
@@ -1887,7 +1989,13 @@ impl Render for CalendarView {
                         slot.into_any_element()
                     };
                     let mut glided = bar_space
-                        .glide(("calendar-bar-glide", bar_key), content)
+                        .glide(
+                            (
+                                gpui::ElementId::from(("calendar-bar-glide", bar_key)),
+                                self.motion.flight_generation(entry_key(entry)).to_string(),
+                            ),
+                            content,
+                        )
                         .ground(colors.bg)
                         .ground_radius(px(4.0))
                         .skip(snap);
