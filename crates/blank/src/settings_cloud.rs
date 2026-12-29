@@ -1595,6 +1595,31 @@ impl CloudUi {
             .map(|(used, seats)| seats_used_text(used, seats))
     }
 
+    /// The plan line now, when it follows the clock.
+    pub(crate) fn plan_time_key(&self) -> Option<String> {
+        if self.preview_now.is_some() {
+            return None;
+        }
+        let plan = self.snapshot.plan.as_ref()?;
+        Some(plan_line(
+            plan,
+            self.snapshot.time_zone.as_deref(),
+            self.now(),
+        ))
+    }
+
+    /// The backups line now, when it follows the clock.
+    pub(crate) fn data_time_key(&self) -> Option<String> {
+        if self.preview_now.is_some() {
+            return None;
+        }
+        Some(backups_line(
+            self.snapshot.backups.as_ref(),
+            self.snapshot.time_zone.as_deref(),
+            self.now(),
+        ))
+    }
+
     /// Whether the last try to open the billing page did not get through.
     pub fn billing_failed(&self) -> bool {
         self.billing_error

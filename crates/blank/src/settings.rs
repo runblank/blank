@@ -1,5 +1,6 @@
 use std::fmt;
 use std::rc::Rc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use blank_core::{APP_VERSION, AiChoice, AiStanding, AiState, Named, Settings};
 use blank_protocol::{MailKind, Mailbox};
@@ -11,8 +12,8 @@ use blank_ui::{
 };
 use gpui::{
     App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    IntoElement, KeyBinding, Render, ScrollHandle, SharedString, Stateful, Subscription, Window,
-    div, point, prelude::*, px,
+    IntoElement, KeyBinding, Render, ScrollHandle, SharedString, Stateful, Subscription, Task,
+    Window, div, point, prelude::*, px,
 };
 
 use crate::actions::{FormActivate, MoveDown, MoveUp};
@@ -612,6 +613,10 @@ pub struct SettingsView {
     paid_cloud: bool,
     /// What Cloud holds for that workspace, once known.
     cloud_plan: Option<CloudPlan>,
+    /// The time words in the shown part, as last drawn.
+    clock_key: Option<String>,
+    /// The timer that checks whether those words have changed.
+    _clock: Option<Task<()>>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -698,7 +703,61 @@ impl SettingsView {
             _code_events: None,
             paid_cloud: false,
             cloud_plan: None,
+            clock_key: None,
+            _clock: None,
         }
+    }
+
+    /// The words that depend on the time now in the part shown.
+    fn current_clock_key(&self) -> Option<String> {
+        if !self.cloud.on_cloud() || !self.cloud.is_owner() {
+            return None;
+        }
+        match self.shown_part {
+            SettingsPart::Plan => self.cloud.plan_time_key(),
+            SettingsPart::Data => self.cloud.data_time_key(),
+            _ => None,
+        }
+    }
+
+    /// Checks the time words at each new minute, and draws again only when one changes.
+    fn watch_clock(&mut self, key: Option<String>, cx: &mut Context<Self>) {
+        let Some(key) = key else {
+            self.clock_key = None;
+            self._clock = None;
+            return;
+        };
+        self.clock_key = Some(key);
+        if self._clock.is_some() {
+            return;
+        }
+        self._clock = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|elapsed| elapsed.as_millis() as u64)
+                    .unwrap_or(0);
+                let wait = 60_000u64.saturating_sub(now % 60_000).max(1);
+                cx.background_executor()
+                    .timer(Duration::from_millis(wait))
+                    .await;
+                let more = this
+                    .update(cx, |view, cx| {
+                        let key = view.current_clock_key();
+                        if view.clock_key != key {
+                            view.clock_key = key.clone();
+                            if key.is_some() {
+                                cx.notify();
+                            }
+                        }
+                        key.is_some()
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
+            }
+        }));
     }
 
     /// Whether `part` has something to show for this person now.
@@ -2733,6 +2792,8 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let clock_key = self.current_clock_key();
+        self.watch_clock(clock_key, cx);
         if !self.focus_placed {
             self.focus_placed = true;
             window.focus(&self.focus_handle, cx);
@@ -2824,6 +2885,7 @@ impl Render for SettingsView {
             .flex_row()
             .flex_1()
             .min_h_0()
+            .size_full()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::key_down))
             .child(side)

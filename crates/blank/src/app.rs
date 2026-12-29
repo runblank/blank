@@ -5122,6 +5122,16 @@ fn grouped(number: u64) -> String {
     grouped
 }
 
+/// How Settings takes the room its parent gives it.
+fn settings_style() -> StyleRefinement {
+    StyleRefinement::default()
+        .relative()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .min_h_0()
+}
+
 /// How a page takes the room its parent gives it.
 fn page_style() -> StyleRefinement {
     StyleRefinement::default()
@@ -5564,7 +5574,9 @@ impl Render for BlankWindow {
                             .when_some(moving, |this, view| this.child(view))
                             .when_some(upgrade, |this, view| this.child(view))
                             .when(!upgrade_open, |this| {
-                                this.when_some(settings, |this, view| this.child(view))
+                                this.when_some(settings, |this, view| {
+                                    this.child(view.cached(settings_style()))
+                                })
                             })
                             .when(!settings_open, |this| {
                                 this.when_some(mail, |this, view| this.child(view))
