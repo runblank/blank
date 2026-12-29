@@ -1042,8 +1042,15 @@ impl ChartSlide {
     }
 
     /// Starts moving to `values` from what is shown at `now`. Returns whether
-    /// it is moving.
-    pub fn set(&mut self, values: &[f64], now: Instant) -> bool {
+    /// it is moving. With `reduce_motion` it jumps to `values` at once.
+    pub fn set(&mut self, values: &[f64], now: Instant, reduce_motion: bool) -> bool {
+        if reduce_motion {
+            self.from = values.to_vec();
+            self.to = values.to_vec();
+            self.start = now;
+            self.moving = false;
+            return false;
+        }
         let current = self.values(now);
         self.moving = current.len() != values.len()
             || current
@@ -1219,7 +1226,7 @@ mod tests {
         assert!(!slide.moving(t0));
         assert_eq!(slide.values(t0), vec![10.0, 20.0]);
 
-        assert!(slide.set(&[20.0, 0.0], t0));
+        assert!(slide.set(&[20.0, 0.0], t0, false));
         assert_eq!(slide.values(t0), vec![10.0, 20.0]);
         let middle = slide.values(t0 + Duration::from_millis(80));
         assert!(middle[0] > 10.0 && middle[0] < 20.0);
@@ -1229,9 +1236,12 @@ mod tests {
 
         let t1 = t0 + Duration::from_millis(100);
         let before = slide.values(t1);
-        assert!(slide.set(&[30.0, 10.0], t1));
+        assert!(slide.set(&[30.0, 10.0], t1, false));
         assert_eq!(slide.values(t1), before);
         assert_eq!(slide.values(t1 + COUNT), vec![30.0, 10.0]);
+        assert!(!slide.set(&[5.0, 5.0], t1, true));
+        assert_eq!(slide.values(t1), vec![5.0, 5.0]);
+        assert!(!slide.moving(t1));
     }
 
     #[test]
