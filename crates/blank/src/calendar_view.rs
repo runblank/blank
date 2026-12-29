@@ -3,12 +3,13 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    hash::{Hash, Hasher},
     rc::Rc,
 };
 
 use blank_core::{Block, CALENDAR_MORE_ITEMS, CalendarItem, CalendarItemRow, Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
-use blank_ui::{Button, TextStyles, UI_FONT, icons, sizes, ui_font_features};
+use blank_ui::{Button, TextStyles, UI_FONT, icons, motion, sizes, ui_font_features};
 use gpui::{
     AnyElement, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, DragMoveEvent, EventEmitter,
     FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, KeyDownEvent, Pixels, Point,
@@ -582,6 +583,82 @@ pub struct CalendarView {
     list_days: Option<HashMap<String, CalendarDay>>,
     /// The day whose next items are being read.
     loading_more: Option<String>,
+    /// What the items and the grid are doing as they move between drawings.
+    motion: CalendarMotion,
+}
+
+/// What the calendar's items and grid are doing as they move between drawings.
+#[derive(Default)]
+struct CalendarMotion {
+    /// Items that just appeared, with a number for each appearance.
+    entering: HashMap<u64, u64>,
+    /// The number the next appearing item gets.
+    next: u64,
+    /// Whether the next drawing puts every item straight at its place.
+    snap: bool,
+    /// Turns made by clicking, each with the side its days come from.
+    turns: u64,
+    from: Option<motion::Side>,
+}
+
+impl CalendarMotion {
+    /// Notes the items that are new or changed day in a new set of entries.
+    fn show(&mut self, old: &[Entry], new: &[Entry]) {
+        if old.is_empty() {
+            self.snap = false;
+            return;
+        }
+        let before: HashMap<u64, Day> = old
+            .iter()
+            .map(|entry| (entry_key(entry), entry.day))
+            .collect();
+        let mut after: HashMap<u64, Day> = HashMap::new();
+        let mut fresh = Vec::new();
+        for entry in new {
+            let key = entry_key(entry);
+            after.insert(key, entry.day);
+            match before.get(&key) {
+                Some(day) if *day == entry.day => {}
+                _ => fresh.push(key),
+            }
+        }
+        if fresh.len() * 2 > new.len().max(old.len()) && new.len() > 1 {
+            self.snap = true;
+            self.entering.clear();
+            return;
+        }
+        self.snap = false;
+        self.entering.retain(|key, _| after.contains_key(key));
+        for key in fresh {
+            self.next = self.next.wrapping_add(1);
+            self.entering.insert(key, self.next);
+        }
+    }
+
+    /// Notes a turn made by a click toward `delta`, positive for later.
+    fn turned(&mut self, delta: i32) {
+        self.turns = self.turns.wrapping_add(1);
+        self.from = Some(if delta < 0 {
+            motion::Side::Left
+        } else {
+            motion::Side::Right
+        });
+    }
+}
+
+/// A stable key for one item of the calendar.
+fn entry_key(entry: &Entry) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Some(row) = &entry.item.row {
+        0u8.hash(&mut hasher);
+        row.to_string().hash(&mut hasher);
+    } else {
+        1u8.hash(&mut hasher);
+        day_text(entry.day).hash(&mut hasher);
+        entry.item.name.hash(&mut hasher);
+        entry.item.detail.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 impl CalendarView {
@@ -623,6 +700,7 @@ impl CalendarView {
             scene: Rc::new(RefCell::new(MonthScene::default())),
             list_days: None,
             loading_more: None,
+            motion: CalendarMotion::default(),
         }
     }
 
@@ -809,8 +887,10 @@ impl CalendarView {
     /// they are, and keeps the opened day open.
     pub fn set_block(&mut self, block: &Block, cx: &mut Context<Self>) {
         if let Block::Calendar { title, items } = block {
+            let entries = entries_from(items);
+            self.motion.show(&self.entries, &entries);
             self.title = title.clone();
-            self.entries = entries_from(items);
+            self.entries = entries;
             cx.notify();
         }
     }
@@ -856,6 +936,7 @@ impl CalendarView {
         if (moved.year, moved.month) != (self.selected.year, self.selected.month) {
             self.selected = moved;
             self.opened = None;
+            self.motion.turned(delta);
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
@@ -870,9 +951,16 @@ impl CalendarView {
         self.remembered_day = None;
         let turned = (today.year, today.month) != (self.selected.year, self.selected.month);
         if today != self.selected || turned {
+            let before = (self.selected.year, self.selected.month);
             self.selected = today;
             if turned {
                 self.opened = None;
+                let delta = if (today.year, today.month) < before {
+                    -1
+                } else {
+                    1
+                };
+                self.motion.turned(delta);
             }
             window.focus(&self.focus_handle, cx);
             cx.notify();
@@ -1078,6 +1166,7 @@ impl Render for CalendarView {
             scene.switch = None;
         }
         let colors = cx.theme().colors;
+        let snap = std::mem::take(&mut self.motion.snap);
         let calendar_id = cx.entity_id().as_non_zero_u64().get();
         let year = self.selected.year;
         let month = self.selected.month;
@@ -1376,6 +1465,7 @@ impl Render for CalendarView {
                         let more = hidden_bars + total - shown;
                         (shown, more as u64)
                     };
+                    let space = motion::GlideSpace::new();
                     if week_capacity > 0 && (!day_entries.is_empty() || more > 0) {
                         let mut list = div()
                             .mt(px(LIST_GAP))
@@ -1469,7 +1559,28 @@ impl Render for CalendarView {
                             } else {
                                 block.into_any_element()
                             };
-                            list = list.child(element);
+                            let key = entry_key(entry);
+                            let content: AnyElement =
+                                if let Some(generation) = self.motion.entering.get(&key) {
+                                    motion::Appear::new(
+                                        (
+                                            gpui::ElementId::from(("calendar-item-appear", key)),
+                                            generation.to_string(),
+                                        ),
+                                        div().flex_none().w_full().min_w_0().child(element),
+                                    )
+                                    .duration(motion::QUICK)
+                                    .into_any_element()
+                                } else {
+                                    element
+                                };
+                            list = list.child(
+                                space
+                                    .glide(("calendar-item-glide", key), content)
+                                    .ground(colors.bg)
+                                    .ground_radius(px(4.0))
+                                    .skip(snap),
+                            );
                         }
                         if more > 0 {
                             let words = if list_mode {
@@ -1488,6 +1599,7 @@ impl Render for CalendarView {
                                     .child(format!("{words} more")),
                             );
                         }
+                        let list = space.frame(point(px(0.0), px(0.0)), list);
                         inner = inner.child(list);
                     }
                     if self.move_enabled {
@@ -1561,6 +1673,7 @@ impl Render for CalendarView {
                 row = row.child(cell);
             }
             if visible_lanes > 0 {
+                let bar_space = motion::GlideSpace::new();
                 let mut overlay = div()
                     .absolute()
                     .top(px(27.0))
@@ -1681,13 +1794,49 @@ impl Render for CalendarView {
                     } else {
                         slot = slot.child(face);
                     }
-                    overlay = overlay.child(slot);
+                    let bar_key = {
+                        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                        entry_key(entry).hash(&mut hasher);
+                        piece.week.hash(&mut hasher);
+                        hasher.finish()
+                    };
+                    let content: AnyElement =
+                        if let Some(generation) = self.motion.entering.get(&bar_key) {
+                            motion::Appear::new(
+                                (
+                                    gpui::ElementId::from(("calendar-bar-appear", bar_key)),
+                                    generation.to_string(),
+                                ),
+                                slot,
+                            )
+                            .duration(motion::QUICK)
+                            .into_any_element()
+                        } else {
+                            slot.into_any_element()
+                        };
+                    overlay = overlay.child(
+                        bar_space
+                            .glide(("calendar-bar-glide", bar_key), content)
+                            .ground(colors.bg)
+                            .ground_radius(px(4.0))
+                            .skip(snap),
+                    );
                 }
+                let overlay = bar_space.frame(point(px(0.0), px(0.0)), overlay);
                 row = row.child(overlay);
             }
             grid = grid.child(row);
         }
 
+        let grid: AnyElement = if self.motion.turns == 0 {
+            grid.into_any_element()
+        } else {
+            motion::Appear::new(("calendar-grid-appear", self.motion.turns), grid)
+                .from(self.motion.from.unwrap_or(motion::Side::Left))
+                .distance(12.0)
+                .duration(motion::QUICK)
+                .into_any_element()
+        };
         let mut content = div()
             .id("calendar-scroll")
             .flex()
