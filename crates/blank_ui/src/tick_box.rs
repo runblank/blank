@@ -1,10 +1,13 @@
+use std::time::Instant;
+
 use blank_theme::ActiveTheme;
 use gpui::{
     App, BoxShadow, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyBinding, Render, SharedString, Window, actions, div, prelude::*, px, svg,
+    KeyBinding, Render, SharedString, Transformation, Window, actions, div, prelude::*, px, size,
+    svg,
 };
 
-use crate::{TextStyles, icons};
+use crate::{TextStyles, icons, motion};
 
 actions!(tick_box, [TickBoxToggle]);
 
@@ -22,6 +25,10 @@ pub struct TickBox {
     ticked: bool,
     label: Option<SharedString>,
     disabled: bool,
+    /// How much of the tick is shown, where it is heading, and since when.
+    tick_from: f32,
+    tick_to: f32,
+    tick_started: Instant,
 }
 
 impl TickBox {
@@ -32,6 +39,9 @@ impl TickBox {
             ticked: false,
             label: None,
             disabled: false,
+            tick_from: 0.0,
+            tick_to: 0.0,
+            tick_started: Instant::now(),
         }
     }
 
@@ -44,6 +54,8 @@ impl TickBox {
     /// Builder: whether the box starts ticked.
     pub fn with_ticked(mut self, ticked: bool) -> Self {
         self.ticked = ticked;
+        self.tick_from = if ticked { 1.0 } else { 0.0 };
+        self.tick_to = self.tick_from;
         self
     }
 
@@ -62,6 +74,9 @@ impl TickBox {
     /// Shows a new state without telling anyone it was flipped.
     pub fn set_ticked(&mut self, ticked: bool, cx: &mut Context<Self>) {
         self.ticked = ticked;
+        self.tick_from = if ticked { 1.0 } else { 0.0 };
+        self.tick_to = self.tick_from;
+        self.tick_started = Instant::now();
         cx.notify();
     }
 
@@ -77,9 +92,35 @@ impl TickBox {
         self.focus_handle = self.focus_handle.clone().tab_stop(!self.disabled);
     }
 
-    /// Flips the state and tells the caller.
-    fn flip(&mut self, cx: &mut Context<Self>) {
+    /// The share of the tick shown at `now`.
+    fn tick_size(&self, now: Instant) -> f32 {
+        if self.tick_from == self.tick_to {
+            return self.tick_to;
+        }
+        let elapsed = now.saturating_duration_since(self.tick_started);
+        if elapsed >= motion::QUICK {
+            return self.tick_to;
+        }
+        let share = motion::ease(elapsed.as_secs_f32() / motion::QUICK.as_secs_f32());
+        self.tick_from + (self.tick_to - self.tick_from) * share
+    }
+
+    /// Flips the state and tells the caller. A click lets the tick ease to its
+    /// new state; every other flip shows it at its new state at once.
+    fn flip(&mut self, eases: bool, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let shown = self.tick_size(now);
         self.ticked = !self.ticked;
+        let target = if self.ticked { 1.0 } else { 0.0 };
+        if eases && !cx.reduce_motion() {
+            self.tick_from = shown;
+            self.tick_to = target;
+            self.tick_started = now;
+        } else {
+            self.tick_from = target;
+            self.tick_to = target;
+            self.tick_started = now;
+        }
         cx.emit(TickBoxEvent::Changed(self.ticked));
         cx.notify();
     }
@@ -90,7 +131,7 @@ impl TickBox {
             return;
         }
         self.focus_handle.focus(window, cx);
-        self.flip(cx);
+        self.flip(true, cx);
     }
 
     /// Flips the box from Space or Enter while it holds the keyboard.
@@ -99,7 +140,7 @@ impl TickBox {
             cx.propagate();
             return;
         }
-        self.flip(cx);
+        self.flip(false, cx);
     }
 }
 
@@ -150,14 +191,26 @@ impl Render for TickBox {
                 BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
             ]);
         }
-        if self.ticked {
-            mark = mark.child(
-                svg()
-                    .data(icons::CHECK)
-                    .flex_none()
-                    .size(px(15.0))
-                    .text_color(check_color),
-            );
+        let now = cx.background_executor().now();
+        let tick = self.tick_size(now);
+        if self.tick_from != self.tick_to
+            && now.saturating_duration_since(self.tick_started) < motion::QUICK
+        {
+            window.request_animation_frame();
+        }
+        if tick > 0.0 {
+            let mut check = svg()
+                .data(icons::CHECK)
+                .flex_none()
+                .size(px(15.0))
+                .text_color(check_color);
+            if tick < 1.0 {
+                let scale = 0.8 + 0.2 * tick;
+                check = check.with_transformation(
+                    Transformation::scale(size(scale, scale)).with_alpha(tick),
+                );
+            }
+            mark = mark.child(check);
         }
 
         let label_color = if self.disabled {
