@@ -6,7 +6,7 @@ use blank_core::{Json, SheetRef};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
     Button, PickChoice, Scrollbar, Segmented, SegmentedEvent, TextStyles, Tooltip, UI_FONT, icons,
-    sizes, ui_font_features,
+    motion, sizes, ui_font_features,
 };
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ContentMask, Context, CursorStyle, DispatchPhase, Entity,
@@ -829,6 +829,9 @@ pub struct TimelineView {
     segmented: Entity<Segmented>,
     /// Keeps the switch's picked events connected.
     _segmented_events: Subscription,
+    /// Turns made by clicking, each with the side the days come from.
+    turn_serial: u64,
+    turn_from: Option<motion::Side>,
 }
 
 impl TimelineView {
@@ -883,6 +886,8 @@ impl TimelineView {
             more: None,
             segmented,
             _segmented_events: events,
+            turn_serial: 0,
+            turn_from: None,
         }
     }
 
@@ -1401,6 +1406,35 @@ impl TimelineView {
             self.left_day = today as f64 - 0.2 * shown;
             self.opening = false;
             self.announce_shown(cx);
+            cx.notify();
+        }
+    }
+
+    /// Turns the view by `direction` from a click, sliding the days in from that side.
+    fn turn_clicked(&mut self, direction: f64, window: &Window, cx: &mut Context<Self>) {
+        self.turn_serial = self.turn_serial.wrapping_add(1);
+        self.turn_from = Some(if direction < 0.0 {
+            motion::Side::Left
+        } else {
+            motion::Side::Right
+        });
+        self.turn(direction, window, cx);
+    }
+
+    /// Shows today from a click, sliding the days in from the side today lies on.
+    fn go_today_clicked(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let before = self.left_day;
+        let Some(today) = self.today else {
+            return;
+        };
+        self.go_today(window, cx);
+        if self.left_day != before {
+            self.turn_serial = self.turn_serial.wrapping_add(1);
+            self.turn_from = Some(if (today as f64) < before {
+                motion::Side::Left
+            } else {
+                motion::Side::Right
+            });
             cx.notify();
         }
     }
@@ -2345,15 +2379,15 @@ impl Render for TimelineView {
         let left = self.shown_left(&metrics);
         let today_button = Button::new("timeline-today", "Today")
             .plain()
-            .on_click(cx.listener(|this, _, window, cx| this.go_today(window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.go_today_clicked(window, cx)));
         let previous = Button::new("timeline-previous", "")
             .plain()
             .icon_only(icons::CHEVRON_LEFT)
-            .on_click(cx.listener(|this, _, window, cx| this.turn(-1.0, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.turn_clicked(-1.0, window, cx)));
         let next = Button::new("timeline-next", "")
             .plain()
             .icon_only(icons::CHEVRON_RIGHT)
-            .on_click(cx.listener(|this, _, window, cx| this.turn(1.0, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.turn_clicked(1.0, window, cx)));
         let (first, last) = self.shown_days(&metrics, left);
         let dw = self.scale.day_width();
         let mut line_two = Vec::new();
@@ -2801,6 +2835,35 @@ impl Render for TimelineView {
             .when_some(more, |rows, more| {
                 rows.child(render_more(more, metrics, colors, cx))
             });
+        let body = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(grid)
+            .child(dependencies)
+            .child(rows)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h_full()
+                    .w(px(10.0))
+                    .child(Scrollbar::vertical("timeline-scrollbar", &self.rows_scroll)),
+            )
+            .child(tracker);
+        let body: AnyElement = if self.turn_serial == 0 {
+            body.into_any_element()
+        } else {
+            motion::Appear::new(("timeline-body-appear", self.turn_serial), body)
+                .from(self.turn_from.unwrap_or(motion::Side::Left))
+                .distance(12.0)
+                .duration(motion::QUICK)
+                .into_any_element()
+        };
         div()
             .id(("timeline-view", cx.entity_id()))
             .track_focus(&self.focus_handle)
@@ -2849,28 +2912,7 @@ impl Render for TimelineView {
                     ),
             )
             .child(header)
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .child(grid)
-                    .child(dependencies)
-                    .child(rows)
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .h_full()
-                            .w(px(10.0))
-                            .child(Scrollbar::vertical("timeline-scrollbar", &self.rows_scroll)),
-                    )
-                    .child(tracker),
-            )
+            .child(body)
             .child(measure)
             .when_some(drag_box, |this, drag_box| this.child(drag_box))
     }
