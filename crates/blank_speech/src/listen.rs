@@ -392,20 +392,47 @@ fn format_words(words: &[Word], has_previous: bool) -> String {
     out
 }
 
+/// Removes a stray apostrophe directly after the last sentence's end mark.
+fn clean_end_mark(mut text: String) -> String {
+    if text.ends_with('\'') {
+        let before = &text[..text.len() - 1];
+        if before.ends_with(['.', '?', '!']) {
+            text.pop();
+            return text;
+        }
+    }
+    if text.ends_with('.') {
+        let before = &text[..text.len() - 1];
+        if let Some(rest) = before.strip_suffix('\'')
+            && rest.ends_with(['.', '?', '!'])
+        {
+            return format!("{rest}.");
+        }
+    }
+    text
+}
+
 struct WordsState {
     committed: Vec<Word>,
     partial: Vec<Word>,
     emitted: usize,
     shown_unsettled: String,
+    /// Whether a stray apostrophe after a sentence mark is cleaned from the text.
+    clean_end: bool,
 }
 
 impl WordsState {
-    fn new() -> Self {
+    fn new(lang: &str) -> Self {
+        let clean_end = matches!(
+            lang.split(['-', '_']).next(),
+            Some("ta" | "te" | "kn" | "ml")
+        );
         Self {
             committed: Vec::new(),
             partial: Vec::new(),
             emitted: 0,
             shown_unsettled: String::new(),
+            clean_end,
         }
     }
 
@@ -430,14 +457,18 @@ impl WordsState {
     }
 
     fn flush(&mut self, sender: &EventSender) {
-        let settled = if self.emitted < self.committed.len() {
+        let mut settled = if self.emitted < self.committed.len() {
             let text = format_words(&self.committed[self.emitted..], self.emitted > 0);
             self.emitted = self.committed.len();
             text
         } else {
             String::new()
         };
-        let unsettled = format_words(&self.partial, !self.committed.is_empty());
+        let mut unsettled = format_words(&self.partial, !self.committed.is_empty());
+        if self.clean_end {
+            settled = clean_end_mark(settled);
+            unsettled = clean_end_mark(unsettled);
+        }
         if !settled.is_empty() || unsettled != self.shown_unsettled {
             self.shown_unsettled = unsettled.clone();
             sender.send(Event::Words { settled, unsettled });
@@ -461,7 +492,7 @@ fn run_live(
         let refs: Vec<&str> = hints.iter().map(String::as_str).collect();
         session.set_context_phrases(&refs, 0.0);
     }
-    let mut words = WordsState::new();
+    let mut words = WordsState::new(lang);
     let mut processed = 0usize;
     const NONE: [f32; CHUNK] = [0.0; CHUNK];
     let mut chunk = NONE;
