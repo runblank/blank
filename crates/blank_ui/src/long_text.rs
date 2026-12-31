@@ -111,6 +111,8 @@ pub struct LongTextInput {
     submit_on_enter: bool,
     /// Whether the field keeps its words and takes no edits, without looking switched off.
     read_only: bool,
+    /// Whether Escape leaves the words as they are for the holder to handle.
+    escape_leaves_text: bool,
     /// The text the field had when it got the keyboard, for Esc to put back.
     baseline: SharedString,
     /// The spoken words in the field, when there are any.
@@ -154,6 +156,7 @@ impl LongTextInput {
             disabled: false,
             submit_on_enter: false,
             read_only: false,
+            escape_leaves_text: false,
             baseline: "".into(),
             spoken: None,
             selected_range: 0..0,
@@ -224,6 +227,14 @@ impl LongTextInput {
     /// Builder: Enter sends the text and Shift+Enter makes a new line.
     pub fn submit_on_enter(mut self) -> Self {
         self.submit_on_enter = true;
+        self
+    }
+
+    /// Builder: Escape leaves the words as they are and tells the holder through
+    /// [`LongTextInputEvent::Cancelled`], instead of putting back the text from when the
+    /// field got the keyboard.
+    pub fn escape_leaves_text(mut self) -> Self {
+        self.escape_leaves_text = true;
         self
     }
 
@@ -304,18 +315,12 @@ impl LongTextInput {
         cx.notify();
     }
 
-    /// Replaces the spoken words with the words that are settled and the words that are
-    /// still coming in. Both are plain words with spaces between them; a space is put
-    /// between the two when both are not empty.
+    /// Takes the words that just settled and the words that are still not settled. The
+    /// settled words are added after those already settled; only the not settled words are
+    /// replaced. Both texts are used exactly as given.
     pub fn set_spoken(&mut self, settled: &str, pending: &str, cx: &mut Context<Self>) {
         let settled = normalize_text(settled);
         let pending = normalize_text(pending);
-        let text = match (settled.is_empty(), pending.is_empty()) {
-            (true, true) => String::new(),
-            (true, false) => pending,
-            (false, true) => settled.clone(),
-            (false, false) => format!("{settled} {pending}"),
-        };
         if self.spoken.is_none() {
             self.start_spoken(cx);
         }
@@ -323,7 +328,7 @@ impl LongTextInput {
             return;
         };
         let old_text = self.content.clone();
-        if run.end == run.start && !text.is_empty() && run.start > 0 {
+        if run.end == run.start && (!settled.is_empty() || !pending.is_empty()) && run.start > 0 {
             let touches = self.content[..run.start]
                 .chars()
                 .next_back()
@@ -342,36 +347,45 @@ impl LongTextInput {
                     self.selected_range.end += 1;
                 }
                 run.start += 1;
-                run.settled_end = run.start;
-                run.end = run.start;
+                run.settled_end += 1;
+                run.end += 1;
                 run.leading_space = true;
             }
         }
+        let pending_start = run.settled_end;
         let old_end = run.end;
-        let old_len = old_end - run.start;
+        let old_pending_len = old_end - pending_start;
+        let follows = self.selected_range.is_empty() && self.cursor_offset() == old_end;
+        let new_end = pending_start + settled.len() + pending.len();
         let map = |offset: usize| -> usize {
-            if offset <= run.start {
+            if offset <= pending_start {
                 offset
             } else if offset >= old_end {
-                offset - old_len + text.len()
+                offset - old_pending_len + settled.len() + pending.len()
             } else {
-                run.start + text.len()
+                new_end
             }
         };
         let sel_start = map(self.selected_range.start);
         let sel_end = map(self.selected_range.end);
-        let caret_moved = self.cursor_offset() >= run.start;
-        let mut content = String::with_capacity(self.content.len() - old_len + text.len());
-        content.push_str(&self.content[..run.start]);
-        content.push_str(&text);
+        let mut content = String::with_capacity(
+            self.content.len() - old_pending_len + settled.len() + pending.len(),
+        );
+        content.push_str(&self.content[..pending_start]);
+        content.push_str(&settled);
+        content.push_str(&pending);
         content.push_str(&self.content[old_end..]);
         self.content = content.into();
-        run.settled_end = run.start + settled.len();
-        run.end = run.start + text.len();
+        run.settled_end = pending_start + settled.len();
+        run.end = new_end;
         self.spoken = Some(run);
-        self.selected_range = sel_start.min(self.content.len())..sel_end.min(self.content.len());
-        if caret_moved {
+        if follows {
+            self.selected_range = new_end..new_end;
+            self.selection_reversed = false;
             self.caret_needs_view = true;
+        } else {
+            self.selected_range =
+                sel_start.min(self.content.len())..sel_end.min(self.content.len());
         }
         if self.content != old_text {
             cx.emit(LongTextInputEvent::Changed);
@@ -476,11 +490,12 @@ impl LongTextInput {
                 run.start += new_len;
                 run.settled_end += new_len;
                 run.end += new_len;
-            } else if pos < run.end {
+            } else if pos <= run.settled_end {
+                run.settled_end += new_len;
                 run.end += new_len;
-                if pos <= run.settled_end {
-                    run.settled_end += new_len;
-                }
+            } else if pos < run.end {
+                run.settled_end = pos + new_len;
+                run.end += new_len;
             }
         } else {
             let delta = new_len as isize - (range.end - range.start) as isize;
@@ -799,6 +814,11 @@ impl LongTextInput {
             return;
         }
         self.keep_caret_on(cx);
+        if self.escape_leaves_text {
+            cx.emit(LongTextInputEvent::Cancelled);
+            cx.notify();
+            return;
+        }
         if self
             .spoken
             .is_some_and(|run| run.end > run.settled_end || run.end == run.start)
