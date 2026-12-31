@@ -76,6 +76,17 @@ const LINE_HEIGHT: f32 = 20.0;
 /// The most lines a field grows to unless the caller says otherwise.
 const DEFAULT_MAX_LINES: usize = 6;
 
+/// The words that came from speech, from `start` to `end`. Words before `settled_end` are
+/// settled and look like normal text; words after it are still coming in.
+#[derive(Clone, Copy)]
+struct SpokenRun {
+    start: usize,
+    settled_end: usize,
+    end: usize,
+    /// Whether a space was put before the run so it did not touch typed words.
+    leading_space: bool,
+}
+
 /// Which side of a soft wrap boundary the caret is drawn on.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WrapSide {
@@ -102,6 +113,8 @@ pub struct LongTextInput {
     read_only: bool,
     /// The text the field had when it got the keyboard, for Esc to put back.
     baseline: SharedString,
+    /// The spoken words in the field, when there are any.
+    spoken: Option<SpokenRun>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     /// Which side of a soft wrap boundary the caret is on.
@@ -142,6 +155,7 @@ impl LongTextInput {
             submit_on_enter: false,
             read_only: false,
             baseline: "".into(),
+            spoken: None,
             selected_range: 0..0,
             selection_reversed: false,
             wrap_side: WrapSide::Earlier,
@@ -255,6 +269,7 @@ impl LongTextInput {
         self.selection_reversed = false;
         self.wrap_side = WrapSide::Earlier;
         self.marked_range = None;
+        self.spoken = None;
         self.caret_needs_view = true;
         self.baseline = self.content.clone();
         if changed {
@@ -266,6 +281,217 @@ impl LongTextInput {
     /// Removes all text.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.set_text("", cx);
+    }
+
+    /// Whether the field holds words that were spoken.
+    pub fn has_spoken(&self) -> bool {
+        self.spoken.is_some_and(|run| run.end > run.start)
+    }
+
+    /// Starts a run of spoken words at the caret. A space is put before the words when
+    /// the text before the caret does not end in one.
+    pub fn start_spoken(&mut self, cx: &mut Context<Self>) {
+        let at = clamp_to_char_boundary(self.content.as_str(), self.cursor_offset());
+        self.selected_range = at..at;
+        self.selection_reversed = false;
+        self.wrap_side = WrapSide::Earlier;
+        self.spoken = Some(SpokenRun {
+            start: at,
+            settled_end: at,
+            end: at,
+            leading_space: false,
+        });
+        cx.notify();
+    }
+
+    /// Replaces the spoken words with the words that are settled and the words that are
+    /// still coming in. Both are plain words with spaces between them; a space is put
+    /// between the two when both are not empty.
+    pub fn set_spoken(&mut self, settled: &str, pending: &str, cx: &mut Context<Self>) {
+        let settled = normalize_text(settled);
+        let pending = normalize_text(pending);
+        let text = match (settled.is_empty(), pending.is_empty()) {
+            (true, true) => String::new(),
+            (true, false) => pending,
+            (false, true) => settled.clone(),
+            (false, false) => format!("{settled} {pending}"),
+        };
+        if self.spoken.is_none() {
+            self.start_spoken(cx);
+        }
+        let Some(mut run) = self.spoken else {
+            return;
+        };
+        let old_text = self.content.clone();
+        if run.end == run.start && !text.is_empty() && run.start > 0 {
+            let touches = self.content[..run.start]
+                .chars()
+                .next_back()
+                .is_some_and(|ch| !ch.is_whitespace());
+            if touches {
+                let at = run.start;
+                let mut content = String::with_capacity(self.content.len() + 1);
+                content.push_str(&self.content[..at]);
+                content.push(' ');
+                content.push_str(&self.content[at..]);
+                self.content = content.into();
+                if self.selected_range.start >= at {
+                    self.selected_range.start += 1;
+                }
+                if self.selected_range.end >= at {
+                    self.selected_range.end += 1;
+                }
+                run.start += 1;
+                run.settled_end = run.start;
+                run.end = run.start;
+                run.leading_space = true;
+            }
+        }
+        let old_end = run.end;
+        let old_len = old_end - run.start;
+        let map = |offset: usize| -> usize {
+            if offset <= run.start {
+                offset
+            } else if offset >= old_end {
+                offset - old_len + text.len()
+            } else {
+                run.start + text.len()
+            }
+        };
+        let sel_start = map(self.selected_range.start);
+        let sel_end = map(self.selected_range.end);
+        let caret_moved = self.cursor_offset() >= run.start;
+        let mut content = String::with_capacity(self.content.len() - old_len + text.len());
+        content.push_str(&self.content[..run.start]);
+        content.push_str(&text);
+        content.push_str(&self.content[old_end..]);
+        self.content = content.into();
+        run.settled_end = run.start + settled.len();
+        run.end = run.start + text.len();
+        self.spoken = Some(run);
+        self.selected_range = sel_start.min(self.content.len())..sel_end.min(self.content.len());
+        if caret_moved {
+            self.caret_needs_view = true;
+        }
+        if self.content != old_text {
+            cx.emit(LongTextInputEvent::Changed);
+        }
+        cx.notify();
+    }
+
+    /// Makes all the spoken words settled, so they are drawn like typed words.
+    pub fn end_spoken(&mut self, cx: &mut Context<Self>) {
+        if let Some(run) = &mut self.spoken {
+            run.settled_end = run.end;
+            cx.notify();
+        }
+    }
+
+    /// Empties the spoken words so speaking can start over at the same place.
+    pub fn clear_spoken(&mut self, cx: &mut Context<Self>) {
+        let Some(mut run) = self.spoken else {
+            return;
+        };
+        let old_text = self.content.clone();
+        let old_end = run.end;
+        let old_len = old_end - run.start;
+        let map = |offset: usize| -> usize {
+            if offset <= run.start {
+                offset
+            } else if offset >= old_end {
+                offset - old_len
+            } else {
+                run.start
+            }
+        };
+        let sel_start = map(self.selected_range.start);
+        let sel_end = map(self.selected_range.end);
+        let mut content = String::with_capacity(self.content.len() - old_len);
+        content.push_str(&self.content[..run.start]);
+        content.push_str(&self.content[old_end..]);
+        self.content = content.into();
+        run.settled_end = run.start;
+        run.end = run.start;
+        self.spoken = Some(run);
+        self.selected_range = sel_start..sel_end;
+        if self.cursor_offset() >= run.start {
+            self.caret_needs_view = true;
+        }
+        if self.content != old_text {
+            cx.emit(LongTextInputEvent::Changed);
+        }
+        cx.notify();
+    }
+
+    /// Takes the spoken words out of the field, and the space that was put before them.
+    pub fn take_spoken(&mut self, cx: &mut Context<Self>) {
+        let Some(run) = self.spoken.take() else {
+            return;
+        };
+        let start = if run.leading_space && run.start > 0 {
+            run.start - 1
+        } else {
+            run.start
+        };
+        let end = run.end;
+        let old_text = self.content.clone();
+        let len = end - start;
+        let map = |offset: usize| -> usize {
+            if offset <= start {
+                offset
+            } else if offset >= end {
+                offset - len
+            } else {
+                start
+            }
+        };
+        let sel_start = map(self.selected_range.start);
+        let sel_end = map(self.selected_range.end);
+        let mut content = String::with_capacity(self.content.len() - len);
+        content.push_str(&self.content[..start]);
+        content.push_str(&self.content[end..]);
+        self.content = content.into();
+        self.selected_range = sel_start.min(self.content.len())..sel_end.min(self.content.len());
+        if self.selection_reversed && self.selected_range.is_empty() {
+            self.selection_reversed = false;
+        }
+        if self.cursor_offset() >= start {
+            self.caret_needs_view = true;
+        }
+        if self.content != old_text {
+            cx.emit(LongTextInputEvent::Changed);
+        }
+        cx.notify();
+    }
+
+    /// Moves the spoken words' edges with an edit made to the text, so typed words stay as
+    /// they are and later spoken words still go to the end of the run.
+    fn adjust_spoken_for_edit(&mut self, range: Range<usize>, new_len: usize) {
+        let Some(mut run) = self.spoken else {
+            return;
+        };
+        let old_end = run.end;
+        let delta = new_len as isize - (range.end - range.start) as isize;
+        let map = |offset: usize| -> usize {
+            if offset <= range.start {
+                offset
+            } else if offset >= range.end {
+                (offset as isize + delta).max(0) as usize
+            } else {
+                range.start + new_len
+            }
+        };
+        if range.start == range.end && range.start == old_end && new_len > 0 {
+            run.end = old_end + new_len;
+            run.settled_end = run.end;
+        } else {
+            run.start = map(run.start);
+            run.settled_end = map(run.settled_end);
+            run.end = map(run.end);
+        }
+        run.start = run.start.min(run.end);
+        run.settled_end = run.settled_end.clamp(run.start, run.end);
+        self.spoken = Some(run);
     }
 
     /// Selects all the text.
@@ -565,6 +791,12 @@ impl LongTextInput {
             return;
         }
         self.keep_caret_on(cx);
+        if self.spoken.is_some_and(|run| run.end > run.settled_end) {
+            self.take_spoken(cx);
+            cx.emit(LongTextInputEvent::Cancelled);
+            cx.notify();
+            return;
+        }
         let changed = self.content != self.baseline;
         if changed {
             self.content = self.baseline.clone();
@@ -1023,6 +1255,7 @@ impl EntityInputHandler for LongTextInput {
             WrapSide::Earlier
         };
         self.content = new_content.into();
+        self.adjust_spoken_for_edit(range.clone(), new_text.len());
         self.selected_range = range.start + new_text.len()..range.start + new_text.len();
         self.selection_reversed = false;
         self.wrap_side = side;
@@ -1058,6 +1291,7 @@ impl EntityInputHandler for LongTextInput {
             self.content[0..range.start].to_owned() + &new_text + &self.content[range.end..];
         let changed = new_content != self.content.as_str();
         self.content = new_content.into();
+        self.adjust_spoken_for_edit(range.clone(), new_text.len());
         if !new_text.is_empty() {
             self.marked_range = Some(range.start..range.start + new_text.len());
         } else {
@@ -1199,6 +1433,7 @@ impl Element for LongTextElement {
             read_only,
             old_scroll,
             caret_needs_view,
+            spoken_pending,
         ) = {
             let input = self.input.read(cx);
             (
@@ -1212,54 +1447,73 @@ impl Element for LongTextElement {
                 input.read_only,
                 input.scroll_offset,
                 input.caret_needs_view,
+                input.spoken.and_then(|run| {
+                    (run.settled_end < run.end).then_some(run.settled_end..run.end)
+                }),
             )
         };
         let style = window.text_style();
         let colors = cx.theme().colors;
 
+        let ink = if disabled { colors.off } else { colors.ink };
+        let soft = if disabled { colors.off } else { colors.soft };
         let (shaped_text, text_color) = if content.is_empty() {
             (placeholder, if disabled { colors.off } else { colors.hint })
         } else {
-            (
-                self.input.read(cx).display_text(),
-                if disabled { colors.off } else { colors.ink },
-            )
+            (self.input.read(cx).display_text(), ink)
         };
 
-        let run = TextRun {
-            len: shaped_text.len(),
+        let base_run = TextRun {
+            len: 0,
             font: style.font(),
             color: text_color,
             background_color: None,
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(marked_range) = marked_range {
-            vec![
-                TextRun {
-                    len: marked_range.start,
-                    ..run.clone()
-                },
-                TextRun {
-                    len: marked_range.end.saturating_sub(marked_range.start),
-                    underline: Some(UnderlineStyle {
-                        color: Some(run.color),
+        let mut runs = Vec::new();
+        if !content.is_empty() {
+            let len = shaped_text.len();
+            let mut cuts = vec![0usize, len];
+            if let Some(marked) = &marked_range {
+                cuts.push(marked.start.min(len));
+                cuts.push(marked.end.min(len));
+            }
+            if let Some(pending) = &spoken_pending {
+                cuts.push(pending.start.min(len));
+                cuts.push(pending.end.min(len));
+            }
+            cuts.sort_unstable();
+            cuts.dedup();
+            for pair in cuts.windows(2) {
+                let start = pair[0];
+                let end = pair[1];
+                if end <= start {
+                    continue;
+                }
+                let is_soft = spoken_pending
+                    .as_ref()
+                    .is_some_and(|pending| start >= pending.start && end <= pending.end);
+                let is_marked = marked_range
+                    .as_ref()
+                    .is_some_and(|marked| start >= marked.start && end <= marked.end);
+                runs.push(TextRun {
+                    len: end - start,
+                    color: if is_soft { soft } else { ink },
+                    underline: is_marked.then_some(UnderlineStyle {
+                        color: Some(ink),
                         thickness: px(1.0),
                         wavy: false,
                     }),
-                    ..run.clone()
-                },
-                TextRun {
-                    len: shaped_text.len().saturating_sub(marked_range.end),
-                    ..run
-                },
-            ]
-            .into_iter()
-            .filter(|run| run.len > 0)
-            .collect()
+                    ..base_run.clone()
+                });
+            }
         } else {
-            vec![run]
-        };
+            runs.push(TextRun {
+                len: shaped_text.len(),
+                ..base_run
+            });
+        }
 
         let font_size = style.font_size.to_pixels(window.rem_size());
         let lines: Vec<WrappedLine> = window
