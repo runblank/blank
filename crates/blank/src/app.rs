@@ -3523,8 +3523,9 @@ impl BlankWindow {
             }
             BarEvent::StartSpeaking => {
                 if !self.preview {
+                    let hints = self.voice_hints(cx);
                     self.voice
-                        .update(cx, |voice, cx| voice.start(window, Vec::new(), cx));
+                        .update(cx, |voice, cx| voice.start(window, hints, cx));
                     self.focus_bar_field(window, cx);
                 }
                 return;
@@ -3707,6 +3708,23 @@ impl BlankWindow {
             );
         }
         self.refresh_first_run(window, cx);
+    }
+
+    /// The names on screen that the speech engine listens for: the open record's title and
+    /// the names of the rows in sight.
+    fn voice_hints(&self, cx: &App) -> Vec<String> {
+        let mut names = Vec::new();
+        if let Some(open) = self.sheets.last()
+            && let Some(title) = open.view.read(cx).title()
+        {
+            names.push(title.to_string());
+        }
+        match self.current_place() {
+            Place::Today => names.extend(self.today.read(cx).names_in_sight()),
+            Place::List(_) => names.extend(self.list.read(cx).names_in_sight()),
+            Place::Page(_) => {}
+        }
+        crate::voice::clean_hints(names)
     }
 
     /// What the person is looking at, as the request tells it to the AI.

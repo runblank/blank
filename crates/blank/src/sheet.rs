@@ -476,6 +476,14 @@ impl SheetView {
         self.from_list = true;
     }
 
+    /// The open record's title, when a record is shown.
+    pub fn title(&self) -> Option<&str> {
+        match &self.state {
+            State::Shown(sheet) => Some(sheet.title.as_str()),
+            _ => None,
+        }
+    }
+
     /// The store changes are asked of, when the window has one.
     pub(crate) fn store_handle(&self) -> Option<Entity<Store>> {
         self.store.clone()

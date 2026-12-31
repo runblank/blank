@@ -1595,6 +1595,32 @@ impl ListView {
         }
     }
 
+    /// The names of the rows that fall in the sight of the list now.
+    pub fn names_in_sight(&self) -> Vec<String> {
+        let Some(page) = &self.page else {
+            return Vec::new();
+        };
+        let Some(column) = self.name_column else {
+            return Vec::new();
+        };
+        let (offset_y, height) = {
+            let handle = self.scroll.0.borrow();
+            (
+                handle.base_handle.offset().y,
+                handle.base_handle.bounds().size.height,
+            )
+        };
+        visible_rows(page.rows.len(), offset_y, height)
+            .filter_map(|row| {
+                page.rows
+                    .get(row)
+                    .and_then(|line| line.get(column))
+                    .and_then(|cell| cell.as_deref())
+                    .map(str::to_string)
+            })
+            .collect()
+    }
+
     /// The row the keyboard is on, as the list shows it: its cells and the sheet it opens.
     pub fn marked_row(&self, list: &str) -> Option<ContextItem> {
         let row = self.cursor?;

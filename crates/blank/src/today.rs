@@ -453,6 +453,20 @@ impl Today {
         }
     }
 
+    /// The names of the rows that fall in the sight of Today now.
+    pub fn names_in_sight(&self) -> Vec<String> {
+        let items = self.ordered_items();
+        if items.is_empty() {
+            return Vec::new();
+        }
+        let first = self.top_row_index().min(items.len() - 1);
+        let last = self.bottom_row_index().min(items.len() - 1).max(first);
+        items[first..=last]
+            .iter()
+            .map(|item| item.name.clone())
+            .collect()
+    }
+
     /// The row the keyboard is on, by its id.
     pub fn marked(&self) -> Option<i64> {
         self.cursor
