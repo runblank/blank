@@ -224,6 +224,13 @@ impl Bar {
         cx.notify();
     }
 
+    /// Notes that the microphone was closed while a failed download message stays.
+    pub fn stop_with_message(&mut self, cx: &mut Context<Self>) {
+        self.listening = false;
+        self.stopping = true;
+        cx.notify();
+    }
+
     /// Shows the pill with the narrower wave and a ring while a language is prepared.
     pub fn set_getting_language(&mut self, language: impl Into<String>, cx: &mut Context<Self>) {
         let language: SharedString = language.into().into();

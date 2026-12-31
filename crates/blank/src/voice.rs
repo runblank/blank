@@ -50,6 +50,8 @@ pub struct Voice {
     listener: Option<Arc<Listener>>,
     folder: Option<PathBuf>,
     started_at: Option<Instant>,
+    /// Whether the pill is showing the message that a language did not download.
+    download_failed: bool,
     tasks: Vec<Task<()>>,
 }
 
@@ -64,6 +66,7 @@ impl Voice {
             listener: None,
             folder: None,
             started_at: None,
+            download_failed: false,
             tasks: Vec::new(),
         }
     }
@@ -84,6 +87,7 @@ impl Voice {
             return;
         }
         self.tasks.clear();
+        self.download_failed = false;
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         let folder = crate::store::voice_folder();
@@ -152,13 +156,20 @@ impl Voice {
         if self.phase != Phase::Listening {
             return;
         }
+        let keep_message = self.download_failed;
         self.phase = Phase::Stopping;
         self.mic.take();
         self.hand_waiting_sound();
         if let Some(listener) = &self.listener {
             listener.finish();
         }
-        self.bar.update(cx, |bar, cx| bar.set_stopping(cx));
+        self.bar.update(cx, |bar, cx| {
+            if keep_message {
+                bar.stop_with_message(cx);
+            } else {
+                bar.set_stopping(cx);
+            }
+        });
         cx.notify();
     }
 
@@ -166,6 +177,7 @@ impl Voice {
     pub fn discard(&mut self, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
         self.phase = Phase::Idle;
+        self.download_failed = false;
         self.mic.take();
         if let Some(listener) = self.listener.take() {
             listener.throw_away();
@@ -188,6 +200,7 @@ impl Voice {
         }
         self.generation = self.generation.wrapping_add(1);
         self.phase = Phase::Idle;
+        self.download_failed = false;
         self.mic.take();
         if let Some(listener) = self.listener.take() {
             listener.throw_away();
@@ -205,6 +218,10 @@ impl Voice {
 
     /// Closes the microphone and sends the words once the last words have arrived.
     pub fn send_when_done(&mut self, cx: &mut Context<Self>) {
+        if self.download_failed {
+            self.end_with_send(cx);
+            return;
+        }
         match self.phase {
             Phase::Listening => {
                 self.phase = Phase::AwaitingSend;
@@ -225,6 +242,34 @@ impl Voice {
             }
             _ => {}
         }
+    }
+
+    /// Ends a listening stuck on a failed download and sends what is in the bar.
+    fn end_with_send(&mut self, cx: &mut Context<Self>) {
+        self.generation = self.generation.wrapping_add(1);
+        self.phase = Phase::Idle;
+        self.download_failed = false;
+        self.mic.take();
+        if let Some(listener) = self.listener.take() {
+            listener.throw_away();
+        }
+        self.mic_rx.take();
+        self.started_at = None;
+        self.tasks.clear();
+        let mut send = None;
+        self.bar.update(cx, |bar, cx| {
+            bar.end_spoken(cx);
+            let text = bar.text(cx);
+            if !text.trim().is_empty() {
+                send = Some(text);
+            }
+            bar.hide_voice(cx);
+            bar.set_voice_busy(false);
+        });
+        if let Some(text) = send {
+            cx.emit(VoiceEvent::Send(text));
+        }
+        cx.notify();
     }
 
     /// Tries a failed language pack download again.
@@ -357,6 +402,7 @@ impl Voice {
                 });
             }
             SpeechEvent::GettingLanguage { name, done, total } => {
+                self.download_failed = false;
                 let progress = if total > 0 {
                     done as f32 / total as f32
                 } else {
@@ -379,6 +425,7 @@ impl Voice {
             }
             SpeechEvent::Finished => self.end_session(cx, true),
             SpeechEvent::DownloadFailed(name) => {
+                self.download_failed = true;
                 self.bar
                     .update(cx, |bar, cx| bar.show_download_failed(name, cx));
             }
@@ -399,6 +446,7 @@ impl Voice {
 
     fn end_session(&mut self, cx: &mut Context<Self>, may_send: bool) {
         let phase = std::mem::replace(&mut self.phase, Phase::Idle);
+        self.download_failed = false;
         self.generation = self.generation.wrapping_add(1);
         self.mic.take();
         self.listener.take();
