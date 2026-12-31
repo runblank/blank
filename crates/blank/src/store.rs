@@ -3548,6 +3548,15 @@ pub fn state_folder() -> Option<PathBuf> {
         .or_else(default_workspace_folder)
 }
 
+/// The folder speech language packs live in: `voice` inside the state folder when
+/// `BLANK_STATE_DIR` is set, else beside the workspace under the app's data folder.
+pub fn voice_folder() -> Option<PathBuf> {
+    if let Some(folder) = non_empty_var("BLANK_STATE_DIR") {
+        return Some(PathBuf::from(folder).join("voice"));
+    }
+    data_folder().map(|folder| folder.join(APP_ID).join("voice"))
+}
+
 /// The computer's folder for app data. This follows the rule in `blank_db::DbConfig::for_app`,
 /// which `blank` cannot call because it does not depend on `blank_db` and `blank_server` does
 /// not give it out.

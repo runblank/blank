@@ -302,6 +302,11 @@ impl Bar {
         self.field.read(cx).has_spoken()
     }
 
+    /// What is in the field now, line breaks included.
+    pub fn text(&self, cx: &App) -> String {
+        self.field.read(cx).text().to_string()
+    }
+
     /// Where the plus button was last drawn, in window coordinates, or `None` when it is
     /// not on screen.
     pub fn plus_bounds(&self) -> Option<Bounds<Pixels>> {
