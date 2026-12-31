@@ -3502,6 +3502,11 @@ impl BlankWindow {
                 self.dismiss(&Dismiss, window, cx);
                 return;
             }
+            BarEvent::StartSpeaking
+            | BarEvent::StopSpeaking
+            | BarEvent::DiscardSpoken
+            | BarEvent::TryAgain
+            | BarEvent::OpenMicrophoneSettings => return,
         };
         if text.trim().is_empty() {
             return;

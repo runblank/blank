@@ -10,10 +10,11 @@ use blank_ui::{
 use gpui::{
     Action, Animation, AnimationExt, App, Bounds, BoxShadow, Context, Entity, EventEmitter,
     FocusHandle, Focusable, Hsla, IntoElement, Pixels, Render, ScrollHandle, SharedString,
-    Subscription, Window, canvas, div, fill, point, prelude::*, px, size,
+    Subscription, Window, canvas, div, fill, point, prelude::*, px, relative, size, svg,
 };
 
 use crate::actions::{NewExcelFile, NewPdf, NewWordFile, OpenFile};
+use crate::voice_pill::{VoicePill, VoicePillEvent, VoicePillState};
 
 /// The height of one line of the reply and of what was asked.
 const REPLY_LINE_HEIGHT: f32 = 18.0;
@@ -40,6 +41,16 @@ pub enum BarEvent {
     Review(i64),
     /// Stop was clicked while the AI works.
     Stopped,
+    /// The microphone button was pressed to start speaking.
+    StartSpeaking,
+    /// The microphone button was pressed to stop speaking.
+    StopSpeaking,
+    /// Escape was pressed while listening, to throw the spoken words away.
+    DiscardSpoken,
+    /// Try again was clicked after a language did not download.
+    TryAgain,
+    /// Open settings was clicked when the microphone is off for Blank.
+    OpenMicrophoneSettings,
 }
 
 enum BarState {
@@ -84,8 +95,13 @@ pub struct Bar {
     status_changed_at: Option<Instant>,
     /// Which drawing of the reply is shown, so it animates once when it arrives.
     reply_gen: u64,
+    /// The wave and messages that float above the bar while speaking.
+    voice_pill: Entity<VoicePill>,
+    /// Whether the microphone is listening now.
+    listening: bool,
     _subscription: Subscription,
     _plus_subscription: Subscription,
+    _voice_subscription: Subscription,
 }
 
 impl Bar {
@@ -96,9 +112,15 @@ impl Bar {
                 .submit_on_enter()
                 .unboxed(px(FIELD_LINE_HEIGHT))
         });
-        let subscription = cx.subscribe(&field, |_this, _, event, cx| match event {
-            LongTextInputEvent::Changed | LongTextInputEvent::Cancelled => cx.notify(),
+        let subscription = cx.subscribe(&field, |this, _, event, cx| match event {
+            LongTextInputEvent::Changed => cx.notify(),
+            LongTextInputEvent::Cancelled => this.field_cancelled(cx),
             LongTextInputEvent::Submitted(text) => cx.emit(BarEvent::Sent(text.clone())),
+        });
+        let voice_pill = cx.new(|cx| VoicePill::new(window, cx));
+        let voice_subscription = cx.subscribe(&voice_pill, |_this, _, event, cx| match event {
+            VoicePillEvent::OpenSettings => cx.emit(BarEvent::OpenMicrophoneSettings),
+            VoicePillEvent::TryAgain => cx.emit(BarEvent::TryAgain),
         });
         let plus_menu = cx.new(|cx| {
             RowMenu::new(
@@ -138,9 +160,143 @@ impl Bar {
             status_animate: false,
             status_changed_at: None,
             reply_gen: 0,
+            voice_pill,
+            listening: false,
             _subscription: subscription,
             _plus_subscription: plus_subscription,
+            _voice_subscription: voice_subscription,
         }
+    }
+
+    /// Escape landed in the field: close a message the pill shows, or throw away spoken words
+    /// while listening.
+    fn field_cancelled(&mut self, cx: &mut Context<Self>) {
+        if self.voice_pill.read(cx).is_message() {
+            self.voice_pill
+                .update(cx, |pill, cx| pill.set_state(VoicePillState::Hidden, cx));
+        } else if self.listening {
+            cx.emit(BarEvent::DiscardSpoken);
+        }
+        cx.notify();
+    }
+
+    /// Shows the pill listening or hides it, and swaps the microphone button for a stop square.
+    pub fn set_listening(&mut self, listening: bool, cx: &mut Context<Self>) {
+        self.listening = listening;
+        self.voice_pill.update(cx, |pill, cx| {
+            pill.set_state(
+                if listening {
+                    VoicePillState::Listening
+                } else {
+                    VoicePillState::Hidden
+                },
+                cx,
+            );
+        });
+        cx.notify();
+    }
+
+    /// Shows the wave at half strength until the last words are in.
+    pub fn set_stopping(&mut self, cx: &mut Context<Self>) {
+        self.listening = false;
+        self.voice_pill
+            .update(cx, |pill, cx| pill.set_state(VoicePillState::Stopping, cx));
+        cx.notify();
+    }
+
+    /// Shows the pill with the narrower wave and a ring while a language is prepared.
+    pub fn set_getting_language(&mut self, language: impl Into<String>, cx: &mut Context<Self>) {
+        self.listening = false;
+        let language: SharedString = language.into().into();
+        self.voice_pill.update(cx, |pill, cx| {
+            pill.set_state(
+                VoicePillState::GettingLanguage {
+                    language,
+                    progress: 0.0,
+                },
+                cx,
+            );
+        });
+        cx.notify();
+    }
+
+    /// Changes how far the language's file has downloaded, from 0 to 1.
+    pub fn set_language_progress(&mut self, progress: f32, cx: &mut Context<Self>) {
+        self.voice_pill
+            .update(cx, |pill, cx| pill.set_progress(progress, cx));
+    }
+
+    /// Tells the pill the microphone's level now, from 0 to 1.
+    pub fn set_level(&mut self, level: f32, cx: &mut Context<Self>) {
+        self.voice_pill.update(cx, |pill, _| pill.set_level(level));
+    }
+
+    /// Replaces the recent levels the wave shows, newest last.
+    pub fn set_wave(&mut self, levels: &[f32], cx: &mut Context<Self>) {
+        self.voice_pill
+            .update(cx, |pill, cx| pill.set_levels(levels, cx));
+    }
+
+    /// Shows that the microphone is off for Blank.
+    pub fn show_microphone_off(&mut self, cx: &mut Context<Self>) {
+        self.listening = false;
+        self.voice_pill
+            .update(cx, |pill, cx| pill.set_state(VoicePillState::MicOff, cx));
+        cx.notify();
+    }
+
+    /// Shows that a language did not download.
+    pub fn show_download_failed(&mut self, language: impl Into<String>, cx: &mut Context<Self>) {
+        self.listening = false;
+        let language: SharedString = language.into().into();
+        self.voice_pill.update(cx, |pill, cx| {
+            pill.set_state(VoicePillState::DownloadFailed { language }, cx);
+        });
+        cx.notify();
+    }
+
+    /// Hides the pill and puts the microphone button back.
+    pub fn hide_voice(&mut self, cx: &mut Context<Self>) {
+        self.listening = false;
+        self.voice_pill
+            .update(cx, |pill, cx| pill.set_state(VoicePillState::Hidden, cx));
+        cx.notify();
+    }
+
+    /// Whether the microphone is listening now.
+    pub fn is_listening(&self) -> bool {
+        self.listening
+    }
+
+    /// Starts a run of spoken words at the caret.
+    pub fn start_spoken(&mut self, cx: &mut Context<Self>) {
+        self.field.update(cx, |field, cx| field.start_spoken(cx));
+    }
+
+    /// Replaces the spoken words with the settled words and the words still coming in.
+    pub fn set_spoken(&mut self, settled: &str, pending: &str, cx: &mut Context<Self>) {
+        self.field
+            .update(cx, |field, cx| field.set_spoken(settled, pending, cx));
+    }
+
+    /// Makes all the spoken words settled, so they are drawn like typed words.
+    pub fn end_spoken(&mut self, cx: &mut Context<Self>) {
+        self.field.update(cx, |field, cx| field.end_spoken(cx));
+    }
+
+    /// Empties the spoken words so speaking can start over.
+    pub fn clear_spoken(&mut self, cx: &mut Context<Self>) {
+        self.field.update(cx, |field, cx| field.clear_spoken(cx));
+    }
+
+    /// Takes the spoken words out of the field.
+    pub fn take_spoken(&mut self, cx: &mut Context<Self>) {
+        self.field.update(cx, |field, cx| field.take_spoken(cx));
+    }
+
+    /// Whether the words in the field came from speech.
+    pub fn has_spoken_words(&self, cx: &App) -> bool {
+        self.field.read(cx).has_spoken()
     }
 
     /// Where the plus button was last drawn, in window coordinates, or `None` when it is
@@ -490,11 +646,56 @@ impl Bar {
             })
             .child(div().flex().flex_1().min_w_0().child(self.field.clone()))
             .child(
-                Button::new(("bar-send", cx.entity_id()), "")
-                    .icon_only(icons::ARROW_UP)
-                    .round()
-                    .disabled(!has_text)
-                    .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.0))
+                    .when(matches!(self.state, BarState::Ready), |this| {
+                        let listening = self.listening;
+                        this.child(
+                            div()
+                                .id(("bar-mic", cx.entity_id()))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(px(26.0))
+                                .rounded_full()
+                                .cursor_pointer()
+                                .when(listening, |this| this.bg(colors.fill))
+                                .when(!listening, |this| {
+                                    this.hover(move |style| style.bg(colors.fill))
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.listening {
+                                        cx.emit(BarEvent::StopSpeaking);
+                                    } else {
+                                        cx.emit(BarEvent::StartSpeaking);
+                                    }
+                                }))
+                                .child(if listening {
+                                    div()
+                                        .size(px(10.0))
+                                        .rounded(px(2.0))
+                                        .bg(colors.ink)
+                                        .into_any_element()
+                                } else {
+                                    svg()
+                                        .data(icons::MIC)
+                                        .size(px(16.0))
+                                        .text_color(colors.ink)
+                                        .into_any_element()
+                                }),
+                        )
+                    })
+                    .child(
+                        Button::new(("bar-send", cx.entity_id()), "")
+                            .icon_only(icons::ARROW_UP)
+                            .round()
+                            .disabled(!has_text)
+                            .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
+                    ),
             )
     }
 }
@@ -777,7 +978,7 @@ impl Render for Bar {
             .track_focus(&self.focus_handle)
             .w_full()
             .child(content);
-        if self.frameless {
+        let strip = if self.frameless {
             strip
         } else {
             strip
@@ -787,7 +988,18 @@ impl Render for Bar {
                 .px(px(16.0))
                 .pt(px(8.0))
                 .pb(px(12.0))
-        }
+        };
+        div().relative().flex_none().w_full().child(strip).child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(relative(1.0))
+                .flex()
+                .justify_center()
+                .pb(px(11.0))
+                .child(self.voice_pill.clone()),
+        )
     }
 }
 
