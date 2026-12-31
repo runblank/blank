@@ -87,6 +87,12 @@ todo = "warn"
 opt-level = 1
 debug = 0
 
+# Speech recognition is too slow without optimisation, even in debug builds.
+[profile.dev.package.tinyasr]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
