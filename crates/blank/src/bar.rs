@@ -4,8 +4,8 @@ use blank_theme::ActiveTheme;
 use blank_ui::motion::{self, Appear, OPEN, QUICK, Side};
 use blank_ui::sizes::{BAR_FIELD_HEIGHT, CORNER_CONTAINER};
 use blank_ui::{
-    Button, RowMenu, RowMenuEvent, RowMenuItem, TextInput, TextInputEvent, TextStyles, WorkingRing,
-    WorkingRingSize, icons,
+    Button, LongTextInput, LongTextInputEvent, RowMenu, RowMenuEvent, RowMenuItem, TextStyles,
+    WorkingRing, WorkingRingSize, icons,
 };
 use gpui::{
     Action, Animation, AnimationExt, App, Bounds, BoxShadow, Context, Entity, EventEmitter,
@@ -27,6 +27,9 @@ const REPLY_MARK_INSET: f32 = 4.0;
 const REPLY_MARK_MIN_HEIGHT: f32 = 24.0;
 
 const PLACEHOLDER: &str = "Ask for anything";
+
+/// The height of one line inside the bar's field.
+const FIELD_LINE_HEIGHT: f32 = 20.0;
 
 /// What the bar tells the window.
 #[derive(Clone, PartialEq, Eq)]
@@ -60,7 +63,7 @@ enum BarState {
 
 /// The one text line at the bottom of every window.
 pub struct Bar {
-    field: Entity<TextInput>,
+    field: Entity<LongTextInput>,
     plus_menu: Entity<RowMenu>,
     focus_handle: FocusHandle,
     state: BarState,
@@ -87,10 +90,15 @@ pub struct Bar {
 
 impl Bar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextInput::new(window, cx).with_placeholder(PLACEHOLDER));
+        let field = cx.new(|cx| {
+            LongTextInput::new(window, cx)
+                .with_placeholder(PLACEHOLDER)
+                .submit_on_enter()
+                .unboxed(px(FIELD_LINE_HEIGHT))
+        });
         let subscription = cx.subscribe(&field, |_this, _, event, cx| match event {
-            TextInputEvent::Changed => cx.notify(),
-            TextInputEvent::Submitted(text) => cx.emit(BarEvent::Sent(text.clone())),
+            LongTextInputEvent::Changed | LongTextInputEvent::Cancelled => cx.notify(),
+            LongTextInputEvent::Submitted(text) => cx.emit(BarEvent::Sent(text.clone())),
         });
         let plus_menu = cx.new(|cx| {
             RowMenu::new(
@@ -155,7 +163,8 @@ impl Bar {
 
     /// Replaces the text in the field.
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.field.update(cx, |field, cx| field.set_text(text, cx));
+        let text = text.into();
+        self.field.update(cx, |field, cx| field.set_text(&text, cx));
     }
 
     /// Changes the hint shown in the field while it is empty. `None` puts the bar's usual
@@ -440,10 +449,11 @@ impl Bar {
 
         div()
             .flex()
-            .items_center()
+            .items_end()
             .gap(px(8.0))
             .w_full()
-            .h(px(BAR_FIELD_HEIGHT))
+            .min_h(px(BAR_FIELD_HEIGHT))
+            .py(px(9.0))
             .pl(px(if self.frameless { 12.0 } else { 5.0 }))
             .pr(px(6.0))
             .rounded(px(CORNER_CONTAINER))
@@ -478,7 +488,7 @@ impl Bar {
                         ),
                 )
             })
-            .child(self.field.clone())
+            .child(div().flex().flex_1().min_w_0().child(self.field.clone()))
             .child(
                 Button::new(("bar-send", cx.entity_id()), "")
                     .icon_only(icons::ARROW_UP)
