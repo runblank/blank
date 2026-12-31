@@ -5310,7 +5310,7 @@ mod macos {
         bar.update(cx, |bar, cx| {
             bar.set_listening(true, cx);
             bar.start_spoken(cx);
-            bar.set_spoken("Send the invoice for", "the bakery by Friday", cx);
+            bar.set_spoken("Send the invoice for ", "the bakery by Friday", cx);
             bar.set_wave(&levels, cx);
             bar.focus_field(window, cx);
         });
