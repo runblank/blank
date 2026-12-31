@@ -48,6 +48,8 @@ pub const LIST: &[u8] = include_bytes!("../assets/icons/list.svg");
 pub const LOADER_CIRCLE: &[u8] = include_bytes!("../assets/icons/loader-circle.svg");
 /// An envelope.
 pub const MAIL: &[u8] = include_bytes!("../assets/icons/mail.svg");
+/// A microphone.
+pub const MIC: &[u8] = include_bytes!("../assets/icons/mic.svg");
 /// A minus.
 pub const MINUS: &[u8] = include_bytes!("../assets/icons/minus.svg");
 /// A paperclip.
@@ -144,6 +146,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "mail",
         svg: MAIL,
+    },
+    Icon {
+        name: "mic",
+        svg: MIC,
     },
     Icon {
         name: "minus",
