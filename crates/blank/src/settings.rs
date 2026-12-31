@@ -6,9 +6,9 @@ use blank_core::{APP_VERSION, AiChoice, AiStanding, AiState, Named, Settings};
 use blank_protocol::{MailKind, Mailbox};
 use blank_theme::{ActiveTheme, ThemeColors, ThemeMode};
 use blank_ui::{
-    BackLink, Button, LevelSlider, LevelSliderEvent, Mark, MarkKind, PickChoice, Segmented,
-    SegmentedEvent, TextInput, TextInputEvent, TextStyles, Toast, ToastHolder, ToastTone,
-    WorkingRing, WorkingRingSize, sizes,
+    BackLink, Button, LevelSlider, LevelSliderEvent, Mark, MarkKind, PickChoice, PickList,
+    PickListEvent, Segmented, SegmentedEvent, TextInput, TextInputEvent, TextStyles, Toast,
+    ToastHolder, ToastTone, WorkingRing, WorkingRingSize, sizes,
 };
 use gpui::{
     App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
@@ -22,6 +22,7 @@ use crate::plan::{CloudPlan, Prices};
 use crate::restore::DataState;
 use crate::store::Store;
 use crate::update::{UpdatePhase, UpdateStatus};
+use crate::voice_language::{self, LanguageStanding};
 
 /// The width of the Settings side list, and the narrowest it may shrink to in a narrow
 /// window.
@@ -30,6 +31,9 @@ const SIDE_MIN_WIDTH: f32 = 120.0;
 
 /// The widest a part's column of rows gets.
 const COLUMN_WIDTH: f32 = 560.0;
+
+/// The width of the language drop-down in the Voice part.
+const LANGUAGE_WIDTH: f32 = 220.0;
 
 /// A control in a part that the keyboard can reach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,10 +57,11 @@ enum Control {
     CopyCancel,
     CheckUpdates,
     Restart,
+    RetryLanguage,
 }
 
 impl Control {
-    const ALL: [Control; 19] = [
+    const ALL: [Control; 20] = [
         Self::SignOut,
         Self::MailConnect,
         Self::MailDisconnect,
@@ -76,6 +81,7 @@ impl Control {
         Self::CopyCancel,
         Self::CheckUpdates,
         Self::Restart,
+        Self::RetryLanguage,
     ];
 
     fn index(self) -> usize {
@@ -263,6 +269,8 @@ pub enum SettingsPart {
     Email,
     /// Light or dark.
     Look,
+    /// The language the microphone listens in.
+    Voice,
     /// The AI and its choices.
     Ai,
     /// The plan and payment.
@@ -277,10 +285,11 @@ pub enum SettingsPart {
 
 impl SettingsPart {
     /// Every part, in the order the side list shows them.
-    const ALL: [SettingsPart; 8] = [
+    const ALL: [SettingsPart; 9] = [
         Self::Account,
         Self::Email,
         Self::Look,
+        Self::Voice,
         Self::Ai,
         Self::Plan,
         Self::People,
@@ -294,6 +303,7 @@ impl SettingsPart {
             Self::Account => "Account",
             Self::Email => "Email",
             Self::Look => "Look",
+            Self::Voice => "Voice",
             Self::Ai => "AI",
             Self::Plan => "Plan",
             Self::People => "People",
@@ -306,7 +316,7 @@ impl SettingsPart {
     /// a part shows on both sides of it.
     fn group(self) -> u8 {
         match self {
-            Self::Account | Self::Email | Self::Look => 0,
+            Self::Account | Self::Email | Self::Look | Self::Voice => 0,
             Self::Ai | Self::Plan | Self::People | Self::Data => 1,
             Self::About => 2,
         }
@@ -467,6 +477,30 @@ fn pick_choices(offered: &[Named]) -> Vec<PickChoice> {
         .collect()
 }
 
+/// Every language in the pack list once, by name from A to Z, with its code as the key.
+fn language_choices() -> Vec<PickChoice> {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut choices: Vec<(&str, &str)> = Vec::new();
+    for pack in blank_speech::packs() {
+        for lang in &pack.languages {
+            let code = lang.code.as_str();
+            if !seen.contains(&code) {
+                seen.push(code);
+                choices.push((lang.name.as_str(), code));
+            }
+        }
+    }
+    choices.sort_by(|a, b| {
+        a.0.to_lowercase()
+            .cmp(&b.0.to_lowercase())
+            .then_with(|| a.0.cmp(b.0))
+    });
+    choices
+        .into_iter()
+        .map(|(name, code)| PickChoice::new(code, name))
+        .collect()
+}
+
 /// The choices the light and dark control shows.
 fn look_choices() -> Vec<PickChoice> {
     vec![
@@ -550,9 +584,9 @@ pub struct SettingsView {
     /// The part Settings was opened on, while it waits to show.
     opening: Option<SettingsPart>,
     /// The keyboard's handles on the names in the side list.
-    part_focus: [FocusHandle; 8],
+    part_focus: [FocusHandle; 9],
     /// The keyboard's handles on the controls of the parts.
-    control_focus: [FocusHandle; 19],
+    control_focus: [FocusHandle; 20],
     /// The keyboard's handles on the buttons that pick another AI.
     other_ai_focus: Vec<FocusHandle>,
     values: SettingsValues,
@@ -576,6 +610,15 @@ pub struct SettingsView {
     /// The choices of light or dark.
     look: Entity<Segmented>,
     _look_event: Subscription,
+    /// The language choices in the Voice part, once it has been shown.
+    language_pick: Option<Entity<PickList>>,
+    _language_events: Option<Subscription>,
+    /// How the chosen language's pack stood when last drawn.
+    language_shown: LanguageStanding,
+    /// Whether a task is watching a language pack download.
+    language_watching: bool,
+    #[cfg(feature = "shots")]
+    language_preview: Option<(String, LanguageStanding)>,
     /// The view itself, which holds the keyboard when Settings opens.
     focus_handle: FocusHandle,
     /// Whether the view has taken the keyboard for itself when it opened.
@@ -684,6 +727,12 @@ impl SettingsView {
             _choice_events: choice_events,
             look,
             _look_event: look_event,
+            language_pick: None,
+            _language_events: None,
+            language_shown: LanguageStanding::Ready,
+            language_watching: false,
+            #[cfg(feature = "shots")]
+            language_preview: None,
             focus_handle: cx.focus_handle(),
             focus_placed: false,
             offered: Vec::new(),
@@ -767,7 +816,9 @@ impl SettingsView {
             SettingsPart::Email => {
                 matches!(&self.mail, Some(Mailbox::Connected { .. } | Mailbox::None))
             }
-            SettingsPart::Look | SettingsPart::Ai | SettingsPart::About => true,
+            SettingsPart::Look | SettingsPart::Voice | SettingsPart::Ai | SettingsPart::About => {
+                true
+            }
             SettingsPart::Plan => {
                 if self.cloud.on_cloud() {
                     self.cloud.is_owner()
@@ -1776,6 +1827,190 @@ impl SettingsView {
             .child(self.look.clone())
     }
 
+    /// How the chosen language's pack stands now.
+    fn language_standing(&self) -> LanguageStanding {
+        #[cfg(feature = "shots")]
+        if let Some((_, standing)) = &self.language_preview {
+            return standing.clone();
+        }
+        voice_language::standing()
+    }
+
+    /// The language code in use.
+    fn language_chosen(&self) -> String {
+        #[cfg(feature = "shots")]
+        if let Some((code, _)) = &self.language_preview {
+            return code.clone();
+        }
+        voice_language::chosen()
+    }
+
+    /// Saves a newly picked language and starts its download when needed.
+    fn choose_language(&mut self, code: &str, cx: &mut Context<Self>) {
+        #[cfg(feature = "shots")]
+        if self.language_preview.is_some() {
+            if let Some((chosen, _)) = &mut self.language_preview {
+                *chosen = code.to_string();
+            }
+            cx.notify();
+            return;
+        }
+        voice_language::choose(code);
+        self.language_shown = self.language_standing();
+        self.watch_language(cx);
+        cx.notify();
+    }
+
+    /// Tries the chosen language's download again.
+    fn retry_language(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "shots")]
+        if self.language_preview.is_some() {
+            return;
+        }
+        voice_language::retry();
+        self.language_shown = self.language_standing();
+        self.watch_language(cx);
+        cx.notify();
+    }
+
+    /// Draws the part again as a download's progress changes or it ends.
+    fn watch_language(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "shots")]
+        if self.language_preview.is_some() {
+            return;
+        }
+        if self.language_watching
+            || !matches!(self.language_shown, LanguageStanding::Getting { .. })
+        {
+            return;
+        }
+        self.language_watching = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(60))
+                    .await;
+                let more = this
+                    .update(cx, |view, cx| {
+                        let now = view.language_standing();
+                        if now != view.language_shown {
+                            view.language_shown = now.clone();
+                            cx.notify();
+                        }
+                        matches!(now, LanguageStanding::Getting { .. })
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    let _ = this.update(cx, |view, _| view.language_watching = false);
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The drop-down of every language the packs hold, once the Voice part is shown.
+    fn ensure_language_pick(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<PickList> {
+        if let Some(pick) = &self.language_pick {
+            return pick.clone();
+        }
+        let code = self.language_chosen();
+        let pick = cx.new(|cx| {
+            PickList::new(window, cx)
+                .with_no_none()
+                .with_search(true)
+                .with_choices(language_choices())
+                .with_chosen(code)
+        });
+        let events = cx.subscribe_in(
+            &pick,
+            window,
+            |this: &mut SettingsView, _, event: &PickListEvent, _window, cx| {
+                if let PickListEvent::Picked(Some(code)) = event {
+                    let code = code.to_string();
+                    this.choose_language(&code, cx);
+                }
+            },
+        );
+        self.language_pick = Some(pick.clone());
+        self._language_events = Some(events);
+        pick
+    }
+
+    /// The `Language` row: the language in use, how its pack stands, and its drop-down.
+    fn voice_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let pick = self.ensure_language_pick(window, cx);
+        let standing = self.language_standing();
+        self.language_shown = standing.clone();
+        self.watch_language(cx);
+        let colors = cx.theme().colors;
+        let code = self.language_chosen();
+        let name = blank_speech::language_name(&code)
+            .unwrap_or(code.as_str())
+            .to_string();
+        let mut words = Self::setting_words("Language", None, cx);
+        match &standing {
+            LanguageStanding::Ready => {}
+            LanguageStanding::Getting { progress } => {
+                words = words.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child(crate::voice_pill::ring(*progress, colors))
+                        .child(format!("Getting {name} ready")),
+                );
+            }
+            LanguageStanding::Failed => {
+                words = words.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child(format!("{name} didn't download. Check your internet.")),
+                );
+            }
+        }
+        let mut row = Self::setting_row(cx).child(words);
+        if matches!(standing, LanguageStanding::Failed) {
+            row = row.child(Self::row_actions().child(self.control_button(
+                Button::new("settings-language-try-again", "Try again").plain(),
+                Control::RetryLanguage,
+                true,
+                window,
+                cx,
+                |this, _, cx| this.retry_language(cx),
+            )));
+        }
+        row.child(div().flex_none().w(px(LANGUAGE_WIDTH)).child(pick))
+    }
+
+    /// Shows a language and how its pack stands, for a picture.
+    #[cfg(feature = "shots")]
+    pub fn preview_voice_language(
+        &mut self,
+        code: &str,
+        standing: LanguageStanding,
+        cx: &mut Context<Self>,
+    ) {
+        self.language_preview = Some((code.to_string(), standing.clone()));
+        self.language_shown = standing;
+        if let Some(pick) = &self.language_pick {
+            pick.update(cx, |pick, cx| {
+                pick.set_chosen(Some(code.to_string().into()), cx)
+            });
+        }
+        cx.notify();
+    }
+
     /// The `Blank` row: the version of Blank this window is talking to, how updating
     /// stands, and its action.
     fn about_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -2716,6 +2951,7 @@ impl SettingsView {
             SettingsPart::Account => Some(self.account_section(window, cx)),
             SettingsPart::Email => self.mail_section(window, cx),
             SettingsPart::Look => Some(div().flex().flex_col().child(self.look_row(cx))),
+            SettingsPart::Voice => Some(div().flex().flex_col().child(self.voice_row(window, cx))),
             SettingsPart::Ai => Some(self.ai_section(window, cx)),
             SettingsPart::Plan => {
                 if self.cloud.on_cloud() {

@@ -331,7 +331,7 @@ fn paint_wave(
     }
 }
 
-fn ring(progress: f32, colors: ThemeColors) -> impl IntoElement {
+pub(crate) fn ring(progress: f32, colors: ThemeColors) -> impl IntoElement {
     let progress = progress.clamp(0.0, 1.0);
     let track = colors.edge;
     let color = colors.main;
