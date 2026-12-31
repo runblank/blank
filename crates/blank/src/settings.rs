@@ -1952,32 +1952,20 @@ impl SettingsView {
         let name = blank_speech::language_name(&code)
             .unwrap_or(code.as_str())
             .to_string();
-        let mut words = Self::setting_words("Language", None, cx);
-        match &standing {
-            LanguageStanding::Ready => {}
-            LanguageStanding::Getting { progress } => {
-                words = words.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(7.0))
-                        .text_body()
-                        .text_color(colors.soft)
-                        .child(crate::voice_pill::ring(*progress, colors))
-                        .child(format!("Getting {name} ready")),
-                );
-            }
-            LanguageStanding::Failed => {
-                words = words.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(7.0))
-                        .text_body()
-                        .text_color(colors.soft)
-                        .child(format!("{name} didn't download. Check your internet.")),
-                );
-            }
+        let failure = matches!(standing, LanguageStanding::Failed)
+            .then(|| format!("{name} didn't download. Check your internet."));
+        let mut words = Self::setting_words("Language", failure, cx);
+        if let LanguageStanding::Getting { progress } = &standing {
+            words = words.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.0))
+                    .text_body()
+                    .text_color(colors.soft)
+                    .child(crate::voice_pill::ring(*progress, colors))
+                    .child(format!("Getting {name} ready")),
+            );
         }
         let mut row = Self::setting_row(cx).child(words);
         if matches!(standing, LanguageStanding::Failed) {
