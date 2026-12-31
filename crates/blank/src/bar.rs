@@ -99,6 +99,8 @@ pub struct Bar {
     voice_pill: Entity<VoicePill>,
     /// Whether the microphone is listening now.
     listening: bool,
+    /// Whether the microphone is closed while the last words arrive.
+    stopping: bool,
     _subscription: Subscription,
     _plus_subscription: Subscription,
     _voice_subscription: Subscription,
@@ -164,6 +166,7 @@ impl Bar {
             reply_gen: 0,
             voice_pill,
             listening: false,
+            stopping: false,
             _subscription: subscription,
             _plus_subscription: plus_subscription,
             _voice_subscription: voice_subscription,
@@ -189,6 +192,7 @@ impl Bar {
     /// Shows the pill listening or hides it, and swaps the microphone button for a stop square.
     pub fn set_listening(&mut self, listening: bool, cx: &mut Context<Self>) {
         self.listening = listening;
+        self.stopping = false;
         self.voice_pill.update(cx, |pill, cx| {
             pill.set_state(
                 if listening {
@@ -205,6 +209,7 @@ impl Bar {
     /// Shows the wave at half strength until the last words are in.
     pub fn set_stopping(&mut self, cx: &mut Context<Self>) {
         self.listening = false;
+        self.stopping = true;
         self.voice_pill
             .update(cx, |pill, cx| pill.set_state(VoicePillState::Stopping, cx));
         cx.notify();
@@ -229,6 +234,26 @@ impl Bar {
     pub fn set_language_progress(&mut self, progress: f32, cx: &mut Context<Self>) {
         self.voice_pill
             .update(cx, |pill, cx| pill.set_progress(progress, cx));
+    }
+
+    /// Puts the wave back after a language was being made ready: full strength while
+    /// the microphone is open, half strength while stopping.
+    pub fn show_wave(&mut self, cx: &mut Context<Self>) {
+        let next = if self.stopping {
+            VoicePillState::Stopping
+        } else if self.listening {
+            VoicePillState::Listening
+        } else {
+            return;
+        };
+        if !matches!(
+            self.voice_pill.read(cx).state(),
+            VoicePillState::GettingLanguage { .. }
+        ) {
+            return;
+        }
+        self.voice_pill
+            .update(cx, |pill, cx| pill.set_state(next, cx));
     }
 
     /// Tells the pill the microphone's level now, from 0 to 1.
@@ -261,6 +286,7 @@ impl Bar {
     /// Hides the pill and puts the microphone button back.
     pub fn hide_voice(&mut self, cx: &mut Context<Self>) {
         self.listening = false;
+        self.stopping = false;
         self.voice_pill
             .update(cx, |pill, cx| pill.set_state(VoicePillState::Hidden, cx));
         cx.notify();

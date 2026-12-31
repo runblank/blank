@@ -318,11 +318,16 @@ impl Voice {
         }
         match event {
             SpeechEvent::Words { settled, unsettled } => {
-                self.bar
-                    .update(cx, |bar, cx| bar.set_spoken(&settled, &unsettled, cx));
+                self.bar.update(cx, |bar, cx| {
+                    bar.set_spoken(&settled, &unsettled, cx);
+                    bar.show_wave(cx);
+                });
             }
             SpeechEvent::StartOver => {
-                self.bar.update(cx, |bar, cx| bar.clear_spoken(cx));
+                self.bar.update(cx, |bar, cx| {
+                    bar.clear_spoken(cx);
+                    bar.show_wave(cx);
+                });
             }
             SpeechEvent::GettingLanguage { name, done, total } => {
                 let progress = if total > 0 {
@@ -330,12 +335,21 @@ impl Voice {
                 } else {
                     0.0
                 };
+                let finished = total > 0 && done >= total;
                 self.bar.update(cx, |bar, cx| {
-                    bar.set_getting_language(name, cx);
-                    bar.set_language_progress(progress, cx);
+                    if finished {
+                        bar.set_language_progress(1.0, cx);
+                        bar.show_wave(cx);
+                    } else {
+                        bar.set_getting_language(name, cx);
+                        bar.set_language_progress(progress, cx);
+                    }
                 });
             }
-            SpeechEvent::LanguageKnown(code) => self.remember_language(&code),
+            SpeechEvent::LanguageKnown(code) => {
+                self.remember_language(&code);
+                self.bar.update(cx, |bar, cx| bar.show_wave(cx));
+            }
             SpeechEvent::Finished => self.end_session(cx),
             SpeechEvent::DownloadFailed(name) => {
                 self.bar
