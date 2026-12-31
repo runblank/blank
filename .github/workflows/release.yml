@@ -138,6 +138,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Fetch the English speech pack
+        shell: bash
+        run: packaging/voice_pack.sh voice
       - name: Build Blank and the setup program
         shell: pwsh
         env:
@@ -146,7 +149,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cargo build --release --locked -p blank
           if ($LASTEXITCODE -ne 0) { throw "Blank did not build." }
-          & ./packaging/windows/package.ps1 -Binary target/release/blank.exe -Version $env:VERSION -Out dist
+          & ./packaging/windows/package.ps1 -Binary target/release/blank.exe -Version $env:VERSION -Out dist -Voice voice/en-ru-uk.tzf
           $setup = "dist/Blank-$($env:VERSION)-windows-x64-setup.exe"
           if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "No setup program at $setup" }
           Get-Item -LiteralPath $setup | Format-List Name, Length
