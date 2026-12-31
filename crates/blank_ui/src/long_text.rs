@@ -470,21 +470,29 @@ impl LongTextInput {
         let Some(mut run) = self.spoken else {
             return;
         };
-        let old_end = run.end;
-        let delta = new_len as isize - (range.end - range.start) as isize;
-        let map = |offset: usize| -> usize {
-            if offset <= range.start {
-                offset
-            } else if offset >= range.end {
-                (offset as isize + delta).max(0) as usize
-            } else {
-                range.start + new_len
+        if range.start == range.end {
+            let pos = range.start;
+            if pos <= run.start {
+                run.start += new_len;
+                run.settled_end += new_len;
+                run.end += new_len;
+            } else if pos < run.end {
+                run.end += new_len;
+                if pos <= run.settled_end {
+                    run.settled_end += new_len;
+                }
             }
-        };
-        if range.start == range.end && range.start == old_end && new_len > 0 {
-            run.end = old_end + new_len;
-            run.settled_end = run.end;
         } else {
+            let delta = new_len as isize - (range.end - range.start) as isize;
+            let map = |offset: usize| -> usize {
+                if offset <= range.start {
+                    offset
+                } else if offset >= range.end {
+                    (offset as isize + delta).max(0) as usize
+                } else {
+                    range.start + new_len
+                }
+            };
             run.start = map(run.start);
             run.settled_end = map(run.settled_end);
             run.end = map(run.end);
@@ -791,7 +799,10 @@ impl LongTextInput {
             return;
         }
         self.keep_caret_on(cx);
-        if self.spoken.is_some_and(|run| run.end > run.settled_end) {
+        if self
+            .spoken
+            .is_some_and(|run| run.end > run.settled_end || run.end == run.start)
+        {
             self.take_spoken(cx);
             cx.emit(LongTextInputEvent::Cancelled);
             cx.notify();
