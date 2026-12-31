@@ -3532,6 +3532,7 @@ impl BlankWindow {
             }
             BarEvent::StopSpeaking => {
                 self.voice.update(cx, |voice, cx| voice.stop(cx));
+                self.focus_bar_field(window, cx);
                 return;
             }
             BarEvent::DiscardSpoken => {
@@ -3540,6 +3541,7 @@ impl BlankWindow {
             }
             BarEvent::TryAgain => {
                 self.voice.update(cx, |voice, cx| voice.retry(cx));
+                self.focus_bar_field(window, cx);
                 return;
             }
             BarEvent::OpenMicrophoneSettings => {
