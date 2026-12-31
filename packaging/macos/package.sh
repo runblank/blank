@@ -8,6 +8,7 @@ repo_root="$(cd "$script_dir/../.." && pwd)"
 notice="$repo_root/NOTICE.md"
 icon_license="$repo_root/crates/blank_ui/assets/icons/LICENSE-lucide.txt"
 template="$script_dir/Info.plist.template"
+entitlements="$script_dir/Blank.entitlements"
 icon_source="$repo_root/crates/blank/assets/brand/icon_512x512.png"
 
 fail() {
@@ -68,6 +69,7 @@ case "$description" in
 esac
 
 [ -f "$template" ] || fail "The Info.plist template is missing: $template"
+[ -f "$entitlements" ] || fail "The entitlements file is missing: $entitlements"
 [ -f "$icon_source" ] || fail "The app icon is missing: $icon_source"
 [ -f "$notice" ] || fail "The notice file is missing: $notice"
 [ -f "$icon_license" ] || fail "The Lucide licence is missing: $icon_license"
@@ -141,7 +143,7 @@ cp -p "$notice" "$app/Contents/Resources/NOTICE.md" || fail "Could not copy the 
 cp -p "$icon_license" "$app/Contents/Resources/LICENSE-lucide.txt" || fail "Could not copy the Lucide licence."
 
 if [ -n "$identity" ]; then
-	codesign --force --sign "$identity" --options runtime --timestamp "$app" || fail "Could not sign the app."
+	codesign --force --sign "$identity" --options runtime --entitlements "$entitlements" --timestamp "$app" || fail "Could not sign the app."
 else
 	codesign --force --sign - "$app" || fail "Could not sign the app."
 fi
