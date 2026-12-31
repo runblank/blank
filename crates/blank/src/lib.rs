@@ -60,6 +60,7 @@ pub mod today;
 pub mod tour;
 pub mod update;
 pub mod upgrade;
+pub mod voice_pill;
 pub mod week_view;
 
 use std::path::PathBuf;
