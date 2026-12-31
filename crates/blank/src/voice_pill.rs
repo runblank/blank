@@ -144,9 +144,7 @@ impl VoicePill {
     fn wave_moves(&self) -> bool {
         matches!(
             self.state,
-            VoicePillState::Listening
-                | VoicePillState::GettingLanguage { .. }
-                | VoicePillState::Stopping
+            VoicePillState::Listening | VoicePillState::GettingLanguage { .. }
         )
     }
 
