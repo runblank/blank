@@ -3,12 +3,15 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, TryRecvError},
+    },
     time::{Duration, Instant},
 };
 
-use blank_mic::Mic;
-use blank_speech::Listener;
+use blank_mic::{Event as MicEvent, Mic, Problem};
+use blank_speech::{Event as SpeechEvent, Listener};
 use gpui::{Context, Entity, EventEmitter, Task, Window};
 
 use crate::bar::Bar;
@@ -43,7 +46,7 @@ pub struct Voice {
     generation: u64,
     phase: Phase,
     mic: Option<Mic>,
-    mic_rx: Option<std::sync::mpsc::Receiver<(u64, blank_mic::Event)>>,
+    mic_rx: Option<Receiver<(u64, MicEvent)>>,
     listener: Option<Arc<Listener>>,
     folder: Option<PathBuf>,
     started_at: Option<Instant>,
@@ -73,6 +76,317 @@ impl Voice {
     /// Whether the words in the bar are waiting to be sent after the last words arrive.
     pub fn is_awaiting_send(&self) -> bool {
         self.phase == Phase::AwaitingSend
+    }
+
+    /// Starts the microphone and the speech engine together, with the hints to listen for.
+    pub fn start(&mut self, window: &mut Window, hints: Vec<String>, cx: &mut Context<Self>) {
+        if self.is_busy() {
+            return;
+        }
+        self.tasks.clear();
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
+        let folder = crate::store::voice_folder();
+        let last_language = folder
+            .as_ref()
+            .and_then(|folder| read_last_language(folder));
+        let folder = folder.unwrap_or_else(|| std::env::temp_dir().join("blank-voice"));
+        let hints = clean_hints(hints);
+        self.folder = Some(folder.clone());
+
+        self.bar.update(cx, |bar, cx| {
+            bar.start_spoken(cx);
+            bar.set_listening(true, cx);
+        });
+
+        let (tx, rx) = mpsc::channel();
+        let mic = Mic::start(move |event| {
+            let _ = tx.send((generation, event));
+        });
+        self.mic = Some(mic);
+        self.mic_rx = Some(rx);
+
+        let listener = Arc::new(Listener::start(folder, hints, last_language));
+        self.listener = Some(listener.clone());
+        self.started_at = Some(Instant::now());
+        self.phase = Phase::Listening;
+
+        let speech = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let Some(event) = listener.recv().await else {
+                    let _ = this.update(cx, |voice, cx| voice.speech_gone(generation, cx));
+                    break;
+                };
+                let keep = this
+                    .update(cx, |voice, cx| {
+                        voice.speech(generation, event, cx);
+                        voice.generation == generation
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        });
+        let poll = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let keep = this
+                    .update(cx, |voice, cx| voice.poll_mic(generation, cx))
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        });
+        self.tasks.push(speech);
+        self.tasks.push(poll);
+        cx.notify();
+    }
+
+    /// Closes the microphone now and lets the last words arrive into the bar.
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        if self.phase != Phase::Listening {
+            return;
+        }
+        self.phase = Phase::Stopping;
+        self.mic.take();
+        if let Some(listener) = &self.listener {
+            listener.finish();
+        }
+        self.bar.update(cx, |bar, cx| bar.set_stopping(cx));
+        cx.notify();
+    }
+
+    /// Closes the microphone, throws the listening away and takes the spoken words out.
+    pub fn discard(&mut self, cx: &mut Context<Self>) {
+        self.generation = self.generation.wrapping_add(1);
+        self.phase = Phase::Idle;
+        self.mic.take();
+        if let Some(listener) = self.listener.take() {
+            listener.throw_away();
+        }
+        self.mic_rx.take();
+        self.started_at = None;
+        self.tasks.clear();
+        self.bar.update(cx, |bar, cx| {
+            bar.take_spoken(cx);
+            bar.set_listening(false, cx);
+        });
+        cx.notify();
+    }
+
+    /// Ends a listening without touching the words in the bar.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        if !self.is_busy() {
+            return;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.phase = Phase::Idle;
+        self.mic.take();
+        if let Some(listener) = self.listener.take() {
+            listener.throw_away();
+        }
+        self.mic_rx.take();
+        self.started_at = None;
+        self.tasks.clear();
+        self.bar.update(cx, |bar, cx| {
+            bar.end_spoken(cx);
+            bar.hide_voice(cx);
+        });
+        cx.notify();
+    }
+
+    /// Closes the microphone and sends the words once the last words have arrived.
+    pub fn send_when_done(&mut self, cx: &mut Context<Self>) {
+        match self.phase {
+            Phase::Listening => {
+                self.phase = Phase::AwaitingSend;
+                self.mic.take();
+                if let Some(listener) = &self.listener {
+                    listener.finish();
+                }
+                self.bar.update(cx, |bar, cx| bar.set_stopping(cx));
+                cx.notify();
+            }
+            Phase::Stopping => {
+                if let Some(listener) = &self.listener {
+                    listener.finish();
+                }
+                self.phase = Phase::AwaitingSend;
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    /// Tries a failed language pack download again.
+    pub fn retry(&mut self, _cx: &mut Context<Self>) {
+        if let Some(listener) = &self.listener {
+            listener.retry();
+        }
+    }
+
+    /// Opens the computer's microphone privacy settings.
+    pub fn open_settings(&mut self, _cx: &mut Context<Self>) {
+        blank_mic::open_privacy_page();
+    }
+
+    fn poll_mic(&mut self, generation: u64, cx: &mut Context<Self>) -> bool {
+        if self.generation != generation {
+            return false;
+        }
+        let mut events = Vec::new();
+        let mut gone = false;
+        if let Some(rx) = &self.mic_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok((at, event)) if at == generation => events.push(event),
+                    Ok(_) => {}
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        gone = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for event in events {
+            match event {
+                MicEvent::Sound(sound) => {
+                    if self.phase == Phase::Listening {
+                        if let Some(listener) = &self.listener {
+                            listener.sound(&sound.samples);
+                        }
+                        self.bar
+                            .update(cx, |bar, cx| bar.set_level(sound.level, cx));
+                    }
+                }
+                MicEvent::Problem(problem) => self.mic_problem(problem, cx),
+            }
+        }
+        if self.generation != generation || gone {
+            return false;
+        }
+        if self.phase == Phase::Listening
+            && self
+                .started_at
+                .is_some_and(|started| started.elapsed() >= LISTENING_LIMIT)
+        {
+            self.stop(cx);
+            return false;
+        }
+        true
+    }
+
+    fn mic_problem(&mut self, problem: Problem, cx: &mut Context<Self>) {
+        match problem {
+            Problem::Refused | Problem::NoMicrophone => {
+                tracing::warn!(
+                    reason = match problem {
+                        Problem::Refused => "refused",
+                        _ => "missing",
+                    },
+                    "the microphone is not available"
+                );
+                self.generation = self.generation.wrapping_add(1);
+                self.phase = Phase::Idle;
+                self.mic.take();
+                if let Some(listener) = self.listener.take() {
+                    listener.throw_away();
+                }
+                self.mic_rx.take();
+                self.started_at = None;
+                self.bar.update(cx, |bar, cx| {
+                    bar.set_listening(false, cx);
+                    bar.show_microphone_off(cx);
+                });
+                cx.notify();
+            }
+            Problem::Other => {
+                tracing::warn!("the microphone stopped working");
+                self.stop(cx);
+            }
+        }
+    }
+
+    fn speech(&mut self, generation: u64, event: SpeechEvent, cx: &mut Context<Self>) {
+        if generation != self.generation {
+            return;
+        }
+        match event {
+            SpeechEvent::Words { settled, unsettled } => {
+                self.bar
+                    .update(cx, |bar, cx| bar.set_spoken(&settled, &unsettled, cx));
+            }
+            SpeechEvent::StartOver => {
+                self.bar.update(cx, |bar, cx| bar.clear_spoken(cx));
+            }
+            SpeechEvent::GettingLanguage { name, done, total } => {
+                let progress = if total > 0 {
+                    done as f32 / total as f32
+                } else {
+                    0.0
+                };
+                self.bar.update(cx, |bar, cx| {
+                    bar.set_getting_language(name, cx);
+                    bar.set_language_progress(progress, cx);
+                });
+            }
+            SpeechEvent::LanguageKnown(code) => self.remember_language(&code),
+            SpeechEvent::Finished => self.end_session(cx),
+            SpeechEvent::DownloadFailed(name) => {
+                self.bar
+                    .update(cx, |bar, cx| bar.show_download_failed(name, cx));
+            }
+            SpeechEvent::Failed(message) => {
+                tracing::warn!(%message, "the listening failed");
+                self.end_session(cx);
+            }
+        }
+    }
+
+    fn speech_gone(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if generation != self.generation {
+            return;
+        }
+        tracing::warn!("the speech listener ended without finishing");
+        self.end_session(cx);
+    }
+
+    fn end_session(&mut self, cx: &mut Context<Self>) {
+        let phase = std::mem::replace(&mut self.phase, Phase::Idle);
+        self.generation = self.generation.wrapping_add(1);
+        self.mic.take();
+        self.listener.take();
+        self.mic_rx.take();
+        self.started_at = None;
+        let mut send = None;
+        self.bar.update(cx, |bar, cx| {
+            bar.end_spoken(cx);
+            if phase == Phase::AwaitingSend {
+                let text = bar.text(cx);
+                if !text.trim().is_empty() {
+                    send = Some(text);
+                }
+            }
+            bar.hide_voice(cx);
+        });
+        if let Some(text) = send {
+            cx.emit(VoiceEvent::Send(text));
+        }
+        cx.notify();
+    }
+
+    fn remember_language(&self, code: &str) {
+        let Some(folder) = &self.folder else {
+            return;
+        };
+        if let Err(error) = write_last_language(folder, code) {
+            tracing::warn!(%error, "the speech language could not be remembered");
+        }
     }
 }
 
