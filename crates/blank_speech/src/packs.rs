@@ -1,10 +1,12 @@
 //! The language packs TinyASR reads, where they come from, and which pack serves each language.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
 
 use blank_editors::fetch::{DownloadRequest, FetchOutcome, HostRule, download_file};
 use flate2::read::GzDecoder;
@@ -214,10 +216,35 @@ impl Drop for Temp {
     }
 }
 
+/// One download of a pack that other callers for the same pack can wait on.
+struct PackDownload {
+    state: Mutex<DownloadState>,
+    wake: Condvar,
+}
+
+struct DownloadState {
+    done: u64,
+    total: u64,
+    outcome: Option<Result<(), FetchOutcome>>,
+}
+
+/// The downloads under way, by the unpacked file each one writes.
+fn downloads() -> &'static Mutex<HashMap<PathBuf, Arc<PackDownload>>> {
+    static DOWNLOADS: OnceLock<Mutex<HashMap<PathBuf, Arc<PackDownload>>>> = OnceLock::new();
+    DOWNLOADS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Make sure `pack` is unpacked in `folder`, downloading it if needed.
 ///
-/// A failed or cancelled attempt leaves nothing behind. `progress` receives bytes
-/// done and bytes in all.
+/// Only one download per pack runs at a time; another caller waits for it and then finds
+/// the unpacked file, stopping at once if its own `cancel` is set. A failed or cancelled
+/// attempt leaves nothing behind. `progress` receives bytes done and bytes in all.
 pub fn ensure_pack(
     folder: &Path,
     pack: &Pack,
@@ -228,6 +255,79 @@ pub fn ensure_pack(
         return Ok(path);
     }
     let final_path = unpacked_path(folder, pack);
+    'wait: loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(FetchOutcome::Cancelled);
+        }
+        if let Some(path) = pack_path(folder, pack) {
+            return Ok(path);
+        }
+        let (slot, owner) = {
+            let mut under_way = lock(downloads());
+            match under_way.get(&final_path) {
+                Some(slot) => (slot.clone(), false),
+                None => {
+                    let slot = Arc::new(PackDownload {
+                        state: Mutex::new(DownloadState {
+                            done: 0,
+                            total: pack.size,
+                            outcome: None,
+                        }),
+                        wake: Condvar::new(),
+                    });
+                    under_way.insert(final_path.clone(), slot.clone());
+                    (slot, true)
+                }
+            }
+        };
+        if owner {
+            let result = download_pack(folder, pack, &final_path, &slot, cancel, progress);
+            {
+                let mut state = lock(&slot.state);
+                state.outcome = Some(result.clone());
+                slot.wake.notify_all();
+            }
+            {
+                let mut under_way = lock(downloads());
+                if under_way
+                    .get(&final_path)
+                    .is_some_and(|held| Arc::ptr_eq(held, &slot))
+                {
+                    under_way.remove(&final_path);
+                }
+            }
+            return result.map(|()| final_path);
+        }
+        let mut state = lock(&slot.state);
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(FetchOutcome::Cancelled);
+            }
+            if let Some(outcome) = state.outcome.clone() {
+                match outcome {
+                    Ok(()) => return Ok(final_path),
+                    Err(FetchOutcome::Cancelled) => continue 'wait,
+                    Err(other) => return Err(other),
+                }
+            }
+            progress(state.done, state.total);
+            let (next, _) = slot
+                .wake
+                .wait_timeout(state, Duration::from_millis(20))
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state = next;
+        }
+    }
+}
+
+fn download_pack(
+    folder: &Path,
+    pack: &Pack,
+    final_path: &Path,
+    slot: &PackDownload,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(), FetchOutcome> {
     if cancel.load(Ordering::Relaxed) {
         return Err(FetchOutcome::Cancelled);
     }
@@ -248,14 +348,22 @@ pub fn ensure_pack(
         sha256: &pack.sha256,
         limit: MAX_PACK_BYTES,
     };
-    if let Err(outcome) = download_file(&rule, &request, progress, cancel) {
+    let mut report = |done: u64, total: u64| {
+        {
+            let mut state = lock(&slot.state);
+            state.done = done;
+            state.total = total;
+        }
+        slot.wake.notify_all();
+        progress(done, total);
+    };
+    if let Err(outcome) = download_file(&rule, &request, &mut report, cancel) {
         let _ = fs::remove_file(&gz_path);
         return Err(outcome);
     }
-    let result = unpack(&gz_path, &final_path, cancel);
+    let result = unpack(&gz_path, final_path, cancel);
     let _ = fs::remove_file(&gz_path);
-    result?;
-    Ok(final_path)
+    result
 }
 
 fn unpack(gz_path: &Path, final_path: &Path, cancel: &AtomicBool) -> Result<(), FetchOutcome> {
