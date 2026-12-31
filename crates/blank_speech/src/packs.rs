@@ -81,6 +81,25 @@ pub fn normalize_code(code: &str) -> Option<&'static str> {
     None
 }
 
+/// The name of the file in the voice folder that keeps the chosen language.
+pub const LANGUAGE_FILE: &str = "language";
+
+/// The language code kept in `folder`. With no file, an empty file, or a word the pack
+/// list does not know, the language is English.
+pub fn read_language(folder: &Path) -> &'static str {
+    let Ok(text) = fs::read_to_string(folder.join(LANGUAGE_FILE)) else {
+        return "en";
+    };
+    normalize_code(&text).unwrap_or("en")
+}
+
+/// Keeps `code` as the chosen language in `folder`. Makes the folder when it is not there yet.
+pub fn write_language(folder: &Path, code: &str) -> std::io::Result<()> {
+    let code = normalize_code(code).unwrap_or("en");
+    fs::create_dir_all(folder)?;
+    fs::write(folder.join(LANGUAGE_FILE), format!("{code}\n"))
+}
+
 /// The English name of a language code.
 pub fn language_name(code: &str) -> Option<&'static str> {
     let code = normalize_code(code)?;
@@ -272,4 +291,35 @@ fn unpack(gz_path: &Path, final_path: &Path, cancel: &AtomicBool) -> Result<(), 
     fs::rename(&temp_path, final_path).map_err(|_| FetchOutcome::WriteFailed)?;
     std::mem::forget(temp);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
+
+    #[test]
+    fn the_language_file_falls_back_to_english() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "blank_speech_language_{}_{nanos}",
+            std::process::id()
+        ));
+        let no_file = root.join("no-file");
+        assert_eq!(read_language(&no_file), "en");
+
+        let unknown = root.join("unknown");
+        fs::create_dir_all(&unknown).unwrap();
+        fs::write(unknown.join(LANGUAGE_FILE), "Klingon\n").unwrap();
+        assert_eq!(read_language(&unknown), "en");
+
+        let tamil = root.join("tamil");
+        write_language(&tamil, "ta").unwrap();
+        assert_eq!(read_language(&tamil), "ta");
+        let _ = fs::remove_dir_all(&root);
+    }
 }
