@@ -84,6 +84,10 @@ pub struct PickList {
     disabled: bool,
     loading: bool,
     searchable: bool,
+    /// Whether the search line narrows the choices here, without help from the caller.
+    filters: bool,
+    /// The search text the choices are narrowed by, in lower case.
+    filter: String,
     size: PickListSize,
     open: bool,
     highlighted: Option<usize>,
@@ -108,6 +112,14 @@ impl PickList {
             cx.subscribe_in(&search, window, |this, _, event, window, cx| match event {
                 TextInputEvent::Changed => {
                     let text = this.search.read(cx).text().to_string();
+                    if this.filters {
+                        this.filter = text.trim().to_lowercase();
+                        if this.open {
+                            let row = this.starting_highlight(cx);
+                            this.set_highlight(row);
+                        }
+                        cx.notify();
+                    }
                     cx.emit(PickListEvent::SearchChanged(text));
                 }
                 TextInputEvent::Submitted(_) => {
@@ -149,6 +161,8 @@ impl PickList {
             disabled: false,
             loading: false,
             searchable: false,
+            filters: false,
+            filter: String::new(),
             size: PickListSize::Regular,
             open: false,
             highlighted: None,
@@ -207,9 +221,17 @@ impl PickList {
         self
     }
 
-    /// Builder: whether the open list has a search line on top.
+    /// Builder: whether the open list has a search line on top. The caller answers what is
+    /// typed there by giving new choices.
     pub fn with_search(mut self, searchable: bool) -> Self {
         self.searchable = searchable;
+        self
+    }
+
+    /// Builder: puts a search line on top that narrows the given choices by itself.
+    pub fn with_filter(mut self) -> Self {
+        self.searchable = true;
+        self.filters = true;
         self
     }
 
@@ -299,6 +321,7 @@ impl PickList {
             self.menu.skip_next_appear();
         }
         self.open = true;
+        self.filter.clear();
         let row = self.initial_highlight();
         self.set_highlight(row);
         if self.searchable {
@@ -327,20 +350,40 @@ impl PickList {
         if self.loading {
             return vec![Row::Quiet("Loading")];
         }
-        if self.choices.is_empty() {
+        let shown = self.shown_choices();
+        if shown.is_empty() {
             return vec![Row::Quiet("Nothing found")];
         }
-        let mut rows = Vec::with_capacity(self.choices.len() + 1);
+        let mut rows = Vec::with_capacity(shown.len() + 1);
         if self.none_label.is_some() {
             rows.push(Row::NoneChoice);
         }
-        rows.extend((0..self.choices.len()).map(Row::Choice));
+        rows.extend(shown.into_iter().map(Row::Choice));
         rows
+    }
+
+    /// The choices the list shows, by index: all of them, or those that hold the search
+    /// text, with the ones that begin with it first.
+    fn shown_choices(&self) -> Vec<usize> {
+        if self.filter.is_empty() {
+            return (0..self.choices.len()).collect();
+        }
+        let (mut begin, mut hold) = (Vec::new(), Vec::new());
+        for (index, choice) in self.choices.iter().enumerate() {
+            let label = choice.label.to_lowercase();
+            if label.starts_with(&self.filter) {
+                begin.push(index);
+            } else if label.contains(&self.filter) {
+                hold.push(index);
+            }
+        }
+        begin.append(&mut hold);
+        begin
     }
 
     /// Whether the rows can be picked and moved between.
     fn has_rows(&self) -> bool {
-        !self.loading && !self.choices.is_empty()
+        !self.loading && !self.shown_choices().is_empty()
     }
 
     /// The row the keys start on when the choices change: the first real choice while
