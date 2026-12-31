@@ -350,14 +350,14 @@ impl Voice {
                 self.remember_language(&code);
                 self.bar.update(cx, |bar, cx| bar.show_wave(cx));
             }
-            SpeechEvent::Finished => self.end_session(cx),
+            SpeechEvent::Finished => self.end_session(cx, true),
             SpeechEvent::DownloadFailed(name) => {
                 self.bar
                     .update(cx, |bar, cx| bar.show_download_failed(name, cx));
             }
             SpeechEvent::Failed(message) => {
                 tracing::warn!(%message, "the listening failed");
-                self.end_session(cx);
+                self.end_session(cx, false);
             }
         }
     }
@@ -367,10 +367,10 @@ impl Voice {
             return;
         }
         tracing::warn!("the speech listener ended without finishing");
-        self.end_session(cx);
+        self.end_session(cx, false);
     }
 
-    fn end_session(&mut self, cx: &mut Context<Self>) {
+    fn end_session(&mut self, cx: &mut Context<Self>, may_send: bool) {
         let phase = std::mem::replace(&mut self.phase, Phase::Idle);
         self.generation = self.generation.wrapping_add(1);
         self.mic.take();
@@ -380,7 +380,7 @@ impl Voice {
         let mut send = None;
         self.bar.update(cx, |bar, cx| {
             bar.end_spoken(cx);
-            if phase == Phase::AwaitingSend {
+            if may_send && phase == Phase::AwaitingSend {
                 let text = bar.text(cx);
                 if !text.trim().is_empty() {
                     send = Some(text);
