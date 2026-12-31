@@ -65,7 +65,10 @@ release_mac() {
   if [ "$has_arm64" -ne 1 ] || [ "$has_x86_64" -ne 1 ]; then
     fail "The built program is not for both Mac chips (lipo found: ${archs:-none})."
   fi
+  mkdir -p "$work/voice"
+  bash "$here/voice_pack.sh" "$work/voice" || fail "Could not fetch the English speech pack."
   bash "$here/macos/package.sh" --binary "$binary" --version "$version" --out "$work/out" \
+    --voice "$work/voice/en-ru-uk.tzf" \
     --sign "$identity" --notary-key "$notary_key" --notary-key-id "$notary_key_id" --notary-issuer "$notary_issuer"
   dmg="$work/out/Blank-$version-mac.dmg"
   zip="$work/out/Blank-$version-mac.zip"

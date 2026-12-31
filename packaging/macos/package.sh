@@ -17,7 +17,7 @@ fail() {
 }
 
 usage() {
-	echo "Usage: packaging/macos/package.sh --binary <blank> --version <version> --out <folder>" >&2
+	echo "Usage: packaging/macos/package.sh --binary <blank> --version <version> --out <folder> --voice <file>" >&2
 	echo "    [--sign <signing identity>]" >&2
 	echo "    [--notary-key <.p8 file> --notary-key-id <id> --notary-issuer <id>]" >&2
 }
@@ -25,6 +25,7 @@ usage() {
 binary=""
 version=""
 out=""
+voice=""
 identity=""
 notary_key=""
 notary_key_id=""
@@ -32,12 +33,13 @@ notary_issuer=""
 
 while [ "$#" -gt 0 ]; do
 	case "$1" in
-		--binary | --version | --out | --sign | --notary-key | --notary-key-id | --notary-issuer)
+		--binary | --version | --out | --voice | --sign | --notary-key | --notary-key-id | --notary-issuer)
 			[ "$#" -ge 2 ] && [ -n "$2" ] || fail "Missing value for $1."
 			case "$1" in
 				--binary) binary="$2" ;;
 				--version) version="$2" ;;
 				--out) out="$2" ;;
+				--voice) voice="$2" ;;
 				--sign) identity="$2" ;;
 				--notary-key) notary_key="$2" ;;
 				--notary-key-id) notary_key_id="$2" ;;
@@ -56,12 +58,15 @@ done
 [ -n "$binary" ] || fail "Missing --binary."
 [ -n "$version" ] || fail "Missing --version."
 [ -n "$out" ] || fail "Missing --out."
+[ -n "$voice" ] || fail "Missing --voice."
 case "$version" in
 	*/* | *$'\n'*) fail "The version may not contain a slash or a line break." ;;
 esac
 
 [ -f "$binary" ] || fail "The program does not exist: $binary"
 [ -r "$binary" ] || fail "The program cannot be read: $binary"
+[ -f "$voice" ] || fail "The voice pack does not exist: $voice"
+[ -r "$voice" ] || fail "The voice pack cannot be read: $voice"
 description="$(file -b "$binary" 2>/dev/null || true)"
 case "$description" in
 	*Mach-O*executable*) ;;
@@ -139,6 +144,8 @@ make_icon 256 icon_256x256.png
 make_icon 512 icon_256x256@2x.png
 make_icon 512 icon_512x512.png
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns" || fail "Could not make the app icon."
+mkdir -p "$app/Contents/Resources/voice" || fail "Could not make the voice folder."
+cp -p "$voice" "$app/Contents/Resources/voice/$(basename "$voice")" || fail "Could not copy the voice pack."
 cp -p "$notice" "$app/Contents/Resources/NOTICE.md" || fail "Could not copy the notice file."
 cp -p "$icon_license" "$app/Contents/Resources/LICENSE-lucide.txt" || fail "Could not copy the Lucide licence."
 
