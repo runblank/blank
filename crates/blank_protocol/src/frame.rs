@@ -323,6 +323,7 @@ mod tests {
                 },
             ],
             thread: None,
+            spoken: true,
         };
         let said = Frame::call::<call::Say>(9, &ask).unwrap();
         assert_eq!(
@@ -335,10 +336,11 @@ mod tests {
                     {"kind": "sheet", "at": {"kind": "customer", "key": "7"}},
                 ],
                 "thread": null,
+                "spoken": true,
             }})
         );
         let read: Ask =
             serde_json::from_value(json!({"request": "request-0002", "text": "Hello"})).unwrap();
-        assert!(read.context.is_empty() && read.thread.is_none());
+        assert!(read.context.is_empty() && read.thread.is_none() && !read.spoken);
     }
 }

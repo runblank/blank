@@ -170,6 +170,7 @@ async fn one_turn(
             text: invocation.words.clone(),
             context: Vec::new(),
             thread: invocation.conversation,
+            spoken: false,
         })
         .await?;
     println!("asked: turn {}, conversation {}", asked.turn, asked.thread);

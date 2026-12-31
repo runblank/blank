@@ -2797,6 +2797,7 @@ impl Store {
             text,
             context,
             thread,
+            spoken: false,
         };
         let asked = async move {
             let mut ask = ask;

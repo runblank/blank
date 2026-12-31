@@ -370,6 +370,9 @@ pub struct Ask {
     /// The thread to go on in. `None` starts a new one.
     #[serde(default)]
     pub thread: Option<i64>,
+    /// Whether the person spoke the words rather than typed them. Missing reads as no.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spoken: bool,
 }
 
 /// The turn a request became. It is stored and waits; how it goes is told in `status`.
