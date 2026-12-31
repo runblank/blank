@@ -496,7 +496,14 @@ impl<'m> Session<'m> {
         let prev = core::mem::take(&mut self.open);
         // the left context's own words are dropped
         let o0 = self.open0 as f64 / SR as f64 - 0.02;
-        let mut open: Vec<W> = all.into_iter().filter(|w| w.t >= o0).collect();
+        let mut open: Vec<W> = all
+            .into_iter()
+            .filter(|w| {
+                w.t >= o0
+                    || (w.t >= o0 - 0.25
+                        && !self.last_frozen.iter().any(|(_, text)| *text == norm(&w.w)))
+            })
+            .collect();
         // a re-decode never takes away words that two in a row wrote: if it wrote fewer words than the last one, those
         // before its first word stay. A word only one of them wrote goes: over the first moments of a sound the model
         // often guesses words nobody said, and the next re-decode, hearing more, writes others. One that writes nothing at
