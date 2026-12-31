@@ -192,11 +192,15 @@ fn name_word(name: &str) -> String {
     }
 }
 
+/// Told right before the person's words when they spoke them instead of typing.
+const SPOKEN: &str = "The person said this out loud and it was written down by a computer. A name may be misspelled: match it to the names in the workspace. If a time looks wrong, say which time you used.";
+
 /// What an AI is told before the person's words for the turn with this id: the day, the
 /// time and the time zone the workspace's database is on now, then what waits on Today at
 /// that moment, then who the AI works for, then what the person was looking at when they
 /// typed `context`. The first three lines are always there; the lines after them are absent
-/// when the person was looking at nothing in particular.
+/// when the person was looking at nothing in particular. When `spoken`, a line about
+/// spoken words comes last, right before the person's words.
 pub(crate) async fn write(
     db: &Database,
     context: &str,
@@ -204,6 +208,7 @@ pub(crate) async fn write(
     workspace: Option<&Path>,
     machine: bool,
     setup: Option<(i64, i64)>,
+    spoken: bool,
 ) -> anyhow::Result<String> {
     let now = db
         .now()
@@ -222,11 +227,16 @@ pub(crate) async fn write(
         format!("You work for {}.", db.person())
     };
     let lines = format!("{first}\n{second}\n{third}");
+    let note = if spoken {
+        format!("\n{SPOKEN}")
+    } else {
+        String::new()
+    };
     let Ok(items) = serde_json::from_str::<Vec<ContextItem>>(context) else {
-        return Ok(lines);
+        return Ok(format!("{lines}{note}"));
     };
     if items.is_empty() {
-        return Ok(lines);
+        return Ok(format!("{lines}{note}"));
     }
 
     let mut incomplete = false;
@@ -385,9 +395,9 @@ pub(crate) async fn write(
     }
     let looking = render(&found);
     if looking.is_empty() {
-        Ok(lines)
+        Ok(format!("{lines}{note}"))
     } else {
-        Ok(format!("{lines}\n{looking}"))
+        Ok(format!("{lines}\n{looking}{note}"))
     }
 }
 

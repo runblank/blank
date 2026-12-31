@@ -15,7 +15,8 @@ type TurnDbRow = (
 );
 
 /// A turn that was taken to be run, as `claim_turn` reads it: the turn, then what the
-/// person said, the context, the thread's AI and the AI's name for the thread.
+/// person said, the context, whether they spoke it, the thread's AI and the AI's name for
+/// the thread.
 type WorkDbRow = (
     i64,
     i64,
@@ -26,6 +27,7 @@ type WorkDbRow = (
     Option<String>,
     String,
     String,
+    bool,
     String,
     Option<String>,
     String,
@@ -65,6 +67,8 @@ pub struct NewTurn {
     pub said: String,
     /// What the person was looking at, as JSON text (a list).
     pub context: String,
+    /// Whether the person spoke the words rather than typed them.
+    pub spoken: bool,
 }
 
 /// A turn that was taken to be run, with what the AI needs for it.
@@ -81,6 +85,8 @@ pub struct TurnWork {
     pub said: String,
     /// What the person was looking at, as JSON text (a list).
     pub context: String,
+    /// Whether the person spoke the words rather than typed them.
+    pub spoken: bool,
 }
 
 /// How a turn ended.
@@ -204,12 +210,13 @@ impl Database {
                 .context("start a thread")?,
             };
             let row: TurnDbRow = sqlx::query_as(
-                "INSERT INTO blank_core.turns (thread_id, request, said, context) VALUES ($1, $2, $3, $4::jsonb) RETURNING id, thread_id, status, activity, summary, failure, error",
+                "INSERT INTO blank_core.turns (thread_id, request, said, context, spoken) VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING id, thread_id, status, activity, summary, failure, error",
             )
             .bind(thread)
             .bind(&new.request)
             .bind(&new.said)
             .bind(&new.context)
+            .bind(new.spoken)
             .fetch_one(&mut *tx)
             .await
             .context("store the turn")?;
@@ -241,7 +248,7 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             let row: Option<WorkDbRow> = sqlx::query_as(
-                "UPDATE blank_core.turns t SET status = 'running', started_at = now() FROM blank_core.threads th WHERE th.id = t.thread_id AND (SELECT count(*) FROM blank_core.turns WHERE status = 'running') < $1 AND t.id = (SELECT c.id FROM blank_core.turns c JOIN blank_core.threads cth ON cth.id = c.thread_id WHERE c.status = 'queued' AND NOT EXISTS (SELECT 1 FROM blank_core.turns r JOIN blank_core.threads rth ON rth.id = r.thread_id WHERE r.status = 'running' AND rth.person = cth.person) ORDER BY c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED) RETURNING t.id, t.thread_id, t.status, t.activity, t.summary, t.failure, t.error, t.said, t.context::text, th.agent, th.session, th.person",
+                "UPDATE blank_core.turns t SET status = 'running', started_at = now() FROM blank_core.threads th WHERE th.id = t.thread_id AND (SELECT count(*) FROM blank_core.turns WHERE status = 'running') < $1 AND t.id = (SELECT c.id FROM blank_core.turns c JOIN blank_core.threads cth ON cth.id = c.thread_id WHERE c.status = 'queued' AND NOT EXISTS (SELECT 1 FROM blank_core.turns r JOIN blank_core.threads rth ON rth.id = r.thread_id WHERE r.status = 'running' AND rth.person = cth.person) ORDER BY c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED) RETURNING t.id, t.thread_id, t.status, t.activity, t.summary, t.failure, t.error, t.said, t.context::text, t.spoken, th.agent, th.session, th.person",
             )
             .bind(most as i64)
             .fetch_optional(db.core())
@@ -260,6 +267,7 @@ impl Database {
                 error,
                 said,
                 context,
+                spoken,
                 agent,
                 session,
                 person,
@@ -271,6 +279,7 @@ impl Database {
                 session,
                 said,
                 context,
+                spoken,
             }))
         })
     }

@@ -229,6 +229,7 @@ pub(crate) async fn say(
         agent: shared.agent(),
         said: ask.text,
         context,
+        spoken: ask.spoken,
     };
     let turn = db.add_turn(new).await.map_err(|error| {
         let reason = format!("{error:#}");
@@ -494,6 +495,7 @@ async fn run(
         session: named,
         said,
         context,
+        spoken,
     } = next;
     let started = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -571,6 +573,7 @@ async fn run(
         workspace_folder,
         shared.on_machine(),
         setup,
+        spoken,
     )
     .await
     {
