@@ -9,7 +9,6 @@ use std::thread::{self, JoinHandle};
 
 use blank_editors::fetch::FetchOutcome;
 use flate2::read::GzDecoder;
-use tinyasr::lid;
 use tinyasr::{Event as AsrEvent, Files, Models, Options, Session, Word};
 
 use crate::events::{Event, EventSender, Events};
@@ -23,15 +22,6 @@ const MAX_SAMPLES: usize = 10 * 60 * SAMPLE_RATE as usize;
 
 /// Samples pushed into the recognizer at a time (100 ms).
 const CHUNK: usize = 1600;
-
-/// The gap between language tries, in seconds.
-const LID_EVERY: f32 = 1.0;
-/// How long after the first language guess a best guess is taken, in seconds.
-const LID_LIMIT: f32 = 10.0;
-/// The probability from which a language guess is sure.
-const LID_SURE: f32 = 0.8;
-/// The most sound the language finder is given, in samples (30 s).
-const LID_MAX_SAMPLES: usize = 30 * SAMPLE_RATE as usize;
 
 struct InboxState {
     audio: Vec<f32>,
@@ -157,16 +147,9 @@ enum Stop {
     Failed(String),
 }
 
-struct LidTrying {
-    next_at: f32,
-    found_at: Option<f32>,
-    best: Option<(String, f32)>,
-}
-
 enum Live {
     Done,
     Cancelled,
-    Switch(String),
 }
 
 fn worker_threads() -> usize {
@@ -181,20 +164,6 @@ fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
         .read_to_end(&mut out)
         .map_err(|error| format!("could not read a speech asset: {error}"))?;
     Ok(out)
-}
-
-fn same_language(a: &str, b: &str) -> bool {
-    match (packs::normalize_code(a), packs::normalize_code(b)) {
-        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-        _ => a.eq_ignore_ascii_case(b),
-    }
-}
-
-fn snapshot(inbox: &Inbox, end: usize) -> Vec<f32> {
-    let state = lock(&inbox.state);
-    let end = end.min(state.audio.len());
-    let start = end.saturating_sub(LID_MAX_SAMPLES);
-    state.audio[start..end].to_vec()
 }
 
 fn obtain_pack(
@@ -357,16 +326,12 @@ impl WordsState {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_live(
     models: &Models,
     lang: &str,
     hints: &[String],
     inbox: &Inbox,
     sender: &EventSender,
-    lid: &mut lid::Model,
-    candidates: &[&str],
-    mut lid_trying: Option<LidTrying>,
 ) -> Result<Live, String> {
     let mut session = Session::new(models, lang, Options::default())?;
     if !hints.is_empty() {
@@ -407,43 +372,6 @@ fn run_live(
             processed = end;
             let events = session.push(&chunk[..count]);
             words.apply(events, sender);
-            if let Some(trying) = lid_trying.as_mut() {
-                let secs = processed as f32 / SAMPLE_RATE as f32;
-                if secs >= trying.next_at {
-                    let audio = snapshot(inbox, processed);
-                    let detected = lid.detect(&audio, candidates);
-                    if let Some((code, probability)) = &detected {
-                        trying.found_at.get_or_insert(secs);
-                        if trying
-                            .best
-                            .as_ref()
-                            .is_none_or(|(_, best_p)| *probability > *best_p)
-                        {
-                            trying.best = Some((code.clone(), *probability));
-                        }
-                    }
-                    if let Some((code, probability)) = &detected
-                        && *probability >= LID_SURE
-                    {
-                        if same_language(code, lang) {
-                            let known = packs::normalize_code(code)
-                                .unwrap_or(code.as_str())
-                                .to_string();
-                            sender.send(Event::LanguageKnown(known));
-                            lid_trying = None;
-                        } else {
-                            return Ok(Live::Switch(code.clone()));
-                        }
-                    } else if trying
-                        .found_at
-                        .is_some_and(|found| secs >= found + LID_LIMIT)
-                    {
-                        lid_trying = None;
-                    } else if let Some(trying) = lid_trying.as_mut() {
-                        trying.next_at = secs + LID_EVERY;
-                    }
-                }
-            }
         }
         if finish {
             let events = session.finish();
@@ -467,64 +395,18 @@ fn run(
         Ok(bytes) => bytes,
         Err(message) => return Stop::Failed(message),
     };
-    let lid_bytes = match gunzip(include_bytes!("../assets/tinylid.bin.gz")) {
-        Ok(bytes) => bytes,
-        Err(message) => return Stop::Failed(message),
-    };
     let threads = worker_threads();
-    let mut lid = match lid::Model::from_bytes(&lid_bytes) {
-        Ok(model) => model,
-        Err(message) => return Stop::Failed(message.to_string()),
-    };
-    if let Err(message) = lid.set_vad(&vad) {
-        return Stop::Failed(message.to_string());
-    }
-    lid.set_threads(threads);
-    let candidates = packs::all_codes();
     let path = match obtain_pack(&folder, &language, inbox, sender) {
         Ok(path) => path,
         Err(stop) => return stop,
     };
-    let mut models = match load_models(&path, &vad, threads) {
+    let models = match load_models(&path, &vad, threads) {
         Ok(models) => models,
         Err(message) => return Stop::Failed(message),
     };
-    let mut current = language;
-    let mut lid_trying: Option<LidTrying> = None;
-    loop {
-        match run_live(
-            &models,
-            &current,
-            &hints,
-            inbox,
-            sender,
-            &mut lid,
-            &candidates,
-            lid_trying.take(),
-        ) {
-            Ok(Live::Done) => return Stop::Done,
-            Ok(Live::Cancelled) => return Stop::Cancelled,
-            Ok(Live::Switch(next)) => {
-                sender.send(Event::StartOver);
-                sender.send(Event::LanguageKnown(next.clone()));
-                let same_pack = match (packs::pack_for(&current), packs::pack_for(&next)) {
-                    (Some(current), Some(next)) => current.file == next.file,
-                    _ => false,
-                };
-                if !same_pack {
-                    let path = match obtain_pack(&folder, &next, inbox, sender) {
-                        Ok(path) => path,
-                        Err(stop) => return stop,
-                    };
-                    models = match load_models(&path, &vad, threads) {
-                        Ok(loaded) => loaded,
-                        Err(message) => return Stop::Failed(message),
-                    };
-                }
-                current = next;
-                lid_trying = None;
-            }
-            Err(message) => return Stop::Failed(message),
-        }
+    match run_live(&models, &language, &hints, inbox, sender) {
+        Ok(Live::Done) => Stop::Done,
+        Ok(Live::Cancelled) => Stop::Cancelled,
+        Err(message) => Stop::Failed(message),
     }
 }

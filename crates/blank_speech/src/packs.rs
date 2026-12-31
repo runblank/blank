@@ -136,20 +136,6 @@ pub fn pack_for(code: &str) -> Option<&'static Pack> {
         .find(|pack| pack.languages.iter().any(|lang| lang.code == code))
 }
 
-/// Every language code in the pack list, once each, for the language finder.
-pub fn all_codes() -> Vec<&'static str> {
-    let mut codes: Vec<&'static str> = Vec::new();
-    for pack in packs() {
-        for lang in &pack.languages {
-            let code = lang.code.as_str();
-            if !codes.contains(&code) {
-                codes.push(code);
-            }
-        }
-    }
-    codes
-}
-
 /// Where an unpacked pack lives inside `folder`.
 pub fn unpacked_path(folder: &Path, pack: &Pack) -> PathBuf {
     let name = pack.file.strip_suffix(".gz").unwrap_or(&pack.file);
