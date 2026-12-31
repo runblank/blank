@@ -66,6 +66,7 @@ use crate::{
     tour::{Tour, TourCard, TourEvent, first_run_cards},
     update::{self, UpdateEvent, UpdatePhase, UpdateState, UpdateStatus},
     upgrade::{UpgradeEvent, UpgradeView},
+    voice::{Voice, VoiceEvent},
 };
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1440.0;
@@ -216,6 +217,8 @@ pub struct BlankWindow {
     focus_handle: FocusHandle,
     bar: Entity<Bar>,
     _bar_subscription: Subscription,
+    voice: Entity<Voice>,
+    _voice_events: Subscription,
     today: Entity<Today>,
     _today_subscription: Subscription,
     _today_decisions: Subscription,
@@ -426,6 +429,14 @@ impl BlankWindow {
         let bar_subscription = cx.subscribe_in(&bar, window, |this, _, event, window, cx| {
             this.bar_event(event, window, cx);
         });
+        let voice = cx.new(|cx| Voice::new(bar.clone(), window, cx));
+        let voice_events = cx.subscribe_in(
+            &voice,
+            window,
+            |this, _, event: &VoiceEvent, window, cx| match event {
+                VoiceEvent::Send(text) => this.send_words(text, window, cx),
+            },
+        );
         let today = cx.new(|_| Today::new(items));
         let today_subscription = cx.observe(&today, |_, _, cx| cx.notify());
         let today_decisions = cx.subscribe(&today, |this, _, event: &TodayEvent, cx| {
@@ -505,6 +516,8 @@ impl BlankWindow {
             focus_handle: cx.focus_handle(),
             bar,
             _bar_subscription: bar_subscription,
+            voice,
+            _voice_events: voice_events,
             today,
             _today_subscription: today_subscription,
             _today_decisions: today_decisions,
@@ -693,6 +706,7 @@ impl BlankWindow {
         self.tour_approved = false;
         self.first_run_preview = None;
         self.shown_step = None;
+        self.voice.update(cx, |voice, cx| voice.cancel(cx));
         if self.bar.read(cx).is_working() {
             self.bar.update(cx, |bar, cx| bar.restore(window, cx));
         }
@@ -3278,6 +3292,7 @@ impl BlankWindow {
             }
             SettingsEvent::SignOut => {
                 tracing::info!("signing out from Settings");
+                self.voice.update(cx, |voice, cx| voice.cancel(cx));
                 if let Some(store) = self.store.clone() {
                     store.update(cx, |store, cx| store.sign_out(cx));
                 }
@@ -3502,12 +3517,42 @@ impl BlankWindow {
                 self.dismiss(&Dismiss, window, cx);
                 return;
             }
-            BarEvent::StartSpeaking
-            | BarEvent::StopSpeaking
-            | BarEvent::DiscardSpoken
-            | BarEvent::TryAgain
-            | BarEvent::OpenMicrophoneSettings => return,
+            BarEvent::StartSpeaking => {
+                if !self.preview {
+                    self.voice
+                        .update(cx, |voice, cx| voice.start(window, Vec::new(), cx));
+                    self.focus_bar_field(window, cx);
+                }
+                return;
+            }
+            BarEvent::StopSpeaking => {
+                self.voice.update(cx, |voice, cx| voice.stop(cx));
+                return;
+            }
+            BarEvent::DiscardSpoken => {
+                self.voice.update(cx, |voice, cx| voice.discard(cx));
+                return;
+            }
+            BarEvent::TryAgain => {
+                self.voice.update(cx, |voice, cx| voice.retry(cx));
+                return;
+            }
+            BarEvent::OpenMicrophoneSettings => {
+                self.voice.update(cx, |voice, cx| voice.open_settings(cx));
+                return;
+            }
         };
+        if self.voice.read(cx).is_busy() {
+            if matches!(event, BarEvent::Sent(_)) {
+                self.voice.update(cx, |voice, cx| voice.send_when_done(cx));
+            }
+            return;
+        }
+        self.send_words(text, window, cx);
+    }
+
+    /// Sends the words in the bar to the AI, or shows why they could not be sent.
+    fn send_words(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if text.trim().is_empty() {
             return;
         }
@@ -5029,6 +5074,7 @@ impl BlankWindow {
             cx.propagate();
             return;
         }
+        self.voice.update(cx, |voice, cx| voice.cancel(cx));
         window.remove_window();
     }
 
