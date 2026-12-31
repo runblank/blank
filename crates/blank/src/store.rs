@@ -2776,6 +2776,7 @@ impl Store {
         &mut self,
         text: String,
         context: Vec<ContextItem>,
+        spoken: bool,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
         let Some(link) = self.link.clone() else {
@@ -2797,7 +2798,7 @@ impl Store {
             text,
             context,
             thread,
-            spoken: false,
+            spoken,
         };
         let asked = async move {
             let mut ask = ask;

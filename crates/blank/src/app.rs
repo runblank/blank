@@ -234,7 +234,7 @@ pub struct BlankWindow {
     /// Tells when the setup preview's pane changed, so the window draws it again.
     _setup_preview_observation: Subscription,
     /// The asks typed during the first run that wait to be sent, oldest first.
-    held: VecDeque<String>,
+    held: VecDeque<(String, bool)>,
     /// The words of the request this window sent last, for the first-run build screen.
     request_words: Option<String>,
     /// The answer to the last change asked for from the Ready screen.
@@ -1825,11 +1825,13 @@ impl BlankWindow {
         if !open || !ai_ready {
             return;
         }
-        let Some(words) = self.held.pop_front() else {
+        let Some((words, spoken)) = self.held.pop_front() else {
             return;
         };
         let before = attention::asking_ids(store.read(cx).today());
-        let sent = store.update(cx, |store, cx| store.say(words.clone(), Vec::new(), cx));
+        let sent = store.update(cx, |store, cx| {
+            store.say(words.clone(), Vec::new(), spoken, cx)
+        });
         match sent {
             Ok(request) => {
                 self.request = Some(request);
@@ -1838,7 +1840,7 @@ impl BlankWindow {
             }
             Err(_) => {
                 tracing::warn!("a held ask could not be sent");
-                self.held.push_front(words);
+                self.held.push_front((words, spoken));
             }
         }
     }
@@ -1935,7 +1937,9 @@ impl BlankWindow {
         self.ready_old_lines = Some(old_lines);
         self.ready_answer = None;
         self.ready_lit.clear();
-        let sent = store.update(cx, |store, cx| store.say(words.clone(), Vec::new(), cx));
+        let sent = store.update(cx, |store, cx| {
+            store.say(words.clone(), Vec::new(), false, cx)
+        });
         match sent {
             Ok(request) => {
                 self.request = Some(request);
@@ -3651,7 +3655,10 @@ impl BlankWindow {
             return Err(NOT_CONNECTED.to_string());
         };
         let before = attention::asking_ids(store.read(cx).today());
-        let sent = store.update(cx, |store, cx| store.say(text.to_string(), context, cx));
+        let spoken = self.bar.read(cx).has_spoken_words(cx);
+        let sent = store.update(cx, |store, cx| {
+            store.say(text.to_string(), context, spoken, cx)
+        });
         match sent {
             Ok(request) => {
                 self.request = Some(request);
@@ -3670,12 +3677,14 @@ impl BlankWindow {
         let open = store
             .as_ref()
             .is_some_and(|store| matches!(store.read(cx).phase(), Phase::Open));
+        let spoken = self.bar.read(cx).has_spoken_words(cx);
         self.bar.update(cx, |bar, cx| bar.set_text("", cx));
         if open {
             if let Some(store) = store {
                 let before = attention::asking_ids(store.read(cx).today());
-                let sent =
-                    store.update(cx, |store, cx| store.say(text.to_string(), Vec::new(), cx));
+                let sent = store.update(cx, |store, cx| {
+                    store.say(text.to_string(), Vec::new(), spoken, cx)
+                });
                 match sent {
                     Ok(request) => {
                         self.request = Some(request);
@@ -3684,14 +3693,14 @@ impl BlankWindow {
                     }
                     Err(_) => {
                         tracing::warn!("a first-run description could not be sent");
-                        self.held.push_back(text.to_string());
+                        self.held.push_back((text.to_string(), spoken));
                     }
                 }
             } else {
-                self.held.push_back(text.to_string());
+                self.held.push_back((text.to_string(), spoken));
             }
         } else {
-            self.held.push_back(text.to_string());
+            self.held.push_back((text.to_string(), spoken));
             tracing::info!(
                 held = self.held.len(),
                 "held an ask typed during the first run"
