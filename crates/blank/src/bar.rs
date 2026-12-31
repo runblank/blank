@@ -13,7 +13,7 @@ use gpui::{
     Subscription, Window, canvas, div, fill, point, prelude::*, px, relative, size, svg,
 };
 
-use crate::actions::{NewExcelFile, NewPdf, NewWordFile, OpenFile};
+use crate::actions::{Dismiss, NewExcelFile, NewPdf, NewWordFile, OpenFile};
 use crate::voice_pill::{VoicePill, VoicePillEvent, VoicePillState};
 
 /// The height of one line of the reply and of what was asked.
@@ -110,13 +110,15 @@ impl Bar {
             LongTextInput::new(window, cx)
                 .with_placeholder(PLACEHOLDER)
                 .submit_on_enter()
+                .escape_leaves_text()
                 .unboxed(px(FIELD_LINE_HEIGHT))
         });
-        let subscription = cx.subscribe(&field, |this, _, event, cx| match event {
-            LongTextInputEvent::Changed => cx.notify(),
-            LongTextInputEvent::Cancelled => this.field_cancelled(cx),
-            LongTextInputEvent::Submitted(text) => cx.emit(BarEvent::Sent(text.clone())),
-        });
+        let subscription =
+            cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
+                LongTextInputEvent::Changed => cx.notify(),
+                LongTextInputEvent::Cancelled => this.field_cancelled(window, cx),
+                LongTextInputEvent::Submitted(text) => cx.emit(BarEvent::Sent(text.clone())),
+            });
         let voice_pill = cx.new(|cx| VoicePill::new(window, cx));
         let voice_subscription = cx.subscribe(&voice_pill, |_this, _, event, cx| match event {
             VoicePillEvent::OpenSettings => cx.emit(BarEvent::OpenMicrophoneSettings),
@@ -168,16 +170,25 @@ impl Bar {
         }
     }
 
-    /// Escape landed in the field: close a message the pill shows, or throw away spoken words
-    /// while listening.
-    fn field_cancelled(&mut self, cx: &mut Context<Self>) {
+    /// Escape landed in the field: close a message the pill shows, throw away spoken words
+    /// while listening, or let the window handle Escape as it does elsewhere.
+    fn field_cancelled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_pill.read(cx).is_message() {
             self.voice_pill
                 .update(cx, |pill, cx| pill.set_state(VoicePillState::Hidden, cx));
-        } else if self.listening {
-            cx.emit(BarEvent::DiscardSpoken);
+            cx.notify();
+            return;
         }
-        cx.notify();
+        if self.listening {
+            self.field.update(cx, |field, cx| field.take_spoken(cx));
+            self.listening = false;
+            self.voice_pill
+                .update(cx, |pill, cx| pill.set_state(VoicePillState::Hidden, cx));
+            cx.emit(BarEvent::DiscardSpoken);
+            cx.notify();
+            return;
+        }
+        window.dispatch_action(Box::new(Dismiss), cx);
     }
 
     /// Shows the pill listening or hides it, and swaps the microphone button for a stop square.
