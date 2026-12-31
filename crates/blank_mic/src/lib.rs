@@ -3,7 +3,8 @@
 pub mod resample;
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread::{self, JoinHandle};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
 #[cfg(target_os = "macos")]
 use std::time::Duration;
 
@@ -52,10 +53,45 @@ pub enum Event {
     Problem(Problem),
 }
 
+/// Whether the microphone was told to stop, and handing events to its callback.
+struct Gate {
+    closed: Mutex<bool>,
+}
+
+impl Gate {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            closed: Mutex::new(false),
+        })
+    }
+
+    fn close(&self) {
+        *lock(&self.closed) = true;
+    }
+
+    fn is_closed(&self) -> bool {
+        *lock(&self.closed)
+    }
+
+    fn deliver(&self, on_event: &mut dyn FnMut(Event), event: Event) {
+        let closed = lock(&self.closed);
+        if *closed {
+            return;
+        }
+        on_event(event);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// A microphone that is open. Dropping it closes the microphone.
 pub struct Mic {
     stop: Option<Sender<()>>,
-    thread: Option<JoinHandle<()>>,
+    gate: Arc<Gate>,
 }
 
 impl Mic {
@@ -64,23 +100,24 @@ impl Mic {
     /// of its own.
     pub fn start(on_event: impl FnMut(Event) + Send + 'static) -> Mic {
         let (stop_tx, stop_rx) = mpsc::channel();
-        let thread = thread::spawn(move || open(stop_rx, Box::new(on_event)));
+        let gate = Gate::new();
+        let worker_gate = gate.clone();
+        thread::spawn(move || open(stop_rx, Box::new(on_event), worker_gate));
         Mic {
             stop: Some(stop_tx),
-            thread: Some(thread),
+            gate,
         }
     }
 
-    /// Closes the microphone now.
+    /// Tells the microphone to close and returns at once. No more events reach the
+    /// callback after this.
     pub fn stop(mut self) {
         self.close();
     }
 
     fn close(&mut self) {
+        self.gate.close();
         self.stop.take();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
     }
 }
 
@@ -111,12 +148,15 @@ enum Raw {
 }
 
 /// Sets the microphone up on this thread and keeps it open until asked to stop.
-fn open(stop: Receiver<()>, mut on_event: Box<dyn FnMut(Event) + Send>) {
+fn open(stop: Receiver<()>, mut on_event: Box<dyn FnMut(Event) + Send>, gate: Arc<Gate>) {
+    if gate.is_closed() {
+        return;
+    }
     #[cfg(target_os = "macos")]
     let asked = {
         let status = permission::status();
         if status == permission::RESTRICTED || status == permission::DENIED {
-            on_event(Event::Problem(Problem::Refused));
+            gate.deliver(&mut *on_event, Event::Problem(Problem::Refused));
             return;
         }
         status != permission::ALLOWED
@@ -125,17 +165,22 @@ fn open(stop: Receiver<()>, mut on_event: Box<dyn FnMut(Event) + Send>) {
     let (stream, channels, rate) = match listen(raw_tx.clone()) {
         Ok(opened) => opened,
         Err(problem) => {
-            on_event(Event::Problem(problem));
+            gate.deliver(&mut *on_event, Event::Problem(problem));
             return;
         }
     };
     drop(raw_tx);
-    #[cfg(target_os = "macos")]
-    if asked && !wait_for_answer(&stop, &mut on_event) {
+    if gate.is_closed() {
         drop(stream);
         return;
     }
-    let worker = thread::spawn(move || process(raw_rx, channels, rate, on_event));
+    #[cfg(target_os = "macos")]
+    if asked && !wait_for_answer(&stop, &mut on_event, &gate) {
+        drop(stream);
+        return;
+    }
+    let worker_gate = gate.clone();
+    let worker = thread::spawn(move || process(raw_rx, channels, rate, on_event, worker_gate));
     let _ = stop.recv();
     drop(stream);
     let _ = worker.join();
@@ -144,16 +189,23 @@ fn open(stop: Receiver<()>, mut on_event: Box<dyn FnMut(Event) + Send>) {
 /// Waits for the computer to answer the microphone's question, once the stream is open.
 /// Gives false when the person stopped or the computer refused, telling about a refusal.
 #[cfg(target_os = "macos")]
-fn wait_for_answer(stop: &Receiver<()>, on_event: &mut Box<dyn FnMut(Event) + Send>) -> bool {
+fn wait_for_answer(
+    stop: &Receiver<()>,
+    on_event: &mut Box<dyn FnMut(Event) + Send>,
+    gate: &Gate,
+) -> bool {
     loop {
         match stop.recv_timeout(ASK_WAIT) {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => return false,
             Err(RecvTimeoutError::Timeout) => {}
         }
+        if gate.is_closed() {
+            return false;
+        }
         match permission::status() {
             permission::ALLOWED => return true,
             permission::RESTRICTED | permission::DENIED => {
-                on_event(Event::Problem(Problem::Refused));
+                gate.deliver(&mut **on_event, Event::Problem(Problem::Refused));
                 return false;
             }
             _ => {}
@@ -233,11 +285,15 @@ fn process(
     channels: usize,
     rate: u32,
     mut on_event: Box<dyn FnMut(Event) + Send>,
+    gate: Arc<Gate>,
 ) {
     let channels = channels.max(1);
     let mut resampler = Resampler::new(rate, RATE);
     let mut pending = Vec::with_capacity(CHUNK * 2);
     for message in raw {
+        if gate.is_closed() {
+            break;
+        }
         match message {
             Raw::Sound(samples) => {
                 let mono: Vec<f32> = samples
@@ -246,13 +302,16 @@ fn process(
                     .collect();
                 pending.extend(resampler.push(&mono));
                 while pending.len() >= CHUNK {
+                    if gate.is_closed() {
+                        return;
+                    }
                     let samples: Vec<f32> = pending.drain(..CHUNK).collect();
                     let level = level(&samples);
-                    on_event(Event::Sound(Sound { samples, level }));
+                    gate.deliver(&mut *on_event, Event::Sound(Sound { samples, level }));
                 }
             }
             Raw::Problem(problem) => {
-                on_event(Event::Problem(problem));
+                gate.deliver(&mut *on_event, Event::Problem(problem));
                 break;
             }
         }
