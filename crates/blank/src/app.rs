@@ -3547,10 +3547,11 @@ impl BlankWindow {
                 return;
             }
         };
+        if text.trim().is_empty() {
+            return;
+        }
         if self.voice.read(cx).is_busy() {
-            if matches!(event, BarEvent::Sent(_)) {
-                self.voice.update(cx, |voice, cx| voice.send_when_done(cx));
-            }
+            self.voice.update(cx, |voice, cx| voice.send_when_done(cx));
             return;
         }
         self.send_words(text, window, cx);
@@ -3592,6 +3593,9 @@ impl BlankWindow {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         tracing::info!(characters = text.chars().count(), "a request was sent");
+        if self.voice.read(cx).is_busy() {
+            self.voice.update(cx, |voice, cx| voice.cancel(cx));
+        }
         if self.first_run_step(cx).is_some() {
             self.first_run_bar(text, window, cx);
             return Ok(());
