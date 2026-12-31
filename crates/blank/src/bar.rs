@@ -180,12 +180,7 @@ impl Bar {
             return;
         }
         if self.listening {
-            self.field.update(cx, |field, cx| field.take_spoken(cx));
-            self.listening = false;
-            self.voice_pill
-                .update(cx, |pill, cx| pill.set_state(VoicePillState::Hidden, cx));
             cx.emit(BarEvent::DiscardSpoken);
-            cx.notify();
             return;
         }
         window.dispatch_action(Box::new(Dismiss), cx);
