@@ -2,7 +2,7 @@
 
 pub mod resample;
 
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 #[cfg(target_os = "macos")]
@@ -22,7 +22,7 @@ pub const CHUNK: usize = 512;
 /// How many times the sound's root-mean-square is counted as its loudness on the wave.
 const LOUDNESS: f32 = 3.0;
 
-/// How long to wait between looks at the computer's answer after it was asked.
+/// How long to wait for the person's answer before looking whether they gave up.
 #[cfg(target_os = "macos")]
 const ASK_WAIT: Duration = Duration::from_millis(100);
 
@@ -153,38 +153,17 @@ fn open(stop: Receiver<()>, mut on_event: Box<dyn FnMut(Event) + Send>, gate: Ar
         return;
     }
     #[cfg(target_os = "macos")]
-    let asked = {
-        let status = permission::status();
-        if status == permission::RESTRICTED || status == permission::DENIED {
+    match permission::ask(|| gate.is_closed()) {
+        Some(true) => {}
+        Some(false) => {
             gate.deliver(&mut *on_event, Event::Problem(Problem::Refused));
             return;
         }
-        status != permission::ALLOWED
-    };
-    let first = match open_stream(&gate, &mut on_event) {
-        Some(opened) => opened,
         None => return,
-    };
-    if gate.is_closed() {
-        drop(first.0);
-        return;
     }
-    #[cfg(target_os = "macos")]
-    let opened = if asked {
-        if !wait_for_answer(&stop, &mut on_event, &gate) {
-            drop(first.0);
-            return;
-        }
-        drop(first);
-        match open_stream(&gate, &mut on_event) {
-            Some(fresh) => fresh,
-            None => return,
-        }
-    } else {
-        first
+    let Some(opened) = open_stream(&gate, &mut on_event) else {
+        return;
     };
-    #[cfg(not(target_os = "macos"))]
-    let opened = first;
     let (stream, channels, rate, raw_rx) = opened;
     if gate.is_closed() {
         drop(stream);
@@ -211,33 +190,6 @@ fn open_stream(
         Err(problem) => {
             gate.deliver(&mut **on_event, Event::Problem(problem));
             None
-        }
-    }
-}
-
-/// Waits for the computer to answer the microphone's question, once the stream is open.
-/// Gives false when the person stopped or the computer refused, telling about a refusal.
-#[cfg(target_os = "macos")]
-fn wait_for_answer(
-    stop: &Receiver<()>,
-    on_event: &mut Box<dyn FnMut(Event) + Send>,
-    gate: &Gate,
-) -> bool {
-    loop {
-        match stop.recv_timeout(ASK_WAIT) {
-            Ok(()) | Err(RecvTimeoutError::Disconnected) => return false,
-            Err(RecvTimeoutError::Timeout) => {}
-        }
-        if gate.is_closed() {
-            return false;
-        }
-        match permission::status() {
-            permission::ALLOWED => return true,
-            permission::RESTRICTED | permission::DENIED => {
-                gate.deliver(&mut **on_event, Event::Problem(Problem::Refused));
-                return false;
-            }
-            _ => {}
         }
     }
 }
@@ -362,18 +314,23 @@ fn level(samples: &[f32]) -> f32 {
 mod permission {
     #![expect(
         unsafe_code,
-        reason = "AVFoundation is asked about the microphone through a system call"
+        reason = "AVFoundation is asked about the microphone through system calls"
     )]
 
+    use std::sync::mpsc::{self, RecvTimeoutError};
+
+    use block2::RcBlock;
     use objc2::msg_send;
-    use objc2::runtime::AnyObject;
+    use objc2::runtime::{AnyObject, Bool};
+
+    use super::ASK_WAIT;
 
     /// The microphone cannot be used.
-    pub const RESTRICTED: isize = 1;
+    const RESTRICTED: isize = 1;
     /// The person said no.
-    pub const DENIED: isize = 2;
+    const DENIED: isize = 2;
     /// The microphone may be used.
-    pub const ALLOWED: isize = 3;
+    const ALLOWED: isize = 3;
 
     #[link(name = "AVFoundation", kind = "framework")]
     unsafe extern "C" {
@@ -381,14 +338,51 @@ mod permission {
         static AVMediaTypeAudio: *const AnyObject;
     }
 
-    /// The computer's answer to whether Blank may use the microphone. A refused
-    /// microphone gives silence from the stream, so this is asked instead.
-    pub fn status() -> isize {
+    /// Whether Blank may use the microphone. The Mac asks the person when it has not yet,
+    /// and this waits for their answer. Gives nothing when `given_up` says so first.
+    ///
+    /// The answer comes from the question itself: after a person allows the microphone, the
+    /// Mac keeps telling a program that is already running that it was not asked yet.
+    pub fn ask(given_up: impl Fn() -> bool) -> Option<bool> {
+        match status() {
+            ALLOWED => return Some(true),
+            RESTRICTED | DENIED => return Some(false),
+            _ => {}
+        }
+        let answer = request();
+        loop {
+            match answer.recv_timeout(ASK_WAIT) {
+                Ok(allowed) => return Some(allowed),
+                Err(RecvTimeoutError::Timeout) if given_up() => return None,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Some(false),
+            }
+        }
+    }
+
+    /// What the Mac holds about Blank and the microphone, without asking anyone.
+    fn status() -> isize {
         unsafe {
             msg_send![
                 objc2::class!(AVCaptureDevice),
                 authorizationStatusForMediaType: AVMediaTypeAudio
             ]
         }
+    }
+
+    /// Has the Mac ask the person, or answer at once when they were asked before.
+    fn request() -> mpsc::Receiver<bool> {
+        let (tx, rx) = mpsc::channel();
+        let answered = RcBlock::new(move |allowed: Bool| {
+            let _ = tx.send(allowed.as_bool());
+        });
+        unsafe {
+            let _: () = msg_send![
+                objc2::class!(AVCaptureDevice),
+                requestAccessForMediaType: AVMediaTypeAudio,
+                completionHandler: &*answered
+            ];
+        }
+        rx
     }
 }
