@@ -1,8 +1,24 @@
-//! The language packs TinyASR reads, and which pack serves each language.
+//! The language packs TinyASR reads, where they come from, and which pack serves each language.
 
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use blank_editors::fetch::{DownloadRequest, FetchOutcome, HostRule, download_file};
+use flate2::read::GzDecoder;
+use reqwest::Url;
 use serde::Deserialize;
+
+/// Where published language packs are kept.
+const BASE_URL: &str = "https://github.com/runblank/blank/releases/download/voice/";
+
+/// A developer's replacement folder for language packs.
+const BASE_URL_ENV: &str = "BLANK_VOICE_URL";
+
+/// The largest language pack download Blank will accept, in bytes (128 MiB).
+const MAX_PACK_BYTES: u64 = 128 * 1024 * 1024;
 
 /// One language a pack recognizes.
 #[derive(Clone, Debug, Deserialize)]
@@ -111,4 +127,122 @@ pub fn all_codes() -> Vec<&'static str> {
         }
     }
     codes
+}
+
+/// Where an unpacked pack lives inside `folder`.
+pub fn unpacked_path(folder: &Path, pack: &Pack) -> PathBuf {
+    let name = pack.file.strip_suffix(".gz").unwrap_or(&pack.file);
+    folder.join(name)
+}
+
+/// The folder and host rule packs are fetched from.
+fn base() -> Option<(Url, HostRule)> {
+    let override_url = std::env::var(BASE_URL_ENV)
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let overridden = override_url.is_some();
+    let text = override_url.unwrap_or_else(|| BASE_URL.to_string());
+    let mut text = text.trim().trim_end_matches('/').to_string();
+    text.push('/');
+    let url = Url::parse(&text).ok()?;
+    let host = url.host_str()?;
+    let local = overridden && url.scheme() == "http" && matches!(host, "127.0.0.1" | "localhost");
+    if url.scheme() != "https" && !local {
+        return None;
+    }
+    let rule = HostRule::for_list(&url, overridden);
+    Some((url, rule))
+}
+
+/// The address a pack is downloaded from.
+pub fn pack_url(pack: &Pack) -> Option<String> {
+    let (base, _) = base()?;
+    base.join(&pack.file).ok().map(|url| url.to_string())
+}
+
+struct Temp(PathBuf);
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Make sure `pack` is unpacked in `folder`, downloading it if needed.
+///
+/// A failed or cancelled attempt leaves nothing behind. `progress` receives bytes
+/// done and bytes in all.
+pub fn ensure_pack(
+    folder: &Path,
+    pack: &Pack,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<PathBuf, FetchOutcome> {
+    let final_path = unpacked_path(folder, pack);
+    if final_path.is_file() {
+        return Ok(final_path);
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(FetchOutcome::Cancelled);
+    }
+    let Some((base, rule)) = base() else {
+        return Err(FetchOutcome::NoConnection);
+    };
+    let url = base
+        .join(&pack.file)
+        .map_err(|_| FetchOutcome::NoConnection)?;
+    if fs::create_dir_all(folder).is_err() {
+        return Err(FetchOutcome::WriteFailed);
+    }
+    let gz_path = folder.join(&pack.file);
+    let request = DownloadRequest {
+        url: url.as_str(),
+        path: &gz_path,
+        size: pack.size,
+        sha256: &pack.sha256,
+        limit: MAX_PACK_BYTES,
+    };
+    if let Err(outcome) = download_file(&rule, &request, progress, cancel) {
+        let _ = fs::remove_file(&gz_path);
+        return Err(outcome);
+    }
+    let result = unpack(&gz_path, &final_path, cancel);
+    let _ = fs::remove_file(&gz_path);
+    result?;
+    Ok(final_path)
+}
+
+fn unpack(gz_path: &Path, final_path: &Path, cancel: &AtomicBool) -> Result<(), FetchOutcome> {
+    let folder = final_path.parent().unwrap_or_else(|| Path::new("."));
+    let temp_path = folder.join(format!(
+        ".{}.{}.tmp",
+        final_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("pack"),
+        std::process::id()
+    ));
+    let temp = Temp(temp_path.clone());
+    let mut decoder = GzDecoder::new(File::open(gz_path).map_err(|_| FetchOutcome::WriteFailed)?);
+    let mut out = File::create(&temp_path).map_err(|_| FetchOutcome::WriteFailed)?;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(FetchOutcome::Cancelled);
+        }
+        let count = match decoder.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(_) => return Err(FetchOutcome::BrokenOff),
+        };
+        out.write_all(&buffer[..count])
+            .map_err(|_| FetchOutcome::WriteFailed)?;
+    }
+    drop(out);
+    if cancel.load(Ordering::Relaxed) {
+        return Err(FetchOutcome::Cancelled);
+    }
+    fs::rename(&temp_path, final_path).map_err(|_| FetchOutcome::WriteFailed)?;
+    std::mem::forget(temp);
+    Ok(())
 }

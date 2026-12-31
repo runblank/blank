@@ -883,6 +883,9 @@ dependencies = [
 name = "blank_speech"
 version = "0.3.0-beta.1"
 dependencies = [
+ "blank_editors",
+ "flate2",
+ "reqwest",
  "serde",
  "serde_json",
 ]
