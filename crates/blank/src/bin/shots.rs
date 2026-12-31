@@ -25,6 +25,7 @@ mod macos {
     use blank::today::Today;
     use blank::tour::{Spot, TourCard, own_cards};
     use blank::update::{UpdatePhase, UpdateState, UpdateStatus, UpdateSteps};
+    use blank::voice_language::LanguageStanding;
     use blank_core::{
         ActionButton, ActionEmail, AiSetup, AiStanding, AiState, AskField, BoardCardRow, BoardPage,
         BoardView, CalendarAdd, CalendarDayPage, CalendarItemRow, CalendarPage,
@@ -3550,6 +3551,32 @@ mod macos {
             Some(sample_mailbox(MailStanding::Connected)),
             Some(blank::restore::DataState::Idle),
         )
+    }
+
+    fn settings_voice(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_voice_scene(cx, "en", LanguageStanding::Ready)
+    }
+
+    fn settings_voice_downloading(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_voice_scene(cx, "ta", LanguageStanding::Getting { progress: 0.5 })
+    }
+
+    fn settings_voice_failed(_window: &mut Window, cx: &mut App) -> AnyView {
+        settings_voice_scene(cx, "ta", LanguageStanding::Failed)
+    }
+
+    fn settings_voice_scene(cx: &mut App, code: &str, standing: LanguageStanding) -> AnyView {
+        let settings = settings_view_on(
+            cx,
+            free_settings_values(),
+            SettingsPart::Voice,
+            Some(sample_mailbox(MailStanding::Connected)),
+            Some(blank::restore::DataState::Idle),
+        );
+        settings.update(cx, |settings, cx| {
+            settings.preview_voice_language(code, standing, cx)
+        });
+        cx.new(|_| SettingsScene { settings }).into()
     }
 
     fn settings_email(_window: &mut Window, cx: &mut App) -> AnyView {
@@ -12940,6 +12967,24 @@ mod macos {
                 name: "settings",
                 size: (1440.0, 680.0),
                 build: settings,
+                hover: None,
+            },
+            Scene {
+                name: "settings-voice",
+                size: (1440.0, 680.0),
+                build: settings_voice,
+                hover: None,
+            },
+            Scene {
+                name: "settings-voice-downloading",
+                size: (1440.0, 680.0),
+                build: settings_voice_downloading,
+                hover: None,
+            },
+            Scene {
+                name: "settings-voice-failed",
+                size: (1440.0, 680.0),
+                build: settings_voice_failed,
                 hover: None,
             },
             Scene {
