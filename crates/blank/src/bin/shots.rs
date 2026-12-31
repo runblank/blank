@@ -5322,6 +5322,7 @@ mod macos {
         let bar = cx.new(|cx| Bar::new(window, cx));
         let levels = sample_wave();
         bar.update(cx, |bar, cx| {
+            bar.set_listening(true, cx);
             bar.set_getting_language("Tamil", cx);
             bar.set_language_progress(0.6, cx);
             bar.set_wave(&levels, cx);

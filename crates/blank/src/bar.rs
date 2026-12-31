@@ -217,7 +217,6 @@ impl Bar {
 
     /// Shows the pill with the narrower wave and a ring while a language is prepared.
     pub fn set_getting_language(&mut self, language: impl Into<String>, cx: &mut Context<Self>) {
-        self.listening = false;
         let language: SharedString = language.into().into();
         self.voice_pill.update(cx, |pill, cx| {
             pill.set_state(
@@ -250,7 +249,6 @@ impl Bar {
 
     /// Shows that the microphone is off for Blank.
     pub fn show_microphone_off(&mut self, cx: &mut Context<Self>) {
-        self.listening = false;
         self.voice_pill
             .update(cx, |pill, cx| pill.set_state(VoicePillState::MicOff, cx));
         cx.notify();
@@ -258,7 +256,6 @@ impl Bar {
 
     /// Shows that a language did not download.
     pub fn show_download_failed(&mut self, language: impl Into<String>, cx: &mut Context<Self>) {
-        self.listening = false;
         let language: SharedString = language.into().into();
         self.voice_pill.update(cx, |pill, cx| {
             pill.set_state(VoicePillState::DownloadFailed { language }, cx);
