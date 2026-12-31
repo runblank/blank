@@ -153,6 +153,7 @@ impl Voice {
         }
         self.phase = Phase::Stopping;
         self.mic.take();
+        self.hand_waiting_sound();
         if let Some(listener) = &self.listener {
             listener.finish();
         }
@@ -205,6 +206,7 @@ impl Voice {
             Phase::Listening => {
                 self.phase = Phase::AwaitingSend;
                 self.mic.take();
+                self.hand_waiting_sound();
                 if let Some(listener) = &self.listener {
                     listener.finish();
                 }
@@ -232,6 +234,27 @@ impl Voice {
     /// Opens the computer's microphone privacy settings.
     pub fn open_settings(&mut self, _cx: &mut Context<Self>) {
         blank_mic::open_privacy_page();
+    }
+
+    /// Hands sound already waiting from the microphone to the listener before the
+    /// microphone is closed.
+    fn hand_waiting_sound(&mut self) {
+        let generation = self.generation;
+        let mut chunks = Vec::new();
+        if let Some(rx) = &self.mic_rx {
+            while let Ok((at, event)) = rx.try_recv() {
+                if at == generation
+                    && let MicEvent::Sound(sound) = event
+                {
+                    chunks.push(sound.samples);
+                }
+            }
+        }
+        if let Some(listener) = &self.listener {
+            for samples in chunks {
+                listener.sound(&samples);
+            }
+        }
     }
 
     fn poll_mic(&mut self, generation: u64, cx: &mut Context<Self>) -> bool {
