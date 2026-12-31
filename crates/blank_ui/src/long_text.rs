@@ -379,6 +379,7 @@ impl LongTextInput {
         run.settled_end = pending_start + settled.len();
         run.end = new_end;
         self.spoken = Some(run);
+        self.move_marked_range(pending_start, old_end, settled.len() + pending.len());
         if follows {
             self.selected_range = new_end..new_end;
             self.selection_reversed = false;
@@ -427,6 +428,7 @@ impl LongTextInput {
         run.settled_end = run.start;
         run.end = run.start;
         self.spoken = Some(run);
+        self.move_marked_range(run.start, old_end, 0);
         self.selected_range = sel_start..sel_end;
         if self.cursor_offset() >= run.start {
             self.caret_needs_view = true;
@@ -465,6 +467,7 @@ impl LongTextInput {
         content.push_str(&self.content[..start]);
         content.push_str(&self.content[end..]);
         self.content = content.into();
+        self.move_marked_range(start, end, 0);
         self.selected_range = sel_start.min(self.content.len())..sel_end.min(self.content.len());
         if self.selection_reversed && self.selected_range.is_empty() {
             self.selection_reversed = false;
@@ -476,6 +479,22 @@ impl LongTextInput {
             cx.emit(LongTextInputEvent::Changed);
         }
         cx.notify();
+    }
+
+    /// Keeps a composition's marked range in step with a replacement from `start` to
+    /// `old_end` with `new_len` bytes, letting it go when it lies in the replaced words.
+    fn move_marked_range(&mut self, start: usize, old_end: usize, new_len: usize) {
+        let Some(marked) = self.marked_range.take() else {
+            return;
+        };
+        if marked.end <= start {
+            self.marked_range = Some(marked);
+        } else if marked.start >= old_end {
+            let shift = new_len as isize - (old_end - start) as isize;
+            let from = (marked.start as isize + shift).max(0) as usize;
+            let to = (marked.end as isize + shift).max(0) as usize;
+            self.marked_range = Some(from..to);
+        }
     }
 
     /// Moves the spoken words' edges with an edit made to the text, so typed words stay as
