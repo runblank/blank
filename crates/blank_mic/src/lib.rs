@@ -161,21 +161,32 @@ fn open(stop: Receiver<()>, mut on_event: Box<dyn FnMut(Event) + Send>, gate: Ar
         }
         status != permission::ALLOWED
     };
-    let (raw_tx, raw_rx) = mpsc::channel();
-    let (stream, channels, rate) = match listen(raw_tx.clone()) {
-        Ok(opened) => opened,
-        Err(problem) => {
-            gate.deliver(&mut *on_event, Event::Problem(problem));
-            return;
-        }
+    let first = match open_stream(&gate, &mut on_event) {
+        Some(opened) => opened,
+        None => return,
     };
-    drop(raw_tx);
     if gate.is_closed() {
-        drop(stream);
+        drop(first.0);
         return;
     }
     #[cfg(target_os = "macos")]
-    if asked && !wait_for_answer(&stop, &mut on_event, &gate) {
+    let opened = if asked {
+        if !wait_for_answer(&stop, &mut on_event, &gate) {
+            drop(first.0);
+            return;
+        }
+        drop(first);
+        match open_stream(&gate, &mut on_event) {
+            Some(fresh) => fresh,
+            None => return,
+        }
+    } else {
+        first
+    };
+    #[cfg(not(target_os = "macos"))]
+    let opened = first;
+    let (stream, channels, rate, raw_rx) = opened;
+    if gate.is_closed() {
         drop(stream);
         return;
     }
@@ -184,6 +195,24 @@ fn open(stop: Receiver<()>, mut on_event: Box<dyn FnMut(Event) + Send>, gate: Ar
     let _ = stop.recv();
     drop(stream);
     let _ = worker.join();
+}
+
+/// Opens a fresh input stream and the channel its sound arrives on.
+fn open_stream(
+    gate: &Gate,
+    on_event: &mut Box<dyn FnMut(Event) + Send>,
+) -> Option<(Stream, usize, u32, Receiver<Raw>)> {
+    let (raw_tx, raw_rx) = mpsc::channel();
+    match listen(raw_tx.clone()) {
+        Ok((stream, channels, rate)) => {
+            drop(raw_tx);
+            Some((stream, channels, rate, raw_rx))
+        }
+        Err(problem) => {
+            gate.deliver(&mut **on_event, Event::Problem(problem));
+            None
+        }
+    }
 }
 
 /// Waits for the computer to answer the microphone's question, once the stream is open.
