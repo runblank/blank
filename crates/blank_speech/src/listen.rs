@@ -1,5 +1,6 @@
-//! Listening to the microphone: sound in, language events out, on a thread of its own.
+//! Listening to the microphone: sound in, words and language events out, on a thread of its own.
 
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,6 +10,7 @@ use std::thread::{self, JoinHandle};
 use blank_editors::fetch::FetchOutcome;
 use flate2::read::GzDecoder;
 use tinyasr::lid;
+use tinyasr::{Event as AsrEvent, Files, Models, Options, Session, Word};
 
 use crate::events::{Event, EventSender, Events};
 use crate::packs;
@@ -18,6 +20,9 @@ pub const SAMPLE_RATE: u32 = 16_000;
 
 /// At most ten minutes of sound are held.
 const MAX_SAMPLES: usize = 10 * 60 * SAMPLE_RATE as usize;
+
+/// Samples pushed into the recognizer at a time (100 ms).
+const CHUNK: usize = 1600;
 
 /// The first language try, in seconds.
 const LID_FIRST: f32 = 1.5;
@@ -154,6 +159,12 @@ enum Stop {
     Failed(String),
 }
 
+struct LidTrying {
+    next_at: f32,
+    found_at: Option<f32>,
+    best: Option<(String, f32)>,
+}
+
 enum Known {
     Sure,
     BestGuess,
@@ -162,6 +173,7 @@ enum Known {
 
 struct Choice {
     code: String,
+    lid: Option<LidTrying>,
     known: Known,
 }
 
@@ -169,6 +181,12 @@ enum Chosen {
     Language(Choice),
     NoSpeech,
     Cancelled,
+}
+
+enum Live {
+    Done,
+    Cancelled,
+    Switch(String),
 }
 
 fn worker_threads() -> usize {
@@ -245,12 +263,19 @@ fn choose_language(
                     };
                     return Chosen::Language(Choice {
                         code,
+                        lid: None,
                         known: Known::Sure,
                     });
                 }
                 _ => {
+                    let trying = LidTrying {
+                        next_at: secs + LID_EVERY,
+                        found_at: detected.as_ref().map(|_| secs),
+                        best,
+                    };
                     return Chosen::Language(Choice {
                         code: last_code.clone(),
+                        lid: Some(trying),
                         known: Known::Unconfirmed,
                     });
                 }
@@ -261,6 +286,7 @@ fn choose_language(
             if *probability >= LID_SURE {
                 return Chosen::Language(Choice {
                     code: code.clone(),
+                    lid: None,
                     known: Known::Sure,
                 });
             }
@@ -269,6 +295,7 @@ fn choose_language(
             return match best {
                 Some((code, _)) => Chosen::Language(Choice {
                     code,
+                    lid: None,
                     known: Known::BestGuess,
                 }),
                 None => Chosen::NoSpeech,
@@ -278,6 +305,7 @@ fn choose_language(
             return match best {
                 Some((code, _)) => Chosen::Language(Choice {
                     code,
+                    lid: None,
                     known: Known::BestGuess,
                 }),
                 None => Chosen::NoSpeech,
@@ -341,9 +369,184 @@ fn obtain_pack(
     }
 }
 
+fn load_models(path: &Path, vad: &[u8], threads: usize) -> Result<Models, String> {
+    let asr = fs::read(path).map_err(|error| format!("could not read a speech pack: {error}"))?;
+    let mut models = Models::load(Files { asr: &asr, vad }).map_err(str::to_string)?;
+    models.set_threads(threads);
+    Ok(models)
+}
+
+fn format_words(words: &[Word], has_previous: bool) -> String {
+    let mut out = String::new();
+    for (index, word) in words.iter().enumerate() {
+        let space = if index == 0 {
+            has_previous && !word.join
+        } else {
+            !word.join
+        };
+        if space {
+            out.push(' ');
+        }
+        out.push_str(&word.text);
+    }
+    out
+}
+
+struct WordsState {
+    committed: Vec<Word>,
+    partial: Vec<Word>,
+    emitted: usize,
+    shown_unsettled: String,
+}
+
+impl WordsState {
+    fn new() -> Self {
+        Self {
+            committed: Vec::new(),
+            partial: Vec::new(),
+            emitted: 0,
+            shown_unsettled: String::new(),
+        }
+    }
+
+    fn apply(&mut self, events: Vec<AsrEvent>, sender: &EventSender) {
+        for event in events {
+            match event {
+                AsrEvent::Commit(words) => self.committed.extend(words),
+                AsrEvent::Partial { open, tail } => {
+                    self.partial = open;
+                    self.partial.extend(tail);
+                }
+                AsrEvent::Replace(words) => {
+                    sender.send(Event::StartOver);
+                    self.committed = words;
+                    self.emitted = 0;
+                    self.partial.clear();
+                }
+                AsrEvent::Eou { .. } => {}
+            }
+        }
+        self.flush(sender);
+    }
+
+    fn flush(&mut self, sender: &EventSender) {
+        let settled = if self.emitted < self.committed.len() {
+            let text = format_words(&self.committed[self.emitted..], self.emitted > 0);
+            self.emitted = self.committed.len();
+            text
+        } else {
+            String::new()
+        };
+        let unsettled = format_words(&self.partial, !self.committed.is_empty());
+        if !settled.is_empty() || unsettled != self.shown_unsettled {
+            self.shown_unsettled = unsettled.clone();
+            sender.send(Event::Words { settled, unsettled });
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_live(
+    models: &Models,
+    lang: &str,
+    hints: &[String],
+    inbox: &Inbox,
+    sender: &EventSender,
+    lid: &mut lid::Model,
+    candidates: &[&str],
+    mut lid_trying: Option<LidTrying>,
+) -> Result<Live, String> {
+    let mut session = Session::new(models, lang, Options::default())?;
+    if !hints.is_empty() {
+        let refs: Vec<&str> = hints.iter().map(String::as_str).collect();
+        session.set_context_phrases(&refs, 0.0);
+    }
+    let mut words = WordsState::new();
+    let mut processed = 0usize;
+    const NONE: [f32; CHUNK] = [0.0; CHUNK];
+    let mut chunk = NONE;
+    loop {
+        let (target, finish) = {
+            let mut state = lock(&inbox.state);
+            loop {
+                if state.throw_away {
+                    return Ok(Live::Cancelled);
+                }
+                let len = state.audio.len();
+                if len > processed || state.finish {
+                    break (len, state.finish);
+                }
+                state = inbox
+                    .wake
+                    .wait(state)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+        };
+        while processed < target {
+            if inbox.throw_away() {
+                return Ok(Live::Cancelled);
+            }
+            let end = (processed + CHUNK).min(target);
+            let count = end - processed;
+            {
+                let state = lock(&inbox.state);
+                chunk[..count].copy_from_slice(&state.audio[processed..end]);
+            }
+            processed = end;
+            let events = session.push(&chunk[..count]);
+            words.apply(events, sender);
+            if let Some(trying) = lid_trying.as_mut() {
+                let secs = processed as f32 / SAMPLE_RATE as f32;
+                if secs >= trying.next_at {
+                    let audio = snapshot(inbox, processed);
+                    let detected = lid.detect(&audio, candidates);
+                    if let Some((code, probability)) = &detected {
+                        trying.found_at.get_or_insert(secs);
+                        if trying
+                            .best
+                            .as_ref()
+                            .is_none_or(|(_, best_p)| *probability > *best_p)
+                        {
+                            trying.best = Some((code.clone(), *probability));
+                        }
+                    }
+                    if let Some((code, probability)) = &detected
+                        && *probability >= LID_SURE
+                    {
+                        if same_language(code, lang) {
+                            let known = packs::normalize_code(code)
+                                .unwrap_or(code.as_str())
+                                .to_string();
+                            sender.send(Event::LanguageKnown(known));
+                            lid_trying = None;
+                        } else {
+                            return Ok(Live::Switch(code.clone()));
+                        }
+                    } else if trying
+                        .found_at
+                        .is_some_and(|found| secs >= found + LID_LIMIT)
+                    {
+                        lid_trying = None;
+                    } else if let Some(trying) = lid_trying.as_mut() {
+                        trying.next_at = secs + LID_EVERY;
+                    }
+                }
+            }
+        }
+        if finish {
+            let events = session.finish();
+            words.apply(events, sender);
+            words.partial.clear();
+            words.flush(sender);
+            sender.send(Event::Finished);
+            return Ok(Live::Done);
+        }
+    }
+}
+
 fn run(
     folder: PathBuf,
-    _hints: Vec<String>,
+    hints: Vec<String>,
     last_language: Option<String>,
     inbox: &Inbox,
     sender: &EventSender,
@@ -373,6 +576,20 @@ fn run(
             .is_file()
             .then(|| code.to_string())
     });
+    let mut preloaded = None;
+    let mut preloaded_file = None;
+    if let Some(code) = &last_on_disk
+        && let Some(pack) = packs::pack_for(code)
+    {
+        let path = packs::unpacked_path(&folder, pack);
+        match load_models(&path, &vad, threads) {
+            Ok(models) => {
+                preloaded = Some(models);
+                preloaded_file = Some(pack.file.clone());
+            }
+            Err(message) => return Stop::Failed(message),
+        }
+    }
     let choice = match choose_language(last_on_disk, inbox, &mut lid, &candidates) {
         Chosen::Cancelled => return Stop::Cancelled,
         Chosen::NoSpeech => {
@@ -381,18 +598,73 @@ fn run(
         }
         Chosen::Language(choice) => choice,
     };
-    let Choice { code, known } = choice;
+    let Choice {
+        code,
+        lid: lid_trying,
+        known,
+    } = choice;
     if matches!(known, Known::Sure) {
         sender.send(Event::LanguageKnown(code.clone()));
     }
-    let path = match obtain_pack(&folder, &code, inbox, sender) {
-        Ok(path) => path,
-        Err(stop) => return stop,
+    let pack_file = packs::pack_for(&code).map(|pack| pack.file.clone());
+    let mut models = if preloaded_file.is_some() && preloaded_file == pack_file {
+        preloaded.take()
+    } else {
+        None
     };
-    if matches!(known, Known::BestGuess) {
-        sender.send(Event::LanguageKnown(code.clone()));
+    if models.is_none() {
+        let path = match obtain_pack(&folder, &code, inbox, sender) {
+            Ok(path) => path,
+            Err(stop) => return stop,
+        };
+        if matches!(known, Known::BestGuess) {
+            sender.send(Event::LanguageKnown(code.clone()));
+        }
+        match load_models(&path, &vad, threads) {
+            Ok(loaded) => models = Some(loaded),
+            Err(message) => return Stop::Failed(message),
+        }
     }
-    drop(path);
-    sender.send(Event::Finished);
-    Stop::Done
+    let mut models = match models {
+        Some(models) => models,
+        None => return Stop::Failed("no speech pack was loaded".to_string()),
+    };
+    let mut current = code;
+    let mut lid_trying = lid_trying;
+    loop {
+        match run_live(
+            &models,
+            &current,
+            &hints,
+            inbox,
+            sender,
+            &mut lid,
+            &candidates,
+            lid_trying.take(),
+        ) {
+            Ok(Live::Done) => return Stop::Done,
+            Ok(Live::Cancelled) => return Stop::Cancelled,
+            Ok(Live::Switch(next)) => {
+                sender.send(Event::StartOver);
+                sender.send(Event::LanguageKnown(next.clone()));
+                let same_pack = match (packs::pack_for(&current), packs::pack_for(&next)) {
+                    (Some(current), Some(next)) => current.file == next.file,
+                    _ => false,
+                };
+                if !same_pack {
+                    let path = match obtain_pack(&folder, &next, inbox, sender) {
+                        Ok(path) => path,
+                        Err(stop) => return stop,
+                    };
+                    models = match load_models(&path, &vad, threads) {
+                        Ok(loaded) => loaded,
+                        Err(message) => return Stop::Failed(message),
+                    };
+                }
+                current = next;
+                lid_trying = None;
+            }
+            Err(message) => return Stop::Failed(message),
+        }
+    }
 }
