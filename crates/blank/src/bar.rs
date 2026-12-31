@@ -620,7 +620,6 @@ impl Bar {
             .gap(px(8.0))
             .w_full()
             .min_h(px(BAR_FIELD_HEIGHT))
-            .py(px(9.0))
             .pl(px(if self.frameless { 12.0 } else { 5.0 }))
             .pr(px(6.0))
             .rounded(px(CORNER_CONTAINER))
@@ -640,6 +639,7 @@ impl Bar {
                     div()
                         .relative()
                         .flex_none()
+                        .pb(px(4.0))
                         .child(self.plus_menu.clone())
                         .child(
                             canvas(
@@ -655,13 +655,21 @@ impl Bar {
                         ),
                 )
             })
-            .child(div().flex().flex_1().min_w_0().child(self.field.clone()))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .py(px(8.0))
+                    .child(self.field.clone()),
+            )
             .child(
                 div()
                     .flex()
                     .flex_none()
-                    .items_center()
+                    .items_end()
                     .gap(px(4.0))
+                    .pb(px(5.0))
                     .when(matches!(self.state, BarState::Ready), |this| {
                         let listening = self.listening;
                         this.child(
