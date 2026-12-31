@@ -1,0 +1,2 @@
+# Shell scripts also run on Windows, where Git would otherwise change their line endings.
+*.sh text eol=lf

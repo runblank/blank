@@ -21,7 +21,8 @@ pack_details() {
 		echo "Python 3 is needed to read $packs." >&2
 		return 1
 	fi
-	"$python" - "$packs" "$file" <<'PY'
+	# Python on Windows ends its lines with a carriage return.
+	"$python" - "$packs" "$file" <<'PY' | tr -d '\r'
 import json
 import sys
 
