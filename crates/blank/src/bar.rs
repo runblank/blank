@@ -97,6 +97,8 @@ pub struct Bar {
     reply_gen: u64,
     /// The wave and messages that float above the bar while speaking.
     voice_pill: Entity<VoicePill>,
+    /// Whether the voice is busy listening or waiting for its last words.
+    voice_busy: bool,
     /// Whether the microphone is listening now.
     listening: bool,
     /// Whether the microphone is closed while the last words arrive.
@@ -165,6 +167,7 @@ impl Bar {
             status_changed_at: None,
             reply_gen: 0,
             voice_pill,
+            voice_busy: false,
             listening: false,
             stopping: false,
             _subscription: subscription,
@@ -173,20 +176,26 @@ impl Bar {
         }
     }
 
-    /// Escape landed in the field: close a message the pill shows, throw away spoken words
-    /// while listening, or let the window handle Escape as it does elsewhere.
+    /// Escape landed in the field: close the microphone-off message, throw away a busy
+    /// listening, or let the window handle Escape as it does elsewhere.
     fn field_cancelled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.voice_pill.read(cx).is_message() {
+        let state = self.voice_pill.read(cx).state().clone();
+        if matches!(state, VoicePillState::MicOff) {
             self.voice_pill
                 .update(cx, |pill, cx| pill.set_state(VoicePillState::Hidden, cx));
             cx.notify();
             return;
         }
-        if self.listening {
+        if self.voice_busy || matches!(state, VoicePillState::DownloadFailed { .. }) {
             cx.emit(BarEvent::DiscardSpoken);
             return;
         }
         window.dispatch_action(Box::new(Dismiss), cx);
+    }
+
+    /// Says whether the voice is busy listening or waiting for its last words.
+    pub fn set_voice_busy(&mut self, busy: bool) {
+        self.voice_busy = busy;
     }
 
     /// Shows the pill listening or hides it, and swaps the microphone button for a stop square.

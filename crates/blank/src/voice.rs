@@ -110,6 +110,7 @@ impl Voice {
         self.listener = Some(listener.clone());
         self.started_at = Some(Instant::now());
         self.phase = Phase::Listening;
+        self.bar.update(cx, |bar, _| bar.set_voice_busy(true));
 
         let speech = cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -175,6 +176,7 @@ impl Voice {
         self.bar.update(cx, |bar, cx| {
             bar.take_spoken(cx);
             bar.set_listening(false, cx);
+            bar.set_voice_busy(false);
         });
         cx.notify();
     }
@@ -196,6 +198,7 @@ impl Voice {
         self.bar.update(cx, |bar, cx| {
             bar.end_spoken(cx);
             bar.hide_voice(cx);
+            bar.set_voice_busy(false);
         });
         cx.notify();
     }
@@ -325,6 +328,7 @@ impl Voice {
                 self.bar.update(cx, |bar, cx| {
                     bar.set_listening(false, cx);
                     bar.show_microphone_off(cx);
+                    bar.set_voice_busy(false);
                 });
                 cx.notify();
             }
@@ -410,6 +414,7 @@ impl Voice {
                 }
             }
             bar.hide_voice(cx);
+            bar.set_voice_busy(false);
         });
         if let Some(text) = send {
             cx.emit(VoiceEvent::Send(text));
