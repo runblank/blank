@@ -698,6 +698,9 @@ struct PrepaintState {
     line_origin: Point<Pixels>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
+    /// The height of the line as it was laid out. A field in a floating part is painted
+    /// without the text style around it, so painting cannot ask for it again.
+    line_height: Pixels,
 }
 
 impl Element for TextElement {
@@ -849,6 +852,7 @@ impl Element for TextElement {
             line_origin,
             cursor,
             selection,
+            line_height: window.line_height(),
         }
     }
 
@@ -885,7 +889,7 @@ impl Element for TextElement {
             }
             line.paint(
                 line_origin,
-                window.line_height(),
+                prepaint.line_height,
                 gpui::TextAlign::Left,
                 None,
                 window,
