@@ -5323,7 +5323,7 @@ mod macos {
         let levels = sample_wave();
         bar.update(cx, |bar, cx| {
             bar.set_getting_language("Tamil", cx);
-            bar.set_language_progress(0.42, cx);
+            bar.set_language_progress(0.6, cx);
             bar.set_wave(&levels, cx);
             bar.focus_field(window, cx);
         });

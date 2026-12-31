@@ -218,6 +218,7 @@ fn pill_element(
             .flex()
             .items_center()
             .gap(px(7.0))
+            .pr(px(8.0))
             .child(wave(NARROW_WIDTH, NARROW_HEIGHT, levels, colors.ink, 1.0))
             .child(ring(*progress, colors))
             .child(
@@ -331,34 +332,27 @@ fn paint_wave(
 
 fn ring(progress: f32, colors: ThemeColors) -> impl IntoElement {
     let progress = progress.clamp(0.0, 1.0);
+    let track = colors.edge;
     let color = colors.main;
-    div()
-        .relative()
-        .flex_none()
-        .size(px(15.0))
-        .rounded_full()
-        .border(px(2.0))
-        .border_color(colors.edge)
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, (), window, _| {
-                    let center = bounds.center();
-                    let radius = 6.5;
-                    let start = -std::f32::consts::FRAC_PI_2;
-                    let sweep = progress * std::f32::consts::TAU;
-                    if let Some(path) = arc_path(center, radius, start, sweep, 2.0) {
-                        window.paint_path(path, color);
-                    }
-                },
-            )
-            .absolute()
-            .top(px(0.0))
-            .left(px(0.0))
-            .size_full(),
-        )
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let center = bounds.center();
+            let radius = 6.0;
+            let band = 2.0;
+            if let Some(path) = arc_path(center, radius, 0.0, std::f32::consts::TAU, band) {
+                window.paint_path(path, track);
+            }
+            let start = -std::f32::consts::FRAC_PI_2;
+            let sweep = progress * std::f32::consts::TAU;
+            if let Some(path) = arc_path(center, radius, start, sweep, band) {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .flex_none()
+    .size(px(15.0))
 }
-
 fn arc_path(center: Point<Pixels>, radius: f32, start: f32, sweep: f32, band: f32) -> Option<Path> {
     if sweep <= 0.0 || radius <= 0.0 {
         return None;
