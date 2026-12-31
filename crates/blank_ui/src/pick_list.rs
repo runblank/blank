@@ -790,7 +790,7 @@ impl PickList {
                             .gap(px(8.0))
                             .w_full()
                             .h(px(ROW_HEIGHT))
-                            .px(px(8.0))
+                            .px(px(10.0))
                             .rounded(px(CORNER_SMALL))
                             .text_body();
                         match row {
@@ -810,25 +810,17 @@ impl PickList {
                                         .text_color(words_color)
                                         .hover(move |style| style.bg(colors.pick));
                                 }
-                                element = element.child(
-                                    div()
-                                        .flex()
-                                        .flex_none()
-                                        .items_center()
-                                        .justify_center()
-                                        .size(px(14.0))
-                                        .when(is_chosen, |this| {
-                                            this.child(
-                                                svg()
-                                                    .data(icons::CHECK)
-                                                    .flex_none()
-                                                    .size(px(14.0))
-                                                    .text_color(colors.ink),
-                                            )
-                                        }),
-                                );
-                                element =
-                                    element.child(div().flex_1().min_w_0().truncate().child(words));
+                                element = element
+                                    .child(div().flex_1().min_w_0().truncate().child(words))
+                                    .when(is_chosen, |this| {
+                                        this.child(
+                                            svg()
+                                                .data(icons::CHECK)
+                                                .flex_none()
+                                                .size(px(14.0))
+                                                .text_color(colors.ink),
+                                        )
+                                    });
                                 if open {
                                     element = element.cursor_pointer().on_click(cx.listener(
                                         move |this, _, window, cx| this.pick_row(index, window, cx),
