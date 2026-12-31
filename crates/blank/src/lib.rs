@@ -61,6 +61,7 @@ pub mod tour;
 pub mod update;
 pub mod upgrade;
 pub mod voice;
+pub mod voice_language;
 pub mod voice_pill;
 pub mod week_view;
 
