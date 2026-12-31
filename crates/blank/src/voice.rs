@@ -511,13 +511,3 @@ fn write_last_language(folder: &Path, code: &str) -> std::io::Result<()> {
     fs::create_dir_all(folder)?;
     fs::write(folder.join(LANGUAGE_FILE), format!("{code}\n"))
 }
-
-/// Reads the language last used in the voice packs folder, for pictures and checks.
-pub fn last_language(folder: &Path) -> Option<String> {
-    read_last_language(folder)
-}
-
-/// The folder speech packs and the remembered language live in.
-pub fn voice_folder() -> Option<PathBuf> {
-    crate::store::voice_folder()
-}
