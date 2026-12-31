@@ -332,7 +332,13 @@ impl Voice {
                 MicEvent::Problem(problem) => self.mic_problem(problem, cx),
             }
         }
-        if self.generation != generation || gone {
+        if self.generation != generation {
+            return false;
+        }
+        if gone {
+            if self.phase == Phase::Listening {
+                self.mic_problem(Problem::Other, cx);
+            }
             return false;
         }
         if self.phase == Phase::Listening
