@@ -36,7 +36,6 @@ pub struct Recv<'a> {
     queue: &'a EventQueue,
 }
 
-#[allow(dead_code)]
 pub(crate) struct EventSender {
     queue: Arc<EventQueue>,
 }
@@ -52,7 +51,6 @@ struct QueueState {
 }
 
 impl Events {
-    #[allow(dead_code)]
     pub(crate) fn pair() -> (EventSender, Events) {
         let queue = Arc::new(EventQueue {
             state: Mutex::new(QueueState {
@@ -75,7 +73,6 @@ impl Events {
     }
 }
 
-#[allow(dead_code)]
 impl EventSender {
     pub(crate) fn send(&self, event: Event) {
         let waker = {
