@@ -880,6 +880,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "blank_speech"
+version = "0.3.0-beta.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "blank_theme"
 version = "0.3.0-beta.1"
 dependencies = [
