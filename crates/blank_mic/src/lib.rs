@@ -2,10 +2,9 @@
 
 pub mod resample;
 
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-#[cfg(target_os = "macos")]
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -25,6 +24,19 @@ const LOUDNESS: f32 = 3.0;
 /// How long to wait for the person's answer before looking whether they gave up.
 #[cfg(target_os = "macos")]
 const ASK_WAIT: Duration = Duration::from_millis(100);
+
+/// How long to wait for sound before looking whether the microphone was closed.
+const SOUND_WAIT: Duration = Duration::from_millis(50);
+
+/// How many waits in a row without any sound mean that the microphone has stalled: three
+/// seconds, longer than a wireless headset takes to change to talking.
+const STALLED_WAITS: u32 = 60;
+
+/// How long to wait before a lost microphone is opened again.
+const REOPEN_WAIT: Duration = Duration::from_millis(200);
+
+/// How many times in a row a lost microphone is opened again without hearing anything.
+const REOPEN_LIMIT: u32 = 5;
 
 /// Why the microphone did not work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,7 +102,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// A microphone that is open. Dropping it closes the microphone.
 pub struct Mic {
-    stop: Option<Sender<()>>,
     gate: Arc<Gate>,
 }
 
@@ -99,31 +110,20 @@ impl Mic {
     /// problem, to `on_event`. It returns at once; the microphone is opened on a thread
     /// of its own.
     pub fn start(on_event: impl FnMut(Event) + Send + 'static) -> Mic {
-        let (stop_tx, stop_rx) = mpsc::channel();
         let gate = Gate::new();
         let worker_gate = gate.clone();
-        thread::spawn(move || open(stop_rx, Box::new(on_event), worker_gate));
-        Mic {
-            stop: Some(stop_tx),
-            gate,
-        }
+        thread::spawn(move || open(Box::new(on_event), worker_gate));
+        Mic { gate }
     }
 
     /// Tells the microphone to close and returns at once. No more events reach the
     /// callback after this.
-    pub fn stop(mut self) {
-        self.close();
-    }
-
-    fn close(&mut self) {
-        self.gate.close();
-        self.stop.take();
-    }
+    pub fn stop(self) {}
 }
 
 impl Drop for Mic {
     fn drop(&mut self) {
-        self.close();
+        self.gate.close();
     }
 }
 
@@ -139,19 +139,36 @@ pub fn open_privacy_page() {
         .spawn();
 }
 
-/// What the audio callback sends to its worker thread.
+/// What the audio callbacks send to the microphone's thread.
 enum Raw {
     /// Mono is mixed later; this holds the device's own channels.
     Sound(Vec<f32>),
     /// The stream stopped working.
-    Problem(Problem),
+    Lost(Problem),
 }
 
-/// Sets the microphone up on this thread and keeps it open until asked to stop.
-fn open(stop: Receiver<()>, mut on_event: Box<dyn FnMut(Event) + Send>, gate: Arc<Gate>) {
-    if gate.is_closed() {
-        return;
-    }
+/// An open stream, and the form its sound arrives in.
+struct Opened {
+    _stream: Stream,
+    channels: usize,
+    rate: u32,
+    raw: Receiver<Raw>,
+}
+
+/// Turns the device's sound into chunks, and remembers whether any arrived.
+struct Chunks {
+    pending: Vec<f32>,
+    /// Whether the stream that is open now has given sound.
+    heard: bool,
+    /// Whether any stream has given sound.
+    ever_heard: bool,
+}
+
+/// Opens the microphone on this thread and gives its sound out until it is closed.
+///
+/// A stream ends when a headset is put on or taken off, or changes its rate as it starts to
+/// be talked into. The computer's microphone at that moment is then opened afresh.
+fn open(mut on_event: Box<dyn FnMut(Event) + Send>, gate: Arc<Gate>) {
     #[cfg(target_os = "macos")]
     match permission::ask(|| gate.is_closed()) {
         Some(true) => {}
@@ -161,41 +178,38 @@ fn open(stop: Receiver<()>, mut on_event: Box<dyn FnMut(Event) + Send>, gate: Ar
         }
         None => return,
     }
-    let Some(opened) = open_stream(&gate, &mut on_event) else {
-        return;
+    let mut chunks = Chunks {
+        pending: Vec::with_capacity(CHUNK * 2),
+        heard: false,
+        ever_heard: false,
     };
-    let (stream, channels, rate, raw_rx) = opened;
-    if gate.is_closed() {
-        drop(stream);
-        return;
-    }
-    let worker_gate = gate.clone();
-    let worker = thread::spawn(move || process(raw_rx, channels, rate, on_event, worker_gate));
-    let _ = stop.recv();
-    drop(stream);
-    let _ = worker.join();
-}
-
-/// Opens a fresh input stream and the channel its sound arrives on.
-fn open_stream(
-    gate: &Gate,
-    on_event: &mut Box<dyn FnMut(Event) + Send>,
-) -> Option<(Stream, usize, u32, Receiver<Raw>)> {
-    let (raw_tx, raw_rx) = mpsc::channel();
-    match listen(raw_tx.clone()) {
-        Ok((stream, channels, rate)) => {
-            drop(raw_tx);
-            Some((stream, channels, rate, raw_rx))
+    let mut silent_tries = 0;
+    while !gate.is_closed() {
+        chunks.heard = false;
+        let lost = match listen() {
+            Ok(opened) => give_out(opened, &mut chunks, &mut *on_event, &gate),
+            Err(problem) => Some(problem),
+        };
+        let Some(problem) = lost else {
+            return;
+        };
+        silent_tries = if chunks.heard { 1 } else { silent_tries + 1 };
+        let hopeless = match problem {
+            Problem::Refused => true,
+            Problem::NoMicrophone => !chunks.ever_heard,
+            Problem::Other => false,
+        };
+        if hopeless || silent_tries > REOPEN_LIMIT {
+            gate.deliver(&mut *on_event, Event::Problem(problem));
+            return;
         }
-        Err(problem) => {
-            gate.deliver(&mut **on_event, Event::Problem(problem));
-            None
-        }
+        thread::sleep(REOPEN_WAIT);
     }
 }
 
-/// Opens the default microphone and starts giving its sound to `tx`.
-fn listen(tx: Sender<Raw>) -> Result<(Stream, usize, u32), Problem> {
+/// Opens the default microphone and starts taking its sound.
+fn listen() -> Result<Opened, Problem> {
+    let (tx, raw) = mpsc::channel();
     let host = cpal::default_host();
     let device = host.default_input_device().ok_or(Problem::NoMicrophone)?;
     let config = device
@@ -220,7 +234,12 @@ fn listen(tx: Sender<Raw>) -> Result<(Stream, usize, u32), Problem> {
     }
     .map_err(|error| problem(&error))?;
     stream.play().map_err(|error| problem(&error))?;
-    Ok((stream, channels, rate))
+    Ok(Opened {
+        _stream: stream,
+        channels,
+        rate,
+        raw,
+    })
 }
 
 /// Builds an input stream in the device's own sample format. The callback only copies the
@@ -241,10 +260,22 @@ where
             let samples = data.iter().map(|&s| f32::from_sample(s)).collect();
             let _ = data_tx.send(Raw::Sound(samples));
         },
-        move |_| {
-            let _ = tx.send(Raw::Problem(Problem::Other));
+        move |error| {
+            if ends_stream(&error) {
+                let _ = tx.send(Raw::Lost(problem(&error)));
+            }
         },
         None,
+    )
+}
+
+/// Whether the stream is over after `error`. A short gap in the sound, or a stream that
+/// moved to another device by itself, goes on.
+fn ends_stream(error: &cpal::Error) -> bool {
+    use cpal::ErrorKind;
+    !matches!(
+        error.kind(),
+        ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied
     )
 }
 
@@ -260,41 +291,46 @@ fn problem(error: &cpal::Error) -> Problem {
     }
 }
 
-/// Mixes, lowers the rate and cuts the stream into chunks for `on_event`.
-fn process(
-    raw: Receiver<Raw>,
-    channels: usize,
-    rate: u32,
-    mut on_event: Box<dyn FnMut(Event) + Send>,
-    gate: Arc<Gate>,
-) {
-    let channels = channels.max(1);
-    let mut resampler = Resampler::new(rate, RATE);
-    let mut pending = Vec::with_capacity(CHUNK * 2);
-    for message in raw {
+/// Mixes the stream's sound, lowers its rate and gives it out in chunks. Gives why the
+/// stream ended, or nothing when the microphone was closed.
+fn give_out(
+    opened: Opened,
+    chunks: &mut Chunks,
+    on_event: &mut dyn FnMut(Event),
+    gate: &Gate,
+) -> Option<Problem> {
+    let channels = opened.channels.max(1);
+    let mut resampler = Resampler::new(opened.rate, RATE);
+    let mut waits = 0;
+    loop {
+        let message = opened.raw.recv_timeout(SOUND_WAIT);
         if gate.is_closed() {
-            break;
+            return None;
         }
-        match message {
-            Raw::Sound(samples) => {
-                let mono: Vec<f32> = samples
-                    .chunks_exact(channels)
-                    .map(|frame| frame.iter().sum::<f32>() / channels as f32)
-                    .collect();
-                pending.extend(resampler.push(&mono));
-                while pending.len() >= CHUNK {
-                    if gate.is_closed() {
-                        return;
-                    }
-                    let samples: Vec<f32> = pending.drain(..CHUNK).collect();
-                    let level = level(&samples);
-                    gate.deliver(&mut *on_event, Event::Sound(Sound { samples, level }));
+        let samples = match message {
+            Ok(Raw::Sound(samples)) => samples,
+            Ok(Raw::Lost(problem)) => return Some(problem),
+            Err(RecvTimeoutError::Disconnected) => return Some(Problem::Other),
+            Err(RecvTimeoutError::Timeout) => {
+                waits += 1;
+                if waits >= STALLED_WAITS {
+                    return Some(Problem::Other);
                 }
+                continue;
             }
-            Raw::Problem(problem) => {
-                gate.deliver(&mut *on_event, Event::Problem(problem));
-                break;
-            }
+        };
+        waits = 0;
+        chunks.heard = true;
+        chunks.ever_heard = true;
+        let mono: Vec<f32> = samples
+            .chunks_exact(channels)
+            .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+            .collect();
+        chunks.pending.extend(resampler.push(&mono));
+        while chunks.pending.len() >= CHUNK {
+            let samples: Vec<f32> = chunks.pending.drain(..CHUNK).collect();
+            let level = level(&samples);
+            gate.deliver(on_event, Event::Sound(Sound { samples, level }));
         }
     }
 }
