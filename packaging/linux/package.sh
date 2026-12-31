@@ -2,11 +2,11 @@
 # Pack a built Linux Blank program as a single-file AppImage.
 set -euo pipefail
 
-usage="usage: $0 --binary <path to blank> --version <version> --arch <x86_64|aarch64> --out <folder>"
-binary="" version="" arch="" out=""
+usage="usage: $0 --binary <path to blank> --version <version> --arch <x86_64|aarch64> --out <folder> --voice <file>"
+binary="" version="" arch="" out="" voice=""
 while (($#)); do
   case "$1" in
-    --binary | --version | --arch | --out)
+    --binary | --version | --arch | --out | --voice)
       (($# >= 2)) || { echo "$usage" >&2; exit 2; }
       key=$1 value=$2
       shift 2
@@ -15,6 +15,7 @@ while (($#)); do
         --version) version=$value ;;
         --arch) arch=$value ;;
         --out) out=$value ;;
+        --voice) voice=$value ;;
       esac
       ;;
     *)
@@ -23,7 +24,7 @@ while (($#)); do
       ;;
   esac
 done
-[[ -n $binary && -n $version && -n $out ]] || { echo "$usage" >&2; exit 2; }
+[[ -n $binary && -n $version && -n $arch && -n $out && -n $voice ]] || { echo "$usage" >&2; exit 2; }
 case "$arch" in
   x86_64)
     appimagetool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
@@ -39,6 +40,7 @@ case "$arch" in
     ;;
 esac
 [[ -f $binary ]] || { echo "no program at $binary" >&2; exit 1; }
+[[ -f $voice ]] || { echo "no voice pack at $voice" >&2; exit 1; }
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -77,8 +79,9 @@ chmod +x "$work/appimagetool"
 appdir="$work/Blank.AppDir"
 icon="$repo/crates/blank/assets/brand/icon_512x512.png"
 mkdir -p "$appdir/usr/bin" "$appdir/usr/lib" "$appdir/usr/share/icons/hicolor/512x512/apps" \
-  "$appdir/usr/share/doc/blank"
+  "$appdir/usr/share/doc/blank" "$appdir/usr/share/blank/voice"
 install -m 755 "$binary" "$appdir/usr/bin/blank"
+install -m 644 "$voice" "$appdir/usr/share/blank/voice/$(basename "$voice")"
 install -m 644 "$icon" "$appdir/usr/share/icons/hicolor/512x512/apps/dev.blank.app.png"
 install -m 644 "$icon" "$appdir/dev.blank.app.png"
 install -m 644 "$repo/NOTICE.md" "$appdir/usr/share/doc/blank/NOTICE.md"
