@@ -12,7 +12,8 @@ use blank_speech::{pack_for, packs, read_language, write_language};
 /// What the Voice part shows under the `Language` title.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LanguageStanding {
-    /// The chosen language's pack is on this computer.
+    /// Nothing to say: the chosen language's pack is on this computer, or the microphone
+    /// gets it when it is first pressed.
     Ready,
     /// The chosen language's pack is downloading, from 0 to 1.
     Getting { progress: f32 },
@@ -79,7 +80,7 @@ pub fn standing() -> LanguageStanding {
     if current.failed.as_deref() == Some(code.as_str()) {
         return LanguageStanding::Failed;
     }
-    LanguageStanding::Failed
+    LanguageStanding::Ready
 }
 
 /// Saves `code` as the chosen language and downloads its pack when it is missing.
