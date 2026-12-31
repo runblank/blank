@@ -1047,15 +1047,16 @@ impl Render for Bar {
                 .pt(px(8.0))
                 .pb(px(12.0))
         };
+        let pill_below = self.frameless;
         div().relative().flex_none().w_full().child(strip).child(
             div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(relative(1.0))
+                .when(pill_below, |this| this.top(relative(1.0)).pt(px(11.0)))
+                .when(!pill_below, |this| this.bottom(relative(1.0)).pb(px(11.0)))
                 .flex()
                 .justify_center()
-                .pb(px(11.0))
                 .child(self.voice_pill.clone()),
         )
     }
