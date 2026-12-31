@@ -376,25 +376,19 @@ mod permission {
     pub const ALLOWED: isize = 3;
 
     #[link(name = "AVFoundation", kind = "framework")]
-    unsafe extern "C" {}
+    unsafe extern "C" {
+        /// The system's own name for sound among the kinds of media.
+        static AVMediaTypeAudio: *const AnyObject;
+    }
 
     /// The computer's answer to whether Blank may use the microphone. A refused
     /// microphone gives silence from the stream, so this is asked instead.
     pub fn status() -> isize {
-        // The media type for sound is the four-character code "soun".
-        const SOUND: &[u8] = b"soun";
-        const UTF8: usize = 4;
-        let cls = objc2::class!(NSString);
-        let alloc: *mut AnyObject = unsafe { msg_send![cls, alloc] };
-        let media: *mut AnyObject = unsafe {
-            msg_send![alloc, initWithBytes: SOUND.as_ptr(), length: SOUND.len(), encoding: UTF8]
-        };
-        let status: isize = unsafe {
-            let answer =
-                msg_send![objc2::class!(AVCaptureDevice), authorizationStatusForMediaType: media];
-            let _: () = msg_send![media, release];
-            answer
-        };
-        status
+        unsafe {
+            msg_send![
+                objc2::class!(AVCaptureDevice),
+                authorizationStatusForMediaType: AVMediaTypeAudio
+            ]
+        }
     }
 }
