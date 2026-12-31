@@ -21,6 +21,7 @@ blank_db = { path = "crates/blank_db" }
 blank_editors = { path = "crates/blank_editors" }
 blank_editor_wire = { path = "crates/blank_editor_wire" }
 blank_mail = { path = "crates/blank_mail" }
+blank_mic = { path = "crates/blank_mic" }
 blank_protocol = { path = "crates/blank_protocol" }
 blank_server = { path = "crates/blank_server" }
 blank_theme = { path = "crates/blank_theme" }
@@ -35,6 +36,9 @@ gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSImage", "NSResponder", "NSWorkspace"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData"] }
+
+# Sound
+cpal = "0.18.2"
 
 # Updates
 ed25519-dalek = "3"
