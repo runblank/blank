@@ -5293,6 +5293,58 @@ mod macos {
         cx.new(|_| BarBottomScene { bar }).into()
     }
 
+    /// A wave with a few peaks for the speaking pictures.
+    fn sample_wave() -> Vec<f32> {
+        (0..49)
+            .map(|index| {
+                let at = index as f32;
+                (0.3 + 0.45 * (at * 0.41).sin().abs()) * (0.45 + 0.55 * at / 48.0)
+            })
+            .collect()
+    }
+
+    /// One bar listening, with some spoken words settled and some still coming in.
+    fn bar_listening_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        let bar = cx.new(|cx| Bar::new(window, cx));
+        let levels = sample_wave();
+        bar.update(cx, |bar, cx| {
+            bar.set_listening(true, cx);
+            bar.start_spoken(cx);
+            bar.set_spoken("Send the invoice for", "the bakery by Friday", cx);
+            bar.set_wave(&levels, cx);
+            bar.focus_field(window, cx);
+        });
+        cx.new(|_| BarBottomScene { bar }).into()
+    }
+
+    /// One bar getting Tamil ready.
+    fn bar_getting_language_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        let bar = cx.new(|cx| Bar::new(window, cx));
+        let levels = sample_wave();
+        bar.update(cx, |bar, cx| {
+            bar.set_getting_language("Tamil", cx);
+            bar.set_language_progress(0.42, cx);
+            bar.set_wave(&levels, cx);
+            bar.focus_field(window, cx);
+        });
+        cx.new(|_| BarBottomScene { bar }).into()
+    }
+
+    /// One bar with three lines of words in its field.
+    fn bar_three_lines_scene(window: &mut Window, cx: &mut App) -> AnyView {
+        let bar = cx.new(|cx| Bar::new(window, cx));
+        bar.update(cx, |bar, cx| {
+            bar.set_text(
+                "Send the invoice for $4,200 to Marlow Bakery, tell them payment is due on \
+                 Friday, and remind me to call their office on Friday morning at half past \
+                 nine if they still have not replied or paid by then.",
+                cx,
+            );
+            bar.focus_field(window, cx);
+        });
+        cx.new(|_| BarBottomScene { bar }).into()
+    }
+
     use blank_ui::{
         Badge, BadgeTone, EmptyState, RowMenu, RowMenuItem, TextStyles, Toast, ToastHolder,
         ToastTone, Tooltip, bind_row_menu_keys,
@@ -13133,6 +13185,24 @@ mod macos {
                 name: "bar-reply",
                 size: (720.0, 280.0),
                 build: bar_reply_scene,
+                hover: None,
+            },
+            Scene {
+                name: "bar-listening",
+                size: (720.0, 260.0),
+                build: bar_listening_scene,
+                hover: None,
+            },
+            Scene {
+                name: "bar-getting-language",
+                size: (720.0, 260.0),
+                build: bar_getting_language_scene,
+                hover: None,
+            },
+            Scene {
+                name: "bar-three-lines",
+                size: (720.0, 260.0),
+                build: bar_three_lines_scene,
                 hover: None,
             },
             Scene {
