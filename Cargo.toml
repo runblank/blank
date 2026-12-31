@@ -21,7 +21,6 @@ blank_db = { path = "crates/blank_db" }
 blank_editors = { path = "crates/blank_editors" }
 blank_editor_wire = { path = "crates/blank_editor_wire" }
 blank_mail = { path = "crates/blank_mail" }
-blank_mic = { path = "crates/blank_mic" }
 blank_protocol = { path = "crates/blank_protocol" }
 blank_server = { path = "crates/blank_server" }
 blank_theme = { path = "crates/blank_theme" }
