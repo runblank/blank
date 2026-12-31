@@ -12,12 +12,10 @@ pub enum Event {
     /// Newly settled words, and all the words not settled yet. Both carry the spacing
     /// they need at their start, so appending them gives the text so far.
     Words { settled: String, unsettled: String },
-    /// Forget all words of this listening; words in another language come next.
+    /// Forget all words of this listening; the words that come next are all of it.
     StartOver,
     /// A language pack is being fetched: its English name, bytes done and bytes in all.
     GettingLanguage { name: String, done: u64, total: u64 },
-    /// The language to remember for next time, as its code.
-    LanguageKnown(String),
     /// Everything said has been written out and the listening ended.
     Finished,
     /// The named language's pack could not be fetched.

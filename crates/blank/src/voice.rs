@@ -413,9 +413,6 @@ impl Voice {
                     }
                 });
             }
-            SpeechEvent::LanguageKnown(_) => {
-                self.bar.update(cx, |bar, cx| bar.show_wave(cx));
-            }
             SpeechEvent::Finished => self.end_session(cx, true),
             SpeechEvent::DownloadFailed(name) => {
                 self.download_failed = true;
