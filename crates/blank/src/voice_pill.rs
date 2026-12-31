@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::motion::{Leave, OPEN, Side};
+use blank_ui::sizes::CORNER_CONTAINER;
 use blank_ui::{Button, TextStyles};
 use gpui::{
     App, BoxShadow, ClickEvent, Context, EventEmitter, Hsla, IntoElement, Path, PathBuilder,
@@ -232,6 +233,7 @@ fn pill_element(
             .flex()
             .items_center()
             .gap(px(8.0))
+            .pl(px(8.0))
             .child(
                 div()
                     .flex_none()
@@ -249,6 +251,7 @@ fn pill_element(
             .flex()
             .items_center()
             .gap(px(8.0))
+            .pl(px(8.0))
             .child(
                 div()
                     .flex_none()
@@ -270,7 +273,7 @@ fn pill_element(
         .p(px(5.0))
         .max_w(px(max_width))
         .overflow_hidden()
-        .rounded_full()
+        .rounded(px(CORNER_CONTAINER))
         .border_1()
         .border_color(colors.edge)
         .bg(colors.raise)
