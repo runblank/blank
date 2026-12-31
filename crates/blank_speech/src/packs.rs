@@ -135,6 +135,33 @@ pub fn unpacked_path(folder: &Path, pack: &Pack) -> PathBuf {
     folder.join(name)
 }
 
+/// The folder of packs that came with the program, if the program sits where one is expected.
+fn bundled_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    if cfg!(target_os = "macos") {
+        Some(dir.join("../Resources/voice"))
+    } else if cfg!(target_os = "linux") {
+        Some(dir.join("../share/blank/voice"))
+    } else if cfg!(target_os = "windows") {
+        Some(dir.join("voice"))
+    } else {
+        None
+    }
+}
+
+/// Where `pack` is already unpacked: first in the folder that came with the program, then in the person's own folder.
+pub fn pack_path(folder: &Path, pack: &Pack) -> Option<PathBuf> {
+    if let Some(dir) = bundled_dir() {
+        let path = unpacked_path(&dir, pack);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let path = unpacked_path(folder, pack);
+    path.is_file().then_some(path)
+}
+
 /// The folder and host rule packs are fetched from.
 fn base() -> Option<(Url, HostRule)> {
     let override_url = std::env::var(BASE_URL_ENV)
@@ -178,10 +205,10 @@ pub fn ensure_pack(
     progress: &mut dyn FnMut(u64, u64),
     cancel: &AtomicBool,
 ) -> Result<PathBuf, FetchOutcome> {
-    let final_path = unpacked_path(folder, pack);
-    if final_path.is_file() {
-        return Ok(final_path);
+    if let Some(path) = pack_path(folder, pack) {
+        return Ok(path);
     }
+    let final_path = unpacked_path(folder, pack);
     if cancel.load(Ordering::Relaxed) {
         return Err(FetchOutcome::Cancelled);
     }

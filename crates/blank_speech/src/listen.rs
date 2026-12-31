@@ -324,8 +324,7 @@ fn obtain_pack(
     let Some(pack) = packs::pack_for(lang) else {
         return Err(Stop::Failed(format!("no speech pack for language {lang}")));
     };
-    let path = packs::unpacked_path(folder, pack);
-    if path.is_file() {
+    if let Some(path) = packs::pack_path(folder, pack) {
         return Ok(path);
     }
     let name = packs::language_name(lang).unwrap_or(lang).to_string();
@@ -603,16 +602,14 @@ fn run(
     let last_on_disk = last_language.and_then(|code| {
         let code = packs::normalize_code(&code)?;
         let pack = packs::pack_for(code)?;
-        packs::unpacked_path(&folder, pack)
-            .is_file()
-            .then(|| code.to_string())
+        packs::pack_path(&folder, pack).map(|_| code.to_string())
     });
     let mut preloaded = None;
     let mut preloaded_file = None;
     if let Some(code) = &last_on_disk
         && let Some(pack) = packs::pack_for(code)
+        && let Some(path) = packs::pack_path(&folder, pack)
     {
-        let path = packs::unpacked_path(&folder, pack);
         match load_models(&path, &vad, threads) {
             Ok(models) => {
                 preloaded = Some(models);
