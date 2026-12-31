@@ -1922,7 +1922,7 @@ impl SettingsView {
         let pick = cx.new(|cx| {
             PickList::new(window, cx)
                 .with_no_none()
-                .with_search(true)
+                .with_filter()
                 .with_choices(language_choices())
                 .with_chosen(code)
         });
