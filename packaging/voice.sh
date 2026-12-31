@@ -6,15 +6,8 @@ release=voice
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 packs="$repo/crates/blank_speech/packs.json"
-base="https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models"
-
-sha256_of() {
-	if command -v sha256sum >/dev/null 2>&1; then
-		sha256sum "$1" | awk '{ print $1 }'
-	else
-		shasum -a 256 "$1" | awk '{ print $1 }'
-	fi
-}
+# shellcheck source=packaging/voice_lib.sh
+. "$here/voice_lib.sh"
 
 [ -f "$packs" ] || {
 	echo "The list of language packs is missing: $packs" >&2
