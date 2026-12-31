@@ -1,8 +1,8 @@
 //! Turning speech into words on this computer, and keeping the language packs it needs.
 //!
 //! A [`Listener`] takes mono 16 kHz sound in small chunks, downloads the language pack
-//! it finds from the voice, and reports words and language events on an awaitable queue.
-//! No sound is written to disk or sent anywhere.
+//! for the language it is given, and reports words and language events on an awaitable
+//! queue. No sound is written to disk or sent anywhere.
 
 mod events;
 mod listen;

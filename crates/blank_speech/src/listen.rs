@@ -24,8 +24,6 @@ const MAX_SAMPLES: usize = 10 * 60 * SAMPLE_RATE as usize;
 /// Samples pushed into the recognizer at a time (100 ms).
 const CHUNK: usize = 1600;
 
-/// The first language try, in seconds.
-const LID_FIRST: f32 = 1.5;
 /// The gap between language tries, in seconds.
 const LID_EVERY: f32 = 1.0;
 /// How long after the first language guess a best guess is taken, in seconds.
@@ -84,8 +82,8 @@ pub struct Listener {
 
 impl Listener {
     /// Starts listening in `folder` for language packs, with up to 64 context phrases
-    /// and the language used last time, if any.
-    pub fn start(folder: PathBuf, hints: Vec<String>, last_language: Option<String>) -> Self {
+    /// and the language to listen in.
+    pub fn start(folder: PathBuf, hints: Vec<String>, language: String) -> Self {
         let hints: Vec<String> = hints.into_iter().take(64).collect();
         let (sender, events) = Events::pair();
         let inbox = Inbox::new();
@@ -93,7 +91,7 @@ impl Listener {
         let thread = thread::Builder::new()
             .name("blank-speech".to_string())
             .spawn(move || {
-                let result = run(folder, hints, last_language, &worker_inbox, &sender);
+                let result = run(folder, hints, language, &worker_inbox, &sender);
                 if let Stop::Failed(message) = result {
                     sender.send(Event::Failed(message));
                 }
@@ -165,24 +163,6 @@ struct LidTrying {
     best: Option<(String, f32)>,
 }
 
-enum Known {
-    Sure,
-    BestGuess,
-    Unconfirmed,
-}
-
-struct Choice {
-    code: String,
-    lid: Option<LidTrying>,
-    known: Known,
-}
-
-enum Chosen {
-    Language(Choice),
-    NoSpeech,
-    Cancelled,
-}
-
 enum Live {
     Done,
     Cancelled,
@@ -215,104 +195,6 @@ fn snapshot(inbox: &Inbox, end: usize) -> Vec<f32> {
     let end = end.min(state.audio.len());
     let start = end.saturating_sub(LID_MAX_SAMPLES);
     state.audio[start..end].to_vec()
-}
-
-fn choose_language(
-    last: Option<String>,
-    inbox: &Inbox,
-    lid: &mut lid::Model,
-    candidates: &[&str],
-) -> Chosen {
-    let mut next_at = LID_FIRST;
-    let mut best: Option<(String, f32)> = None;
-    let mut found_at: Option<f32> = None;
-    loop {
-        let (len, finish) = {
-            let mut state = lock(&inbox.state);
-            loop {
-                if state.throw_away {
-                    return Chosen::Cancelled;
-                }
-                let secs = state.audio.len() as f32 / SAMPLE_RATE as f32;
-                if state.finish || secs >= next_at {
-                    break (state.audio.len(), state.finish);
-                }
-                state = inbox
-                    .wake
-                    .wait(state)
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-            }
-        };
-        let secs = len as f32 / SAMPLE_RATE as f32;
-        let audio = snapshot(inbox, len);
-        let detected = lid.detect(&audio, candidates);
-        if let Some((code, probability)) = &detected
-            && best
-                .as_ref()
-                .is_none_or(|(_, best_p)| *probability > *best_p)
-        {
-            best = Some((code.clone(), *probability));
-        }
-        if let Some(last_code) = &last {
-            match &detected {
-                Some((code, probability)) if *probability >= LID_SURE => {
-                    let code = if same_language(code, last_code) {
-                        last_code.clone()
-                    } else {
-                        code.clone()
-                    };
-                    return Chosen::Language(Choice {
-                        code,
-                        lid: None,
-                        known: Known::Sure,
-                    });
-                }
-                _ => {
-                    let trying = LidTrying {
-                        next_at: secs + LID_EVERY,
-                        found_at: detected.as_ref().map(|_| secs),
-                        best,
-                    };
-                    return Chosen::Language(Choice {
-                        code: last_code.clone(),
-                        lid: Some(trying),
-                        known: Known::Unconfirmed,
-                    });
-                }
-            }
-        }
-        if let Some((code, probability)) = &detected {
-            found_at.get_or_insert(secs);
-            if *probability >= LID_SURE {
-                return Chosen::Language(Choice {
-                    code: code.clone(),
-                    lid: None,
-                    known: Known::Sure,
-                });
-            }
-        }
-        if finish {
-            return match best {
-                Some((code, _)) => Chosen::Language(Choice {
-                    code,
-                    lid: None,
-                    known: Known::BestGuess,
-                }),
-                None => Chosen::NoSpeech,
-            };
-        }
-        if found_at.is_some_and(|found| secs >= found + LID_LIMIT) {
-            return match best {
-                Some((code, _)) => Chosen::Language(Choice {
-                    code,
-                    lid: None,
-                    known: Known::BestGuess,
-                }),
-                None => Chosen::NoSpeech,
-            };
-        }
-        next_at = secs + LID_EVERY;
-    }
 }
 
 fn obtain_pack(
@@ -577,7 +459,7 @@ fn run_live(
 fn run(
     folder: PathBuf,
     hints: Vec<String>,
-    last_language: Option<String>,
+    language: String,
     inbox: &Inbox,
     sender: &EventSender,
 ) -> Stop {
@@ -599,66 +481,16 @@ fn run(
     }
     lid.set_threads(threads);
     let candidates = packs::all_codes();
-    let last_on_disk = last_language.and_then(|code| {
-        let code = packs::normalize_code(&code)?;
-        let pack = packs::pack_for(code)?;
-        packs::pack_path(&folder, pack).map(|_| code.to_string())
-    });
-    let mut preloaded = None;
-    let mut preloaded_file = None;
-    if let Some(code) = &last_on_disk
-        && let Some(pack) = packs::pack_for(code)
-        && let Some(path) = packs::pack_path(&folder, pack)
-    {
-        match load_models(&path, &vad, threads) {
-            Ok(models) => {
-                preloaded = Some(models);
-                preloaded_file = Some(pack.file.clone());
-            }
-            Err(message) => return Stop::Failed(message),
-        }
-    }
-    let choice = match choose_language(last_on_disk, inbox, &mut lid, &candidates) {
-        Chosen::Cancelled => return Stop::Cancelled,
-        Chosen::NoSpeech => {
-            sender.send(Event::Finished);
-            return Stop::Done;
-        }
-        Chosen::Language(choice) => choice,
+    let path = match obtain_pack(&folder, &language, inbox, sender) {
+        Ok(path) => path,
+        Err(stop) => return stop,
     };
-    let Choice {
-        code,
-        lid: lid_trying,
-        known,
-    } = choice;
-    if matches!(known, Known::Sure) {
-        sender.send(Event::LanguageKnown(code.clone()));
-    }
-    let pack_file = packs::pack_for(&code).map(|pack| pack.file.clone());
-    let mut models = if preloaded_file.is_some() && preloaded_file == pack_file {
-        preloaded.take()
-    } else {
-        None
+    let mut models = match load_models(&path, &vad, threads) {
+        Ok(models) => models,
+        Err(message) => return Stop::Failed(message),
     };
-    if models.is_none() {
-        let path = match obtain_pack(&folder, &code, inbox, sender) {
-            Ok(path) => path,
-            Err(stop) => return stop,
-        };
-        if matches!(known, Known::BestGuess) {
-            sender.send(Event::LanguageKnown(code.clone()));
-        }
-        match load_models(&path, &vad, threads) {
-            Ok(loaded) => models = Some(loaded),
-            Err(message) => return Stop::Failed(message),
-        }
-    }
-    let mut models = match models {
-        Some(models) => models,
-        None => return Stop::Failed("no speech pack was loaded".to_string()),
-    };
-    let mut current = code;
-    let mut lid_trying = lid_trying;
+    let mut current = language;
+    let mut lid_trying: Option<LidTrying> = None;
     loop {
         match run_live(
             &models,

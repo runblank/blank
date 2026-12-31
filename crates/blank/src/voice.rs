@@ -1,8 +1,6 @@
 //! Everything between the bar, the microphone and the speech engine.
 
 use std::{
-    fs,
-    path::{Path, PathBuf},
     sync::{
         Arc,
         mpsc::{self, Receiver, TryRecvError},
@@ -18,8 +16,6 @@ use crate::bar::Bar;
 
 /// How long one listening may go on before it ends by itself.
 const LISTENING_LIMIT: Duration = Duration::from_secs(10 * 60);
-/// The small file in the voice folder that remembers the language last used.
-const LANGUAGE_FILE: &str = "last-language";
 /// The most hints the speech engine is given.
 const MAX_HINTS: usize = 64;
 /// The most characters one hint may have.
@@ -48,7 +44,6 @@ pub struct Voice {
     mic: Option<Mic>,
     mic_rx: Option<Receiver<(u64, MicEvent)>>,
     listener: Option<Arc<Listener>>,
-    folder: Option<PathBuf>,
     started_at: Option<Instant>,
     /// Whether the pill is showing the message that a language did not download.
     download_failed: bool,
@@ -64,7 +59,6 @@ impl Voice {
             mic: None,
             mic_rx: None,
             listener: None,
-            folder: None,
             started_at: None,
             download_failed: false,
             tasks: Vec::new(),
@@ -91,12 +85,12 @@ impl Voice {
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         let folder = crate::store::voice_folder();
-        let last_language = folder
+        let language = folder
             .as_ref()
-            .and_then(|folder| read_last_language(folder));
+            .map(|folder| blank_speech::read_language(folder).to_string())
+            .unwrap_or_else(|| "en".to_string());
         let folder = folder.unwrap_or_else(|| std::env::temp_dir().join("blank-voice"));
         let hints = clean_hints(hints);
-        self.folder = Some(folder.clone());
 
         self.bar.update(cx, |bar, cx| {
             bar.start_spoken(cx);
@@ -110,7 +104,7 @@ impl Voice {
         self.mic = Some(mic);
         self.mic_rx = Some(rx);
 
-        let listener = Arc::new(Listener::start(folder, hints, last_language));
+        let listener = Arc::new(Listener::start(folder, hints, language));
         self.listener = Some(listener.clone());
         self.started_at = Some(Instant::now());
         self.phase = Phase::Listening;
@@ -419,8 +413,7 @@ impl Voice {
                     }
                 });
             }
-            SpeechEvent::LanguageKnown(code) => {
-                self.remember_language(&code);
+            SpeechEvent::LanguageKnown(_) => {
                 self.bar.update(cx, |bar, cx| bar.show_wave(cx));
             }
             SpeechEvent::Finished => self.end_session(cx, true),
@@ -469,15 +462,6 @@ impl Voice {
         }
         cx.notify();
     }
-
-    fn remember_language(&self, code: &str) {
-        let Some(folder) = &self.folder else {
-            return;
-        };
-        if let Err(error) = write_last_language(folder, code) {
-            tracing::warn!(%error, "the speech language could not be remembered");
-        }
-    }
 }
 
 impl EventEmitter<VoiceEvent> for Voice {}
@@ -499,15 +483,4 @@ pub fn clean_hints(names: impl IntoIterator<Item = String>) -> Vec<String> {
         }
     }
     hints
-}
-
-fn read_last_language(folder: &Path) -> Option<String> {
-    let code = fs::read_to_string(folder.join(LANGUAGE_FILE)).ok()?;
-    let code = code.trim();
-    (!code.is_empty()).then(|| code.to_string())
-}
-
-fn write_last_language(folder: &Path, code: &str) -> std::io::Result<()> {
-    fs::create_dir_all(folder)?;
-    fs::write(folder.join(LANGUAGE_FILE), format!("{code}\n"))
 }
