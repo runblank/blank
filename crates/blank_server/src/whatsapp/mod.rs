@@ -4,6 +4,7 @@
 use std::{
     net::SocketAddr,
     path::Path,
+    pin::Pin,
     sync::{Arc, OnceLock},
 };
 
@@ -446,14 +447,20 @@ async fn seen(shared: &Arc<Shared>, db: &Database, chat: String) -> Result<Nothi
     Ok(Nothing {})
 }
 
-/// Reads what a call was asked with, runs it and writes down what it answers.
-async fn reply<M, Fut>(params: Value, run: impl FnOnce(M::Params) -> Fut) -> Result<Value, Failure>
+/// A call that is being answered.
+type Replying<'a> = Pin<Box<dyn Future<Output = Result<Value, Failure>> + Send + 'a>>;
+
+/// Reads what a call was asked with, runs it and writes down what it answers. Each call is
+/// made apart, or all of them together would fill the stack.
+fn reply<'a, M, Fut>(params: Value, run: impl FnOnce(M::Params) -> Fut + Send + 'a) -> Replying<'a>
 where
-    M: Method,
-    Fut: Future<Output = Result<M::Answer, Failure>>,
+    M: Method + 'a,
+    Fut: Future<Output = Result<M::Answer, Failure>> + Send + 'a,
 {
-    let params = serde_json::from_value(params)
-        .map_err(|error| Failure::new(code::INVALID_PARAMS, format!("{}: {error}", M::NAME)))?;
-    let answer = run(params).await?;
-    serde_json::to_value(answer).map_err(|error| Failure::new(code::FAILED, error.to_string()))
+    Box::pin(async move {
+        let params = serde_json::from_value(params)
+            .map_err(|error| Failure::new(code::INVALID_PARAMS, format!("{}: {error}", M::NAME)))?;
+        let answer = run(params).await?;
+        serde_json::to_value(answer).map_err(|error| Failure::new(code::FAILED, error.to_string()))
+    })
 }
