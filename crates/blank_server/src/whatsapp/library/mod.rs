@@ -1,10 +1,189 @@
 //! The library through which an agent works in WhatsApp: three tools beside the others, for a
 //! workspace that has a number and a person who may see it. They go through the functions that
 //! the buttons call, and through nothing else.
-#![allow(dead_code)]
 
 mod call;
 pub(super) mod files;
 mod open;
 pub(crate) mod today;
 mod words;
+
+use std::sync::Arc;
+
+use blank_db::Database;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use self::call::Call;
+use super::functions::{self, By, Step, Work};
+use crate::{
+    person::Person,
+    shared::Shared,
+    tools::{Said, Tool, arguments},
+};
+
+/// The library's tools, as an AI is told of them.
+pub(crate) const TOOLS: &[Tool] = &[
+    Tool {
+        name: "whatsapp_open",
+        description: "Opens one part of the WhatsApp library: how things stand now, how the \
+                      job is done, the tables it reads and its functions with what each \
+                      takes. Use it whenever a request names WhatsApp, a chat, a message to a \
+                      customer, a template, an offer to many people, a missed call or one of \
+                      the business's WhatsApp numbers. Without part it gives the first page, \
+                      which lists the parts: read that one first.",
+        takes: open_takes,
+    },
+    Tool {
+        name: "whatsapp_check",
+        description: "Says what a function of the WhatsApp library would do, and does \
+                      nothing: who gets it, who is left out, what it costs, what is wrong, \
+                      and whether it waits for a person's yes on Today. Open the function's \
+                      part with whatsapp_open first. Always check before anything that goes \
+                      to many people, gives money back or can't be undone.",
+        takes: call_takes,
+    },
+    Tool {
+        name: "whatsapp_do",
+        description: "Runs a function of the WhatsApp library. One message to one person goes \
+                      out at once. What goes to many people, gives money back or can't be \
+                      undone is put on Today and happens when a person says yes. A refusal \
+                      has the reason and what to do instead: do that, and don't send the \
+                      same call again.",
+        takes: call_takes,
+    },
+];
+
+fn open_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "part": {
+                "type": "string",
+                "description": "One part, as the first page names it, such as chats. Leave it \
+                                out for the first page.",
+            },
+        },
+        "additionalProperties": false,
+    })
+}
+
+fn call_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "description": "The function, as its part names it, such as send_message.",
+            },
+            "with": {
+                "type": "object",
+                "description": "What the function takes, by field.",
+            },
+        },
+        "required": ["name", "with"],
+        "additionalProperties": false,
+    })
+}
+
+/// What `whatsapp_open` takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Open {
+    #[serde(default)]
+    part: Option<String>,
+}
+
+/// Whether a person has the library: the workspace has a number that they may see.
+pub(crate) async fn opens(db: &Database) -> bool {
+    let sees = db.whatsapp_allows("whatsapp.numbers", "SELECT").await;
+    sees.unwrap_or_else(|error| {
+        tracing::warn!(reason = %format!("{error:#}"), "whether WhatsApp is connected could not be read");
+        false
+    })
+}
+
+/// Whether this is one of the library's tools.
+pub(crate) fn has(tool: &str) -> bool {
+    TOOLS.iter().any(|known| known.name == tool)
+}
+
+/// Runs one of the library's tools for a turn of a person.
+pub(crate) async fn call(
+    shared: &Arc<Shared>,
+    person: &Arc<Person>,
+    db: Database,
+    turn: i64,
+    tool: &str,
+    given: Value,
+) -> Said {
+    if !opens(&db).await {
+        return Said::no(format!("Blank has no tool named {tool}."));
+    }
+    if tool == "whatsapp_open" {
+        return open(&db, given).await;
+    }
+    let call: Call = match arguments(given) {
+        Ok(call) => call,
+        Err(said) => return said,
+    };
+    let work = Work {
+        shared: shared.clone(),
+        person: person.clone(),
+        db,
+        by: By::Agent { turn },
+    };
+    let step = match tool {
+        "whatsapp_do" => Step::Do,
+        _ => Step::Check,
+    };
+    match run(&work, call, step).await {
+        Ok((said, waits)) => Said {
+            changed: waits,
+            ..Said::yes(pretty(&Value::Object(said)))
+        },
+        Err(no) => Said::no(pretty(&no)),
+    }
+}
+
+async fn open(db: &Database, given: Value) -> Said {
+    let open: Open = match arguments(given) {
+        Ok(open) => open,
+        Err(said) => return said,
+    };
+    let part = open.part.as_deref().map(str::trim).unwrap_or_default();
+    if part.is_empty() {
+        return Said::yes(open::start());
+    }
+    match open::part(db, part).await {
+        Ok(text) => Said::yes(text),
+        Err((why, instead)) => Said::no(pretty(&call::no(&why, &instead))),
+    }
+}
+
+/// Checks a function or runs it, and says what came of it, and whether something now waits on
+/// Today. What waits for a yes is only checked and then put there.
+async fn run(work: &Work, call: Call, step: Step) -> Result<(Map<String, Value>, bool), Value> {
+    let function = call::checked(&call)?;
+    let waits = today::waits(function);
+    let now = if waits { Step::Check } else { step };
+    let outcome = functions::run(work, function.name, call.with.clone(), now).await;
+    let outcome = outcome.map_err(|no| call::refused(&no))?;
+    let would = outcome.would.clone().unwrap_or_default();
+    let mut said = call::came(outcome);
+    if step == Step::Check {
+        said.insert("waits_for_yes".into(), json!(waits));
+        return Ok((said, false));
+    }
+    if waits {
+        let row = today::put(work, function, call.with, would).await;
+        let row = row.map_err(|no| call::refused(&no))?;
+        let waits = format!("Put on Today as number {row}. It happens when the person says yes.");
+        said.insert("waits".into(), json!(waits));
+    }
+    Ok((said, waits))
+}
+
+fn pretty(said: &Value) -> String {
+    serde_json::to_string_pretty(said).unwrap_or_default()
+}

@@ -17,6 +17,7 @@ use crate::{
     person::Person,
     shared::Shared,
     tools::{self, Said},
+    whatsapp::library,
 };
 
 /// The path of the endpoint.
@@ -87,7 +88,8 @@ pub(crate) async fn answer(
         "ping" => Ok(json!({})),
         "tools/list" => {
             let reading = shared.reading_of_tools(shown).is_some();
-            Ok(json!({ "tools": tools::list(reading) }))
+            let whatsapp = !reading && has_whatsapp(&shared, shown).await;
+            Ok(json!({ "tools": tools::list(reading, whatsapp) }))
         }
         "tools/call" => call(&shared, shown, &params).await,
         _ => Err((
@@ -144,7 +146,7 @@ impl Drop for ToolCall<'_> {
 }
 
 /// Runs the tool a call names, and gives what the tool says.
-async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i64, String)> {
+async fn call(shared: &Arc<Shared>, shown: &str, params: &Value) -> Result<Value, (i64, String)> {
     let login = shared.login_of_tools(shown).ok_or((
         INVALID_REQUEST,
         "Blank could not tell whose session this is.".to_string(),
@@ -189,7 +191,12 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
     } else {
         let _call = ToolCall::begin(shared, &person, turn);
         match begin(shared, &person, turn, name).await {
-            Ok(db) => tools::call(&db, &actor, name, given, shared, &person, turn, None).await,
+            Ok(db) => match turn {
+                Some(turn) if library::has(name) => {
+                    library::call(shared, &person, db, turn, name, given).await
+                }
+                _ => tools::call(&db, &actor, name, given, shared, &person, turn, None).await,
+            },
             Err(why) => Said::no(why),
         }
     };
@@ -215,6 +222,18 @@ async fn call(shared: &Shared, shown: &str, params: &Value) -> Result<Value, (i6
         "content": content,
         "isError": said.refused,
     }))
+}
+
+/// Whether whoever shows this pass works for a person who has the library of WhatsApp.
+async fn has_whatsapp(shared: &Shared, shown: &str) -> bool {
+    let Some(login) = shared.login_of_tools(shown) else {
+        return false;
+    };
+    let person = shared.person_for(&login, None, None).await.ok();
+    match person.and_then(|person| person.database()) {
+        Some(db) => library::opens(&db).await,
+        None => false,
+    }
 }
 
 /// The database a reading's tools work on: the workspace, opened as the person whose

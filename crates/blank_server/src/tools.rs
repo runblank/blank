@@ -18,6 +18,7 @@ use crate::{
     shared::{ReadingPassInfo, Shared, StepTicked},
     tried::Tried,
     tried::TriedChanges,
+    whatsapp::library,
 };
 
 /// How much a tool says at most, in characters. What is longer is cut, and the AI is told.
@@ -76,7 +77,7 @@ pub(crate) struct Said {
 
 impl Said {
     /// What a tool says when it did what was asked.
-    fn yes(text: impl Into<String>) -> Said {
+    pub(crate) fn yes(text: impl Into<String>) -> Said {
         Said {
             text: clip(text.into()),
             refused: false,
@@ -117,12 +118,12 @@ impl Said {
 }
 
 /// One tool, as an AI is told of it.
-struct Tool {
-    name: &'static str,
+pub(crate) struct Tool {
+    pub(crate) name: &'static str,
     /// What the tool is for, and when to use it.
-    description: &'static str,
+    pub(crate) description: &'static str,
     /// What it takes, as a JSON schema.
-    takes: fn() -> Value,
+    pub(crate) takes: fn() -> Value,
 }
 
 /// The tools, in the order an AI is told of them.
@@ -312,14 +313,17 @@ const READING_TOOLS: &[Tool] = &[
     },
 ];
 
-/// The tools, as an AI's program is told of them. A reading sees only its own four.
-pub(crate) fn list(reading: bool) -> Value {
+/// The tools, as an AI's program is told of them. A reading sees only its own four, and the
+/// library of WhatsApp is there for those who have it.
+pub(crate) fn list(reading: bool, whatsapp: bool) -> Value {
     let request = TOOLS
         .iter()
         .filter(move |tool| !reading || matches!(tool.name, "workspace" | "read"));
     let extra: &[Tool] = if reading { READING_TOOLS } else { &[] };
+    let whatsapp: &[Tool] = if whatsapp { library::TOOLS } else { &[] };
     request
         .chain(extra)
+        .chain(whatsapp)
         .map(|tool| {
             json!({
                 "name": tool.name,
@@ -335,7 +339,7 @@ pub(crate) fn has_for(reading: bool, name: &str) -> bool {
     if reading {
         matches!(name, "workspace" | "read" | "suggest" | "nothing")
     } else {
-        TOOLS.iter().any(|tool| tool.name == name)
+        TOOLS.iter().any(|tool| tool.name == name) || library::has(name)
     }
 }
 
@@ -374,7 +378,7 @@ pub(crate) async fn call(
 
 /// Reads what a tool was called with. When that is not what the tool takes, gives what
 /// the tool says instead.
-fn arguments<T: DeserializeOwned>(given: Value) -> Result<T, Said> {
+pub(crate) fn arguments<T: DeserializeOwned>(given: Value) -> Result<T, Said> {
     serde_json::from_value(given)
         .map_err(|error| Said::no(format!("The arguments are not right: {error}")))
 }
