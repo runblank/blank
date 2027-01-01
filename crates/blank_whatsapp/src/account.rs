@@ -164,3 +164,75 @@ fn moment(value: &Value) -> Option<i64> {
 pub fn digits(phone: &str) -> String {
     phone.chars().filter(char::is_ascii_digit).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn read(field: &str, value: Value) -> Option<AccountNews> {
+        let entry = json!({ "id": "102", "time": 1_743_451_903 });
+        AccountNews::read(&entry, &json!({ "field": field, "value": value }))
+    }
+
+    fn said(value: Value) -> Option<AccountSaid> {
+        read("account_update", value).map(|news| news.said)
+    }
+
+    #[test]
+    fn a_number_left_behind_names_the_account_inside() {
+        let news = read(
+            "account_update",
+            json!({
+                "event": "PARTNER_REMOVED",
+                "waba_info": { "waba_id": "980", "owner_business_id": "232" },
+                "disconnection_info": { "reason": "PRIMARY_INACTIVITY", "initiated_by": "SYSTEM" },
+            }),
+        );
+        let phone_unused = true;
+        assert!(
+            news == Some(AccountNews {
+                account: "980".to_string(),
+                at: 1_743_451_903,
+                said: AccountSaid::Disconnected { phone_unused },
+            })
+        );
+        assert!(read("messages", json!({})).is_none());
+    }
+
+    #[test]
+    fn what_is_stopped_and_until_when() {
+        let stop =
+            |kind: &str, until: Value| json!({ "restriction_type": kind, "expiration": until });
+        let value = json!({
+            "event": "ACCOUNT_RESTRICTION",
+            "restriction_info": [
+                stop("RESTRICTED_BIZ_INITIATED_MESSAGING", json!(1_800_000_000)),
+                stop("RESTRICTED_CUSTOMER_INITIATED_MESSAGING", json!("1800000001")),
+                stop("RESTRICTED_ADD_PHONE_NUMBER_ACTION", json!(1_800_000_002)),
+            ],
+        });
+        let stopped = |what, until| Stop { what, until };
+        assert!(
+            said(value)
+                == Some(AccountSaid::Stopped(vec![
+                    stopped(Stopped::Templates, 1_800_000_000),
+                    stopped(Stopped::Messages, 1_800_000_001),
+                ]))
+        );
+    }
+
+    #[test]
+    fn a_lock_and_its_end() {
+        let ban = |state: &str| {
+            said(json!({
+                "event": "DISABLED_UPDATE",
+                "ban_info": { "waba_ban_state": state, "waba_ban_date": "April 17, 2025" },
+            }))
+        };
+        assert!(ban("DISABLE") == Some(AccountSaid::Locked));
+        assert!(ban("REINSTATE") == Some(AccountSaid::Unlocked));
+        assert!(ban("SCHEDULE_FOR_DISABLE") == Some(AccountSaid::Nothing));
+    }
+}
