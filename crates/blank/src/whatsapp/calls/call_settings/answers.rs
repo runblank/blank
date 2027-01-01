@@ -1,9 +1,12 @@
-//! Who sees the button to call, and what a caller hears when nobody answers.
+//! Who sees the button to call, what a caller hears when nobody answers, and recording.
 
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
-use blank_whatsapp::country_name;
-use gpui::{AnyElement, App, Context, Div, Window, div, prelude::*, px};
+use blank_whatsapp::{before_recording, country_name, rules::numbers::check_calls};
+use gpui::{
+    AnyElement, App, Context, Div, FontWeight, HighlightStyle, StyledText, Window, div, prelude::*,
+    px,
+};
 
 use super::{
     CHOICE, CallSettings, FIELD,
@@ -118,4 +121,58 @@ impl CallSettings {
         rows.push(fields.into_any_element());
         rows
     }
+
+    /// Whether calls are recorded, and what both people hear first.
+    pub(super) fn record(
+        &mut self,
+        draft: &Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let choice = self.pick(Pick::Record, CHOICE, draft, window, cx);
+        let mut rows = vec![row("Record calls", choice, cx).into_any_element()];
+        rows.extend(self.refusal(Part::Record, cx).map(Div::into_any_element));
+        let Some(keep) = draft.record else {
+            return rows;
+        };
+        let set = Part::Record.set(&self.number, &draft.settings());
+        let wrong = check_calls(&set).into_iter().next();
+        let reason = self.reason(window, cx);
+        reason.update(cx, |field, cx| {
+            if field.text(cx).trim() != draft.reason.trim() {
+                field.set_text(&draft.reason, cx);
+            }
+            field.set_bad(wrong.is_some(), cx);
+        });
+        let language = self.pick(Pick::RecordLanguage, WIDE, draft, window, cx);
+        let hear = match wrong {
+            Some(wrong) => mistake(wrong.why, cx).text_body(),
+            None => {
+                let first = before_recording(&draft.record_language, keep).unwrap_or_default();
+                let said = format!("{first} {}", draft.reason.trim());
+                heard(said, cx)
+            }
+        };
+        let reason = div().flex_none().w(px(WIDE)).child(reason);
+        let fields = fields()
+            .child(field("Reason", reason, cx))
+            .child(field("Language", language, cx))
+            .child(hear.mt(px(4.0)));
+        rows.push(fields.into_any_element());
+        rows
+    }
+}
+
+/// What both people hear before the call is recorded.
+fn heard(said: String, cx: &App) -> Div {
+    let colors = cx.theme().colors;
+    let before = "Both people hear: ";
+    let range = before.len()..before.len() + said.len();
+    let style = HighlightStyle {
+        color: Some(colors.ink),
+        font_weight: Some(FontWeight::MEDIUM),
+        ..HighlightStyle::default()
+    };
+    let words = StyledText::new(format!("{before}{said}")).with_highlights([(range, style)]);
+    div().text_body().text_color(colors.soft).child(words)
 }

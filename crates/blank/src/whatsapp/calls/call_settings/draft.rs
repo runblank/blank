@@ -1,8 +1,11 @@
 //! The settings for calls as they stand on the page, with what a choice hides, such as the
 //! times of a day that is closed now.
 
-use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, Voicemail};
-use blank_whatsapp::{CALL_LANGUAGES, FileRef, GREETINGS, SetCalls, SetVoicemail, country_name};
+use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, Recording, Voicemail};
+use blank_whatsapp::{
+    CALL_LANGUAGES, FileRef, GREETINGS, RecordedAs, SetCalls, SetRecording, SetVoicemail,
+    country_name,
+};
 
 /// What is saved at once. Everything else stays as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,10 +14,17 @@ pub(super) enum Part {
     Button,
     Voicemail,
     CallBack,
+    Record,
 }
 
 impl Part {
-    pub const ALL: [Part; 4] = [Part::On, Part::Button, Part::Voicemail, Part::CallBack];
+    pub const ALL: [Part; 5] = [
+        Part::On,
+        Part::Button,
+        Part::Voicemail,
+        Part::CallBack,
+        Part::Record,
+    ];
 
     /// Whether the part is the same in both.
     pub fn same(self, one: &CallSettings, other: &CallSettings) -> bool {
@@ -23,6 +33,7 @@ impl Part {
             Part::Button => one.button_for == other.button_for,
             Part::Voicemail => one.voicemail == other.voicemail,
             Part::CallBack => one.offer_call_back == other.offer_call_back,
+            Part::Record => one.record == other.record,
         }
     }
 
@@ -33,6 +44,7 @@ impl Part {
             Part::Button => into.button_for = from.button_for.clone(),
             Part::Voicemail => into.voicemail = from.voicemail.clone(),
             Part::CallBack => into.offer_call_back = from.offer_call_back,
+            Part::Record => into.record = from.record.clone(),
         }
     }
 
@@ -47,6 +59,7 @@ impl Part {
             Part::Button => set.button_for = Some(button_named(&settings.button_for)),
             Part::Voicemail => set.voicemail = Some(voicemail_set(settings.voicemail.as_ref())),
             Part::CallBack => set.offer_call_back = Some(settings.offer_call_back),
+            Part::Record => set.record = Some(record_set(settings.record.as_ref())),
         }
         set
     }
@@ -82,6 +95,30 @@ fn voicemail_set(voicemail: Option<&Voicemail>) -> SetVoicemail {
     }
 }
 
+fn record_set(record: Option<&Recording>) -> SetRecording {
+    let Some(record) = record else {
+        return SetRecording {
+            on: Some(false),
+            ..SetRecording::default()
+        };
+    };
+    SetRecording {
+        on: Some(true),
+        reason: Some(record.reason.clone()),
+        language: Some(record.language.clone()),
+        keep: Some(recorded_as(record)),
+    }
+}
+
+/// What is kept of a recorded call.
+fn recorded_as(record: &Recording) -> RecordedAs {
+    match (record.sound, record.text) {
+        (true, true) => RecordedAs::SoundAndText,
+        (false, true) => RecordedAs::Text,
+        _ => RecordedAs::Sound,
+    }
+}
+
 /// Who sees the button, as it is chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Button {
@@ -105,6 +142,9 @@ pub(super) struct Draft {
     pub recording: Option<(FileRef, u32)>,
     pub after_seconds: u32,
     pub call_back: bool,
+    pub record: Option<RecordedAs>,
+    pub reason: String,
+    pub record_language: String,
 }
 
 impl Draft {
@@ -121,6 +161,9 @@ impl Draft {
             recording: None,
             after_seconds: 20,
             call_back: false,
+            record: None,
+            reason: String::new(),
+            record_language: english(),
         };
         for part in Part::ALL {
             draft.take(part, settings);
@@ -147,6 +190,13 @@ impl Draft {
                 }
             }
             Part::CallBack => self.call_back = from.offer_call_back,
+            Part::Record => {
+                self.record = from.record.as_ref().map(recorded_as);
+                if let Some(record) = &from.record {
+                    self.reason = record.reason.clone();
+                    self.record_language = record.language.clone();
+                }
+            }
         }
     }
 
@@ -178,6 +228,12 @@ impl Draft {
                 after_seconds: self.after_seconds,
             }),
             offer_call_back: self.call_back,
+            record: self.record.map(|keep| Recording {
+                sound: keep != RecordedAs::Text,
+                text: keep != RecordedAs::Sound,
+                reason: self.reason.trim().to_string(),
+                language: self.record_language.clone(),
+            }),
             ..CallSettings::default()
         }
     }

@@ -23,7 +23,7 @@ use gpui::{
 use crate::whatsapp::{
     Frame, Place, PlaceView,
     call::stopped::stopped,
-    parts::{Help, Notice, Switch, Switched, When, ask},
+    parts::{FormFieldEvent, FormText, Help, Notice, Switch, Switched, When, ask},
     settings::setting_row,
     write::upload::Uploads,
 };
@@ -58,6 +58,7 @@ pub struct CallSettings {
     /// The fields with choices, each made when it is first drawn.
     picks: HashMap<Pick, (Entity<PickList>, Subscription)>,
     countries: Entity<CountryMenu>,
+    reason: Option<(Entity<FormText>, Subscription)>,
     uploads: Entity<Uploads>,
     /// A greeting that is on its way to the workspace.
     arriving: Option<FileRef>,
@@ -101,6 +102,7 @@ impl CallSettings {
             call_back,
             picks: HashMap::new(),
             countries,
+            reason: None,
             uploads,
             arriving: None,
             _heard: heard,
@@ -129,6 +131,30 @@ impl CallSettings {
         }
         self.found = Some(found);
         cx.notify();
+    }
+
+    /// The field for why calls are recorded.
+    fn reason(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<FormText> {
+        if let Some((field, _)) = &self.reason {
+            return field.clone();
+        }
+        let most = blank_whatsapp::rules::numbers::LONGEST_RECORDING_REASON;
+        let field = cx.new(|cx| {
+            FormText::with_input(window, cx, |input| input.with_max_length(most)).high(FIELD)
+        });
+        let heard = cx.subscribe(&field, |this, field, event, cx| match event {
+            FormFieldEvent::Changed => {
+                let text = field.read(cx).text(cx).to_string();
+                if let Some(draft) = &mut this.draft {
+                    draft.reason = text;
+                }
+                cx.notify();
+            }
+            FormFieldEvent::Paused | FormFieldEvent::Left => this.change(Part::Record, cx, |_| ()),
+            FormFieldEvent::VariableWanted | FormFieldEvent::Removed => {}
+        });
+        self.reason = Some((field.clone(), heard));
+        field
     }
 }
 
@@ -258,6 +284,7 @@ impl Render for CallSettings {
             let back = "Ask callers if you can call them back";
             rows.push(row(back, self.call_back.clone(), cx).into_any_element());
             rows.extend(self.refusal(Part::CallBack, cx).map(Div::into_any_element));
+            rows.extend(self.record(&draft, window, cx));
             rows.push(self.phone_system(cx).into_any_element());
         }
         page.children(notices)

@@ -1,7 +1,9 @@
 //! The fields with choices on the page: what each offers, and what a choice changes.
 
 use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
-use blank_whatsapp::{CALL_LANGUAGES, GREETINGS, country_of_phone, rules::numbers::RINGS_FOR};
+use blank_whatsapp::{
+    CALL_LANGUAGES, GREETINGS, RecordedAs, country_of_phone, rules::numbers::RINGS_FOR,
+};
 use gpui::{Context, Div, Window, div, prelude::*, px};
 
 use super::{
@@ -17,6 +19,8 @@ pub(super) enum Pick {
     Greeting,
     GreetingLanguage,
     StartsAfter,
+    Record,
+    RecordLanguage,
 }
 
 const BUTTON: [(&str, Button); 3] = [
@@ -26,6 +30,12 @@ const BUTTON: [(&str, Button); 3] = [
 ];
 const VOICEMAIL: [&str; 2] = ["Ask for a voicemail", "Do nothing"];
 const OWN_GREETING: &str = "My own recording";
+const RECORD: [(&str, Option<RecordedAs>); 4] = [
+    ("Off", None),
+    ("Sound", Some(RecordedAs::Sound)),
+    ("Text", Some(RecordedAs::Text)),
+    ("Sound and text", Some(RecordedAs::SoundAndText)),
+];
 
 /// The name of `value` among `all`.
 fn named<T: PartialEq>(all: &[(&'static str, T)], value: &T) -> String {
@@ -70,6 +80,11 @@ impl Pick {
                 let chosen = draft.after_seconds.to_string();
                 (RINGS_FOR.iter().map(after).collect(), chosen)
             }
+            Pick::Record => {
+                let names = RECORD.map(|(name, _)| name);
+                (plain(names), named(&RECORD, &draft.record))
+            }
+            Pick::RecordLanguage => (languages(), draft.record_language.clone()),
         }
     }
 
@@ -80,6 +95,7 @@ impl Pick {
             Pick::Voicemail | Pick::Greeting | Pick::GreetingLanguage | Pick::StartsAfter => {
                 Part::Voicemail
             }
+            Pick::Record | Pick::RecordLanguage => Part::Record,
         }
     }
 
@@ -103,6 +119,11 @@ impl Pick {
             Pick::StartsAfter => {
                 draft.after_seconds = chosen.parse().unwrap_or(draft.after_seconds);
             }
+            Pick::Record => {
+                let mut known = RECORD.iter().filter(|(name, _)| *name == chosen);
+                draft.record = known.next().and_then(|(_, keep)| *keep);
+            }
+            Pick::RecordLanguage => draft.record_language = chosen.to_string(),
         }
     }
 }
@@ -154,5 +175,12 @@ impl CallSettings {
                 draft.countries.extend(own.map(str::to_string));
             }
         });
+        let records = self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.record.is_some());
+        if *pick == Pick::Record && records {
+            self.frame.show_end(cx);
+        }
     }
 }
