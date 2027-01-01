@@ -67,6 +67,9 @@ pub struct TodayItem {
     /// What only a person can do, when the row asks for that and not for a yes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<PersonsStep>,
+    /// Whether nothing takes it back once it is approved.
+    #[serde(default)]
+    pub for_good: bool,
     /// The tour steps the row brings, in order.
     #[serde(default)]
     pub tour: Vec<TourStep>,
@@ -227,6 +230,7 @@ impl TodayItem {
             email: None,
             lines: Vec::new(),
             step,
+            for_good: false,
             tour,
         }
     }
@@ -446,6 +450,7 @@ mod tests {
                 email: None,
                 lines: Vec::new(),
                 step: None,
+                for_good: false,
                 tour: Vec::new(),
             }
         );
@@ -486,6 +491,7 @@ mod tests {
                 email: None,
                 lines: Vec::new(),
                 step: None,
+                for_good: false,
                 tour: Vec::new(),
             }
         );
@@ -746,6 +752,7 @@ mod tests {
             email: None,
             lines: Vec::new(),
             step: None,
+            for_good: false,
             tour: Vec::new(),
         };
         let shown = vec![

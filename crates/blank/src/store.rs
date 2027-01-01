@@ -3699,6 +3699,7 @@ mod tests {
             refused: None,
             proof: None,
             step: None,
+            for_good: false,
             tour: Vec::new(),
             email: None,
             lines: Vec::new(),

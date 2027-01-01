@@ -517,7 +517,7 @@ impl Today {
     /// to whoever listens. Does nothing unless the row is approved.
     pub fn undo(&mut self, id: i64, cx: &mut Context<Self>) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
-            if item.state != ItemState::Approved {
+            if item.state != ItemState::Approved || item.for_good {
                 return;
             }
             item.state = ItemState::Waiting;
@@ -952,6 +952,7 @@ impl Render for Today {
                         email: picked.email.is_some(),
                     })
                 }
+                ItemState::Approved if picked.for_good => None,
                 ItemState::Approved => Some(ActionKind::Undo),
                 ItemState::Held | ItemState::Failed => None,
             };

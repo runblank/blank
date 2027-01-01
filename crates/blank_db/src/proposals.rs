@@ -80,6 +80,7 @@ type TodayDbRow = (
     Option<i64>,
     Option<String>,
     Option<i64>,
+    bool,
 );
 
 /// The structure change a row stands for, with the one-time key that records it.
@@ -613,7 +614,8 @@ impl Database {
                  created_at::date = current_date, floor(extract(epoch FROM now() - created_at))::bigint, \
                  to_char(decided_at, 'FMHH12:MI am'), to_char(decided_at, 'Mon FMDD'), \
                  decided_at::date = current_date, floor(extract(epoch FROM now() - decided_at))::bigint, \
-                 error, (extract(epoch FROM decided_at) * 1000000)::bigint \
+                 error, (extract(epoch FROM decided_at) * 1000000)::bigint, \
+                 function IS NOT NULL AND function->'undo' IS NULL \
                  FROM blank_core.proposals \
                  WHERE person = $1 AND status <> 'withdrawn' AND (status IN ('waiting', 'held') OR decided_at::date = current_date) \
                  ORDER BY (status = 'approved'), CASE WHEN status = 'approved' THEN decided_at END DESC, id DESC",
@@ -637,6 +639,7 @@ impl Database {
                 decided_seconds_ago,
                 error,
                 decided_micro,
+                for_good,
             ) in rows
             {
                 let state = match ProposalStatus::from_db(&status)? {
@@ -662,7 +665,7 @@ impl Database {
                     today: prepared_today,
                     seconds_ago: prepared_seconds_ago,
                 };
-                let item = TodayItem::from_card(
+                let mut item = TodayItem::from_card(
                     id,
                     state,
                     &card,
@@ -670,6 +673,7 @@ impl Database {
                     decided.as_ref(),
                     error.as_deref(),
                 );
+                item.for_good = for_good;
                 ranked.push((item, state == ItemState::Approved, decided_micro, id));
             }
             let viewer = db.person().to_string();
