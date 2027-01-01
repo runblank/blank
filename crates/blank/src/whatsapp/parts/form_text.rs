@@ -17,8 +17,9 @@ pub struct FormText {
     look: FieldLook,
     variable: Option<bool>,
     before: Option<SharedString>,
-    /// What every text in the field starts with, such as the slash of a command.
-    start: Option<&'static str>,
+    /// What every text in the field starts with, such as the slash of a command or the sign of
+    /// a currency.
+    start: Option<SharedString>,
     in_dialog: bool,
     /// The counter shows only while somebody types in the field.
     quiet_count: bool,
@@ -89,8 +90,8 @@ impl FormText {
     }
 
     /// Shows `start` quietly in front of the text, which is without it.
-    pub fn starts_with(mut self, start: &'static str) -> Self {
-        self.start = Some(start);
+    pub fn starts_with(mut self, start: impl Into<SharedString>) -> Self {
+        self.start = Some(start.into());
         self
     }
 
@@ -220,7 +221,7 @@ impl Render for FormText {
                 .text_color(colors.wait)
                 .child(tag)
         });
-        let start = self.start.map(|start| {
+        let start = self.start.clone().map(|start| {
             let start = div().flex_none().child(start);
             start.mr(px(4.0)).text_color(colors.soft)
         });
