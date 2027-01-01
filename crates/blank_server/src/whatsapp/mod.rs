@@ -259,6 +259,12 @@ pub(crate) async fn answer(
         call::WhatsAppAudienceLists::NAME => {
             reply::<call::WhatsAppAudienceLists, _>(params, |_| campaigns::lists(db)).await
         }
+        call::WhatsAppAudience::NAME => {
+            reply::<call::WhatsAppAudience, _>(params, |asked| {
+                campaigns::audience(shared, db, asked)
+            })
+            .await
+        }
         call::WhatsAppLinks::NAME => {
             reply::<call::WhatsAppLinks, _>(params, |asked| reading::links::list(db, asked)).await
         }

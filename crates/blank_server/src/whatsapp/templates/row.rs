@@ -49,7 +49,7 @@ pub(super) fn draft(template: &Template, now: i64) -> WhatsAppTemplate {
 }
 
 /// The whole template as the form holds it.
-pub(super) fn template(row: &WhatsAppTemplate) -> Template {
+pub(in crate::whatsapp) fn template(row: &WhatsAppTemplate) -> Template {
     let mut template = read(&row.content);
     template.name.clone_from(&row.name);
     template.language.clone_from(&row.language);

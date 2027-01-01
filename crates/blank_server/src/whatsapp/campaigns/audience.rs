@@ -1,9 +1,158 @@
 //! Who gets a campaign, who is left out, what it costs about and how many days it takes.
 
-use blank_db::Database;
-use blank_protocol::{Failure, whatsapp::AudienceList};
+use std::collections::BTreeMap;
 
-use crate::whatsapp::reading::failed;
+use blank_core::{Filter, Json};
+use blank_db::{
+    Database, WhatsAppAudienceOf, WhatsAppAudiencePage, WhatsAppBy, WhatsAppHome, WhatsAppNumber,
+    WhatsAppTemplate,
+};
+use blank_protocol::{
+    Failure, code,
+    whatsapp::{Audience, AudienceList, AudienceOf, AudiencePerson, LeftOut, LeftOutWhy, Listed},
+};
+use blank_whatsapp::{
+    Category, Money, Template, ValueFrom,
+    rules::{
+        address::{NOT_IN_THE_US, country_of},
+        reach,
+        values::slots,
+    },
+};
+use serde_json::Value;
+
+use crate::{shared::Shared, whatsapp::reading::failed};
+
+/// What decides who gets a campaign and what it costs.
+pub(super) struct Asked {
+    /// The list's id.
+    pub(super) list: String,
+    pub(super) filters: Vec<Filter>,
+    pub(super) only: Vec<Json>,
+    pub(super) leave_out: Vec<Json>,
+    pub(super) number: WhatsAppNumber,
+    pub(super) template: Option<Template>,
+    pub(super) values: BTreeMap<String, ValueFrom>,
+    pub(super) highest_price: Option<f64>,
+}
+
+/// What came out, with the rows that were asked for.
+pub(super) struct Reach {
+    pub(super) found: blank_db::WhatsAppAudience,
+    pub(super) left_out: Vec<LeftOut>,
+    pub(super) days: Vec<u64>,
+    pub(super) cost: Option<Money>,
+    pub(super) at_most: bool,
+}
+
+impl Asked {
+    pub(super) fn is_offer(&self) -> bool {
+        let template = self.template.as_ref();
+        template.is_some_and(|template| template.category == Category::Marketing)
+    }
+
+    /// The same for the database.
+    pub(super) fn of(&self) -> WhatsAppAudienceOf {
+        let home = country_of(&self.number.phone).map(|(code, least, most)| WhatsAppHome {
+            code: code.to_string(),
+            least: least as i32,
+            most: most as i32,
+        });
+        let needed = self.template.iter().flat_map(slots);
+        let needed = needed.filter(|slot| !slot.optional);
+        WhatsAppAudienceOf {
+            list: self.list.clone(),
+            filters: self.filters.clone(),
+            only: self.only.clone(),
+            leave_out: self.leave_out.clone(),
+            number: self.number.name.clone(),
+            home,
+            offer: self
+                .is_offer()
+                .then(|| NOT_IN_THE_US.map(i32::from).to_vec()),
+            needs: needed
+                .filter_map(|slot| match self.values.get(&slot.key)? {
+                    ValueFrom::Column(column) => Some(column.clone()),
+                    ValueFrom::Text(_) => None,
+                })
+                .collect(),
+            priced: reach::PRICED.to_string(),
+        }
+    }
+
+    /// Works it out as the person. Nothing when there is no such list for them.
+    pub(super) async fn reach(
+        &self,
+        shared: &Shared,
+        db: &Database,
+        page: WhatsAppAudiencePage,
+    ) -> anyhow::Result<Option<Reach>> {
+        let Some(found) = db.whatsapp_audience(self.of(), page).await? else {
+            return Ok(None);
+        };
+        // The account and everybody's messages of today are Blank's own to know.
+        let own = shared.database();
+        let own = own.as_ref().unwrap_or(db);
+        let days = match self.number.people_a_day.map(u64::try_from) {
+            Some(Ok(most)) => {
+                let today = own.whatsapp_written_first("").await?.people;
+                let left = most.saturating_sub(today.into());
+                reach::days(found.people - found.first, found.first, left, most)
+            }
+            _ => Vec::new(),
+        };
+        let account = own.whatsapp_account(WhatsAppBy::Blank).await?;
+        let currency = account.and_then(|account| account.currency);
+        let (cost, at_most) = self.cost(&found, currency.as_deref()).unzip();
+        Ok(Some(Reach {
+            left_out: left_out(&found.left_out),
+            days,
+            cost,
+            at_most: at_most.unwrap_or_default(),
+            found,
+        }))
+    }
+
+    /// What it costs, and whether that is the most it can be.
+    fn cost(
+        &self,
+        found: &blank_db::WhatsAppAudience,
+        currency: Option<&str>,
+    ) -> Option<(Money, bool)> {
+        let (template, currency) = (self.template.as_ref()?, currency?);
+        if found.elsewhere > 0 {
+            return None;
+        }
+        let own = self
+            .highest_price
+            .and_then(|price| Money::of(price, currency));
+        let own = own.map(|price| price.amount);
+        let highest = template.highest_price.as_ref().map(|highest| highest.price);
+        let highest = own.or(highest).filter(|_| self.is_offer());
+        if let Some(price) = highest.filter(|price| *price > 0) {
+            let messages = i64::try_from(found.charged).unwrap_or(i64::MAX);
+            let most = Money {
+                amount: price.saturating_mul(messages),
+                currency: currency.to_string(),
+            };
+            return Some((most, true));
+        }
+        (currency == reach::PRICED_IN)
+            .then(|| (reach::cost(template.category, found.charged), false))
+    }
+}
+
+fn why(word: &str) -> Option<LeftOutWhy> {
+    serde_json::from_value(Value::String(word.to_string())).ok()
+}
+
+fn left_out(counted: &[(String, u64)]) -> Vec<LeftOut> {
+    let one = |(word, count): &(String, u64)| {
+        let (why, count) = (why(word)?, *count);
+        Some(LeftOut { why, count })
+    };
+    counted.iter().filter_map(one).collect()
+}
 
 /// The owner's lists with phone numbers.
 pub(in crate::whatsapp) async fn lists(db: &Database) -> Result<Vec<AudienceList>, Failure> {
@@ -15,4 +164,67 @@ pub(in crate::whatsapp) async fn lists(db: &Database) -> Result<Vec<AudienceList
         people: list.people,
     });
     Ok(lists.collect())
+}
+
+/// Who would get a campaign that somebody is writing.
+pub(in crate::whatsapp) async fn audience(
+    shared: &Shared,
+    db: &Database,
+    asked: AudienceOf,
+) -> Result<Audience, Failure> {
+    let by = WhatsAppBy::Person;
+    let gone = |what: &str| Failure::new(code::FAILED, format!("There is no such {what}."));
+    let number = db.whatsapp_row::<WhatsAppNumber>(by, &[&asked.number]);
+    let number = number.await.map_err(failed)?;
+    let template = match &asked.template {
+        Some(of) => {
+            let row = db.whatsapp_row::<WhatsAppTemplate>(by, &[&of.name, &of.language]);
+            let row = row.await.map_err(failed)?;
+            let row = row.ok_or_else(|| gone("template"))?;
+            Some(crate::whatsapp::templates::template(&row))
+        }
+        None => None,
+    };
+    let page = WhatsAppAudiencePage {
+        search: asked.search,
+        everybody: asked.everybody,
+        keys: asked.all_keys,
+        from: asked.from,
+        count: asked.count,
+    };
+    let from = page.from;
+    let asked = Asked {
+        list: asked.list,
+        filters: asked.filters,
+        only: asked.only,
+        leave_out: asked.leave_out,
+        number: number.ok_or_else(|| gone("number"))?,
+        template,
+        values: asked.values,
+        highest_price: asked.highest_price,
+    };
+    let reach = asked.reach(shared, db, page).await.map_err(failed)?;
+    let reach = reach.ok_or_else(|| gone("list"))?;
+    let rows = reach.found.rows.into_iter().map(|row| AudiencePerson {
+        key: row.key,
+        person: row.person,
+        phone: row.phone,
+        values: row.values,
+        left_out: row.left_out.as_deref().and_then(why),
+        unticked: row.unticked,
+    });
+    Ok(Audience {
+        gets_it: reach.found.people,
+        people: Listed {
+            rows: rows.collect(),
+            from,
+            total: reach.found.found,
+            all: reach.found.all,
+        },
+        all_keys: reach.found.keys,
+        left_out: reach.left_out,
+        days: reach.days,
+        cost: reach.cost,
+        at_most: reach.at_most,
+    })
 }

@@ -21,6 +21,8 @@ pub(super) mod submit;
 pub(super) mod told;
 mod written;
 
+pub(super) use row::template;
+
 /// The template with this name and language, when the person sees one.
 async fn find(
     work: &Work,

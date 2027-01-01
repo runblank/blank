@@ -2,4 +2,4 @@
 
 mod audience;
 
-pub(super) use audience::lists;
+pub(super) use audience::{audience, lists};
