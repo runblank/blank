@@ -10,6 +10,7 @@ pub(super) use settings::look;
 
 /// The names under which an account keeps what is set for offers.
 const CHANGES: &str = "changes";
+const SHARES_TAPS: &str = "shares_taps";
 const AGREEMENT: &str = "agreement";
 const META_CHOOSES: &str = "meta_chooses";
 
@@ -21,4 +22,10 @@ fn kept<T: DeserializeOwned>(account: &WhatsAppAccount, name: &str) -> Option<T>
 /// What Meta may change in an offer when its template says nothing else.
 pub(super) fn usual(account: &WhatsAppAccount) -> OfferChanges {
     kept(account, CHANGES).unwrap_or_default()
+}
+
+/// Whether Meta is told who read and tapped, when somebody chose that in Blank. Otherwise it
+/// is as the account is set at Meta.
+pub(super) fn chosen_to_share(account: &WhatsAppAccount) -> Option<bool> {
+    kept(account, SHARES_TAPS)
 }

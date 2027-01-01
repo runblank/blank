@@ -13,6 +13,7 @@ use crate::{
     shared::Shared,
     whatsapp::{
         meta::{Meta, MetaError, MetaNo},
+        offers,
         uploads::{self, lost},
     },
 };
@@ -21,9 +22,12 @@ use crate::{
 const MESSAGES: &str = "messages";
 const OFFERS: &str = "marketing_messages";
 
-/// Meta's numbers for a template that came to the wrong one of the two, which happens when
-/// Meta moved it to another category. One with a highest price only goes where offers go.
+/// Meta's numbers for a template that came to the wrong one of the two. It happens when Meta
+/// moved it to another category. One with a highest price only goes where offers go.
 const WRONG_WAY: [i64; 4] = [131_055, 131_061, 131_063, 134_100];
+
+/// Under this name an offer says whether Meta is told who read and tapped.
+const SHARES_TAPS: &str = "message_activity_sharing";
 
 /// Meta's numbers for a file that it doesn't know any more, among other things.
 const FILE_GONE: [i64; 3] = [100, 131_009, 131_053];
@@ -78,8 +82,8 @@ impl Going {
         }
         let said = match content {
             Content::Template(sent) => {
-                let terms = account.is_some_and(|account| account.offer_terms_at.is_some());
-                self.template(shared, db, body, sent, &ids, terms).await?
+                self.template(shared, db, body, sent, &ids, account.as_ref())
+                    .await?
             }
             _ => {
                 let (kind, holds) = content.for_meta(&ids).ok_or(MetaError::NotReached)?;
@@ -99,7 +103,7 @@ impl Going {
         mut body: Map<String, Value>,
         sent: &SentTemplate,
         ids: &MetaIds,
-        terms: bool,
+        account: Option<&WhatsAppAccount>,
     ) -> Result<Result<Value, MetaError>, MetaError> {
         let key = [sent.name.as_str(), sent.language.as_str()];
         let row = db.whatsapp_row::<WhatsAppTemplate>(WhatsAppBy::Blank, &key);
@@ -109,15 +113,22 @@ impl Going {
         let clock = Clock::of(Some(db.time_zone()));
         let holds = sent.for_meta(&of, ids, &clock);
         put(&mut body, "template", holds.ok_or(MetaError::NotReached)?);
+        let terms = account.is_some_and(|account| account.offer_terms_at.is_some());
+        let shares_taps = account.and_then(offers::chosen_to_share);
         let (way, other) = match row.category == "Marketing" && terms {
             true => (OFFERS, MESSAGES),
             false => (MESSAGES, OFFERS),
         };
-        let body = body.into();
-        let said = post_to(shared, &self.number, way, &body).await;
-        Ok(match said {
+        let mut post = async |way| {
+            match shares_taps.filter(|_| way == OFFERS) {
+                Some(shares) => body.insert(SHARES_TAPS.into(), shares.into()),
+                None => body.remove(SHARES_TAPS),
+            };
+            post_to(shared, &self.number, way, &json!(body)).await
+        };
+        Ok(match post(way).await {
             Err(MetaError::No(MetaNo { number, .. })) if WRONG_WAY.contains(&number) => {
-                post_to(shared, &self.number, other, &body).await
+                post(other).await
             }
             said => said,
         })
