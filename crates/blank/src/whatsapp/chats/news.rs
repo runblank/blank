@@ -63,19 +63,20 @@ pub fn news_line(news: &SystemNews, at: When) -> NewsLine {
 }
 
 /// The line for `news` of a group, which came `at`. Missing for the end of a group, which the
-/// box for writing tells, and for somebody who left by themselves.
+/// box for writing tells.
 pub fn group_line(news: &GroupNews, at: When) -> Option<NewsLine> {
     let at = at.full_date_and_time();
     let words = match news {
         GroupNews::Made => format!("You made this group on {at}"),
         GroupNews::Joined { person } => format!("{person} joined on {at}"),
+        GroupNews::Left { person } => format!("{person} left the group"),
         GroupNews::Removed { person } => format!("You removed {person} on {at}"),
         GroupNews::LinkSent { people: 1 } => format!("You sent the link to 1 person on {at}"),
         GroupNews::LinkSent { people } => {
             let people = count(u64::from(*people));
             format!("You sent the link to {people} people on {at}")
         }
-        GroupNews::Left { .. } | GroupNews::Deleted | GroupNews::Closed => return None,
+        GroupNews::Deleted | GroupNews::Closed => return None,
     };
     Some(NewsLine::new(icons::USERS, words))
 }
