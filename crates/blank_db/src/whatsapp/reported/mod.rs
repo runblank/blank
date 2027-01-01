@@ -3,6 +3,7 @@
 
 mod calls;
 mod join;
+mod may_call;
 mod messages;
 mod news;
 mod people;
@@ -61,6 +62,9 @@ pub enum WhatsAppReported {
     Deleted { message: String },
     /// The customer stopped offers in WhatsApp, or takes them again.
     Offers { stopped: bool },
+    /// The customer said whether the business may call them, and until when: the largest number
+    /// for good. Meta says it for them when they call, or after they missed too many calls.
+    MayCall { until: Option<i64>, by_itself: bool },
     /// The customer's security code changed.
     CodeChanged,
     /// They have another phone number now, or another id at Meta. Meta's own message about it
@@ -150,6 +154,9 @@ async fn take(conn: &mut PgConnection, report: &WhatsAppReport) -> anyhow::Resul
         }
         WhatsAppReported::Deleted { message } => messages::take_back(conn, message, at).await,
         WhatsAppReported::Offers { stopped } => news::offers(conn, report, *stopped).await,
+        WhatsAppReported::MayCall { until, by_itself } => {
+            may_call::said(conn, report, *until, *by_itself).await
+        }
         WhatsAppReported::CodeChanged => news::another_code(conn, report).await,
         WhatsAppReported::Moved {
             message,

@@ -5,7 +5,7 @@ use blank_db::{
     WhatsAppStatus,
 };
 use blank_whatsapp::{
-    Content,
+    CallAnswer, Content,
     events::{Ad, Before, MessageCame, OffersSaid, Said, Status, Who},
     failures::NotDelivered,
 };
@@ -94,6 +94,14 @@ fn message(number: &str, came: MessageCame, state: Option<&str>) -> WhatsAppRepo
         },
         Said::Edited { message, text } => WhatsAppReported::Edited { message, text },
         Said::Deleted { message } => WhatsAppReported::Deleted { message },
+        Said::MayCall { answer, by_itself } => WhatsAppReported::MayCall {
+            until: match answer {
+                CallAnswer::Always => Some(i64::MAX),
+                CallAnswer::Until { at } => Some(at),
+                CallAnswer::No | CallAnswer::Waiting => None,
+            },
+            by_itself,
+        },
         Said::CodeChanged => WhatsAppReported::CodeChanged,
         Said::Moved { now } => WhatsAppReported::Moved {
             message: came.id,

@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::{Who, content, text, written};
 use crate::account::moment;
-use crate::{Content, digits};
+use crate::{CallAnswer, Content, digits};
 
 /// One thing that happened in a chat.
 #[derive(Clone, PartialEq)]
@@ -46,6 +46,9 @@ pub enum Said {
     /// The customer has another phone number, or another id at Meta. Who they were is the
     /// writer.
     Moved { now: Who },
+    /// Whether the business may call them. Meta says it by itself when they call, and when they
+    /// missed too many calls.
+    MayCall { answer: CallAnswer, by_itself: bool },
     /// The customer's security code changed.
     CodeChanged,
 }

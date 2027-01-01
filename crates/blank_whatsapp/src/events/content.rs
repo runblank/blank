@@ -26,6 +26,9 @@ pub(super) fn read(kind: &str, inside: &Value) -> Vec<Said> {
             return all.map(|content| said(content, None, true)).collect();
         }
     }
+    if let Some(said) = form::may_call(&inside["call_permission_reply"]) {
+        return vec![said];
+    }
     vec![match one(kind, inside) {
         Some((content, file)) => said(content, file, true),
         None => said(Content::Unsupported, None, false),
@@ -80,7 +83,6 @@ fn interactive(inside: &Value) -> Option<Content> {
     Some(match kind {
         "button_reply" | "list_reply" => tapped(&answer["title"], &answer["description"])?,
         "nfm_reply" => form::filled_in(answer)?,
-        "call_permission_reply" => form::may_call(answer)?,
         "product" => Content::Product {
             product: product(answer)?,
             text: String::new(),

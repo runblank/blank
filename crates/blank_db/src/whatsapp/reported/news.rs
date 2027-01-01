@@ -10,7 +10,7 @@ use crate::whatsapp::kept::{add_many, get};
 use crate::whatsapp::{Stored, WhatsAppChat, WhatsAppMessage};
 
 /// Writes a line into a chat, unless it stands there already.
-async fn line(
+pub(super) async fn line(
     conn: &mut PgConnection,
     chat: &WhatsAppChat,
     at: i64,

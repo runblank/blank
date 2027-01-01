@@ -5,15 +5,10 @@ use std::{path::Path, sync::Arc};
 
 use blank_core::file_field::path_in;
 use blank_db::{
-    Database, WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppNumber, WhatsAppReport,
-    WhatsAppTaken,
+    Database, WhatsAppBy, WhatsAppMessage, WhatsAppNumber, WhatsAppReport, WhatsAppTaken,
 };
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::{
-    CallAnswer, Content,
-    events::{Change, MessageCame, OffersSaid, OldChats, Said, Status},
-};
-use serde::Deserialize;
+use blank_whatsapp::events::{Change, MessageCame, OffersSaid, OldChats, Said, Status};
 use serde_json::{Value, json};
 
 use super::{Left, Why, number, reports};
@@ -211,34 +206,11 @@ async fn follow(shared: &Arc<Shared>, db: &Database, taken: WhatsAppTaken) -> Op
 /// then this runs twice.
 async fn sets_off(shared: &Arc<Shared>, db: &Database, message: &WhatsAppMessage) -> Option<Why> {
     let done = match message.kind.as_str() {
-        "call_permission" if message.from_customer => may_call(db, message).await,
         "flow_answer" if message.from_customer => answers::came(shared, db, message).await,
         "text" if message.from_customer => db.whatsapp_through_link(&message.id).await,
         _ => Ok(()),
     };
     done.is_err().then_some(Why::Failed)
-}
-
-/// The customer said whether they may be called, and until when.
-async fn may_call(db: &Database, message: &WhatsAppMessage) -> anyhow::Result<()> {
-    let content = Value::Object(message.content.0.clone());
-    let Ok(Content::CallPermission { answer, .. }) = Content::deserialize(content) else {
-        return Ok(());
-    };
-    let until = match answer {
-        CallAnswer::Always => Some(i64::MAX),
-        CallAnswer::Until { at } => Some(at),
-        CallAnswer::No => None,
-        CallAnswer::Waiting => return Ok(()),
-    };
-    let at = message.at;
-    db.change_whatsapp_row::<WhatsAppChat>(WhatsAppBy::Blank, &[&message.chat], move |chat| {
-        if chat.asked_to_call_at.is_none_or(|asked| asked <= at) {
-            chat.may_call_until = until;
-        }
-    })
-    .await
-    .map(drop)
 }
 
 /// Removes the file of a message that was taken back, with its own folder.

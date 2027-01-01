@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::text;
+use super::{Said, text};
 use crate::account::moment;
 use crate::{Answered, CallAnswer, Content, FileRef, FlowAnswer, FlowAnswers};
 
@@ -77,9 +77,8 @@ fn added(file: &Value) -> Option<FileRef> {
 }
 
 /// Whether the business may call them.
-pub(super) fn may_call(answer: &Value) -> Option<Content> {
-    Some(Content::CallPermission {
-        text: String::new(),
+pub(super) fn may_call(answer: &Value) -> Option<Said> {
+    Some(Said::MayCall {
         answer: match answer["response"].as_str()? {
             "accept" if answer["is_permanent"] == true => CallAnswer::Always,
             "accept" => CallAnswer::Until {
@@ -87,5 +86,6 @@ pub(super) fn may_call(answer: &Value) -> Option<Content> {
             },
             _ => CallAnswer::No,
         },
+        by_itself: answer["response_source"] == "automatic",
     })
 }
