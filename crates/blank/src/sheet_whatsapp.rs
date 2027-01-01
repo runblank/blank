@@ -102,8 +102,9 @@ impl SheetWhatsApp {
                     }
                 }),
                 cx.observe(store, |this, store, cx| {
+                    // Without an answer of the server everything stays as it was.
                     let standing = store.read(cx).whatsapp();
-                    if this.standing.as_ref() != standing {
+                    if standing.is_some() && this.standing.as_ref() != standing {
                         this.standing = standing.cloned();
                         this.find_phones(cx);
                         for open in this.open_chats() {
