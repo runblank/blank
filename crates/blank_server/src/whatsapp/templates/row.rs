@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use blank_db::{Stored, StoredObject, WhatsAppTemplate};
 use blank_whatsapp::{
-    ButtonKind, Category, Header, MOST_EDITS, Template, TemplateAtMeta, TemplateIds, TemplateState,
-    editable_again, rules::template::login_text,
+    ButtonKind, Category, MOST_EDITS, SampleFile, Template, TemplateAtMeta, TemplateIds,
+    TemplateKind, TemplateState, editable_again,
+    rules::template::{MOST_CARDS, login_text},
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -188,14 +189,13 @@ pub(super) fn count_edit(row: &mut WhatsAppTemplate, at: i64) {
     row.editable_again_at = editable_again(&row.edits, at);
 }
 
-/// Whether two templates are the same for Meta.
-fn same_words(one: &Template, other: &Template) -> bool {
+/// Whether a template is the same for Meta as one it lists.
+fn same_words(one: &Template, theirs: &Template) -> bool {
     let written = |template: &Template| {
         let ids = TemplateIds {
             file: Some(""),
-            cards: &[],
-            flow: None,
-            country: "",
+            cards: &[const { String::new() }; MOST_CARDS],
+            ..TemplateIds::default()
         };
         let mut whole = template.for_edit(&ids);
         // Meta leaves it out when it is its own time.
@@ -204,28 +204,27 @@ fn same_words(one: &Template, other: &Template) -> bool {
         }
         whole
     };
-    match (written(one), written(other)) {
-        (Some(one), Some(other)) => one == other,
-        // A special kind can only be compared by its ordinary parts.
-        _ => {
-            one.kind.name() == other.kind.name()
-                && one.body == other.body
-                && one.footer == other.footer
-        }
-    }
+    written(one) == written(&with_own(theirs.clone(), one.clone()))
 }
 
 /// What Meta lists, with what only Blank knows of it.
 fn with_own(mut theirs: Template, mine: Template) -> Template {
-    if theirs.kind.name() == mine.kind.name() {
-        theirs.kind = mine.kind;
+    let own = mine.files().into_iter();
+    let mut own: HashMap<_, _> = own.map(|own| ((own.at, own.goes), own.file)).collect();
+    for SampleFile { at, goes, file } in theirs.files_mut() {
+        if let Some(own) = own.remove(&(at, goes)) {
+            *file = own.clone();
+        }
     }
-    match (&mut theirs.header, mine.header) {
-        (Header::Image { file }, Header::Image { file: own })
-        | (Header::Video { file }, Header::Video { file: own })
-        | (Header::Gif { file }, Header::Gif { file: own })
-        | (Header::Document { file }, Header::Document { file: own }) => *file = own,
-        _ => {}
+    drop(own);
+    // Meta doesn't always tell which apps take a login code.
+    if let (
+        TemplateKind::OneTap(theirs) | TemplateKind::ZeroTap(theirs),
+        TemplateKind::OneTap(mine) | TemplateKind::ZeroTap(mine),
+    ) = (&mut theirs.kind, mine.kind)
+        && theirs.apps.is_empty()
+    {
+        *theirs = mine;
     }
     theirs.changes = mine.changes;
     theirs.highest_price = mine.highest_price;
