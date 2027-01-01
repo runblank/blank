@@ -128,9 +128,9 @@ async fn at_meta(
 
 fn take_over(figures: &mut TemplateFigures, row: &WhatsAppTemplate, said: &ComparedAtMeta) {
     let Some(id) = &row.meta_id else { return };
-    // Meta counts what other programs sent, and every message up to now.
+    // Meta knows of messages that aren't counted here yet.
     if let Some(sent) = said.sent.get(id) {
-        figures.sent = *sent;
+        figures.sent = figures.sent.max(*sent);
     }
     let fewer = said.fewer_blocked.as_ref();
     figures.blocked_by = fewer.map(|fewer| match fewer == id {
