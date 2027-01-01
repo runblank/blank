@@ -32,6 +32,8 @@ pub struct TemplateNews {
     /// When Meta told it, in seconds since 1970 (UTC).
     pub at: i64,
     pub said: TemplateSaid,
+    /// Meta's word for why, which for a campaign where Meta chooses is one of its reasons.
+    pub title: Option<String>,
 }
 
 /// What Meta told.
@@ -94,6 +96,7 @@ impl TemplateNews {
                 "template_category_update" => category(value),
                 _ => TemplateSaid::Changed,
             },
+            title: value["other_info"]["title"].as_str().map(str::to_string),
         })
     }
 }
