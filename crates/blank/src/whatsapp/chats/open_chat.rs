@@ -42,6 +42,8 @@ pub enum Who {
     Chat(String),
     /// The chat with somebody, when there is one.
     With(Somebody),
+    /// The chat with whoever has this phone number, on whichever number of the business.
+    Phone(String),
 }
 
 /// What the open chat tells its owner.
@@ -171,6 +173,10 @@ impl OpenChat {
             self.stale = true;
             return;
         }
+        if let Some(Who::Phone(phone)) = &self.who {
+            self.look_for(phone.clone(), cx);
+            return;
+        }
         let (Some(store), Some(who)) = (self.frame.store(), self.who.clone()) else {
             return;
         };
@@ -187,6 +193,7 @@ impl OpenChat {
                 (ChatOf::Id(id), lines)
             }
             Who::With(Somebody { phone, number, .. }) => (ChatOf::With { number, phone }, None),
+            Who::Phone(_) => return,
         };
         let Some(chat) = store.whatsapp_ask::<call::WhatsAppChat>(of, cx) else {
             return;
@@ -205,6 +212,52 @@ impl OpenChat {
                 if std::mem::take(&mut this.stale) {
                     this.read(cx);
                 }
+            })
+            .ok();
+        }));
+    }
+
+    /// Looks on which number of the business the chat with a phone number is. Somebody new
+    /// gets one on the first. Does nothing until the numbers of the business are known.
+    fn look_for(&mut self, phone: String, cx: &mut Context<Self>) {
+        let Some(store) = self.frame.store().map(|store| store.read(cx)) else {
+            return;
+        };
+        let numbers = store.whatsapp().into_iter();
+        let numbers = numbers.flat_map(|standing| &standing.numbers);
+        let numbers: Vec<String> = numbers.map(|number| number.name.clone()).collect();
+        let Some(number) = numbers.first().cloned() else {
+            return;
+        };
+        let asked = numbers.into_iter().filter_map(|number| {
+            let phone = phone.clone();
+            store.whatsapp_ask::<call::WhatsAppChat>(ChatOf::With { number, phone }, cx)
+        });
+        let asked: Vec<_> = asked.collect();
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let mut found = Ok(None);
+            for chat in asked {
+                found = chat.await;
+                if !matches!(found, Ok(None)) {
+                    break;
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.reading = None;
+                this.who = match found {
+                    Ok(Some(chat)) => {
+                        cx.emit(OpenChatEvent::Found(chat.id.clone().into()));
+                        Some(Who::Chat(chat.id))
+                    }
+                    Ok(None) => Some(Who::With(Somebody {
+                        name: String::new(),
+                        phone,
+                        number,
+                    })),
+                    Err(_) => return,
+                };
+                this.stale = false;
+                this.read(cx);
             })
             .ok();
         }));
@@ -309,8 +362,16 @@ fn id_of(line: &Line) -> String {
 }
 
 impl OpenChat {
+    /// The numbers of the business, or what can be done with them, changed.
+    pub fn standing_changed(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.who, Some(Who::Phone(_))) {
+            self.read(cx);
+        }
+        self.show(cx);
+    }
+
     /// Shows who the chat is with and what can be done in it now.
-    pub fn show(&mut self, cx: &mut Context<Self>) {
+    fn show(&mut self, cx: &mut Context<Self>) {
         let now = now_secs() as i64;
         let (head, until, lock) = match (&self.chat, &self.who) {
             (Some(chat), _) => {

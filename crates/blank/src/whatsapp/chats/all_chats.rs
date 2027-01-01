@@ -8,8 +8,8 @@ use blank_protocol::{
     whatsapp::{ListOf, Part, Standing, WhatsAppNews},
 };
 use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Subscription, Task,
-    Window, div, prelude::*,
+    AnyElement, Context, Entity, IntoElement, Render, SharedString, Subscription, Task, Window,
+    div, prelude::*,
 };
 
 use super::{
@@ -17,7 +17,7 @@ use super::{
     open_chat::{OpenChat, OpenChatEvent, Who},
     shown,
 };
-use crate::whatsapp::{Frame, Place, PlaceView, Somebody};
+use crate::whatsapp::{Frame, Place, PlaceView};
 
 /// All chats and the open one.
 pub struct ChatsView {
@@ -87,7 +87,7 @@ impl ChatsView {
         };
         let marked = match &who {
             Who::Chat(id) => Some(id.clone().into()),
-            Who::With(_) => None,
+            Who::With(_) | Who::Phone(_) => None,
         };
         parts.open.update(cx, |open, cx| open.open(who, cx));
         self.mark(marked, cx);
@@ -171,7 +171,7 @@ impl ChatsView {
         parts.list.update(cx, |list, cx| {
             list.set_standing(waiting, numbers, groups, cx);
         });
-        parts.open.update(cx, |open, cx| open.show(cx));
+        parts.open.update(cx, |open, cx| open.standing_changed(cx));
     }
 }
 
@@ -201,21 +201,6 @@ impl ChatsView {
             })
         });
     }
-}
-
-/// Which chat a place names: by its id, or by a phone number with its country code. The
-/// first number of the business writes to somebody new.
-fn who(chat: String, frame: &Frame, cx: &App) -> Who {
-    if !chat.starts_with('+') {
-        return Who::Chat(chat);
-    }
-    let standing = frame.store().and_then(|store| store.read(cx).whatsapp());
-    let number = standing.and_then(|standing| standing.numbers.first());
-    Who::With(Somebody {
-        name: String::new(),
-        phone: chat,
-        number: number.map(|number| number.name.clone()).unwrap_or_default(),
-    })
 }
 
 /// What the server is asked for, for what is wanted in the list.
@@ -258,7 +243,11 @@ impl PlaceView for ChatsView {
         match place {
             Place::ChatWith(somebody) => self.show(Who::With(somebody.clone()), cx),
             Place::Chats { chat: Some(chat) } => {
-                let who = who(chat.clone(), &self.frame, cx);
+                let who = if chat.starts_with('+') {
+                    Who::Phone(chat.clone())
+                } else {
+                    Who::Chat(chat.clone())
+                };
                 self.show(who, cx);
             }
             _ => {}
