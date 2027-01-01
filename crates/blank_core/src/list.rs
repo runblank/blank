@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BoardMove, Json, ListEdit, SheetRef};
+use crate::{BoardMove, Json, ListEdit, RowsWhatsApp, SheetRef};
 
 /// Which of a list's views a person is looking at: its columns, a board, a calendar or a
 /// timeline.
@@ -569,6 +569,9 @@ pub struct ListPage {
     /// none.
     #[serde(default)]
     pub views: Box<ListViews>,
+    /// What each row offers on WhatsApp, when the list's settings give the rows a button.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whatsapp: Option<RowsWhatsApp>,
 }
 
 /// How many cards each column of a list's board reads at first, and how many more a
@@ -893,6 +896,10 @@ impl ListPage {
         // `keys` may be shorter than `rows`. Line them up, so the new keys stay with the new rows.
         let keep_row_keys = !self.row_keys.is_empty() || !more.row_keys.is_empty();
         self.keys.resize(self.rows.len(), Vec::new());
+        if let (Some(here), Some(more)) = (&mut self.whatsapp, more.whatsapp) {
+            here.rows.resize(self.rows.len(), None);
+            here.rows.extend(more.rows);
+        }
         if keep_row_keys {
             self.row_keys
                 .resize(self.rows.len(), serde_json::Value::Null);
@@ -1137,6 +1144,7 @@ mod tests {
             matching: None,
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         };
 
         assert_eq!(page.name_column(), Some(1));
@@ -1195,6 +1203,7 @@ mod tests {
             matching: None,
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         };
 
         assert!(page.append(ListPage {
@@ -1206,6 +1215,7 @@ mod tests {
             matching: None,
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         }));
         assert_eq!(page.rows.len(), 2);
         assert_eq!(page.opens(0, 0), None);
@@ -1233,6 +1243,7 @@ mod tests {
             matching: None,
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         }));
         assert_eq!(page.rows.len(), 2);
     }
@@ -1256,6 +1267,7 @@ mod tests {
             matching: None,
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         };
         assert!(page.append(ListPage {
             columns: columns.clone(),
@@ -1266,6 +1278,7 @@ mod tests {
             matching: None,
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         }));
         assert_eq!(page.row_keys.len(), 2);
         assert_eq!(page.row_keys[1], serde_json::json!({"id": 2}));
@@ -1278,6 +1291,7 @@ mod tests {
             matching: None,
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         };
         assert!(plain.append(ListPage {
             columns: vec![ListColumn {
@@ -1294,6 +1308,7 @@ mod tests {
             matching: None,
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         }));
         assert!(plain.row_keys.is_empty());
     }

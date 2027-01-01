@@ -2,8 +2,8 @@ use crate::Database;
 use crate::sheets::sheet_kinds;
 use anyhow::Context;
 use blank_core::{
-    ColumnKind, Json, ListColumn, ListEdit, ListLook, ListPage, ListScope, ListSummary, ListViews,
-    parse_json,
+    ColumnKind, EditDecl, Json, ListColumn, ListEdit, ListLook, ListPage, ListScope, ListSummary,
+    ListViews, RowsWhatsApp, parse_json,
 };
 use sqlx::PgConnection;
 
@@ -241,6 +241,36 @@ pub(crate) struct ListColumns {
     pub places: Vec<usize>,
     /// The views the list's comment declares besides its columns.
     pub views: ListViews,
+    /// The button of the rows that writes on WhatsApp, and the place of the phone number
+    /// among the view's own shown columns.
+    pub whatsapp: Option<(Json, usize)>,
+}
+
+impl ListColumns {
+    /// The phone number that the button of a row with these cells needs.
+    pub(crate) fn phone(&self, cells: &[Option<String>]) -> Option<String> {
+        let (_, at) = self.whatsapp.as_ref()?;
+        cells.get(*at)?.clone()
+    }
+
+    /// What the rows with these phone numbers offer on WhatsApp.
+    pub(crate) fn whatsapp(&self, phones: Vec<Option<String>>) -> Option<RowsWhatsApp> {
+        let (button, _) = self.whatsapp.as_ref()?;
+        RowsWhatsApp::new(button, phones)
+    }
+}
+
+/// The button that a list's settings give its rows, when one of its columns holds phone
+/// numbers.
+fn whatsapp_button(settings: Option<&Json>, shown: &[String]) -> Option<(Json, usize)> {
+    let button = settings?.get("whatsapp")?.get("button")?;
+    let mut declared = settings?.get("edit")?.as_object()?.iter();
+    let phone = declared.find_map(|(name, edit)| {
+        let kind = EditDecl::read(Some(edit))?.as_kind?;
+        let place = shown.iter().position(|column| column == name)?;
+        (kind == "phone").then_some(place)
+    });
+    Some((button.clone(), phone?))
 }
 
 /// A list's shown columns and what its window is told about changing rows by hand.
@@ -298,6 +328,7 @@ pub(crate) async fn list_columns_and_edit(
         look,
         places,
         views,
+        whatsapp: whatsapp_button(settings.as_ref(), &names),
     })
 }
 
@@ -435,7 +466,9 @@ pub(crate) async fn read_list_page(
     let mut rows = Vec::with_capacity(read.len());
     let mut keys = Vec::with_capacity(read.len());
     let mut row_keys = Vec::with_capacity(read.len());
+    let mut phones = Vec::with_capacity(read.len());
     for (cells, cell_keys, key) in read {
+        phones.push(read_columns.phone(&cells));
         rows.push(crate::looks::ordered_cells(&read_columns.places, &cells));
         keys.push(crate::looks::ordered_cells(
             &read_columns.places,
@@ -449,6 +482,7 @@ pub(crate) async fn read_list_page(
         row_keys.clear();
     }
     Ok(ListPage {
+        whatsapp: read_columns.whatsapp(phones),
         columns: read_columns.columns,
         rows,
         keys,

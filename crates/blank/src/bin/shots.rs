@@ -882,6 +882,7 @@ mod macos {
             ],
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         }
     }
 
@@ -1212,6 +1213,7 @@ mod macos {
             ],
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         }
     }
 
@@ -1913,6 +1915,7 @@ mod macos {
                         matching: None,
                         look: Default::default(),
                         views: Default::default(),
+                        whatsapp: None,
                     },
                     cx,
                 )
@@ -1954,6 +1957,7 @@ mod macos {
             matching: None,
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         }
     }
 
@@ -9842,6 +9846,7 @@ mod macos {
             matching: None,
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         }
     }
 
@@ -9856,6 +9861,7 @@ mod macos {
             matching: None,
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         }
     }
 
@@ -10458,6 +10464,7 @@ mod macos {
             matching,
             look: Default::default(),
             views: Default::default(),
+            whatsapp: None,
         }
     }
 
@@ -11879,6 +11886,7 @@ mod macos {
                 ..Default::default()
             },
             views: Default::default(),
+            whatsapp: None,
         }
     }
 

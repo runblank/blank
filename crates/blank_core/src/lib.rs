@@ -42,7 +42,7 @@ pub use sheet::{GroupAdd, Memory, Sheet, SheetField, SheetGroup, SheetRef, Sheet
 pub use block::{
     ActionButton, ActionEmail, ActionTemplate, ActionWhatsApp, AskField, Block, BlockRow,
     BoardCard, BoardColumn, BoardMove, CalendarItem, ChartColor, ChartPeriod, ChartSeries,
-    ChartShape, ChartTarget, Open, TimelineBar, Tone,
+    ChartShape, ChartTarget, Open, RowsWhatsApp, TimelineBar, Tone,
 };
 pub use page::{Page, PageSummary};
 

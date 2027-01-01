@@ -385,6 +385,33 @@ impl ActionWhatsApp {
     }
 }
 
+/// What the rows of a list offer on WhatsApp.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowsWhatsApp {
+    /// What the button says.
+    pub label: String,
+    /// Whom each row is about, when it has a phone number.
+    pub rows: Vec<Option<ActionWhatsApp>>,
+}
+
+impl RowsWhatsApp {
+    /// The button that a list's settings give its rows, with the phone number of each row.
+    /// `None` when it has no words.
+    pub fn new(button: &Value, phones: Vec<Option<String>>) -> Option<RowsWhatsApp> {
+        let button = button.as_object()?;
+        let label = text(button.get("label"))?;
+        let whom = |phone: Option<String>| {
+            let mut whom = button.clone();
+            whom.insert("to".to_string(), Value::String(phone?));
+            ActionWhatsApp::from_value(&Value::Object(whom))
+        };
+        Some(RowsWhatsApp {
+            label,
+            rows: phones.into_iter().map(whom).collect(),
+        })
+    }
+}
+
 /// Whether there is anything in it that a phone number is made of.
 pub(crate) fn has_digits(phone: &str) -> bool {
     phone.bytes().any(|byte| byte.is_ascii_digit())
