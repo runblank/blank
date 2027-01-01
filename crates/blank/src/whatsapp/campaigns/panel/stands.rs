@@ -11,8 +11,8 @@ use crate::whatsapp::{
     parts::{Notice, NoticeSign, SidePanel, Trouble, When, amount::count},
 };
 
-/// What Meta answers when it has paused the template of a message.
-const TEMPLATE_PAUSED: &str = "132015";
+/// What a campaign keeps as its reason when Meta has paused its template.
+const TEMPLATE_PAUSED: &str = "TEMPLATE_PAUSED";
 
 impl CampaignPanel {
     /// Adds what has to be known about the campaign, and its buttons.
