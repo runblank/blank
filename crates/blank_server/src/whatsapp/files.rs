@@ -70,7 +70,7 @@ fn found(at: PathBuf) -> Option<Found> {
 }
 
 /// What kind of file this is, by the end of its name.
-fn mime(name: &str) -> Option<&'static str> {
+pub(super) fn mime(name: &str) -> Option<&'static str> {
     let (_, ending) = name.rsplit_once('.')?;
     Some(match ending.to_ascii_lowercase().as_str() {
         "jpg" | "jpeg" => "image/jpeg",

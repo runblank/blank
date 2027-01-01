@@ -40,6 +40,8 @@ mod set_up;
 #[allow(dead_code)]
 mod templates;
 #[allow(dead_code)]
+mod uploads;
+#[allow(dead_code)]
 mod voice;
 
 use functions::{By, Step, Work};
@@ -60,6 +62,7 @@ pub(crate) struct WhatsApp {
     /// Only one account is set up, looked at or changed at a time.
     alone: tokio::sync::Mutex<()>,
     outbox: outbox::Outbox,
+    uploads: uploads::Uploads,
 }
 
 impl WhatsApp {
@@ -75,6 +78,7 @@ impl WhatsApp {
             library: templates::library::Library::default(),
             alone: tokio::sync::Mutex::default(),
             outbox: outbox::Outbox::default(),
+            uploads: uploads::Uploads::default(),
         }
     }
 }

@@ -249,7 +249,6 @@ impl<'a> Meta<'a> {
 
     /// Hands a file of a message over and gives Meta's id of it. `number` is Meta's id of the number that
     /// it is sent from.
-    #[allow(dead_code)]
     pub(super) async fn upload(
         &self,
         number: &str,
