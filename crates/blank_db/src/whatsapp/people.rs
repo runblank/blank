@@ -9,7 +9,7 @@ use super::{WhatsAppBy, WhatsAppPart, read};
 use crate::{Database, quote_identifier, quote_literal};
 
 /// The most people one read gives.
-const MOST_PEOPLE: u64 = 200;
+pub(super) const MOST_PEOPLE: u64 = 200;
 
 /// Somebody with a phone number in one of the owner's lists.
 #[derive(Clone, PartialEq, Eq)]
@@ -104,8 +104,9 @@ async fn readable(conn: &mut PgConnection, list: &PhoneList) -> anyhow::Result<b
 }
 
 /// Everybody in these lists, each phone number once, as the table `people`.
-fn people_of(lists: &[PhoneList]) -> String {
-    let rows: Vec<String> = lists
+pub(super) fn people_of(lists: &[PhoneList]) -> String {
+    let none = "SELECT 0 AS at, '' AS list, '' AS person, '' AS phone, '' AS digits WHERE false";
+    let mut rows: Vec<String> = lists
         .iter()
         .enumerate()
         .map(|(at, list)| {
@@ -120,6 +121,9 @@ fn people_of(lists: &[PhoneList]) -> String {
             )
         })
         .collect();
+    if rows.is_empty() {
+        rows.push(none.to_string());
+    }
     format!(
         "WITH in_list AS ( \
              SELECT digits, at, list, min(coalesce(person, phone)) AS person, \
@@ -135,6 +139,12 @@ fn people_of(lists: &[PhoneList]) -> String {
     )
 }
 
+/// The words of a search, as `ILIKE ALL` takes them.
+pub(super) fn words_of(search: Option<&str>) -> Vec<String> {
+    let words = crate::finds::search_words(search);
+    words.iter().map(|word| escaped(word)).collect()
+}
+
 impl Database {
     /// A part of the people with a phone number in the owner's lists, each once, by name.
     /// The search looks in the names and in the numbers, however they are written.
@@ -145,16 +155,10 @@ impl Database {
         count: u64,
     ) -> impl Future<Output = anyhow::Result<WhatsAppPart<WhatsAppPerson>>> + Send + 'static {
         let db = self.clone();
-        let words: Vec<String> = crate::finds::search_words(search)
-            .iter()
-            .map(|word| escaped(word))
-            .collect();
+        let words = words_of(search);
         self.run(async move {
             read(&db, WhatsAppBy::Person, async |conn| {
                 let lists = phone_lists(&mut *conn).await?;
-                if lists.is_empty() {
-                    return Ok(WhatsAppPart::default());
-                }
                 let people = people_of(&lists);
                 let found = "concat_ws(' ', person, phone, digits) ILIKE ALL ($1)";
                 let (all, total): (i64, i64) = sqlx::query_as(AssertSqlSafe(format!(

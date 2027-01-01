@@ -3,6 +3,8 @@
 use blank_whatsapp::FileRef;
 use serde::{Deserialize, Serialize};
 
+use super::ListOf;
+
 /// One group as a list shows it. Its id is also the id of its chat.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupLine {
@@ -70,4 +72,23 @@ pub struct Member {
     pub phone: Option<String>,
     /// When they joined or asked to.
     pub at: i64,
+}
+
+/// Asks for a part of the people who can get the link to a group.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkPeopleOf {
+    /// The group's id.
+    pub group: String,
+    pub list: ListOf,
+}
+
+/// Somebody with a phone number who isn't in the group.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkPerson {
+    pub person: String,
+    pub phone: String,
+    /// When they last wrote to the group's number. Only within the last 24 hours, in which the
+    /// link costs nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrote_at: Option<i64>,
 }

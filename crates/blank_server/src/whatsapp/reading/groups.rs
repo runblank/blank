@@ -4,7 +4,9 @@ use blank_core::Filter;
 use blank_db::{Database, WhatsAppBy, WhatsAppFind, WhatsAppGroup, WhatsAppMember};
 use blank_protocol::{
     Failure,
-    whatsapp::{Group, GroupLine, GroupState, ListOf, Listed, MOST_ROWS, Member},
+    whatsapp::{
+        Group, GroupLine, GroupState, LinkPeopleOf, LinkPerson, ListOf, Listed, MOST_ROWS, Member,
+    },
 };
 
 use super::{failed, file_at, find, listed};
@@ -93,5 +95,20 @@ pub(in crate::whatsapp) async fn one(db: &Database, id: String) -> Result<Option
         can_write_until: group.can_write_until,
         members: members.rows,
         asked: asked.rows,
+    }))
+}
+
+/// A part of the people who can get the link to a group.
+pub(in crate::whatsapp) async fn link_people(
+    db: &Database,
+    asked: LinkPeopleOf,
+) -> Result<Listed<LinkPerson>, Failure> {
+    let LinkPeopleOf { group, list } = asked;
+    let search = list.find.search.as_deref();
+    let part = db.whatsapp_link_people(&group, search, list.from, list.count);
+    Ok(listed(part.await.map_err(failed)?, |found| LinkPerson {
+        person: found.person,
+        phone: found.phone,
+        wrote_at: found.wrote_at,
     }))
 }

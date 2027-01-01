@@ -11,10 +11,10 @@ use crate::{
         CatalogSetup, Chat, ChatLine, ChatOf, ConnectBegin, ConnectState, ConnectUrl, CountWebsite,
         DoOf, DoneOr, FileOf, FilePart, FilePut, FileTaken, FlowAnswerLine, FlowAnswersOf,
         FlowFound, FlowLine, Group, GroupLine, GroupOf, InChat, Insights, InsightsOf, LinkLine,
-        ListOf, Listed, MessagePage, MessagesOf, NumberFound, Offers, PaymentAccounts, PaymentLine,
-        PersonFound, Prices, PricesOf, ProductLine, ReadyTemplate, Record, Signer, SignupLink,
-        Standing, TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults,
-        TemplateResultsOf, ValuesOf,
+        LinkPeopleOf, LinkPerson, ListOf, Listed, MessagePage, MessagesOf, NumberFound, Offers,
+        PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf, ProductLine, ReadyTemplate,
+        Record, Signer, SignupLink, Standing, TemplateFound, TemplateGroup, TemplateOf,
+        TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -317,6 +317,16 @@ impl Method for WhatsAppGroup {
     const NAME: &'static str = "whatsapp_group";
     type Params = GroupOf;
     type Answer = Option<Group>;
+}
+
+/// A part of the people who can get the link to a group. Who wrote in the last 24 hours comes
+/// first.
+pub struct WhatsAppLinkPeople;
+
+impl Method for WhatsAppLinkPeople {
+    const NAME: &'static str = "whatsapp_link_people";
+    type Params = LinkPeopleOf;
+    type Answer = Listed<LinkPerson>;
 }
 
 /// One number by its name, with everything that is set for it.

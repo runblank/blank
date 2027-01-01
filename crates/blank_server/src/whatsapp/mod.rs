@@ -356,6 +356,10 @@ pub(crate) async fn answer(
         call::WhatsAppGroup::NAME => {
             reply::<call::WhatsAppGroup, _>(params, |asked| groups::one(db, asked.id)).await
         }
+        call::WhatsAppLinkPeople::NAME => {
+            reply::<call::WhatsAppLinkPeople, _>(params, |asked| groups::link_people(db, asked))
+                .await
+        }
         call::WhatsAppNumber::NAME => {
             reply::<call::WhatsAppNumber, _>(params, |asked| numbers::one(db, asked.name)).await
         }

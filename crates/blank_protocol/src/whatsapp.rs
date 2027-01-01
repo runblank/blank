@@ -39,7 +39,7 @@ pub use connecting::{AttemptOf, ConnectBegin, ConnectState, ConnectUrl, InChat};
 pub use doing::{DoOf, DoneOr};
 pub use files::{FileOf, FilePart, FilePut, FileTaken, MOST_PART_BYTES};
 pub use flows::{FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, FlowState, SavedRow};
-pub use groups::{Group, GroupLine, GroupOf, GroupState, Member};
+pub use groups::{Group, GroupLine, GroupOf, GroupState, LinkPeopleOf, LinkPerson, Member};
 pub use insights::{Charged, Figures, FreeReplies, Insights, InsightsOf};
 pub use links::{AdGreeting, LinkLine, Opens, SignupLink};
 pub use messages::{

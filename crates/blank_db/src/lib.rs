@@ -91,12 +91,12 @@ pub use whatsapp::{
     WhatsAppContact, WhatsAppCounts, WhatsAppEvent, WhatsAppFile, WhatsAppFileOf, WhatsAppFind,
     WhatsAppFirst, WhatsAppFlow, WhatsAppFlowAnswer, WhatsAppGroup, WhatsAppGroupReport,
     WhatsAppGroupSaid, WhatsAppGroupTold, WhatsAppHome, WhatsAppInGroup, WhatsAppLine,
-    WhatsAppLines, WhatsAppLink, WhatsAppLinks, WhatsAppList, WhatsAppListed, WhatsAppMember,
-    WhatsAppMessage, WhatsAppMoved, WhatsAppNewColumn, WhatsAppNotAllowed, WhatsAppNumber,
-    WhatsAppPart, WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppPerson, WhatsAppPhoneList,
-    WhatsAppPlace, WhatsAppProduct, WhatsAppReport, WhatsAppReported, WhatsAppRow, WhatsAppStatus,
-    WhatsAppTaken, WhatsAppTemplate, WhatsAppTemplateAtMeta, WhatsAppTemplateDay,
-    WhatsAppTemplateGroup, WhatsAppWith,
+    WhatsAppLines, WhatsAppLink, WhatsAppLinkPerson, WhatsAppLinks, WhatsAppList, WhatsAppListed,
+    WhatsAppMember, WhatsAppMessage, WhatsAppMoved, WhatsAppNewColumn, WhatsAppNotAllowed,
+    WhatsAppNumber, WhatsAppPart, WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppPerson,
+    WhatsAppPhoneList, WhatsAppPlace, WhatsAppProduct, WhatsAppReport, WhatsAppReported,
+    WhatsAppRow, WhatsAppStatus, WhatsAppTaken, WhatsAppTemplate, WhatsAppTemplateAtMeta,
+    WhatsAppTemplateDay, WhatsAppTemplateGroup, WhatsAppWith,
 };
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 
