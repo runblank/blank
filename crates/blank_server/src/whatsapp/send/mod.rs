@@ -14,24 +14,19 @@ use super::{
 };
 use crate::shared::{Shared, unix_secs};
 
-#[allow(dead_code)]
 mod add;
 mod ask;
-#[allow(dead_code)]
 mod draft;
-#[allow(dead_code)]
 mod maps;
-#[allow(dead_code)]
+mod message;
 mod products;
-#[allow(dead_code)]
 mod put;
-#[allow(dead_code)]
 mod stands;
-#[allow(dead_code)]
 mod whom;
 mod why;
 
 use ask::Going;
+pub(super) use message::send_message;
 pub(super) use put::Sent;
 pub(super) use why::{Why, why};
 

@@ -20,7 +20,6 @@ mod account_news;
 mod ask_person;
 mod connect;
 mod current;
-#[allow(dead_code)]
 mod files;
 mod functions;
 mod key;
@@ -29,7 +28,6 @@ mod mark;
 mod meta;
 mod news;
 pub(crate) mod outbox;
-#[allow(dead_code)]
 mod photo;
 mod profile;
 mod reading;
@@ -40,7 +38,6 @@ mod set_up;
 #[allow(dead_code)]
 mod templates;
 mod uploads;
-#[allow(dead_code)]
 mod voice;
 
 use functions::{By, Step, Work};
@@ -62,7 +59,6 @@ pub(crate) struct WhatsApp {
     alone: tokio::sync::Mutex<()>,
     outbox: outbox::Outbox,
     uploads: uploads::Uploads,
-    #[allow(dead_code)]
     sent: send::Sent,
 }
 
