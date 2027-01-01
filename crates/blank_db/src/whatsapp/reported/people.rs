@@ -154,15 +154,42 @@ pub(super) async fn member(
     .bind(&report.who.meta_id)
     .bind(&member.meta_id)
     .bind(&member.phone)
-    .fetch_optional(conn)
+    .fetch_optional(&mut *conn)
     .await
     .context("look for a member of a group")?;
     let said = Some(&member.person).filter(|name| !name.is_empty());
+    if let (None, Some(name)) = (&known, said) {
+        is_called(conn, report, member, name).await?;
+    }
     let name = known.or_else(|| said.or(member.phone.as_ref()).cloned());
     Ok(Some(Named {
         who: who.clone(),
         name: name.unwrap_or_default(),
     }))
+}
+
+/// Names somebody in a group whose name nobody knew until now.
+async fn is_called(
+    conn: &mut PgConnection,
+    report: &WhatsAppReport,
+    member: &WhatsAppMember,
+    name: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE whatsapp.group_members m SET person = $5 \
+           FROM whatsapp.chats c \
+          WHERE c.id = m.group_id AND c.number = $1 AND c.meta_id = $2 \
+            AND (m.meta_id = $3 OR m.phone = $4) AND m.person = ''",
+    )
+    .bind(&report.who.number)
+    .bind(&report.who.meta_id)
+    .bind(&member.meta_id)
+    .bind(&member.phone)
+    .bind(name)
+    .execute(conn)
+    .await
+    .context("name somebody in a group")?;
+    Ok(())
 }
 
 /// How many people are in the group with this chat.
