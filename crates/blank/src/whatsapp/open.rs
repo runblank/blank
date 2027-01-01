@@ -9,6 +9,7 @@ use super::{
     insights, links, offers, payments, settings, template_form, template_kinds, templates, write,
 };
 use super::{
+    flows::flow_form::{FlowForm, FlowStart},
     frame::AnyPlace,
     links::greeting_form::{GreetingForm, GreetingStart},
 };
@@ -132,10 +133,12 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
             Rc::new(cx.new(|cx| flows::panel::FlowPanel::new(flow.clone(), frame, cx)))
         }
         Place::FlowForm { flow } => {
-            Rc::new(cx.new(|cx| flows::flow_form::FlowForm::new(flow.clone(), frame, cx)))
+            let start = flow.clone().map_or(FlowStart::New, FlowStart::Edit);
+            Rc::new(cx.new(|cx| FlowForm::new(start, frame, cx)))
         }
         Place::CopyFlow { flow } => {
-            Rc::new(cx.new(|cx| flows::flow_form::FlowForm::copy(flow, frame, cx)))
+            let start = FlowStart::Copy(flow.clone());
+            Rc::new(cx.new(|cx| FlowForm::new(start, frame, cx)))
         }
         Place::SendFlow { chat } => {
             Rc::new(cx.new(|cx| flows::send_flow::SendFlow::new(chat.clone(), frame, cx)))

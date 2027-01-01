@@ -2,7 +2,7 @@
 
 mod about;
 mod apps;
-mod asking;
+pub mod asking;
 pub mod beside;
 mod booking;
 mod button_kinds;
