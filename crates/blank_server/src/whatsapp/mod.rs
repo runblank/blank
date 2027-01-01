@@ -31,7 +31,6 @@ mod files;
 mod functions;
 mod key;
 pub(crate) mod library;
-#[allow(dead_code)]
 mod links;
 mod look;
 mod mark;
