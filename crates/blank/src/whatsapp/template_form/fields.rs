@@ -9,6 +9,7 @@ use gpui::{
 
 use super::{
     TemplateForm,
+    selling::name_of_mistake,
     words::{read, write},
 };
 use crate::whatsapp::parts::{FormArea, FormCell, FormFieldEvent, FormText};
@@ -153,7 +154,7 @@ impl TemplateForm {
     fn show_field(&self, at: &str, cx: &mut Context<Self>) {
         let words = read(&self.template, at);
         if let Some(((field, _), words)) = self.fields.get(at).zip(words) {
-            field.show(&words, self.mistakes.is_bad(at), cx);
+            field.show(&words, self.mistakes.is_bad(name_of_mistake(at)), cx);
         }
     }
 
@@ -175,13 +176,13 @@ impl TemplateForm {
                     return;
                 }
                 write(&mut self.template, at, words);
-                self.mistakes.typed(at);
+                self.mistakes.typed(name_of_mistake(at));
                 self.changed(cx);
             }
             FormFieldEvent::Paused => self.mistakes.paused(),
-            FormFieldEvent::Left => self.mistakes.left(at, !words.is_empty()),
+            FormFieldEvent::Left => self.mistakes.left(name_of_mistake(at), !words.is_empty()),
             FormFieldEvent::VariableWanted => self.add_variable(at, window, cx),
-            FormFieldEvent::Removed => {}
+            FormFieldEvent::Removed => self.remove_reply(at, cx),
         }
         cx.notify();
     }

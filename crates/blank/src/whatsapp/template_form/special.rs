@@ -24,6 +24,7 @@ fn is_ready(kind: &TemplateKind) -> bool {
             | TemplateKind::OneProduct
             | TemplateKind::SeveralProducts
             | TemplateKind::ProductCarousel(_)
+            | TemplateKind::CheckoutButton { .. }
     )
 }
 
@@ -46,6 +47,9 @@ impl TemplateForm {
             }
             TemplateKind::ProductCarousel(_) => {
                 self.product_carousel(window, cx).into_iter().collect()
+            }
+            TemplateKind::CheckoutButton { .. } => {
+                self.checkout_button(window, cx).into_iter().collect()
             }
             _ => Vec::new(),
         }

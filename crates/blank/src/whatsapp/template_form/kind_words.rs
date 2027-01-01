@@ -38,6 +38,10 @@ pub fn words_of<'a>(kind: &'a mut TemplateKind, at: &str) -> Option<&'a mut Stri
             "address" => &mut cards.address,
             _ => return None,
         },
+        (TemplateKind::CheckoutButton { quick_replies }, field) => {
+            let place = field.strip_prefix("quick_replies.")?;
+            quick_replies.get_mut(place.parse::<usize>().ok()?)?
+        }
         (kind, "label") => &mut apps_of(kind)?.label,
         (kind, field) => {
             let (place, field) = field.strip_prefix("apps.")?.split_once('.')?;
