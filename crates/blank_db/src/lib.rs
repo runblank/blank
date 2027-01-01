@@ -79,9 +79,9 @@ pub use whatsapp::{
     WhatsAppFirst, WhatsAppFlow, WhatsAppFlowAnswer, WhatsAppGroup, WhatsAppLine, WhatsAppLines,
     WhatsAppLink, WhatsAppLinks, WhatsAppList, WhatsAppListed, WhatsAppMember, WhatsAppMessage,
     WhatsAppMoved, WhatsAppNotAllowed, WhatsAppNumber, WhatsAppPart, WhatsAppPayment,
-    WhatsAppPaymentAccount, WhatsAppPerson, WhatsAppPlace, WhatsAppProduct, WhatsAppRow,
-    WhatsAppTemplate, WhatsAppTemplateAtMeta, WhatsAppTemplateDay, WhatsAppTemplateGroup,
-    WhatsAppWith,
+    WhatsAppPaymentAccount, WhatsAppPerson, WhatsAppPlace, WhatsAppProduct, WhatsAppReport,
+    WhatsAppReported, WhatsAppRow, WhatsAppTaken, WhatsAppTemplate, WhatsAppTemplateAtMeta,
+    WhatsAppTemplateDay, WhatsAppTemplateGroup, WhatsAppWith,
 };
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 

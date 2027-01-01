@@ -89,7 +89,10 @@ async fn find(conn: &mut PgConnection, who: &WhatsAppChat) -> anyhow::Result<Vec
 }
 
 /// The chat of somebody, as [`Database::whatsapp_chat_of`] says.
-async fn chat_of(conn: &mut PgConnection, who: &WhatsAppChat) -> anyhow::Result<WhatsAppChat> {
+pub(super) async fn chat_of(
+    conn: &mut PgConnection,
+    who: &WhatsAppChat,
+) -> anyhow::Result<WhatsAppChat> {
     if who.meta_id.is_none() && who.phone.is_none() && who.username.is_none() {
         anyhow::bail!("a chat with nobody can't be found or made");
     }

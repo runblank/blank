@@ -1,9 +1,10 @@
 //! What people are called in the phone book of a number's phone.
 
 use anyhow::Context;
+use sqlx::PgConnection;
 
 use crate::Database;
-use crate::whatsapp::{WhatsAppBy, quickly, write};
+use crate::whatsapp::{WhatsAppBy, WhatsAppChat, quickly, write};
 
 /// Somebody in the phone book of a number's phone. It has no `Debug`, so that nobody's name
 /// or phone number is printed by accident.
@@ -72,4 +73,23 @@ impl Database {
             .await
         })
     }
+}
+
+/// What somebody is called in the phone book of their chat's number, when they stand in it.
+pub(super) async fn in_phone_book(
+    conn: &mut PgConnection,
+    chat: &WhatsAppChat,
+) -> anyhow::Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT c.name FROM blank_core.whatsapp_contacts c \
+           JOIN whatsapp.numbers n ON n.meta_id = c.number \
+          WHERE n.name = $1 AND c.who IN ($2, $3) AND c.name IS NOT NULL \
+          ORDER BY c.changed_at DESC LIMIT 1",
+    )
+    .bind(&chat.number)
+    .bind(&chat.phone)
+    .bind(&chat.meta_id)
+    .fetch_optional(conn)
+    .await
+    .context("look for a name in a phone book")
 }
