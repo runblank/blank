@@ -1,4 +1,4 @@
-//! Everybody who can get the link of a group.
+//! Everybody who can get the link of a group, to pick some of them.
 
 use blank_core::ListQuery;
 use blank_protocol::{
@@ -7,14 +7,20 @@ use blank_protocol::{
 };
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement, Render,
-    ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
+    App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
+    Render, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use crate::whatsapp::{
     Frame,
-    parts::{FindEvent, FindField, Pages, PagesEvent, When, ask, found, written_phone},
+    parts::{
+        FindEvent, FindField, Pages, PagesEvent, Tick, When, amount::count, ask, found, list_count,
+        tick_box, written_phone,
+    },
 };
+
+/// Others are picked now.
+pub struct PickedOthers;
 
 /// The list of people with its pages.
 pub struct LinkPeople {
@@ -25,10 +31,14 @@ pub struct LinkPeople {
     pages: Entity<Pages>,
     /// The people of the page shown. Missing until they are read.
     shown: Option<Listed<LinkPerson>>,
+    /// Who was picked, on whatever page they are.
+    picked: Vec<LinkPerson>,
     scroll: ScrollHandle,
     reading: Option<Task<()>>,
     _heard: [Subscription; 2],
 }
+
+impl EventEmitter<PickedOthers> for LinkPeople {}
 
 impl LinkPeople {
     pub fn new(group: String, frame: Frame, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -49,12 +59,21 @@ impl LinkPeople {
             find,
             pages,
             shown: None,
+            picked: Vec::new(),
             scroll: ScrollHandle::new(),
             reading: None,
             _heard: heard,
         };
         this.read(cx);
         this
+    }
+
+    pub fn picked(&self) -> &[LinkPerson] {
+        &self.picked
+    }
+
+    fn is_picked(&self, person: &LinkPerson) -> bool {
+        self.picked.iter().any(|one| one.phone == person.phone)
     }
 
     /// Shows another part of the list from its top.
@@ -95,13 +114,38 @@ impl LinkPeople {
         self.reading = ask::<call::WhatsAppLinkPeople, _>(&frame, asked, cx, came);
     }
 
-    fn row(person: &LinkPerson, search: &str, cx: &App) -> Div {
+    fn press(&mut self, person: &LinkPerson, cx: &mut Context<Self>) {
+        match self.is_picked(person) {
+            true => self.picked.retain(|one| one.phone != person.phone),
+            false => self.picked.push(person.clone()),
+        }
+        cx.emit(PickedOthers);
+        cx.notify();
+    }
+
+    /// How many there are, as long as the line with the pages doesn't say it.
+    pub fn many(&self, cx: &App) -> Option<Div> {
+        let shown = self.shown.as_ref()?;
+        if self.pages.read(cx).is_shown() {
+            return None;
+        }
+        let words = match self.find.read(cx).words(cx).is_empty() {
+            true => format!("{} people", count(shown.total)),
+            false => format!("{} of {}", count(shown.total), count(shown.all)),
+        };
+        Some(list_count(words, cx))
+    }
+
+    fn row(&self, person: &LinkPerson, search: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = cx.theme().colors;
+        let picked = self.is_picked(person);
+        let tick = if picked { Tick::Ticked } else { Tick::Empty };
         let wrote = person.wrote_at.map(|at| {
             let day = When::at(at).day_line(When::now());
             format!("Wrote {}", day.to_lowercase())
         });
-        div()
+        let row = div()
+            .id(SharedString::from(person.phone.clone()))
             .flex()
             .flex_none()
             .items_center()
@@ -110,6 +154,7 @@ impl LinkPeople {
             .px(px(20.0))
             .border_b_1()
             .border_color(colors.line)
+            .child(tick_box(tick, cx))
             .child(
                 div()
                     .flex_1()
@@ -132,7 +177,11 @@ impl LinkPeople {
                     .whitespace_nowrap()
                     .text_color(colors.soft)
                     .children(wrote),
-            )
+            );
+        let person = person.clone();
+        row.cursor_pointer()
+            .hover(move |row| row.bg(colors.hover))
+            .on_click(cx.listener(move |this, _, _, cx| this.press(&person, cx)))
     }
 }
 
@@ -147,7 +196,7 @@ impl Render for LinkPeople {
         let search = self.find.read(cx).words(cx).to_string();
         let people = self.shown.iter().flat_map(|shown| shown.rows.clone());
         let people: Vec<LinkPerson> = people.collect();
-        let rows = people.iter().map(|person| Self::row(person, &search, cx));
+        let rows = people.iter().map(|person| self.row(person, &search, cx));
         let rows: Vec<_> = rows.collect();
         let none = (self.shown.is_some() && rows.is_empty()).then(|| {
             div()
