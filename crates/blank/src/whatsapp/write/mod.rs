@@ -2,6 +2,7 @@
 
 pub mod choose_template;
 pub mod fields;
+pub mod rows;
 pub mod say;
 pub mod send;
 pub mod to_whom;

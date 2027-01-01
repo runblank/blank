@@ -3,9 +3,12 @@
 use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
 use blank_whatsapp::{
     Content,
-    rules::message::{LONGEST_BODY, LONGEST_BUTTON},
+    rules::message::{LONGEST_BODY, LONGEST_BUTTON, LONGEST_FOOTER},
 };
-use gpui::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, Focusable, SharedString, Subscription, Window, div,
+    prelude::*, px,
+};
 
 use super::{say::SayDialog, written::CALL_BUTTON_WORKS};
 use crate::whatsapp::{
@@ -79,6 +82,7 @@ impl SayDialog {
             Say::AskLocation | Say::AskAddress | Say::AskNumber => {
                 vec![self.message(LONGEST_BODY, window, cx).into_any_element()]
             }
+            Say::List => self.list(window, cx),
             Say::CallButton => self.call_button(window, cx),
             Say::Location => self.location(window, cx),
             _ => Vec::new(),
@@ -123,7 +127,15 @@ impl SayDialog {
             });
             self.keep(at, Shape::Line(line), heard);
         }
-        self.fields[at].shape.draw()
+        let shape = &self.fields[at].shape;
+        if self.hold.as_deref() == Some(at) {
+            self.hold = None;
+            if let Shape::Line(line) = shape {
+                let focus = line.focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+        }
+        shape.draw()
     }
 
     fn keep(&mut self, at: &str, shape: Shape, heard: Subscription) {
@@ -174,6 +186,11 @@ impl SayDialog {
         cx: &mut Context<Self>,
     ) -> FormCell {
         self.cell("Button text", at, counted(LONGEST_BUTTON), window, cx)
+    }
+
+    pub(super) fn footer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> FormCell {
+        self.cell("Footer", "footer", counted(LONGEST_FOOTER), window, cx)
+            .optional()
     }
 
     /// A field with a list of choices. `picked` takes the key of the one that was taken.
@@ -263,4 +280,13 @@ pub fn counted(max: usize) -> LineLook {
         max: Some(max),
         ..LineLook::default()
     }
+}
+
+/// Two cells side by side, each half as wide as the form.
+pub fn halves(left: impl IntoElement, right: Option<impl IntoElement>) -> Div {
+    div()
+        .flex()
+        .gap(px(16.0))
+        .child(div().flex_1().min_w_0().child(left))
+        .child(div().flex_1().min_w_0().children(right))
 }

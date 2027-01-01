@@ -31,6 +31,8 @@ pub struct SayDialog {
     /// The fields that were shown so far, by the name of what stands in them.
     pub(super) fields: BTreeMap<String, Field>,
     pub(super) picks: BTreeMap<&'static str, (Entity<PickList>, Subscription)>,
+    /// The field that gets the keys as soon as it is there.
+    pub(super) hold: Option<String>,
     /// The id of the message this one answers.
     answers: Option<String>,
     /// What stood in the way when it was sent.
@@ -53,6 +55,7 @@ impl SayDialog {
             mistakes: Mistakes::default(),
             fields: BTreeMap::new(),
             picks: BTreeMap::new(),
+            hold: None,
             answers: None,
             refused: Vec::new(),
             reading: None,
@@ -131,7 +134,8 @@ impl SayDialog {
             }
             FormFieldEvent::Paused => self.mistakes.paused(),
             FormFieldEvent::Left => self.mistakes.left(at, !text.trim().is_empty()),
-            FormFieldEvent::Removed | FormFieldEvent::VariableWanted => {}
+            FormFieldEvent::Removed => self.remove(at, cx),
+            FormFieldEvent::VariableWanted => {}
         }
         self.mark(cx);
         cx.notify();
