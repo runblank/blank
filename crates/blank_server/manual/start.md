@@ -25,7 +25,8 @@ you. It works only where you declared it (the topics `editing` and `actions`).
 - `workspace`: the map of what the workspace has. Read it before you do anything else.
   With `show`, one thing in full, as the statements that make it.
 - `guide`: this manual. Topics: `lists`, `sheets`, `facts`, `changes`, `rows`, `cards`,
-  `editing`, `layout`, `pages`, `actions`, `people`, `files`, `email`.
+  `editing`, `layout`, `pages`, `actions`, `people`, `files`, `email`,
+  `whatsapp_records`.
 - `look`: a picture of a screen as the person sees it, at the size of their window: a list,
   a list as its board, calendar or timeline, a list with its new-row form, a record, a page or
   Today, also of a tried change by its number. The topic `layout` says when to look.

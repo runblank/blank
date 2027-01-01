@@ -15,6 +15,8 @@ A business can connect several numbers. You can do what a person can do on Blank
 4. **When a function says no,** its answer has the reason and what to do instead. Do that. Don't send the same call again.
 5. **Say what happened.** "Accepted" means Meta took the message, and nothing more. Delivered, read and failed arrive later in `whatsapp.messages`.
 
+To show a chat on a record, a record beside a chat, or a button that opens a chat or a template, read the topic `whatsapp_records` with `guide`.
+
 ## Parts
 
 | Open | For |
