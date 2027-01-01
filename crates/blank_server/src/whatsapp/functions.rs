@@ -90,6 +90,7 @@ macro_rules! functions {
 functions! {
     blank_whatsapp::AskPerson => super::ask_person::ask_person,
     blank_whatsapp::MarkMessage => super::mark::mark_message,
+    blank_whatsapp::SaveNumber => super::save_number::save_number,
 }
 
 fn refused(why: String) -> Vec<Refusal> {

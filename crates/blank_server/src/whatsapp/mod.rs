@@ -29,6 +29,7 @@ mod news;
 pub(crate) mod outbox;
 mod profile;
 mod reading;
+mod save_number;
 mod send;
 mod service;
 mod set_up;
