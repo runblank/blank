@@ -523,7 +523,7 @@ async fn table_counts(
     let tables: Vec<(String, String)> = sqlx::query_as(
         "SELECT n.nspname, c.relname FROM pg_catalog.pg_class c \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         WHERE n.nspname IN ('org', 'blank_core') AND c.relkind IN ('r', 'p') \
+         WHERE n.nspname IN ('org', 'blank_core', 'whatsapp') AND c.relkind IN ('r', 'p') \
          ORDER BY n.nspname, c.relname",
     )
     .fetch_all(&mut *conn)
