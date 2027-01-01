@@ -115,7 +115,7 @@ impl ChatList {
 
     fn with_search(words: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let find = cx.new(|cx| FindField::new(words, window, cx));
-        let menu = cx.new(|cx| Menu::new(20.0, window, cx));
+        let menu = cx.new(|cx| Menu::new(29.0, window, cx));
         let heard = [
             cx.subscribe(&find, Self::searched),
             cx.subscribe(&menu, Self::chose),
