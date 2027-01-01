@@ -20,12 +20,12 @@ use crate::{
     shared::{Caller, Shared},
 };
 
-#[allow(dead_code)]
 mod account_news;
 mod ask_person;
 mod connect;
 mod current;
 mod door;
+pub(crate) mod events;
 mod files;
 mod functions;
 mod key;

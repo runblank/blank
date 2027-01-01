@@ -1,0 +1,155 @@
+//! What Meta sends, worked off in the order it came in. Each event is kept in the database
+//! until everything in it is taken in, so nothing is lost when this server stops. What can't
+//! be taken in yet stays and holds nothing else up.
+
+use std::{sync::Arc, time::Duration};
+
+use blank_db::{Database, WhatsAppEvent};
+use blank_whatsapp::events::Change;
+use serde_json::{Value, json};
+
+use crate::shared::Shared;
+
+mod apart;
+
+/// How many events are read at once.
+const AT_ONCE: u32 = 100;
+
+/// The longest rest when nothing comes in.
+const REST: Duration = Duration::from_secs(60 * 60);
+
+/// How long until the events are read again after the database had trouble.
+const AFTER_TROUBLE: Duration = Duration::from_secs(5);
+
+/// How long what can't be read rests before it is tried again, by a newer Blank perhaps.
+const UNREAD_RESTS: u32 = 24 * 60 * 60;
+
+/// The longest and the shortest time between two tries, in seconds.
+const TRIED_AGAIN: (i64, i64) = (2, 6 * 60 * 60);
+
+/// What is left of a change, each part as a change of its own, with why.
+type Left = Vec<(Value, Why)>;
+
+/// Why something of an event is left. None of it says who or what it is about.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Why {
+    /// It didn't work, and may the next time.
+    Failed,
+    /// Blank can't read it.
+    Unread,
+}
+
+impl Why {
+    fn words(self) -> &'static str {
+        match self {
+            Why::Failed => "it could not be taken in",
+            Why::Unread => "Blank can't read it",
+        }
+    }
+
+    /// In how many seconds it is tried again when it came in so many seconds ago. What came
+    /// just now is tried soon, and what waits long is tried seldom.
+    fn again_after(self, age: i64) -> Option<u32> {
+        let (soon, late) = TRIED_AGAIN;
+        match self {
+            Why::Failed => u32::try_from((age / 2).clamp(soon, late)).ok(),
+            Why::Unread => Some(UNREAD_RESTS),
+        }
+    }
+}
+
+/// Works off what Meta sent for as long as the server runs, on any computer that has the
+/// business.
+pub(crate) async fn work(shared: Arc<Shared>) {
+    let mut watch = shared.workspace_watch();
+    loop {
+        let came = shared.whatsapp.came.notified();
+        let rest = match shared.database().filter(|_| !shared.is_moving()) {
+            Some(db) => match some(&shared, &db).await {
+                Ok(Some(rest)) => rest,
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::warn!(reason = %error.root_cause(), "what Meta sent waits");
+                    AFTER_TROUBLE
+                }
+            },
+            None => AFTER_TROUBLE,
+        };
+        tokio::select! {
+            () = came => {}
+            () = tokio::time::sleep(rest) => {}
+            opened = watch.changed() => if opened.is_err() { return },
+        }
+    }
+}
+
+/// Works off the events that are due. Gives how long until the next one is, or nothing when
+/// there can be more at once.
+async fn some(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<Option<Duration>> {
+    let due = db.whatsapp_events_due(AT_ONCE).await?;
+    if due.is_empty() {
+        let next = db.whatsapp_events_next().await?;
+        let next = next.map(|seconds| Duration::from_secs(u64::from(seconds.max(1))));
+        return Ok(Some(next.unwrap_or(REST).min(REST)));
+    }
+    // They are taken out together. When this server stops before that, they are worked off
+    // once more, which changes nothing.
+    let mut done = Vec::new();
+    for event in due {
+        let place = event.place;
+        if one(shared, db, event).await? {
+            done.push(place);
+        }
+    }
+    db.whatsapp_events_done(done).await?;
+    Ok(None)
+}
+
+/// Works off one event, and keeps what is left of it. Gives whether nothing is.
+async fn one(shared: &Arc<Shared>, db: &Database, event: WhatsAppEvent) -> anyhow::Result<bool> {
+    let Some(changes) = Change::all(&event.body) else {
+        let why = Why::Unread.words();
+        let kept = db.whatsapp_event_failed(event.place, event.body, why, UNREAD_RESTS);
+        return kept.await.map(|()| false);
+    };
+    let goes_apart = |change: &Change| apart::goes(change.field);
+    let (apart, changes): (Vec<_>, Vec<_>) = changes.into_iter().partition(goes_apart);
+    if !apart.is_empty() && changes.is_empty() {
+        return apart::work(shared, db, &event).await.map(|()| false);
+    }
+    if !apart.is_empty() {
+        let apart = apart
+            .iter()
+            .map(|change| again(change, change.whole.clone()));
+        let event = json!({ "entry": apart.collect::<Vec<_>>() });
+        db.whatsapp_event_came(event).await?;
+    }
+    let unread = |change: &Change| (again(change, change.whole.clone()), Why::Unread);
+    let left = changes.iter().map(unread).collect();
+    keep(db, &event, left).await
+}
+
+/// An entry of an event with only this change in it.
+fn again(change: &Change, rest: Value) -> Value {
+    let (account, time) = (&change.entry["id"], &change.entry["time"]);
+    json!({ "id": account, "time": time, "changes": [rest] })
+}
+
+/// Keeps what is left of an event for later. Gives whether nothing is.
+async fn keep(db: &Database, event: &WhatsAppEvent, left: Left) -> anyhow::Result<bool> {
+    let again = |why: Why| why.again_after(event.age);
+    let left: Vec<_> = left
+        .into_iter()
+        .filter_map(|(entry, why)| Some((entry, why, again(why)?)))
+        .collect();
+    let soonest = left.iter().map(|(.., seconds)| *seconds).min();
+    let why = left.iter().map(|(_, why, _)| *why).max();
+    let (Some(soonest), Some(why)) = (soonest, why) else {
+        return Ok(true);
+    };
+    let entries: Vec<Value> = left.into_iter().map(|(entry, ..)| entry).collect();
+    let rest = json!({ "entry": entries });
+    db.whatsapp_event_failed(event.place, rest, why.words(), soonest)
+        .await?;
+    Ok(false)
+}

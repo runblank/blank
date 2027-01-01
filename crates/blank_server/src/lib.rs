@@ -178,6 +178,7 @@ fn run() -> anyhow::Result<()> {
         runtime.spawn(crate::mail::start_on_open(shared.clone()));
         runtime.spawn(crate::mail_readings::start_on_open(shared.clone()));
         runtime.spawn(crate::whatsapp::outbox::start_on_open(shared.clone()));
+        runtime.spawn(crate::whatsapp::events::work(shared.clone()));
     }
     let served = runtime.block_on(serve(shared.clone(), nudged, app_gone, folder));
     // The app is gone, so a look that is still under way ends the program it started.
@@ -310,6 +311,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
     runtime.spawn(crate::mail::start_on_open(shared.clone()));
     runtime.spawn(crate::mail_readings::start_on_open(shared.clone()));
     runtime.spawn(crate::whatsapp::outbox::start_on_open(shared.clone()));
+    runtime.spawn(crate::whatsapp::events::work(shared.clone()));
     let served = runtime.block_on(machine::serve(
         shared.clone(),
         nudged,
