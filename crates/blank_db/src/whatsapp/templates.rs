@@ -135,8 +135,8 @@ kept! {
 }
 
 impl Database {
-    /// A ready template with a variable that takes this, in Meta's own words: the active one,
-    /// or else the one that changed last.
+    /// A ready template at Meta with a variable that takes this, in Meta's own words: the active
+    /// one, or else the one that changed last.
     pub fn whatsapp_template_taking(
         &self,
         by: WhatsAppBy,
@@ -148,7 +148,7 @@ impl Database {
                 let sql = format!(
                     "SELECT {} FROM whatsapp.templates t \
                       WHERE EXISTS (SELECT 1 FROM jsonb_each_text(t.content->'ready_types') types \
-                                     WHERE types.value = $1) \
+                                     WHERE types.value = $1) AND t.state <> 'draft' \
                       ORDER BY t.state <> 'active', t.state_at DESC, t.name, t.language LIMIT 1",
                     select("t", WhatsAppTemplate::COLUMNS)
                 );

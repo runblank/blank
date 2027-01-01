@@ -15,7 +15,7 @@ use super::{
     account::{self, blue_tick, without_template},
     calls, groups, links, look,
     meta::{Meta, MetaError},
-    news, offers, profile, set_up,
+    news, offers, profile, set_up, templates,
 };
 use crate::shared::{Shared, unix_secs};
 
@@ -58,6 +58,10 @@ pub(super) async fn hear(shared: &Arc<Shared>, told: AccountNews) -> anyhow::Res
             if let Some(number) = number.await? {
                 let decided = move |row: &mut WhatsAppNumber| blue_tick::decided(row, given, at);
                 db.change_whatsapp_row(by, &[&number.name], decided).await?;
+            }
+            if given {
+                // It can have groups now, and they need a template of Meta's.
+                templates::copy::connected(shared);
             }
         }
         AccountSaid::Username { phone } => {

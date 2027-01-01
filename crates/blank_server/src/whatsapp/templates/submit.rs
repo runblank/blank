@@ -26,7 +26,7 @@ use crate::whatsapp::{
 
 /// Meta's subcodes for a template it can't take in: there is no room, or the name is in use.
 const NO_ROOM: i64 = 2_388_019;
-const NAME_IN_USE: i64 = 2_388_024;
+pub(super) const NAME_IN_USE: i64 = 2_388_024;
 
 pub(in crate::whatsapp) async fn submit_template(
     work: &Work,

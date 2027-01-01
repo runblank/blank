@@ -147,6 +147,13 @@ async fn all(shared: &Arc<Shared>) -> anyhow::Result<()> {
     if meta_groups::copy(shared, &db, &account.id).await? {
         news::changed(shared, &[Part::Templates], None);
     }
+    if let Err(error) = group_link::have(shared, &db, &account.id).await {
+        let reason = format!("{error:#}");
+        tracing::info!(
+            reason,
+            "the template with the link to a group was not sent in"
+        );
+    }
     Ok(())
 }
 
