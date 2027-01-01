@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
 use blank_ui::whatsapp::{Phone, Said, Words, first_letters, with_samples};
-use blank_whatsapp::{FileRef, SentSpecial, SentTemplate, Template};
+use blank_whatsapp::{FileRef, Flow, FlowPartKind, SentSpecial, SentTemplate, Template};
 use gpui::{App, Div, ElementId, ImageSource, SharedString, div, prelude::*, px};
 
 use super::{
@@ -78,6 +78,45 @@ fn side(cx: &App) -> Div {
         .overflow_hidden()
 }
 
+/// Finds the pictures on the screens of a flow, for [`Phone::pictures`].
+pub fn pictures_of(
+    flow: &Flow,
+    pictures: &Pictures,
+    cx: &App,
+) -> impl Fn(&FileRef) -> Option<ImageSource> + use<> {
+    let parts = flow.screens.iter().flat_map(|screen| &screen.parts);
+    let images = parts.filter(|part| part.kind == FlowPartKind::Image && !part.ask.is_empty());
+    let files = images.map(|part| FileRef {
+        path: Some(part.ask.clone()),
+        ..FileRef::default()
+    });
+    among(found_pictures(files, Some(pictures), cx))
+}
+
+/// The picture behind each of the files that has one.
+fn found_pictures(
+    files: impl Iterator<Item = FileRef>,
+    pictures: Option<&Pictures>,
+    cx: &App,
+) -> Vec<(FileRef, ImageSource)> {
+    files
+        .filter_map(|file| {
+            let picture = pictures?(&file, cx)?;
+            Some((file, picture))
+        })
+        .collect()
+}
+
+/// Gives a file's picture out of those that were found.
+fn among(found: Vec<(FileRef, ImageSource)>) -> impl Fn(&FileRef) -> Option<ImageSource> {
+    move |file| {
+        let mut found = found.iter();
+        found
+            .find(|(other, _)| other == file)
+            .map(|(_, source)| source.clone())
+    }
+}
+
 /// That phone with `template` in it, and its samples in the places of its variables.
 pub fn template_phone(
     id: impl Into<ElementId>,
@@ -109,15 +148,8 @@ pub fn sent_phone(
     };
     let files = cards.iter().filter_map(|card| card.file.as_ref());
     let files = sent.header.file().into_iter().chain(files);
-    let found: Vec<(FileRef, ImageSource)> = files
-        .filter_map(|file| Some((file.clone(), pictures?(file, cx)?)))
-        .collect();
+    let pictures = found_pictures(files.cloned(), pictures, cx);
     phone(id, business)
-        .pictures(move |file| {
-            let mut found = found.iter();
-            found
-                .find(|(other, _)| other == file)
-                .map(|(_, source)| source.clone())
-        })
+        .pictures(among(pictures))
         .says([Said::from(sent)])
 }

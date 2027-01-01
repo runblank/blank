@@ -67,7 +67,9 @@ pub use menu_line::{MenuChoice, MenuLine};
 pub use mistakes::Mistakes;
 pub use notice::{Notice, NoticeSign};
 pub use pages::{Pages, PagesEvent};
-pub use phone::{Pictures, phone, phone_side, phone_side_over, sent_phone, template_phone};
+pub use phone::{
+    Pictures, phone, phone_side, phone_side_over, pictures_of, sent_phone, template_phone,
+};
 pub use phone_number::written_phone;
 pub use popup::{popup_frame, popup_under, pressed_at};
 pub use side_panel::{SIDE_PANEL_WIDTH, SidePanel, reason_box};
