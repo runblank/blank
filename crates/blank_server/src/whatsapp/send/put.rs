@@ -17,6 +17,7 @@ use crate::whatsapp::{
     functions::{By, Work, broke},
     news,
     outbox::{self, Waiting},
+    payments,
 };
 
 /// How long an agent waits for Meta's answer, and how often it looks.
@@ -107,6 +108,7 @@ pub(super) async fn put(
     let rows = work.db.add_whatsapp_rows(WhatsAppBy::Person, rows).await;
     let rows: Vec<WhatsAppMessage> = rows.map_err(broke)?;
     hand_over(work, whom, &rows);
+    payments::steps_told(&work.shared, &rows).await;
     Ok(rows)
 }
 
@@ -121,20 +123,9 @@ pub(super) fn hand_over(work: &Work, whom: &Whom, rows: &[WhatsAppMessage]) {
     let chat = rows.first().map(|row| row.chat.as_str());
     work.shared.whatsapp.typing.over(chat);
     news::changed(&work.shared, &[Part::Messages, Part::Chats], chat);
-    if rows.iter().any(is_about_an_order) {
+    if rows.iter().any(|row| payments::order_in(row).is_some()) {
         news::changed(&work.shared, &[Part::Payments], chat);
     }
-}
-
-/// The payment or the step of an order changes together with such a message.
-fn is_about_an_order(row: &WhatsAppMessage) -> bool {
-    let special = row
-        .content
-        .0
-        .get("special")
-        .and_then(|of| of["kind"].as_str());
-    let kind = special.unwrap_or(&row.kind);
-    matches!(kind, "payment" | "order_status")
 }
 
 /// How a message stands: at once for somebody who sees it in the chat, and for an agent once

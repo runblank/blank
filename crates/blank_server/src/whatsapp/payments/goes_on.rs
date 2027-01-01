@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use blank_db::{
-    Database, WhatsAppAccount, WhatsAppBy, WhatsAppChat, WhatsAppNumber, WhatsAppOrderList,
-    WhatsAppPayment,
+    Database, WhatsAppAccount, WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppNumber,
+    WhatsAppOrderList, WhatsAppPayment,
 };
 use blank_protocol::Notice;
-use blank_whatsapp::rules::address::full_phone;
+use blank_whatsapp::{OrderState, rules::address::full_phone};
 use serde_json::Value;
 
 use crate::shared::Shared;
@@ -19,6 +19,47 @@ pub(super) async fn goes_on(
     db: &Database,
     order: &str,
     change: impl Fn(&mut WhatsAppPayment) + Send + Sync + 'static,
+) -> anyhow::Result<()> {
+    saying(shared, db, order, change, says).await
+}
+
+/// Writes how far the orders are into their rows, when these messages tell the customers.
+pub(in crate::whatsapp) async fn steps_told(shared: &Arc<Shared>, rows: &[WhatsAppMessage]) {
+    let Some(db) = shared.database() else {
+        return;
+    };
+    let steps = rows.iter().filter_map(order_in);
+    for (order, state) in steps.filter_map(|(order, state)| Some((order, state?))) {
+        let says = move |_: &WhatsAppPayment, _: &WhatsAppPayment| vec![state.name()];
+        if let Err(error) = saying(shared, &db, order, |_| {}, says).await {
+            tracing::warn!(reason = %error.root_cause(), "the row of an order stays as it was");
+        }
+    }
+}
+
+/// The order that a message asks to be paid, or whose state it tells. The payment or the step
+/// changes together with such a message.
+pub(in crate::whatsapp) fn order_in(row: &WhatsAppMessage) -> Option<(&str, Option<OrderState>)> {
+    let special = row.content.0.get("special");
+    let (kind, holds) = match special {
+        Some(special) => (special["kind"].as_str()?, special.as_object()?),
+        None => (row.kind.as_str(), &row.content.0),
+    };
+    let word = |name: &str| holds.get(name).and_then(Value::as_str);
+    match kind {
+        "payment" => Some((word("order")?, None)),
+        "order_status" => Some((word("order")?, OrderState::of(word("state")?))),
+        _ => None,
+    }
+}
+
+/// Changes a payment, and lets the row of its order say these words.
+async fn saying(
+    shared: &Arc<Shared>,
+    db: &Database,
+    order: &str,
+    change: impl Fn(&mut WhatsAppPayment) + Send + Sync + 'static,
+    says: impl Fn(&WhatsAppPayment, &WhatsAppPayment) -> Vec<&'static str> + Send + Sync + 'static,
 ) -> anyhow::Result<()> {
     let list = list_of(db, order).await?;
     let done = db.whatsapp_payment_goes_on(order, change, says, list);
