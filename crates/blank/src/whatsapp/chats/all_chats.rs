@@ -8,8 +8,8 @@ use blank_protocol::{
     whatsapp::{ListOf, Part, WhatsAppNews},
 };
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, Render, SharedString, Subscription, Task, Window,
-    div, prelude::*,
+    AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*,
 };
 
 use super::{
@@ -17,7 +17,7 @@ use super::{
     open_chat::{OpenChat, OpenChatEvent, Who},
     shown,
 };
-use crate::whatsapp::{Frame, Place, PlaceView};
+use crate::whatsapp::{Frame, Place, PlaceView, Somebody};
 
 /// All chats and the open one.
 pub struct ChatsView {
@@ -141,6 +141,21 @@ impl ChatsView {
     }
 }
 
+/// Which chat a place names: by its id, or by a phone number with its country code. The
+/// first number of the business writes to somebody new.
+fn who(chat: String, frame: &Frame, cx: &App) -> Who {
+    if !chat.starts_with('+') {
+        return Who::Chat(chat);
+    }
+    let standing = frame.store().and_then(|store| store.read(cx).whatsapp());
+    let number = standing.and_then(|standing| standing.numbers.first());
+    Who::With(Somebody {
+        name: String::new(),
+        phone: chat,
+        number: number.map(|number| number.name.clone()).unwrap_or_default(),
+    })
+}
+
 impl PlaceView for ChatsView {
     fn buttons(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<AnyElement> {
         vec![new_chat_button(&self.frame)]
@@ -151,8 +166,13 @@ impl PlaceView for ChatsView {
             self.wanted = Some(place.clone());
             return;
         }
-        if let Place::Chats { chat: Some(chat) } = place {
-            self.show(Who::Chat(chat.clone()), cx);
+        match place {
+            Place::ChatWith(somebody) => self.show(Who::With(somebody.clone()), cx),
+            Place::Chats { chat: Some(chat) } => {
+                let who = who(chat.clone(), &self.frame, cx);
+                self.show(who, cx);
+            }
+            _ => {}
         }
     }
 
