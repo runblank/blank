@@ -276,6 +276,16 @@ pub fn check(
         let why = "Enter a place or a phone number. Meta needs at least one.";
         wrong.push(Refusal::empty("values.place", why));
     }
+    let moment = |key| sending.clock.read(value(key));
+    if let (TemplateKind::Booking(_), Some(starts), Some(ends)) =
+        (&template.kind, moment("starts"), moment("ends"))
+        // One that has passed is said already.
+        && ends > sending.at
+        && ends <= starts
+    {
+        let why = "This has to be after the start.";
+        wrong.push(Refusal::at("values.ends", why).next(RIGHT));
+    }
     wrong
 }
 

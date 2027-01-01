@@ -270,6 +270,12 @@ fn values_of_a_template() {
             "values.place: Enter a place or a phone number. Meta needs at least one.",
         ]
     );
+    let ends =
+        json!({"starts": "2027-01-08 10:00", "ends": "2027-01-08 09:00", "place": "Hill Road"});
+    assert_eq!(
+        check(&template, ends),
+        ["values.ends: This has to be after the start."]
+    );
     let campaign = |template: &Template, values: Value| {
         said(values::check_campaign(template, &read(values), &sending))
     };
