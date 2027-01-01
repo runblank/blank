@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{calls, failed, find, listed, selling, whole};
+use crate::whatsapp::calls::ask_again_at;
 
 /// The kinds of message that can ask for a payment.
 const PAYABLE: [&str; 2] = ["payment", "template"];
@@ -168,7 +169,10 @@ fn may_call(chat: &WhatsAppChat) -> MayCall {
     match (chat.may_call_until, chat.asked_to_call_at) {
         (Some(i64::MAX), _) => MayCall::Always,
         (Some(until), _) if until > now => MayCall::Until { until },
-        (_, Some(at)) => MayCall::Asked { at },
+        (_, Some(at)) if chat.call_answer_at.is_none_or(|said| said < at) => MayCall::Asked {
+            at,
+            again_at: ask_again_at(chat).unwrap_or(at),
+        },
         _ => MayCall::No,
     }
 }

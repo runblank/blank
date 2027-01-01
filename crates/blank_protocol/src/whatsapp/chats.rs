@@ -138,6 +138,8 @@ pub enum MayCall {
     /// They were asked and haven't answered yet.
     Asked {
         at: i64,
+        /// When Meta lets the business ask once more. It can be over already.
+        again_at: i64,
     },
     Until {
         until: i64,

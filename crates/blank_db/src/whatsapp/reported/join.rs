@@ -28,6 +28,7 @@ pub(super) async fn join(conn: &mut PgConnection, into: &str, gone: &str) -> any
                 can_write_until = greatest(c.can_write_until, g.can_write_until), \
                 may_call_until = greatest(c.may_call_until, g.may_call_until), \
                 asked_to_call_at = greatest(c.asked_to_call_at, g.asked_to_call_at), \
+                call_answer_at = greatest(c.call_answer_at, g.call_answer_at), \
                 blocked_at = coalesce(c.blocked_at, g.blocked_at), \
                 offers_stopped_at = coalesce(c.offers_stopped_at, g.offers_stopped_at), \
                 free_until = greatest(c.free_until, g.free_until), \

@@ -17,7 +17,8 @@ kept! {
     "id = {}",
     "=id person phone username number is_group @customer_wrote_at @can_write_until \
      @may_call_until @blocked_at @code_changed_at @offers_stopped_at @free_until from_ad \
-     waiting meta_id ad @from_ad_at unanswered_calls @asked_to_call_at unread @seen_at \
+     waiting meta_id ad @from_ad_at unanswered_calls @asked_to_call_at \
+     @asked_to_call_before @call_answer_at unread @seen_at \
      !last_at last_message last_call in_list @read_as_offer_at code",
     /// One chat: a person or a group on one number. It has no `Debug`, so that nobody's name
     /// or phone number is printed by accident. Moments are seconds since 1970 (UTC).
@@ -46,7 +47,11 @@ kept! {
         pub ad: Option<StoredObject>,
         pub from_ad_at: Option<i64>,
         pub unanswered_calls: i32,
+        /// When they were last asked whether the business may call, and the time before that.
         pub asked_to_call_at: Option<i64>,
+        pub asked_to_call_before: Option<i64>,
+        /// When they last answered that.
+        pub call_answer_at: Option<i64>,
         pub unread: i32,
         pub seen_at: Option<i64>,
         /// The newest line: a message or a call, by its id.

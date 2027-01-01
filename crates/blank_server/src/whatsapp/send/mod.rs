@@ -9,6 +9,7 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use super::{
+    calls,
     meta::{Meta, MetaError, MetaNo},
     news,
     outbox::Went,
@@ -147,7 +148,10 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
     let kept = db.change_whatsapp_row::<WhatsAppMessage>(by, &[id], move |row| {
         keep(row, said, why, now);
     });
-    kept.await?;
+    let kept = kept.await?;
+    if let Some(row) = kept.filter(|row| row.meta_id.is_some()) {
+        calls::asked(&db, &row).await?;
+    }
     let parts = [Part::Messages, Part::Chats];
     news::changed(shared, &parts, Some(&going.chat.id));
     if going.message.campaign.is_some() {
