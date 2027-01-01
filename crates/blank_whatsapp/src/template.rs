@@ -34,6 +34,9 @@ pub struct Template {
     pub highest_price: Option<HighestPrice>,
     /// The name of the ready template this is, used unchanged.
     pub ready: Option<String>,
+    /// What Meta takes for each variable of a ready template, in its own words, such as `AMOUNT`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub ready_types: BTreeMap<String, String>,
 }
 
 /// Meta's three categories, by its own names.

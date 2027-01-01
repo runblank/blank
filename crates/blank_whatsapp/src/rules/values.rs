@@ -6,17 +6,22 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    ButtonKind, Header, Template, TemplateKind,
+    ButtonKind, Clock, Header, Money, OrderState, Refusal, Template, TemplateKind,
     rules::{
-        selling::LONGEST_ITEM,
+        EMPTY,
+        address::is_email,
+        selling::{LONGEST_ITEM, wrong_order},
         template::{LONGEST_CODE, LONGEST_OFFER_CODE},
-        text::{variables, written},
+        text::{too_long, variables, written},
     },
 };
 
 /// How long the place and the address of a booking may be.
 const LONGEST_PLACE: usize = 100;
 const LONGEST_EMAIL: usize = 254;
+
+/// For an agent, whatever is wrong with a value.
+const RIGHT: &str = "the right value";
 
 /// What a value has to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +45,7 @@ pub enum Takes {
     Product,
     /// Codes with commas between them.
     Products,
-    /// Codes in sections, such as `Shelves:A1,A2;Pots:B7`.
+    /// Sections of products, as `write_sections` has them.
     Sections,
 }
 
@@ -195,4 +200,192 @@ fn slots_of(kind: &TemplateKind) -> Vec<Slot> {
         TemplateKind::OrderStatus => vec![order(), Slot::new("status", "Status", Takes::State)],
         _ => Vec::new(),
     }
+}
+
+/// When a template goes out, and by which clock and in which currency its values are read.
+#[derive(Clone, Debug)]
+pub struct Sending<'a> {
+    /// In seconds since 1970 (UTC).
+    pub at: i64,
+    pub clock: &'a Clock,
+    pub currency: &'a str,
+}
+
+/// Everything wrong with the values of a template. Whether the products in them can be bought is
+/// left to whoever has the catalog: `codes` says which ones they are.
+pub fn check(
+    template: &Template,
+    values: &BTreeMap<String, String>,
+    sending: &Sending,
+) -> Vec<Refusal> {
+    let value = |key: &str| values.get(key).map_or("", |value| value.trim());
+    let mut wrong = Vec::new();
+    for slot in slots(template) {
+        let (at, value) = (format!("values.{}", slot.key), value(&slot.key));
+        if value.is_empty() {
+            let why = match slot.takes {
+                Takes::Moment(_) => "Choose a date.",
+                _ => EMPTY,
+            };
+            if !slot.optional {
+                wrong.push(Refusal::empty(at, why).next(RIGHT));
+            }
+            continue;
+        }
+        let of_type = template.ready_types.get(&slot.key);
+        if let Some(why) = of_type.and_then(|kind| wrong_ready(kind, value)) {
+            wrong.push(Refusal::at(at, why).next(RIGHT));
+        } else if let Some(why) = wrong_value(slot.takes, value, &template.kind, sending) {
+            wrong.push(Refusal::at(at, why).next(RIGHT));
+        } else if let Some(most) = slot.most {
+            wrong.extend(too_long(&at, value, most));
+        }
+    }
+    if let TemplateKind::Booking(booking) = &template.kind
+        && booking.join.trim().is_empty()
+        && value("place").is_empty()
+        && value("phone").is_empty()
+    {
+        let why = "Enter a place or a phone number. Meta needs at least one.";
+        wrong.push(Refusal::empty("values.place", why));
+    }
+    wrong
+}
+
+fn wrong_value(
+    takes: Takes,
+    value: &str,
+    kind: &TemplateKind,
+    sending: &Sending,
+) -> Option<String> {
+    let why = match takes {
+        Takes::Moment(_) | Takes::SameDay => match sending.clock.read(value) {
+            None => "Choose a date.",
+            Some(at) if at > sending.at => return None,
+            Some(_) if matches!(kind, TemplateKind::Booking(_)) => {
+                "This date will have passed when the message goes out."
+            }
+            Some(_) => "The offer ends before the message goes out.",
+        },
+        Takes::Phone if !is_number_to_call(value, 7) => "This isn't a phone number.",
+        Takes::Email if !is_email(value) => "This isn't an email address.",
+        Takes::Amount if Money::read(value, sending.currency).is_none() => {
+            "Enter an amount, like ₹18,400."
+        }
+        Takes::Quantity if !is_quantity(value) => "A whole number, 1 or more.",
+        Takes::OrderNumber => return wrong_order(value).map(|refusal| refusal.why),
+        Takes::State if !OrderState::ALL.iter().any(|state| state.name() == value) => EMPTY,
+        _ => return None,
+    };
+    Some(why.to_string())
+}
+
+fn is_quantity(value: &str) -> bool {
+    !value.starts_with('0') && value.len() <= 7 && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Digits with spaces, dashes and round brackets between them, and a plus before them.
+fn is_number_to_call(value: &str, least: usize) -> bool {
+    let rest = value.strip_prefix('+').unwrap_or(value);
+    (least..=20).contains(&rest.chars().count())
+        && rest.chars().all(|letter| {
+            letter.is_ascii_digit() || letter.is_whitespace() || "()-".contains(letter)
+        })
+}
+
+/// What is wrong with a value of a ready template. Meta says for each what it takes, such as
+/// `AMOUNT`, and doesn't send anything else.
+pub fn wrong_ready(kind: &str, value: &str) -> Option<&'static str> {
+    let has_digit = value.contains(|letter: char| letter.is_ascii_digit());
+    let (fine, why) = match kind {
+        "AMOUNT" => (
+            is_ready_amount(value),
+            "This has to be an amount, like ₹18,400.",
+        ),
+        "DATE" => (
+            has_digit
+                && (6..=30).contains(&value.chars().count())
+                && value.chars().all(|letter| {
+                    letter.is_alphanumeric() || letter.is_whitespace() || ".,/-".contains(letter)
+                }),
+            "This has to be a date, like January 5, 2027.",
+        ),
+        "PHONE NUMBER" => (
+            is_number_to_call(value, 6),
+            "This has to be a phone number.",
+        ),
+        "EMAIL" => (is_email(value), "This has to be an email address."),
+        "NUMBER" => (
+            value.bytes().all(|byte| byte.is_ascii_digit()),
+            "This has to be a number with no spaces.",
+        ),
+        _ => return None,
+    };
+    (!fine).then_some(why)
+}
+
+/// Digits with points and commas, and up to four letters or signs of a currency on either side.
+fn is_ready_amount(value: &str) -> bool {
+    let is_digit = |letter: char| letter.is_ascii_digit() || matches!(letter, '.' | ',');
+    let (Some(first), Some(last)) = (
+        value.find(|letter: char| letter.is_ascii_digit()),
+        value.rfind(is_digit),
+    ) else {
+        return false;
+    };
+    let (before, after) = (&value[..first], &value[last + 1..]);
+    let is_short = |sign: &str| sign.chars().count() <= 4 && !sign.contains(char::is_whitespace);
+    is_short(before.trim_end())
+        && is_short(after.trim_start())
+        && after
+            .trim_start()
+            .chars()
+            .all(|letter| letter.is_ascii_alphabetic() || "₹$€£".contains(letter))
+        && value[first..=last].chars().all(is_digit)
+}
+
+/// The codes of the products in the values, each with the key of the value it stands in.
+pub fn codes(template: &Template, values: &BTreeMap<String, String>) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for slot in slots(template) {
+        let value = values.get(&slot.key).map_or("", |value| value.trim());
+        let codes = match slot.takes {
+            Takes::Product => vec![value.to_string()],
+            Takes::Products => split(value, ','),
+            Takes::Sections => read_sections(value)
+                .into_iter()
+                .flat_map(|(_, codes)| codes)
+                .collect(),
+            _ => continue,
+        };
+        let codes = codes.into_iter().filter(|code| !code.is_empty());
+        found.extend(codes.map(|code| (slot.key.clone(), code)));
+    }
+    found
+}
+
+/// Reads sections of products from `Shelves:A1,A2;Pots:B7`.
+pub fn read_sections(written: &str) -> Vec<(String, Vec<String>)> {
+    split(written, ';')
+        .iter()
+        .filter_map(|section| section.split_once(':'))
+        .map(|(title, codes)| (title.trim().to_string(), split(codes, ',')))
+        .collect()
+}
+
+/// Writes sections of products as one value. A title loses its colons and semicolons.
+pub fn write_sections(sections: &[(String, Vec<String>)]) -> String {
+    let sections: Vec<String> = sections
+        .iter()
+        .map(|(title, codes)| format!("{}:{}", title.replace([':', ';'], " "), codes.join(",")))
+        .collect();
+    sections.join(";")
+}
+
+fn split(written: &str, at: char) -> Vec<String> {
+    let parts = written.split(at).map(str::trim);
+    parts
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
 }
