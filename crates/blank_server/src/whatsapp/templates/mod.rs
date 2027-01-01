@@ -14,6 +14,7 @@ pub(super) mod delete;
 pub(super) mod figures;
 pub(super) mod file;
 mod given;
+mod group_link;
 pub(super) mod groups;
 pub(super) mod library;
 mod meta_groups;

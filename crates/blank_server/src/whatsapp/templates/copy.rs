@@ -17,7 +17,7 @@ use blank_whatsapp::{Chooses, OfferChanges, TemplateAtMeta};
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{meta_groups, row, told};
+use super::{group_link, meta_groups, row, told};
 use crate::{
     shared::{Shared, unix_secs},
     whatsapp::{
@@ -239,9 +239,11 @@ async fn take_in(
     };
     let by_itself = |one: &&Value| Chooses::is_one(one) || made(one);
     let found = said.iter().filter(|one| !by_itself(one));
-    let found = found.filter_map(TemplateAtMeta::read);
+    let mut found: Vec<TemplateAtMeta> = found.filter_map(TemplateAtMeta::read).collect();
+    group_link::fill_in(shared, db, &mut found).await;
     let usual = beside.usual;
     let rows: Vec<WhatsAppTemplate> = found
+        .into_iter()
         .map(|found| row::from_meta(found, &beside.flows, usual, asked_at))
         .collect();
     // Meta can't have them in their groups yet.

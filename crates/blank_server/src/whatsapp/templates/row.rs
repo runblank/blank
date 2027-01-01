@@ -1,6 +1,6 @@
 //! A template in its table: what the form holds, what Meta lists, and the one over the other.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use blank_db::{Stored, StoredObject, WhatsAppTemplate};
 use blank_whatsapp::{
@@ -141,6 +141,11 @@ pub(super) fn take_over(
         mine.highest_price.clone_from(&theirs.highest_price);
         write(row, &mine);
     }
+    let untold = mine.ready_types.is_empty() && !theirs.ready_types.is_empty();
+    if untold && mine.ready == theirs.ready {
+        mine.ready_types.clone_from(&theirs.ready_types);
+        write(row, &mine);
+    }
     if !same_words(&mine, &theirs) {
         write(row, &with_own(theirs, mine));
         row.edited_at = row.edited_at.max(came.edited_at);
@@ -263,10 +268,8 @@ fn with_own(mut theirs: Template, mine: Template) -> Template {
     {
         *theirs = mine;
     }
-    if theirs.ready == mine.ready {
+    if theirs.ready == mine.ready && theirs.ready_types.is_empty() {
         theirs.ready_types = mine.ready_types;
-    } else {
-        theirs.ready_types = BTreeMap::new();
     }
     theirs
 }
