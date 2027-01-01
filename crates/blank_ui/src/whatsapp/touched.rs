@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
-use gpui::{Context, ScrollHandle};
+use gpui::{App, Context, Entity, ScrollHandle, Subscription, Window, prelude::*};
 
-use super::Said;
+use super::{Said, colors};
+use crate::{LongTextInput, LongTextInputEvent, TextInput, TextInputEvent};
 
 /// A question of a flow: its screen and its place on it.
 pub(super) type Place = (usize, usize);
@@ -19,6 +20,13 @@ pub(super) enum Answer {
     Yes(bool),
 }
 
+/// The field a person writes an answer in.
+#[derive(Clone)]
+pub(super) enum Field {
+    Line(Entity<TextInput>),
+    Lines(Entity<LongTextInput>),
+}
+
 /// What a person opened and chose on the phone. It is forgotten once the chat says something
 /// else.
 #[derive(Default)]
@@ -33,6 +41,7 @@ pub(super) struct Touched {
     /// The screen of the flow that is open.
     pub(super) screen: Option<usize>,
     answers: HashMap<Place, Answer>,
+    fields: HashMap<Place, (Field, Subscription)>,
 }
 
 impl Touched {
@@ -44,6 +53,7 @@ impl Touched {
             self.chosen.clear();
             self.screen = None;
             self.answers.clear();
+            self.fields.clear();
         }
     }
 
@@ -85,4 +95,71 @@ impl Touched {
         self.answers.insert(place, answer);
         cx.notify();
     }
+
+    /// Something is written in the field of a question.
+    pub(super) fn written(&self, place: Place, cx: &App) -> bool {
+        self.fields
+            .get(&place)
+            .is_some_and(|(field, _)| match field {
+                Field::Line(field) => !field.read(cx).is_empty(),
+                Field::Lines(field) => !field.read(cx).is_empty(),
+            })
+    }
+
+    /// The field a question is answered in, which keeps its words while the phone is there.
+    pub(super) fn field(
+        &mut self,
+        place: Place,
+        kind: FieldKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Field {
+        let old = self.fields.get(&place).filter(|(field, _)| match field {
+            Field::Line(_) => kind != FieldKind::Lines,
+            Field::Lines(_) => kind == FieldKind::Lines,
+        });
+        if let Some((field, _)) = old {
+            return field.clone();
+        }
+        let (field, changes) = if kind == FieldKind::Lines {
+            let high = gpui::px(50.0);
+            let field = cx.new(|cx| {
+                LongTextInput::new(window, cx)
+                    .unboxed(high)
+                    .with_ink(colors::ink())
+            });
+            let changes = cx.subscribe(&field, |_, _, event: &LongTextInputEvent, cx| {
+                if matches!(event, LongTextInputEvent::Changed) {
+                    cx.notify();
+                }
+            });
+            (Field::Lines(field), changes)
+        } else {
+            let field = cx.new(|cx| {
+                let field = TextInput::new(window, cx).with_ink(colors::ink());
+                if kind == FieldKind::Hidden {
+                    field.with_hidden()
+                } else {
+                    field
+                }
+            });
+            let changes = cx.subscribe(&field, |_, _, event: &TextInputEvent, cx| {
+                if matches!(event, TextInputEvent::Changed) {
+                    cx.notify();
+                }
+            });
+            (Field::Line(field), changes)
+        };
+        self.fields.insert(place, (field.clone(), changes));
+        field
+    }
+}
+
+/// What can be written in a field.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum FieldKind {
+    Line,
+    /// A password, drawn as dots.
+    Hidden,
+    Lines,
 }

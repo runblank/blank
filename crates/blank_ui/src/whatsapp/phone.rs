@@ -97,15 +97,21 @@ impl Phone {
     }
 
     /// The open screen of the flow.
-    fn open_screen(&self, brush: &Brush, cx: &App) -> Option<AnyElement> {
+    fn open_screen(&self, brush: &Brush, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let at = brush.touched.read(cx).screen;
-        flow_screen(self.flow.as_ref()?, at?, brush, cx)
+        flow_screen(self.flow.as_ref()?, at?, brush, window, cx)
     }
 
     /// The phone at one size.
-    fn frame(self, mut brush: Brush, shade: Hsla, cx: &mut App) -> Stateful<Div> {
+    fn frame(
+        self,
+        mut brush: Brush,
+        shade: Hsla,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Stateful<Div> {
         let zoom = brush.zoom;
-        let screen = self.open_screen(&brush, cx);
+        let screen = self.open_screen(&brush, window, cx);
         let sheet = brush.touched.read(cx).opened().and_then(|(message, card)| {
             brush.message = message;
             self.said.get(message)?.sheet(card, &brush)
@@ -231,7 +237,7 @@ impl RenderOnce for Phone {
         let shade = cx.theme().colors.shade;
         let touched = window.use_keyed_state(self.id.clone(), cx, |_, _| Touched::default());
         touched.update(cx, |touched, _| touched.show(&self.said));
-        container_query(move |room, _window, cx| {
+        container_query(move |room, window, cx| {
             let brush = Brush {
                 zoom: Zoom::to_fit(room.height),
                 business: self.name.clone(),
@@ -247,7 +253,7 @@ impl RenderOnce for Phone {
                 .flex()
                 .justify_center()
                 .items_start()
-                .child(self.frame(brush, shade, cx))
+                .child(self.frame(brush, shade, window, cx))
         })
     }
 }

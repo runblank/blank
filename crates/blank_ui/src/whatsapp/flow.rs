@@ -1,5 +1,8 @@
-use blank_whatsapp::{FileRef, Flow, FlowPart, FlowPartKind, FlowScreen};
-use gpui::{AnyElement, App, Div, FontWeight, HighlightStyle, StyledText, Svg, div, prelude::*};
+use blank_whatsapp::{AnswerKind, FileRef, Flow, FlowPart, FlowPartKind, FlowScreen};
+use gpui::{
+    AnyElement, App, Div, Focusable, FontWeight, HighlightStyle, StyledText, Svg, Window, div,
+    prelude::*,
+};
 
 use super::{
     brush::Brush,
@@ -7,7 +10,7 @@ use super::{
     colors,
     phone::icon,
     sheet::{green_button, ring},
-    touched::{Answer, Place},
+    touched::{Answer, Field, FieldKind, Place},
 };
 use crate::icons;
 
@@ -44,14 +47,20 @@ impl Brush {
 }
 
 /// A screen of a flow, over the chat.
-pub(super) fn flow_screen(flow: &Flow, at: usize, brush: &Brush, cx: &App) -> Option<AnyElement> {
+pub(super) fn flow_screen(
+    flow: &Flow,
+    at: usize,
+    brush: &Brush,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let zoom = brush.zoom;
     let screen = flow.screens.get(at)?;
     let parts: Vec<AnyElement> = screen
         .parts
         .iter()
         .enumerate()
-        .map(|(place, one)| part(one, (at, place), brush, cx))
+        .map(|(place, one)| part(one, (at, place), brush, window, cx))
         .collect();
     let panel = div()
         .absolute()
@@ -136,7 +145,7 @@ fn foot(flow: &Flow, at: usize, brush: &Brush, cx: &App) -> Div {
         &screen.button
     };
     let ready = screen.parts.iter().enumerate().all(|(place, part)| {
-        !part.must || !is_question(part.kind) || answered((at, place), brush, cx)
+        !part.must || !is_question(part.kind) || answered(part, (at, place), brush, cx)
     });
     let last = at + 1 >= flow.screens.len();
     let goes = brush.clone();
@@ -192,8 +201,22 @@ fn is_question(kind: FlowPartKind) -> bool {
     )
 }
 
-fn answered(place: Place, brush: &Brush, cx: &App) -> bool {
+fn field_kind(part: &FlowPart) -> Option<FieldKind> {
+    match part.kind {
+        FlowPartKind::Paragraph => Some(FieldKind::Lines),
+        FlowPartKind::ShortAnswer => Some(match part.takes {
+            AnswerKind::Password | AnswerKind::Passcode => FieldKind::Hidden,
+            _ => FieldKind::Line,
+        }),
+        _ => None,
+    }
+}
+
+fn answered(part: &FlowPart, place: Place, brush: &Brush, cx: &App) -> bool {
     let touched = brush.touched.read(cx);
+    if field_kind(part).is_some() {
+        return touched.written(place, cx);
+    }
     match touched.answer(place) {
         None => false,
         Some(Answer::Options(chosen)) => !chosen.is_empty(),
@@ -203,7 +226,13 @@ fn answered(place: Place, brush: &Brush, cx: &App) -> bool {
 }
 
 /// One part of a screen.
-fn part(part: &FlowPart, place: Place, brush: &Brush, cx: &App) -> AnyElement {
+fn part(
+    part: &FlowPart,
+    place: Place,
+    brush: &Brush,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let zoom = brush.zoom;
     let or = |instead: &'static str| {
         if part.ask.is_empty() {
@@ -228,6 +257,9 @@ fn part(part: &FlowPart, place: Place, brush: &Brush, cx: &App) -> AnyElement {
         FlowPartKind::Body => text(or("Body"), 13.0, 18.0),
         FlowPartKind::Caption => text(or("Caption"), 11.5, 15.0).text_color(colors::soft()),
         FlowPartKind::Image => picture(&part.ask, brush),
+        FlowPartKind::ShortAnswer | FlowPartKind::Paragraph => {
+            written(part, place, brush, window, cx)
+        }
         FlowPartKind::DatePicker | FlowPartKind::Calendar => day(part, place, brush, cx),
         FlowPartKind::Dropdown => dropdown(part, place, brush, cx),
         FlowPartKind::SingleChoice | FlowPartKind::MultipleChoice => {
@@ -235,7 +267,6 @@ fn part(part: &FlowPart, place: Place, brush: &Brush, cx: &App) -> AnyElement {
         }
         FlowPartKind::OptIn => opt_in(or("Label"), place, brush, cx),
         FlowPartKind::Photos | FlowPartKind::Documents => files(part, place, brush, cx),
-        FlowPartKind::ShortAnswer | FlowPartKind::Paragraph => return div().into_any_element(),
     };
     div().flex_none().child(drawn).into_any_element()
 }
@@ -287,7 +318,7 @@ fn picture(path: &str, brush: &Brush) -> Div {
 }
 
 /// A box with its question in it, which gets small above the answer once there is one.
-fn answer_box(part: &FlowPart, has: bool, brush: &Brush) -> Div {
+fn answer_box(part: &FlowPart, has: bool, lit: bool, high: f32, brush: &Brush) -> Div {
     let zoom = brush.zoom;
     let label = div()
         .absolute()
@@ -296,7 +327,7 @@ fn answer_box(part: &FlowPart, has: bool, brush: &Brush) -> Div {
         .truncate()
         .text_color(colors::soft())
         .map(|label| {
-            if has {
+            if has || lit {
                 label
                     .top(zoom.px(4.0))
                     .text_size(zoom.px(10.5))
@@ -309,10 +340,14 @@ fn answer_box(part: &FlowPart, has: bool, brush: &Brush) -> Div {
     div()
         .relative()
         .flex()
-        .h(zoom.px(46.0))
+        .h(zoom.px(high))
         .px(zoom.px(11.0))
         .border(zoom.px(1.0))
-        .border_color(colors::field_line())
+        .border_color(if lit {
+            colors::go()
+        } else {
+            colors::field_line()
+        })
         .rounded(zoom.px(9.0))
         .text_size(zoom.px(13.5))
         .line_height(zoom.px(16.0))
@@ -335,6 +370,33 @@ fn with_helper(answer: impl IntoElement, part: &FlowPart, brush: &Brush) -> Div 
     })
 }
 
+/// A question answered by writing.
+fn written(part: &FlowPart, place: Place, brush: &Brush, window: &mut Window, cx: &mut App) -> Div {
+    let zoom = brush.zoom;
+    let kind = field_kind(part).unwrap_or(FieldKind::Line);
+    let field = brush
+        .touched
+        .update(cx, |touched, cx| touched.field(place, kind, window, cx));
+    let has = brush.touched.read(cx).written(place, cx);
+    let (focus, high, field) = match field {
+        Field::Line(field) => (field.focus_handle(cx), 46.0, field.into_any_element()),
+        Field::Lines(field) => (field.focus_handle(cx), 76.0, field.into_any_element()),
+    };
+    let lit = focus.is_focused(window);
+    let answer = answer_box(part, has, lit, high, brush)
+        .id(("flow-field", place.1))
+        .on_click(move |_, window, cx| focus.focus(window, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .pt(zoom.px(if high > 50.0 { 18.0 } else { 13.0 }))
+                .child(field),
+        );
+    with_helper(answer, part, brush)
+}
+
 /// A box that is tapped and shows what was chosen.
 fn chosen_box(
     part: &FlowPart,
@@ -347,7 +409,7 @@ fn chosen_box(
     let zoom = brush.zoom;
     let acts = brush.clone();
     let sign = icon(drawing, 17.0, colors::icon(), zoom);
-    let answer = answer_box(part, chosen.is_some(), brush)
+    let answer = answer_box(part, chosen.is_some(), false, 46.0, brush)
         .items_center()
         .child(
             div()
