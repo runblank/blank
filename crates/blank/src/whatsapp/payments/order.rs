@@ -53,6 +53,8 @@ pub struct OrderNow {
     pub step: Option<OrderState>,
     /// What went back to the customer, or is on its way to them.
     pub refund: Option<RefundNow>,
+    /// Only the business itself can give the money back, in its own UPI app.
+    by_upi: bool,
 }
 
 impl From<PaymentNow> for OrderNow {
@@ -63,6 +65,7 @@ impl From<PaymentNow> for OrderNow {
             with: now.with,
             step: now.step,
             refund: now.refund,
+            by_upi: now.by_upi,
         }
     }
 }
@@ -85,6 +88,7 @@ impl OrderNow {
             with: None,
             step: None,
             refund: None,
+            by_upi: false,
         }
     }
 
@@ -150,6 +154,14 @@ impl OrderNow {
         steps.collect()
     }
 
+    /// Money went back already, or is on its way.
+    fn was_refunded(&self) -> bool {
+        match &self.refund {
+            Some(refund) => refund.state != RefundState::Failed,
+            None => self.state == PaymentState::Refunded,
+        }
+    }
+
     /// Everything that can be done with the order.
     pub fn menu(&self) -> Vec<MenuLine> {
         let steps = self.steps();
@@ -162,7 +174,12 @@ impl OrderNow {
             if !lines.is_empty() {
                 lines.push(MenuLine::Separator);
             }
-            lines.push(MenuLine::from(MenuChoice::new(REFUND, "Refund")));
+            let refund = MenuChoice::new(REFUND, "Refund");
+            lines.push(MenuLine::from(match (self.by_upi, self.was_refunded()) {
+                (true, _) => refund.disabled(true).more("Refund from your UPI app"),
+                (false, true) => refund.disabled(true).more("Done"),
+                (false, false) => refund,
+            }));
         } else if lines.is_empty() {
             let nothing = MenuChoice::new("nothing", "Nothing more to do");
             lines.push(MenuLine::from(nothing.disabled(true)));
