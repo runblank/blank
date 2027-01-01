@@ -38,6 +38,11 @@ impl Chooses {
     /// What this is called where a template is made, changed or read.
     pub const AT_META: &'static str = HighestPrice::AT_META;
 
+    /// Whether a template at Meta is the one of a campaign, which nobody sends by themselves.
+    pub fn is_one(template: &Value) -> bool {
+        !template[Chooses::AT_META]["targeting"].is_null()
+    }
+
     /// Everything, for a new campaign.
     pub fn for_meta(&self) -> Value {
         let mut all = json!({

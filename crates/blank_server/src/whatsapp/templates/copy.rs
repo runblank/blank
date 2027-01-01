@@ -13,7 +13,7 @@ use std::{
 use anyhow::Context;
 use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppTemplate};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::{OfferChanges, TemplateAtMeta};
+use blank_whatsapp::{Chooses, OfferChanges, TemplateAtMeta};
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -225,7 +225,8 @@ async fn take_in(
     beside: &Beside,
     asked_at: i64,
 ) -> anyhow::Result<usize> {
-    let found = said.iter().filter_map(TemplateAtMeta::read);
+    let found = said.iter().filter(|one| !Chooses::is_one(one));
+    let found = found.filter_map(TemplateAtMeta::read);
     let usual = beside.usual;
     let rows: Vec<WhatsAppTemplate> = found
         .map(|found| row::from_meta(found, &beside.flows, usual, asked_at))
