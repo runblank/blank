@@ -72,14 +72,15 @@ pub struct TableOrder {
     pub falls: bool,
 }
 
-/// The line that holds cells: the room at its sides and between its columns.
-pub fn cells_line(side: f32) -> Div {
+/// The line that holds cells: the room at its left and its right, and between its columns.
+pub fn cells_line((left, right): (f32, f32)) -> Div {
     div()
         .flex()
         .items_center()
         .w_full()
         .gap(px(GAP))
-        .px(px(side))
+        .pl(px(left))
+        .pr(px(right))
 }
 
 /// The box of one cell, as wide as its column. Words that don't fit end in dots.

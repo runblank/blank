@@ -37,7 +37,7 @@ pub struct Table {
     rows: Option<usize>,
     marked: Option<usize>,
     row_height: f32,
-    side: f32,
+    sides: (f32, f32),
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
 }
@@ -55,7 +55,7 @@ impl Table {
             rows: None,
             marked: None,
             row_height: 33.0,
-            side: 26.0,
+            sides: (26.0, 26.0),
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
         }
@@ -76,9 +76,9 @@ impl Table {
         self
     }
 
-    /// The room at both sides, when it isn't 26 px, such as 20 in a dialog.
-    pub fn side(mut self, side: f32) -> Self {
-        self.side = side;
+    /// The room at the left and at the right, when it isn't 26 px, such as in a dialog.
+    pub fn sides(mut self, left: f32, right: f32) -> Self {
+        self.sides = (left, right);
         self
     }
 
@@ -187,7 +187,7 @@ impl Table {
                 .on_click(cx.listener(move |this, _, _, cx| this.sort(&key, cx)))
                 .child(name.hover(move |style| style.text_color(colors.ink)))
         });
-        cells_line(self.side)
+        cells_line(self.sides)
             .flex_none()
             .h(px(28.0))
             .border_b_1()
@@ -204,7 +204,7 @@ impl Table {
             .iter()
             .zip(cells)
             .map(|(column, content)| cell(column).child(content));
-        cells_line(self.side)
+        cells_line(self.sides)
             .id(("row", at))
             .h(px(self.row_height))
             .border_b_1()
