@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 mod audience;
+mod chosen_by_meta;
 mod columns;
 mod draft;
 mod first;
