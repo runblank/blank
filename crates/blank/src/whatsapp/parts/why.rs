@@ -9,6 +9,7 @@ pub fn why_words(why: WhyNot) -> &'static str {
         WhyNot::HeldBack => "Held back by Meta",
         WhyNot::OffersStopped => "Stopped your offers",
         WhyNot::Price => "Price or quality too low",
+        WhyNot::OfferEnded => "After the offer ended",
         WhyNot::Other => "Not delivered",
     }
 }

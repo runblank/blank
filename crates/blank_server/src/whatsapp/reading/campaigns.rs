@@ -96,9 +96,11 @@ pub(in crate::whatsapp) async fn one(
     let reasons = db.whatsapp_campaign_reasons(&name).await.map_err(failed)?;
     let not_delivered = reasons
         .into_iter()
-        // Whoever Meta holds may still get it.
-        .filter(|(state, _, _)| state == "failed")
-        .map(|(_, reason, count)| (why_not(reason.as_deref()), whole(count)));
+        .map(|(state, reason, count)| (state, why_not(reason.as_deref()), whole(count)))
+        // Whoever Meta holds may still get it. Who was left out is known from the start, but
+        // for those whose turn came too late.
+        .filter(|(state, why, _)| state == "failed" || *why == WhyNot::OfferEnded)
+        .map(|(_, why, count)| (why, count));
     let mut message = first_message(db, &name).await?;
     if message.is_none() && matches!(campaign.state.as_str(), "draft" | "scheduled") {
         let first = campaigns::first_message(shared, db, &campaign).await;

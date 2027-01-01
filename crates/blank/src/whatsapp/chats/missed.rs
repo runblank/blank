@@ -213,6 +213,7 @@ fn why(why: WhyNot, people: u64) -> SharedString {
         WhyNot::HeldBack => "held back by Meta",
         WhyNot::OffersStopped => "stopped your offers",
         WhyNot::Price => "not reached at your price",
+        WhyNot::OfferEnded => "after the offer ended",
         WhyNot::Other => return "Not delivered".into(),
     };
     format!("{} {why}", count(people)).into()

@@ -186,6 +186,8 @@ pub enum WhyNot {
     OffersStopped,
     /// The highest price was too low, or the quality.
     Price,
+    /// The offer of a campaign ended before it was their turn.
+    OfferEnded,
     Other,
 }
 

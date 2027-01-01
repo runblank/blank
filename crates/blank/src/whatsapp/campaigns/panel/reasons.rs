@@ -12,11 +12,12 @@ use crate::whatsapp::{
 };
 
 /// Every reason in the order of the list: the name of its page.
-const REASONS: [(WhyNot, &str); 5] = [
+const REASONS: [(WhyNot, &str); 6] = [
     (WhyNot::NotOnWhatsApp, "not_on_whats_app"),
     (WhyNot::HeldBack, "held_back"),
     (WhyNot::OffersStopped, "offers_stopped"),
     (WhyNot::Price, "price"),
+    (WhyNot::OfferEnded, "offer_ended"),
     (WhyNot::Other, "other"),
 ];
 
@@ -31,7 +32,7 @@ impl CampaignPanel {
         };
         let rows = REASONS
             .into_iter()
-            .filter_map(|(why, page)| Some(self.reason(page, why_words(why), people(why)?, cx)));
+            .filter_map(|(why, page)| Some(self.reason(why, page, people(why)?, cx)));
         let rows: Vec<_> = rows
             .enumerate()
             .map(|(at, row)| row.when(at > 0, |row| row.border_t_1().border_color(colors.line)))
@@ -53,7 +54,7 @@ impl CampaignPanel {
         )
     }
 
-    fn reason(&self, page: &'static str, words: &str, people: u64, cx: &App) -> Stateful<Div> {
+    fn reason(&self, why: WhyNot, page: &'static str, people: u64, cx: &App) -> Stateful<Div> {
         let colors = cx.theme().colors;
         let icon = |icon| svg().data(icon).flex_none().size(px(14.0));
         let frame = self.frame.clone();
@@ -61,6 +62,9 @@ impl CampaignPanel {
             campaign: self.campaign.clone(),
             why: page.to_string(),
         };
+        // Whoever was left out has no message in a chat that could open.
+        let opens = why != WhyNot::OfferEnded;
+        let go = icon(icons::CHEVRON_RIGHT).text_color(colors.soft);
         div()
             .id(page)
             .flex()
@@ -69,12 +73,14 @@ impl CampaignPanel {
             .h(px(32.0))
             .pl(px(10.0))
             .pr(px(8.0))
-            .cursor_pointer()
-            .hover(move |style| style.bg(colors.btn_over))
-            .on_click(move |_, _, cx| frame.open(missed.clone(), cx))
+            .when(opens, |row| {
+                row.cursor_pointer()
+                    .hover(move |style| style.bg(colors.btn_over))
+                    .on_click(move |_, _, cx| frame.open(missed.clone(), cx))
+            })
             .child(icon(icons::CIRCLE_ALERT).text_color(colors.bad))
-            .child(div().flex_1().child(words.to_string()))
+            .child(div().flex_1().child(why_words(why)))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(count(people)))
-            .child(icon(icons::CHEVRON_RIGHT).text_color(colors.soft))
+            .child(go.when(!opens, |go| go.invisible()))
     }
 }
