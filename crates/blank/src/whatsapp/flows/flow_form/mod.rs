@@ -156,10 +156,18 @@ impl FlowForm {
         cx.notify();
     }
 
-    /// Looks at what is wrong by the rules.
+    /// Looks at what is wrong: by the rules, and by what Meta said.
     fn check(&mut self) {
         let wrong = rules::check(&self.flow, self.draft.is_taken(&self.flow.name));
-        let (warned, wrong): (Vec<_>, Vec<_>) = wrong.into_iter().partition(|one| one.warns);
+        let (warned, mut wrong): (Vec<_>, Vec<_>) = wrong.into_iter().partition(|one| one.warns);
+        for found in self.draft.found_wrong(&self.flow) {
+            if !wrong
+                .iter()
+                .any(|known| known.why == found.why && known.at == found.at)
+            {
+                wrong.push(found.clone());
+            }
+        }
         self.warned = warned;
         self.mistakes.set(wrong);
     }

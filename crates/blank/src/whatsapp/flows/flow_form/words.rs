@@ -1,7 +1,7 @@
 //! Where the words of each field stand in a flow. A field is known by the name that the rules
 //! have for it, such as `name` or `screens.0.parts.1.ask`.
 
-use blank_whatsapp::Flow;
+use blank_whatsapp::{Flow, FlowPart};
 
 /// The name of a field of the screen at `screen`.
 pub fn of_screen(screen: usize, field: &str) -> String {
@@ -45,6 +45,21 @@ fn spot(at: &str) -> Option<Spot<'_>> {
         }
         _ => return None,
     })
+}
+
+/// The screen a field stands on, and the part it belongs to.
+pub fn place_of(at: &str) -> Option<(usize, Option<usize>)> {
+    match spot(at)? {
+        Spot::Name => None,
+        Spot::Screen(screen, _) => Some((screen, None)),
+        Spot::Part(screen, part, _) | Spot::Option(screen, part, _) => Some((screen, Some(part))),
+    }
+}
+
+/// The part a field belongs to.
+pub fn part_at<'a>(flow: &'a Flow, at: &str) -> Option<&'a FlowPart> {
+    let (screen, part) = place_of(at)?;
+    flow.screens.get(screen)?.parts.get(part?)
 }
 
 /// What the flow says in the field `at`. `None` when it has no such field now.
@@ -100,7 +115,7 @@ fn field<'a>(flow: &'a mut Flow, at: &str) -> Option<&'a mut String> {
 
 #[cfg(test)]
 mod tests {
-    use blank_whatsapp::{AnswerKind, FlowPart, FlowPartKind, FlowScreen};
+    use blank_whatsapp::{AnswerKind, FlowPartKind, FlowScreen};
 
     use super::*;
 
@@ -136,5 +151,6 @@ mod tests {
         assert_eq!(read(&flow, &of_part(0, 1, "ask")), None);
         assert_eq!(read(&flow, &of_screen(0, "parts")), None);
         assert_eq!(in_rules(&option), of_part(0, 0, "options"));
+        assert_eq!(place_of(&option), Some((0, Some(0))));
     }
 }

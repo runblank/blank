@@ -8,10 +8,14 @@ use blank_protocol::{
     call,
     whatsapp::{ByName, FlowFound, FlowState, ListOf},
 };
-use blank_whatsapp::{Flow, FlowPartKind, FlowScreen, SaveFlow, SavedFlow};
+use blank_whatsapp::{Flow, FlowPartKind, FlowScreen, Refusal, SaveFlow, SavedFlow};
 use gpui::{App, Context, Entity, Task};
 
-use super::{FlowForm, FlowStart, merge::merge};
+use super::{
+    FlowForm, FlowStart,
+    merge::merge,
+    words::{part_at, read},
+};
 use crate::{
     store::Store,
     whatsapp::template_form::{asking::ask, submit::run},
@@ -37,6 +41,8 @@ pub struct Draft {
     again: bool,
     /// It couldn't be kept the last time, and is tried again.
     lost: bool,
+    /// What the workspace or Meta found wrong, with what stood in that place then.
+    found_wrong: Vec<(Refusal, String)>,
     /// A name that another flow has.
     taken: Option<String>,
     /// When the newest draft was written that stood there before the form was opened.
@@ -49,6 +55,14 @@ enum Kept {
     /// Another flow is called that.
     Taken,
     Failed,
+}
+
+/// What stands in the place that a mistake is about.
+fn content(flow: &Flow, at: &str) -> String {
+    match part_at(flow, at) {
+        Some(part) => format!("{part:?}"),
+        None => read(flow, at).unwrap_or_else(|| format!("{:?}", flow.screens)),
+    }
 }
 
 /// What kinds of parts stand on the screens.
@@ -68,6 +82,7 @@ impl Draft {
             keeping: None,
             again: false,
             lost: false,
+            found_wrong: Vec::new(),
             taken: None,
             before: None,
         }
@@ -81,6 +96,25 @@ impl Draft {
 
     pub fn is_lost(&self) -> bool {
         self.lost
+    }
+
+    /// Takes what was found wrong in `flow`, when it is about a place in it.
+    pub fn take_wrong(&mut self, flow: &Flow, found: Vec<Refusal>) {
+        let found = found.into_iter().map(|refusal| {
+            let at = refusal.at.as_deref().unwrap_or_default();
+            let stood = content(flow, at);
+            (refusal, stood)
+        });
+        self.found_wrong = found.collect();
+    }
+
+    /// What was found wrong and still stands in `flow` like that.
+    pub fn found_wrong(&self, flow: &Flow) -> impl Iterator<Item = &Refusal> {
+        let found = self.found_wrong.iter().filter(move |(refusal, stood)| {
+            let at = refusal.at.as_deref().unwrap_or_default();
+            !refusal.warns && content(flow, at) == *stood
+        });
+        found.map(|(refusal, _)| refusal)
     }
 }
 
@@ -243,6 +277,7 @@ impl FlowForm {
             Kept::Saved(saved) => {
                 self.draft.name = Some(saved.draft.name.clone());
                 self.draft.is_out = false;
+                self.draft.take_wrong(&sent, saved.mistakes.clone());
                 self.draft.kept = sent;
                 self.take_over(saved.draft.clone(), cx);
             }
