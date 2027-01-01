@@ -141,7 +141,7 @@ async fn look(
     let taken_until = payment.ask_at;
     let order = payment.order_number.clone();
     let Some(account) = account.filter(|account| account.through != BY_UPI) else {
-        let by_upi = payment.through.is_some();
+        let by_upi = payment.company.as_deref() == Some(BY_UPI);
         let change = move |payment: &mut WhatsAppPayment| {
             if payment.ask_at == taken_until {
                 alone(payment, by_upi, unix_secs() as i64);

@@ -131,23 +131,9 @@ pub(super) async fn payments_of(
     messages: Vec<String>,
 ) -> Result<Vec<(String, PaymentNow)>, Failure> {
     let payments = db.whatsapp_payments_of(chat, messages).await;
-    let payments = payments.map_err(failed)?;
-    if payments.is_empty() {
-        return Ok(Vec::new());
-    }
-    let accounts = db
-        .whatsapp_payment_accounts(WhatsAppBy::Person)
-        .await
-        .map_err(failed)?;
-    let by_upi = |through: &Option<String>| {
-        let mut accounts = accounts.iter().map(|(account, _)| account);
-        accounts.any(|account| account.through == BY_UPI && Some(&account.name) == through.as_ref())
-    };
-    let now = payments.into_iter().filter_map(|payment| {
-        let now = PaymentNow {
-            by_upi: by_upi(&payment.through),
-            ..payment_now(&payment)
-        };
+    let payments = payments.map_err(failed)?.into_iter();
+    let now = payments.filter_map(|payment| {
+        let now = payment_now(&payment);
         Some((payment.message?, now))
     });
     Ok(now.collect())
@@ -174,7 +160,7 @@ fn payment_now(payment: &WhatsAppPayment) -> PaymentNow {
         why: payment.why.clone(),
         step: OrderState::of(&payment.step),
         refund,
-        by_upi: false,
+        by_upi: payment.company.as_deref() == Some(BY_UPI),
     }
 }
 

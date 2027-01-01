@@ -85,14 +85,14 @@ kept! {
     "order_number = {}",
     "order_number chat amount through state !at why number currency message content @pay_until \
      !state_at @paid_at paid_with meta_id step !step_at refunded refunds =reference @ask_at \
-     list row",
+     list row =company",
     /// One payment asked for in a chat. Amounts are in the smallest unit of the currency. It
     /// has no `Debug`, because of the customer's address.
     pub struct WhatsAppPayment {
         pub order_number: String,
         pub chat: String,
         pub amount: i64,
-        /// The name of the payment account.
+        /// The name of the payment account. Missing once that is removed.
         pub through: Option<String>,
         /// `waiting`, `paid`, `failed`, `not paid in time`, `canceled` or `refunded`.
         pub state: String,
@@ -122,6 +122,9 @@ kept! {
         /// The owner's list it is in, and the key of its row there.
         pub list: Option<String>,
         pub row: Option<Stored<serde_json::Value>>,
+        /// The company it goes through as Meta calls it, or `upi`. It stays when the account is
+        /// removed. Postgres fills it in.
+        pub company: Option<String>,
     }
 }
 
