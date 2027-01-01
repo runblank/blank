@@ -3,6 +3,7 @@
 
 use std::{fs, path::Path, sync::Arc};
 
+use anyhow::Context;
 use blank_core::file_field::path_in;
 use blank_db::{Database, WhatsAppBy, WhatsAppTemplate};
 use blank_protocol::whatsapp::{Part, TemplateOf};
@@ -13,7 +14,7 @@ use serde_json::json;
 use super::row;
 use crate::{
     shared::Shared,
-    whatsapp::{files::new_place, meta::Meta, news},
+    whatsapp::{files::new_place, meta::Meta, news, photo},
 };
 
 /// The most bytes a sample may have, which is what Meta takes for a PDF.
@@ -65,24 +66,32 @@ pub(in crate::whatsapp) async fn of(
     let Some(bytes) = fetch(shared, &account.id, id).await else {
         return Ok(None);
     };
-    // Meta doesn't say which kind of picture it is.
-    let (mime, ending) = match bytes.starts_with(b"\x89PNG") {
-        true => ("image/png", "png"),
-        false => (mime, ending),
-    };
-    let mut file = FileRef {
-        name: format!("{}.{ending}", row.name),
-        mime: mime.to_string(),
-        size: bytes.len() as u64,
-        ..FileRef::default()
-    };
-    let (workspace, name) = (folder.to_path_buf(), file.name.clone());
+    let (workspace, name) = (folder.to_path_buf(), row.name.clone());
+    let picture = matches!(header, Header::Image { .. });
     let put = tokio::task::spawn_blocking(move || {
+        let mut file = FileRef {
+            name: format!("{name}.{ending}"),
+            mime: mime.to_string(),
+            ..FileRef::default()
+        };
+        // Meta doesn't say which kind of picture it is.
+        let bytes = match picture {
+            true => {
+                let photo = photo::fit(bytes).context("Meta's picture can't be read")?;
+                file.name = format!("{name}.{}", photo.ending);
+                file.mime = photo.mime.to_string();
+                (file.width, file.height) = (Some(photo.width), Some(photo.height));
+                photo.bytes
+            }
+            false => bytes,
+        };
+        file.size = bytes.len() as u64;
         let (folder, path) = new_place(&workspace)?;
-        fs::write(folder.join(&name), bytes)?;
-        anyhow::Ok(format!("{path}/{name}"))
+        fs::write(folder.join(&file.name), bytes)?;
+        file.path = Some(format!("{path}/{}", file.name));
+        anyhow::Ok(file)
     });
-    file.path = Some(put.await??);
+    let file = put.await??;
     let (key, kept) = ([row.name.as_str(), row.language.as_str()], file.clone());
     let change = move |row: &mut WhatsAppTemplate| {
         let mut template = row::template(row);
