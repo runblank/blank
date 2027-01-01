@@ -44,8 +44,10 @@ impl SayDialog {
                 let look = counted(LONGEST_HEADER);
                 Some(self.cell("Header text", "header.text", look, window, cx))
             }
-            Header::None => None,
-            _ => Some(self.file_field("", "header", cx)),
+            Header::Image { .. } => Some(self.file_field("Photo", "header", cx)),
+            Header::Video { .. } => Some(self.file_field("Video", "header", cx)),
+            Header::Document { .. } => Some(self.file_field("Document", "header", cx)),
+            _ => None,
         };
         halves(left, right).items_end()
     }
