@@ -191,6 +191,10 @@ async fn follow(shared: &Arc<Shared>, db: &Database, taken: WhatsAppTaken) -> Op
         WhatsAppTaken::Came(message) => {
             news::changed(shared, &chats, Some(&message.chat));
             news::changed(shared, &[Part::Standing], None);
+            if message.from_customer {
+                // It can be the answer to a campaign.
+                news::changed(shared, &[Part::Campaigns], None);
+            }
             shared.whatsapp.files.notify_one();
             return sets_off(db, &message).await;
         }
