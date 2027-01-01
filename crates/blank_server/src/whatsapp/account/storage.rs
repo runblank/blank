@@ -20,7 +20,7 @@ use crate::{
         functions::{Answer, Came, Step, Work, broke, nothing_stops},
         key, links,
         meta::{Meta, MetaError},
-        news,
+        news, outbox,
         save_number::change,
         set_up::register,
     },
@@ -127,7 +127,8 @@ pub(in crate::whatsapp) async fn set_storage(
     Ok((Came::Done(gives(&row)), warned))
 }
 
-/// Takes the number out at Meta, sets the place, and registers it again.
+/// Takes the number out at Meta, sets the place, and registers it again. What is sent
+/// meanwhile waits.
 async fn moved(
     shared: Arc<Shared>,
     number: WhatsAppNumber,
@@ -137,6 +138,7 @@ async fn moved(
         return Err(MetaError::NoKey);
     };
     let _alone = shared.whatsapp.alone.lock().await;
+    let _held = outbox::hold(&shared, &number.name).await;
     let folder = shared.folder().ok_or(MetaError::NoKey)?;
     let meta = Meta::of(&shared, account)?;
     let noted = key::change(folder, account, |key| {

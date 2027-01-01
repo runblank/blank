@@ -33,6 +33,11 @@ const PERSON_APART: Duration = Duration::from_secs(6);
 /// How far ahead of that somebody may write, which is ten messages in a row. Meta allows 45.
 const AHEAD: Duration = Duration::from_secs(6 * 9);
 
+/// How long a message on its way to Meta gets before its number stands still, and how often
+/// Blank looks whether it arrived.
+const ARRIVES_IN: Duration = Duration::from_secs(10);
+const LOOKS_EVERY: Duration = Duration::from_millis(50);
+
 /// The most messages that are handed over again at once.
 const MOST_WAITING: u32 = 100_000;
 
@@ -82,6 +87,8 @@ struct Queue {
     on_its_way: HashSet<String>,
     /// Somebody is sending what waits here.
     worked: bool,
+    /// Nothing may go, because the number can't send for a while.
+    held: bool,
 }
 
 /// What can be done now.
@@ -104,6 +111,7 @@ impl Queue {
             chats: HashMap::new(),
             on_its_way: HashSet::new(),
             worked: false,
+            held: false,
         }
     }
 
@@ -125,6 +133,9 @@ impl Queue {
                 true => Next::Nothing,
                 false => Next::Wait(None),
             };
+        }
+        if self.held {
+            return Next::Wait(None);
         }
         if now < self.from {
             return Next::Wait(Some(self.from));
@@ -182,6 +193,40 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The messages of one number, which stand still until this is dropped.
+pub(super) struct Held(Arc<OfNumber>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        lock(&self.0.queue).held = false;
+        self.0.moved.notify_one();
+    }
+}
+
+/// Lets nothing of this number out from now on, and gives what is on its way the time to
+/// arrive.
+pub(super) async fn hold(shared: &Shared, number: &str) -> Held {
+    let held = Held(of_number(shared, number));
+    lock(&held.0.queue).held = true;
+    let begun = Instant::now();
+    while begun.elapsed() < ARRIVES_IN && !lock(&held.0.queue).on_its_way.is_empty() {
+        tokio::time::sleep(LOOKS_EVERY).await;
+    }
+    held
+}
+
+fn of_number(shared: &Shared, number: &str) -> Arc<OfNumber> {
+    lock(&shared.whatsapp.outbox.numbers)
+        .entry(number.to_string())
+        .or_insert_with(|| {
+            Arc::new(OfNumber {
+                queue: Mutex::new(Queue::new(Instant::now())),
+                moved: Notify::new(),
+            })
+        })
+        .clone()
+}
+
 /// Hands over messages that stand in the table as `sending`. They go out in this order,
 /// each as soon as Meta allows it.
 pub(super) fn hand_over(
@@ -189,15 +234,7 @@ pub(super) fn hand_over(
     number: &WhatsAppNumber,
     messages: impl IntoIterator<Item = Waiting>,
 ) {
-    let of_number = lock(&shared.whatsapp.outbox.numbers)
-        .entry(number.name.clone())
-        .or_insert_with(|| {
-            Arc::new(OfNumber {
-                queue: Mutex::new(Queue::new(Instant::now())),
-                moved: Notify::new(),
-            })
-        })
-        .clone();
+    let of_number = of_number(shared, &number.name);
     let begin = {
         let mut queue = lock(&of_number.queue);
         queue.apart = match (number.on_phone, number.fast) {
