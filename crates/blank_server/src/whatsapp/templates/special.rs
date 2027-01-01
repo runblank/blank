@@ -2,8 +2,8 @@
 //! here, and an agent that gives only the kind is told what they are.
 
 use blank_whatsapp::{
-    Booking, ButtonKind, Category, CodeText, Field, LimitedOffer, PartButton, Refusal, Shape,
-    Template, TemplateKind,
+    Booking, ButtonKind, Category, CodeApp, CodeApps, CodeText, Field, LimitedOffer, PartButton,
+    ProductCarousel, Refusal, Shape, Template, TemplateKind,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
@@ -46,12 +46,58 @@ struct Code {
     button: String,
 }
 
+#[derive(Deserialize)]
+struct CodeInApp {
+    apps: Vec<App>,
+    /// The app takes the code without a tap.
+    #[serde(default)]
+    zero_tap: bool,
+    /// The business accepts Meta's terms for that.
+    #[serde(default)]
+    accepted: bool,
+    #[serde(default = "autofill")]
+    label: String,
+    #[serde(default = "yes")]
+    security: bool,
+    #[serde(default = "usual_minutes")]
+    expires_minutes: Option<u32>,
+    #[serde(default = "usual_button")]
+    button: String,
+}
+
 fn usual_minutes() -> Option<u32> {
     CodeText::default().expires_minutes
 }
 
 fn usual_button() -> String {
     CodeText::default().button
+}
+
+fn autofill() -> String {
+    "Autofill".to_string()
+}
+
+#[derive(Deserialize)]
+struct App {
+    package: String,
+    hash: String,
+}
+
+#[derive(Deserialize)]
+struct Products {
+    show: Show,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    address: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Show {
+    One,
+    Several,
+    Cards,
 }
 
 #[derive(Deserialize)]
@@ -66,9 +112,9 @@ struct Nothing {}
 /// The kinds a category has, by the names an agent knows them by.
 fn kinds(category: Category) -> &'static [&'static str] {
     match category {
-        Category::Marketing => &["limited-time offer", "catalog", "order details"],
+        Category::Marketing => &["limited-time offer", "catalog", "products", "order details"],
         Category::Utility => &["booking", "order details", "order status"],
-        Category::Authentication => &[],
+        Category::Authentication => &["code in app"],
     }
 }
 
@@ -118,7 +164,9 @@ pub(super) fn special_kind(template: &mut Template, mut given: Map<String, Value
             };
             (TemplateKind::Booking(booking), more)
         }),
+        "code in app" => read(given).map(|(code, more)| (app_code(template, code), more)),
         "catalog" => read(given).map(|(Nothing {}, more)| (TemplateKind::Catalog, more)),
+        "products" => read(given).map(|(shown, more)| (products(shown), more)),
         "order status" => read(given).map(|(Nothing {}, more)| (TemplateKind::OrderStatus, more)),
         // In an offer it is a button that buys one product.
         _ if category == Category::Marketing => read(given).map(|(with, more): (Checkout, _)| {
@@ -197,4 +245,42 @@ fn limited_offer(offer: Offer) -> TemplateKind {
         dynamic: website.dynamic,
         sample: website.sample,
     })
+}
+
+fn products(products: Products) -> TemplateKind {
+    match products.show {
+        Show::One => TemplateKind::OneProduct,
+        Show::Several => TemplateKind::SeveralProducts,
+        Show::Cards => {
+            let by_website = !products.address.trim().is_empty();
+            let website = website(products.label, products.address, &String::new());
+            TemplateKind::ProductCarousel(ProductCarousel {
+                website: by_website,
+                label: website.text,
+                address: website.value,
+                dynamic: website.dynamic,
+            })
+        }
+    }
+}
+
+fn app_code(template: &mut Template, code: CodeInApp) -> TemplateKind {
+    template.code = CodeText {
+        security: code.security,
+        expires_minutes: code.expires_minutes,
+        button: code.button,
+    };
+    let apps = code.apps.into_iter().map(|app| CodeApp {
+        package: app.package,
+        hash: app.hash,
+    });
+    let apps = CodeApps {
+        apps: apps.collect(),
+        label: code.label,
+        accepted: code.accepted,
+    };
+    match code.zero_tap {
+        true => TemplateKind::ZeroTap(apps),
+        false => TemplateKind::OneTap(apps),
+    }
 }
