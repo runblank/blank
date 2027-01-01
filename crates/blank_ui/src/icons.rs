@@ -22,6 +22,8 @@ pub const ARROW_UP: &[u8] = include_bytes!("../assets/icons/arrow-up.svg");
 pub const BAN: &[u8] = include_bytes!("../assets/icons/ban.svg");
 /// A bell with a line across.
 pub const BELL_OFF: &[u8] = include_bytes!("../assets/icons/bell-off.svg");
+/// Makes words bold.
+pub const BOLD: &[u8] = include_bytes!("../assets/icons/bold.svg");
 /// A calendar page.
 pub const CALENDAR: &[u8] = include_bytes!("../assets/icons/calendar.svg");
 /// A camera.
@@ -46,6 +48,8 @@ pub const CIRCLE_DASHED: &[u8] = include_bytes!("../assets/icons/circle-dashed.s
 pub const CIRCLE_X: &[u8] = include_bytes!("../assets/icons/circle-x.svg");
 /// A clock.
 pub const CLOCK: &[u8] = include_bytes!("../assets/icons/clock.svg");
+/// Shows words as code.
+pub const CODE: &[u8] = include_bytes!("../assets/icons/code.svg");
 /// A person on a card.
 pub const CONTACT_ROUND: &[u8] = include_bytes!("../assets/icons/contact-round.svg");
 /// Two sheets, one over the other.
@@ -66,6 +70,8 @@ pub const FORWARD: &[u8] = include_bytes!("../assets/icons/forward.svg");
 pub const HOUSE: &[u8] = include_bytes!("../assets/icons/house.svg");
 /// A picture.
 pub const IMAGE: &[u8] = include_bytes!("../assets/icons/image.svg");
+/// Makes words italic.
+pub const ITALIC: &[u8] = include_bytes!("../assets/icons/italic.svg");
 /// A board's columns.
 pub const KANBAN: &[u8] = include_bytes!("../assets/icons/kanban.svg");
 /// A bulleted list.
@@ -114,6 +120,8 @@ pub const SMILE: &[u8] = include_bytes!("../assets/icons/smile.svg");
 pub const SQUARE: &[u8] = include_bytes!("../assets/icons/square.svg");
 /// A square with a pen, for writing.
 pub const SQUARE_PEN: &[u8] = include_bytes!("../assets/icons/square-pen.svg");
+/// Crosses words out.
+pub const STRIKETHROUGH: &[u8] = include_bytes!("../assets/icons/strikethrough.svg");
 /// A price tag.
 pub const TAG: &[u8] = include_bytes!("../assets/icons/tag.svg");
 /// A trash can.
@@ -146,6 +154,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "bell-off",
         svg: BELL_OFF,
+    },
+    Icon {
+        name: "bold",
+        svg: BOLD,
     },
     Icon {
         name: "calendar",
@@ -196,6 +208,10 @@ pub const ALL: &[Icon] = &[
         svg: CLOCK,
     },
     Icon {
+        name: "code",
+        svg: CODE,
+    },
+    Icon {
         name: "contact-round",
         svg: CONTACT_ROUND,
     },
@@ -234,6 +250,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "image",
         svg: IMAGE,
+    },
+    Icon {
+        name: "italic",
+        svg: ITALIC,
     },
     Icon {
         name: "kanban",
@@ -330,6 +350,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "square-pen",
         svg: SQUARE_PEN,
+    },
+    Icon {
+        name: "strikethrough",
+        svg: STRIKETHROUGH,
     },
     Icon {
         name: "tag",
