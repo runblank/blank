@@ -11,6 +11,8 @@ use std::{
 mod list_columns;
 #[path = "list_pages.rs"]
 mod list_pages;
+#[path = "list_seek.rs"]
+mod list_seek;
 #[path = "list_timeline.rs"]
 mod list_timeline;
 #[path = "list_views.rs"]
@@ -592,6 +594,8 @@ pub struct ListView {
     cursor: Option<usize>,
     /// The row whose record is open beside the list, when one is.
     picked_row: Option<usize>,
+    /// A row that is to be shown as soon as it is found.
+    sought: Option<list_seek::Sought>,
     /// The switch between the list's views and the board it shows.
     views: list_views::ListViewState,
     /// How the rows move and settle.
@@ -642,6 +646,7 @@ impl Default for ListView {
             scroll: UniformListScrollHandle::new(),
             cursor: None,
             picked_row: None,
+            sought: None,
             views: list_views::ListViewState::default(),
             rows_motion: RowsMotion::default(),
             columns_motion: ColumnsMotion::default(),
@@ -660,6 +665,7 @@ impl ListView {
         if self.list_id.as_deref() != Some(list.as_str()) {
             self.list_id = Some(list.clone());
             self.picked_row = None;
+            self.sought = None;
             self.selected.clear();
             self.tick_boxes.borrow_mut().clear();
             self.selection_bar = None;
@@ -1234,6 +1240,7 @@ impl ListView {
         self.reload_calendar(cx);
         self.reload_timeline(cx);
         self.refresh_filter_count(cx);
+        self.find_sought(cx);
         cx.notify();
     }
 
