@@ -5,19 +5,24 @@ mod figure;
 
 use blank_protocol::{
     call,
-    whatsapp::{Insights, InsightsOf, Part, WhatsAppNews},
+    whatsapp::{Insights, InsightsOf, Part, Stretch, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
+use blank_ui::DayChart;
 use gpui::{
-    Context, Div, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px,
+    Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 
 use choices::{Choices, ChoicesEvent};
-use figure::Figure;
+use figure::{Figure, unit_of};
 
-use crate::whatsapp::{
-    Frame, InsightsPart, Place, PlaceView,
-    parts::{ask, day_read, figure_tile},
+use crate::{
+    cloud_time::month_name,
+    whatsapp::{
+        Frame, InsightsPart, Place, PlaceView,
+        parts::{ask, day_read, figure_tile, when::written_day},
+    },
 };
 
 /// The figures of all numbers.
@@ -180,13 +185,39 @@ impl InsightsView {
             .gap(px(8.0))
             .children(tiles)
     }
+
+    /// The figure that is shown, over time.
+    fn chart(&self, of: &InsightsOf, insights: &Insights) -> Option<Div> {
+        let figure = self.shown(insights)?;
+        let currency = insights.currency.clone();
+        let unit = unit_of(&currency);
+        let days = insights.days.iter().map(|(day, figures)| {
+            let name = match of.by {
+                Stretch::Month => written_month(day),
+                Stretch::Day | Stretch::Week => written_day(day),
+            };
+            (SharedString::from(name), figure.of(figures, unit))
+        });
+        let chart = DayChart::new("insights-chart", days.collect(), move |value| {
+            figure.written(value, unit, &currency)
+        });
+        let chart = chart.height(164.0);
+        Some(div().flex_none().mt(px(10.0)).mb(px(18.0)).child(chart))
+    }
+}
+
+/// A month by its first day, such as `December 2026`.
+fn written_month(day: &str) -> String {
+    day_read(day).map_or(day.to_string(), |day| {
+        format!("{} {}", month_name(day.month), day.year)
+    })
 }
 
 impl Render for InsightsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let choices = self.choices(window, cx);
         let page = div().flex().flex_col().size_full().child(choices);
-        let Some((_, insights)) = &self.found else {
+        let Some((of, insights)) = &self.found else {
             return page;
         };
         let knows_any = self.shown(insights).is_some();
@@ -203,7 +234,8 @@ impl Render for InsightsView {
                 .px(px(26.0))
                 .pb(px(22.0))
                 .text_color(cx.theme().colors.ink)
-                .children(tiles),
+                .children(tiles)
+                .children(self.chart(of, insights)),
         )
     }
 }
