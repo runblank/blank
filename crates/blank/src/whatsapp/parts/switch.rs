@@ -43,15 +43,6 @@ impl Switch {
         }
     }
 
-    /// Turns it without telling the owner.
-    pub fn set_on(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.show(on, self.disabled, cx);
-    }
-
-    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
-        self.show(self.on, disabled, cx);
-    }
-
     fn turn(&mut self, cx: &mut Context<Self>) {
         if self.disabled {
             return;
