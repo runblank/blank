@@ -6,8 +6,8 @@ use std::{
 };
 
 use blank_core::{
-    FieldKind, FieldSpec, Json, JsonMap, Origin, QuotePiece, Sheet, SheetField, SheetGroup,
-    SheetRef, parse_json,
+    ActionWhatsApp, FieldKind, FieldSpec, Json, JsonMap, Origin, QuotePiece, Sheet, SheetField,
+    SheetGroup, SheetRef, parse_json,
 };
 use blank_protocol::{Changed, MailFolder, Options, RowValues};
 use blank_theme::{ActiveTheme, ThemeColors};
@@ -55,8 +55,8 @@ pub enum SheetEvent {
     OpenRowFile { at: SheetRef, value: String },
     /// An action with an email was clicked: open the writing window with what it fills in.
     WriteEmail(crate::mail_write::MailDraft),
-    /// Something that opens WhatsApp was clicked, such as a message in the record's chat.
-    WhatsApp(crate::whatsapp::Place),
+    /// An action that writes on WhatsApp was clicked: open the chat or the template.
+    WhatsApp(ActionWhatsApp),
     /// One of the record's threads was clicked: open it in Email, in Inbox or Sent.
     OpenThread { thread: i64, folder: MailFolder },
 }

@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use blank_core::{Block, BoardCard, ChartPeriod, Open, Page, Tone};
+use blank_core::{ActionWhatsApp, Block, BoardCard, ChartPeriod, Open, Page, Tone};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{
     Button, EmptyState, NumberTile, PickChoice, ProgressBar, Segmented, SegmentedEvent, TextStyles,
@@ -105,8 +105,8 @@ pub enum PageEvent {
         /// The action's name without `act_`.
         act: String,
     },
-    /// Something that opens WhatsApp was clicked.
-    WhatsApp(crate::whatsapp::Place),
+    /// An action that writes on WhatsApp was clicked: open the chat or the template.
+    WhatsApp(ActionWhatsApp),
     /// An action with an email was clicked: open the writing window with what it fills in.
     WriteEmail(crate::mail_write::MailDraft),
 }
@@ -896,18 +896,24 @@ fn block_cell(
             label,
             act,
             email,
+            whatsapp,
             ask,
-            ..
         } => {
-            if let Some(email) = email {
-                let draft = crate::sheet_emails::draft_of_email(email);
-                let click_draft = draft.clone();
-                let enter_draft = draft.clone();
+            let writes = match (email, whatsapp) {
+                (Some(email), _) => {
+                    let draft = crate::sheet_emails::draft_of_email(email);
+                    Some((icons::MAIL, PageEvent::WriteEmail(draft)))
+                }
+                (None, Some(whom)) => {
+                    Some((icons::MESSAGE_CIRCLE, PageEvent::WhatsApp(whom.clone())))
+                }
+                (None, None) => None,
+            };
+            if let Some((icon, opens)) = writes {
+                let click_opens = opens.clone();
                 let button = Button::new(("page-action", index), label.clone())
-                    .icon(icons::MAIL)
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(PageEvent::WriteEmail(click_draft.clone()));
-                    }));
+                    .icon(icon)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(click_opens.clone())));
                 let cell = div()
                     .id(("page-action-open", index))
                     .flex()
@@ -920,9 +926,7 @@ fn block_cell(
                     .cursor_pointer()
                     .rounded(px(6.0))
                     .focus(move |style| style.bg(colors.hover))
-                    .on_action(cx.listener(move |_, _: &OpenRow, _, cx| {
-                        cx.emit(PageEvent::WriteEmail(enter_draft.clone()));
-                    }));
+                    .on_action(cx.listener(move |_, _: &OpenRow, _, cx| cx.emit(opens.clone())));
                 return frame(cell).into_any_element();
             }
             if !ask.is_empty() {

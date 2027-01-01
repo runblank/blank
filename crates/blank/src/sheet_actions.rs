@@ -96,7 +96,10 @@ impl SheetActions {
         let rest: Vec<ActionButton> = self.offered.iter().skip(MOST_BUTTONS).cloned().collect();
         let same = self.menu_actions.len() == rest.len()
             && self.menu_actions.iter().zip(&rest).all(|(old, new)| {
-                old.label == new.label && old.act == new.act && old.email == new.email
+                old.label == new.label
+                    && old.act == new.act
+                    && old.email == new.email
+                    && old.whatsapp == new.whatsapp
             });
         if !same {
             self.menu = None;
@@ -146,14 +149,19 @@ impl SheetActions {
         let mut row = div().flex().items_center().gap(px(8.0));
         for (index, action) in self.offered.iter().take(MOST_BUTTONS).enumerate() {
             let label: SharedString = action.label.clone().into();
-            let primary = index == 0 && single && action.email.is_none();
+            let writes = match (&action.email, &action.whatsapp) {
+                (Some(_), _) => Some(icons::MAIL),
+                (None, Some(_)) => Some(icons::MESSAGE_CIRCLE),
+                (None, None) => None,
+            };
+            let primary = index == 0 && single && writes.is_none();
             let mut button = if primary {
                 Button::new(("sheet-action", index), label)
             } else {
                 Button::new(("sheet-action", index), label).plain()
             };
-            if action.email.is_some() {
-                button = button.icon(icons::MAIL);
+            if let Some(icon) = writes {
+                button = button.icon(icon);
             }
             if self.running {
                 if self.running_index == Some(index) {
@@ -1339,6 +1347,11 @@ impl SheetView {
             cx.emit(SheetEvent::WriteEmail(crate::sheet_emails::draft_of_email(
                 email,
             )));
+            return;
+        }
+        if let Some(whom) = action.whatsapp {
+            self.actions.form = None;
+            cx.emit(SheetEvent::WhatsApp(whom));
             return;
         }
         if action.ask.is_empty() {

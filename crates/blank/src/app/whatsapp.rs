@@ -3,7 +3,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use blank_core::PersonsStep;
+use blank_core::{ActionWhatsApp, PersonsStep};
 use blank_theme::ActiveTheme;
 use blank_ui::motion::{Leave, OPEN, Side};
 use gpui::{
@@ -119,6 +119,12 @@ impl BlankWindow {
         self.whatsapp
             .view
             .update(cx, |view, cx| view.open(place, cx));
+    }
+
+    /// Opens the chat or the template that an action on a sheet or page is for.
+    pub(super) fn write_on_whatsapp(&mut self, whom: &ActionWhatsApp, cx: &mut Context<Self>) {
+        let frame = Frame::of(&self.whatsapp.view, cx);
+        crate::sheet_whatsapp::write_to(whom, &frame, cx);
     }
 
     /// Opens the place where a person does what a row on Today asks for.
