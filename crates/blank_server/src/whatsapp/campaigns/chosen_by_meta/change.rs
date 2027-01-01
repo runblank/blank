@@ -10,10 +10,11 @@ use blank_whatsapp::{
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{AtMeta, asked_of, lists, write};
+use super::{AtMeta, asked_of, hand_over::forget, lists, write};
 use crate::{
     shared::unix_secs,
     whatsapp::{
+        campaigns::save::to_drafts,
         files::wont_work,
         functions::{Answer, Came, Step, Work, broke, not_allowed},
         meta::{Meta, MetaError},
@@ -151,4 +152,42 @@ pub(in crate::whatsapp::campaigns) async fn end(
         lists::forget(&meta, &list).await;
     }
     Ok((Came::Done(gives), Vec::new()))
+}
+
+/// Takes one back that nobody got yet, so that it is a draft again.
+pub(in crate::whatsapp::campaigns) async fn take_back(
+    work: &Work,
+    row: WhatsAppCampaign,
+    step: Step,
+) -> Result<WhatsAppCampaign, Vec<Refusal>> {
+    if row.started_at.is_some() {
+        return Err(vec![runs(&row)]);
+    }
+    if step == Step::Check {
+        let state = "draft".to_string();
+        return Ok(WhatsAppCampaign { state, ..row });
+    }
+    let Some(own) = work.shared.database() else {
+        return Err(vec![Refusal::new(blank_db::NOT_SAVED)]);
+    };
+    // Whether the person may change it is known before Meta is told.
+    let may = work.db.change_whatsapp_row(
+        WhatsAppBy::Person,
+        &[&row.name],
+        |_: &mut WhatsAppCampaign| {},
+    );
+    may.await.map_err(broke)?.ok_or_else(not_allowed)?;
+    forget(&work.shared, &own, &row).await?;
+    let back = own.change_whatsapp_row(WhatsAppBy::Blank, &[&row.name], to_drafts);
+    let back = back.await.map_err(broke)?.ok_or_else(not_allowed)?;
+    own.whatsapp_forget_choices(&row.name)
+        .await
+        .map_err(broke)?;
+    let people = (
+        row.people.unsigned_abs().into(),
+        row.left_out.unsigned_abs().into(),
+    );
+    let reaches = own.whatsapp_campaign_reaches(&row.name, people, row.cost);
+    reaches.await.map_err(broke)?;
+    Ok(back)
 }

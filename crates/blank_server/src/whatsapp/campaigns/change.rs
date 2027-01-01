@@ -28,6 +28,9 @@ pub(in crate::whatsapp) async fn change_campaign(
     let row = match with.action {
         CampaignAction::Duplicate => duplicate(work, row, step).await?,
         CampaignAction::MoveToDrafts if row.state == "draft" => row,
+        CampaignAction::MoveToDrafts if is_at_meta(&row) => {
+            chosen_by_meta::take_back(work, row, step).await?
+        }
         CampaignAction::MoveToDrafts if waits(&row) => match step {
             Step::Check => WhatsAppCampaign {
                 state: "draft".to_string(),
@@ -82,7 +85,7 @@ pub(in crate::whatsapp) async fn end_campaign(
 
 /// Whether nobody got it yet: it waits for its time, or Meta stopped it before that.
 fn waits(row: &WhatsAppCampaign) -> bool {
-    not_begun(row) || never_began(row)
+    not_begun(row) || never_began(row) || is_at_meta(row) && row.started_at.is_none()
 }
 
 /// A campaign that Blank sends can't be paused once it goes out.
