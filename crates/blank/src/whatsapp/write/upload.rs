@@ -32,11 +32,20 @@ pub enum UploadEvent {
     Failed(String),
 }
 
-/// The files of one message on their way to the workspace. Until the workspace has a file it
+/// What is done once the workspace has a file, or could not take it.
+type Then = Box<dyn FnOnce(Option<FileRef>, &mut App)>;
+
+/// The files of messages on their way to the workspace. Until the workspace has a file it
 /// is known by where it lies on this computer.
 pub struct Uploads {
     store: Option<Entity<Store>>,
     waiting: HashMap<String, Task<()>>,
+    /// What waits for a file, by where it lies on this computer, as the next three are.
+    then: HashMap<String, Vec<Then>>,
+    /// What those files became that can still be asked for with [`Self::once_here`].
+    arrived: HashMap<String, FileRef>,
+    /// How many messages hold a file.
+    held: HashMap<String, usize>,
     /// What the workspace has by now, each with where it lies on this computer.
     here: HashMap<String, String>,
     /// The pictures among the files, by where they lie on this computer.
@@ -52,6 +61,9 @@ impl Uploads {
         Self {
             store,
             waiting: HashMap::new(),
+            then: HashMap::new(),
+            arrived: HashMap::new(),
+            held: HashMap::new(),
             here: HashMap::new(),
             pictures: HashMap::new(),
         }
@@ -82,6 +94,12 @@ impl Uploads {
             let arrived = arrived.await;
             this.update(cx, |this, cx| {
                 this.waiting.remove(&path);
+                let file = arrived.as_ref().ok().cloned();
+                for then in this.then.remove(&path).unwrap_or_default() {
+                    let file = file.clone();
+                    cx.defer(move |cx| then(file, cx));
+                }
+                this.arrived.extend(Some(path.clone()).zip(file));
                 cx.emit(match arrived {
                     Ok(file) => {
                         forget_kept(Path::new(&path));
@@ -95,6 +113,47 @@ impl Uploads {
             .ok();
         });
         self.waiting.insert(key, task);
+    }
+
+    /// Does `then` with the file the workspace has, as soon as it has it. This hands it over
+    /// when nobody did so yet.
+    pub fn once_here(
+        &mut self,
+        file: &FileRef,
+        then: impl FnOnce(Option<FileRef>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let path = file.path.clone().unwrap_or_default();
+        let waits = self.waiting.contains_key(&path);
+        let arrived = self.arrived.get(&path).filter(|_| !waits).cloned();
+        if arrived.is_some() || self.store.is_none() || path.is_empty() {
+            cx.defer(move |cx| then(arrived, cx));
+            return;
+        }
+        self.then.entry(path).or_default().push(Box::new(then));
+        self.start(file, cx);
+    }
+
+    /// Keeps a file for one more message, until that one lets go of it.
+    pub fn hold(&mut self, file: &FileRef) {
+        if let Some(path) = file.path.clone() {
+            *self.held.entry(path).or_default() += 1;
+        }
+    }
+
+    /// Lets go of a file for one message. It is forgotten when no other one holds it.
+    pub fn let_go(&mut self, file: &FileRef) {
+        let Some(path) = &file.path else {
+            return;
+        };
+        let held = self.held.remove(path).unwrap_or(1).saturating_sub(1);
+        if held > 0 {
+            self.held.insert(path.clone(), held);
+            return;
+        }
+        self.arrived.remove(path);
+        self.here.retain(|_, local| local != path);
+        self.stop(file);
     }
 
     /// Forgets a file that was taken out of the message.
