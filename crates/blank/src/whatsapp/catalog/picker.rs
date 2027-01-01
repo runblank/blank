@@ -19,12 +19,15 @@ use super::{
     read_products::{is_sold_out, shown},
     rows::{SOLD_OUT, price, state_word},
 };
-use crate::whatsapp::{
-    Frame,
-    chats::Files,
-    parts::{
-        amount::count, ask, find_box, found, popup_frame, popup_line, popup_under, pressed_at,
-        tick_mark,
+use crate::{
+    actions::Dismiss,
+    whatsapp::{
+        Frame,
+        chats::Files,
+        parts::{
+            amount::count, ask, find_box, found, popup_frame, popup_line, popup_under, pressed_at,
+            tick_mark,
+        },
     },
 };
 
@@ -142,10 +145,9 @@ impl ProductPicker {
         }
     }
 
-    /// Closes it. Returns whether it was open.
-    pub fn close(&mut self, cx: &mut Context<Self>) -> bool {
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.open = false;
         cx.notify();
-        std::mem::take(&mut self.open)
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -237,11 +239,6 @@ impl ProductPicker {
             .lit
             .and_then(|lit| places.iter().position(|at| *at == lit));
         let next = match event.keystroke.key.as_str() {
-            "escape" => {
-                self.close(cx);
-                cx.stop_propagation();
-                return;
-            }
             // The search line keeps the key for itself once something is typed.
             "enter" => {
                 self.take_lit(cx);
@@ -370,6 +367,7 @@ impl Render for ProductPicker {
         let search = find_box(&self.search, cx);
         let frame = popup_frame(cx)
             .id("product-picker")
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.close(cx)))
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down_out(cx.listener(Self::pressed_outside))
             .flex()

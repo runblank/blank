@@ -91,11 +91,6 @@ impl Goods {
         }
         pictures_here(&self.large, &shown, cx)
     }
-
-    pub fn close_picker(&self, cx: &mut App) -> bool {
-        let picker = self.picker.as_ref();
-        picker.is_some_and(|(_, picker, _)| picker.update(cx, |picker, cx| picker.close(cx)))
-    }
 }
 
 impl SayDialog {
