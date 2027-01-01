@@ -1,4 +1,4 @@
-use blank_whatsapp::FileRef;
+use blank_whatsapp::{FileRef, Product};
 use gpui::{AnyElement, Div, FontWeight, Hsla, ObjectFit, SharedString, div, img, prelude::*, svg};
 
 use super::{
@@ -6,6 +6,7 @@ use super::{
     brush::Brush,
     colors,
     phone::{icon, letters},
+    sheet::green_button,
 };
 use crate::icons;
 
@@ -20,6 +21,13 @@ const CHECK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" heig
 pub enum Page {
     /// The business, as a person sees it who taps on its name.
     Profile(Profile),
+    /// The phone's catalog.
+    Catalog {
+        /// A person can put products into a cart.
+        cart: bool,
+        /// The codes of the products that are out of stock.
+        sold_out: Vec<String>,
+    },
     /// What a business that sells online says about itself.
     Details(Details),
 }
@@ -65,6 +73,7 @@ pub struct Reached {
 pub(super) fn page(page: &Page, name: &str, round: &SharedString, brush: &Brush) -> AnyElement {
     let drawn = match page {
         Page::Profile(profile) => profile_page(profile, name, round, brush),
+        Page::Catalog { cart, sold_out } => catalog_page(*cart, sold_out, round, brush),
         Page::Details(details) => details_page(details, brush),
     };
     drawn
@@ -253,6 +262,104 @@ fn way(drawing: &[u8], words: &'static str, zoom: Zoom) -> Div {
         .text_size(zoom.px(11.5))
         .child(icon(drawing, 16.0, colors::way(), zoom))
         .child(words)
+}
+
+fn catalog_page(cart: bool, sold_out: &[String], round: &SharedString, brush: &Brush) -> Div {
+    let zoom = brush.zoom;
+    let business = section(zoom)
+        .mt_0()
+        .flex()
+        .items_center()
+        .gap(zoom.px(9.0))
+        .child(letters(round.clone(), 32.0, 12.0, zoom))
+        .child(
+            div()
+                .min_w_0()
+                .text_size(zoom.px(13.5))
+                .line_height(zoom.px(20.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(brush.business.clone()),
+        );
+    let products = brush.catalog.iter().map(|one| {
+        let here = !sold_out.contains(&one.code);
+        product(one, here, cart, brush)
+    });
+    let products = section(zoom).children(products);
+    let page = sheet(colors::paper(), zoom)
+        .child(head(Some("Catalog"), brush))
+        .child(body([business, products]));
+    if !cart {
+        return page.child(corners(zoom));
+    }
+    page.child(
+        div()
+            .flex_none()
+            .pt(zoom.px(8.0))
+            .px(zoom.px(14.0))
+            .pb(zoom.px(16.0))
+            .border_t(zoom.px(1.0))
+            .border_color(colors::row_line())
+            .child(green_button("View cart", zoom)),
+    )
+}
+
+/// A product in the catalog, with a plus that puts it into the cart. It is paler when it
+/// isn't `here`.
+fn product(product: &Product, here: bool, cart: bool, brush: &Brush) -> Div {
+    let zoom = brush.zoom;
+    let price = if here {
+        brush.price(product.price.as_ref())
+    } else {
+        "Out of stock".to_owned()
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(zoom.px(10.0))
+        .py(zoom.px(7.0))
+        .border_b(zoom.px(1.0))
+        .border_color(colors::row_line())
+        .when(!here, |row| row.opacity(0.55))
+        .child(brush.small_picture(product.picture.as_ref(), 46.0, 6.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        // The space after the last word of a line may stand outside.
+                        .mr(zoom.px(-3.5))
+                        .text_size(zoom.px(12.5))
+                        .line_height(zoom.px(16.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(product.name.clone()),
+                )
+                .when(!product.description.is_empty(), |words| {
+                    words.child(
+                        div()
+                            .max_w(zoom.px(130.0))
+                            .truncate()
+                            .text_size(zoom.px(11.5))
+                            .line_height(zoom.px(15.0))
+                            .text_color(colors::soft())
+                            .child(product.description.clone()),
+                    )
+                })
+                .child(div().line_height(zoom.px(16.0)).child(price)),
+        )
+        .when(cart && here, |row| {
+            row.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(zoom.px(24.0))
+                    .rounded_full()
+                    .bg(colors::call_fill())
+                    .child(icon(icons::PLUS, 13.0, colors::go(), zoom)),
+            )
+        })
 }
 
 fn details_page(details: &Details, brush: &Brush) -> Div {

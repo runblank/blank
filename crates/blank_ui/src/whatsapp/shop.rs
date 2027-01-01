@@ -31,7 +31,7 @@ impl Brush {
     }
 
     /// A small square picture of a product.
-    fn small_picture(&self, file: Option<&FileRef>, size: f32, round: f32) -> Div {
+    pub(super) fn small_picture(&self, file: Option<&FileRef>, size: f32, round: f32) -> Div {
         let zoom = self.zoom;
         self.picture(file, (round, round), 14.0)
             .flex_none()
