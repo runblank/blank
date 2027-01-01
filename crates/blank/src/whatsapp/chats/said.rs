@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::{
+    Shop,
     filled::{address, filled_in},
     in_short::CANT_SHOW,
     map::place,
@@ -57,6 +58,8 @@ pub struct Around<'a> {
     pub played: Option<f32>,
     /// What was said in a voice message, and whether it shows.
     pub transcript: Option<(SharedString, bool)>,
+    /// What the chat knows of the catalog.
+    pub shop: &'a Shop,
     /// The picture of a file, once it is here.
     pub picture: &'a dyn Fn(&FileRef) -> Option<ImageSource>,
     pub pressed: OnPressed,
@@ -229,6 +232,22 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
             pieces.push(slides(first, around, cx));
             let more = products.len().saturating_sub(SLIDES);
             pieces.extend((more > 0).then(|| words(&format!("and {more} more"), cx)));
+        }
+        Content::Catalog {
+            text,
+            footer: small,
+            product,
+            products,
+        } => {
+            let file = product
+                .as_ref()
+                .and_then(|product| product.picture.as_ref());
+            let title = format!("{}'s catalog", around.shop.business).into();
+            let many = sold::products(*products as usize).into();
+            pieces.push(sold::box_with(file, title, many, around, cx).into_any_element());
+            pieces.push(words(text, cx));
+            pieces.extend(small_words(small, cx));
+            pieces.push(one_button(icons::STORE, "View catalog".to_string(), cx));
         }
         Content::Deleted => pieces.push(instead("They deleted this message.", cx)),
         Content::Unsupported => pieces.push(instead(CANT_SHOW, cx)),

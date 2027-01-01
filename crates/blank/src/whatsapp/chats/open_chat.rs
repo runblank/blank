@@ -23,6 +23,7 @@ use super::{
     Bottom, ChatEvent, ChatMessage, ChatView, Head, Quoted,
     files::{FileEvent, Files},
     in_short::in_short,
+    shop::ShopHere,
     shown,
 };
 use crate::{
@@ -85,6 +86,7 @@ pub struct OpenChat {
     view: Entity<ChatView>,
     files: Entity<Files>,
     playing: Entity<Playing>,
+    shop: Entity<ShopHere>,
     write: Entity<WriteBox>,
     toasts: Entity<ToastHolder>,
     next_toast: u64,
@@ -124,8 +126,13 @@ impl OpenChat {
                 Rc::new(move |file: &FileRef, cx: &App| Files::picture(&pictures, file, cx));
             ChatView::new(pictures, window, cx)
         });
+        let shop = cx.new(|_| ShopHere::new(frame.clone()));
         let heard = vec![
             cx.subscribe(&view, Self::asked),
+            cx.observe(&shop, |this, shop, cx| {
+                let shop = shop.read(cx).shop().clone();
+                this.view.update(cx, |view, cx| view.set_shop(shop, cx));
+            }),
             cx.observe(&files, |this, _, cx| {
                 this.view.update(cx, |_, cx| cx.notify())
             }),
@@ -155,6 +162,7 @@ impl OpenChat {
             view,
             files,
             playing,
+            shop,
             toasts: cx.new(ToastHolder::new),
             next_toast: 0,
             only_looks,
@@ -350,7 +358,16 @@ impl OpenChat {
         if self.oldest.is_none() || top.map(|message| &message.id) == newest.as_ref() {
             self.oldest = first;
         }
+        self.look_at_shop(cx);
         cx.notify();
+    }
+
+    /// Has the catalog read for the messages that are here.
+    fn look_at_shop(&self, cx: &mut Context<Self>) {
+        let Some(chat) = &self.chat else { return };
+        let messages = self.view.read(cx).messages().to_vec();
+        self.shop
+            .update(cx, |shop, cx| shop.look_at(&chat.number, &messages, cx));
     }
 
     /// Tells the box for writing who it writes to.
@@ -408,6 +425,7 @@ impl OpenChat {
                 this.view.update(cx, |view, cx| {
                     view.add_older(messages, u64::from(more), cx);
                 });
+                this.look_at_shop(cx);
             })
             .ok();
         }));

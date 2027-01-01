@@ -13,6 +13,13 @@ const PICTURE: f32 = 44.0;
 /// How wide the box with a product is at least.
 const BOX_WIDTH: f32 = 250.0;
 
+/// What the chat knows of the catalog beside what stands in its messages.
+#[derive(Clone, Default)]
+pub struct Shop {
+    /// The name customers see above the chat.
+    pub business: SharedString,
+}
+
 /// How many products there are.
 pub fn products(many: usize) -> String {
     match many {

@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use super::{
-    Around, Bubble, DayLine, OnPressed, Pressed,
+    Around, Bubble, DayLine, OnPressed, Pressed, Shop,
     ad::{ad_card, row_under_ad},
     floats::{REACTIONS, reaction_button, way_popup},
     head::{ChatHead, Head, HeadEvent},
@@ -90,6 +90,8 @@ pub struct ChatView {
     /// The ad the person came from.
     ad: Option<FromAd>,
     pictures: Pictures,
+    /// What the chat knows of the catalog.
+    shop: Shop,
     /// The voice message that plays and the share of it that has been heard.
     playing: Option<(SharedString, f32)>,
     floating: Option<Floating>,
@@ -121,6 +123,7 @@ impl ChatView {
             bottom: Bottom::Nothing,
             ad: None,
             pictures,
+            shop: Shop::default(),
             playing: None,
             floating: None,
             closed: None,
@@ -147,6 +150,12 @@ impl ChatView {
         self.head.update(cx, |this, cx| this.set_head(head, cx));
         self.free = free;
         self.bottom = bottom;
+        cx.notify();
+    }
+
+    /// Takes what the chat knows of the catalog.
+    pub fn set_shop(&mut self, shop: Shop, cx: &mut Context<Self>) {
+        self.shop = shop;
         cx.notify();
     }
 
@@ -372,6 +381,7 @@ impl ChatView {
                 .transcript
                 .clone()
                 .map(|words| (words, self.told.contains(&id))),
+            shop: &self.shop,
             picture: &|file| (self.pictures)(file, cx),
             pressed,
         };

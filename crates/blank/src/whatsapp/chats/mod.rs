@@ -25,6 +25,7 @@ mod people;
 mod pieces;
 mod row;
 mod said;
+mod shop;
 mod shown;
 mod small_picture;
 mod sold;
@@ -53,6 +54,7 @@ pub use people::{People, PeopleEvent, Person};
 pub use row::{ChatRow, LastLine, ROW_HEIGHT};
 pub use said::{Around, OnPressed, Pressed, Quoted, said};
 pub use small_picture::small_picture;
+pub use sold::Shop;
 
 /// The button in the title row that starts a chat with somebody.
 fn new_chat_button(frame: &Frame) -> AnyElement {
