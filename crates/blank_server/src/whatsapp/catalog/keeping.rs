@@ -1,15 +1,20 @@
-//! Watches the list with the products, also while nobody has Blank open.
+//! Keeps the catalog at Meta the same as the owner's list, also while nobody has Blank open.
+//! What waits stands in the tables, so a restart goes on where it stopped.
 
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use blank_db::{Database, WhatsAppAccount};
+use blank_db::{Database, WhatsAppAccount, WhatsAppBy};
 use blank_protocol::whatsapp::Part;
+use blank_whatsapp::{catalog::Shop, digits};
 use tokio::sync::Notify;
 
-use super::setup::{self, Setup};
+use super::{
+    list,
+    setup::{self, Setup},
+};
 use crate::{shared::Shared, whatsapp::news};
 
 /// How long a change waits for others that come with it, and the longest time between two looks.
@@ -37,7 +42,7 @@ impl Keeping {
 
 /// What is known from one look to the next.
 struct Known {
-    /// How the list stood at the last look, and when that was.
+    /// How the list stood when its products were last taken over, and when that was.
     list: Option<(String, Instant)>,
     /// How long Meta is left alone after trouble.
     trouble: Option<Duration>,
@@ -84,7 +89,7 @@ pub(crate) async fn work(shared: Arc<Shared>) {
     }
 }
 
-/// Looks at the list once, and gives when to look again.
+/// Brings the products up to the list once, and gives when to look again.
 async fn round(shared: &Arc<Shared>, db: &Database, known: &mut Known) -> anyhow::Result<Duration> {
     let keeping = &shared.whatsapp.catalog;
     let _alone = keeping.alone.lock().await;
@@ -98,8 +103,8 @@ async fn round(shared: &Arc<Shared>, db: &Database, known: &mut Known) -> anyhow
     Ok(LOOKS_AT_LEAST)
 }
 
-/// Sees whether the owner's list is different since the last time. Gives whether the list can be
-/// read.
+/// Takes over what is different in the owner's list since the last time. Gives whether what is
+/// here is as the list has it. Meta keeps what it has while the list can't be read.
 async fn take_over(
     shared: &Arc<Shared>,
     db: &Database,
@@ -108,19 +113,48 @@ async fn take_over(
     setup: &Setup,
 ) -> anyhow::Result<bool> {
     let found = setup::list_of(db, setup).await?;
-    let (Some((list, columns)), Some(currency)) = (found, &account.currency) else {
+    let shop = shop(db, account).await?;
+    let (Some((list, columns)), Some(shop), Some(currency)) = (found, shop, &account.currency)
+    else {
         return Ok(false);
     };
     let Some(stands) = db.whatsapp_products_stand(&list.id).await? else {
         return Ok(false);
     };
-    let stands = format!("{stands} {} {columns:?} {currency}", list.id);
+    let stands = format!("{stands} {} {columns:?} {currency} {shop:?}", list.id);
     let same =
         |(before, at): &(String, Instant)| *before == stands && at.elapsed() < LOOKS_AT_LEAST;
     if known.list.as_ref().is_some_and(same) {
         return Ok(true);
     }
-    news::changed(shared, &[Part::Catalog], None);
+    let Some(products) = list::products(db, &list.id, columns, currency).await? else {
+        return Ok(false);
+    };
+    let kept = db.whatsapp_in_catalog().await?;
+    let (changed, gone) = list::changes(products.rows, kept, &shop);
+    if !changed.is_empty() || !gone.is_empty() {
+        db.whatsapp_catalog_changed(changed, gone).await?;
+        news::changed(shared, &[Part::Catalog], None);
+    }
     known.list = Some((stands, Instant::now()));
     Ok(true)
+}
+
+/// What customers know the business as, and where they open its catalog. Nothing while it has no
+/// number.
+async fn shop(db: &Database, account: &WhatsAppAccount) -> anyhow::Result<Option<Shop>> {
+    let numbers = db.whatsapp_numbers(WhatsAppBy::Blank).await?;
+    let shows = numbers.iter().find(|number| number.show_catalog);
+    Ok(shows.or(numbers.first()).map(|number| Shop {
+        name: match account.business.is_empty() {
+            true => number.shown_name.clone().unwrap_or_default(),
+            false => account.business.clone(),
+        },
+        address: catalog_link(&number.phone),
+    }))
+}
+
+/// The address that opens the catalog in a chat with a number.
+fn catalog_link(phone: &str) -> String {
+    format!("https://wa.me/c/{}", digits(phone))
 }

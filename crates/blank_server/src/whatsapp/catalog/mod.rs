@@ -3,6 +3,7 @@
 pub(super) mod came;
 mod details;
 pub(crate) mod keeping;
+mod list;
 pub(super) mod parts;
 pub(super) mod pictures;
 mod setup;
