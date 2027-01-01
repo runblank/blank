@@ -1,12 +1,17 @@
 //! Who is in a group and who wants to join, beside its chat.
 
+use std::time::Duration;
+
 use blank_protocol::{
     call,
     whatsapp::{Group, GroupOf, Part, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
-use gpui::{Context, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px};
+use gpui::{
+    ClipboardItem, Context, Entity, IntoElement, Render, Subscription, Task, Window, div,
+    prelude::*, px,
+};
 
 use super::over_since;
 use crate::whatsapp::{Frame, Place, PlaceView, chats::Files, parts::ask};
@@ -15,6 +20,8 @@ use crate::whatsapp::{Frame, Place, PlaceView, chats::Files, parts::ask};
 const WIDTH: f32 = 286.0;
 /// How wide the picture of the group is.
 pub(super) const PICTURE: f32 = 60.0;
+/// How long the button says that the link was copied.
+const COPIED: Duration = Duration::from_millis(1400);
 
 /// The side panel of one group.
 pub struct GroupInfo {
@@ -23,6 +30,8 @@ pub struct GroupInfo {
     pub(super) frame: Frame,
     pub(super) group: Option<Group>,
     reading: Option<Task<()>>,
+    /// Runs while the button says that the link was copied.
+    pub(super) copied: Option<Task<()>>,
     /// Where the photo comes from.
     pub(super) files: Entity<Files>,
     _heard: Subscription,
@@ -37,6 +46,7 @@ impl GroupInfo {
             frame,
             group: None,
             reading: None,
+            copied: None,
             files,
             _heard: heard,
         };
@@ -56,6 +66,20 @@ impl GroupInfo {
                 cx.notify();
             });
     }
+
+    /// Puts the link on the clipboard.
+    pub(super) fn copy(&mut self, link: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(link.to_string()));
+        self.copied = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED).await;
+            this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
 }
 
 impl PlaceView for GroupInfo {
@@ -65,6 +89,7 @@ impl PlaceView for GroupInfo {
         };
         if self.id != *group {
             self.id = group.clone();
+            self.copied = None;
             self.read(cx);
         }
         true
@@ -99,6 +124,7 @@ impl Render for GroupInfo {
         let open = over_since(&group).is_none();
         panel
             .child(self.top(&group, open, cx))
+            .children(open.then(|| self.link(&group, cx)))
             .child(self.people(&group, cx))
     }
 }

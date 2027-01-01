@@ -1,8 +1,8 @@
-//! The upper part of a group's panel: what the group is called.
+//! The upper part of a group's panel: what the group is called, and the link to join it.
 
 use blank_protocol::whatsapp::Group;
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{Button, TextStyles, icons, sizes::CORNER_CONTROL};
 use gpui::{App, Context, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::{
@@ -89,5 +89,55 @@ impl GroupInfo {
             }))
             .children(refused.map(|words| why(words, cx).mt_0()))
             .children(edit)
+    }
+
+    /// The link to join, and what can be done with it. Meta makes it with the group.
+    pub(super) fn link(&self, group: &Group, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let link = group.link.clone();
+        let none = link.is_none();
+        let shown = link.clone().unwrap_or_default();
+        let shown = shown.trim_start_matches("https://").to_string();
+        let icon = match self.copied {
+            Some(_) => icons::CHECK,
+            None => icons::COPY,
+        };
+        let copy = Button::new("copy-link", "Copy the link")
+            .quiet()
+            .icon_only(icon)
+            .low(24.0)
+            .disabled(none)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.copy(link.as_deref().unwrap_or_default(), cx);
+            }));
+        let field = div()
+            .flex()
+            .items_center()
+            .h(px(30.0))
+            .pl(px(10.0))
+            .pr(px(3.0))
+            .border_1()
+            .border_color(colors.edge)
+            .rounded(px(CORNER_CONTROL))
+            .bg(colors.field)
+            .child(div().flex_1().min_w_0().truncate().child(shown))
+            .child(copy);
+        let place = Place::SendGroupLink {
+            group: self.id.clone(),
+        };
+        let send = self.frame.opens("send-link", "Send the link", place);
+        let send = div()
+            .flex()
+            .mt(px(8.0))
+            .child(send.plain().full().disabled(none));
+        let joining = match group.approved {
+            true => "You approve each person.",
+            false => "Anyone with the link can join.",
+        };
+        section(cx)
+            .child(heading("Link to join", None, cx))
+            .child(field)
+            .child(send)
+            .child(div().mt(px(8.0)).text_color(colors.soft).child(joining))
     }
 }
