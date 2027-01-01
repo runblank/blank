@@ -17,7 +17,7 @@ use crate::whatsapp::parts::{Dialog, FindKey, Notice, amount::count, list_count,
 
 impl TemplateChooser {
     /// The search field and the filters, and at the right how many there are.
-    fn bar(&self, cx: &App) -> Div {
+    fn bar(&self, cx: &mut Context<Self>) -> Div {
         let shown = self.pages.read(cx).is_shown();
         let all = self.active.filter(|_| !shown).zip(self.total);
         let words = all.map(|(active, total)| match self.is_plain(cx) {
@@ -33,7 +33,17 @@ impl TemplateChooser {
             .pl(px(20.0))
             .pr(px(20.0))
             .pb(px(8.0))
-            .child(self.find.clone())
+            .child(
+                // A search field without words leaves Enter to whoever holds it.
+                div()
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "enter" {
+                            cx.stop_propagation();
+                            this.key(FindKey::Enter, window, cx);
+                        }
+                    }))
+                    .child(self.find.clone()),
+            )
             .child(self.filters.clone())
             .children(words.map(|words| list_count(words, cx)))
     }
