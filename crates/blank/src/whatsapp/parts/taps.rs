@@ -12,7 +12,7 @@ pub fn tap_words(template: &Template) -> &'static str {
 }
 
 /// Whether a tap on the template opens a website or something of the shop.
-fn has_link(template: &Template) -> bool {
+pub fn has_link(template: &Template) -> bool {
     let mut buttons = template.buttons.iter();
     buttons.any(|button| button.kind == ButtonKind::Website)
         || matches!(

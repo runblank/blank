@@ -6,7 +6,7 @@ use std::rc::Rc;
 use blank_protocol::{
     call,
     whatsapp::{
-        Part, Reason, TemplateDay, TemplateFound, TemplateOf, TemplateResults as Results,
+        Compared, Part, Reason, TemplateDay, TemplateFound, TemplateOf, TemplateResults as Results,
         TemplateResultsOf, WhatsAppNews,
     },
 };
@@ -14,7 +14,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::{
     DayChart, PickChoice, Segmented, SegmentedEvent, TextStyles, icons, sizes::CORNER_CONTROL,
 };
-use blank_whatsapp::{Money, Template};
+use blank_whatsapp::{Header, Money, Template};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, Render, SharedString, Stateful,
     Subscription, Task, Window, div, prelude::*, px, svg,
@@ -22,14 +22,14 @@ use gpui::{
 
 use super::compared::compared;
 use crate::whatsapp::{
-    Frame, PlaceView, TemplateKey,
+    Frame, Place, PlaceView, TemplateKey, TemplateStart,
     chats::Files,
     links::one::read_shown_name,
     parts::{
         FormCell, Pictures,
         amount::{count, money, price, rough_cost},
         ask, form_page, form_section, phone_side,
-        taps::tap_words,
+        taps::{has_link, tap_words},
         template_phone,
         when::written_day,
         why_words,
@@ -44,6 +44,9 @@ const TIMES: [(u32, &str); 3] = [
     (90, "Last 90 days"),
 ];
 const MONTH: u32 = 30;
+
+/// A message longer than this is a long one.
+const LONG: usize = 160;
 
 /// One of the figures of a template.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -333,6 +336,51 @@ impl TemplateResults {
             .children(rows);
         cell.child(rows)
     }
+
+    /// What Meta suggests for a template that does worse than the best ones, with the way to
+    /// change it.
+    fn suggested(&self, compares: &Compared, template: &Template, cx: &App) -> Option<Div> {
+        let month = self.month.as_ref()?;
+        let delivered = Figure::Delivered.sum(&month.days).max(1) as f64;
+        let share = |figure: Figure| figure.sum(&month.days) as f64 * 100.0 / delivered;
+        let read = share(Figure::Read).round();
+        if read >= compares.read && share(Figure::Taps) >= compares.tapped {
+            return None;
+        }
+        let shows = matches!(
+            template.header,
+            Header::Image { .. } | Header::Video { .. } | Header::Gif { .. }
+        );
+        let can = [
+            (!shows, "Add a picture or a video at the top."),
+            (!has_link(template), "Add a button with a link."),
+            (
+                template.body.chars().count() > LONG,
+                "Make the message shorter.",
+            ),
+        ];
+        let can = can.into_iter().filter(|(can, _)| *can).take(2);
+        let can: Vec<Div> = can
+            .map(|(_, words)| div().line_height(px(19.0)).child(words))
+            .collect();
+        if can.is_empty() {
+            return None;
+        }
+        let start = TemplateStart::Edit(self.template.clone());
+        let edit = self.frame.opens(
+            "results-edit",
+            "Edit template",
+            Place::TemplateForm { start },
+        );
+        Some(
+            div()
+                .mt(px(10.0))
+                .text_color(cx.theme().colors.ink)
+                .child(div().mb(px(3.0)).text_button().child("Meta suggests"))
+                .children(can)
+                .child(div().flex().mt(px(9.0)).child(edit.plain())),
+        )
+    }
 }
 
 /// What messages cost, to the whole unit from ten on.
@@ -359,6 +407,7 @@ impl Render for TemplateResults {
             let others = month.compared.as_ref();
             let taps: SharedString = tap_words(template).into();
             compared(figures, taps, others, cx)
+                .children(others.and_then(|others| self.suggested(others, template, cx)))
         });
         let why = form_section(false, cx)
             .child(div().col_span(2).min_w_0().children(month))
