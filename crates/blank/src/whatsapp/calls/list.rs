@@ -7,7 +7,7 @@ use gpui::{
 
 use super::rows::{TIME, columns};
 use crate::whatsapp::{
-    Frame,
+    Frame, Place,
     parts::{Pages, PagesEvent, Table, TableEvent},
 };
 
@@ -42,10 +42,10 @@ impl CallList {
         });
         let heard = vec![
             cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.read(true, cx)),
-            cx.subscribe(&table, |this, _, event, cx| {
-                if let TableEvent::Ordered(_) = event {
-                    this.search(cx);
-                }
+            cx.subscribe(&table, |this, _, event, cx| match event {
+                TableEvent::Ordered(_) => this.search(cx),
+                TableEvent::Picked(row) => this.open_row(*row, cx),
+                _ => {}
             }),
         ];
         let mut this = Self {
@@ -59,6 +59,16 @@ impl CallList {
         };
         this.read(true, cx);
         this
+    }
+
+    /// Opens the chat that a call belongs to.
+    fn open_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        // Nothing stays marked for when somebody comes back.
+        self.table.update(cx, |table, cx| table.mark(None, cx));
+        if let Some(call) = self.rows.get(row) {
+            let chat = Some(call.chat.clone());
+            self.frame.open(Place::Chats { chat }, cx);
+        }
     }
 
     /// Takes the page that was read.
