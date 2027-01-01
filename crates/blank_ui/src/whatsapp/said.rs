@@ -7,6 +7,7 @@ use super::{
     bubble::{Bubble, button},
     cards::{card, cards},
     list::{address_sheet, list_sheet},
+    order::{order_sheet, payment},
     permission::{permission, permission_sheet},
     place::{contact, place, place_words},
     shop::{
@@ -61,6 +62,7 @@ impl Said {
                 header, sections, ..
             } => products_sheet(header, sections, brush),
             Content::ProductCards { products, .. } => product_sheet(products.get(card)?, brush),
+            Content::Payment(order) => order_sheet(order, brush),
             Content::Template(sent) => return template_sheet(sent, card, brush),
             _ => return None,
         })
@@ -183,6 +185,10 @@ fn message(content: &Content, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
             product,
             ..
         } => return vec![catalog(product.as_ref(), text, footer, brush)],
+        Content::Payment(order) => {
+            let (text, footer) = (&order.text, &order.footer);
+            return vec![payment(order, &Header::None, text, footer, brush)];
+        }
         Content::Template(sent) => return template(sent, brush, cx),
         _ => return Vec::new(),
     };

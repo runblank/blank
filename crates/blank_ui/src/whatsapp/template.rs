@@ -7,6 +7,7 @@ use super::{
     bubble::{Bubble, button, words},
     cards::{button_icon, card, cards},
     colors,
+    order::{order_sheet, payment},
     permission::{permission, permission_sheet},
     phone::icon,
     said::top,
@@ -73,6 +74,28 @@ pub(super) fn template(sent: &SentTemplate, brush: &Brush, cx: &mut App) -> Vec<
         Some(SentSpecial::ProductCards { products, label }) => {
             product_cards(products, label.as_deref(), &sent.body, brush, cx)
         }
+        // A marketing message sells right away, any other shows the order first.
+        Some(SentSpecial::Payment(order)) if sent.category != Category::Marketing => {
+            vec![payment(
+                order,
+                &sent.header,
+                &sent.body,
+                &sent.footer,
+                brush,
+            )]
+        }
+        Some(SentSpecial::Payment(_)) => {
+            let buy = brush.opens(0, button(None, "Buy now", brush.zoom));
+            let bubble = top(bubble, &sent.header, brush)
+                .text(&text)
+                .footer(&sent.footer)
+                .button(buy);
+            let bubble = sent.buttons.iter().fold(bubble, |bubble, one| {
+                let icon = button_icon(one.kind);
+                bubble.button(button(Some(icon), &one.text, brush.zoom))
+            });
+            vec![bubble.draw()]
+        }
         _ => plain(sent, brush, cx),
     }
 }
@@ -138,6 +161,7 @@ pub(super) fn template_sheet(
         Some(SentSpecial::ProductCards { products, .. }) => {
             product_sheet(products.get(card)?, brush)
         }
+        Some(SentSpecial::Payment(order)) => order_sheet(order, brush),
         None if asks_to_call(sent) => permission_sheet(brush),
         None => sent
             .buttons

@@ -9,6 +9,7 @@ mod cards;
 mod colors;
 mod formatted;
 mod list;
+mod order;
 mod permission;
 mod phone;
 mod place;
