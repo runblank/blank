@@ -227,7 +227,7 @@ impl ProductsField {
         }
         let many = (self.of == ProductsOf::Cards).then_some(Many {
             least: FEWEST_CARDS,
-            most: MOST_CARDS,
+            most: Some(MOST_CARDS),
         });
         let chosen = self.products().cloned().collect();
         self.picker.update(cx, |picker, cx| {

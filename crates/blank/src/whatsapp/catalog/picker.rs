@@ -45,7 +45,8 @@ pub struct ProductsChosen(pub Vec<Product>);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Many {
     pub least: usize,
-    pub most: usize,
+    /// Missing when there is no end to it.
+    pub most: Option<usize>,
 }
 
 /// The products to choose from. Put it beside its button, in a box that is `relative()`, and
@@ -191,7 +192,8 @@ impl ProductPicker {
     }
 
     fn can_take(&self, product: &ProductLine) -> bool {
-        let full = self.many.is_some_and(|it| self.chosen.len() >= it.most);
+        let most = self.many.and_then(|many| many.most);
+        let full = most.is_some_and(|most| self.chosen.len() >= most);
         can_sell(product) && (!full || self.is_chosen(product))
     }
 
@@ -317,6 +319,10 @@ impl ProductPicker {
     fn footer(&self, many: Many, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let chosen = self.chosen.len();
+        let words = match many.most {
+            Some(most) => format!("{chosen} of {most}"),
+            None => chosen.to_string(),
+        };
         div()
             .flex()
             .flex_none()
@@ -328,12 +334,7 @@ impl ProductPicker {
             .pl(px(9.0))
             .border_t_1()
             .border_color(colors.line)
-            .child(
-                div()
-                    .flex_1()
-                    .text_color(colors.soft)
-                    .child(format!("{chosen} of {}", many.most)),
-            )
+            .child(div().flex_1().text_color(colors.soft).child(words))
             .child(
                 Button::new("products-chosen", "Done")
                     .disabled(chosen < many.least)

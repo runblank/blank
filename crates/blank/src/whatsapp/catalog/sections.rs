@@ -152,7 +152,7 @@ impl SectionsWindow {
         let others = self.count() - chosen.len();
         let many = Many {
             least: 1,
-            most: MOST_PRODUCTS.saturating_sub(others),
+            most: Some(MOST_PRODUCTS.saturating_sub(others)),
         };
         if let Some((_, picker, _)) = &self.picker {
             picker.update(cx, |picker, cx| {

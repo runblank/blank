@@ -125,14 +125,14 @@ impl SayDialog {
         match &self.written.content {
             Content::ProductCards { .. } => Some(Many {
                 least: FEWEST_CARDS,
-                most: MOST_CARDS,
+                most: Some(MOST_CARDS),
             }),
             Content::Products { .. } => {
                 let here = self.written.products(at).map_or(0, |it| it.len());
                 let others = self.products_in_all() - here;
                 Some(Many {
                     least: 1,
-                    most: MOST_PRODUCTS.saturating_sub(others),
+                    most: Some(MOST_PRODUCTS.saturating_sub(others)),
                 })
             }
             _ => None,
