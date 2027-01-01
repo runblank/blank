@@ -47,7 +47,6 @@ mod meta;
 mod news;
 mod offers;
 pub(crate) mod outbox;
-#[allow(dead_code)]
 mod pages;
 mod parts;
 pub(crate) mod payments;
@@ -106,6 +105,7 @@ pub(crate) struct WhatsApp {
     sent: send::Sent,
     syncing: send::Syncing,
     typing: send::Typing,
+    pages: pages::Pages,
     calls: calls::Calls,
     payments: payments::look::Looking,
     payment_accounts: payments::accounts::Accounts,
@@ -144,6 +144,7 @@ impl WhatsApp {
             sent: send::Sent::default(),
             syncing: send::Syncing::default(),
             typing: send::Typing::default(),
+            pages: pages::Pages::default(),
             calls: calls::Calls::default(),
             payments: payments::look::Looking::default(),
             payment_accounts: payments::accounts::Accounts::default(),

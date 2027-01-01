@@ -16,6 +16,12 @@ const MOST_IN_FLOW: usize = 300 * 1000;
 /// The shortest side that Meta takes of a product's picture.
 const SHORTEST_IN_CATALOG: u32 = 500;
 
+/// How long and high the picture on the card of a web page is, for a fine screen.
+const ON_CARD: u32 = 192;
+
+/// The most dots of a picture on the web that is opened for that.
+const MOST_DOTS: u64 = 40_000_000;
+
 /// How long the longer side stays when a photo has to get smaller, the largest first. WhatsApp
 /// shows none larger than the first.
 const SIDES: [u32; 5] = [4096, 2560, 1600, 1080, 640];
@@ -68,6 +74,31 @@ pub(super) fn fit_in_catalog(bytes: Vec<u8>) -> Option<Vec<u8>> {
     }
     let mut written = Vec::new();
     on_white(&larger)
+        .write_with_encoder(JpegEncoder::new_with_quality(&mut written, QUALITY))
+        .ok()?;
+    Some(written)
+}
+
+/// The middle of a picture from the web, small and always written anew as a JPG.
+pub(super) fn fit_on_card(bytes: &[u8]) -> Option<Vec<u8>> {
+    let format = image::guess_format(bytes).ok()?;
+    if !matches!(
+        format,
+        ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP
+    ) {
+        return None;
+    }
+    let mut decoder = reader(bytes, format).into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > MOST_DOTS {
+        return None;
+    }
+    let held = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut picture = DynamicImage::from_decoder(decoder).ok()?;
+    picture.apply_orientation(held);
+    let small = picture.resize_to_fill(ON_CARD, ON_CARD, FilterType::Triangle);
+    let mut written = Vec::new();
+    on_white(&small)
         .write_with_encoder(JpegEncoder::new_with_quality(&mut written, QUALITY))
         .ok()?;
     Some(written)

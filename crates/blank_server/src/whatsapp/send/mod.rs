@@ -13,6 +13,7 @@ use super::{
     meta::{Meta, MetaError, MetaNo},
     news,
     outbox::Went,
+    pages,
 };
 use crate::shared::{Shared, unix_secs};
 
@@ -167,6 +168,11 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
     let kept = kept.await?;
     if let Some(row) = kept.filter(|row| row.meta_id.is_some()) {
         calls::asked(&db, &row).await?;
+        // What is written after the 24 hours goes out without a card.
+        let open = going.chat.can_write_until.is_some_and(|until| until > now);
+        if row.kind == "text" && (going.chat.is_group || open) {
+            pages::went_out(shared, &row);
+        }
     }
     let parts = [Part::Messages, Part::Chats];
     news::changed(shared, &parts, Some(&going.chat.id));
