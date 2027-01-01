@@ -1,5 +1,6 @@
 //! Making and changing a campaign.
 
+mod about;
 pub mod audience;
 pub mod chosen;
 pub mod columns;
@@ -9,17 +10,70 @@ pub mod value_field;
 pub mod values;
 pub mod written;
 
-use blank_protocol::whatsapp::Number;
-use gpui::{App, Context, Empty, IntoElement, Render, Window};
+use blank_protocol::{
+    Nothing, call,
+    whatsapp::{Number, Part, WhatsAppNews},
+};
+use gpui::{App, Context, IntoElement, Render, Subscription, Task, Window, div, prelude::*};
 
-use crate::whatsapp::{CampaignStart, Frame, PlaceView};
+use self::{about::AboutFields, written::Written};
+use crate::whatsapp::{
+    CampaignStart, Frame, PlaceView,
+    parts::{ask, form_page, phone, phone_side},
+    template_form::beside::business_name,
+};
 
 /// The form of a campaign.
-pub struct CampaignForm;
+///
+/// Every change goes into `written` first. What the fields, the phone and the buttons show
+/// follows from it.
+pub struct CampaignForm {
+    frame: Frame,
+    written: Written,
+    /// The name customers see, over the message on the phone.
+    business: String,
+    account_read: Option<Task<()>>,
+    /// The fields need a window, so they are made when they are first drawn.
+    about: Option<AboutFields>,
+    _heard: Vec<Subscription>,
+}
 
 impl CampaignForm {
-    pub fn new(_start: CampaignStart, _frame: Frame, _cx: &mut Context<Self>) -> Self {
-        Self
+    pub fn new(_start: CampaignStart, frame: Frame, cx: &mut Context<Self>) -> Self {
+        let store = frame.store().cloned();
+        let mut heard = Vec::new();
+        // The numbers.
+        heard.extend(store.map(|store| cx.observe(&store, |_, _, cx| cx.notify())));
+        let written = Written {
+            from: first_number(&frame, cx),
+            ..Written::default()
+        };
+        let mut this = Self {
+            frame,
+            written,
+            business: String::new(),
+            account_read: None,
+            about: None,
+            _heard: heard,
+        };
+        this.read_business(cx);
+        this
+    }
+
+    fn read_business(&mut self, cx: &mut Context<Self>) {
+        let asked =
+            ask::<call::WhatsAppAccount, _>(&self.frame, Nothing {}, cx, |this, account, cx| {
+                if let Some(account) = account {
+                    this.business = business_name(&account);
+                    cx.notify();
+                }
+            });
+        self.account_read = asked;
+    }
+
+    /// Somebody changed the campaign: shows it.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
     }
 }
 
@@ -36,10 +90,29 @@ fn first_number(frame: &Frame, cx: &App) -> String {
     first.map_or_else(String::new, |number| number.name.clone())
 }
 
-impl PlaceView for CampaignForm {}
+impl PlaceView for CampaignForm {
+    fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        if news.parts.contains(&Part::Number) {
+            self.read_business(cx);
+        }
+    }
+}
 
 impl Render for CampaignForm {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        Empty
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.written.from.is_empty() {
+            // The numbers came after the form was opened.
+            self.written.from = first_number(&self.frame, cx);
+        }
+        let about = self.about(window, cx);
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(form_page().child(about))
+            .child(phone_side(
+                phone("campaign-phone", self.business.clone()),
+                cx,
+            ))
     }
 }
