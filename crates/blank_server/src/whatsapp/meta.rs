@@ -232,6 +232,22 @@ impl<'a> Meta<'a> {
         self.answer(asked).await
     }
 
+    /// How the payment of an order stands. An account can be called anything, so its name goes
+    /// into the address as one piece.
+    pub(super) async fn payment(
+        &self,
+        number: &str,
+        account: &str,
+        order: &str,
+    ) -> Result<Value, MetaError> {
+        let mut url = self.url(number)?;
+        url.path_segments_mut()
+            .map_err(|()| MetaError::NotReached)?
+            .extend(["payments", account, order]);
+        self.answer(self.http.get(url).bearer_auth(&self.key.token))
+            .await
+    }
+
     /// Hands a file over and gives Meta's word for it, for the photo of a profile and the
     /// samples of templates.
     pub(super) async fn hand_over(

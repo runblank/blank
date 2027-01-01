@@ -4,13 +4,19 @@
 
 use std::{sync::Arc, time::Duration};
 
-use blank_db::{Database, WhatsAppBy, WhatsAppPayment, WhatsAppPaymentAccount};
-use blank_whatsapp::BY_UPI;
+use blank_db::{Database, WhatsAppBy, WhatsAppNumber, WhatsAppPayment, WhatsAppPaymentAccount};
+use blank_whatsapp::{BY_UPI, PaymentAtMeta};
 use futures_util::{StreamExt, stream};
 use tokio::sync::Notify;
 
-use super::{goes_on::goes_on, stands::alone};
-use crate::shared::{Shared, unix_secs};
+use super::{
+    goes_on::goes_on,
+    stands::{Answer, alone},
+};
+use crate::{
+    shared::{Shared, unix_secs},
+    whatsapp::meta::{Meta, MetaError},
+};
 
 /// How many payments are looked at together, and how many of them at the same time.
 const TOGETHER: u32 = 40;
@@ -24,6 +30,9 @@ const REST: Duration = Duration::from_secs(60);
 
 /// How long until the payments are read again after the database had trouble.
 const AFTER_TROUBLE: Duration = Duration::from_secs(5);
+
+/// Meta's number for a question about something it doesn't have.
+const NOT_KNOWN: i64 = 100;
 
 /// Wakes the one that looks.
 #[derive(Default)]
@@ -57,17 +66,30 @@ async fn round(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<Duration> 
             let next = next.map(|next| Duration::from_secs(u64::from(next.max(1))));
             return Ok(next.unwrap_or(REST).min(REST));
         }
-        let looks = stream::iter(due).for_each_concurrent(AT_ONCE, async |payment| {
-            if let Err(error) = look(shared, db, payment).await {
-                tracing::warn!(reason = %error.root_cause(), "a payment was not looked at");
+        let looks = stream::iter(due).map(|payment| look(shared, db, payment));
+        let mut looks = looks.buffer_unordered(AT_ONCE);
+        let mut reached = true;
+        while let Some(looked) = looks.next().await {
+            match looked {
+                Ok(there) => reached &= there,
+                Err(error) => {
+                    tracing::warn!(reason = %error.root_cause(), "a payment was not looked at");
+                }
             }
-        });
-        looks.await;
+        }
+        if !reached {
+            return Ok(REST);
+        }
     }
 }
 
-/// Looks at one payment, and keeps what came of it.
-async fn look(shared: &Arc<Shared>, db: &Database, payment: WhatsAppPayment) -> anyhow::Result<()> {
+/// Asks Meta how one payment stands, and keeps what came of it. Gives whether Meta was there to
+/// be asked.
+async fn look(
+    shared: &Arc<Shared>,
+    db: &Database,
+    payment: WhatsAppPayment,
+) -> anyhow::Result<bool> {
     let by = WhatsAppBy::Blank;
     let account = match &payment.through {
         Some(name) => {
@@ -76,15 +98,53 @@ async fn look(shared: &Arc<Shared>, db: &Database, payment: WhatsAppPayment) -> 
         }
         None => None,
     };
-    let account = account.filter(|account| account.through != BY_UPI);
-    if account.is_some() {
-        return Ok(());
-    }
-    let (taken_until, by_upi) = (payment.ask_at, payment.through.is_some());
-    let change = move |payment: &mut WhatsAppPayment| {
-        if payment.ask_at == taken_until {
-            alone(payment, by_upi, unix_secs() as i64);
-        }
+    let taken_until = payment.ask_at;
+    let order = payment.order_number.clone();
+    let Some(account) = account.filter(|account| account.through != BY_UPI) else {
+        let by_upi = payment.through.is_some();
+        let change = move |payment: &mut WhatsAppPayment| {
+            if payment.ask_at == taken_until {
+                alone(payment, by_upi, unix_secs() as i64);
+            }
+        };
+        goes_on(shared, db, &order, change).await?;
+        return Ok(true);
     };
-    goes_on(shared, db, &payment.order_number, change).await
+    let Some(answer) = ask(shared, db, &payment, &account.name).await? else {
+        return Ok(false);
+    };
+    goes_on(shared, db, &order, move |payment| {
+        // More may have happened while Meta was asked. Then it is due once more.
+        let due = payment.ask_at.filter(|_| payment.ask_at != taken_until);
+        answer.settle(payment, unix_secs() as i64);
+        payment.ask_at = due.or(payment.ask_at);
+    })
+    .await?;
+    Ok(true)
+}
+
+/// What Meta says about a payment, or nothing when it can't be reached.
+async fn ask(
+    shared: &Shared,
+    db: &Database,
+    payment: &WhatsAppPayment,
+    account: &str,
+) -> anyhow::Result<Option<Answer>> {
+    let number = db.whatsapp_row::<WhatsAppNumber>(WhatsAppBy::Blank, &[&payment.number]);
+    let number = number.await?.unwrap_or_default();
+    let (Some(of), Some(number)) = (&number.account_id, &number.meta_id) else {
+        return Ok(Some(Answer::None));
+    };
+    let said = match Meta::of(shared, of) {
+        Ok(meta) => meta.payment(number, account, &payment.reference).await,
+        Err(error) => Err(error),
+    };
+    Ok(Some(match said {
+        Ok(said) => {
+            PaymentAtMeta::read(&said, &payment.reference).map_or(Answer::None, Answer::Stands)
+        }
+        Err(MetaError::No(no)) if no.number == NOT_KNOWN => Answer::Unknown,
+        Err(MetaError::No(_) | MetaError::NoKey) => Answer::None,
+        Err(MetaError::NotReached | MetaError::NoAnswer) => return Ok(None),
+    }))
 }
