@@ -3,11 +3,16 @@
 use blank_theme::ActiveTheme;
 use blank_ui::Button;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Render, Stateful, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, KeyDownEvent, Render, Stateful, Window, div, prelude::*,
+    px,
 };
 
-use super::{ChooserEvent, TemplateChooser, row::template_row};
-use crate::whatsapp::parts::Dialog;
+use super::{
+    ChooserEvent, TemplateChooser,
+    keys::{is, named},
+    row::template_row,
+};
+use crate::whatsapp::parts::{Dialog, FindKey};
 
 impl TemplateChooser {
     /// The search field and the filters.
@@ -25,12 +30,22 @@ impl TemplateChooser {
             .child(self.filters.clone())
     }
 
-    fn list(&self, cx: &App) -> Stateful<Div> {
+    fn list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = cx.theme().colors;
-        let search = self.find.read(cx).words(cx);
+        let search = self.find.read(cx).words(cx).to_string();
         let mut lines: Vec<AnyElement> = Vec::new();
         for line in &self.rows {
-            let row = template_row(line, search, cx);
+            let template = named(line);
+            let chosen = self.chosen.as_ref().is_some_and(|chosen| is(line, chosen));
+            let row = template_row(line, &search, cx)
+                .id(lines.len())
+                .cursor_pointer()
+                .when(chosen, |row| row.bg(colors.pick))
+                .when(!chosen, |row| row.hover(move |row| row.bg(colors.hover)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    window.focus(&this.list_focus, cx);
+                    this.choose(template.clone(), window, cx);
+                }));
             lines.push(row.into_any_element());
         }
         if self.total == Some(0) {
@@ -39,12 +54,23 @@ impl TemplateChooser {
         }
         div()
             .id("templates")
+            .track_focus(&self.list_focus)
             .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = match event.keystroke.key.as_str() {
+                    "up" => FindKey::Up,
+                    "down" => FindKey::Down,
+                    "enter" => FindKey::Enter,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                this.key(key, window, cx);
+            }))
             .children(lines)
     }
 }
@@ -53,6 +79,7 @@ impl Render for TemplateChooser {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chooser = cx.entity();
         let close = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ChooserEvent::Closed));
+        let take = cx.listener(|this, _: &ClickEvent, _, cx| this.take(cx));
         Dialog::new("Choose a template", &self.focus, move |_, cx| {
             chooser.update(cx, |_, cx| cx.emit(ChooserEvent::Closed));
         })
@@ -71,6 +98,11 @@ impl Render for TemplateChooser {
             Button::new("chooser-cancel", "Cancel")
                 .plain()
                 .on_click(close),
+        )
+        .footer(
+            Button::new("chooser-take", "Use template")
+                .disabled(!self.is_ready())
+                .on_click(take),
         )
     }
 }

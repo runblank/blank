@@ -2,6 +2,7 @@
 //! template that is chosen, and how it will look on a phone.
 
 mod draw;
+mod keys;
 mod reading;
 mod row;
 mod slots;
@@ -10,7 +11,8 @@ mod source;
 use std::rc::Rc;
 
 use blank_core::Filter as Asked;
-use blank_protocol::whatsapp::TemplateLine;
+use blank_protocol::whatsapp::{TemplateLine, TemplateOf};
+use blank_whatsapp::Template;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Task,
     Window, prelude::*,
@@ -26,13 +28,23 @@ pub use source::{Reading, TemplateSource};
 pub struct ChooseFor {
     /// What a template has to be besides active. Nothing says that others were left out.
     pub only: Vec<Asked>,
+    /// The template that is chosen at first. Without one it is the first of the list.
+    pub chosen: Option<TemplateOf>,
 }
 
 /// What a [`TemplateChooser`] tells its owner.
 #[derive(Clone)]
 pub enum ChooserEvent {
+    /// A template was taken. Close the chooser.
+    Taken(Box<TakenTemplate>),
     /// It was closed without a template.
     Closed,
+}
+
+/// The template that was taken.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TakenTemplate {
+    pub template: Template,
 }
 
 /// The dialog "Choose a template". It reads the templates by itself.
@@ -40,14 +52,21 @@ pub struct TemplateChooser {
     source: Rc<dyn TemplateSource>,
     why: ChooseFor,
     focus: FocusHandle,
+    list_focus: FocusHandle,
     find: Entity<FindField>,
     filters: Entity<FilterRow>,
     pages: Entity<Pages>,
     rows: Vec<TemplateLine>,
     /// How many the search and the filters leave. `None` until the first page is there.
     total: Option<u64>,
+    chosen: Option<TemplateOf>,
+    /// The chosen template as a whole, or the one before it until it is read.
+    open: Option<Template>,
+    /// The next page was reached with the keys: whether its first row is chosen, or its last.
+    toward: Option<bool>,
     scroll: ScrollHandle,
     list_read: Option<Task<()>>,
+    template_read: Option<Task<()>>,
     values_read: Option<Task<()>>,
     _heard: Vec<Subscription>,
 }
@@ -63,10 +82,9 @@ impl TemplateChooser {
         let filters = cx.new(|cx| FilterRow::new(filters_offered(), cx));
         let pages = cx.new(|_| Pages::narrow());
         let heard = vec![
-            cx.subscribe_in(&find, window, |this, _, event, window, cx| {
-                if *event == FindEvent::Changed {
-                    this.search(window, cx);
-                }
+            cx.subscribe_in(&find, window, |this, _, event, window, cx| match event {
+                FindEvent::Changed => this.search(window, cx),
+                FindEvent::Key(key) => this.key(*key, window, cx),
             }),
             cx.subscribe_in(&filters, window, |this, _, event, window, cx| match event {
                 FilterEvent::Opened(key) => this.read_values(key, cx),
@@ -80,18 +98,31 @@ impl TemplateChooser {
             source: Rc::new(source),
             why,
             focus: cx.focus_handle(),
+            list_focus: cx.focus_handle(),
             find,
             filters,
             pages,
             rows: Vec::new(),
             total: None,
+            chosen: None,
+            open: None,
+            toward: None,
             scroll: ScrollHandle::new(),
             list_read: None,
+            template_read: None,
             values_read: None,
             _heard: heard,
         };
+        if let Some(chosen) = this.why.chosen.clone() {
+            this.choose(chosen, window, cx);
+        }
         this.read_page(window, cx);
         this
+    }
+
+    /// Whether nothing narrows the list.
+    fn is_plain(&self, cx: &App) -> bool {
+        self.find.read(cx).words(cx).is_empty() && self.filters.read(cx).is_empty()
     }
 }
 

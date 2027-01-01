@@ -1,10 +1,13 @@
 //! What a chooser reads, and when.
 
 use blank_core::{Filter, ListQuery};
-use blank_protocol::whatsapp::{ListName, TemplatePage};
+use blank_protocol::whatsapp::{ListName, TemplateOf, TemplatePage};
 use gpui::{Context, SharedString, Window};
 
-use super::TemplateChooser;
+use super::{
+    TemplateChooser,
+    keys::{is, named},
+};
 use crate::whatsapp::parts::{list_asked, query_asked, values_asked, values_offered};
 
 impl TemplateChooser {
@@ -30,6 +33,7 @@ impl TemplateChooser {
 
     /// Reads the first page of what is searched and filtered now.
     pub(super) fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toward = None;
         self.pages.update(cx, |pages, cx| pages.restart(cx));
         self.read_page(window, cx);
     }
@@ -62,7 +66,54 @@ impl TemplateChooser {
         self.rows = page.list.rows;
         self.total = Some(total);
         self.scroll.scroll_to_item(0);
+        self.choose_from_page(window, cx);
         cx.notify();
+    }
+
+    /// Chooses a row of the page that came, unless the template chosen before stays. That one
+    /// stays while the whole list is shown, also when it is on another page. A search leaves
+    /// it only when it is found.
+    fn choose_from_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(last) = self.rows.len().checked_sub(1) else {
+            self.chosen = None;
+            self.open = None;
+            self.template_read = None;
+            return;
+        };
+        let stays = self.chosen.as_ref().is_some_and(|chosen| {
+            self.is_plain(cx) || self.rows.iter().any(|line| is(line, chosen))
+        });
+        let at = match self.toward.take() {
+            Some(true) => 0,
+            Some(false) => last,
+            None if stays => return,
+            None => 0,
+        };
+        self.scroll.scroll_to_item(at);
+        self.choose(named(&self.rows[at]), window, cx);
+    }
+
+    /// Reads the whole of one template. The one before it stays until this one is there.
+    pub(super) fn read_template(
+        &mut self,
+        template: TemplateOf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let read = self.source.template(template, cx);
+        self.template_read = read.map(|read| {
+            cx.spawn_in(window, async move |this, cx| {
+                let found = read.await;
+                this.update_in(cx, |this, _, cx| match found {
+                    Ok(found) => {
+                        this.open = found.map(|found| found.template);
+                        cx.notify();
+                    }
+                    Err(_) => tracing::warn!("a template could not be read"),
+                })
+                .ok();
+            })
+        });
     }
 
     /// Reads the values the filter `key` offers.
