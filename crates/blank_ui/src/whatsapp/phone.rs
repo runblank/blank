@@ -11,7 +11,7 @@ use super::{
     Said, Words,
     brush::{Brush, Pictures},
     colors,
-    flow::flow_screen,
+    flow::{flow_screen, response_sent},
     touched::Touched,
     zoom::{PHONE_HEIGHT, Zoom},
 };
@@ -199,6 +199,9 @@ impl Phone {
         for (message, one) in self.said.iter().enumerate() {
             brush.message = message;
             said.extend(one.draw(&brush, cx));
+        }
+        if brush.touched.read(cx).answered {
+            said.push(response_sent(&brush));
         }
         div()
             .relative()

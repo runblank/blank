@@ -166,3 +166,8 @@ pub(super) fn pin() -> Hsla {
 pub(super) fn answer() -> Hsla {
     rgb(0x5c6674).into()
 }
+
+/// The ground of a message from the person who holds the phone.
+pub(super) fn mine() -> Hsla {
+    rgb(0xd9fdd3).into()
+}

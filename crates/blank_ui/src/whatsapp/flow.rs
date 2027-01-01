@@ -6,7 +6,7 @@ use gpui::{
 
 use super::{
     brush::Brush,
-    bubble::button,
+    bubble::{Bubble, button},
     colors,
     phone::icon,
     sheet::{green_button, ring},
@@ -153,6 +153,10 @@ fn foot(flow: &Flow, at: usize, brush: &Brush, cx: &App) -> Div {
     let button = if ready {
         brush
             .taps("flow-button", button, move |_, cx| {
+                if last {
+                    goes.touched
+                        .update(cx, |touched, _| touched.answered = true);
+                }
                 goes.go_to((!last).then_some(at + 1), cx);
             })
             .into_any_element()
@@ -593,4 +597,23 @@ fn files(part: &FlowPart, place: Place, brush: &Brush, cx: &App) -> Div {
         add,
         move |_, cx| gives.give(place, Answer::Files(next), cx),
     ))
+}
+
+/// The person's own message after they sent a flow.
+pub(super) fn response_sent(brush: &Brush) -> AnyElement {
+    let zoom = brush.zoom;
+    Bubble::new(zoom)
+        .mine()
+        .part(
+            div()
+                .flex()
+                .items_center()
+                .gap(zoom.px(6.0))
+                .pt(zoom.px(7.0))
+                .px(zoom.px(9.0))
+                .font_weight(FontWeight::BOLD)
+                .child(icon(icons::CHECK, 15.0, colors::go(), zoom))
+                .child("Response sent"),
+        )
+        .draw()
 }

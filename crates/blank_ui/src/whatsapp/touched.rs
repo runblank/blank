@@ -40,6 +40,8 @@ pub(super) struct Touched {
     cards: HashMap<usize, ScrollHandle>,
     /// The screen of the flow that is open.
     pub(super) screen: Option<usize>,
+    /// The flow was sent to the business.
+    pub(super) answered: bool,
     answers: HashMap<Place, Answer>,
     fields: HashMap<Place, (Field, Subscription)>,
 }
@@ -52,6 +54,7 @@ impl Touched {
             self.open = None;
             self.chosen.clear();
             self.screen = None;
+            self.answered = false;
             self.answers.clear();
             self.fields.clear();
         }

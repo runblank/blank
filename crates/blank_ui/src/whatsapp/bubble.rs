@@ -23,6 +23,8 @@ pub(super) struct Bubble {
     wide: bool,
     /// One card among others: narrower, and without a time and a corner that points.
     card: bool,
+    /// From the person who holds the phone.
+    mine: bool,
     /// Without the time under its words.
     timeless: bool,
     /// How much lower than others it stands.
@@ -39,6 +41,7 @@ impl Bubble {
             zoom,
             wide: false,
             card: false,
+            mine: false,
             timeless: false,
             lower: 0.0,
             titled: false,
@@ -57,6 +60,12 @@ impl Bubble {
     pub(super) fn card(mut self) -> Self {
         self.card = true;
         self.timeless = true;
+        self
+    }
+
+    /// From the person who holds the phone: green, and at the right.
+    pub(super) fn mine(mut self) -> Self {
+        self.mine = true;
         self
     }
 
@@ -142,6 +151,7 @@ impl Bubble {
             .flex_col()
             .mt(zoom.px(self.lower))
             .map(|bubble| match (self.card, self.wide) {
+                _ if self.mine => bubble.self_end(),
                 (true, _) => bubble.w(zoom.px(CARD)),
                 (false, true) => bubble.ml(zoom.px(6.0)).w(zoom.px(WIDE)),
                 (false, false) => bubble
@@ -149,15 +159,20 @@ impl Bubble {
                     .min_w(zoom.px(120.0))
                     .max_w(zoom.px(WIDE)),
             })
-            .rounded_tr(zoom.px(9.0))
             .rounded_b(zoom.px(9.0))
-            .bg(colors::paper())
+            .map(|bubble| {
+                if self.mine {
+                    bubble.rounded_tl(zoom.px(9.0)).bg(colors::mine())
+                } else {
+                    bubble.rounded_tr(zoom.px(9.0)).bg(colors::paper())
+                }
+            })
             .shadow(vec![
                 BoxShadow::new(px(0.0), zoom.px(1.0), colors::shade()).blur_radius(zoom.px(1.0)),
             ])
             .text_size(zoom.px(13.5))
             .line_height(zoom.px(18.5))
-            .when(!self.card, |bubble| {
+            .when(!self.card && !self.mine, |bubble| {
                 bubble.child(
                     svg()
                         .data(TAIL)
