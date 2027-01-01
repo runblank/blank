@@ -1,5 +1,5 @@
 //! Where the words of each field stand in a template. A field is known by the name that the
-//! rules have for it, such as `name`.
+//! rules have for it, such as `body`.
 
 use blank_whatsapp::Template;
 
@@ -7,6 +7,7 @@ use blank_whatsapp::Template;
 pub fn read(template: &Template, at: &str) -> Option<String> {
     let words = match at {
         "name" => &template.name,
+        "body" => &template.body,
         _ => return None,
     };
     Some(words.clone())
@@ -16,6 +17,7 @@ pub fn read(template: &Template, at: &str) -> Option<String> {
 pub fn write(template: &mut Template, at: &str, words: String) {
     let field = match at {
         "name" => &mut template.name,
+        "body" => &mut template.body,
         _ => return,
     };
     *field = words;

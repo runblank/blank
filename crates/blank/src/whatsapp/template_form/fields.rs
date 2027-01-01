@@ -8,18 +8,20 @@ use super::{
     TemplateForm,
     words::{read, write},
 };
-use crate::whatsapp::parts::{FormCell, FormFieldEvent, FormText};
+use crate::whatsapp::parts::{FormArea, FormCell, FormFieldEvent, FormText};
 
 /// A field for words.
 #[derive(Clone)]
 pub enum Field {
     Line(Entity<FormText>),
+    Area(Entity<FormArea>),
 }
 
 impl Field {
     fn text(&self, cx: &App) -> String {
         match self {
             Self::Line(line) => line.read(cx).text(cx).to_string(),
+            Self::Area(area) => area.read(cx).text(cx).to_string(),
         }
     }
 
@@ -32,6 +34,12 @@ impl Field {
                     line.set_text(words, cx);
                 }
                 line.set_bad(bad, cx);
+            }),
+            Self::Area(area) => area.update(cx, |area, cx| {
+                if !same {
+                    area.set_text(words, cx);
+                }
+                area.set_bad(bad, cx);
             }),
         }
     }
@@ -74,8 +82,10 @@ impl TemplateForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<FormText> {
-        let known = self.fields.get(at);
-        let known = known.map(|(Field::Line(line), _)| line.clone());
+        let known = self.fields.get(at).and_then(|(field, _)| match field {
+            Field::Line(line) => Some(line.clone()),
+            Field::Area(_) => None,
+        });
         let line = known.unwrap_or_else(|| {
             let line = cx.new(|cx| make(window, cx));
             let name = at.to_string();
@@ -88,6 +98,32 @@ impl TemplateForm {
         });
         self.show_field(at, cx);
         line
+    }
+
+    /// The field of several lines for the words at `at`, made by `make` when it is new.
+    pub(super) fn area(
+        &mut self,
+        at: &str,
+        make: impl FnOnce(&mut Window, &mut Context<FormArea>) -> FormArea,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FormArea> {
+        let known = self.fields.get(at).and_then(|(field, _)| match field {
+            Field::Area(area) => Some(area.clone()),
+            Field::Line(_) => None,
+        });
+        let area = known.unwrap_or_else(|| {
+            let area = cx.new(|cx| make(window, cx));
+            let name = at.to_string();
+            let heard = cx.subscribe(&area, move |this, _, event, cx| {
+                this.field_said(&name, *event, cx);
+            });
+            let field = Field::Area(area.clone());
+            self.fields.insert(at.to_string(), (field, heard));
+            area
+        });
+        self.show_field(at, cx);
+        area
     }
 
     fn show_field(&self, at: &str, cx: &mut Context<Self>) {

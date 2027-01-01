@@ -5,6 +5,7 @@ mod asking;
 mod beside;
 mod fields;
 pub mod library;
+mod message;
 pub mod ready;
 mod special;
 pub mod use_ready;
@@ -139,11 +140,20 @@ impl PlaceView for TemplateForm {
 impl Render for TemplateForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let about = self.about(window, cx);
+        let rest = match self.template.category {
+            Category::Authentication => Vec::new(),
+            _ => vec![self.message(window, cx)],
+        };
         div()
             .flex()
             .flex_1()
             .min_h_0()
-            .child(form_page().child(about).children(self.special(window, cx)))
+            .child(
+                form_page()
+                    .child(about)
+                    .children(rest)
+                    .children(self.special(window, cx)),
+            )
             .child(self.phone(cx))
     }
 }
