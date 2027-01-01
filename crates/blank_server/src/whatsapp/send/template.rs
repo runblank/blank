@@ -30,7 +30,7 @@ pub(in crate::whatsapp) async fn send_template(
 ) -> Answer<SendTemplate> {
     let whom = Whom::find(work, &with.to, with.from.as_deref()).await?;
     let stands = Stands::now(work).await?;
-    let (row, template) = find(work, &with).await?;
+    let (row, template) = find(work, (&with.template, with.language.as_deref())).await?;
     let mark = put::mark(&whom, &(&row.name, &row.language, &with.values));
     let mut found = stands.in_the_way(&whom);
     found.extend(wrong_template(&stands, &whom, &row, &template));
@@ -81,7 +81,7 @@ pub(in crate::whatsapp) async fn send_template(
 /// The template by its name, and by its language when it has several.
 async fn find(
     work: &Work,
-    with: &SendTemplate,
+    (name, language): (&str, Option<&str>),
 ) -> Result<(WhatsAppTemplate, Template), Vec<Refusal>> {
     let mut find = WhatsAppFind {
         count: 200,
@@ -89,7 +89,7 @@ async fn find(
     };
     find.find.filters.push(Filter {
         column: "name".to_string(),
-        keep: vec![with.template.clone()],
+        keep: vec![name.to_string()],
         from: None,
         to: None,
     });
@@ -100,8 +100,8 @@ async fn find(
         return Err(vec![Refusal::at("template", why).next(ANOTHER)]);
     }
     let languages: Vec<String> = rows.iter().map(|row| row.language.clone()).collect();
-    if let Some(language) = &with.language {
-        rows.retain(|row| row.language == *language);
+    if let Some(language) = language {
+        rows.retain(|row| row.language == language);
     }
     let (Some(row), true) = (rows.pop(), rows.is_empty()) else {
         let why = format!("language is one of {}.", languages.join(", "));
@@ -110,6 +110,19 @@ async fn find(
     let template = serde_json::from_value(Value::Object(row.content.0.clone()));
     let template = template.map_err(|error| broke(error.into()))?;
     Ok((row, template))
+}
+
+/// Why a template that is filled in already can't go to them now.
+pub(super) async fn in_the_way(
+    work: &Work,
+    stands: &Stands,
+    whom: &Whom,
+    which: (&str, Option<&str>),
+) -> Result<Vec<Refusal>, Vec<Refusal>> {
+    let (row, template) = find(work, which).await?;
+    let mut wrong = wrong_template(stands, whom, &row, &template);
+    wrong.extend(too_many_people(work, stands, whom).await?);
+    Ok(wrong)
 }
 
 /// Why this template can't go to them now.
