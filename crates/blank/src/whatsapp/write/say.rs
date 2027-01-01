@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, PickList, whatsapp::Said};
-use blank_whatsapp::{Content, Refusal, SendMessage, stops};
+use blank_whatsapp::{Content, FileRef, Refusal, SendMessage, stops};
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement, Render,
-    Subscription, Task, Window, div, prelude::*, px,
+    App, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, ImageSource, IntoElement,
+    Render, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -232,8 +232,13 @@ impl SayDialog {
         cx.notify();
     }
 
-    fn phone(&self, cx: &App) -> Div {
+    fn phone(&mut self, cx: &App) -> Div {
         let colors = cx.theme().colors;
+        let uploads = self.uploads.read(cx);
+        let files = self.written.files().into_iter().flatten();
+        let pictures: Vec<(FileRef, ImageSource)> = files
+            .filter_map(|file| Some((file.clone(), uploads.picture(file)?)))
+            .collect();
         let business = self.to.as_ref().map(ToWhom::business_name);
         div()
             .flex_none()
@@ -245,6 +250,11 @@ impl SayDialog {
             .bg(colors.band)
             .child(
                 phone("say-phone", business.unwrap_or_default())
+                    .pictures(move |file| {
+                        let mut pictures = pictures.iter();
+                        let found = pictures.find(|(other, _)| other == file);
+                        found.map(|(_, picture)| picture.clone())
+                    })
                     .says([Said::from(self.written.finished())]),
             )
     }

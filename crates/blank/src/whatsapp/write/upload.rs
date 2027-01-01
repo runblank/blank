@@ -6,6 +6,7 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use anyhow::Context as _;
@@ -13,13 +14,14 @@ use blank_protocol::{
     call,
     whatsapp::{FilePut, MOST_PART_BYTES},
 };
-use blank_whatsapp::FileRef;
-use gpui::{App, Context, Entity, EventEmitter, Task, prelude::*};
+use blank_whatsapp::{FileRef, rules::files::Attached};
+use gpui::{App, Context, Entity, EventEmitter, ImageSource, RenderImage, Task, prelude::*};
 
 use crate::{
     cloud_file::make_private,
     mail_write::base64_encode,
     store::{Store, state_folder},
+    whatsapp::chats::small_picture,
 };
 
 /// What came of handing a file over. Each names where the file lies on this computer.
@@ -36,6 +38,8 @@ pub struct Uploads {
     waiting: HashMap<String, Task<()>>,
     /// What the workspace has by now.
     here: HashSet<String>,
+    /// The pictures among the files, also once the workspace has them.
+    pictures: HashMap<String, Arc<RenderImage>>,
 }
 
 impl EventEmitter<UploadEvent> for Uploads {}
@@ -46,6 +50,7 @@ impl Uploads {
             store,
             waiting: HashMap::new(),
             here: HashSet::new(),
+            pictures: HashMap::new(),
         }
     }
 
@@ -77,7 +82,9 @@ impl Uploads {
                 cx.emit(match arrived {
                     Ok(file) => {
                         forget_kept(Path::new(&path));
+                        let picture = this.pictures.remove(&path);
                         this.here.extend(file.path.clone());
+                        this.pictures.extend(file.path.clone().zip(picture));
                         UploadEvent::Arrived(path, file)
                     }
                     Err(_) => UploadEvent::Failed(path),
@@ -93,8 +100,34 @@ impl Uploads {
     pub fn stop(&mut self, file: &FileRef) {
         if let Some(path) = &file.path {
             self.waiting.remove(path);
+            self.pictures.remove(path);
             forget_kept(Path::new(path));
         }
+    }
+
+    /// Reads the picture of a file of this computer, to show it at once.
+    pub fn look(&mut self, file: &FileRef, cx: &mut Context<Self>) {
+        let picture = Attached::of(&file.name) == Some(Attached::Photo);
+        let Some(path) = file.path.clone().filter(|_| picture) else {
+            return;
+        };
+        let from = path.clone();
+        let read = cx.background_spawn(async move { small_picture(&fs::read(from).ok()?) });
+        cx.spawn(async move |this, cx| {
+            let picture = read.await?;
+            this.update(cx, |this, cx| {
+                this.pictures.insert(path, picture);
+                cx.notify();
+            })
+            .ok()
+        })
+        .detach();
+    }
+
+    /// The picture of a file, when it is one and was read.
+    pub fn picture(&self, file: &FileRef) -> Option<ImageSource> {
+        let picture = self.pictures.get(file.path.as_ref()?)?;
+        Some(ImageSource::Render(picture.clone()))
     }
 }
 

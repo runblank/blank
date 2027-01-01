@@ -118,10 +118,12 @@ impl SayDialog {
         self.mistakes.reached(&at);
         self.changed(cx);
         let fits = !self.mistakes.is_bad(&at);
-        if fits {
-            self.uploads
-                .update(cx, |uploads, cx| uploads.start(&file, cx));
-        }
+        self.uploads.update(cx, |uploads, cx| {
+            uploads.look(&file, cx);
+            if fits {
+                uploads.start(&file, cx);
+            }
+        });
     }
 
     /// Takes what came of handing a file over.

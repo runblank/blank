@@ -44,6 +44,7 @@ pub use news::news_line;
 pub use people::{People, PeopleEvent, Person};
 pub use row::{ChatRow, LastLine, ROW_HEIGHT};
 pub use said::{Around, OnPressed, Pressed, Quoted, said};
+pub use small_picture::small_picture;
 
 /// All chats and the open one.
 pub struct ChatsView {
