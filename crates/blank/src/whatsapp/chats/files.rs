@@ -13,7 +13,7 @@ use blank_protocol::{call, whatsapp::FileOf};
 use blank_whatsapp::FileRef;
 use gpui::{App, Context, Entity, EventEmitter, ImageSource, RenderImage, Task, prelude::*};
 
-use super::small_picture::small_picture;
+use super::small_picture::{IN_BUBBLE, picture_to_fill};
 use crate::{
     cloud_file::make_private,
     mail_thread_format::{decode_base64, safe_file_name},
@@ -41,6 +41,8 @@ pub struct Files {
     pictures: HashMap<String, Option<Arc<RenderImage>>>,
     /// The same, the one asked for first in front.
     order: VecDeque<String>,
+    /// How many dots across and down a picture has to fill at most.
+    fills: (f32, f32),
 }
 
 impl EventEmitter<FileEvent> for Files {}
@@ -51,7 +53,15 @@ impl Files {
             store,
             pictures: HashMap::new(),
             order: VecDeque::new(),
+            fills: IN_BUBBLE,
         }
+    }
+
+    /// Keeps the pictures as large as a place of `width` by `height` needs them on a fine
+    /// screen, when that isn't the one in a bubble.
+    pub fn filling(mut self, width: f32, height: f32) -> Self {
+        self.fills = (width * 2.0, height * 2.0);
+        self
     }
 
     /// The picture of `file`, when it is here. Otherwise it is fetched, once.
@@ -83,10 +93,10 @@ impl Files {
                 cx.drop_image(old, None);
             }
         }
-        let bytes = self.read(path.clone(), cx);
+        let (bytes, fills) = (self.read(path.clone(), cx), self.fills);
         cx.spawn(async move |this, cx| {
             let bytes = bytes.await.ok()?;
-            let drawn = cx.background_spawn(async move { small_picture(&bytes) });
+            let drawn = cx.background_spawn(async move { picture_to_fill(fills, &bytes) });
             let picture = drawn.await?;
             this.update(cx, |this, cx| {
                 if let Some(place) = this.pictures.get_mut(&path) {
