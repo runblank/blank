@@ -6,6 +6,7 @@ pub mod connection;
 pub mod incoming;
 mod line;
 mod link;
+pub mod outgoing;
 mod player;
 mod speaker;
 mod stretch;
