@@ -41,6 +41,8 @@ pub enum Pressed {
     OpenList(String),
     /// Show the row that these answers became.
     OpenRow(FlowAnswers),
+    /// Call the person whose call nobody took.
+    CallBack,
 }
 
 /// What happens then.
@@ -115,7 +117,10 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
                 let press = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                     pressed(Pressed::Tell, window, cx);
                 };
-                pieces.push(what_was_said(words, *shows, press, cx).into_any_element());
+                let words = div().mt(px(4.0)).max_w_full().child(words.clone());
+                let words = shows.then(|| words.into_any_element());
+                let words = words.into_iter().collect();
+                pieces.push(what_was_said(words, press, cx).into_any_element());
             }
         }
         Content::Location(spot) => {

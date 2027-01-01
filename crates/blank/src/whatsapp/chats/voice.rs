@@ -3,8 +3,8 @@
 use blank_theme::ActiveTheme;
 use blank_ui::icons;
 use gpui::{
-    App, ClickEvent, Div, FontWeight, IntoElement, RenderOnce, SharedString, Window, div,
-    prelude::*, px, svg,
+    AnyElement, App, ClickEvent, Div, FontWeight, IntoElement, RenderOnce, Window, div, prelude::*,
+    px, svg,
 };
 
 use crate::whatsapp::parts::when::running;
@@ -16,10 +16,10 @@ const WAVE: [f32; 25] = [
     16.0, 8.0, 5.0, 11.0, 14.0, 7.0, 9.0, 4.0,
 ];
 
-/// The words of a voice message: a line that shows them under it, or hides them again.
+/// The line that shows what was said, or hides it again, with the `words` under it while
+/// they show.
 pub fn what_was_said(
-    words: &SharedString,
-    shows: bool,
+    words: Vec<AnyElement>,
     press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Div {
@@ -34,12 +34,11 @@ pub fn what_was_said(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(cx.theme().colors.wait)
                 .cursor_pointer()
+                .hover(|style| style.underline())
                 .on_click(press)
                 .child("What was said"),
         )
-        .when(shows, |this| {
-            this.child(div().mt(px(4.0)).max_w_full().child(words.clone()))
-        })
+        .children(words)
 }
 
 type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;

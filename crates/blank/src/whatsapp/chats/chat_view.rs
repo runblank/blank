@@ -57,6 +57,8 @@ pub enum ChatEvent {
     OpenList(String),
     /// Show the row that the answers somebody sent at this moment became.
     OpenRow(FlowAnswers, i64),
+    /// Call the person, whose call nobody took.
+    CallBack,
 }
 
 /// What floats at a message.
@@ -308,6 +310,7 @@ impl ChatView {
                 Pressed::AskForPayment => ChatEvent::AskForPayment(id.clone()),
                 Pressed::OpenList(list) => ChatEvent::OpenList(list),
                 Pressed::OpenRow(answers) => ChatEvent::OpenRow(answers, at),
+                Pressed::CallBack => ChatEvent::CallBack,
                 Pressed::Tell => {
                     this.update(cx, |this, cx| this.tell(&id, cx)).ok();
                     return;

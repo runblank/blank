@@ -4,6 +4,7 @@ mod ad;
 mod all_chats;
 mod beside;
 mod bubble;
+mod call;
 mod chat_view;
 pub mod files;
 mod filled;
@@ -39,6 +40,7 @@ use crate::whatsapp::{Frame, Place};
 
 pub use all_chats::ChatsView;
 pub use bubble::{Bubble, Tick};
+pub use call::call_bubble;
 pub use chat_view::{Bottom, ChatEvent, ChatView};
 pub use files::Files;
 pub use head::{ChatHead, Head, HeadEvent};
