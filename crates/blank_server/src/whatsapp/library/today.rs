@@ -96,8 +96,10 @@ fn card(name: &str, with: &Value, would: &Value) -> Value {
         .iter()
         .map(|said| said.replace("{count}", &thousands(count as u64)));
     let plan: Vec<String> = plan.filter_map(|said| filled(&said, with, would)).collect();
+    let name = today.name.split(", ");
+    let name: Vec<String> = name.filter_map(|said| filled(said, with, would)).collect();
     let mut card = json!({
-        "name": filled(&today.name, with, would).unwrap_or_default(),
+        "name": name.join(", "),
         "plan": plan.join(" "),
     });
     if count > 1 {
@@ -249,6 +251,9 @@ mod tests {
 
     #[test]
     fn a_row_says_what_blank_found_out() {
+        let with = json!({ "names": ["holi_offer"], "language": "Hindi" });
+        let in_hindi = card("delete_template", &with, &json!({}));
+        assert_eq!(in_hindi["name"], "holi_offer, Hindi");
         let card = |names: Value| card("delete_template", &json!({ "names": names }), &json!({}));
         let one = card(json!(["holi_offer"]));
         assert_eq!(one["name"], "holi_offer");
