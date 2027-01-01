@@ -12,6 +12,7 @@ use crate::{
         text::{replace_brackets, written},
         values::slots,
     },
+    templates::SEE_PRODUCT,
 };
 
 /// What Meta calls a name, a code, the end of a link and everything else, and how many of each
@@ -33,6 +34,15 @@ impl ChosenTemplate {
     /// What each person of the list is told with.
     pub const ABOUT: [&'static str; 3] = ["PHONE_PLAIN", "FN_PLAIN", "MESSAGE_CUSTOM_ATTRIBUTES"];
 
+    /// The value of a template that Meta picks by itself for each person: the products it shows.
+    pub fn picks(kind: &TemplateKind) -> Option<&'static str> {
+        match kind {
+            TemplateKind::OneProduct => Some("product"),
+            TemplateKind::ProductCarousel(_) => Some("products"),
+            _ => None,
+        }
+    }
+
     /// `people` are the columns with somebody's name. Nothing when the template takes something
     /// that Meta can't put in by itself, such as a product or the end of an offer.
     pub fn new(
@@ -43,6 +53,7 @@ impl ChosenTemplate {
         let fits = match &template.kind {
             TemplateKind::Default => !matches!(template.header, Header::Location { .. }),
             TemplateKind::Carousel(_) => true,
+            TemplateKind::OneProduct | TemplateKind::ProductCarousel(_) => true,
             TemplateKind::LimitedOffer(offer) => !offer.shows_end,
             _ => false,
         };
@@ -52,7 +63,11 @@ impl ChosenTemplate {
         let mut given: Vec<(&str, &String, String)> = Vec::new();
         let (mut names, mut texts) = (BTreeMap::new(), BTreeMap::new());
         let mut samples = BTreeMap::new();
+        let picks = ChosenTemplate::picks(&template.kind);
         for slot in slots(template) {
+            if picks == Some(slot.key.as_str()) {
+                continue;
+            }
             let column = match values.get(&slot.key)? {
                 ValueFrom::Column(column) => column,
                 ValueFrom::Text(text) => {
@@ -114,6 +129,33 @@ impl ChosenTemplate {
             }
         }
         Some(whole)
+    }
+
+    /// Lets Meta pick the products of each person from a part of the catalog, in what it is asked
+    /// with for its review. Every product opens a website here, and `website` is for a template
+    /// that has none. Meta prefers the address that the product has in the catalog.
+    pub fn pick_from(&self, part: &str, website: &str, whole: &mut Value) {
+        let (label, address) = match &self.template.kind {
+            TemplateKind::ProductCarousel(cards) if cards.website => {
+                (cards.label.trim(), cards.address.trim())
+            }
+            _ => (SEE_PRODUCT, website),
+        };
+        whole["product_set_id"] = part.into();
+        let open = json!([{ "type": "URL", "text": label, "url": address }]);
+        for part in all(whole, "components") {
+            if part["type"] == "BUTTONS" {
+                part["buttons"] = open.clone();
+            }
+            // One card stands for all of them.
+            if let Some(cards) = part.get_mut("cards").and_then(Value::as_array_mut) {
+                cards.truncate(1);
+            }
+            let parts = all(part, "cards").flat_map(|card| all(card, "components"));
+            for part in parts.filter(|part| part["type"] == "BUTTONS") {
+                part["buttons"] = open.clone();
+            }
+        }
     }
 
     /// The files that go along as samples.
@@ -253,5 +295,26 @@ mod tests {
 
         values.remove("3");
         assert!(ChosenTemplate::new(&template, &values, &people).is_none());
+    }
+
+    #[test]
+    fn meta_picks_the_products_of_each_person() {
+        let template = Template {
+            body: "A few things that are ready today.".to_string(),
+            kind: TemplateKind::ProductCarousel(Default::default()),
+            ..Template::default()
+        };
+        let chosen = ChosenTemplate::new(&template, &BTreeMap::new(), &[]).unwrap();
+        let mut asked = chosen
+            .for_review("ready_1", &TemplateIds::default())
+            .unwrap();
+        chosen.pick_from("77", "https://example.com", &mut asked);
+        let button = json!({ "type": "URL", "text": "View", "url": "https://example.com" });
+        let card = json!({ "components": [
+            { "type": "HEADER", "format": "PRODUCT" },
+            { "type": "BUTTONS", "buttons": [button] },
+        ] });
+        assert_eq!(asked["product_set_id"], "77");
+        assert_eq!(asked["components"][1]["cards"], json!([card]));
     }
 }

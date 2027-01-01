@@ -17,7 +17,7 @@ pub(super) const ORDER_STATUS: &str = "ORDER_STATUS";
 
 /// Meta's words on the buttons that it doesn't let anybody change.
 const SEE_CATALOG: &str = "View catalog";
-const SEE_PRODUCT: &str = "View";
+pub(crate) const SEE_PRODUCT: &str = "View";
 const SEE_PRODUCTS: &str = "View items";
 pub(super) const BUY: &str = "Buy now";
 pub(super) const PAY: &str = "Review and Pay";
