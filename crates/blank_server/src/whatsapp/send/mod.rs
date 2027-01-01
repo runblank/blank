@@ -13,7 +13,11 @@ use super::{
     news,
     outbox::Went,
 };
-use crate::shared::Shared;
+use crate::shared::{Shared, unix_secs};
+
+mod why;
+
+pub(super) use why::{Why, why};
 
 /// Sends one message that stands in the table as `sending`.
 pub(super) async fn send(shared: &Arc<Shared>, message: &str) -> Went {
@@ -59,8 +63,15 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
     {
         return Ok(later);
     }
-    db.change_whatsapp_row::<WhatsAppMessage>(by, &[id], move |row| keep(row, said))
-        .await?;
+    let now = unix_secs() as i64;
+    let why = match &said {
+        Err(MetaError::No(no)) => Some(why(&db, &message, no.number, now).await),
+        _ => None,
+    };
+    let kept = db.change_whatsapp_row::<WhatsAppMessage>(by, &[id], move |row| {
+        keep(row, said, why, now);
+    });
+    kept.await?;
     news::changed(shared, &[Part::Messages, Part::Chats], Some(&chat.id));
     Ok(Went::Over)
 }
@@ -135,7 +146,7 @@ fn later(no: &MetaNo) -> Option<Went> {
 }
 
 /// Keeps what Meta said on the message, unless news of it came first.
-fn keep(row: &mut WhatsAppMessage, said: Result<Value, MetaError>) {
+fn keep(row: &mut WhatsAppMessage, said: Result<Value, MetaError>, why: Option<Why>, now: i64) {
     if row.state.as_deref() != Some("sending") {
         return;
     }
@@ -148,10 +159,12 @@ fn keep(row: &mut WhatsAppMessage, said: Result<Value, MetaError>) {
         }
         Err(error) => {
             row.state = Some("failed".to_string());
-            row.failed_at = i64::try_from(crate::shared::unix_secs()).ok();
+            row.failed_at = Some(now);
             if let MetaError::No(no) = error {
+                let (words, again_at) = why.map_or((None, None), |why| (why.words, why.again_at));
                 row.error = i32::try_from(no.number).ok();
-                row.why = Some(no.why());
+                row.why = words.or_else(|| Some(no.why()));
+                row.try_again_at = again_at;
             }
         }
     }
