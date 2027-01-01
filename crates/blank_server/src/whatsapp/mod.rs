@@ -25,6 +25,8 @@ mod look;
 mod mark;
 mod meta;
 mod news;
+#[allow(dead_code)]
+pub(crate) mod outbox;
 mod profile;
 mod reading;
 mod send;
