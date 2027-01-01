@@ -4,7 +4,7 @@ mod account_rows;
 mod attempt;
 pub mod blocked;
 pub mod connect;
-mod doing;
+pub(in crate::whatsapp) mod doing;
 pub mod move_number;
 mod number_name;
 mod number_row;

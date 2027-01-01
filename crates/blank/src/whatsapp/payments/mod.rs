@@ -71,7 +71,7 @@ impl PaymentsView {
                     row.update(cx, |row, cx| row.set_account(account, cx));
                     row
                 }
-                None => cx.new(|_| AccountRow::new(account)),
+                None => cx.new(|_| AccountRow::new(account, self.frame.clone())),
             };
             self.rows.push(row);
         }
@@ -105,6 +105,12 @@ impl PlaceView for PaymentsView {
         if news.parts.contains(&Part::Payments) {
             self.read(cx);
         }
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let rows = self.rows.iter();
+        let open = |row: &&Entity<AccountRow>| row.update(cx, |row, cx| row.dismiss(cx));
+        rows.filter(open).count() > 0
     }
 }
 

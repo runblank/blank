@@ -8,7 +8,7 @@ use crate::whatsapp::Frame;
 
 /// Runs a function of WhatsApp. `then` hears everything that stood in its way, which is
 /// nothing when it was done.
-pub(super) fn run<F: Function, V: 'static>(
+pub(in crate::whatsapp) fn run<F: Function, V: 'static>(
     frame: &Frame,
     with: &F::With,
     cx: &mut Context<V>,
