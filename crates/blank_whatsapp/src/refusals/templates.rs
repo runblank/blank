@@ -4,6 +4,9 @@ use crate::{Clock, Refusal, rules::text::thousands};
 
 const BECAUSE: &str = "because people reported it or didn't read it";
 
+/// How many templates Meta allows a business that it has verified.
+const MOST_TEMPLATES: u64 = 6_000;
+
 pub fn paused(at: i64, again_at: i64, clock: &Clock) -> Refusal {
     let (at, again) = (clock.date_and_time(at), clock.date_and_time(again_at));
     Refusal::new(format!(
@@ -56,14 +59,14 @@ pub fn edits_used_up(again_at: i64, clock: &Clock) -> Refusal {
     .next("change_template with duplicate")
 }
 
-/// The business has all the templates Meta allows before it is verified.
+/// The business has all the templates Meta allows.
 pub fn all_used(most: u64) -> Refusal {
-    let most = thousands(most);
-    Refusal::new(format!(
-        "You've reached the limit of {most} templates. Meta raises it to 6,000 once it has \
-         verified your business."
-    ))
-    .next("delete_template for one nobody uses")
+    let mut why = format!("You've reached the limit of {} templates.", thousands(most));
+    if most < MOST_TEMPLATES {
+        let more = thousands(MOST_TEMPLATES);
+        why += &format!(" Meta raises it to {more} once it has verified your business.");
+    }
+    Refusal::new(why).next("delete_template for one nobody uses")
 }
 
 /// A campaign that hasn't gone out yet sends this template.
