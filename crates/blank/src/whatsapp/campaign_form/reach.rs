@@ -11,9 +11,10 @@ use gpui::{Context, Div, FontWeight, IntoElement, Task, div, prelude::*, px};
 use super::{CampaignForm, values::message_for};
 use crate::{
     cloud_time::full_date_text,
+    store::Store,
     whatsapp::parts::{
         Notice, NoticeSign, When, amount::count, ask, month::days_after, phone, phone_side_over,
-        sent_phone,
+        sample_products::show_products, sent_phone,
     },
 };
 
@@ -159,7 +160,13 @@ impl CampaignForm {
             return phone_side_over(phone(ID, business), self.pager(false, cx), cx);
         };
         let person = self.reached.shown.as_ref();
-        let sent = message_for(template, &self.written.values, person, self.goes_out.at());
+        let mut sent = message_for(template, &self.written.values, person, self.goes_out.at());
+        let picks = self.meta_chooses() && self.picks().is_some();
+        if let Some(store) = Store::shared(cx).filter(|_| picks) {
+            // Some that Meta could pick.
+            let products = store.read(cx).whatsapp_products();
+            show_products(&mut sent, &template.kind, products);
+        }
         let phone = sent_phone(ID, business, sent, Some(&self.pictures()), cx);
         phone_side_over(phone, self.pager(person.is_some(), cx), cx)
     }
