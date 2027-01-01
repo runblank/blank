@@ -193,6 +193,7 @@ pub(in crate::whatsapp) async fn accounts(db: &Database) -> Result<PaymentAccoun
             upi_id: account.address,
             service: account.through,
             active: account.state == "active",
+            needs_testing: account.state == "needs testing",
             merchant_code: account.sells_code.unwrap_or_default(),
             purpose_code: account.purpose_code.unwrap_or_default(),
             waiting: whole(waiting),
@@ -201,6 +202,7 @@ pub(in crate::whatsapp) async fn accounts(db: &Database) -> Result<PaymentAccoun
     Ok(PaymentAccounts {
         // Meta makes no account before its terms are accepted.
         terms_accepted: !accounts.is_empty(),
+        terms_at: None,
         accounts,
     })
 }

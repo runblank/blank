@@ -116,6 +116,9 @@ pub enum PaymentState {
 pub struct PaymentAccounts {
     /// Somebody accepted Meta's terms for payments.
     pub terms_accepted: bool,
+    /// Where somebody accepts them, when Meta said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms_at: Option<String>,
     pub accounts: Vec<PaymentAccount>,
 }
 
@@ -129,6 +132,9 @@ pub struct PaymentAccount {
     pub upi_id: Option<String>,
     /// It takes payments. Otherwise somebody has to sign in to the service first.
     pub active: bool,
+    /// The service is signed in to and wants a test payment before the first real one.
+    #[serde(default)]
+    pub needs_testing: bool,
     /// Two codes that say what is sold and what the payments are for.
     pub merchant_code: String,
     pub purpose_code: String,
