@@ -12,6 +12,8 @@ use crate::shared::Shared;
 
 mod apart;
 mod contacts;
+#[allow(dead_code)]
+mod reports;
 
 /// How many events are read at once.
 const AT_ONCE: u32 = 100;
