@@ -1,25 +1,27 @@
 //! The settings for calls as they stand on the page, with what a choice hides, such as the
 //! times of a day that is closed now.
 
-use blank_protocol::whatsapp::{ButtonFor, CallSettings};
-use blank_whatsapp::{SetCalls, country_name};
+use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, Voicemail};
+use blank_whatsapp::{CALL_LANGUAGES, FileRef, GREETINGS, SetCalls, SetVoicemail, country_name};
 
 /// What is saved at once. Everything else stays as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Part {
     On,
     Button,
+    Voicemail,
     CallBack,
 }
 
 impl Part {
-    pub const ALL: [Part; 3] = [Part::On, Part::Button, Part::CallBack];
+    pub const ALL: [Part; 4] = [Part::On, Part::Button, Part::Voicemail, Part::CallBack];
 
     /// Whether the part is the same in both.
     pub fn same(self, one: &CallSettings, other: &CallSettings) -> bool {
         match self {
             Part::On => one.on == other.on,
             Part::Button => one.button_for == other.button_for,
+            Part::Voicemail => one.voicemail == other.voicemail,
             Part::CallBack => one.offer_call_back == other.offer_call_back,
         }
     }
@@ -29,6 +31,7 @@ impl Part {
         match self {
             Part::On => into.on = from.on,
             Part::Button => into.button_for = from.button_for.clone(),
+            Part::Voicemail => into.voicemail = from.voicemail.clone(),
             Part::CallBack => into.offer_call_back = from.offer_call_back,
         }
     }
@@ -42,6 +45,7 @@ impl Part {
         match self {
             Part::On => set.on = Some(settings.on),
             Part::Button => set.button_for = Some(button_named(&settings.button_for)),
+            Part::Voicemail => set.voicemail = Some(voicemail_set(settings.voicemail.as_ref())),
             Part::CallBack => set.offer_call_back = Some(settings.offer_call_back),
         }
         set
@@ -56,6 +60,25 @@ fn button_named(button: &ButtonFor) -> String {
             let names = codes.iter().map(|code| country_name(code).unwrap_or(code));
             names.collect::<Vec<_>>().join(", ")
         }
+    }
+}
+
+fn voicemail_set(voicemail: Option<&Voicemail>) -> SetVoicemail {
+    let Some(voicemail) = voicemail else {
+        return SetVoicemail {
+            on: Some(false),
+            ..SetVoicemail::default()
+        };
+    };
+    let (greeting, language) = match &voicemail.greeting {
+        Greeting::Meta { text, language } => (Some(text.clone()), Some(language.clone())),
+        Greeting::Recording { file, .. } => (file.path.clone(), None),
+    };
+    SetVoicemail {
+        on: Some(true),
+        greeting,
+        language,
+        after_seconds: Some(voicemail.after_seconds),
     }
 }
 
@@ -74,15 +97,29 @@ pub(super) struct Draft {
     pub button: Button,
     /// The codes of the countries.
     pub countries: Vec<String>,
+    pub voicemail: bool,
+    /// The greeting is a recording of the business, and not one of Meta's.
+    pub own_greeting: bool,
+    pub greeting: String,
+    pub greeting_language: String,
+    pub recording: Option<(FileRef, u32)>,
+    pub after_seconds: u32,
     pub call_back: bool,
 }
 
 impl Draft {
     pub fn of(settings: &CallSettings) -> Self {
+        let english = || CALL_LANGUAGES[0].0.to_string();
         let mut draft = Self {
             on: false,
             button: Button::Everyone,
             countries: Vec::new(),
+            voicemail: false,
+            own_greeting: false,
+            greeting: GREETINGS[1].1.to_string(),
+            greeting_language: english(),
+            recording: None,
+            after_seconds: 20,
             call_back: false,
         };
         for part in Part::ALL {
@@ -103,7 +140,25 @@ impl Draft {
                     self.countries = codes.clone();
                 }
             },
+            Part::Voicemail => {
+                self.voicemail = from.voicemail.is_some();
+                if let Some(voicemail) = &from.voicemail {
+                    self.take_voicemail(voicemail);
+                }
+            }
             Part::CallBack => self.call_back = from.offer_call_back,
+        }
+    }
+
+    fn take_voicemail(&mut self, voicemail: &Voicemail) {
+        self.after_seconds = voicemail.after_seconds;
+        self.own_greeting = matches!(voicemail.greeting, Greeting::Recording { .. });
+        match voicemail.greeting.clone() {
+            Greeting::Meta { text, language } => {
+                self.greeting = text;
+                self.greeting_language = language;
+            }
+            Greeting::Recording { file, seconds } => self.recording = Some((file, seconds)),
         }
     }
 
@@ -118,9 +173,32 @@ impl Draft {
                 }
                 Button::Some | Button::Nobody => ButtonFor::Nobody,
             },
+            voicemail: self.voicemail.then(|| Voicemail {
+                greeting: self.greeting(),
+                after_seconds: self.after_seconds,
+            }),
             offer_call_back: self.call_back,
             ..CallSettings::default()
         }
+    }
+
+    fn greeting(&self) -> Greeting {
+        match (self.own_greeting, &self.recording) {
+            (true, recording) => {
+                let (file, seconds) = recording.clone().unwrap_or_default();
+                Greeting::Recording { file, seconds }
+            }
+            (false, _) => Greeting::Meta {
+                text: self.greeting.clone(),
+                language: self.greeting_language.clone(),
+            },
+        }
+    }
+
+    /// Whether the part can be saved as far as it is filled in. Its mistakes are another thing.
+    pub fn is_complete(&self, part: Part) -> bool {
+        let waits_for_recording = self.voicemail && self.own_greeting && self.recording.is_none();
+        part != Part::Voicemail || !waits_for_recording
     }
 
     /// Takes what somebody else changed meanwhile: each part that stood here as the number had

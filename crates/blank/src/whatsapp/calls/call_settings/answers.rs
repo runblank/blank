@@ -1,4 +1,4 @@
-//! Who sees the button to call.
+//! Who sees the button to call, and what a caller hears when nobody answers.
 
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
@@ -12,8 +12,9 @@ use super::{
     row,
 };
 
-/// How wide the fields under a setting are.
+/// How wide the fields under a setting are, and those of a voicemail.
 const WIDE: f32 = 300.0;
+const WIDER: f32 = 372.0;
 
 /// The fields under a setting.
 fn fields() -> Div {
@@ -61,6 +62,33 @@ impl CallSettings {
                     .into_any_element(),
             );
         }
+        rows
+    }
+
+    /// What happens when nobody answers.
+    pub(super) fn voicemail(
+        &mut self,
+        draft: &Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let choice = self.pick(Pick::Voicemail, CHOICE, draft, window, cx);
+        let mut rows = vec![row("If nobody answers", choice, cx).into_any_element()];
+        rows.extend(self.refusal(Part::Voicemail, cx).map(Div::into_any_element));
+        if !draft.voicemail {
+            return rows;
+        }
+        let greeting = self.pick(Pick::Greeting, WIDER, draft, window, cx);
+        let after = self.pick(Pick::StartsAfter, WIDER, draft, window, cx);
+        let said = (!draft.own_greeting).then(|| {
+            let language = self.pick(Pick::GreetingLanguage, WIDER, draft, window, cx);
+            field("Language", language, cx)
+        });
+        let fields = fields()
+            .child(field("Greeting", greeting, cx))
+            .children(said)
+            .child(field("Starts after", after, cx));
+        rows.push(fields.into_any_element());
         rows
     }
 }

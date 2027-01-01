@@ -33,7 +33,7 @@ impl CallSettings {
         let settings = draft.settings();
         let parts = Part::ALL.into_iter().filter(|part| {
             let refused = self.refused.iter().any(|(about, _)| about == part);
-            !refused && !part.same(&settings, &found.calls)
+            !refused && draft.is_complete(*part) && !part.same(&settings, &found.calls)
         });
         let sets = parts.map(|part| (part, part.set(&self.number, &settings)));
         sets.filter(|(_, set)| check_calls(set).is_empty())

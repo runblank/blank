@@ -246,6 +246,7 @@ impl Render for CallSettings {
         let mut rows: Vec<AnyElement> = Vec::new();
         if on {
             rows.extend(self.button(&draft, window, cx));
+            rows.extend(self.voicemail(&draft, window, cx));
             let back = "Ask callers if you can call them back";
             rows.push(row(back, self.call_back.clone(), cx).into_any_element());
             rows.extend(self.refusal(Part::CallBack, cx).map(Div::into_any_element));

@@ -1,7 +1,7 @@
 //! The fields with choices on the page: what each offers, and what a choice changes.
 
 use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
-use blank_whatsapp::country_of_phone;
+use blank_whatsapp::{CALL_LANGUAGES, GREETINGS, country_of_phone, rules::numbers::RINGS_FOR};
 use gpui::{Context, Div, Window, div, prelude::*, px};
 
 use super::{
@@ -13,6 +13,10 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Pick {
     Button,
+    Voicemail,
+    Greeting,
+    GreetingLanguage,
+    StartsAfter,
 }
 
 const BUTTON: [(&str, Button); 3] = [
@@ -20,6 +24,8 @@ const BUTTON: [(&str, Button); 3] = [
     ("Some countries", Button::Some),
     ("Nobody", Button::Nobody),
 ];
+const VOICEMAIL: [&str; 2] = ["Ask for a voicemail", "Do nothing"];
+const OWN_GREETING: &str = "My own recording";
 
 /// The name of `value` among `all`.
 fn named<T: PartialEq>(all: &[(&'static str, T)], value: &T) -> String {
@@ -37,10 +43,32 @@ fn plain<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<PickChoice> {
 impl Pick {
     /// What the field offers, and which of it is chosen.
     fn offers(&self, draft: &Draft) -> (Vec<PickChoice>, String) {
+        let languages = || plain(CALL_LANGUAGES.map(|(name, _)| name));
         match self {
             Pick::Button => {
                 let names = BUTTON.map(|(name, _)| name);
                 (plain(names), named(&BUTTON, &draft.button))
+            }
+            Pick::Voicemail => {
+                let chosen = VOICEMAIL[usize::from(!draft.voicemail)];
+                (plain(VOICEMAIL), chosen.to_string())
+            }
+            Pick::Greeting => {
+                let own = [OWN_GREETING];
+                let greetings = GREETINGS.iter().map(|(_, words)| *words).chain(own);
+                let chosen = match draft.own_greeting {
+                    true => OWN_GREETING,
+                    false => &draft.greeting,
+                };
+                (plain(greetings), chosen.to_string())
+            }
+            Pick::GreetingLanguage => (languages(), draft.greeting_language.clone()),
+            Pick::StartsAfter => {
+                let after = |seconds: &u32| {
+                    PickChoice::new(seconds.to_string(), format!("{seconds} seconds"))
+                };
+                let chosen = draft.after_seconds.to_string();
+                (RINGS_FOR.iter().map(after).collect(), chosen)
             }
         }
     }
@@ -49,6 +77,9 @@ impl Pick {
     fn part(&self) -> Part {
         match self {
             Pick::Button => Part::Button,
+            Pick::Voicemail | Pick::Greeting | Pick::GreetingLanguage | Pick::StartsAfter => {
+                Part::Voicemail
+            }
         }
     }
 
@@ -60,6 +91,17 @@ impl Pick {
                 if let Some((_, button)) = known.next() {
                     draft.button = *button;
                 }
+            }
+            Pick::Voicemail => draft.voicemail = chosen == VOICEMAIL[0],
+            Pick::Greeting => {
+                draft.own_greeting = chosen == OWN_GREETING;
+                if !draft.own_greeting {
+                    draft.greeting = chosen.to_string();
+                }
+            }
+            Pick::GreetingLanguage => draft.greeting_language = chosen.to_string(),
+            Pick::StartsAfter => {
+                draft.after_seconds = chosen.parse().unwrap_or(draft.after_seconds);
             }
         }
     }
