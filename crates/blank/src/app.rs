@@ -660,6 +660,19 @@ impl BlankWindow {
         }
     }
 
+    /// Closes what covers the workspace: Settings, the mailbox and the upgrade page.
+    fn close_covers(&mut self, cx: &mut Context<Self>) {
+        if self.settings.is_open() {
+            self.settings.close(cx);
+        }
+        if self.mail.is_open() {
+            self.mail.close(cx);
+        }
+        if self.upgrade.is_open() {
+            self.upgrade.close(cx);
+        }
+    }
+
     /// Forgets what the window showed of the business it left and shows Today again.
     fn reset_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.screen_still();
@@ -1703,15 +1716,7 @@ impl BlankWindow {
             }
             return;
         };
-        if self.settings.is_open() {
-            self.settings.close(cx);
-        }
-        if self.mail.is_open() {
-            self.mail.close(cx);
-        }
-        if self.upgrade.is_open() {
-            self.upgrade.close(cx);
-        }
+        self.close_covers(cx);
         self.close_file(cx);
         if self.sign_in.read(cx).screen() != &screen {
             self.sign_in.update(cx, |view, cx| view.show(screen, cx));
@@ -2367,6 +2372,17 @@ impl BlankWindow {
         }
     }
 
+    /// Closes the file, the sheets and the pane, for a view that takes the whole window.
+    fn make_room(&mut self, cx: &mut Context<Self>) {
+        self.close_file(cx);
+        self.sheets.clear();
+        if self.pane_leave.is_open() {
+            self.pane_leave.close(cx);
+        }
+        self.pane_leaving = false;
+        self.pane_opening = false;
+    }
+
     /// Opens the mailbox as a view of its own. Does nothing while it is open or while
     /// another screen holds the window.
     pub fn open_mail(&mut self, cx: &mut Context<Self>) {
@@ -2377,19 +2393,8 @@ impl BlankWindow {
         {
             return;
         }
-        if self.settings.is_open() {
-            self.settings.close(cx);
-        }
-        if self.upgrade.is_open() {
-            self.upgrade.close(cx);
-        }
-        self.close_file(cx);
-        self.sheets.clear();
-        if self.pane_leave.is_open() {
-            self.pane_leave.close(cx);
-        }
-        self.pane_leaving = false;
-        self.pane_opening = false;
+        self.close_covers(cx);
+        self.make_room(cx);
         let view = cx.new(MailView::new);
         let connect = cx.new(MailConnectView::new);
         if let Some(store) = self.store.clone() {
@@ -2696,15 +2701,7 @@ impl BlankWindow {
         if self.moving.is_some() {
             return;
         }
-        if self.settings.is_open() {
-            self.settings.close(cx);
-        }
-        if self.mail.is_open() {
-            self.mail.close(cx);
-        }
-        if self.upgrade.is_open() {
-            self.upgrade.close(cx);
-        }
+        self.close_covers(cx);
         let view = cx.new(MovingView::new);
         let events = cx.subscribe(&view, |this, _, event: &MovingEvent, cx| {
             this.moving_event(event, cx);
@@ -4250,15 +4247,7 @@ impl BlankWindow {
 
     /// Opens Today, one of the pages or one of the lists.
     fn go_to_place(&mut self, place: Place, cx: &mut Context<Self>) {
-        if self.settings.is_open() {
-            self.settings.close(cx);
-        }
-        if self.mail.is_open() {
-            self.mail.close(cx);
-        }
-        if self.upgrade.is_open() {
-            self.upgrade.close(cx);
-        }
+        self.close_covers(cx);
         self.close_file(cx);
         self.sheets.clear();
         if self.pane_leave.is_open() {
