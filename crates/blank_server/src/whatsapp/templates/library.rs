@@ -9,7 +9,9 @@ use blank_protocol::{
     Failure, Values, code,
     whatsapp::{ListOf, Listed, MOST_ROWS, ReadyTemplate, ValuesOf},
 };
-use blank_whatsapp::{FindReadyTemplate, ReadyAtMeta, Refusal, best_ready, rules};
+use blank_whatsapp::{
+    FindReadyTemplate, ReadyAtMeta, Refusal, Template, best_ready, language_code, rules,
+};
 use reqwest::Method;
 use serde_json::json;
 use tokio::sync::Mutex;
@@ -99,6 +101,30 @@ async fn ask(
     }
     ready.sort_by(|one: &ReadyAtMeta, other| one.template.name.cmp(&other.template.name));
     Ok(ready.into())
+}
+
+/// The ready template with this name, in the language with this name.
+pub(super) async fn named(
+    work: &Work,
+    name: &str,
+    language: &str,
+) -> Result<Option<ReadyAtMeta>, Vec<Refusal>> {
+    let code = language_code(language).unwrap_or(language);
+    let all = all(&work.shared, &work.db, code).await?;
+    let ready = all.iter().find(|ready| ready.template.name == name);
+    Ok(ready.cloned())
+}
+
+/// The ready template that this one still is, word for word.
+pub(super) async fn still(
+    work: &Work,
+    template: &Template,
+) -> Result<Option<ReadyAtMeta>, Vec<Refusal>> {
+    let Some(name) = &template.ready else {
+        return Ok(None);
+    };
+    let ready = named(work, name, &template.language).await?;
+    Ok(ready.filter(|ready| ready.is_unchanged(template)))
 }
 
 pub(in crate::whatsapp) async fn find_ready_template(
