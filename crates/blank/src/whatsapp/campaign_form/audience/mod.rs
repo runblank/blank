@@ -6,6 +6,8 @@ mod people;
 mod rows;
 mod ticks;
 
+use std::collections::BTreeMap;
+
 use blank_core::ListSummary;
 use blank_protocol::{
     Nothing, call,
@@ -13,6 +15,7 @@ use blank_protocol::{
 };
 use blank_theme::ActiveTheme;
 use blank_ui::Button;
+use blank_whatsapp::ValueFrom;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, Subscription,
     Task, Window, div, prelude::*, px,
@@ -34,6 +37,15 @@ pub struct AudienceFor {
     pub template: Option<TemplateOf>,
     /// Who is chosen already.
     pub chosen: Option<Chosen>,
+    /// The columns of their list that the template takes something from.
+    pub values: BTreeMap<String, ValueFrom>,
+}
+
+impl AudienceFor {
+    /// Who is chosen already, when they are from this list.
+    fn chosen_in(&self, list: &str) -> Option<&Chosen> {
+        self.chosen.as_ref().filter(|chosen| chosen.list == list)
+    }
 }
 
 /// People were chosen. The window closes by itself.

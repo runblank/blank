@@ -50,18 +50,24 @@ impl Written {
         }
     }
 
+    /// The values that come from a column. Nobody with an empty one gets the campaign.
+    pub fn from_columns(&self) -> BTreeMap<String, ValueFrom> {
+        let columns = self.values.iter();
+        let columns = columns.filter(|(_, from)| matches!(from, ValueFrom::Column(_)));
+        columns
+            .map(|(key, from)| (key.clone(), from.clone()))
+            .collect()
+    }
+
     /// Asks who gets it, and for `count` of these people after the first `from`. Nothing while
     /// nobody is chosen.
     pub fn asked(&self, page: (u64, u64)) -> Option<AudienceOf> {
-        let columns = self.values.iter();
-        let columns = columns.filter(|(_, from)| matches!(from, ValueFrom::Column(_)));
-        let columns = columns.map(|(key, from)| (key.clone(), from.clone()));
         let chosen = self.audience.as_ref()?;
         let meta = self.meta_chooses.as_ref();
         Some(AudienceOf {
             // The count is too high with the people of a campaign that is left out.
             leave_out_campaign: meta.and_then(|meta| meta.leave_out_campaign.clone()),
-            values: columns.collect(),
+            values: self.from_columns(),
             highest_price: self.highest_price,
             ..chosen.asked(&self.from, self.template.as_ref().map(template_of), page)
         })

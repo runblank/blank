@@ -152,6 +152,7 @@ impl CampaignForm {
             number: self.written.from.clone(),
             template: self.written.template.as_ref().map(template_of),
             chosen: self.written.audience.clone(),
+            values: self.written.from_columns(),
         };
         let frame = self.frame.clone();
         let window = cx.new(|cx| Audience::choose(why, frame, cx));

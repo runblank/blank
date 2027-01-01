@@ -57,7 +57,7 @@ pub struct People {
 impl People {
     pub fn new(
         list: AudienceList,
-        mut why: AudienceFor,
+        why: AudienceFor,
         frame: Frame,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -96,7 +96,7 @@ impl People {
                 _ => {}
             }),
         ];
-        let chosen = why.chosen.take().filter(|chosen| chosen.list == list.list);
+        let chosen = why.chosen_in(&list.list).cloned();
         let mut this = Self {
             frame,
             why,
@@ -189,7 +189,11 @@ impl People {
         let page = self.pages.read(cx);
         let page = (page.offset(), page.limit());
         let chosen = self.now(cx);
+        // Another list has other columns.
+        let needed = self.why.chosen_in(&self.list.list);
+        let needed = needed.map(|_| self.why.values.clone());
         let asked = AudienceOf {
+            values: needed.unwrap_or_default(),
             all_keys: !words.is_empty(),
             search: Some(words).filter(|words| !words.is_empty()),
             everybody: true,
