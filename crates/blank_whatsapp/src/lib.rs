@@ -7,9 +7,11 @@ mod flow;
 mod function;
 mod kinds;
 mod money;
+mod news;
 mod parts;
 mod refusal;
 mod selling;
+mod sent;
 mod template;
 
 pub use file::{FileRef, Header};
@@ -22,12 +24,14 @@ pub use kinds::{
     TemplateKind,
 };
 pub use money::Money;
+pub use news::{GroupNews, SystemNews};
 pub use parts::{AskedFor, CallAnswer, Card, Contact, ListOption, ListSection, Location, Reaction};
 pub use refusal::{Fix, Refusal, stops};
 pub use selling::{
     DeliverTo, Order, OrderItem, OrderState, OrderStatus, PayButton, Payment, Product,
     ProductSection,
 };
+pub use sent::{SentBooking, SentButton, SentCard, SentSpecial, SentTemplate};
 pub use template::{
     Category, CodeText, HighestPrice, OfferChanges, Template, TemplateButton, VariableKind,
 };
