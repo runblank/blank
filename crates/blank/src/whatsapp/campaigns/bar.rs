@@ -65,6 +65,24 @@ impl CampaignList {
         }
     }
 
+    /// Writes beside the tabs how many campaigns wait for their time and how many are drafts.
+    pub(super) fn count_tabs(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.frame.store() else {
+            return;
+        };
+        let counts = store.read(cx).whatsapp_counts();
+        let counted = Some((counts.scheduled, counts.drafts));
+        if self.counted == counted {
+            return;
+        }
+        self.counted = counted;
+        self.tabs.update(cx, |tabs, cx| {
+            for (name, number) in [("Scheduled", counts.scheduled), ("Drafts", counts.drafts)] {
+                tabs.set_count(name, Some(count(number).into()), cx);
+            }
+        });
+    }
+
     pub(super) fn bar(&self, cx: &Context<Self>) -> Div {
         // The line with the pages says it too.
         let hidden = self.pages.read(cx).is_shown();

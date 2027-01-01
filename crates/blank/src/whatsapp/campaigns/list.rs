@@ -45,6 +45,8 @@ pub(super) struct CampaignList {
     /// Something changed while the page was being read, so it has to be read again.
     pub(super) stale: bool,
     pub(super) values_read: Option<Task<()>>,
+    /// How many wait for their time and how many are drafts, as the tabs say.
+    pub(super) counted: Option<(u64, u64)>,
     _heard: Vec<Subscription>,
 }
 
@@ -77,7 +79,7 @@ impl CampaignList {
             };
             Table::new(columns(tab), cells, cx)
         });
-        let heard = vec![
+        let mut heard = vec![
             cx.subscribe(&find, |this, _, event, cx| {
                 if *event == FindEvent::Changed {
                     this.search(cx);
@@ -97,6 +99,8 @@ impl CampaignList {
             cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.read(true, cx)),
             cx.subscribe(&table, |this, _, event, cx| this.asked(event, cx)),
         ];
+        let store = frame.store();
+        heard.extend(store.map(|store| cx.observe(store, |this, _, cx| this.count_tabs(cx))));
         let mut this = Self {
             frame,
             tab,
@@ -111,8 +115,10 @@ impl CampaignList {
             reading: None,
             stale: false,
             values_read: None,
+            counted: None,
             _heard: heard,
         };
+        this.count_tabs(cx);
         this.show_tab(tab, cx);
         this
     }
