@@ -2,19 +2,33 @@
 
 use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
 use blank_whatsapp::{
-    CALL_LANGUAGES, GREETINGS, RecordedAs, country_of_phone, rules::numbers::RINGS_FOR,
+    CALL_LANGUAGES, GREETINGS, RecordedAs, country_of_phone,
+    rules::numbers::{RINGS_FOR, minutes},
 };
 use gpui::{Context, Div, Window, div, prelude::*, px};
 
 use super::{
     CallSettings,
-    draft::{Button, Draft, Part},
+    draft::{Button, Day, Draft, Part},
 };
+use crate::whatsapp::parts::moment_fields::in_words;
+
+/// A day with times: one of the week by its place in it, or a special one as it is written.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Of {
+    Week(usize),
+}
 
 /// One of the fields.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Pick {
     Hours,
+    /// When a time of a day begins or ends.
+    Time {
+        of: Of,
+        place: usize,
+        ends: bool,
+    },
     Button,
     Voicemail,
     Greeting,
@@ -45,6 +59,21 @@ fn named<T: PartialEq>(all: &[(&'static str, T)], value: &T) -> String {
     known.next().map_or("", |(name, _)| name).to_string()
 }
 
+/// The times of day that are offered, every half hour from 6:00 am to 11:00 pm, and the one
+/// that is `chosen` when it isn't among them.
+fn times(chosen: &str) -> Vec<PickChoice> {
+    let offered = (12..=46).map(|half| format!("{:02}:{:02}", half / 2, half % 2 * 30));
+    let mut times: Vec<String> = offered.collect();
+    if !times.iter().any(|time| time == chosen) {
+        times.push(chosen.to_string());
+        times.sort_by_key(|time| minutes(time));
+    }
+    let times = times.into_iter();
+    times
+        .map(|time| PickChoice::new(time.clone(), in_words(&time)))
+        .collect()
+}
+
 fn plain<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<PickChoice> {
     let names = names.into_iter().map(str::to_string);
     names
@@ -60,6 +89,12 @@ impl Pick {
             Pick::Hours => {
                 let chosen = HOURS[usize::from(!draft.any_time)];
                 (plain(HOURS), chosen.to_string())
+            }
+            Pick::Time { of, place, ends } => {
+                let time = draft.day(of).and_then(|day| day.times.get(*place));
+                let (from, to) = time.cloned().unwrap_or_default();
+                let chosen = if *ends { to } else { from };
+                (times(&chosen), chosen)
             }
             Pick::Button => {
                 let names = BUTTON.map(|(name, _)| name);
@@ -97,7 +132,10 @@ impl Pick {
     /// The part of the settings it belongs to.
     fn part(&self) -> Part {
         match self {
-            Pick::Hours => Part::Hours,
+            Pick::Hours
+            | Pick::Time {
+                of: Of::Week(_), ..
+            } => Part::Hours,
             Pick::Button => Part::Button,
             Pick::Voicemail | Pick::Greeting | Pick::GreetingLanguage | Pick::StartsAfter => {
                 Part::Voicemail
@@ -111,6 +149,12 @@ impl Pick {
         match self {
             Pick::Hours => {
                 draft.any_time = chosen == HOURS[0];
+            }
+            Pick::Time { of, place, ends } => {
+                let day = draft.day_mut(of);
+                if let Some((from, to)) = day.and_then(|day| day.times.get_mut(*place)) {
+                    *(if *ends { to } else { from }) = chosen.to_string();
+                }
             }
             Pick::Button => {
                 let mut known = BUTTON.iter().filter(|(name, _)| *name == chosen);
@@ -134,6 +178,20 @@ impl Pick {
                 draft.record = known.next().and_then(|(_, keep)| *keep);
             }
             Pick::RecordLanguage => draft.record_language = chosen.to_string(),
+        }
+    }
+}
+
+impl Draft {
+    pub fn day(&self, of: &Of) -> Option<&Day> {
+        match of {
+            Of::Week(place) => self.week.get(*place),
+        }
+    }
+
+    pub fn day_mut(&mut self, of: &Of) -> Option<&mut Day> {
+        match of {
+            Of::Week(place) => self.week.get_mut(*place),
         }
     }
 }
