@@ -35,6 +35,7 @@ mod selling;
 mod send;
 mod sent;
 mod shape;
+mod storage;
 mod template;
 mod templates;
 
@@ -87,6 +88,7 @@ pub use selling::{
 pub use send::MetaIds;
 pub use sent::{SentBooking, SentButton, SentCard, SentSpecial, SentTemplate};
 pub use shape::{Field, Shape};
+pub use storage::{META_DECIDES, ONE_HOUR, STORAGE_COUNTRIES, storage_country};
 pub use template::{
     Category, CodeText, HighestPrice, OfferChanges, Template, TemplateButton, VariableKind,
 };

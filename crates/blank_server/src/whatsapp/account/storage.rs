@@ -7,8 +7,9 @@ use std::{sync::Arc, time::Duration};
 use blank_db::{WhatsAppBy, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
-    Clock, SetStorage, country_code, country_name,
+    Clock, META_DECIDES, ONE_HOUR, STORAGE_COUNTRIES, SetStorage, country_code,
     refusals::{numbers::on_a_phone, one_of},
+    storage_country,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -29,16 +30,6 @@ use crate::{
 
 /// What the table says when Meta keeps nothing for longer than an hour.
 pub(in crate::whatsapp) const NOWHERE: &str = "none";
-
-/// The names of the two choices that are no country.
-const META_DECIDES: &str = "Where Meta decides";
-const ONE_HOUR: &str = "Delete after 1 hour";
-
-/// The countries Meta offers, and the name it gives the one that stands for more.
-const COUNTRIES: [&str; 14] = [
-    "AU", "BH", "BR", "CA", "DE", "ID", "JP", "IN", "SG", "ZA", "KR", "CH", "AE", "GB",
-];
-const FOR_THE_EU: (&str, &str) = ("DE", "Germany (EU)");
 
 /// How long a number waits until Meta is asked to register it once more, when Meta wasn't
 /// reached.
@@ -66,20 +57,21 @@ fn name(place: Option<&str>) -> &str {
     match place {
         None => META_DECIDES,
         Some(NOWHERE) => ONE_HOUR,
-        Some(code) if code == FOR_THE_EU.0 => FOR_THE_EU.1,
-        Some(code) => country_name(code).unwrap_or(code),
+        Some(code) => storage_country(code),
     }
 }
 
 /// The place somebody named, as the table has it.
 fn place(named: &str) -> Option<Option<&'static str>> {
     let named = named.trim();
-    let all = [None, Some(NOWHERE)].into_iter().chain(COUNTRIES.map(Some));
+    let all = [None, Some(NOWHERE)]
+        .into_iter()
+        .chain(STORAGE_COUNTRIES.map(Some));
     let mut all = all.map(|place| (place, name(place)));
     let by_name = all.find(|(_, name)| name.eq_ignore_ascii_case(named));
     by_name.map(|(place, _)| place).or_else(|| {
         let code = country_code(named)?;
-        COUNTRIES.contains(&code).then_some(Some(code))
+        STORAGE_COUNTRIES.contains(&code).then_some(Some(code))
     })
 }
 
@@ -97,7 +89,7 @@ pub(in crate::whatsapp) async fn set_storage(
         false => wrong.extend(disconnected(&number, &clock)),
     }
     if place.is_none() {
-        let countries = COUNTRIES.map(|code| name(Some(code)));
+        let countries = STORAGE_COUNTRIES.map(|code| name(Some(code)));
         let names = [&[META_DECIDES, ONE_HOUR][..], &countries].concat();
         wrong.push(one_of("keep_in", names));
     }
@@ -260,6 +252,10 @@ mod tests {
         assert_eq!(place("Germany"), Some(Some("DE")));
         assert_eq!(place("India"), Some(Some("IN")));
         assert_eq!(place("France"), None);
-        assert!(COUNTRIES.iter().all(|code| name(Some(code)) != *code));
+        assert!(
+            STORAGE_COUNTRIES
+                .iter()
+                .all(|code| name(Some(code)) != *code)
+        );
     }
 }
