@@ -1,12 +1,15 @@
 //! When a number takes calls, and what happens when nobody answers.
 
+mod draft;
+mod saving;
+
 use blank_protocol::{
     call,
     whatsapp::{ByName, NumberFound, Part as NewsPart, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
 use blank_ui::{TextStyles, icons};
-use blank_whatsapp::{Refusal, SetCalls, refusals::chats::no_calls_yet};
+use blank_whatsapp::{Refusal, refusals::chats::no_calls_yet};
 use gpui::{
     App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div,
     prelude::*, px,
@@ -17,8 +20,9 @@ use crate::whatsapp::{
     call::stopped::stopped,
     parts::{Help, Notice, Switch, Switched, When, ask},
     settings::setting_row,
-    write::send::run,
 };
+
+use draft::{Draft, Part};
 
 /// How many people a number can write to in a day before Meta turns on its calls.
 const TRUSTED_FROM: u32 = 2_000;
@@ -29,10 +33,14 @@ pub struct CallSettings {
     number: String,
     /// The number as the server has it. Missing until it was read.
     found: Option<NumberFound>,
-    /// What stood in the way of the last change.
-    refused: Vec<Refusal>,
+    /// What stands on the page. Everything in it is saved by itself.
+    draft: Option<Draft>,
+    /// What was refused, each with the part it was about, until that part is changed.
+    refused: Vec<(Part, Refusal)>,
+    saving: bool,
+    /// The number was changed while something was saved, so it is read again after that.
+    behind: bool,
     reading: Option<Task<()>>,
-    saving: Option<Task<()>>,
     on: Entity<Switch>,
     _heard: Vec<Subscription>,
 }
@@ -42,7 +50,7 @@ impl CallSettings {
         let on = cx.new(|cx| Switch::new(false, cx));
         let mut heard = vec![cx.subscribe(&on, |this, switch, _: &Switched, cx| {
             let on = switch.read(cx).is_on();
-            this.save(on, cx);
+            this.change(Part::On, cx, |draft| draft.on = on);
         })];
         // What Meta has stopped stands in the store.
         let store = frame.store();
@@ -51,9 +59,11 @@ impl CallSettings {
             frame,
             number,
             found: None,
+            draft: None,
             refused: Vec::new(),
+            saving: false,
+            behind: false,
             reading: None,
-            saving: None,
             on,
             _heard: heard,
         };
@@ -73,45 +83,25 @@ impl CallSettings {
         });
     }
 
-    /// Takes the number as it is now, unless a change is on its way.
+    /// Takes the number as it is now. What a person has changed here meanwhile stays.
     fn came(&mut self, found: NumberFound, cx: &mut Context<Self>) {
-        if self.saving.is_some() {
-            return;
+        match (&mut self.draft, &self.found) {
+            (Some(draft), Some(before)) => draft.follow(&before.calls, &found.calls),
+            _ => self.draft = Some(Draft::of(&found.calls)),
         }
         self.found = Some(found);
-        cx.notify();
-    }
-
-    fn save(&mut self, on: bool, cx: &mut Context<Self>) {
-        let (Some(store), Some(found)) = (self.frame.store(), &mut self.found) else {
-            return;
-        };
-        let change = SetCalls {
-            number: self.number.clone(),
-            on: Some(on),
-            ..SetCalls::default()
-        };
-        found.calls.on = on;
-        let saved = run::<SetCalls>(store, &change, cx);
-        self.saving = Some(cx.spawn(async move |this, cx| {
-            let refused = saved.await;
-            this.update(cx, |this, cx| {
-                this.saving = None;
-                this.refused = refused;
-                // It shows again how the number stands.
-                this.read(cx);
-                cx.notify();
-            })
-            .ok();
-        }));
         cx.notify();
     }
 }
 
 impl PlaceView for CallSettings {
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
-        if news.parts.contains(&NewsPart::Number) {
-            self.read(cx);
+        if !news.parts.contains(&NewsPart::Number) {
+            return;
+        }
+        match self.saving {
+            true => self.behind = true,
+            false => self.read(cx),
         }
     }
 }
@@ -166,6 +156,13 @@ impl CallSettings {
         let button = self.frame.opens("phone-system", button, place).plain();
         explained("Phone system", Some(under.into()), button, cx)
     }
+
+    /// What was refused of a part, under the row it is about.
+    fn refusal(&self, part: Part, cx: &App) -> Option<Div> {
+        let mut refused = self.refused.iter();
+        let (_, refused) = refused.find(|(about, _)| *about == part)?;
+        Some(mistake(refused.why.clone(), cx).mb(px(11.0)))
+    }
 }
 
 /// One setting: its name and, at the right, how it is set.
@@ -188,24 +185,30 @@ fn explained(
         .child(set)
 }
 
+/// What is wrong, in red.
+fn mistake(why: impl Into<SharedString>, cx: &App) -> Div {
+    let line = div().text_meta().text_color(cx.theme().colors.bad);
+    line.child(why.into())
+}
+
 impl Render for CallSettings {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = div().flex().flex_col();
-        let Some(on) = self.found.as_ref().map(|found| found.calls.on) else {
+        let Some(draft) = self.draft.clone() else {
             return page;
         };
+        let on = draft.on;
         // What is on can still be turned off.
         let off = !on && self.limit().is_some();
         self.on.update(cx, |switch, cx| switch.show(on, off, cx));
-        let refused = self.refused.iter();
-        let refused = refused.map(|refusal| Notice::new(refusal.why.clone()));
-        let notices = self.notices(cx).into_iter().chain(refused).enumerate();
+        let notices = self.notices(cx).into_iter().enumerate();
         let notices = notices.map(|(place, notice)| {
             let first = div().when(place > 0, |this| this.mt(px(8.0)));
             first.mb(px(4.0)).child(notice)
         });
         page.children(notices)
             .child(row("Take calls in Blank", self.on.clone(), cx))
+            .children(self.refusal(Part::On, cx))
             .children(on.then(|| self.phone_system(cx)))
     }
 }
