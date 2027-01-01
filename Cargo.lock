@@ -743,6 +743,7 @@ dependencies = [
  "blank_theme",
  "blank_ui",
  "blank_update",
+ "blank_whatsapp",
  "embed-resource",
  "gpui",
  "gpui_platform",
