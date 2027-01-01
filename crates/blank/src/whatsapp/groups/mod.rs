@@ -1,5 +1,6 @@
 //! Groups: who is in them, who wants to join, and their links.
 
+mod group_fields;
 pub mod group_form;
 pub mod info;
 mod info_top;
