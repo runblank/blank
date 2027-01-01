@@ -42,6 +42,7 @@ pub mod trouble;
 pub mod value_fields;
 pub mod variables;
 pub mod when;
+pub mod why;
 
 pub use ask::ask;
 pub use asked::{
@@ -87,3 +88,4 @@ pub use trouble::{Help, Trouble};
 pub use value_fields::{ValueEvent, ValueFields, ValueSlot};
 pub use variables::{next_variable, variable_name};
 pub use when::{When, short_date};
+pub use why::why_words;

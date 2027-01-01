@@ -6,23 +6,18 @@ use blank_ui::{icons, sizes::CORNER_CONTROL};
 use gpui::{App, Div, FontWeight, Stateful, div, prelude::*, px, svg};
 
 use super::CampaignPanel;
-use crate::whatsapp::{Place, parts::amount::count};
+use crate::whatsapp::{
+    Place,
+    parts::{amount::count, why_words},
+};
 
-/// Every reason in the order of the list: the name of its page, and its words.
-const REASONS: [(WhyNot, &str, &str); 5] = [
-    (
-        WhyNot::NotOnWhatsApp,
-        "not_on_whats_app",
-        "May not be on WhatsApp",
-    ),
-    (WhyNot::HeldBack, "held_back", "Held back by Meta"),
-    (
-        WhyNot::OffersStopped,
-        "offers_stopped",
-        "Stopped your offers",
-    ),
-    (WhyNot::Price, "price", "Price or quality too low"),
-    (WhyNot::Other, "other", "Not delivered"),
+/// Every reason in the order of the list: the name of its page.
+const REASONS: [(WhyNot, &str); 5] = [
+    (WhyNot::NotOnWhatsApp, "not_on_whats_app"),
+    (WhyNot::HeldBack, "held_back"),
+    (WhyNot::OffersStopped, "offers_stopped"),
+    (WhyNot::Price, "price"),
+    (WhyNot::Other, "other"),
 ];
 
 impl CampaignPanel {
@@ -36,7 +31,7 @@ impl CampaignPanel {
         };
         let rows = REASONS
             .into_iter()
-            .filter_map(|(why, page, words)| Some(self.reason(page, words, people(why)?, cx)));
+            .filter_map(|(why, page)| Some(self.reason(page, why_words(why), people(why)?, cx)));
         let rows: Vec<_> = rows
             .enumerate()
             .map(|(at, row)| row.when(at > 0, |row| row.border_t_1().border_color(colors.line)))
