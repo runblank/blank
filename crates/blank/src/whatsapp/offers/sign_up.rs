@@ -162,20 +162,19 @@ pub(super) fn as_saved(link: &SignupLink) -> SaveSignupLink {
 
 /// The phone of somebody who opens the link, or who `signed` up already.
 pub(super) fn sign_up_phone(business: &str, link: &SaveSignupLink, signed: bool) -> Phone {
+    let phone = phone("sign-up-phone", business.to_string());
+    if !signed {
+        return phone.signs_up(SignUp {
+            text: link.sign_up_for.clone(),
+            website: link.website.clone(),
+        });
+    }
     let code = link.code.trim();
     let text = match code.is_empty() {
         true => link.message.clone(),
         false => link.message.replace(&format!("{{{{{PROMO_CODE}}}}}"), code),
     };
-    let after = Said::from(Content::Text { text });
-    let phone = phone("sign-up-phone", business.to_string()).says([Said::SignedUp, after]);
-    match signed {
-        true => phone,
-        false => phone.signs_up(SignUp {
-            text: link.sign_up_for.clone(),
-            website: link.website.clone(),
-        }),
-    }
+    phone.says([Said::SignedUp, Said::from(Content::Text { text })])
 }
 
 impl PlaceView for SignUpPanel {

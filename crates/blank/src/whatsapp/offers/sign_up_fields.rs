@@ -193,7 +193,7 @@ impl SignUpFields {
             .mt(px(4.0))
             .text_right()
             .text_meta()
-            .line_height(px(18.0))
+            .line_height(px(20.0))
             .text_color(cx.theme().colors.soft)
             .child(format!("{written}/{LONGEST_SIGNUP_TEXT}"));
         let shown = cell("Message", SIGN_UP_FOR).columns(4);
