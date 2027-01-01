@@ -245,7 +245,14 @@ impl AskForPayment {
             .child(div().flex_1().min_w_0().child(name))
             .child(div().flex_none().w(px(54.0)).child(quantity))
             .child(div().flex_none().w(px(108.0)).child(price))
-            .child(div().flex_none().w(px(28.0)).ml(px(-8.0)).child(remove));
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(28.0))
+                    .ml(px(-8.0))
+                    .mr(px(8.0))
+                    .child(remove),
+            );
         let mut mistakes = self.mistakes.at(&at("name"));
         mistakes.extend(self.mistakes.at(&format!("items.{place}")));
         let cell = FormCell::new("").mistakes(mistakes).child(row);
