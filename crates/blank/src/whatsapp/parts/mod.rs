@@ -3,6 +3,7 @@
 pub mod amount;
 pub mod column;
 pub mod dialog;
+pub mod emoji;
 pub mod file_field;
 pub mod filter;
 pub mod filter_chip;
@@ -28,6 +29,7 @@ pub mod when;
 
 pub use column::{ColumnWidth, TableColumn, TableOrder};
 pub use dialog::{Close, Dialog};
+pub use emoji::{EmojiMenu, EmojiPicked};
 pub use file_field::FileField;
 pub use filter::{DaySpan, Filter, FilterValue, Picked, SpanChoice};
 pub use filter_row::{FilterEvent, FilterRow};
