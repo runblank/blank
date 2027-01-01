@@ -1,6 +1,7 @@
 //! The parts that many WhatsApp screens share. Each is made once, here.
 
 pub mod amount;
+pub mod filter;
 pub mod find_field;
 pub mod menu;
 pub mod menu_line;
@@ -12,6 +13,7 @@ pub mod popup;
 pub mod state_mark;
 pub mod when;
 
+pub use filter::{DaySpan, Filter, FilterValue, Picked, SpanChoice};
 pub use find_field::{FindEvent, FindField, FindKey, find_box};
 pub use menu::{Menu, MenuEvent};
 pub use menu_line::{MenuChoice, MenuLine};
