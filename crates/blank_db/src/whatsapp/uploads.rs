@@ -1,29 +1,31 @@
 //! The files that Meta has from Blank, so that each goes up only once. Only Blank's own role
 //! reaches them.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use anyhow::Context;
 
 use crate::Database;
 
 impl Database {
-    /// Meta's ids of these files, by where each lies in the files folder. A file that Meta
-    /// drops within a day counts as gone.
+    /// Meta's ids of these files, by where each lies in the files folder. One that went up
+    /// longer ago than this counts as gone.
     pub fn whatsapp_uploads(
         &self,
         number: &str,
         files: Vec<String>,
+        kept_for: Duration,
     ) -> impl Future<Output = anyhow::Result<BTreeMap<String, String>>> + Send + 'static {
         let (db, number) = (self.clone(), number.to_string());
         self.run(async move {
             let rows: Vec<(String, String)> = sqlx::query_as(
                 "SELECT file, meta_id FROM blank_core.whatsapp_uploads \
                   WHERE number = $1 AND file = ANY($2) \
-                    AND uploaded_at > now() - interval '29 days'",
+                    AND uploaded_at > now() - make_interval(secs => $3)",
             )
             .bind(&number)
             .bind(&files)
+            .bind(kept_for.as_secs_f64())
             .fetch_all(db.core())
             .await
             .context("look which files Meta has")?;

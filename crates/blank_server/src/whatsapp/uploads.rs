@@ -4,6 +4,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
 use blank_core::file_field::path_in;
@@ -11,10 +12,16 @@ use blank_db::{Database, WhatsAppNumber};
 use blank_whatsapp::FileRef;
 
 use super::{
+    account::storage::NOWHERE,
     files,
     meta::{Meta, MetaError},
 };
 use crate::shared::Shared;
+
+/// How long Meta's id of a file is used. Meta keeps the file a little longer: 30 days, and an
+/// hour for a number of which it keeps nothing.
+const KEPT: Duration = Duration::from_secs(29 * 24 * 60 * 60);
+const KEPT_BRIEFLY: Duration = Duration::from_secs(50 * 60);
 
 /// The files that go up now, so that a campaign's picture doesn't go up for each person.
 #[derive(Default)]
@@ -47,6 +54,10 @@ pub(super) async fn at_meta(
     let Some(of_number) = &number.meta_id else {
         return Err(MetaError::NoKey);
     };
+    let kept_for = match number.storage.as_deref() {
+        Some(NOWHERE) => KEPT_BRIEFLY,
+        _ => KEPT,
+    };
     let mut found = AtMeta::default();
     for file in files {
         let Some(path) = &file.path else {
@@ -57,7 +68,9 @@ pub(super) async fn at_meta(
         }
         let held = shared.whatsapp.uploads.of(&format!("{of_number} {path}"));
         let _alone = held.lock().await;
-        let known = db.whatsapp_uploads(of_number, vec![path.clone()]).await;
+        let known = db
+            .whatsapp_uploads(of_number, vec![path.clone()], kept_for)
+            .await;
         let known = known.map_err(lost)?.remove(path);
         let id = match known {
             Some(id) => {

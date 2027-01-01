@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// What the table says when Meta keeps nothing for longer than an hour.
-const NOWHERE: &str = "none";
+pub(in crate::whatsapp) const NOWHERE: &str = "none";
 
 /// The names of the two choices that are no country.
 const META_DECIDES: &str = "Where Meta decides";
