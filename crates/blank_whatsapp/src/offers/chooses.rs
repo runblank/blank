@@ -30,6 +30,57 @@ pub struct ChosenStands {
     pub why: Option<String>,
 }
 
+fn moment_of(written: &Value) -> Option<i64> {
+    Clock::stamped(written.as_str()?)
+}
+
+/// What Meta has of the numbers and the time of a campaign.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChosenHas {
+    pub budget: i64,
+    pub each_day: bool,
+    pub starts: Option<i64>,
+    pub ends: Option<i64>,
+}
+
+impl ChosenHas {
+    /// Reads it from what Meta says about the template of a campaign. Nothing without a budget.
+    pub fn read(said: &Value) -> Option<ChosenHas> {
+        let spec = &said[Chooses::AT_META];
+        let amount = |name: &str| {
+            let amount = &spec[name];
+            let amount = amount.as_i64().or_else(|| amount.as_str()?.parse().ok());
+            amount.filter(|amount| *amount > 0)
+        };
+        let each_day = amount("daily_budget");
+        Some(ChosenHas {
+            budget: each_day.or_else(|| amount("lifetime_budget"))?,
+            each_day: each_day.is_some(),
+            starts: moment_of(&spec["start_time"]),
+            ends: moment_of(&spec["end_time"]),
+        })
+    }
+
+    /// Whether Meta made this change, by what it says about the campaign after it.
+    pub fn took(said: &Value, change: &Value) -> bool {
+        let (spec, has) = (&said[Chooses::AT_META], ChosenHas::read(said));
+        let mut changed = change.as_object().into_iter().flatten();
+        changed.all(|(name, new)| match name.as_str() {
+            "start_time" => has.is_some_and(|has| has.starts == moment_of(new)),
+            "end_time" => has.is_some_and(|has| has.ends == moment_of(new)),
+            "daily_budget" | "lifetime_budget" => has.is_some_and(|has| {
+                let has_it = has.each_day == (name == "daily_budget");
+                new.as_i64() == has_it.then_some(has.budget)
+            }),
+            "status" => match new.as_str() {
+                Some("DELETED") => matches!(spec["status"].as_str(), Some("DELETED" | "ARCHIVED")),
+                _ => spec["status"] == *new,
+            },
+            _ => false,
+        })
+    }
+}
+
 fn moment(at: i64) -> Value {
     Clock::of(Some("UTC")).stamp(at).into()
 }
@@ -194,6 +245,28 @@ mod tests {
         let new = json!({ "daily_budget": 20_000, "lifetime_budget": null });
         assert_eq!(after.for_change(&before), new);
         assert_eq!(before.for_change(&before), json!({}));
+    }
+
+    #[test]
+    fn whether_meta_made_a_change_is_read_from_the_campaign() {
+        let said = json!({ "optimization_spec": {
+            "status": "PAUSED", "lifetime_budget": "1500000", "end_time": "2027-01-06T06:00:00+0000",
+        } });
+        let has = ChosenHas::read(&said).unwrap();
+        assert_eq!((has.budget, has.each_day), (1_500_000, false));
+        assert_eq!(has.ends, Some(1_799_215_200));
+        let took = |change: Value| ChosenHas::took(&said, &change);
+        assert!(took(
+            json!({ "lifetime_budget": 1_500_000, "daily_budget": null })
+        ));
+        assert!(!took(json!({ "lifetime_budget": 150_000 })));
+        assert!(!took(
+            json!({ "daily_budget": 1_500_000, "lifetime_budget": null })
+        ));
+        assert!(took(json!({ "end_time": moment(1_799_215_200) })));
+        assert!(!took(json!({ "end_time": null })));
+        assert!(took(Turns::Off.for_meta()));
+        assert!(!took(Turns::ToItsEnd.for_meta()));
     }
 
     #[test]

@@ -67,8 +67,8 @@ pub use message::Content;
 pub use money::{Money, decimals};
 pub use news::{GroupNews, SystemNews};
 pub use offers::{
-    Chooses, ChosenStands, ChosenTemplate, OthersReach, PRICE_COUNTRIES, Turns, WebsiteDay,
-    price_country,
+    Chooses, ChosenHas, ChosenStands, ChosenTemplate, OthersReach, PRICE_COUNTRIES, Turns,
+    WebsiteDay, price_country,
 };
 pub use parts::{AskedFor, CallAnswer, Card, Contact, ListOption, ListSection, Location, Reaction};
 pub use payments::{

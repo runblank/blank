@@ -7,7 +7,7 @@ mod chosen;
 mod price;
 mod results;
 
-pub use chooses::{Chooses, ChosenStands, Turns};
+pub use chooses::{Chooses, ChosenHas, ChosenStands, Turns};
 pub use chosen::ChosenTemplate;
 pub use price::{PRICE_COUNTRIES, price_country};
 pub use results::{OthersReach, WebsiteDay};

@@ -38,6 +38,12 @@ impl Clock {
         self.write(at, "%Y-%m-%dT%H:%M:%S%:z")
     }
 
+    /// Reads a moment that a computer wrote like that, by the clock that stands in it.
+    pub fn stamped(written: &str) -> Option<i64> {
+        let at = written.parse::<Timestamp>().ok()?;
+        Some(at.as_second())
+    }
+
     /// The day, like `2027-01-31`.
     pub fn day(&self, at: i64) -> String {
         self.write(at, "%Y-%m-%d")
