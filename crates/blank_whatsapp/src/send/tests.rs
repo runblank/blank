@@ -174,3 +174,69 @@ fn cards_go_as_meta_shows_them() {
     let ids = ids(&[("blue-echeveria.jpeg", "1"), ("zebra-haworthia.jpeg", "2")]);
     assert_eq!(sent.for_meta(&ids), Some(("interactive", example)));
 }
+
+#[test]
+fn an_order_to_pay_goes_as_meta_shows_it() {
+    let rupees = |amount: i64| json!({ "amount": amount, "currency": "INR" });
+    let sent = content(json!({
+        "kind": "payment",
+        "order": "reference-id-value",
+        "text": "your-text-body-content",
+        "items": [{ "code": "1234567", "name": "Bread", "quantity": 2, "price": rupees(10000) }],
+        "tax": 1000,
+        "delivery": 1000,
+        "discount": 1000,
+        "total": rupees(21000),
+        "through": "payment-config-id"
+    }));
+    let amount = |value: i64| json!({ "value": value, "offset": 100 });
+    let mut parameters = json!({
+        "reference_id": "reference-id-value",
+        "type": "digital-goods",
+        "payment_settings": [{
+            "type": "payment_gateway",
+            "payment_gateway": { "type": "billdesk", "configuration_name": "payment-config-id" }
+        }],
+        "currency": "INR",
+        "total_amount": amount(21000),
+        "order": {
+            "status": "pending",
+            "catalog_id": "the-catalog_id",
+            "items": [{
+                "retailer_id": "1234567",
+                "name": "Bread",
+                "amount": amount(10000),
+                "quantity": 2
+            }],
+            "subtotal": amount(20000),
+            "tax": amount(1000),
+            "shipping": amount(1000),
+            "discount": amount(1000)
+        }
+    });
+    let example = |parameters: &Value| {
+        json!({
+            "type": "order_details",
+            "body": { "text": "your-text-body-content" },
+            "action": { "name": "review_and_pay", "parameters": parameters }
+        })
+    };
+    let mut ids = MetaIds {
+        catalog: Some("the-catalog_id".into()),
+        paid_through: Some("billdesk".into()),
+        ..MetaIds::default()
+    };
+    let wanted = Some(("interactive", example(&parameters)));
+    assert_eq!(sent.for_meta(&ids), wanted);
+
+    // A UPI ID is named in another way.
+    ids.paid_through = None;
+    parameters
+        .as_object_mut()
+        .unwrap()
+        .remove("payment_settings");
+    parameters["payment_type"] = "upi".into();
+    parameters["payment_configuration"] = "payment-config-id".into();
+    let wanted = Some(("interactive", example(&parameters)));
+    assert_eq!(sent.for_meta(&ids), wanted);
+}
