@@ -9,7 +9,7 @@ use blank_whatsapp::{Content, OrderState, OrderStatus};
 use gpui::{App, Context, EventEmitter, FocusHandle, IntoElement, Render, Task, Window};
 
 use super::{
-    order::of_order,
+    order::{OrderNow, of_order},
     outgoing::{AboutOrder, Outgoing},
 };
 use crate::whatsapp::{
@@ -57,7 +57,18 @@ impl UpdateOrder {
         let Some(line) = found.rows.into_iter().next() else {
             return;
         };
+        let now = OrderNow::from(&line);
+        if let Some(next) = now.next().first() {
+            self.choose(*next, cx);
+        }
         self.write_to(line.chat, cx);
+        cx.notify();
+    }
+
+    /// Chooses another state, with the words for it.
+    fn choose(&mut self, state: OrderState, cx: &mut Context<Self>) {
+        self.text = state.words(&self.order);
+        self.state = state;
         cx.notify();
     }
 

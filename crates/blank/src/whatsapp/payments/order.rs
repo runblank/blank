@@ -1,7 +1,9 @@
 //! An order that was asked to be paid in a chat, as it stands now.
 
 use blank_core::{Filter, ListQuery};
-use blank_protocol::whatsapp::{ListOf, PaymentNow, PaymentState, RefundNow, RefundState};
+use blank_protocol::whatsapp::{
+    ListOf, PaymentLine, PaymentNow, PaymentState, RefundNow, RefundState,
+};
 use blank_whatsapp::{Content, OrderState, Payment, SentSpecial};
 
 use crate::whatsapp::parts::{StateTone, When};
@@ -62,6 +64,15 @@ impl From<PaymentNow> for OrderNow {
     }
 }
 
+impl From<&PaymentLine> for OrderNow {
+    fn from(line: &PaymentLine) -> Self {
+        Self {
+            state: line.state,
+            ..Self::waiting(line.at)
+        }
+    }
+}
+
 impl OrderNow {
     /// An order that nobody has paid yet, asked for at this moment.
     pub fn waiting(at: i64) -> Self {
@@ -111,6 +122,15 @@ impl OrderNow {
             }
             PaymentState::Canceled | PaymentState::Refunded => return None,
         })
+    }
+
+    /// The states the order can be put in now.
+    pub fn next(&self) -> Vec<OrderState> {
+        match (self.state, self.step) {
+            (PaymentState::Canceled, _) => Vec::new(),
+            (_, Some(step)) => step.next(),
+            (_, None) => OrderState::ALL.to_vec(),
+        }
     }
 }
 
