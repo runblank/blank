@@ -20,6 +20,8 @@ pub const ARROW_LEFT: &[u8] = include_bytes!("../assets/icons/arrow-left.svg");
 pub const ARROW_UP: &[u8] = include_bytes!("../assets/icons/arrow-up.svg");
 /// A calendar page.
 pub const CALENDAR: &[u8] = include_bytes!("../assets/icons/calendar.svg");
+/// A camera.
+pub const CAMERA: &[u8] = include_bytes!("../assets/icons/camera.svg");
 /// A timeline's bars.
 pub const CHART_GANTT: &[u8] = include_bytes!("../assets/icons/chart-gantt.svg");
 /// A tick.
@@ -34,12 +36,26 @@ pub const CHEVRON_RIGHT: &[u8] = include_bytes!("../assets/icons/chevron-right.s
 pub const CIRCLE_DASHED: &[u8] = include_bytes!("../assets/icons/circle-dashed.svg");
 /// A ring with a cross in it.
 pub const CIRCLE_X: &[u8] = include_bytes!("../assets/icons/circle-x.svg");
+/// A clock.
+pub const CLOCK: &[u8] = include_bytes!("../assets/icons/clock.svg");
+/// A person on a card.
+pub const CONTACT_ROUND: &[u8] = include_bytes!("../assets/icons/contact-round.svg");
+/// Two sheets, one over the other.
+pub const COPY: &[u8] = include_bytes!("../assets/icons/copy.svg");
 /// Three dots in a row.
 pub const ELLIPSIS: &[u8] = include_bytes!("../assets/icons/ellipsis.svg");
+/// Three dots in a column.
+pub const ELLIPSIS_VERTICAL: &[u8] = include_bytes!("../assets/icons/ellipsis-vertical.svg");
+/// An arrow leaving a box.
+pub const EXTERNAL_LINK: &[u8] = include_bytes!("../assets/icons/external-link.svg");
 /// An eye.
 pub const EYE: &[u8] = include_bytes!("../assets/icons/eye.svg");
+/// A page with lines of text.
+pub const FILE_TEXT: &[u8] = include_bytes!("../assets/icons/file-text.svg");
 /// An arrow pointing right.
 pub const FORWARD: &[u8] = include_bytes!("../assets/icons/forward.svg");
+/// A picture.
+pub const IMAGE: &[u8] = include_bytes!("../assets/icons/image.svg");
 /// A board's columns.
 pub const KANBAN: &[u8] = include_bytes!("../assets/icons/kanban.svg");
 /// A bulleted list.
@@ -92,6 +108,10 @@ pub const ALL: &[Icon] = &[
         svg: CALENDAR,
     },
     Icon {
+        name: "camera",
+        svg: CAMERA,
+    },
+    Icon {
         name: "chart-gantt",
         svg: CHART_GANTT,
     },
@@ -120,16 +140,44 @@ pub const ALL: &[Icon] = &[
         svg: CIRCLE_X,
     },
     Icon {
+        name: "clock",
+        svg: CLOCK,
+    },
+    Icon {
+        name: "contact-round",
+        svg: CONTACT_ROUND,
+    },
+    Icon {
+        name: "copy",
+        svg: COPY,
+    },
+    Icon {
         name: "ellipsis",
         svg: ELLIPSIS,
+    },
+    Icon {
+        name: "ellipsis-vertical",
+        svg: ELLIPSIS_VERTICAL,
+    },
+    Icon {
+        name: "external-link",
+        svg: EXTERNAL_LINK,
     },
     Icon {
         name: "eye",
         svg: EYE,
     },
     Icon {
+        name: "file-text",
+        svg: FILE_TEXT,
+    },
+    Icon {
         name: "forward",
         svg: FORWARD,
+    },
+    Icon {
+        name: "image",
+        svg: IMAGE,
     },
     Icon {
         name: "kanban",
