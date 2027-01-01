@@ -61,6 +61,7 @@ impl CampaignList {
         match self.tab {
             CampaignTab::Scheduled if never => "Nothing scheduled.",
             CampaignTab::Drafts if never => "No drafts.",
+            CampaignTab::All | CampaignTab::Sent if never => "No campaigns yet.",
             _ => "Nothing found.",
         }
     }
