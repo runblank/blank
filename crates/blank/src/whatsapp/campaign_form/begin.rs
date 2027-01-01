@@ -1,0 +1,221 @@
+//! What the form begins with: a template, a campaign to change or to copy.
+
+use std::rc::Rc;
+
+use blank_protocol::{
+    Nothing, call,
+    whatsapp::{AudienceList, AudienceOf, ByName, Campaign, CampaignState, TemplateOf},
+};
+use blank_whatsapp::Template;
+use gpui::{App, AsyncApp, Context, Entity};
+
+use super::{
+    CampaignForm,
+    audience::picked,
+    chosen::{Chosen, Narrowed, Ticks},
+    columns::Columns,
+    when::GoesOut,
+    written::Written,
+};
+use crate::{store::Store, whatsapp::CampaignStart};
+
+/// Something the form begins with that could not be read.
+struct NotRead;
+
+/// Asks the server for one thing.
+async fn ask<M: blank_protocol::Method>(
+    store: &Entity<Store>,
+    with: M::Params,
+    cx: &mut AsyncApp,
+) -> Result<M::Answer, NotRead>
+where
+    M::Answer: Send + 'static,
+{
+    let asked = cx.update(|cx| store.read(cx).whatsapp_ask::<M>(with, cx));
+    asked.ok_or(NotRead)?.await.map_err(|_| NotRead)
+}
+
+/// The template as it can be sent.
+async fn template(
+    store: &Entity<Store>,
+    of: TemplateOf,
+    cx: &mut AsyncApp,
+) -> Result<Option<Template>, NotRead> {
+    let found = ask::<call::WhatsAppTemplate>(store, of, cx).await?;
+    Ok(found.map(|found| found.template))
+}
+
+/// Who was chosen for a campaign. Nobody when its list is gone.
+async fn audience(
+    store: &Entity<Store>,
+    of: &AudienceOf,
+    cx: &mut AsyncApp,
+) -> Result<Option<Chosen>, NotRead> {
+    let lists = ask::<call::WhatsAppAudienceLists>(store, Nothing {}, cx).await?;
+    let mut lists = lists.into_iter();
+    let Some(list) = lists.find(|list| list.list == of.list) else {
+        return Ok(None);
+    };
+    let columns = cx.update(|cx: &mut App| Columns::read(store, &list, cx));
+    let columns = columns.await.ok_or(NotRead)?;
+    let narrowed = of.filters.iter().filter_map(|filter| {
+        let mut all = columns.all.iter();
+        let column = all.find(|column| column.name == filter.column)?;
+        Some(Narrowed {
+            column: column.name.clone().into(),
+            title: column.title.clone(),
+            picked: picked(filter, column),
+        })
+    });
+    let AudienceList { list, name, .. } = list;
+    Ok(Some(Chosen {
+        list,
+        name: name.into(),
+        narrowed: narrowed.collect(),
+        columns: Rc::new(columns),
+        ticks: Ticks::of(of.only.clone(), of.leave_out.clone()),
+        from: None,
+    }))
+}
+
+/// What a form begins with.
+struct Begun {
+    written: Written,
+    goes_out: GoesOut,
+    /// The campaign is changed and not copied, and stands like this.
+    is: Option<CampaignState>,
+}
+
+impl Begun {
+    /// Reads it. Nothing when it is gone.
+    async fn read(
+        store: &Entity<Store>,
+        start: CampaignStart,
+        cx: &mut AsyncApp,
+    ) -> Result<Option<Self>, NotRead> {
+        let (name, edits) = match start {
+            CampaignStart::New => return Ok(None),
+            CampaignStart::Template(key) => {
+                let of = TemplateOf {
+                    name: key.name,
+                    language: key.language,
+                };
+                return Ok(template(store, of, cx).await?.map(Self::with_template));
+            }
+            CampaignStart::Edit(name) => (name, true),
+            CampaignStart::Copy(name) => (name, false),
+            CampaignStart::Again { campaign, .. } => (campaign, false),
+        };
+        let asked = ByName { name };
+        let Some(campaign) = ask::<call::WhatsAppCampaign>(store, asked, cx).await? else {
+            return Ok(None);
+        };
+        let line = &campaign.line;
+        let audience = match &campaign.audience {
+            Some(saved) => audience(store, saved, cx).await?,
+            None => None,
+        };
+        let template = match line.template.clone() {
+            Some(of) => template(store, of, cx).await?,
+            None => None,
+        };
+        Ok(Some(Self::of(campaign, template, audience, edits)))
+    }
+
+    fn with_template(template: Template) -> Self {
+        let mut written = Written {
+            template: Some(template),
+            ..Written::default()
+        };
+        written.guess_values();
+        Self {
+            written,
+            goes_out: GoesOut::default(),
+            is: None,
+        }
+    }
+
+    fn of(
+        campaign: Campaign,
+        template: Option<Template>,
+        audience: Option<Chosen>,
+        edits: bool,
+    ) -> Self {
+        let Campaign {
+            line,
+            audience: saved,
+            ..
+        } = campaign;
+        let is = edits.then_some(line.state);
+        let name = match edits {
+            true => line.name,
+            false => format!("{}, again", line.name),
+        };
+        let at = line.at.filter(|_| is == Some(CampaignState::Scheduled));
+        let mut written = Written {
+            name,
+            from: line.number,
+            audience,
+            template,
+            highest_price: saved.as_ref().and_then(|saved| saved.highest_price),
+            ..Written::default()
+        };
+        // Variables that nothing was said about yet have their first values.
+        written.guess_values();
+        let known = saved.map(|saved| saved.values).unwrap_or_default();
+        for (key, from) in known {
+            if let Some(value) = written.values.get_mut(&key) {
+                *value = from;
+            }
+        }
+        Self {
+            written,
+            goes_out: at.map(GoesOut::on).unwrap_or_default(),
+            is,
+        }
+    }
+}
+
+impl CampaignForm {
+    /// Reads what the form begins with. What somebody does before it is there stays.
+    pub(super) fn begin(&mut self, start: CampaignStart, cx: &mut Context<Self>) {
+        let Some(store) = self.frame.store().cloned() else {
+            return;
+        };
+        if start == CampaignStart::New {
+            return;
+        }
+        self.beginning = Some(cx.spawn(async move |this, cx| {
+            let begun = Begun::read(&store, start, cx).await;
+            this.update(cx, |this, cx| {
+                this.beginning = None;
+                match begun {
+                    Ok(Some(begun)) if this.written == this.begun => this.show(begun, cx),
+                    Ok(_) => {}
+                    Err(NotRead) => tracing::warn!("a campaign could not be read"),
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn show(&mut self, begun: Begun, cx: &mut Context<Self>) {
+        let Begun {
+            mut written,
+            goes_out,
+            is,
+        } = begun;
+        if written.from.is_empty() {
+            written.from.clone_from(&self.written.from);
+        }
+        if is.is_some() {
+            self.draft.is_kept(written.save(None));
+        }
+        self.scheduled = is == Some(CampaignState::Scheduled);
+        self.goes_out = goes_out;
+        self.begun = written.clone();
+        self.written = written;
+        self.read_reach(cx);
+        cx.notify();
+    }
+}

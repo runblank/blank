@@ -42,6 +42,17 @@ impl Default for GoesOut {
 }
 
 impl GoesOut {
+    /// It is scheduled for the moment `at`, in seconds since 1970.
+    pub fn on(at: i64) -> Self {
+        // The stamp is written like `2027-01-02T10:00:00+05:30`.
+        let written = Clock::of(None).stamp(at);
+        Self {
+            later: true,
+            day: When::at(at).day(),
+            time: written.get(11..16).unwrap_or(TIMES[2]).to_string(),
+        }
+    }
+
     /// As the function that starts a campaign takes it. `None` means now.
     pub fn written(&self) -> Option<String> {
         self.later.then(|| moment(self.day, &self.time))

@@ -2,6 +2,7 @@
 
 mod about;
 pub mod audience;
+mod begin;
 mod cards;
 pub mod chosen;
 pub mod columns;
@@ -52,6 +53,8 @@ pub struct CampaignForm {
     written: Written,
     /// What stood in the form before anybody changed something.
     begun: Written,
+    /// What it begins with is being read.
+    beginning: Option<Task<()>>,
     goes_out: GoesOut,
     /// The campaign is scheduled, and stays so until one of the buttons is clicked.
     scheduled: bool,
@@ -78,7 +81,7 @@ pub struct CampaignForm {
 }
 
 impl CampaignForm {
-    pub fn new(_start: CampaignStart, frame: Frame, cx: &mut Context<Self>) -> Self {
+    pub fn new(start: CampaignStart, frame: Frame, cx: &mut Context<Self>) -> Self {
         let store = frame.store().cloned();
         let files = cx.new(|_| Files::new(store.clone()));
         let mut heard = vec![
@@ -94,6 +97,7 @@ impl CampaignForm {
         let mut this = Self {
             frame,
             begun: written.clone(),
+            beginning: None,
             written,
             goes_out: GoesOut::default(),
             scheduled: false,
@@ -112,6 +116,7 @@ impl CampaignForm {
             _heard: heard,
         };
         this.read_business(cx);
+        this.begin(start, cx);
         this
     }
 
