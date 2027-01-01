@@ -29,12 +29,18 @@ impl FlowForm {
         open.map_or(0, |screen| screen.parts.len())
     }
 
-    /// All parts of the open screen.
+    /// All parts of the open screen, and the button that adds one.
     pub(super) fn parts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let blocks: Vec<Div> = (0..self.part_count())
             .filter_map(|place| self.part_block(place, window, cx))
             .collect();
-        div().flex().flex_col().items_start().children(blocks)
+        let add = self.add_button(window, cx);
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .children(blocks)
+            .child(add)
     }
 
     fn part_block(
