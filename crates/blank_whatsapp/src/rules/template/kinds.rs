@@ -6,6 +6,7 @@ use crate::{
         address::{wrong_button_address, wrong_phone},
         emoji::has_emoji,
         files::FileRule,
+        message::so_many_cards,
         text::{length, repeated, too_long},
     },
 };
@@ -75,8 +76,11 @@ pub(super) fn check(template: &Template, known: &Known, wrong: &mut Vec<Refusal>
 }
 
 fn check_carousel(carousel: &Carousel, known: &Known, wrong: &mut Vec<Refusal>) {
-    let [first, second] = carousel.buttons;
-    if first.is_none() && second.is_some() {
+    if !(FEWEST_CARDS..=MOST_CARDS).contains(&carousel.cards.len()) {
+        wrong.push(Refusal::at("kind.cards", so_many_cards()));
+    }
+    let [first, _] = carousel.buttons;
+    if first.is_none() {
         wrong.push(Refusal::at(
             "kind.buttons.0",
             "Choose the first button before the second.",

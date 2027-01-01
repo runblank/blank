@@ -249,16 +249,22 @@ fn check_products(sections: &[ProductSection], wrong: &mut Vec<Refusal>) {
     }
 }
 
+/// Cards slide past each other, so one alone is none.
+pub fn so_many_cards() -> String {
+    format!(
+        "{FEWEST_CARDS} to {MOST_CARDS} cards, each with a picture and the same kind of button."
+    )
+}
+
+pub fn card_not_finished(place: usize) -> String {
+    let number = place + 1;
+    format!("Card {number} isn't finished. Every card needs a picture and the same buttons.")
+}
+
 /// A card that isn't finished is named as a whole, because a form shows one card at a time.
 fn check_cards(cards: &[Card], wrong: &mut Vec<Refusal>) {
     if !(FEWEST_CARDS..=MOST_CARDS).contains(&cards.len()) {
-        wrong.push(Refusal::at(
-            "cards",
-            format!(
-                "{FEWEST_CARDS} to {MOST_CARDS} cards, each with a picture and the same kind of \
-                 button."
-            ),
-        ));
+        wrong.push(Refusal::at("cards", so_many_cards()));
     }
     let answers = cards.first().map_or(0, |card| card.answers.len());
     for (place, card) in cards.iter().enumerate() {
@@ -284,10 +290,7 @@ fn check_cards(cards: &[Card], wrong: &mut Vec<Refusal>) {
         if !finished || card.file.is_none() || card.answers.len() != answers {
             wrong.push(Refusal::at(
                 format!("cards.{place}"),
-                format!(
-                    "Card {} isn't finished. Every card needs a picture and the same buttons.",
-                    place + 1
-                ),
+                card_not_finished(place),
             ));
         }
     }
