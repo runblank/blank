@@ -202,6 +202,7 @@ impl Render for FlowPanel {
             panel = panel.notice(Notice::new(why.clone()));
         }
         self.actions(found, panel, menu, cx)
+            .children(self.why_not_yet(found, cx))
             .child(self.goes_to(flow, cx))
             .child(self.phone(flow, cx))
     }

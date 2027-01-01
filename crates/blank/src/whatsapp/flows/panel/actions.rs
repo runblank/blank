@@ -1,9 +1,10 @@
 //! What can be done with the flow of a panel: its buttons and the menu under the dots.
 
 use blank_protocol::whatsapp::{FlowFound, FlowState};
-use blank_ui::{Button, icons, sizes::CONTROL_HEIGHT};
+use blank_theme::ActiveTheme;
+use blank_ui::{Button, TextStyles, icons, sizes::CONTROL_HEIGHT};
 use blank_whatsapp::{Function, PublishFlow, RemoveFlow};
-use gpui::{ClickEvent, Context, Entity, Window, div, prelude::*, px};
+use gpui::{App, ClickEvent, Context, Div, Entity, Window, div, prelude::*, px};
 
 use super::FlowPanel;
 use crate::whatsapp::{
@@ -13,7 +14,26 @@ use crate::whatsapp::{
     write::send::run,
 };
 
+/// Whether the flow is published from its panel: the form, where the others are, can't open it.
+fn publishes_here(found: &FlowFound) -> bool {
+    found.state == FlowState::Draft && found.fixed
+}
+
 impl FlowPanel {
+    /// Why `Publish` is greyed, under the buttons.
+    pub(super) fn why_not_yet(&self, found: &FlowFound, cx: &App) -> Option<Div> {
+        let waits = publishes_here(found) && !can_publish(&self.frame, cx);
+        waits.then(|| {
+            div()
+                .flex_none()
+                .pt(px(8.0))
+                .px(px(20.0))
+                .text_meta()
+                .text_color(cx.theme().colors.soft)
+                .child("Meta has to verify your business first.")
+        })
+    }
+
     /// Adds the buttons to the panel, with the menu after the last one.
     pub(super) fn actions(
         &self,
@@ -35,8 +55,7 @@ impl FlowPanel {
             let flow = Some(name.clone());
             panel = panel.action(opens("flow-edit", "Edit", Place::FlowForm { flow }));
         }
-        if found.state == FlowState::Draft && found.fixed {
-            // The form can't open it, where the others are published.
+        if publishes_here(found) {
             let publish = Button::new("flow-publish", "Publish")
                 .plain()
                 .disabled(self.doing.is_some() || !can_publish(&self.frame, cx))
