@@ -44,6 +44,7 @@ pub struct Bubble {
     wrong: Option<Wrong>,
     later: Option<SharedString>,
     reaction: Option<SharedString>,
+    beside_time: Option<AnyElement>,
     under_time: Option<AnyElement>,
     under_react: Option<AnyElement>,
     on_react: Option<Press>,
@@ -64,6 +65,7 @@ impl Bubble {
             wrong: None,
             later: None,
             reaction: None,
+            beside_time: None,
             under_time: None,
             under_react: None,
             on_react: None,
@@ -123,6 +125,12 @@ impl Bubble {
     /// The reaction on it.
     pub fn reaction(mut self, emoji: Option<SharedString>) -> Self {
         self.reaction = emoji;
+        self
+    }
+
+    /// What stands at the left of the line with the time. The line is a little larger then.
+    pub fn beside_time(mut self, piece: Option<AnyElement>) -> Self {
+        self.beside_time = piece;
         self
     }
 
@@ -236,6 +244,15 @@ impl RenderOnce for Bubble {
             })
             .relative()
             .children(self.under_time.map(|popup| popup_under(TIME_HEIGHT, popup)));
+        let time = match self.beside_time {
+            Some(piece) => small_line(colors.soft)
+                .justify_between()
+                .gap(px(24.0))
+                .child(piece)
+                .child(time.flex_none().mt_0().text_size(px(12.0)))
+                .into_any_element(),
+            None => time.into_any_element(),
+        };
 
         let wrong = self.wrong.map(|wrong| {
             small_line(colors.bad)

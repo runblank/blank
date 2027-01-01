@@ -4,7 +4,7 @@ use std::{collections::HashSet, rc::Rc};
 
 use blank_protocol::whatsapp::FromAd;
 use blank_ui::Button;
-use blank_whatsapp::{Contact, Content, FileRef};
+use blank_whatsapp::{Contact, Content, FileRef, FlowAnswers};
 use gpui::{
     AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, ImageSource, IntoElement,
     ListAlignment, ListState, MouseDownEvent, Pixels, Point, Render, SharedString, Subscription,
@@ -14,6 +14,7 @@ use gpui::{
 use super::{
     Around, Bubble, DayLine, OnPressed, Pressed, Shop,
     ad::{ad_card, row_under_ad},
+    filled::added_to,
     floats::{REACTIONS, reaction_button, way_popup},
     head::{ChatHead, Head, HeadEvent},
     lock::{Lock, lock_box},
@@ -54,6 +55,8 @@ pub enum ChatEvent {
     AskForPayment(SharedString),
     /// Show the workspace's list with this id.
     OpenList(String),
+    /// Show the row that the answers somebody sent at this moment became.
+    OpenRow(FlowAnswers, i64),
 }
 
 /// What floats at a message.
@@ -294,8 +297,9 @@ impl ChatView {
         cx.notify();
     }
 
-    fn pressed(&self, id: SharedString, cx: &mut Context<Self>) -> OnPressed {
+    fn pressed(&self, message: &ChatMessage, cx: &mut Context<Self>) -> OnPressed {
         let this = cx.weak_entity();
+        let (id, at) = (message.id.clone(), message.at);
         Rc::new(move |pressed, _, cx| {
             let event = match pressed {
                 Pressed::Open(file) => ChatEvent::Open(file),
@@ -303,6 +307,7 @@ impl ChatView {
                 Pressed::Play(file) => ChatEvent::Play(id.clone(), file),
                 Pressed::AskForPayment => ChatEvent::AskForPayment(id.clone()),
                 Pressed::OpenList(list) => ChatEvent::OpenList(list),
+                Pressed::OpenRow(answers) => ChatEvent::OpenRow(answers, at),
                 Pressed::Tell => {
                     this.update(cx, |this, cx| this.tell(&id, cx)).ok();
                     return;
@@ -378,7 +383,7 @@ impl ChatView {
         }
         let id = message.id.clone();
         let playing = self.playing.as_ref().filter(|(playing, _)| *playing == id);
-        let pressed = self.pressed(id.clone(), cx);
+        let pressed = self.pressed(message, cx);
         let around = Around {
             mine: message.mine,
             quoted: message.quoted.clone(),
@@ -393,6 +398,10 @@ impl ChatView {
             pressed,
         };
         let inside = said(&message.content, &around, window, cx);
+        let beside_time = match &message.content {
+            Content::FlowAnswer(filled) => Some(added_to(filled, &around, cx)),
+            _ => None,
+        };
         let way = Floating::Way(id.clone());
         let reactions = Floating::Reactions(id.clone());
         let way_open = (self.floating.as_ref() == Some(&way)).then(|| {
@@ -411,6 +420,7 @@ impl ChatView {
             .bare(matches!(message.content, Content::Sticker { .. }))
             .tick(message.tick())
             .reaction(message.reaction())
+            .beside_time(beside_time)
             .under_time(way_open)
             .under_react(reactions_open)
             .when(message.tick().is_some(), |this| {

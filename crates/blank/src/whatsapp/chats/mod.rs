@@ -24,6 +24,7 @@ mod open_chat;
 mod people;
 mod pieces;
 mod row;
+mod row_of_answers;
 mod said;
 mod shop;
 mod shown;

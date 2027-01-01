@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
 use blank_ui::{icons, whatsapp::Formatted};
-use blank_whatsapp::{AskedFor, Contact, Content, FileRef, Header, ListSection};
+use blank_whatsapp::{AskedFor, Contact, Content, FileRef, FlowAnswers, Header, ListSection};
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, ImageSource, InteractiveText, SharedString, Window,
     div, prelude::*, px,
@@ -39,6 +39,8 @@ pub enum Pressed {
     AskForPayment,
     /// Show the workspace's list with this id.
     OpenList(String),
+    /// Show the row that these answers became.
+    OpenRow(FlowAnswers),
 }
 
 /// What happens then.

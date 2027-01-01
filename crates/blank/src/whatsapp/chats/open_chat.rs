@@ -80,9 +80,9 @@ pub enum OpenChatEvent {
 
 /// The open chat.
 pub struct OpenChat {
-    frame: Frame,
+    pub(super) frame: Frame,
     who: Option<Who>,
-    chat: Option<Chat>,
+    pub(super) chat: Option<Chat>,
     view: Entity<ChatView>,
     files: Entity<Files>,
     playing: Entity<Playing>,
@@ -100,6 +100,8 @@ pub struct OpenChat {
     /// Something changed while it was read, so it has to be read once more.
     stale: bool,
     reading_older: Option<Task<()>>,
+    /// The row is looked for that somebody's answers became.
+    pub(super) finding_row: Option<Task<()>>,
     /// The newest message the server was told that somebody here saw.
     seen: Option<SharedString>,
     /// Waits until they can no longer be written to.
@@ -171,6 +173,7 @@ impl OpenChat {
             reading: None,
             stale: false,
             reading_older: None,
+            finding_row: None,
             seen: None,
             closes: None,
             trouble: None,
@@ -613,6 +616,7 @@ impl OpenChat {
                     number: chat.number.clone(),
                 }));
             }
+            ChatEvent::OpenRow(answers, at) => self.open_row(answers, at, cx),
         }
     }
 
