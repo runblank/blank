@@ -21,6 +21,7 @@ use crate::{
     whatsapp::{
         campaigns::save::to_drafts,
         functions::{Answer, Came, Step, Work, broke, not_allowed},
+        may,
         meta::{Meta, MetaError},
         news,
         send::Stands,
@@ -221,13 +222,7 @@ pub(in crate::whatsapp::campaigns) async fn take_back(
     let Some(own) = work.shared.database() else {
         return Err(vec![Refusal::new(blank_db::NOT_SAVED)]);
     };
-    // Whether the person may change it is known before Meta is told.
-    let may = work.db.change_whatsapp_row(
-        WhatsAppBy::Person,
-        &[&row.name],
-        |_: &mut WhatsAppCampaign| {},
-    );
-    may.await.map_err(broke)?.ok_or_else(not_allowed)?;
+    may::change(&work.db, &[&row.name], to_drafts).await?;
     forget(&work.shared, &own, &row).await?;
     let back = own.change_whatsapp_row(WhatsAppBy::Blank, &[&row.name], to_drafts);
     let back = back.await.map_err(broke)?.ok_or_else(not_allowed)?;
