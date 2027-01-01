@@ -31,6 +31,8 @@ pub struct Pages {
     per_page: u64,
     total: u64,
     note: Option<SharedString>,
+    /// The room at its right end.
+    right: f32,
     pick: Option<Entity<PickList>>,
     _picked: Option<Subscription>,
 }
@@ -58,6 +60,7 @@ impl Pages {
             }
         });
         Self {
+            right: 20.0,
             pick: Some(pick),
             _picked: Some(picked),
             ..Self::narrow()
@@ -71,9 +74,16 @@ impl Pages {
             per_page: USUAL,
             total: 0,
             note: None,
+            right: 16.0,
             pick: None,
             _picked: None,
         }
+    }
+
+    /// Ends so far from the right end of its place, such as over the buttons of a window.
+    pub fn right(mut self, right: f32) -> Self {
+        self.right = right;
+        self
     }
 
     /// How many rows come before the page shown.
@@ -229,7 +239,7 @@ impl Render for Pages {
             .gap(px(12.0))
             .h(px(36.0))
             .pl(px(if self.pick.is_some() { 26.0 } else { 20.0 }))
-            .pr(px(if self.pick.is_some() { 20.0 } else { 16.0 }))
+            .pr(px(self.right))
             .border_t_1()
             .border_color(colors.edge)
             .bg(colors.bg)
