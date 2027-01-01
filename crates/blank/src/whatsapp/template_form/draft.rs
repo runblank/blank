@@ -41,8 +41,8 @@ pub struct Draft {
     /// Its name and language there. `None` while it isn't there.
     pub key: Option<TemplateKey>,
     pub kept: Template,
-    /// It was kept without a name, so it can still be given one.
-    pub unnamed: bool,
+    /// Meta has it. `None` until it was read.
+    pub at_meta: Option<bool>,
     /// Somebody changed something in the form, and it didn't go to Meta or away since.
     pub touched: bool,
     /// The wait before it is kept.
@@ -67,7 +67,7 @@ impl Draft {
         Self {
             key: None,
             kept,
-            unnamed: false,
+            at_meta: None,
             touched: false,
             pause: None,
             keeping: None,
@@ -174,7 +174,7 @@ impl TemplateForm {
         match start {
             TemplateStart::New => self.look_for_written(cx),
             TemplateStart::Edit(key) => {
-                // An empty form under "Edit template" would be taken for an empty template.
+                // An empty form would be taken for an empty template.
                 let (asked, key) = (template_of(key), key.clone());
                 ask_until_it_comes::<call::WhatsAppTemplate, _>(
                     &self.frame,
@@ -235,7 +235,8 @@ impl TemplateForm {
         found: Option<TemplateFound>,
         cx: &mut Context<Self>,
     ) {
-        let busy = self.draft.keeping.is_some();
+        // While it is on its way to Meta, the workspace says already that it is there.
+        let busy = self.draft.keeping.is_some() || self.submitting.is_some();
         if let Some(found) = found.filter(|_| !busy) {
             self.take(key, found, cx);
         }
@@ -256,9 +257,9 @@ impl TemplateForm {
         let first = self.draft.key.is_none();
         let unnamed = first && !at_meta && behind_no_name(&key.name).is_some();
         self.draft.key = Some(key);
+        self.draft.at_meta = Some(at_meta);
         self.take_over(found.draft.unwrap_or(found.template), cx);
         if unnamed {
-            self.draft.unnamed = true;
             self.template.name.clear();
             self.check();
         }

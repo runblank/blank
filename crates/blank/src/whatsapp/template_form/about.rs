@@ -46,8 +46,9 @@ impl TemplateForm {
             window,
             cx,
         );
-        let old = matches!(self.start, TemplateStart::Edit(_));
-        let fixed = old && !self.draft.unnamed;
+        // What Meta has keeps them. Until the template is read, nobody knows whether it has it.
+        let edits = matches!(self.start, TemplateStart::Edit(_));
+        let fixed = self.draft.at_meta.unwrap_or(edits);
         name.update(cx, |name, cx| name.set_disabled(fixed, cx));
         let language = self.pick(
             "language",
@@ -70,7 +71,7 @@ impl TemplateForm {
         };
         let kind = self.kind_field(window, cx);
         for list in [&language, &kind] {
-            list.update(cx, |list, cx| list.set_disabled(old, cx));
+            list.update(cx, |list, cx| list.set_disabled(fixed, cx));
         }
         form_section(true, cx)
             .child(FormCell::new("Category").columns(4).child(category))

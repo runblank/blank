@@ -121,7 +121,7 @@ impl TemplateForm {
                 match submitted {
                     Ok(Submitted::Sent) => {
                         this.draft.touched = false;
-                        this.frame.open(Place::Template { template: key }, cx);
+                        return this.frame.open(Place::Template { template: key }, cx);
                     }
                     Ok(Submitted::Kept(saved, refused)) => {
                         this.say(refused);
@@ -129,6 +129,8 @@ impl TemplateForm {
                     }
                     Err(refused) => this.say(refused),
                 }
+                // What changed there meanwhile wasn't taken over.
+                this.read_again(cx);
                 cx.notify();
             })
             .ok();
