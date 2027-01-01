@@ -151,9 +151,11 @@ impl CampaignForm {
         keep.into_iter().chain([send.into_any_element()]).collect()
     }
 
-    /// Keeps the campaign as a draft, or sends it.
+    /// Keeps the campaign as a draft, or sends it. Not before it is here, or an empty one would
+    /// be kept.
     fn finish(&mut self, send: bool, cx: &mut Context<Self>) {
-        let Some(store) = self.frame.store().filter(|_| self.finishing.is_none()) else {
+        let busy = self.finishing.is_some() || self.beginning.is_some();
+        let Some(store) = self.frame.store().filter(|_| !busy) else {
             return;
         };
         let store = store.clone();
