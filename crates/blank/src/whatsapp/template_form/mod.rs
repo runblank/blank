@@ -6,6 +6,7 @@ mod beside;
 mod fields;
 pub mod library;
 pub mod ready;
+mod special;
 pub mod use_ready;
 mod words;
 
@@ -19,7 +20,10 @@ use blank_whatsapp::{
 };
 use gpui::{App, Context, Div, IntoElement, Render, Subscription, Window, div, prelude::*, px};
 
-use self::{beside::Beside, fields::Field};
+use self::{
+    beside::Beside,
+    fields::{Field, Pick},
+};
 use crate::whatsapp::{
     Frame, PlaceView, TemplateStart,
     parts::{Mistakes, form_page, template_phone},
@@ -40,6 +44,7 @@ pub struct TemplateForm {
     mistakes: Mistakes,
     /// The fields drawn so far, by what the rules call them.
     fields: HashMap<String, (Field, Subscription)>,
+    picks: HashMap<String, Pick>,
 }
 
 impl TemplateForm {
@@ -55,6 +60,7 @@ impl TemplateForm {
             beside: Beside::default(),
             mistakes: Mistakes::default(),
             fields: HashMap::new(),
+            picks: HashMap::new(),
         };
         this.check();
         this.read_business(cx);
@@ -129,7 +135,7 @@ impl Render for TemplateForm {
             .flex()
             .flex_1()
             .min_h_0()
-            .child(form_page().child(about))
+            .child(form_page().child(about).children(self.special(window, cx)))
             .child(self.phone(cx))
     }
 }

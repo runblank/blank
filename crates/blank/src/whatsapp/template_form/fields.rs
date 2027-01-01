@@ -1,7 +1,8 @@
 //! The fields of the form. The template is what counts: each time the form is drawn, a field
 //! that says something else takes the words of the template.
 
-use gpui::{App, Context, Entity, SharedString, Window, prelude::*};
+use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
+use gpui::{App, Context, Entity, SharedString, Subscription, Window, prelude::*};
 
 use super::{
     TemplateForm,
@@ -34,6 +35,34 @@ impl Field {
             }),
         }
     }
+}
+
+/// What a field with a list of choices offers.
+pub struct Offer {
+    choices: Vec<PickChoice>,
+    chosen: SharedString,
+    empty: &'static str,
+}
+
+impl Offer {
+    /// These choices, with the one whose key is `chosen`.
+    pub fn new(
+        choices: impl IntoIterator<Item = PickChoice>,
+        chosen: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            choices: choices.into_iter().collect(),
+            chosen: chosen.into(),
+            empty: "Choose",
+        }
+    }
+}
+
+/// A field with a list of choices.
+pub struct Pick {
+    list: Entity<PickList>,
+    choices: Vec<PickChoice>,
+    _heard: Subscription,
 }
 
 impl TemplateForm {
@@ -90,6 +119,57 @@ impl TemplateForm {
         cx.notify();
     }
 
+    /// A field with a list of choices. `picked` takes the key of the one that was taken.
+    pub(super) fn pick(
+        &mut self,
+        at: &str,
+        offer: Offer,
+        picked: impl Fn(&mut Self, &str, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<PickList> {
+        let Offer {
+            choices,
+            chosen,
+            empty,
+        } = offer;
+        let chosen = Some(chosen).filter(|chosen| !chosen.is_empty());
+        let pick = self.picks.entry(at.to_string()).or_insert_with(|| {
+            let many = choices.len() >= SEARCH_FROM;
+            let list = cx.new(|cx| {
+                let list = PickList::new(window, cx)
+                    .with_no_none()
+                    .with_placeholder(empty)
+                    .with_choices(choices.clone())
+                    .with_size(PickListSize::Tall);
+                if many { list.with_filter() } else { list }
+            });
+            let heard = cx.subscribe(&list, move |this, _, event: &PickListEvent, cx| {
+                if let PickListEvent::Picked(Some(key)) = event {
+                    picked(this, key, cx);
+                }
+            });
+            Pick {
+                list,
+                choices: choices.clone(),
+                _heard: heard,
+            }
+        });
+        let other = pick.choices != choices;
+        pick.choices.clone_from(&choices);
+        let bad = self.mistakes.is_bad(at);
+        pick.list.update(cx, |list, cx| {
+            if other {
+                list.set_choices(choices, cx);
+            }
+            if list.chosen() != chosen.as_deref() {
+                list.set_chosen(chosen, cx);
+            }
+            list.set_bad(bad, cx);
+        });
+        pick.list.clone()
+    }
+
     /// A cell for the field at `at`, with what is wrong in it.
     pub(super) fn cell(
         &self,
@@ -106,3 +186,6 @@ impl TemplateForm {
             })
     }
 }
+
+/// A list with more choices than this has a search line.
+const SEARCH_FROM: usize = 15;
