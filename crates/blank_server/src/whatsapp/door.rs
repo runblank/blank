@@ -181,12 +181,31 @@ impl Door {
 
 /// An event as the database can keep it. One that isn't JSON is kept as the text it is.
 fn event(bytes: &[u8]) -> Value {
-    serde_json::from_slice(bytes)
-        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(bytes).into_owned()))
+    let mut event = serde_json::from_slice(bytes)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(bytes).into_owned()));
+    if bytes.contains(&0) || bytes.windows(6).any(|part| part == b"\\u0000") {
+        without_nul(&mut event);
+    }
+    event
+}
+
+/// Takes out the one letter that Postgres can't keep.
+fn without_nul(value: &mut Value) {
+    match value {
+        Value::String(text) => text.retain(|letter| letter != '\0'),
+        Value::Array(all) => all.iter_mut().for_each(without_nul),
+        Value::Object(all) => {
+            all.retain(|name, _| !name.contains('\0'));
+            all.values_mut().for_each(without_nul);
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -196,5 +215,13 @@ mod tests {
         assert!(challenge("hub.challenge=1158201444").is_none());
         assert!(challenge("hub.mode=subscribe&hub.challenge=<script>").is_none());
         assert!(challenge("").is_none());
+    }
+
+    #[test]
+    fn everything_can_be_kept() {
+        assert_eq!(event(br#"{"a":["b\u0000c"]}"#), json!({ "a": ["bc"] }));
+        assert_eq!(event(b"no \0event"), json!("no event"));
+        let lone = br#"{"a":"\ud800"}"#;
+        assert_eq!(event(lone), json!(r#"{"a":"\ud800"}"#));
     }
 }
