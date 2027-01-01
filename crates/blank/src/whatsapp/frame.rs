@@ -1,22 +1,32 @@
 //! What a place of WhatsApp tells the frame around it, and what the frame does for a place.
 
-use gpui::{AnyView, App, Context, Entity, Render, WeakEntity};
+use gpui::{AnyElement, AnyView, App, Context, Entity, Render, WeakEntity, Window};
 
 use super::{Place, WhatsAppView};
 use crate::store::Store;
 
 /// A place of WhatsApp as its frame sees it. Every method has an answer that suits a place
 /// with nothing of its own to say.
-pub trait PlaceView: Render + Sized {}
+pub trait PlaceView: Render + Sized {
+    /// The buttons at the right end of the title row, from left to right.
+    fn buttons(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<AnyElement> {
+        Vec::new()
+    }
+}
 
 /// Any place's view, so that the frame can hold one of each.
 pub(super) trait AnyPlace {
     fn view(&self) -> AnyView;
+    fn buttons(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement>;
 }
 
 impl<V: PlaceView> AnyPlace for Entity<V> {
     fn view(&self) -> AnyView {
         self.clone().into()
+    }
+
+    fn buttons(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+        self.update(cx, |view, cx| view.buttons(window, cx))
     }
 }
 

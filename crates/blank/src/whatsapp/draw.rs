@@ -1,15 +1,37 @@
 //! How the frame of WhatsApp looks.
 
+use std::rc::Rc;
+
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
-use gpui::{Context, Div, IntoElement, Render, Window, div, prelude::*, px};
+use gpui::{App, Context, Div, IntoElement, Render, RenderOnce, Window, div, prelude::*, px};
 
+use super::frame::AnyPlace;
 use super::logo::logo;
 use super::view::Opened;
 use super::{Kind, Tab, WhatsAppView};
 
 /// The height of the title row.
 const TOP_HEIGHT: f32 = 56.0;
+
+/// The buttons a place has at the right end of the row, drawn after the frame itself so that
+/// the place can look at the frame.
+#[derive(IntoElement)]
+struct PlaceButtons {
+    view: Rc<dyn AnyPlace>,
+    gap: f32,
+}
+
+impl RenderOnce for PlaceButtons {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(self.gap))
+            .children(self.view.buttons(window, cx))
+    }
+}
 
 impl WhatsAppView {
     /// One tab of the title row, with a line under the one that shows.
@@ -76,6 +98,10 @@ impl WhatsAppView {
                     .pt(px(3.0))
                     .children(tabs),
             )
+            .child(PlaceButtons {
+                view: open.view.clone(),
+                gap: 20.0,
+            })
     }
 }
 
