@@ -8,7 +8,7 @@ use jiff::{civil, tz::TimeZone};
 
 use crate::{
     cloud_time::{LocalDay, LocalTime, clock_text, day_number, full_date_text, local_time},
-    days::MONTH_NAMES,
+    days::{MONTH_NAMES, WEEKDAY_SHORT},
 };
 
 /// A moment as the screens write it, on this computer's clock.
@@ -99,6 +99,23 @@ pub fn day_begins(day: LocalDay) -> i64 {
     let date = civil::Date::new(day.year as i16, day.month as i8, day.day as i8);
     let begins = date.and_then(|date| date.to_zoned(TimeZone::system()));
     begins.map_or(0, |begins| begins.timestamp().as_second())
+}
+
+/// The day so many days after `day`, as a customer's phone shows it: `Tue, Jan 5, 2027`.
+pub fn day_after(day: LocalDay, days: i64) -> String {
+    let number = day_number(day) + days;
+    let date = civil::Date::new(day.year as i16, day.month as i8, day.day as i8);
+    let after = jiff::Span::new().try_days(days);
+    let after = date.and_then(|date| date.checked_add(after?));
+    let weekday = WEEKDAY_SHORT[(number + 3).rem_euclid(7) as usize];
+    after.map_or(String::new(), |after| {
+        let day = LocalDay {
+            year: after.year().into(),
+            month: after.month() as u8,
+            day: after.day() as u8,
+        };
+        format!("{weekday}, {}", short(day))
+    })
 }
 
 /// Two days and what lies between them: `Dec 1 to Dec 31, 2026`, with both years when they
@@ -193,5 +210,12 @@ mod tests {
         assert_eq!(length(221), "3 min 41 sec");
         assert_eq!(running(221), "3:41");
         assert_eq!(running(5), "0:05");
+    }
+
+    #[test]
+    fn a_day_after_another_keeps_its_weekday_and_year() {
+        let day = |year, month, day| LocalDay { year, month, day };
+        assert_eq!(day_after(day(2027, 1, 1), 4), "Tue, Jan 5, 2027");
+        assert_eq!(day_after(day(2026, 12, 31), 1), "Fri, Jan 1, 2027");
     }
 }
