@@ -4,7 +4,7 @@
 use std::{io, path::Path, sync::Arc, time::UNIX_EPOCH};
 
 use blank_core::file_field::path_in;
-use blank_db::WhatsAppProductPicture;
+use blank_db::{Database, WhatsAppProductPicture};
 use blank_whatsapp::catalog::is_on_the_web;
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
@@ -117,7 +117,25 @@ pub(in crate::whatsapp) async fn at_door(shared: &Shared, path: &str) -> Option<
     let is_name = name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit());
     let db = shared.database().filter(|_| is_name)?;
     let file = db.whatsapp_product_picture(name).await.ok()??;
-    let path = path_in(shared.folder()?, &file)?;
+    ready(shared, &file).await
+}
+
+/// A picture for the screens, as customers see it. Nothing when this person sees no product
+/// with it: a list can name any file, and not everybody may open each.
+pub(in crate::whatsapp) async fn on_screen(
+    shared: &Shared,
+    db: &Database,
+    file: &str,
+) -> anyhow::Result<Option<Vec<u8>>> {
+    Ok(match db.whatsapp_is_product_picture(file).await? {
+        true => ready(shared, file).await,
+        false => None,
+    })
+}
+
+/// A file of the files folder as Meta takes a picture. Nothing when it is no picture.
+async fn ready(shared: &Shared, file: &str) -> Option<Vec<u8>> {
+    let path = path_in(shared.folder()?, file)?;
     let _place = READY_AT_ONCE.acquire().await.ok()?;
     let ready = tokio::task::spawn_blocking(move || {
         looks(&path)?;

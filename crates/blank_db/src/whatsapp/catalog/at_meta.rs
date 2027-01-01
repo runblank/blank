@@ -218,6 +218,22 @@ impl Database {
         })
     }
 
+    /// Whether a file of the files folder is the picture of a product that the person sees.
+    pub fn whatsapp_is_product_picture(
+        &self,
+        file: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let (db, file) = (self.clone(), file.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                let found = "SELECT EXISTS (SELECT 1 FROM whatsapp.products WHERE picture = $1)";
+                let found = sqlx::query_scalar(found).bind(&file).fetch_one(conn).await;
+                found.context("look for the product with a picture")
+            })
+            .await
+        })
+    }
+
     /// Where the picture lies in the files folder that Meta knows under this name.
     pub fn whatsapp_product_picture(
         &self,

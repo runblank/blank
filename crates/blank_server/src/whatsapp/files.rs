@@ -52,11 +52,16 @@ pub(super) fn given(work: &Work, file: &FileRef) -> Option<Found> {
     }
 }
 
+/// Whether a file lies in the folder for the files of messages.
+pub(super) fn is_of_messages(path: &str) -> bool {
+    let inside = path.strip_prefix(FOLDER);
+    inside.is_some_and(|inside| inside.starts_with('/'))
+}
+
 /// Looks at a file that a form handed over before.
 pub(super) fn handed_over(workspace: &Path, file: &FileRef) -> Option<Found> {
     let path = file.path.as_deref()?;
-    let inside = path.strip_prefix(FOLDER)?.starts_with('/');
-    let at = path_in(workspace, path).filter(|_| inside)?;
+    let at = path_in(workspace, path).filter(|_| is_of_messages(path))?;
     let mut found = found(at)?;
     found.file.path = Some(path.to_string());
     Some(found)

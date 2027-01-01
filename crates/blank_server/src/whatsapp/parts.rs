@@ -15,7 +15,7 @@ use blank_protocol::{
 };
 use blank_whatsapp::FileRef;
 
-use super::{files, reading::failed};
+use super::{catalog::pictures::on_screen, files, reading::failed};
 use crate::{files::own_file_name, shared::Shared};
 
 /// What a file is called until its last part is there.
@@ -24,12 +24,24 @@ const UNFINISHED: &str = ".unfinished";
 /// The longest name of a file, in bytes, without its ending.
 const LONGEST_NAME: usize = 120;
 
-/// Gives a part of a file, such as the photo of a message.
+/// Gives a part of a file, such as the photo of a message or of a product.
 pub(super) async fn give(
     shared: &Shared,
     db: &Database,
     asked: FileOf,
 ) -> Result<FilePart, Failure> {
+    if !files::is_of_messages(&asked.path) {
+        let picture = on_screen(shared, db, &asked.path).await.map_err(failed)?;
+        let picture = picture.ok_or_else(|| wont_work("This file"))?;
+        let part = picture
+            .iter()
+            .skip(asked.from.try_into().unwrap_or(usize::MAX));
+        let part: Vec<u8> = part.take(MOST_PART_BYTES as usize).copied().collect();
+        return Ok(FilePart {
+            bytes: STANDARD.encode(part),
+            size: picture.len() as u64,
+        });
+    }
     may(db, "SELECT").await?;
     let workspace = workspace(shared)?;
     let part = on_disk(move || {
