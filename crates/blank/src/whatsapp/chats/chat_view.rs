@@ -76,6 +76,8 @@ pub struct ChatView {
     head: Entity<ChatHead>,
     messages: Loaded<ChatMessage>,
     list: ListState,
+    /// The messages have been read.
+    read: bool,
     /// Older messages are on their way.
     asked_older: bool,
     /// Messages can be answered and reacted to now.
@@ -106,6 +108,7 @@ impl ChatView {
             head,
             messages: Loaded::default(),
             list: ListState::new(0, ListAlignment::Bottom, px(OVERDRAW)),
+            read: false,
             asked_older: false,
             free: false,
             bottom: Bottom::Nothing,
@@ -133,6 +136,7 @@ impl ChatView {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.messages = Loaded::default();
         self.list.reset(0);
+        self.read = false;
         self.asked_older = false;
         self.floating = None;
         self.playing = None;
@@ -148,6 +152,7 @@ impl ChatView {
         for change in changes {
             self.apply(&change);
         }
+        self.read = true;
         cx.notify();
     }
 
@@ -375,14 +380,30 @@ impl Render for ChatView {
             .min_w_0()
             .min_h_0()
             .child(self.head.clone())
-            .child(
+            .child(if self.read && self.messages().is_empty() {
+                // Nobody has written yet. The day line says which number it is on.
+                let today = When::at(now_secs() as i64);
+                let number = self.head.read(cx).head().number.clone();
+                let line = DayLine::new(today.day_line(today), number);
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .flex_1()
+                    .min_h_0()
+                    .pb(px(14.0))
+                    .px(px(22.0))
+                    .child(line)
+                    .into_any_element()
+            } else {
                 list(
                     self.list.clone(),
                     cx.processor(|this, index, window, cx| this.draw_row(index, window, cx)),
                 )
                 .flex_1()
-                .min_h_0(),
-            )
+                .min_h_0()
+                .into_any_element()
+            })
             .children(bottom)
     }
 }
