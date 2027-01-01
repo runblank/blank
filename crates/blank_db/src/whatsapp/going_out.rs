@@ -114,6 +114,17 @@ async fn leave_out(
     Ok(())
 }
 
+/// Waits until nobody else takes people of this campaign or makes it stand still, and keeps it
+/// like that until the change is over. Its row stays free for what Meta reports meanwhile.
+pub(super) async fn hold(conn: &mut PgConnection, campaign: &str) -> anyhow::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('whatsapp campaign ' || $1, 0))")
+        .bind(campaign)
+        .execute(conn)
+        .await
+        .context("wait for a campaign")?;
+    Ok(())
+}
+
 /// The chats with these people on a number, by their phone numbers. Missing ones are made.
 async fn chats_with(
     conn: &mut PgConnection,
@@ -228,6 +239,7 @@ impl Database {
         let (db, campaign) = (self.clone(), campaign.to_string());
         self.run(async move {
             write(&db, WhatsAppBy::Blank, async |conn| {
+                hold(&mut *conn, &campaign).await?;
                 let row = get::<WhatsAppCampaign>(&mut *conn, &[campaign], false).await?;
                 match row.filter(|row| matches!(row.state.as_str(), "sending" | "held")) {
                     Some(row) => take(conn, &row, room, &mut write_one).await,
