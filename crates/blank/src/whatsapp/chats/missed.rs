@@ -146,15 +146,19 @@ impl MissedView {
         let too_early = found.again_at.filter(|at| *at > now);
         let missed = Missed {
             campaign: self.campaign.clone().into(),
-            why: why(reason(&self.why), found.people.all),
+            why: why(reason(&self.why), found.people.total),
             again: found.can_get_again,
             later: too_early.map(shown::try_again),
         };
+        // The numbers at the top are those of all of them, and not of those searched for.
+        let all = list.read(cx).wanted().words.is_empty();
         let (rows, total) = (found.people.rows, found.people.total);
         let rows: Vec<_> = rows.into_iter().map(line).collect();
         let first = rows.first().map(|row| row.id.clone());
         list.update(cx, |list, cx| {
-            list.set_missed(missed, cx);
+            if all {
+                list.set_missed(missed, cx);
+            }
             list.set_rows(from, rows, total, cx);
         });
         let parts = self.parts.as_ref();
