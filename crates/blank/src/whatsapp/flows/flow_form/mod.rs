@@ -1,10 +1,12 @@
 //! Making and changing a flow: its screens, what stands on each of them, and where the
 //! answers go. A phone beside it plays the whole flow.
 
+mod add;
 mod choice;
 mod columns;
 mod draft;
 mod fields;
+mod parts;
 mod screens;
 mod words;
 

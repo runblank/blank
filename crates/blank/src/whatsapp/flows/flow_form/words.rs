@@ -8,6 +8,11 @@ pub fn of_screen(screen: usize, field: &str) -> String {
     format!("screens.{screen}.{field}")
 }
 
+/// The name of a field of one part of a screen.
+pub fn of_part(screen: usize, part: usize, field: &str) -> String {
+    format!("screens.{screen}.parts.{part}.{field}")
+}
+
 /// Which field of a flow a name means.
 enum Spot<'a> {
     Name,

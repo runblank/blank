@@ -52,10 +52,12 @@ impl FlowForm {
         };
         let title = words(self, "Screen title", title, LONGEST_TITLE, cx);
         let button = words(self, "Button", button, LONGEST_BUTTON, cx);
+        let content = self.cell("", &of_screen(self.screen, "parts"));
         form_section(false, cx)
             .child(FormCell::new("").columns(4).child(self.strip(window, cx)))
             .child(title)
             .child(button)
+            .child(content.columns(4).child(self.parts(cx)))
     }
 
     /// The screens in a row.
