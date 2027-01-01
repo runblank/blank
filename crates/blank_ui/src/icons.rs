@@ -18,8 +18,12 @@ pub const ARROW_DOWN: &[u8] = include_bytes!("../assets/icons/arrow-down.svg");
 pub const ARROW_LEFT: &[u8] = include_bytes!("../assets/icons/arrow-left.svg");
 /// An arrow pointing up.
 pub const ARROW_UP: &[u8] = include_bytes!("../assets/icons/arrow-up.svg");
+/// An arrow up beside an arrow down.
+pub const ARROW_UP_DOWN: &[u8] = include_bytes!("../assets/icons/arrow-up-down.svg");
 /// A circle with a line across.
 pub const BAN: &[u8] = include_bytes!("../assets/icons/ban.svg");
+/// A bell.
+pub const BELL: &[u8] = include_bytes!("../assets/icons/bell.svg");
 /// A bell with a line across.
 pub const BELL_OFF: &[u8] = include_bytes!("../assets/icons/bell-off.svg");
 /// Makes words bold.
@@ -82,6 +86,8 @@ pub const INDIAN_RUPEE: &[u8] = include_bytes!("../assets/icons/indian-rupee.svg
 pub const ITALIC: &[u8] = include_bytes!("../assets/icons/italic.svg");
 /// A board's columns.
 pub const KANBAN: &[u8] = include_bytes!("../assets/icons/kanban.svg");
+/// A key with a round head.
+pub const KEY_ROUND: &[u8] = include_bytes!("../assets/icons/key-round.svg");
 /// A list with pictures.
 pub const LAYOUT_LIST: &[u8] = include_bytes!("../assets/icons/layout-list.svg");
 /// A bulleted list.
@@ -94,6 +100,8 @@ pub const LOADER_CIRCLE: &[u8] = include_bytes!("../assets/icons/loader-circle.s
 pub const MAIL: &[u8] = include_bytes!("../assets/icons/mail.svg");
 /// A pin on a map.
 pub const MAP_PIN: &[u8] = include_bytes!("../assets/icons/map-pin.svg");
+/// A megaphone.
+pub const MEGAPHONE: &[u8] = include_bytes!("../assets/icons/megaphone.svg");
 /// A speech bubble.
 pub const MESSAGE_CIRCLE: &[u8] = include_bytes!("../assets/icons/message-circle.svg");
 /// A microphone.
@@ -172,8 +180,16 @@ pub const ALL: &[Icon] = &[
         svg: ARROW_UP,
     },
     Icon {
+        name: "arrow-up-down",
+        svg: ARROW_UP_DOWN,
+    },
+    Icon {
         name: "ban",
         svg: BAN,
+    },
+    Icon {
+        name: "bell",
+        svg: BELL,
     },
     Icon {
         name: "bell-off",
@@ -300,6 +316,10 @@ pub const ALL: &[Icon] = &[
         svg: KANBAN,
     },
     Icon {
+        name: "key-round",
+        svg: KEY_ROUND,
+    },
+    Icon {
         name: "layout-list",
         svg: LAYOUT_LIST,
     },
@@ -322,6 +342,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "map-pin",
         svg: MAP_PIN,
+    },
+    Icon {
+        name: "megaphone",
+        svg: MEGAPHONE,
     },
     Icon {
         name: "message-circle",
