@@ -10,11 +10,13 @@ use blank_whatsapp::{
     BudgetIs, CampaignAction, ChangeCampaign, EndCampaign, LooksFor as Looks, MetaChooses as Asked,
     Money, Refusal, StartCampaign, ValueFrom,
 };
-use serde::Deserialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
+use super::kept::object;
 use crate::whatsapp::{functions::Answer, send::Stands};
 
+mod hand_over;
 mod lists;
 mod shop;
 
@@ -63,6 +65,41 @@ pub(super) fn after(row: &WhatsAppCampaign) -> Option<String> {
     asked_of(row)?.leave_out
 }
 
+/// What a campaign has at Meta. It stands beside what is asked of Meta.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct AtMeta {
+    /// The name of its template there. It is written down before Meta is asked, so that the
+    /// template is found again when Meta's answer doesn't arrive.
+    template: Option<String>,
+    /// Meta's id of the list with its people.
+    list: Option<String>,
+    /// The columns with somebody's name.
+    names: Vec<String>,
+}
+
+impl AtMeta {
+    const PLACE: &str = "at_meta";
+
+    fn of(row: &WhatsAppCampaign) -> AtMeta {
+        let kept = row
+            .meta_chooses
+            .as_ref()
+            .and_then(|kept| kept.0.get(AtMeta::PLACE));
+        let kept = kept.and_then(|kept| AtMeta::deserialize(kept).ok());
+        kept.unwrap_or_default()
+    }
+}
+
+/// Writes both onto the row.
+fn write(row: &mut WhatsAppCampaign, asked: &MetaChooses, at_meta: &AtMeta) {
+    let mut kept = object(asked);
+    if *at_meta != AtMeta::default() {
+        kept.0.insert(AtMeta::PLACE.to_string(), json!(at_meta));
+    }
+    row.meta_chooses = Some(kept);
+}
+
 /// Where the value of each variable comes from.
 fn values_of(row: &WhatsAppCampaign) -> BTreeMap<String, ValueFrom> {
     let kept = Value::Object(row.values.0.clone());
@@ -89,9 +126,11 @@ pub(super) fn end(_row: &WhatsAppCampaign) -> Answer<EndCampaign> {
     not_yet()
 }
 
-/// The same for a campaign that is made from another one: nothing of it is spent.
+/// The same for a campaign that is made from another one: nothing of it is spent, and Meta
+/// doesn't have it.
 pub(super) fn anew(kept: StoredObject) -> StoredObject {
     let mut kept = kept;
+    kept.0.remove(AtMeta::PLACE);
     if let Some(spent) = kept.0.get_mut("spent") {
         spent["amount"] = 0.into();
     }
