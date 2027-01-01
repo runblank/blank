@@ -1,0 +1,9 @@
+//! WhatsApp: what its screens ask the server for, and what the server answers.
+//!
+//! Times are whole seconds since 1970 in UTC. A list is answered in parts, with the true
+//! count of all its rows. Types that carry names, numbers or words of messages have no
+//! `Debug`, so that none of them is printed by accident.
+
+mod news;
+
+pub use news::{Part, WhatsAppNews};

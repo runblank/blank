@@ -399,6 +399,8 @@ pub enum Notice {
     Picture(Box<crate::PictureAsked>),
     /// Something in this person's mailbox changed: how the mailbox stands now.
     Mail(Box<crate::Mailbox>),
+    /// Something in WhatsApp changed: read again the parts it names.
+    WhatsApp(crate::whatsapp::WhatsAppNews),
 }
 
 impl Notice {
@@ -409,6 +411,7 @@ impl Notice {
             Notice::Status(_) => "status",
             Notice::Picture(_) => "picture",
             Notice::Mail(_) => "mail",
+            Notice::WhatsApp(_) => "whatsapp",
         }
     }
 
@@ -419,6 +422,7 @@ impl Notice {
             Notice::Status(status) => serde_json::to_value(status).ok(),
             Notice::Picture(asked) => serde_json::to_value(asked).ok(),
             Notice::Mail(mailbox) => serde_json::to_value(mailbox).ok(),
+            Notice::WhatsApp(news) => serde_json::to_value(news).ok(),
         }
     }
 
@@ -435,6 +439,7 @@ impl Notice {
             "mail" => serde_json::from_value(params)
                 .ok()
                 .map(|mailbox| Notice::Mail(Box::new(mailbox))),
+            "whatsapp" => serde_json::from_value(params).ok().map(Notice::WhatsApp),
             _ => None,
         }
     }

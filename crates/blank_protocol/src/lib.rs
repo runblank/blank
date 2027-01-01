@@ -19,6 +19,8 @@ mod picture;
 
 mod types;
 
+pub mod whatsapp;
+
 pub use call::Method;
 pub use find::{
     Act, BoardColumnMore, BoardColumnShowing, BoardOf, CalendarDayMore, CalendarDayShowing,
