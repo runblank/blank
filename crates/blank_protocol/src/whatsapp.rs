@@ -13,6 +13,7 @@ mod groups;
 mod links;
 mod messages;
 mod news;
+mod numbers;
 mod page;
 mod selling;
 mod standing;
@@ -32,6 +33,11 @@ pub use messages::{
     Line, Message, MessagePage, MessageState, MessagesOf, PaymentNow, Place, Quoted, Reason, WhyNot,
 };
 pub use news::{Part, WhatsAppNews};
+pub use numbers::{
+    BlockedOf, BlockedPerson, BlueTick, BlueTickAnswer, ButtonFor, CallSettings, Command, Greeting,
+    Hours, KeptIn, NewChat, NumberFound, PhoneSystem, Profile, Recording, SpecialDay, Usernames,
+    Voicemail,
+};
 pub use page::{ListName, ListOf, Listed, MOST_ROWS, ValuesOf};
 pub use selling::{
     BusinessDetails, CatalogFrom, CatalogNumber, CatalogSetup, PaymentAccount, PaymentAccounts,

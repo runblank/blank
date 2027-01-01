@@ -5,12 +5,13 @@ use super::Method;
 use crate::{
     Named, Nothing,
     whatsapp::{
-        AdGreeting, Audience, AudienceList, AudienceOf, BusinessDetails, Call, CallsOf, Campaign,
-        CampaignLine, CampaignPeople, CampaignPeopleOf, CampaignsOf, CatalogSetup, Chat, ChatLine,
-        ChatOf, FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, Group, GroupLine, GroupOf,
-        LinkLine, ListOf, Listed, MessagePage, MessagesOf, PaymentAccounts, PaymentLine,
-        PersonFound, ProductLine, ReadyTemplate, SignupLink, Standing, TemplateFound,
-        TemplateGroup, TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
+        AdGreeting, Audience, AudienceList, AudienceOf, BlockedOf, BlockedPerson, BusinessDetails,
+        Call, CallsOf, Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf, CampaignsOf,
+        CatalogSetup, Chat, ChatLine, ChatOf, FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine,
+        Group, GroupLine, GroupOf, LinkLine, ListOf, Listed, MessagePage, MessagesOf, NumberFound,
+        PaymentAccounts, PaymentLine, PersonFound, ProductLine, ReadyTemplate, SignupLink,
+        Standing, TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults,
+        TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -283,4 +284,22 @@ impl Method for WhatsAppGroup {
     const NAME: &'static str = "whatsapp_group";
     type Params = GroupOf;
     type Answer = Option<Group>;
+}
+
+/// One number by its name, with everything that is set for it.
+pub struct WhatsAppNumber;
+
+impl Method for WhatsAppNumber {
+    const NAME: &'static str = "whatsapp_number";
+    type Params = Named;
+    type Answer = Option<NumberFound>;
+}
+
+/// A part of the people one number has blocked, the newest first.
+pub struct WhatsAppBlocked;
+
+impl Method for WhatsAppBlocked {
+    const NAME: &'static str = "whatsapp_blocked";
+    type Params = BlockedOf;
+    type Answer = Listed<BlockedPerson>;
 }
