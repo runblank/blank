@@ -8,10 +8,10 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use blank_mic::resample::Resampler;
+use blank_mic::{After, STALLED, STALLED_IN_DOUBT, resample::Resampler};
 use cpal::{
     FromSample, SampleFormat, SizedSample, Stream, SupportedStreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -21,10 +21,6 @@ use crate::{BLOCK, Block, RATE, lock};
 
 /// How long to wait for the loudspeaker to play before looking whether it was closed.
 const WAIT: Duration = Duration::from_millis(50);
-
-/// How many waits in a row without anything being played mean that the loudspeaker has stalled:
-/// three seconds, longer than a wireless headset takes to change to talking.
-const STALLED_WAITS: u32 = 60;
 
 /// How long to wait before a lost loudspeaker is opened again.
 const REOPEN_WAIT: Duration = Duration::from_millis(200);
@@ -105,7 +101,7 @@ struct Opened {
     _stream: Stream,
     rate: u32,
     queue: Arc<Queue>,
-    lost: Receiver<()>,
+    errors: Receiver<After>,
 }
 
 /// Opens the loudspeaker that the computer uses now.
@@ -115,7 +111,7 @@ fn open() -> Result<Opened, cpal::Error> {
     let device = host.default_output_device().ok_or_else(none)?;
     let config = device.default_output_config()?;
     let queue = Arc::new(Queue::default());
-    let (tell, lost) = mpsc::channel();
+    let (tell, errors) = mpsc::channel();
     let build = match config.sample_format() {
         SampleFormat::I8 => build::<i8>,
         SampleFormat::I16 => build::<i16>,
@@ -136,7 +132,7 @@ fn open() -> Result<Opened, cpal::Error> {
         _stream: stream,
         rate: config.sample_rate(),
         queue,
-        lost,
+        errors,
     })
 }
 
@@ -144,16 +140,14 @@ fn build<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: &SupportedStreamConfig,
     queue: Arc<Queue>,
-    tell: Sender<()>,
+    tell: Sender<After>,
 ) -> Result<Stream, cpal::Error> {
     let channels = usize::from(config.channels()).max(1);
     device.build_output_stream(
         blank_mic::quickly(config),
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| queue.give(data, channels),
         move |error| {
-            if blank_mic::ends_stream(&error) {
-                tell.send(()).ok();
-            }
+            tell.send(blank_mic::after(&error)).ok();
         },
         None,
     )
@@ -193,10 +187,13 @@ impl Opened {
         let mut resampler = (self.rate != RATE).then(|| Resampler::new(RATE, self.rate));
         let one = BLOCK * self.rate as usize / RATE as usize;
         let mut block = [0.0; BLOCK];
-        let (mut waits, mut played) = (0, false);
-        while !over.load(Ordering::Relaxed) && waits < STALLED_WAITS {
-            if self.lost.try_recv().is_ok() {
-                break;
+        let mut played = false;
+        let (mut last, mut patience) = (Instant::now(), STALLED);
+        while !over.load(Ordering::Relaxed) && last.elapsed() < patience {
+            match self.errors.try_recv() {
+                Ok(After::IsOver) => break,
+                Ok(After::InDoubt) => patience = STALLED_IN_DOUBT,
+                Ok(After::GoesOn) | Err(_) => {}
             }
             // The first times it asks there can't be enough yet.
             let dry = self.queue.dry.load(Ordering::Relaxed).saturating_sub(2);
@@ -204,9 +201,11 @@ impl Opened {
             let sound = lock(&self.queue.sound);
             if sound.len() >= enough {
                 let waited = self.queue.played.wait_timeout(sound, WAIT);
-                let late = waited.is_ok_and(|(_, waited)| waited.timed_out());
-                waits = if late { waits + 1 } else { 0 };
-                if !late && !played {
+                if waited.is_ok_and(|(_, waited)| waited.timed_out()) {
+                    continue;
+                }
+                (last, patience) = (Instant::now(), STALLED);
+                if !played {
                     played = true;
                     plays();
                 }

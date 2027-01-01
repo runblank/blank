@@ -6,7 +6,7 @@ pub mod resample;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, Stream};
@@ -29,9 +29,12 @@ const ASK_WAIT: Duration = Duration::from_millis(100);
 /// How long to wait for sound before looking whether the microphone was closed.
 const SOUND_WAIT: Duration = Duration::from_millis(50);
 
-/// How many waits in a row without any sound mean that the microphone has stalled: three
-/// seconds, longer than a wireless headset takes to change to talking.
-const STALLED_WAITS: u32 = 60;
+/// How long without any sound means that a microphone or a loudspeaker has stalled: longer than
+/// a wireless headset takes to change to talking.
+pub const STALLED: Duration = Duration::from_secs(3);
+
+/// The same after an error that leaves open whether the sound goes on.
+pub const STALLED_IN_DOUBT: Duration = Duration::from_millis(300);
 
 /// How long to wait before a lost microphone is opened again.
 const REOPEN_WAIT: Duration = Duration::from_millis(200);
@@ -150,6 +153,8 @@ pub fn open_privacy_page() {
 enum Raw {
     /// Mono is mixed later; this holds the device's own channels.
     Sound(Vec<f32>),
+    /// Something went wrong, and the sound may go on or not.
+    InDoubt,
     /// The stream stopped working.
     Lost(Problem),
 }
@@ -281,9 +286,11 @@ where
             let _ = data_tx.send(Raw::Sound(samples));
         },
         move |error| {
-            if ends_stream(&error) {
-                let _ = tx.send(Raw::Lost(problem(&error)));
-            }
+            let _ = match after(&error) {
+                After::GoesOn => return,
+                After::InDoubt => tx.send(Raw::InDoubt),
+                After::IsOver => tx.send(Raw::Lost(problem(&error))),
+            };
         },
         None,
     )
@@ -302,14 +309,23 @@ pub fn quickly(config: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
     asked
 }
 
-/// Whether the stream is over after `error`. A short gap in the sound, or a stream that
-/// moved to another device by itself, goes on.
-pub fn ends_stream(error: &cpal::Error) -> bool {
+/// What becomes of a stream after an error.
+pub enum After {
+    GoesOn,
+    InDoubt,
+    IsOver,
+}
+
+/// What becomes of a stream after `error`. A short gap in the sound, or a stream that moved to
+/// another device by itself, goes on. On a busy computer a sound server can answer such a gap
+/// with an error of its own, and mostly goes on too.
+pub fn after(error: &cpal::Error) -> After {
     use cpal::ErrorKind;
-    !matches!(
-        error.kind(),
-        ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied
-    )
+    match error.kind() {
+        ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied => After::GoesOn,
+        ErrorKind::BackendError => After::InDoubt,
+        _ => After::IsOver,
+    }
 }
 
 /// Turns the microphone's problems into the three Blank shows.
@@ -335,25 +351,23 @@ fn give_out(
     let channels = opened.channels.max(1);
     let other_rate = opened.rate != chunks.rate;
     let mut resampler = other_rate.then(|| Resampler::new(opened.rate, chunks.rate));
-    let mut waits = 0;
-    loop {
+    let (mut heard, mut patience) = (Instant::now(), STALLED);
+    while heard.elapsed() < patience {
         let message = opened.raw.recv_timeout(SOUND_WAIT);
         if gate.is_closed() {
             return None;
         }
         let samples = match message {
             Ok(Raw::Sound(samples)) => samples,
-            Ok(Raw::Lost(problem)) => return Some(problem),
-            Err(RecvTimeoutError::Disconnected) => return Some(Problem::Other),
-            Err(RecvTimeoutError::Timeout) => {
-                waits += 1;
-                if waits >= STALLED_WAITS {
-                    return Some(Problem::Other);
-                }
+            Ok(Raw::InDoubt) => {
+                patience = STALLED_IN_DOUBT;
                 continue;
             }
+            Ok(Raw::Lost(problem)) => return Some(problem),
+            Err(RecvTimeoutError::Disconnected) => return Some(Problem::Other),
+            Err(RecvTimeoutError::Timeout) => continue,
         };
-        waits = 0;
+        (heard, patience) = (Instant::now(), STALLED);
         chunks.heard = true;
         chunks.ever_heard = true;
         let mono: Vec<f32> = samples
@@ -370,6 +384,7 @@ fn give_out(
             gate.deliver(on_event, Event::Sound(Sound { samples, level }));
         }
     }
+    Some(Problem::Other)
 }
 
 /// How loud a chunk is on the wave, from 0 to 1. Normal speech lands around 0.2 to 0.5
