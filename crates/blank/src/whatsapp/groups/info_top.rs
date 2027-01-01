@@ -7,7 +7,7 @@ use gpui::{App, Context, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::{
     group_picture,
-    info::{GroupInfo, PICTURE},
+    info::{GroupInfo, PICTURE, Spot},
 };
 use crate::whatsapp::{Place, chats::Files};
 
@@ -51,6 +51,12 @@ pub(super) fn why(words: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 impl GroupInfo {
+    /// Why the last thing at this place wasn't done.
+    pub(super) fn why_not(&self, spot: &Spot, cx: &App) -> Option<Div> {
+        let (_, words) = self.refused.as_ref().filter(|(at, _)| at == spot)?;
+        Some(why(words.clone(), cx))
+    }
+
     /// The picture, the name, what the group is for, and the way to change them.
     pub(super) fn top(&self, group: &Group, open: bool, cx: &mut Context<Self>) -> Div {
         let photo = group.photo.as_ref();
@@ -126,10 +132,26 @@ impl GroupInfo {
             group: self.id.clone(),
         };
         let send = self.frame.opens("send-link", "Send the link", place);
-        let send = div()
+        let new = Button::new("new-link", "New link")
+            .plain()
+            .full()
+            .disabled(none || self.doing.is_some())
+            .on_click(cx.listener(|this, _, window, cx| {
+                let words = "The old link stops working for everyone who has it.";
+                this.ask(Spot::NewLink, words, "Make a new link", window, cx);
+            }));
+        let buttons = div()
             .flex()
+            .gap(px(8.0))
             .mt(px(8.0))
-            .child(send.plain().full().disabled(none));
+            .child(div().flex_1().child(send.plain().full().disabled(none)))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .child(new)
+                    .children(self.question(&Spot::NewLink)),
+            );
         let joining = match group.approved {
             true => "You approve each person.",
             false => "Anyone with the link can join.",
@@ -137,7 +159,8 @@ impl GroupInfo {
         section(cx)
             .child(heading("Link to join", None, cx))
             .child(field)
-            .child(send)
+            .child(buttons)
+            .children(self.why_not(&Spot::NewLink, cx))
             .child(div().mt(px(8.0)).text_color(colors.soft).child(joining))
     }
 }
