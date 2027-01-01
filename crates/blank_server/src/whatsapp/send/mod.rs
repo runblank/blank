@@ -135,7 +135,7 @@ pub(super) async fn post(
 }
 
 /// Hands Meta something for one of the things a number can do, such as `messages`.
-async fn post_to(
+pub(super) async fn post_to(
     shared: &Shared,
     number: &WhatsAppNumber,
     what: &str,

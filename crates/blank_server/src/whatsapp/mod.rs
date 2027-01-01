@@ -135,6 +135,7 @@ pub(crate) fn is_call(method: &str) -> bool {
 pub(crate) fn changes(method: &str) -> bool {
     [
         call::WhatsAppDo::NAME,
+        call::WhatsAppCallStep::NAME,
         call::WhatsAppSeen::NAME,
         call::WhatsAppFilePut::NAME,
         call::WhatsAppConnectBegin::NAME,
@@ -213,6 +214,18 @@ pub(crate) async fn answer(
         }
         call::WhatsAppCalls::NAME => {
             reply::<call::WhatsAppCalls, _>(params, |asked| reading::calls::list(db, asked)).await
+        }
+        call::WhatsAppCallStep::NAME => {
+            reply::<call::WhatsAppCallStep, _>(params, async |asked| {
+                let work = Work {
+                    shared: shared.clone(),
+                    person: person.clone(),
+                    db: db.clone(),
+                    by: By::Hand,
+                };
+                calls::step(&work, asked).await
+            })
+            .await
         }
         call::WhatsAppCallNow::NAME => {
             reply::<call::WhatsAppCallNow, _>(params, async |asked| {

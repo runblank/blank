@@ -4,21 +4,31 @@
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use blank_db::{Database, WhatsAppBy, WhatsAppCall, WhatsAppChat};
+use blank_db::{Database, WhatsAppBy, WhatsAppCall, WhatsAppChat, WhatsAppNumber};
 use blank_protocol::{
     Failure,
-    whatsapp::{CallNow, CallState},
+    whatsapp::{CallNow, CallState, Part},
 };
 
-use super::reading::failed;
-use crate::{person::Person, shared::Shared};
+use serde_json::{Value, json};
+
+use super::{meta::MetaError, news, reading::failed, send};
+use crate::{
+    person::Person,
+    shared::{Shared, unix_secs},
+};
+
+mod step;
+
+pub(super) use step::step;
 
 /// The states of a call, as its table has them.
 const RINGING: &str = "ringing";
 const TALKING: &str = "talking";
+const ENDED: &str = "ended";
 
 /// What was said of the sound of each call that isn't over, by the call's id here. It is only
 /// in memory, because it is of no use once the call is over, and nothing prints it.
@@ -88,4 +98,50 @@ fn state(row: &WhatsAppCall, login: &str) -> CallState {
         (RINGING | TALKING, _) => CallState::Elsewhere,
         _ => CallState::Ended,
     }
+}
+
+/// Puts down that a call is over, once. One of a customer that nobody took is missed.
+fn over(row: &mut WhatsAppCall, at: i64) {
+    if row.state == ENDED {
+        return;
+    }
+    row.state = ENDED.to_string();
+    row.ended_at = Some(at);
+    match row.answered_at {
+        Some(from) => row.seconds = (at - from).clamp(1, i32::MAX.into()) as i32,
+        None if row.from_customer => {
+            row.missed = true;
+            row.login = None;
+            row.taken_by = None;
+        }
+        None => {}
+    }
+}
+
+/// Tells every window that a call changed: whether it rings, the list and its chat.
+fn told(shared: &Arc<Shared>, row: &WhatsAppCall) {
+    let parts = [Part::Standing, Part::Calls, Part::Chats, Part::Messages];
+    news::changed(shared, &parts, Some(&row.chat));
+}
+
+/// Asks Meta to do something with a call.
+async fn ask(
+    shared: &Shared,
+    row: &WhatsAppCall,
+    action: &str,
+    mut with: Value,
+) -> Result<(), MetaError> {
+    let db = shared.database().ok_or(MetaError::NoKey)?;
+    let number = db.whatsapp_row(WhatsAppBy::Blank, &[&row.number]).await;
+    let number: Option<WhatsAppNumber> = number.map_err(|_| MetaError::NotReached)?;
+    let number = number.ok_or(MetaError::NoKey)?;
+    with["messaging_product"] = json!("whatsapp");
+    with["call_id"] = json!(row.meta_id);
+    with["action"] = json!(action);
+    let asked = send::post_to(shared, &number, "calls", &with);
+    asked.await.map(drop)
+}
+
+fn moment() -> i64 {
+    unix_secs() as i64
 }
