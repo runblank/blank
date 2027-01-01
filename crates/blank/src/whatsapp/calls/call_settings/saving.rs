@@ -1,7 +1,7 @@
 //! Everything on the page is saved as soon as it is changed, one part after the other.
 
 use blank_whatsapp::{SetCalls, rules::numbers::check_calls};
-use gpui::Context;
+use gpui::{App, Context};
 
 use super::{
     CallSettings,
@@ -73,5 +73,32 @@ impl CallSettings {
             this.save(cx);
             cx.notify();
         });
+    }
+
+    /// Saves what was typed last, when the page is left before that happened.
+    pub(super) fn left(&mut self, cx: &mut App) {
+        let due = self.due().into_iter();
+        let Some(set) = due.map(|(_, set)| set).reduce(both) else {
+            return;
+        };
+        let store = self.frame.store().map(|store| store.read(cx));
+        if let Some(saved) = store.and_then(|store| store.whatsapp_do::<SetCalls>(&set, cx)) {
+            saved.detach();
+        }
+    }
+}
+
+/// Two changes in one.
+fn both(one: SetCalls, other: SetCalls) -> SetCalls {
+    SetCalls {
+        number: one.number,
+        on: one.on.or(other.on),
+        hours: one.hours.or(other.hours),
+        special_days: one.special_days.or(other.special_days),
+        button_for: one.button_for.or(other.button_for),
+        voicemail: one.voicemail.or(other.voicemail),
+        offer_call_back: one.offer_call_back.or(other.offer_call_back),
+        record: one.record.or(other.record),
+        only_these_days: one.only_these_days || other.only_these_days,
     }
 }

@@ -59,6 +59,7 @@ impl CallSettings {
                 let on = switch.read(cx).is_on();
                 this.change(Part::CallBack, cx, |draft| draft.call_back = on);
             }),
+            cx.on_release(Self::left),
         ];
         // What Meta has stopped stands in the store.
         let store = frame.store();
