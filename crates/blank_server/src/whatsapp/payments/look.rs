@@ -69,6 +69,15 @@ pub(in crate::whatsapp) async fn told(
     Ok(())
 }
 
+/// Meta didn't take a message. When that one canceled an order, somebody may have paid it just
+/// before, and its payment is due at once.
+pub(in crate::whatsapp) fn refused(shared: &Shared, statuses: &Value) {
+    let mut statuses = statuses.as_array().into_iter().flatten();
+    if statuses.any(|status| status["status"] == "failed") {
+        shared.whatsapp.payments.wake();
+    }
+}
+
 /// Looks after the payments as long as the server runs.
 pub(crate) async fn work(shared: Arc<Shared>) {
     let mut watch = shared.workspace_watch();

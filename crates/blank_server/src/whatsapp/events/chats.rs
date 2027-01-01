@@ -66,6 +66,7 @@ pub(super) async fn take(
             left.push((rest(change, thing), why));
         }
     }
+    payments::look::refused(shared, &value[STATUSES]);
     for piece in &old {
         progress(shared, db, (id, &number), piece).await?;
     }
