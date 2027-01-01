@@ -42,7 +42,9 @@ pub(super) async fn give(
             size: picture.len() as u64,
         });
     }
-    may(db, "SELECT").await?;
+    if !db.whatsapp_opens(&asked.path).await.map_err(failed)? {
+        return Err(wont_work("This file"));
+    }
     let workspace = workspace(shared)?;
     let part = on_disk(move || {
         let file = FileRef {
@@ -70,7 +72,7 @@ pub(super) async fn take(
     db: &Database,
     asked: FilePut,
 ) -> Result<FileTaken, Failure> {
-    may(db, "INSERT").await?;
+    may(db).await?;
     let workspace = workspace(shared)?;
     let name = safe_name(&asked.name);
     let bytes = STANDARD.decode(&asked.bytes).ok();
@@ -78,12 +80,24 @@ pub(super) async fn take(
     let Some(bytes) = bytes else {
         return Err(wont_work(&name));
     };
+    // Only who began a file goes on with it.
+    let goes_on = asked.upload.as_deref().map(files::called);
+    if let Some(folder) = &goes_on
+        && !db.whatsapp_handed_over(folder).await.map_err(failed)?
+    {
+        return Err(wont_work(&name));
+    }
     let called = name.clone();
     let taken = on_disk(move || add(&workspace, asked.upload, &name, &bytes, asked.last));
-    taken.await.map_err(|error| match error.kind() {
+    let taken = taken.await.map_err(|error| match error.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::FileTooLarge => wont_work(&called),
         _ => failed(error.into()),
-    })
+    })?;
+    if goes_on.is_none() {
+        let kept = db.whatsapp_hand_over(&files::called(&taken.upload));
+        kept.await.map_err(failed)?;
+    }
+    Ok(taken)
 }
 
 /// Puts a part behind the others. Nothing can be added to a file that is whole.
@@ -147,11 +161,10 @@ fn safe_name(name: &str) -> String {
     }
 }
 
-/// Files belong to messages and to templates, and who has to do with one of them has to do
-/// with files.
-async fn may(db: &Database, right: &str) -> Result<(), Failure> {
+/// Files belong to messages and to templates, and who writes one of them hands files over.
+async fn may(db: &Database) -> Result<(), Failure> {
     for table in ["whatsapp.messages", "whatsapp.templates"] {
-        if db.whatsapp_allows(table, right).await.map_err(failed)? {
+        if db.whatsapp_allows(table, "INSERT").await.map_err(failed)? {
             return Ok(());
         }
     }

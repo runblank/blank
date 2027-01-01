@@ -67,16 +67,21 @@ pub(super) fn handed_over(workspace: &Path, file: &FileRef) -> Option<Found> {
     Some(found)
 }
 
+/// How the folder that [`new_place`] made is named, by the last part of its path.
+pub(super) fn called(random: &str) -> String {
+    format!("{FOLDER}/{random}")
+}
+
 /// The folder that [`new_place`] made, by the last part of its path.
 pub(super) fn place(workspace: &Path, random: &str) -> Option<PathBuf> {
     let made = random.len() == 12 && random.bytes().all(|byte| byte.is_ascii_alphanumeric());
-    path_in(workspace, &format!("{FOLDER}/{random}")).filter(|_| made)
+    path_in(workspace, &called(random)).filter(|_| made)
 }
 
 /// The file in such a folder, as messages name it.
 pub(super) fn in_place(workspace: &Path, random: &str, name: &str) -> Option<FileRef> {
     let file = FileRef {
-        path: Some(format!("{FOLDER}/{random}/{name}")),
+        path: Some(format!("{}/{name}", called(random))),
         ..FileRef::default()
     };
     handed_over(workspace, &file).map(|found| found.file)
