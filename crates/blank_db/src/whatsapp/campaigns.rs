@@ -216,4 +216,25 @@ impl Database {
             .await
         })
     }
+
+    /// The message of the first person who got one from a campaign.
+    pub fn whatsapp_campaign_first(
+        &self,
+        campaign: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<String>>> + Send + 'static {
+        let (db, campaign) = (self.clone(), campaign.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                sqlx::query_scalar(
+                    "SELECT message FROM whatsapp.campaign_people \
+                      WHERE campaign = $1 AND message IS NOT NULL ORDER BY place LIMIT 1",
+                )
+                .bind(&campaign)
+                .fetch_optional(&mut *conn)
+                .await
+                .context("find the first message of a campaign")
+            })
+            .await
+        })
+    }
 }

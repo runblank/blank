@@ -3,7 +3,7 @@
 use blank_core::Filter;
 use blank_db::{
     Database, WhatsAppBy, WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns,
-    WhatsAppFind, WhatsAppMessage,
+    WhatsAppMessage,
 };
 use blank_protocol::{
     Failure,
@@ -111,13 +111,7 @@ pub(in crate::whatsapp) async fn one(
 
 /// How the message looked for the first person who got one.
 async fn first_message(db: &Database, name: &str) -> Result<Option<SentTemplate>, Failure> {
-    let first = WhatsAppFind {
-        count: 1,
-        ..WhatsAppFind::default()
-    };
-    let people = db.whatsapp_list::<WhatsAppCampaignPerson>(name.to_string(), first);
-    let person = people.await.map_err(failed)?.rows.into_iter().next();
-    let Some(id) = person.and_then(|person| person.message) else {
+    let Some(id) = db.whatsapp_campaign_first(name).await.map_err(failed)? else {
         return Ok(None);
     };
     let message = db.whatsapp_row::<WhatsAppMessage>(WhatsAppBy::Person, &[&id]);
