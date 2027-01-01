@@ -14,8 +14,8 @@ use blank_whatsapp::{
     HighestPrice as KeptPrice, Refusal, SetOffers, rules::offers::check_prices, stops,
 };
 use gpui::{
-    App, Context, Div, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window, div,
-    prelude::*, px,
+    App, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement, Render, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
 use super::{
@@ -41,10 +41,14 @@ const FIRST_DAYS: u32 = 7;
 /// How wide the estimate is beside the fields.
 const ESTIMATE_WIDTH: f32 = 452.0;
 
+/// The price somebody chose for a template that has no name yet. `None` is Meta's.
+pub struct PriceChosen(pub Option<KeptPrice>);
+
 /// The dialog with the highest price of one template.
 pub struct HighestPrice {
     frame: Frame,
     focus: FocusHandle,
+    /// The template the price is saved for. Without one, who opened the dialog hears of it.
     template: Option<TemplateKey>,
     /// The price it had before, and whether Meta sends the template.
     was: Option<KeptPrice>,
@@ -62,6 +66,8 @@ pub struct HighestPrice {
     progress: Progress,
     reading: [Option<Task<()>>; 3],
 }
+
+impl EventEmitter<PriceChosen> for HighestPrice {}
 
 impl HighestPrice {
     pub fn new(template: Option<TemplateKey>, frame: Frame, cx: &mut Context<Self>) -> Self {
@@ -89,6 +95,12 @@ impl HighestPrice {
         this.reading = [offers, template, None];
         this.read_prices(FIRST_DAYS, cx);
         this
+    }
+
+    /// Begins with a price that is kept nowhere yet.
+    pub fn with_price(mut self, price: Option<KeptPrice>) -> Self {
+        self.was = price;
+        self
     }
 
     fn template_of(&self) -> Option<TemplateOf> {
@@ -207,9 +219,14 @@ impl HighestPrice {
     }
 
     fn keep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_unfinished(cx) {
-            self.save(window, cx);
+        if self.is_unfinished(cx) {
+            return;
         }
+        if self.template.is_none() {
+            cx.emit(PriceChosen(self.price(cx)));
+            return self.frame.close_dialog(cx);
+        }
+        self.save(window, cx);
     }
 }
 

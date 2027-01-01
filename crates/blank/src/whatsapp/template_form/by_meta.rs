@@ -3,9 +3,10 @@
 use blank_whatsapp::OfferChanges;
 use gpui::{AnyElement, Context, MouseDownEvent, div, prelude::*, px};
 
-use super::{TemplateForm, choice_box::choice_box, draft::key_of};
+use super::{TemplateForm, choice_box::choice_box};
 use crate::whatsapp::{
     Place,
+    offers::highest_price::{HighestPrice, PriceChosen},
     parts::{FormCell, amount::price, popup_frame, popup_line, popup_under, pressed_at, tick_mark},
 };
 
@@ -100,14 +101,21 @@ impl TemplateForm {
     }
 
     fn price_field(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        choice_box("offer-price", self.price_words(), false, false, cx).on_click(cx.listener(
-            |this, _, _, cx| {
-                this.keep_now(cx);
-                let template = Some(key_of(&this.template));
-                let template = template.filter(|template| !template.name.is_empty());
-                this.frame.open(Place::HighestPrice { template }, cx);
-            },
-        ))
+        choice_box("offer-price", self.price_words(), false, false, cx)
+            .on_click(cx.listener(|this, _, _, cx| this.open_price(cx)))
+    }
+
+    /// Opens the dialog with the highest price, which goes into the draft with everything else.
+    fn open_price(&mut self, cx: &mut Context<Self>) {
+        let (price, frame) = (self.template.highest_price.clone(), self.frame.clone());
+        let dialog = cx.new(|cx| HighestPrice::new(None, frame, cx).with_price(price));
+        let chosen = |this: &mut Self, _, chosen: &PriceChosen, cx: &mut Context<Self>| {
+            this.template.highest_price.clone_from(&chosen.0);
+            this.changed(cx);
+        };
+        self.price_chosen = Some(cx.subscribe(&dialog, chosen));
+        let place = Place::HighestPrice { template: None };
+        self.frame.open_dialog(place, dialog, cx);
     }
 
     fn price_words(&self) -> String {

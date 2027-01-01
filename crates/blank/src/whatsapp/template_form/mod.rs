@@ -109,6 +109,8 @@ pub struct TemplateForm {
     changes_open: bool,
     /// Where the press was that closed the list of changes.
     changes_closed: Option<Point<Pixels>>,
+    /// Hears which highest price somebody chose.
+    price_chosen: Option<Subscription>,
     scroll: ScrollHandle,
     /// How far down in the window the fields stand, by what the rules call them.
     places: Rc<RefCell<HashMap<String, Pixels>>>,
@@ -150,6 +152,7 @@ impl TemplateForm {
             card: 0,
             changes_open: false,
             changes_closed: None,
+            price_chosen: None,
             scroll: ScrollHandle::new(),
             places: Rc::default(),
             _heard: [drawn, cx.on_release(Self::left)],
