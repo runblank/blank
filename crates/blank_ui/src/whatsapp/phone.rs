@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::{
-    Said,
+    Said, Words,
     brush::{Brush, Pictures},
     colors,
     touched::Touched,
@@ -37,6 +37,7 @@ pub struct Phone {
     name: SharedString,
     letters: SharedString,
     said: Vec<Said>,
+    words: Option<Words>,
     pictures: Option<Pictures>,
 }
 
@@ -52,6 +53,7 @@ impl Phone {
             name: name.into(),
             letters: letters.into(),
             said: Vec::new(),
+            words: None,
             pictures: None,
         }
     }
@@ -59,6 +61,12 @@ impl Phone {
     /// Adds what stands in the chat, from top to bottom.
     pub fn says<S: Into<Said>>(mut self, said: impl IntoIterator<Item = S>) -> Self {
         self.said.extend(said.into_iter().map(Into::into));
+        self
+    }
+
+    /// How amounts and dates in the chat are written.
+    pub fn words(mut self, words: Words) -> Self {
+        self.words = Some(words);
         self
     }
 
@@ -202,6 +210,7 @@ impl RenderOnce for Phone {
             let brush = Brush {
                 zoom: Zoom::to_fit(room.height),
                 business: self.name.clone(),
+                words: self.words,
                 pictures: self.pictures.clone(),
                 touched: touched.clone(),
                 message: 0,

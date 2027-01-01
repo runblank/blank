@@ -112,6 +112,11 @@ pub(super) fn field_line() -> Hsla {
     rgb(0xaebac1).into()
 }
 
+/// The ground of an order or a product inside a message.
+pub(super) fn box_fill() -> Hsla {
+    rgb(0xf0f2f5).into()
+}
+
 /// The ground behind a person's letters, and behind a group without a picture.
 pub(super) fn person_fill() -> Hsla {
     rgb(0xdfe5e7).into()
@@ -125,6 +130,11 @@ pub(super) fn call_fill() -> Hsla {
 /// The phone of a question about calls.
 pub(super) fn call_icon() -> Hsla {
     rgb(0x1f7a4d).into()
+}
+
+/// An offer that ends today or has ended.
+pub(super) fn late() -> Hsla {
+    rgb(0xd93025).into()
 }
 
 /// The ground where a picture, a video or a file stands.

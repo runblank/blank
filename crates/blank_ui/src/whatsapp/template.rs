@@ -1,12 +1,14 @@
-use blank_whatsapp::{ButtonKind, Category, Header, SentTemplate};
-use gpui::{AnyElement, App};
+use blank_whatsapp::{ButtonKind, Category, Header, SentSpecial, SentTemplate};
+use gpui::{AnyElement, App, Div, FontWeight, div, prelude::*};
 
 use super::{
     Formatted,
     brush::Brush,
     bubble::{Bubble, button},
     cards::button_icon,
+    colors,
     permission::{permission, permission_sheet},
+    phone::icon,
     said::top,
     sheet::Sheet,
 };
@@ -17,6 +19,34 @@ const MOST_BUTTONS: usize = 3;
 
 /// A template as it arrives.
 pub(super) fn template(sent: &SentTemplate, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
+    let bubble = Bubble::new(brush.zoom);
+    let text = Formatted::new(&sent.body);
+    match &sent.special {
+        Some(SentSpecial::LimitedOffer { offer, code, ends }) => {
+            let days = ends.and_then(|ends| Some((brush.words?.days_until)(ends)));
+            let bubble = top(bubble, &sent.header, brush)
+                .part(limited(offer, code, days, brush))
+                .text(&text);
+            let bubble = if days.is_some_and(|days| days < 0) {
+                bubble
+            } else {
+                bubble.button(button(Some(icons::COPY), "Copy code", brush.zoom))
+            };
+            let others = sent.buttons.iter();
+            let bubble = others
+                .filter(|other| other.kind != ButtonKind::CopyCode)
+                .fold(bubble, |bubble, other| {
+                    let icon = button_icon(other.kind);
+                    bubble.button(button(Some(icon), &other.text, brush.zoom))
+                });
+            vec![bubble.draw()]
+        }
+        _ => plain(sent, brush, cx),
+    }
+}
+
+/// A template with nothing but its words and buttons.
+fn plain(sent: &SentTemplate, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
     let zoom = brush.zoom;
     let bubble = Bubble::new(zoom);
     let bubble = if sent.header == Header::None {
@@ -73,4 +103,62 @@ pub(super) fn template_sheet(sent: &SentTemplate, brush: &Brush) -> Option<AnyEl
             .draw(),
         _ => return None,
     })
+}
+
+/// An offer with its code, and how many days are left of it.
+fn limited(offer: &str, code: &str, days: Option<i64>, brush: &Brush) -> Div {
+    let zoom = brush.zoom;
+    let left = days.map(|days| match days {
+        ..0 => "Offer ended".to_owned(),
+        0 => "Ends today".to_owned(),
+        1 => "Ends in 1 day".to_owned(),
+        days => format!("Ends in {days} days"),
+    });
+    let small = || {
+        div()
+            .text_size(zoom.px(12.0))
+            .line_height(zoom.px(16.0))
+            .text_color(colors::soft())
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(zoom.px(9.0))
+        .mt(zoom.px(6.0))
+        .mb(zoom.px(4.0))
+        .py(zoom.px(8.0))
+        .px(zoom.px(9.0))
+        .rounded(zoom.px(7.0))
+        .bg(colors::box_fill())
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(zoom.px(30.0))
+                .rounded_full()
+                .bg(colors::green())
+                .child(icon(icons::TAG, 15.0, colors::paper(), zoom)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(zoom.px(13.0))
+                        .line_height(zoom.px(17.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(if offer.is_empty() { "Offer" } else { offer }.to_owned()),
+                )
+                .children(left.map(|left| {
+                    small()
+                        .when(days.is_some_and(|days| days <= 0), |line| {
+                            line.text_color(colors::late())
+                        })
+                        .child(left)
+                }))
+                .child(small().child(format!("Code: {code}"))),
+        )
 }

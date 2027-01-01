@@ -19,6 +19,7 @@ mod template;
 mod touched;
 mod zoom;
 
+pub use brush::Words;
 pub use formatted::{Formatted, Look};
 pub use phone::Phone;
 pub use place::{first_letters, small_map};

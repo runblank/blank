@@ -12,11 +12,25 @@ use crate::icons;
 /// Gives the picture behind a file, when it is there.
 pub(super) type Pictures = Rc<dyn Fn(&FileRef) -> Option<ImageSource>>;
 
+/// How amounts and moments are written. The app knows the clock and the currencies, so the
+/// phone asks it for the words.
+#[derive(Clone, Copy)]
+pub struct Words {
+    /// The day of a moment in seconds since 1970: `January 5, 2027`.
+    pub date: fn(i64) -> String,
+    /// The time of that moment: `11:30 am`.
+    pub time: fn(i64) -> String,
+    /// How many days lie between today and the day of that moment. Less than 0 when it has
+    /// passed.
+    pub days_until: fn(i64) -> i64,
+}
+
 /// What every part of the chat needs to draw itself.
 #[derive(Clone)]
 pub(super) struct Brush {
     pub(super) zoom: Zoom,
     pub(super) business: SharedString,
+    pub(super) words: Option<Words>,
     pub(super) pictures: Option<Pictures>,
     pub(super) touched: Entity<Touched>,
     /// Which message of the chat is drawn, counted from the top.
