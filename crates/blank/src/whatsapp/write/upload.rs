@@ -2,7 +2,7 @@
 //! while the person goes on writing.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -36,9 +36,9 @@ pub enum UploadEvent {
 pub struct Uploads {
     store: Option<Entity<Store>>,
     waiting: HashMap<String, Task<()>>,
-    /// What the workspace has by now.
-    here: HashSet<String>,
-    /// The pictures among the files, also once the workspace has them.
+    /// What the workspace has by now, each with where it lies on this computer.
+    here: HashMap<String, String>,
+    /// The pictures among the files, by where they lie on this computer.
     pictures: HashMap<String, Arc<RenderImage>>,
 }
 
@@ -51,7 +51,7 @@ impl Uploads {
         Self {
             store,
             waiting: HashMap::new(),
-            here: HashSet::new(),
+            here: HashMap::new(),
             pictures: HashMap::new(),
         }
     }
@@ -59,7 +59,7 @@ impl Uploads {
     /// Whether the workspace has this file.
     pub fn has(&self, file: &FileRef) -> bool {
         let path = file.path.as_ref();
-        path.is_some_and(|path| self.here.contains(path))
+        path.is_some_and(|path| self.here.contains_key(path))
     }
 
     /// Hands a file of this computer over, as [`local_file`] named it.
@@ -84,9 +84,7 @@ impl Uploads {
                 cx.emit(match arrived {
                     Ok(file) => {
                         forget_kept(Path::new(&path));
-                        let picture = this.pictures.remove(&path);
-                        this.here.extend(file.path.clone());
-                        this.pictures.extend(file.path.clone().zip(picture));
+                        this.here.extend(file.path.clone().zip(Some(path.clone())));
                         UploadEvent::Arrived(path, file)
                     }
                     Err(_) => UploadEvent::Failed(path),
@@ -102,8 +100,11 @@ impl Uploads {
     pub fn stop(&mut self, file: &FileRef) {
         if let Some(path) = &file.path {
             self.waiting.remove(path);
-            self.pictures.remove(path);
             forget_kept(Path::new(path));
+            let local = self.here.remove(path).unwrap_or_else(|| path.clone());
+            if !self.here.values().any(|other| *other == local) {
+                self.pictures.remove(&local);
+            }
         }
     }
 
@@ -128,7 +129,9 @@ impl Uploads {
 
     /// The picture of a file, when it is one and was read.
     pub fn picture(&self, file: &FileRef) -> Option<ImageSource> {
-        let picture = self.pictures.get(file.path.as_ref()?)?;
+        let path = file.path.as_ref()?;
+        let local = self.here.get(path).unwrap_or(path);
+        let picture = self.pictures.get(local)?;
         Some(ImageSource::Render(picture.clone()))
     }
 }
