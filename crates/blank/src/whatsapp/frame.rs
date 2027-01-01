@@ -20,6 +20,11 @@ pub trait PlaceView: Render + Sized {
 
     /// Takes another place of the same kind, such as another chat or another part of a tab.
     fn go(&mut self, _place: &Place, _cx: &mut Context<Self>) {}
+
+    /// Whether the bar under the window stays in use while this dialog is open.
+    fn keeps_bar(&self, _cx: &App) -> bool {
+        false
+    }
 }
 
 /// Any place's view, so that the frame can hold one of each.
@@ -28,6 +33,7 @@ pub(super) trait AnyPlace {
     fn title(&self, cx: &App) -> Option<SharedString>;
     fn buttons(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement>;
     fn go(&self, place: &Place, cx: &mut App);
+    fn keeps_bar(&self, cx: &App) -> bool;
 }
 
 impl<V: PlaceView> AnyPlace for Entity<V> {
@@ -45,6 +51,10 @@ impl<V: PlaceView> AnyPlace for Entity<V> {
 
     fn go(&self, place: &Place, cx: &mut App) {
         self.update(cx, |view, cx| view.go(place, cx));
+    }
+
+    fn keeps_bar(&self, cx: &App) -> bool {
+        self.read(cx).keeps_bar(cx)
     }
 }
 
@@ -72,6 +82,11 @@ impl Frame {
         self.after(cx, |view, cx| view.open(place, cx));
     }
 
+    /// Opens a dialog whose view the caller made, so that the caller hears what it says.
+    pub fn open_dialog<V: PlaceView>(&self, place: Place, dialog: Entity<V>, cx: &mut App) {
+        self.after(cx, |view, cx| view.open_dialog(place, dialog, cx));
+    }
+
     /// Goes back from a page to what it lies over.
     pub fn back(&self, cx: &mut App) {
         self.after(cx, WhatsAppView::back);
@@ -80,6 +95,11 @@ impl Frame {
     /// Closes the side panel.
     pub fn close_side(&self, cx: &mut App) {
         self.after(cx, WhatsAppView::close_side);
+    }
+
+    /// Closes the dialog.
+    pub fn close_dialog(&self, cx: &mut App) {
+        self.after(cx, WhatsAppView::close_dialog);
     }
 
     fn after(

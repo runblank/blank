@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::mem::discriminant;
 use std::rc::Rc;
 
-use gpui::{App, Context, Entity, EventEmitter, FocusHandle, SharedString};
+use gpui::{AnyView, App, Context, Entity, EventEmitter, FocusHandle, SharedString};
 
 use super::frame::AnyPlace;
-use super::{Frame, Kind, Place, Tab, open::view_of};
+use super::{Frame, Kind, Place, PlaceView, Tab, open::view_of};
 use crate::store::Store;
 
 /// What WhatsApp asks of the window around it.
@@ -52,6 +52,8 @@ pub struct WhatsAppView {
     resting: HashMap<Tab, Opened>,
     /// The pages over the tab and those in Settings, the one on top last.
     trail: Vec<Opened>,
+    /// The dialog over the window.
+    dialog: Option<(Place, Rc<dyn AnyPlace>)>,
     pub(super) focus_handle: FocusHandle,
 }
 
@@ -64,6 +66,7 @@ impl WhatsAppView {
             tab: None,
             resting: HashMap::new(),
             trail: Vec::new(),
+            dialog: None,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -74,6 +77,7 @@ impl WhatsAppView {
         self.tab = None;
         self.resting.clear();
         self.trail.clear();
+        self.dialog = None;
         cx.notify();
     }
 
@@ -109,9 +113,11 @@ impl WhatsAppView {
         match place.kind() {
             Kind::Tab(tab) => {
                 self.trail.clear();
+                self.dialog = None;
                 self.show_tab(tab, place, cx);
             }
             Kind::Page | Kind::Settings => {
+                self.dialog = None;
                 self.lay_over(place, cx);
             }
             Kind::Side => {
@@ -122,10 +128,25 @@ impl WhatsAppView {
                 if let Some(under) = self.trail.last_mut().or(self.tab.as_mut()) {
                     under.side = Some((place, view));
                 }
+                self.dialog = None;
             }
-            Kind::Dialog => {}
+            Kind::Dialog => {
+                let view = self.make(&place, cx);
+                self.dialog = Some((place, view));
+            }
         }
         cx.emit(WhatsAppEvent::Opened);
+        cx.notify();
+    }
+
+    /// Opens a dialog whose view is made already.
+    pub(super) fn open_dialog<V: PlaceView>(
+        &mut self,
+        place: Place,
+        dialog: Entity<V>,
+        cx: &mut Context<Self>,
+    ) {
+        self.dialog = Some((place, Rc::new(dialog)));
         cx.notify();
     }
 
@@ -194,6 +215,7 @@ impl WhatsAppView {
     /// Goes back from a page to what it lies over.
     pub(super) fn back(&mut self, cx: &mut Context<Self>) {
         self.trail.pop();
+        self.dialog = None;
         if self.trail.is_empty() && self.tab.is_none() {
             self.open(Tab::Chats.place(), cx);
         }
@@ -209,6 +231,25 @@ impl WhatsAppView {
             cx.notify();
         }
     }
+
+    /// Closes the dialog.
+    pub(super) fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.dialog.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The dialog that is open. It lies over the window, so the window draws it.
+    pub fn dialog(&self) -> Option<AnyView> {
+        self.dialog.as_ref().map(|(_, dialog)| dialog.view())
+    }
+
+    /// Whether the dialog that is open leaves the bar in use.
+    pub fn dialog_keeps_bar(&self, cx: &App) -> bool {
+        self.dialog
+            .as_ref()
+            .is_some_and(|(_, dialog)| dialog.keeps_bar(cx))
+    }
 }
 
 impl WhatsAppView {
@@ -216,6 +257,7 @@ impl WhatsAppView {
     pub fn leave_settings(&mut self, cx: &mut Context<Self>) {
         if let Some(first) = self.trail.iter().position(Opened::is_settings) {
             self.trail.truncate(first);
+            self.dialog = None;
             cx.notify();
         }
     }
