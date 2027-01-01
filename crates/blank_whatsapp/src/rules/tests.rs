@@ -1,11 +1,13 @@
 //! One case for each rule of what isn't a message or a template.
 
+use std::collections::BTreeMap;
+
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::{
-    Flow, Money, Refusal, SaveAdGreeting, SaveCampaign, SaveLink, SaveSignupLink, SetCalls,
-    SetNewChat, SetOffers, SetProfile,
+    Booking, Clock, Flow, Money, Refusal, SaveAdGreeting, SaveCampaign, SaveLink, SaveSignupLink,
+    SetCalls, SetNewChat, SetOffers, SetProfile, Template, TemplateKind,
 };
 
 use super::*;
@@ -213,6 +215,66 @@ fn campaigns_and_prices() {
         prices(json!({"highest_price": 0.75, "other_countries": {"Brazil": 8}})),
         ["other_countries.Brazil: Meta allows up to 10 times your price, ₹7.50."]
     );
+}
+
+#[test]
+fn values_of_a_template() {
+    let clock = Clock::of(Some("Asia/Kolkata"));
+    let sending = values::Sending {
+        at: clock.read("2027-01-05 10:00").unwrap(),
+        clock: &clock,
+        currency: "INR",
+    };
+    let check = |template: &Template, values: Value| {
+        let values: BTreeMap<String, String> = read(values);
+        said(values::check(template, &values, &sending))
+    };
+    let mut template = Template {
+        body: "Hi {{1}}, please pay {{2}}.".to_string(),
+        ready_types: BTreeMap::from([("2".to_string(), "AMOUNT".to_string())]),
+        ..Template::default()
+    };
+    assert!(check(&template, json!({"1": "Alex", "2": "₹18,400"})).is_empty());
+    assert_eq!(
+        check(&template, json!({"2": "a lot"})),
+        [
+            "values.1: This can't be empty.",
+            "values.2: This has to be an amount, like ₹18,400.",
+        ]
+    );
+    template.body = "See you soon.".to_string();
+    template.kind = TemplateKind::Booking(Booking::default());
+    assert_eq!(
+        check(
+            &template,
+            json!({"starts": "2027-01-04 10:00", "email": "me"})
+        ),
+        [
+            "values.starts: This date will have passed when the message goes out.",
+            "values.email: This isn't an email address.",
+            "values.place: Enter a place or a phone number. Meta needs at least one.",
+        ]
+    );
+    template.kind = TemplateKind::SeveralProducts;
+    let values = read(json!({"products": "Shelves:A1,A2;Pots:B7"}));
+    let codes = values::codes(&template, &values);
+    assert_eq!(codes.len(), 3);
+    assert_eq!(codes[2], ("products".to_string(), "B7".to_string()));
+}
+
+#[test]
+fn what_a_ready_template_takes() {
+    for (kind, fine, wrong) in [
+        ("AMOUNT", "18,400 INR", "18 400"),
+        ("DATE", "January 5, 2027", "soon"),
+        ("PHONE NUMBER", "+91 90000 00001", "call me"),
+        ("EMAIL", "me@shop.example", "me@shop"),
+        ("NUMBER", "1042", "10 42"),
+    ] {
+        assert_eq!(values::wrong_ready(kind, fine), None, "{fine}");
+        assert!(values::wrong_ready(kind, wrong).is_some(), "{wrong}");
+    }
+    assert_eq!(values::wrong_ready("TEXT", "anything"), None);
 }
 
 #[test]
