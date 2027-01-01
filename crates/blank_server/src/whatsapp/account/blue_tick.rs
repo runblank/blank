@@ -1,8 +1,21 @@
 //! The blue tick of a number: what Meta asks for, and what it answered.
 
-use blank_db::{WhatsAppAccount, WhatsAppNumber};
-use blank_protocol::whatsapp::{BlueTick, BlueTickAnswer};
-use blank_whatsapp::TickAtMeta;
+use blank_db::{WhatsAppAccount, WhatsAppBy, WhatsAppNumber};
+use blank_protocol::whatsapp::{BlueTick, BlueTickAnswer, Part};
+use blank_whatsapp::{
+    AskBlueTick, Clock, Refusal, Stands, TickAtMeta, refusals::numbers as refusals,
+};
+use reqwest::Method;
+use serde_json::json;
+
+use crate::{
+    shared::unix_secs,
+    whatsapp::{
+        functions::{Answer, Came, Step, Work, broke, nothing_stops},
+        links, news, profile,
+        save_number::{at_meta, change},
+    },
+};
 
 /// How long after a no Meta takes another request, and how long a number has to be on its
 /// platform before the first one.
@@ -40,6 +53,76 @@ fn answer(number: &WhatsAppNumber) -> BlueTickAnswer {
         (Some(asked_at), _) => BlueTickAnswer::Waiting { asked_at },
         (None, _) => BlueTickAnswer::NotAsked,
     }
+}
+
+/// Has Meta look whether the number gets the tick. The answer comes days later.
+pub(in crate::whatsapp) async fn ask_blue_tick(
+    work: &Work,
+    with: AskBlueTick,
+    step: Step,
+) -> Answer<AskBlueTick> {
+    let number = links::number(work, &with.number).await?;
+    let account = work.db.whatsapp_account(WhatsAppBy::Person).await;
+    let account = account.map_err(broke)?;
+    let clock = Clock::of(Some(work.db.time_zone()));
+    let how = stands(&number, account.as_ref());
+    let warned = nothing_stops(missing(&how, &number, unix_secs() as i64, &clock))?;
+    if step == Step::Check {
+        return Ok((Came::Would(json!(with)), warned));
+    }
+    let gives = |state: &str| Stands {
+        name: number.name.clone(),
+        state: state.to_string(),
+    };
+    if number.blue_tick {
+        return Ok((Came::Done(gives("yes")), warned));
+    }
+
+    let _alone = work.shared.whatsapp.alone.lock().await;
+    let (meta, id) = at_meta(work, &number).map_err(|no| vec![no.refusal()])?;
+    let mut with = json!({});
+    if let Some(website) = profile::known(&number).websites.first() {
+        with["business_website_url"] = website.as_str().into();
+    }
+    if let Some(country) = account.and_then(|account| account.country) {
+        with["primary_country_of_operation"] = country.into();
+    }
+    let path = format!("{id}/official_business_account");
+    let asked = meta.ask(Method::POST, &path, &with).await;
+    asked.map_err(|no| vec![no.refusal()])?;
+    let now = unix_secs() as i64;
+    change(work, &number.name, move |row| {
+        row.blue_tick_asked_at = Some(now);
+    })
+    .await?;
+    news::changed(&work.shared, &[Part::Number], None);
+    Ok((Came::Done(gives("asked")), warned))
+}
+
+/// Why Meta can't be asked now.
+fn missing(stands: &BlueTick, number: &WhatsAppNumber, now: i64, clock: &Clock) -> Vec<Refusal> {
+    let mut wrong = Vec::new();
+    match stands.answer {
+        BlueTickAnswer::Yes { .. } => return wrong,
+        BlueTickAnswer::Waiting { asked_at } => {
+            return vec![refusals::blue_tick_asked(asked_at, clock)];
+        }
+        BlueTickAnswer::No { at, again_at } if again_at > now => {
+            wrong.push(refusals::blue_tick_refused(at, again_at, clock));
+        }
+        _ => {}
+    }
+    if number.on_phone {
+        return vec![refusals::on_a_phone()];
+    }
+    if stands.since + WAITS > now {
+        let from = stands.since + WAITS;
+        wrong.push(refusals::blue_tick_too_early(stands.since, from, clock));
+    }
+    if stands.verified_at.is_none() {
+        wrong.push(refusals::not_verified());
+    }
+    wrong
 }
 
 /// Meta told that it gave the tick or said no. That can come late and twice.

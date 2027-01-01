@@ -9,7 +9,7 @@ pub fn profile_on_the_phone() -> Refusal {
         .next("tell the person to change it there")
 }
 
-pub fn storage_on_the_phone() -> Refusal {
+pub fn on_a_phone() -> Refusal {
     Refusal::new("This number is on a phone, so Meta decides.").next("nothing")
 }
 
@@ -74,6 +74,11 @@ pub fn username_changed_twice(again_at: i64, clock: &Clock) -> Refusal {
          {again}."
     ))
     .next("the same call after that day")
+}
+
+/// Meta gives the blue tick only to a business it has verified.
+pub fn not_verified() -> Refusal {
+    Refusal::new("Business not verified yet").next("ask_person with verify business")
 }
 
 /// Meta gives the blue tick only after 30 days.
