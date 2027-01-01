@@ -21,13 +21,25 @@ pub fn product_files(frame: &Frame, width: f32, height: f32, cx: &mut App) -> En
 pub fn product_picture(
     files: &Entity<Files>,
     picture: Option<&FileRef>,
+    size: (f32, f32),
+    corners: f32,
+    cx: &App,
+) -> Div {
+    let here = picture.and_then(|file| Files::picture(files, file, cx));
+    picture_or_sign(picture.is_some(), here, size, corners, cx)
+}
+
+/// The box of a product's picture. `here` is the picture as soon as it is read, and a product
+/// that `has` none gets the sign for a picture.
+pub fn picture_or_sign(
+    has: bool,
+    here: Option<ImageSource>,
     (width, height): (f32, f32),
     corners: f32,
     cx: &App,
 ) -> Div {
     let colors = cx.theme().colors;
-    let here = picture.and_then(|file| Files::picture(files, file, cx));
-    let none = picture.is_none().then(|| {
+    let sign = (!has).then(|| {
         svg()
             .data(icons::IMAGE)
             .flex_none()
@@ -44,7 +56,7 @@ pub fn product_picture(
         .rounded(px(corners))
         .overflow_hidden()
         .bg(colors.fill)
-        .children(none)
+        .children(sign)
         .children(here.map(|here| {
             img(here)
                 .size_full()

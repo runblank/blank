@@ -9,9 +9,12 @@ use blank_ui::{Button, icons};
 use blank_whatsapp::{FileRef, Order, OrderItem, Product};
 use gpui::{AnyElement, App, Div, FontWeight, SharedString, div, prelude::*, px, svg};
 
-use super::{Around, Pressed, pieces::picture};
+use super::{Around, Pressed};
 use crate::whatsapp::{
-    catalog::rows::{SOLD_OUT, price},
+    catalog::{
+        picture::picture_or_sign,
+        rows::{SOLD_OUT, price},
+    },
     parts::amount::count,
 };
 
@@ -42,6 +45,18 @@ pub fn products(many: usize) -> String {
     }
 }
 
+/// The square picture of a product in a message.
+fn product_picture(
+    file: Option<&FileRef>,
+    size: f32,
+    corners: f32,
+    around: &Around,
+    cx: &App,
+) -> Div {
+    let here = file.and_then(|file| (around.picture)(file));
+    picture_or_sign(file.is_some(), here, (size, size), corners, cx)
+}
+
 /// A picture with a title and a line beside it, at the top of a message.
 pub fn box_with(
     file: Option<&FileRef>,
@@ -50,7 +65,6 @@ pub fn box_with(
     around: &Around,
     cx: &App,
 ) -> Div {
-    let source = file.and_then(|file| (around.picture)(file));
     div()
         .flex()
         .items_center()
@@ -58,7 +72,7 @@ pub fn box_with(
         .min_w(px(BOX_WIDTH))
         .mt(px(2.0))
         .mb(px(6.0))
-        .child(picture(source, PICTURE, PICTURE, cx).my_0())
+        .child(product_picture(file, PICTURE, 5.0, around, cx))
         .child(
             div()
                 .flex_1()
@@ -165,13 +179,12 @@ fn ordered(item: &OrderItem, around: &Around, cx: &App) -> Div {
         Some(left) if left < i64::from(item.quantity) => Some(format!("{left} in stock")),
         _ => None,
     };
-    let source = file.and_then(|file| (around.picture)(file));
     div()
         .flex()
         .items_center()
         .gap(px(9.0))
         .min_h(px(34.0))
-        .child(picture(source, SMALL, SMALL, cx).my_0())
+        .child(product_picture(file, SMALL, 4.0, around, cx))
         .child(
             div()
                 .flex_1()
