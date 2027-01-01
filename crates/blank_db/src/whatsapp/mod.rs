@@ -11,10 +11,12 @@ pub use sqlx::types::Json as Stored;
 
 use crate::Database;
 
+mod calls;
 mod find;
 mod kept;
 mod numbers;
 
+pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
 pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
 pub use kept::{WhatsAppBy, WhatsAppRow};
 pub use numbers::{WhatsAppAccount, WhatsAppNumber};
