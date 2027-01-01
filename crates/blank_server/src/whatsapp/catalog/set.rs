@@ -1,4 +1,5 @@
-//! What a person or an agent sets for the catalog: where the products come from.
+//! What a person or an agent sets for the catalog: where the products come from and where the
+//! orders go.
 
 use std::collections::HashSet;
 
@@ -26,6 +27,8 @@ use crate::whatsapp::{
 struct Chosen {
     list: Option<(WhatsAppProductList, WhatsAppProductColumns)>,
     columns: ProductColumns,
+    /// The id of the list for orders.
+    orders: Option<String>,
 }
 
 pub(in crate::whatsapp) async fn set_catalog(
@@ -102,6 +105,25 @@ async fn chosen(
             None => wrong.push(wont_work("list", named)),
         }
     }
+    let orders = with
+        .orders_go_to
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default();
+    if !orders.is_empty() {
+        let list = work.db.whatsapp_answer_list(Some(orders), orders).await?;
+        let of_products = chosen.list.as_ref().map(|(list, _)| &list.id);
+        let fits = list
+            .as_ref()
+            .is_some_and(|list| list.takes_rows && Some(&list.id) != of_products);
+        match list {
+            Some(list) if fits => chosen.orders = Some(list.id),
+            list => {
+                let called = list.map_or(orders.to_string(), |list| list.name);
+                wrong.push(wont_work("orders_go_to", &called));
+            }
+        }
+    }
     Ok(chosen)
 }
 
@@ -153,6 +175,7 @@ async fn keep(
         setup.name = None;
         setup.list = list;
         setup.columns = chosen.columns;
+        setup.orders_go_to = chosen.orders;
         row.catalog = setup.kept().ok().or(row.catalog.take());
     };
     let by = WhatsAppBy::Blank;
