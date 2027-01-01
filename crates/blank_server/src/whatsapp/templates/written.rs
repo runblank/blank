@@ -138,6 +138,7 @@ impl Written {
                     }
                     _ => wont_work("header.file", &file.name),
                 };
+                file.path = None;
                 self.wrong.push(wrong);
             }
         }
