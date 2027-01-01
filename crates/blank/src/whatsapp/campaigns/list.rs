@@ -208,6 +208,9 @@ impl CampaignList {
             table.set_columns(columns, cx);
             table.mark(marked, cx);
         });
+        if open && marked.is_none() {
+            self.find_place(cx);
+        }
         cx.notify();
     }
 
