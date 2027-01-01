@@ -45,7 +45,9 @@ impl AskForPayment {
             let all = amount(item.price)?.checked_mul(whole(item.quantity)?)?;
             sums.items = sums.items.checked_add(all)?;
         }
-        sums.total = sums.items + sums.tax + sums.delivery - sums.discount;
+        let more = sums.tax.checked_add(sums.delivery)?;
+        let all = sums.items.checked_add(more)?;
+        sums.total = all.checked_sub(sums.discount)?;
         Some(sums)
     }
 }

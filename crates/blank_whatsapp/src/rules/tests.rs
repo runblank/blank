@@ -334,6 +334,13 @@ fn payments() {
     assert!(check(json!({})).is_empty());
     let sums = asked(json!({"extra": {"tax": 18, "discount": 50}})).sums("INR");
     assert_eq!(sums.unwrap().total, 16_800);
+    // Three times 33.33 and one paisa more is exactly a hundred.
+    let thirds = json!({
+        "items": [{"name": "Shelf", "quantity": 3, "price": 33.33}], "extra": {"tax": 0.01},
+    });
+    assert_eq!(asked(thirds).sums("INR").unwrap().total, 10_000);
+    let huge = json!({"items": [{"name": "Shelf", "quantity": 9_999_999, "price": 9e12}]});
+    assert!(asked(huge).sums("INR").is_none());
     assert_eq!(
         check(json!({"order": "10/81"})),
         ["order: Use only letters, numbers, dashes, dots and underscores."]
