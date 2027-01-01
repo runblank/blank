@@ -155,6 +155,21 @@ impl NumberRow {
 }
 
 impl NumberRow {
+    /// What disconnecting the number does, while Blank asks about it.
+    fn what_ends(&self) -> Option<String> {
+        if !matches!(self.doing, Doing::Disconnecting) {
+            return None;
+        }
+        let name = &self.number.name;
+        let chats = match self.number.on_phone {
+            true => "WhatsApp keeps working on its phone, and the chats so far stay in Blank.",
+            false => "The chats so far stay in Blank.",
+        };
+        Some(format!(
+            "Blank will stop sending and receiving for {name}. {chats}"
+        ))
+    }
+
     /// The buttons at the right of the row.
     fn buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let cancel = |cx: &mut Context<Self>| {
@@ -281,14 +296,12 @@ impl Render for NumberRow {
                 .text_color(colors.bad)
                 .child(why)
         });
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .text_color(colors.soft)
-            .child(name)
-            .children(username)
-            .child(phone)
-            .children(failure);
+        let words = div().flex_1().min_w_0().text_color(colors.soft).child(name);
+        let words = match self.what_ends() {
+            Some(what) => words.child(what),
+            None => words.children(username).child(phone),
+        };
+        let words = words.children(failure);
         setting_row(14.0, cx)
             .child(words)
             .children(self.buttons(cx))
