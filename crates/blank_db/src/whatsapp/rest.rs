@@ -88,4 +88,35 @@ impl Database {
             .await
         })
     }
+
+    /// Keeps how many people a campaign would go to and what it costs about, in
+    /// ten-thousandths of the currency, until it begins.
+    pub fn whatsapp_campaign_reaches(
+        &self,
+        campaign: &str,
+        (people, left_out): (u64, u64),
+        cost: i64,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let (db, campaign) = (self.clone(), campaign.to_string());
+        let whole = |count: u64| i32::try_from(count).unwrap_or(i32::MAX);
+        let (people, left_out) = (whole(people), whole(left_out));
+        self.run(async move {
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                sqlx::query(
+                    "UPDATE whatsapp.campaigns \
+                        SET people = $2, left_out = $3, cost = $4 / 10000.0 \
+                      WHERE name = $1 AND state IN ('draft', 'scheduled')",
+                )
+                .bind(&campaign)
+                .bind(people)
+                .bind(left_out)
+                .bind(cost)
+                .execute(conn)
+                .await
+                .context("keep whom a campaign would go to")?;
+                Ok(())
+            })
+            .await
+        })
+    }
 }
