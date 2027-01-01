@@ -6,7 +6,7 @@ use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{Flow, NO_NAME, Refusal, SaveFlow, SavedFlow, rules};
 use serde_json::{Value, json};
 
-use super::{can_change, flow, list, named, new_columns, no_flow, now, pictures};
+use super::{can_change, flow, list, named, new_columns, no_flow, not_asked_for, now, pictures};
 use crate::whatsapp::{
     files::wont_work,
     functions::{Answer, By, Came, Step, Work, broke, not_allowed},
@@ -64,6 +64,7 @@ pub(in crate::whatsapp) async fn save_flow(
     match list(work, &made, known).await? {
         Some(Ok(list)) => {
             (columns, not_there) = new_columns(&mut made, &list);
+            not_there.extend(not_asked_for(&made, &list));
             made.answers_go_to = Some(list.name);
             list_id = Some(list.id);
         }

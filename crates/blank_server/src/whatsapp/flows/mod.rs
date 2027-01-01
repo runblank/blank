@@ -56,6 +56,22 @@ async fn list(
     }))
 }
 
+/// A column the list insists on and no question asks for, so that no answer becomes a row.
+pub(super) fn not_asked_for(flow: &Flow, list: &WhatsAppAnswerList) -> Option<Refusal> {
+    let asked = |column: &&String| {
+        flow.questions()
+            .any(|part| part.column.as_ref() == Some(*column))
+    };
+    let column = list.needed.iter().find(|column| !asked(column))?;
+    let why = format!(
+        "{} needs {column}, and no question asks for it. Answers won't become rows until one does.",
+        list.name
+    );
+    let why =
+        Refusal::at("answers_go_to", why).next(format!("a question with the column {column}"));
+    Some(why.warning())
+}
+
 /// The columns that the list doesn't have yet, each once. One that it has, in other letters,
 /// gets the letters of the list. Gives also what stands in columns nobody can write into.
 fn new_columns(flow: &mut Flow, list: &WhatsAppAnswerList) -> (Vec<String>, Vec<Refusal>) {

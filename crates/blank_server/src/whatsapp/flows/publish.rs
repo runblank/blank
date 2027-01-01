@@ -12,7 +12,7 @@ use blank_whatsapp::{
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
-use super::{can_change, copy, flow, list, new_columns, now, pictures, there};
+use super::{can_change, copy, flow, list, new_columns, not_asked_for, now, pictures, there};
 use crate::whatsapp::{
     files::wont_work,
     functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
@@ -47,6 +47,7 @@ pub(in crate::whatsapp) async fn publish_flow(
     match list(work, &made, before.list.as_deref()).await? {
         Some(Ok(list)) => {
             (new, wrong) = new_columns(&mut made, &list);
+            wrong.extend(not_asked_for(&made, &list));
             lists = Some(list);
         }
         Some(Err(why)) => wrong.push(why),

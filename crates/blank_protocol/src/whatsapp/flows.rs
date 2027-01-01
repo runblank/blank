@@ -45,6 +45,10 @@ pub struct FlowFound {
     /// doesn't have any more, so that answers can't go there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// That the owner's list insists on a column no question asks for, so that answers don't
+    /// become rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_asked_for: Option<String>,
     /// It was made elsewhere with more in it than Blank knows, so it can be sent and not
     /// changed.
     #[serde(default)]

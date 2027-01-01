@@ -12,7 +12,7 @@ use blank_protocol::{
 use serde::Deserialize;
 
 use super::{failed, find, listed, whole};
-use crate::whatsapp::flows::flow as flow_of;
+use crate::whatsapp::flows::{flow as flow_of, not_asked_for};
 
 /// A part of the list of flows.
 pub(in crate::whatsapp) async fn list(
@@ -76,11 +76,12 @@ pub(in crate::whatsapp) async fn one(
     let Some(mut flow) = flow.await.map_err(failed)? else {
         return Ok(None);
     };
-    let missing = missing(db, &mut flow).await?;
+    let (missing, not_asked_for) = missing(db, &mut flow).await?;
     Ok(Some(FlowFound {
         state: state(&flow.state),
         state_at: flow.state_at,
         why: flow.why.clone().or(missing),
+        not_asked_for,
         sent: whole(flow.sent),
         answered: whole(flow.answered),
         edited_at: flow.edited_at,
@@ -89,27 +90,33 @@ pub(in crate::whatsapp) async fn one(
     }))
 }
 
-/// What the owner's list doesn't have any more, so that answers can't go there. Gives the flow
-/// the name the list has now.
-async fn missing(db: &Database, flow: &mut WhatsAppFlow) -> Result<Option<String>, Failure> {
+/// What the owner's list doesn't have any more, so that answers can't go there, and what it
+/// insists on that no question asks for. Gives the flow the name the list has now.
+async fn missing(
+    db: &Database,
+    flow: &mut WhatsAppFlow,
+) -> Result<(Option<String>, Option<String>), Failure> {
     let Some(called) = flow.answers_go_to.clone() else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let list = db.whatsapp_answer_list(flow.list.as_deref(), &called);
     let goes_out = matches!(&*flow.state, "published" | "slowed down");
+    let is_used = goes_out || flow.state == "draft";
     let Some(list) = list.await.map_err(failed)? else {
         let there = match &flow.list {
             Some(id) => db.whatsapp_list_is_there(id).await.map_err(failed)?,
             None => false,
         };
         let gone = goes_out && !there;
-        return Ok(gone.then(|| format!("There is no list {called}.")));
+        return Ok((gone.then(|| format!("There is no list {called}.")), None));
     };
-    flow.answers_go_to = Some(list.name);
+    flow.answers_go_to = Some(list.name.clone());
     let flow = flow_of(flow);
     let mut columns = flow.questions().filter_map(|part| part.column.as_ref());
     let gone = columns.find(|column| goes_out && !list.columns.contains(column));
-    Ok(gone.map(|column| format!("There is no column {column}.")))
+    let gone = gone.map(|column| format!("There is no column {column}."));
+    let not_asked_for = not_asked_for(&flow, &list).filter(|_| is_used);
+    Ok((gone, not_asked_for.map(|refusal| refusal.why)))
 }
 
 /// A part of what people filled in in one flow.
