@@ -2,6 +2,7 @@
 
 use std::{collections::HashSet, rc::Rc};
 
+use blank_protocol::whatsapp::FromAd;
 use blank_ui::Button;
 use blank_whatsapp::{Contact, Content, FileRef};
 use gpui::{
@@ -12,6 +13,7 @@ use gpui::{
 
 use super::{
     Around, Bubble, DayLine, OnPressed, Pressed,
+    ad::{ad_card, row_under_ad},
     floats::{REACTIONS, reaction_button, way_popup},
     head::{ChatHead, Head, HeadEvent},
     lock::{Lock, lock_box},
@@ -85,6 +87,8 @@ pub struct ChatView {
     /// Messages can be answered and reacted to now.
     free: bool,
     bottom: Bottom,
+    /// The ad the person came from.
+    ad: Option<FromAd>,
     pictures: Pictures,
     /// The voice message that plays and the share of it that has been heard.
     playing: Option<(SharedString, f32)>,
@@ -115,6 +119,7 @@ impl ChatView {
             asked_older: false,
             free: false,
             bottom: Bottom::Nothing,
+            ad: None,
             pictures,
             playing: None,
             floating: None,
@@ -133,6 +138,26 @@ impl ChatView {
         self.free = free;
         self.bottom = bottom;
         cx.notify();
+    }
+
+    /// The ad the person came from, which stands over the first thing they wrote.
+    pub fn set_ad(&mut self, ad: Option<FromAd>, cx: &mut Context<Self>) {
+        if self.ad != ad {
+            self.ad = ad;
+            self.list.remeasure();
+            cx.notify();
+        }
+    }
+
+    /// The ad, when it stands over the message at `index`.
+    fn ad_over(&self, index: usize, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let ad = self.ad.as_ref()?;
+        let row = row_under_ad(ad, self.messages.rows(), self.messages.has_older())?;
+        let picture = ad
+            .picture
+            .as_ref()
+            .and_then(|file| (self.pictures)(file, cx));
+        (row == index).then(|| ad_card(ad, picture, cx))
     }
 
     /// Forgets the messages, for another chat.
@@ -306,6 +331,10 @@ impl ChatView {
             }))
             .when(last, |this| this.pb(px(14.0)))
             .children(day.map(|day| div().pb(px(6.0)).child(day)))
+            .children(
+                self.ad_over(index, cx)
+                    .map(|ad| div().pb(px(6.0)).child(ad)),
+            )
             .child(self.draw_message(&message, window, cx))
             .into_any_element()
     }

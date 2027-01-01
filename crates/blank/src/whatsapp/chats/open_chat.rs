@@ -411,8 +411,11 @@ impl OpenChat {
             _ => Bottom::Write(self.write.clone().into()),
         };
         let free = open.is_some() && !is_group && matches!(bottom, Bottom::Write(_));
-        self.view
-            .update(cx, |view, cx| view.set_chat(head, free, bottom, cx));
+        let ad = self.chat.as_ref().and_then(|chat| chat.ad.clone());
+        self.view.update(cx, |view, cx| {
+            view.set_chat(head, free, bottom, cx);
+            view.set_ad(ad, cx);
+        });
         self.closes = open.map(|until| {
             cx.spawn(async move |this, cx| {
                 let left = Duration::from_secs((until - now).unsigned_abs() + 1);

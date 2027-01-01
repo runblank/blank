@@ -1,5 +1,6 @@
 //! The chats: the list at the left, the open chat at the right and everything in it.
 
+mod ad;
 mod all_chats;
 mod bubble;
 mod chat_view;
