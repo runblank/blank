@@ -1,6 +1,8 @@
-//! What stands in the field of one value of a template: words, a moment or only a time.
+//! What stands in the field of one value of a template: words, a moment, only a time, or
+//! products.
 
 use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize, icons};
+use blank_whatsapp::Product;
 use gpui::{
     AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, prelude::*,
 };
@@ -11,7 +13,10 @@ use super::{
     moment_fields::{MomentFields, MomentPart, TIMES, in_words, moment_read, moment_written},
     value_fields::{ValueEvent, ValueFields, ValueSlot},
 };
-use crate::cloud_time::{LocalDay, full_date_text};
+use crate::{
+    cloud_time::{LocalDay, full_date_text},
+    whatsapp::catalog::value::{ProductsChanged, ProductsField, ProductsOf},
+};
 
 /// How the value of a slot is given.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,6 +32,8 @@ pub enum ValueKind {
     },
     /// A time on the day of the moment before it, or none.
     SameDay,
+    /// Products of the catalog.
+    Products(ProductsOf),
 }
 
 /// The field for one of them, with what stands in it.
@@ -34,6 +41,7 @@ pub(super) enum ValueInput {
     Typed(Entity<FormText>),
     Moment(MomentFields, Option<LocalDay>, Option<String>),
     SameDay(Entity<PickList>, Option<String>),
+    Products(Entity<ProductsField>),
 }
 
 impl ValueInput {
@@ -85,6 +93,14 @@ impl ValueInput {
                 });
                 (Self::SameDay(list, time), Some(heard))
             }
+            ValueKind::Products(of) => {
+                let key = slot.key.clone();
+                let field = cx.new(|cx| ProductsField::new(of, value, window, cx));
+                let heard = cx.subscribe(&field, move |this, _, _: &ProductsChanged, cx| {
+                    this.choose(&key, |_| {}, cx);
+                });
+                (Self::Products(field), Some(heard))
+            }
         }
     }
 
@@ -118,6 +134,7 @@ impl ValueInput {
                 (day.or(or.map(|(day, _)| day)), time)
             }
             Self::SameDay(_, time) => (day, time.as_deref()),
+            Self::Products(field) => return field.read(cx).value(),
         };
         let moment = day.zip(time);
         moment.map_or_else(String::new, |(day, time)| moment_written(day, time))
@@ -141,12 +158,15 @@ impl ValueInput {
                 let chosen = time.clone().map(SharedString::from);
                 list.update(cx, |list, cx| list.set_chosen(chosen, cx));
             }
+            Self::Products(field) => field.update(cx, |field, cx| field.set(value, cx)),
         }
     }
 
     pub(super) fn set_bad(&self, bad: bool, cx: &mut App) {
-        if let Self::Typed(input) = self {
-            input.update(cx, |input, cx| input.set_bad(bad, cx));
+        match self {
+            Self::Typed(input) => input.update(cx, |input, cx| input.set_bad(bad, cx)),
+            Self::Products(field) => field.update(cx, |field, cx| field.set_bad(bad, cx)),
+            _ => {}
         }
     }
 
@@ -154,6 +174,14 @@ impl ValueInput {
         if let Self::Typed(input) = self {
             let focus = input.focus_handle(cx);
             window.focus(&focus, cx);
+        }
+    }
+
+    /// The products that stand in it.
+    pub(super) fn products<'a>(&self, cx: &'a App) -> Vec<&'a Product> {
+        match self {
+            Self::Products(field) => field.read(cx).products().collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -170,6 +198,7 @@ impl ValueInput {
                 vec![day.into_any_element(), time.into_any_element()]
             }
             Self::SameDay(list, _) => vec![list.clone().into_any_element()],
+            Self::Products(field) => vec![field.clone().into_any_element()],
         }
     }
 }

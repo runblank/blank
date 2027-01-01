@@ -147,8 +147,10 @@ impl TemplateChooser {
     fn phone(&self, cx: &App) -> Div {
         let colors = cx.theme().colors;
         let phone = self.open.as_ref().map(|template| {
-            let values = self.values.read(cx).shown(cx);
-            let special = special_with(template, &values).filter(|_| self.why.sending.is_some());
+            let fields = self.values.read(cx);
+            let (values, products) = (fields.shown(cx), fields.products(cx));
+            let special = special_with(template, &values, &products);
+            let special = special.filter(|_| self.why.sending.is_some());
             let template = template_with(template, &values);
             let (business, pictures) = (self.why.business.clone(), self.why.pictures.as_ref());
             match special {

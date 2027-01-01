@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use blank_whatsapp::{
-    ButtonKind, Clock, Found, Header, Location, Refusal, SentSpecial, Template, TemplateKind,
+    ButtonKind, Clock, Found, Header, Location, Product, Refusal, SentSpecial, Template,
+    TemplateKind,
     rules::{
         text::variables,
         values::{Sending, Slot, Takes, check, slots},
@@ -13,7 +14,10 @@ use blank_whatsapp::{
 
 use crate::{
     cloud_file::now_secs,
-    whatsapp::parts::{ValueKind, ValueSlot, When, moment_written, month::days_after},
+    whatsapp::{
+        catalog::value::ProductsOf,
+        parts::{ValueKind, ValueSlot, When, moment_written, month::days_after},
+    },
 };
 
 /// What the rules put before the name of a value when they say what is wrong with it.
@@ -27,16 +31,21 @@ const OFFER_DAYS: i64 = 31;
 /// An offer ends at the end of its last day until another time is chosen.
 const LAST: &str = "23:59";
 
-/// How the value is given. A product or an account has no field yet.
+/// How the value is given. An account has no field yet.
 fn kind_of(template: &Template, slot: &Slot) -> Option<ValueKind> {
     let is_booking = matches!(template.kind, TemplateKind::Booking(_));
     match slot.takes {
-        Takes::Text | Takes::Phone | Takes::Email | Takes::Place => Some(ValueKind::Typed),
+        Takes::Text | Takes::Phone | Takes::Email | Takes::Place | Takes::Quantity => {
+            Some(ValueKind::Typed)
+        }
         Takes::Moment(at) => {
             let time = (!is_booking).then_some(LAST);
             Some(ValueKind::Moment { at, time })
         }
         Takes::SameDay => Some(ValueKind::SameDay),
+        Takes::Product => Some(ValueKind::Products(ProductsOf::One)),
+        Takes::Products => Some(ValueKind::Products(ProductsOf::Cards)),
+        Takes::Sections => Some(ValueKind::Products(ProductsOf::Sections)),
         _ => None,
     }
 }
@@ -112,10 +121,12 @@ pub fn template_with(template: &Template, values: &BTreeMap<String, String>) -> 
     filled
 }
 
-/// The part of an offer or a booking that only these `values` say, such as the day it is on.
+/// The part of a template that only these `values` say, such as the day it is on, or the
+/// products it shows. `products` are the chosen ones by their codes.
 pub(super) fn special_with(
     template: &Template,
     values: &BTreeMap<String, String>,
+    products: &BTreeMap<String, Product>,
 ) -> Option<SentSpecial> {
     let has_days = matches!(
         template.kind,
@@ -124,9 +135,10 @@ pub(super) fn special_with(
     let clock = Clock::of(None);
     let found = Found {
         sending: sending(&clock),
-        products: &BTreeMap::new(),
+        products,
     };
-    let sent = has_days.then(|| template.filled(values, &found));
+    let says = has_days || !products.is_empty();
+    let sent = says.then(|| template.filled(values, &found));
     sent.and_then(|sent| sent.special)
 }
 

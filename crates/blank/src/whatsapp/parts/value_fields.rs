@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use blank_whatsapp::Refusal;
+use blank_whatsapp::{Product, Refusal};
 use gpui::{
     App, Context, EventEmitter, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
@@ -173,6 +173,15 @@ impl ValueFields {
             (field.slot.key.clone(), value)
         });
         value.collect()
+    }
+
+    /// The products that stand in the fields, by their codes.
+    pub fn products(&self, cx: &App) -> BTreeMap<String, Product> {
+        let fields = self.fields.iter();
+        let products = fields.flat_map(|field| field.input.products(cx));
+        products
+            .map(|product| (product.code.clone(), product.clone()))
+            .collect()
     }
 
     /// Puts `value` into the field of `key`.
