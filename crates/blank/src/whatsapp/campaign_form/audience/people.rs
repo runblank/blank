@@ -1,4 +1,4 @@
-//! The people of one list: searched and in pages.
+//! The people of one list: searched, in pages, and ticked by hand.
 
 use std::rc::Rc;
 
@@ -22,7 +22,10 @@ use crate::whatsapp::{
         columns::Columns,
         people_words::left_out,
     },
-    parts::{FindEvent, FindField, Pages, PagesEvent, Table, amount::count, ask, list_count},
+    parts::{
+        FindEvent, FindField, Pages, PagesEvent, Table, TableEvent, Tick, amount::count, ask,
+        list_count,
+    },
 };
 
 /// The people of one list, as the window shows them.
@@ -31,6 +34,7 @@ pub struct People {
     why: AudienceFor,
     pub(super) list: AudienceList,
     pub(super) columns: Rc<Columns>,
+    pub(super) ticks: Ticks,
     pub(super) find: Entity<FindField>,
     pages: Entity<Pages>,
     pub(super) table: Entity<Table>,
@@ -54,13 +58,19 @@ impl People {
     ) -> Self {
         let find = cx.new(|cx| FindField::new("Search people", window, cx).width(214.0));
         let pages = cx.new(|cx| Pages::new(window, cx).right(16.0));
-        let cells_of = cx.weak_entity();
+        let (cells_of, ticks_of) = (cx.weak_entity(), cx.weak_entity());
         let table = cx.new(|cx| {
             let cells = move |row: usize, _: &mut Window, cx: &mut App| {
                 let people = cells_of.upgrade();
                 people.map_or_else(Vec::new, |people| people.read(cx).cells_of(row, cx))
             };
-            Table::new(Vec::new(), cells, cx).sides(16.0, 20.0)
+            let tick = move |row: usize, cx: &App| {
+                let people = ticks_of.upgrade();
+                people.map_or(Tick::Empty, |people| people.read(cx).tick(row))
+            };
+            Table::new(Vec::new(), cells, cx)
+                .sides(16.0, 20.0)
+                .ticked(tick)
         });
         let heard = vec![
             cx.subscribe(&find, |this, _, event, cx| {
@@ -69,6 +79,11 @@ impl People {
                 }
             }),
             cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.read(true, cx)),
+            cx.subscribe(&table, |this, _, event, cx| match event {
+                TableEvent::Ticked(row) => this.tick_row(*row, cx),
+                TableEvent::AllTicked => this.tick_all(cx),
+                _ => {}
+            }),
         ];
         let chosen = why.chosen.take().filter(|chosen| chosen.list == list.list);
         let mut this = Self {
@@ -76,6 +91,7 @@ impl People {
             why,
             list: list.clone(),
             columns: Rc::default(),
+            ticks: Ticks::default(),
             find,
             pages,
             table,
@@ -87,6 +103,7 @@ impl People {
         };
         match chosen {
             Some(chosen) => {
+                this.ticks = chosen.ticks;
                 this.show_columns(chosen.columns, cx);
                 this.read(true, cx);
             }
@@ -95,12 +112,13 @@ impl People {
         this
     }
 
-    /// Shows the people of another list.
+    /// Shows the people of another list, everybody ticked.
     pub fn open(&mut self, list: AudienceList, cx: &mut Context<Self>) {
         if self.list.list == list.list {
             return;
         }
         self.list = list;
+        self.ticks = Ticks::default();
         self.pages.update(cx, |pages, cx| pages.restart(cx));
         self.read_list(cx);
         cx.notify();
@@ -169,7 +187,7 @@ impl People {
         let (rows, from_top) = (self.rows.len(), std::mem::take(&mut self.from_top));
         self.table
             .update(cx, |table, cx| table.set_rows(rows, None, from_top, cx));
-        cx.notify();
+        self.show_ticks(cx);
     }
 
     /// The people as they are chosen now.
@@ -179,7 +197,7 @@ impl People {
             name: self.list.name.clone().into(),
             columns: self.columns.clone(),
             narrowed: Vec::new(),
-            ticks: Ticks::default(),
+            ticks: self.ticks.clone(),
             from: None,
         }
     }
@@ -193,7 +211,11 @@ impl People {
     /// How many get it, and why others don't.
     pub fn summary(&self) -> Option<(u64, Option<String>)> {
         let reach = self.reach.as_ref()?;
-        Some((reach.gets_it, left_out(&reach.left_out)))
+        let number = match self.ticks.is_nobody() {
+            true => 0,
+            false => reach.gets_it,
+        };
+        Some((number, left_out(&reach.left_out)))
     }
 }
 

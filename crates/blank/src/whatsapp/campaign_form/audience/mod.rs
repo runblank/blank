@@ -3,6 +3,7 @@
 pub mod filters;
 pub mod people;
 pub mod rows;
+mod ticks;
 
 use blank_protocol::whatsapp::TemplateOf;
 use gpui::{App, Context, FocusHandle, IntoElement, Render, Window};
