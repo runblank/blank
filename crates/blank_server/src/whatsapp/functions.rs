@@ -113,6 +113,7 @@ functions! {
     blank_whatsapp::MarkMessage => super::mark::mark_message,
     blank_whatsapp::RemoveLink => super::links::remove_link,
     blank_whatsapp::SaveAdGreeting => super::links::save_ad_greeting,
+    blank_whatsapp::SaveFlow => super::flows::save::save_flow,
     blank_whatsapp::SaveLink => super::links::save_link,
     blank_whatsapp::SaveNumber => super::save_number::save_number,
     blank_whatsapp::SaveSignupLink => super::links::save_signup_link,

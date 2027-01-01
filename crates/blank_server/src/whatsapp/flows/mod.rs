@@ -1,9 +1,17 @@
 //! Flows, the forms that open inside WhatsApp: making them, publishing them, and what comes
 //! of the answers.
 
-use blank_db::WhatsAppFlow;
-use blank_whatsapp::{Flow, FlowScreen};
+use blank_db::{WhatsAppAnswerList, WhatsAppFlow};
+use blank_whatsapp::{Flow, FlowScreen, Refusal};
 use serde::Deserialize;
+
+use super::{
+    files::wont_work,
+    functions::{Work, broke},
+};
+use crate::shared::unix_secs;
+
+pub(super) mod save;
 
 /// A flow as the form holds it.
 pub(super) fn flow(row: &WhatsAppFlow) -> Flow {
@@ -22,4 +30,54 @@ pub(super) fn screens(row: &WhatsAppFlow) -> Vec<FlowScreen> {
     screens
         .filter_map(|screen| FlowScreen::deserialize(screen).ok())
         .collect()
+}
+
+/// The list the answers go to, as the person who asks sees it, or why they can't go there.
+/// Nothing when they only stay in the chat.
+async fn list(
+    work: &Work,
+    flow: &Flow,
+    id: Option<&str>,
+) -> Result<Option<Result<WhatsAppAnswerList, Refusal>>, Vec<Refusal>> {
+    let Some(called) = &flow.answers_go_to else {
+        return Ok(None);
+    };
+    let list = work.db.whatsapp_answer_list(id, called);
+    let at = "answers_go_to";
+    Ok(Some(match list.await.map_err(broke)? {
+        Some(list) if list.takes_rows => Ok(list),
+        Some(list) => Err(wont_work(at, &list.name)),
+        None => Err(Refusal::at(at, format!("There is no list {called}."))),
+    }))
+}
+
+/// The columns that the list doesn't have yet, each once. One that it has, in other letters,
+/// gets the letters of the list. Gives also what stands in columns nobody can write into.
+fn new_columns(flow: &mut Flow, list: &WhatsAppAnswerList) -> (Vec<String>, Vec<Refusal>) {
+    let (mut new, mut wrong): (Vec<String>, Vec<Refusal>) = Default::default();
+    for (place, screen) in flow.screens.iter_mut().enumerate() {
+        for (at, part) in screen.parts.iter_mut().enumerate() {
+            let named = part.column.take().unwrap_or_default();
+            let named = named.trim();
+            if named.is_empty() {
+                continue;
+            }
+            let same = |known: &&String| known.to_lowercase() == named.to_lowercase();
+            let known = list.columns.iter().find(|known| *known == named);
+            let known = known.or_else(|| list.columns.iter().chain(&new).find(same));
+            let column = known.cloned().unwrap_or_else(|| named.to_string());
+            if known.is_none() {
+                new.push(column.clone());
+            } else if !list.written.contains(&column) && !new.contains(&column) {
+                let at = format!("screens.{place}.parts.{at}.column");
+                wrong.push(wont_work(&at, &column));
+            }
+            part.column = Some(column);
+        }
+    }
+    (new, wrong)
+}
+
+fn now() -> i64 {
+    unix_secs() as i64
 }
