@@ -3,6 +3,7 @@
 //!
 //! A field that only a form fills in says so; an agent never needs it.
 
+mod campaigns;
 mod chats;
 mod draft;
 mod links;
@@ -10,6 +11,7 @@ mod templates;
 
 use serde::{Deserialize, Serialize};
 
+pub use campaigns::*;
 pub use chats::*;
 pub use links::*;
 pub use templates::*;
