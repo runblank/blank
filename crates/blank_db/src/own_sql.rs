@@ -566,6 +566,11 @@ const FILES: &[(i32, &str, &str)] = &[
         "0129_whatsapp_template_edits.sql",
         include_str!("../sql/0129_whatsapp_template_edits.sql"),
     ),
+    (
+        130,
+        "0130_whatsapp_link_names.sql",
+        include_str!("../sql/0130_whatsapp_link_names.sql"),
+    ),
 ];
 
 /// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.
