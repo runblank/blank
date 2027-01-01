@@ -77,9 +77,9 @@ pub use whatsapp::{
     WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns, WhatsAppChat, WhatsAppChatLine,
     WhatsAppChats, WhatsAppFind, WhatsAppFlow, WhatsAppFlowAnswer, WhatsAppGroup, WhatsAppLine,
     WhatsAppLines, WhatsAppLink, WhatsAppLinks, WhatsAppList, WhatsAppListed, WhatsAppMember,
-    WhatsAppMessage, WhatsAppNotAllowed, WhatsAppNumber, WhatsAppPart, WhatsAppPayment,
-    WhatsAppPaymentAccount, WhatsAppPlace, WhatsAppProduct, WhatsAppRow, WhatsAppTemplate,
-    WhatsAppTemplateDay, WhatsAppTemplateGroup, WhatsAppWith,
+    WhatsAppMessage, WhatsAppMoved, WhatsAppNotAllowed, WhatsAppNumber, WhatsAppPart,
+    WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppPlace, WhatsAppProduct, WhatsAppRow,
+    WhatsAppTemplate, WhatsAppTemplateDay, WhatsAppTemplateGroup, WhatsAppWith,
 };
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 

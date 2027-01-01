@@ -26,6 +26,7 @@ mod selling;
 mod templates;
 
 pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
+pub use came::WhatsAppMoved;
 pub use campaigns::{WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns};
 pub use chats::{WhatsAppChat, WhatsAppChatLine, WhatsAppChats};
 pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};

@@ -3,7 +3,7 @@
 
 use anyhow::Context;
 use sqlx::postgres::{PgConnection, PgRow, Postgres};
-use sqlx::{FromRow, QueryBuilder};
+use sqlx::{AssertSqlSafe, FromRow, QueryBuilder};
 
 use super::{read, write};
 use crate::Database;
@@ -203,6 +203,25 @@ pub(crate) async fn add_many<T: WhatsAppRow>(
     Ok(kept)
 }
 
+/// One row by Meta's own id of it.
+pub(crate) async fn by_meta_id<T: WhatsAppRow>(
+    conn: &mut PgConnection,
+    id: &str,
+    lock: bool,
+) -> anyhow::Result<Option<T>> {
+    let lock = if lock { "FOR UPDATE" } else { "" };
+    let sql = format!(
+        "SELECT {} FROM {} t WHERE t.meta_id = $1 {lock}",
+        select("t", T::COLUMNS),
+        T::TABLE
+    );
+    sqlx::query_as(AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_optional(conn)
+        .await
+        .with_context(|| format!("read a row of {} by Meta's id", T::TABLE))
+}
+
 /// Writes the columns in which a row is no longer what it was.
 pub(crate) async fn save<T: WhatsAppRow>(
     conn: &mut PgConnection,
@@ -244,6 +263,21 @@ impl Database {
     ) -> impl Future<Output = anyhow::Result<Option<T>>> + Send + 'static {
         let (db, key) = (self.clone(), owned(key));
         self.run(async move { read(&db, by, async |conn| get(conn, &key, false).await).await })
+    }
+
+    /// One row by Meta's own id of it, in a table whose rows have one.
+    pub fn whatsapp_row_of_meta<T: WhatsAppRow>(
+        &self,
+        by: WhatsAppBy,
+        meta_id: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<T>>> + Send + 'static {
+        let (db, meta_id) = (self.clone(), meta_id.to_string());
+        self.run(async move {
+            read(&db, by, async |conn| {
+                by_meta_id(conn, &meta_id, false).await
+            })
+            .await
+        })
     }
 
     /// Adds a row and gives it as it was kept. A moment that isn't given is now.

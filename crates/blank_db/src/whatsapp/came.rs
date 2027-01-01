@@ -1,12 +1,46 @@
-//! What Meta reports: who wrote and what they wrote. Meta may tell it twice, so a row comes
-//! in once.
+//! What Meta reports: who wrote, what they wrote and how far a message got. Meta tells it
+//! late, twice and in any order, so a row comes in once and a state only moves forward.
 
 use anyhow::Context;
 use sqlx::AssertSqlSafe;
 
-use super::kept::{add_many, save, select};
-use super::{WhatsAppBy, WhatsAppChat, WhatsAppRow, write};
+use super::kept::{add_many, by_meta_id, save, select};
+use super::{WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppRow, read, write};
 use crate::Database;
+
+/// What became of a message's state when Meta reported one.
+#[derive(Clone, PartialEq)]
+pub enum WhatsAppMoved {
+    /// Blank doesn't know the message, or not yet.
+    Unknown,
+    /// It was there already, or further.
+    Same,
+    Moved(Box<WhatsAppMessage>),
+}
+
+/// How far a state is. Meta holds some messages until it has seen how the first people react,
+/// and then accepts them.
+fn far(state: &str) -> Option<u8> {
+    Some(match state {
+        "sending" => 0,
+        "held" => 1,
+        "accepted" => 2,
+        "delivered" => 3,
+        "read" => 4,
+        "failed" => 5,
+        _ => return None,
+    })
+}
+
+/// Whether a message goes from one state to another. What arrived can't fail any more, and
+/// what failed stays so.
+fn moves(from: Option<&str>, to: &str) -> bool {
+    match (from.and_then(far), far(to)) {
+        (Some(from), Some(5)) => from < 3,
+        (Some(from), Some(to)) => from < to,
+        _ => false,
+    }
+}
 
 impl Database {
     /// Puts in what Meta reports and gives what is new. A row that is there already, by
@@ -74,5 +108,108 @@ impl Database {
             })
             .await
         })
+    }
+
+    /// Meta says how far a message got. `more` fills in what Meta says besides, such as why
+    /// it failed or what it cost, and only runs when the message moves.
+    pub fn whatsapp_message_moved(
+        &self,
+        meta_id: &str,
+        state: &str,
+        at: i64,
+        more: impl FnOnce(&mut WhatsAppMessage) + Send + 'static,
+    ) -> impl Future<Output = anyhow::Result<WhatsAppMoved>> + Send + 'static {
+        let (db, meta_id, state) = (self.clone(), meta_id.to_string(), state.to_string());
+        self.run(async move {
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                let found = by_meta_id::<WhatsAppMessage>(&mut *conn, &meta_id, true).await?;
+                let Some(before) = found else {
+                    return Ok(WhatsAppMoved::Unknown);
+                };
+                let mut message = before.clone();
+                let moment = match state.as_str() {
+                    "delivered" => &mut message.delivered_at,
+                    "read" => &mut message.read_at,
+                    "failed" => &mut message.failed_at,
+                    _ => &mut None,
+                };
+                let moved = moves(before.state.as_deref(), &state);
+                // A read message was delivered, also when Meta tells that later.
+                if moved || state == "delivered" && before.state.as_deref() == Some("read") {
+                    *moment = Some(moment.map_or(at, |known: i64| known.min(at)));
+                }
+                if moved {
+                    if state == "read" {
+                        message.delivered_at = message.delivered_at.or(Some(at));
+                    }
+                    message.state = Some(state.clone());
+                    more(&mut message);
+                }
+                save(
+                    &mut *conn,
+                    std::slice::from_ref(&before.id),
+                    &before,
+                    &message,
+                )
+                .await?;
+                Ok(match moved {
+                    true => WhatsAppMoved::Moved(message.into()),
+                    false => WhatsAppMoved::Same,
+                })
+            })
+            .await
+        })
+    }
+
+    /// The messages that still wait to go to Meta, the longest waiting first.
+    pub fn whatsapp_sending(
+        &self,
+        count: u32,
+    ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppMessage>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, WhatsAppBy::Blank, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.messages t WHERE t.state = 'sending' \
+                      ORDER BY t.place LIMIT $1",
+                    select("t", WhatsAppMessage::COLUMNS)
+                );
+                sqlx::query_as(AssertSqlSafe(sql))
+                    .bind(i64::from(count))
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("read the messages that wait to be sent")
+            })
+            .await
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moves;
+
+    /// The state after Meta said all this in this order.
+    fn after(said: &[&'static str]) -> &'static str {
+        let mut now = "sending";
+        for next in said {
+            if moves(Some(now), next) {
+                now = next;
+            }
+        }
+        now
+    }
+
+    #[test]
+    fn a_state_only_moves_forward() {
+        assert_eq!(after(&["accepted", "delivered", "read"]), "read");
+        assert_eq!(after(&["read", "delivered", "accepted"]), "read");
+        assert_eq!(after(&["accepted", "delivered", "failed"]), "delivered");
+        assert_eq!(after(&["failed", "accepted", "delivered"]), "failed");
+        assert_eq!(after(&["held", "accepted"]), "accepted");
+        assert_eq!(after(&["accepted", "held"]), "accepted");
+        assert_eq!(after(&["something new"]), "sending");
+        // What a customer wrote has no state.
+        assert!(!moves(None, "read"));
     }
 }
