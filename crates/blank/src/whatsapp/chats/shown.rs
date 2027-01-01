@@ -30,6 +30,7 @@ pub fn chat_line(found: server::ChatLine) -> ChatLine {
     } else {
         match &found.last {
             Some(last) => last_line(last),
+            None if found.is_group => LastLine::Theirs("Nobody has written yet".into()),
             None => LastLine::Theirs(SharedString::default()),
         }
     };
