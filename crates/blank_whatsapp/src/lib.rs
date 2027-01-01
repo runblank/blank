@@ -15,6 +15,7 @@ mod message;
 mod money;
 mod news;
 mod parts;
+mod profile;
 mod refusal;
 pub mod refusals;
 pub mod rules;
@@ -39,6 +40,7 @@ pub use message::Content;
 pub use money::Money;
 pub use news::{GroupNews, SystemNews};
 pub use parts::{AskedFor, CallAnswer, Card, Contact, ListOption, ListSection, Location, Reaction};
+pub use profile::{ProfileAtMeta, business_categories};
 pub use refusal::{Fix, Refusal, stops};
 pub use selling::{
     DeliverTo, Order, OrderItem, OrderState, OrderStatus, PayButton, Payment, Product,
