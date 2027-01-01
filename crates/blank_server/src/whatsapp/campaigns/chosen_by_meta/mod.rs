@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::whatsapp::{functions::Answer, send::Stands};
 
+mod lists;
 mod shop;
 
 pub(super) use shop::without_products;
