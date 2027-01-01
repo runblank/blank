@@ -100,7 +100,8 @@ impl WhatsAppListed for WhatsAppTemplate {
                 "coalesce(t.read::numeric / nullif(t.delivered, 0), -1)",
             ),
             ("@edited_at", "t.edited_at"),
-            ("@used_at", "t.used_at"),
+            // One that was never used stands behind the others when the last ones come first.
+            ("@used_at", "coalesce(t.used_at, '-infinity')"),
         ],
         words: "t.name, replace(t.name, '_', ' '), t.text",
         order: "t.edited_at DESC, t.name, t.language",
