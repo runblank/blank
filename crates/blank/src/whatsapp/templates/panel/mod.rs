@@ -9,9 +9,7 @@ use std::rc::Rc;
 
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{
-        Account, ListOf, Part, PricesOf, TemplateFound, TemplateGroup, TemplateOf, WhatsAppNews,
-    },
+    whatsapp::{ListOf, Part, PricesOf, TemplateFound, TemplateGroup, TemplateOf, WhatsAppNews},
 };
 use blank_whatsapp::{Template, TemplateKind};
 use gpui::{App, Context, Entity, SharedString, Subscription, Task, Window, div, prelude::*, px};
@@ -22,6 +20,7 @@ use crate::whatsapp::{
     chats::files::Files,
     flows::behind_button::FlowBehindButton,
     parts::{Menu, Notice, Pictures, SidePanel, TemplateSource, template_phone},
+    template_form::beside::business_name,
 };
 
 /// Over how many days Meta's price is asked for.
@@ -122,7 +121,8 @@ impl TemplatePanel {
     /// Reads what the panel shows besides the template.
     fn read_around(&mut self, cx: &mut Context<Self>) {
         let account = self.ask::<call::WhatsAppAccount>(Nothing {}, cx, |this, account| {
-            this.business = account.as_ref().map(business_name).unwrap_or_default();
+            let business = account.as_ref().map(business_name);
+            this.business = business.unwrap_or_default().into();
         });
         let offers = self.ask::<call::WhatsAppOffers>(Nothing {}, cx, |this, offers| {
             this.sends_offers = offers.terms_accepted_at.is_some();
@@ -165,13 +165,6 @@ impl TemplatePanel {
             .ok();
         }))
     }
-}
-
-/// The name customers see above a chat: that of the first number, or else the one at Meta.
-fn business_name(account: &Account) -> SharedString {
-    let numbers = account.numbers.iter();
-    let mut shown = numbers.filter_map(|number| number.shown_name.as_ref());
-    shown.next().unwrap_or(&account.business).clone().into()
 }
 
 /// The name of a kind that is not the usual one of its category.
