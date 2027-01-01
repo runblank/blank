@@ -28,9 +28,11 @@ pub(in crate::whatsapp) async fn first_message(
         return Ok(None);
     };
     let mut values = asked.texts();
-    let row: BTreeMap<String, String> = first.values.into_iter().collect();
-    for (key, column) in asked.columns() {
-        values.extend(row.get(&column).map(|cell| (key, cell.clone())));
+    let (columns, exact) = asked.columns();
+    for (columns, row) in [(columns, first.values), (exact, first.exact)] {
+        let row: BTreeMap<String, String> = row.into_iter().collect();
+        let of_row = |(key, column)| Some((key, row.get(&column)?.clone()));
+        values.extend(columns.into_iter().filter_map(of_row));
     }
     let own = shared.database();
     let own = own.as_ref().unwrap_or(db);

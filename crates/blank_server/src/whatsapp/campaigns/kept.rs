@@ -1,6 +1,6 @@
 //! A campaign as its row keeps it, and what has to be there to send it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use blank_core::{Filter, Json};
 use blank_db::{
@@ -8,7 +8,10 @@ use blank_db::{
     WhatsAppTemplate,
 };
 use blank_protocol::whatsapp::{AudienceOf, TemplateOf};
-use blank_whatsapp::{Refusal, ValueFrom};
+use blank_whatsapp::{
+    Refusal, ValueFrom,
+    rules::values::{Takes, slots},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -161,13 +164,18 @@ impl Asked {
         self.values.iter().filter_map(text).collect()
     }
 
-    /// The column that each other value comes from.
-    pub(super) fn columns(&self) -> BTreeMap<String, String> {
+    /// The column that each other value comes from: first of those that are written as the list
+    /// shows them, then of amounts and quantities, which count as they are in the list.
+    pub(super) fn columns(&self) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+        let counted = self.template.iter().flat_map(slots);
+        let counted = counted.filter(|slot| matches!(slot.takes, Takes::Amount | Takes::Quantity));
+        let counted: BTreeSet<String> = counted.map(|slot| slot.key).collect();
         let column = |(key, from): (&String, &ValueFrom)| match from {
             ValueFrom::Column(column) => Some((key.clone(), column.clone())),
             ValueFrom::Text(_) => None,
         };
-        self.values.iter().filter_map(column).collect()
+        let columns = self.values.iter().filter_map(column);
+        columns.partition(|(key, _)| !counted.contains(key))
     }
 }
 

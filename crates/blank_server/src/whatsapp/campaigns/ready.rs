@@ -103,10 +103,12 @@ impl Ready {
     }
 
     fn begins(self, campaign: &str) -> WhatsAppBegins {
+        let (columns, exact) = self.asked.columns();
         WhatsAppBegins {
             campaign: campaign.to_string(),
             audience: self.asked.of(),
-            columns: self.asked.columns(),
+            columns,
+            exact,
             texts: self.texts,
             days: self.reach.days,
             cost: self.reach.cost.as_ref().map_or(0, reading::ten_thousandths),

@@ -20,8 +20,10 @@ pub struct WhatsAppBegins {
     pub audience: WhatsAppAudienceOf,
     /// What the message of everybody says the same, by the names of its variables.
     pub texts: BTreeMap<String, String>,
-    /// The column that each of the other variables takes its value from.
+    /// The column that each of the other variables takes its value from, as the list shows it.
     pub columns: BTreeMap<String, String>,
+    /// The same for the ones that take it as it is, such as an amount.
+    pub exact: BTreeMap<String, String>,
     /// How many get it on each day, when it takes several.
     pub days: Vec<u64>,
     /// What it costs about, in ten-thousandths of the currency.
@@ -32,10 +34,11 @@ impl WhatsAppBegins {
     /// What this row's message says, by the names of its variables.
     fn values(&self, ready: &Ready, cells: &[Option<String>]) -> Stored<BTreeMap<String, String>> {
         let mut values = self.texts.clone();
-        for (variable, column) in &self.columns {
-            let place = ready.columns.iter().position(|known| known == column);
-            let cell = place.and_then(|place| cells.get(place)?.clone());
-            values.insert(variable.clone(), cell.unwrap_or_default());
+        for (from, exact) in [(&self.columns, false), (&self.exact, true)] {
+            for (variable, column) in from {
+                let cell = ready.cell(cells, column, exact);
+                values.insert(variable.clone(), cell.unwrap_or_default());
+            }
         }
         Stored(values)
     }

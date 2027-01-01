@@ -99,6 +99,7 @@ impl Asked {
                     ValueFrom::Text(_) => None,
                 })
                 .collect(),
+            exact: self.columns().1.into_values().collect(),
             after: self.after.clone(),
         }
     }

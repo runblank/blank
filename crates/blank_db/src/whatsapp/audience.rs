@@ -56,6 +56,9 @@ pub struct WhatsAppAudienceOf {
     pub offer: Option<Vec<i32>>,
     /// The columns that have to hold something, such as the ones a message takes values from.
     pub needs: Vec<String>,
+    /// The columns whose values are also needed as they are, whatever the list shows of them,
+    /// such as the ones with an amount.
+    pub exact: Vec<String>,
     /// The campaigns whose people don't get this one.
     pub after: Vec<String>,
 }
@@ -113,6 +116,8 @@ pub struct WhatsAppAudiencePerson {
     pub phone: String,
     /// What each column holds, as a message writes it.
     pub values: Vec<(String, String)>,
+    /// What the columns in `exact` hold, as it is.
+    pub exact: Vec<(String, String)>,
     /// Why they don't get it, in one word.
     pub left_out: Option<String>,
     /// Somebody unticked them.
@@ -124,7 +129,9 @@ pub(super) struct Ready {
     of: WhatsAppAudienceOf,
     words: Vec<String>,
     /// The names of the list's columns, in the order of `cells`.
-    pub(super) columns: Vec<String>,
+    columns: Vec<String>,
+    /// Those whose values stand behind them in `cells` as they are.
+    exact: Vec<String>,
     /// Everybody the filters leave as the table `people`. It takes the first 13 values.
     pub(super) people: String,
     view: String,
@@ -142,7 +149,7 @@ impl Ready {
         };
         // A day in a message is read weeks later, so it has its year. A number that its format has
         // no room for is written in full in the place of the `#` that Postgres writes for it.
-        let columns: Vec<(String, String)> = sqlx::query_as(
+        let columns: Vec<(String, String, String)> = sqlx::query_as(
             r#"SELECT s.name, CASE
                     WHEN s.type_id = 'date'::regtype
                         THEN format('to_char(t.%I, ''FMMonth FMDD, YYYY'')', s.name)
@@ -158,7 +165,10 @@ impl Ready {
                             blank.list_cell_expr($1, s.name),
                             regexp_count(coalesce(s.settings->'formats'->>(s.name), ''), '#'),
                             s.name)
-                    ELSE blank.list_cell_expr($1, s.name) END
+                    ELSE blank.list_cell_expr($1, s.name) END,
+                    CASE WHEN s.category = 'N'
+                        THEN format('trim_scale(t.%I::numeric)::text', s.name)
+                        ELSE format('t.%I::text', s.name) END
                  FROM blank.list_shape($1) s WHERE s.shown ORDER BY s.place"#,
         )
         .bind(&of.list)
@@ -176,15 +186,39 @@ impl Ready {
         .fetch_one(&mut *conn)
         .await
         .map_err(map_find_error)?;
-        let (columns, cells): (Vec<String>, Vec<String>) = columns.into_iter().unzip();
+        let as_they_are = columns.iter().filter(|(name, ..)| of.exact.contains(name));
+        let (exact, mut behind): (Vec<String>, Vec<String>) = as_they_are
+            .map(|(name, _, whole)| (name.clone(), whole.clone()))
+            .unzip();
+        let (columns, mut cells): (Vec<String>, Vec<String>) = columns
+            .into_iter()
+            .map(|(name, shown, _)| (name, shown))
+            .unzip();
+        cells.append(&mut behind);
         let people = people_sql(&list, &key, &cells.join(", "), &filtered, &searched);
         Ok(Some(Ready {
             of,
             words,
             columns,
+            exact,
             people,
             view: list.view,
         }))
+    }
+
+    /// What a row holds in a column: as the list shows it, or as it is.
+    pub(super) fn cell(
+        &self,
+        cells: &[Option<String>],
+        column: &str,
+        exact: bool,
+    ) -> Option<String> {
+        let (before, names) = match exact {
+            true => (self.columns.len(), &self.exact),
+            false => (0, &self.columns),
+        };
+        let place = names.iter().position(|known| known == column)?;
+        cells.get(before + place)?.clone()
     }
 
     /// Binds what the table `people` takes.
@@ -400,13 +434,15 @@ async fn read_audience(
     let Stored(keys) = row.try_get("keys")?;
     let Stored(rows): Stored<Vec<Found>> = row.try_get("rows")?;
     let rows = rows.into_iter().map(|found| {
-        let cells = found.cells.into_iter().map(Option::unwrap_or_default);
+        let mut cells = found.cells.into_iter().map(Option::unwrap_or_default);
+        let mut of = |names: &[String]| names.iter().cloned().zip(cells.by_ref()).collect();
         let written = found.written.unwrap_or_default();
         WhatsAppAudiencePerson {
             key: found.key.unwrap_or_default(),
             person: found.person.unwrap_or_else(|| written.clone()),
             phone: written,
-            values: ready.columns.iter().cloned().zip(cells).collect(),
+            values: of(&ready.columns),
+            exact: of(&ready.exact),
             left_out: found.why,
             unticked: found.unticked,
         }
