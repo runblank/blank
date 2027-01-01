@@ -48,8 +48,8 @@ pub use messages::{
 pub use news::{Part, WhatsAppNews};
 pub use numbers::{
     BlockedOf, BlockedPerson, BlueTick, BlueTickAnswer, ButtonFor, CallSettings, Command, Greeting,
-    Hours, KeptIn, NewChat, NumberFound, PhoneSystem, Profile, Recording, SpecialDay, Usernames,
-    Voicemail,
+    Hours, KeptIn, NewChat, NewPin, NumberFound, PhoneSystem, Profile, Recording, SpecialDay,
+    Usernames, Voicemail,
 };
 pub use offers::{Agreement, CountWebsite, Estimate, Offers, Prices, PricesOf, Signer};
 pub use page::{ByName, ListName, ListOf, Listed, MOST_ROWS, ValuesOf};

@@ -11,10 +11,10 @@ use crate::{
         CatalogSetup, Chat, ChatLine, ChatOf, ConnectBegin, ConnectState, ConnectUrl, CountWebsite,
         DoOf, DoneOr, FileOf, FilePart, FilePut, FileTaken, FlowAnswerLine, FlowAnswersOf,
         FlowFound, FlowLine, Group, GroupLine, GroupOf, InChat, Insights, InsightsOf, LinkLine,
-        LinkPeopleOf, LinkPerson, ListOf, Listed, MessagePage, MessagesOf, NumberFound, Offers,
-        PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf, ProductLine, ReadyTemplate,
-        Record, Signer, SignupLink, Standing, TemplateFound, TemplateGroup, TemplateOf,
-        TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
+        LinkPeopleOf, LinkPerson, ListOf, Listed, MessagePage, MessagesOf, NewPin, NumberFound,
+        Offers, PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf, ProductLine,
+        ReadyTemplate, Record, Signer, SignupLink, Standing, TemplateFound, TemplateGroup,
+        TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -355,6 +355,15 @@ impl Method for WhatsAppBlocked {
     const NAME: &'static str = "whatsapp_blocked";
     type Params = BlockedOf;
     type Answer = Listed<BlockedPerson>;
+}
+
+/// Gives a number another PIN at Meta. What is done says since when it stands.
+pub struct WhatsAppChangePin;
+
+impl Method for WhatsAppChangePin {
+    const NAME: &'static str = "whatsapp_change_pin";
+    type Params = NewPin;
+    type Answer = DoneOr;
 }
 
 /// How the account at Meta stands, or nothing when no number is connected.

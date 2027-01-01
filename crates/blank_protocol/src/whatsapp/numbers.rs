@@ -186,6 +186,15 @@ pub enum KeptIn {
     OneHour,
 }
 
+/// Gives a number another PIN. It has no `Debug`, so that the PIN is never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewPin {
+    /// The number's name.
+    pub number: String,
+    /// Six digits.
+    pub pin: String,
+}
+
 /// Asks for a part of the people one number has blocked.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockedOf {

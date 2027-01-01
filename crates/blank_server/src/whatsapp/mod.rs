@@ -165,6 +165,7 @@ pub(crate) fn changes(method: &str) -> bool {
         call::WhatsAppFilePut::NAME,
         call::WhatsAppConnectBegin::NAME,
         call::WhatsAppDisconnect::NAME,
+        call::WhatsAppChangePin::NAME,
         call::WhatsAppSendAgreement::NAME,
         call::WhatsAppCountWebsite::NAME,
     ]
@@ -386,6 +387,27 @@ pub(crate) async fn answer(
         }
         call::WhatsAppBlocked::NAME => {
             reply::<call::WhatsAppBlocked, _>(params, |asked| numbers::blocked(db, asked)).await
+        }
+        call::WhatsAppChangePin::NAME => {
+            reply::<call::WhatsAppChangePin, _>(params, async |asked| {
+                let work = Work {
+                    shared: shared.clone(),
+                    person: person.clone(),
+                    db: db.clone(),
+                    by: By::Hand,
+                };
+                Ok(match account::pin::change_pin(&work, asked).await {
+                    Ok(set_at) => DoneOr {
+                        done: Some(set_at.into()),
+                        ..DoneOr::default()
+                    },
+                    Err(refused) => DoneOr {
+                        refused,
+                        ..DoneOr::default()
+                    },
+                })
+            })
+            .await
         }
         call::WhatsAppAccount::NAME => {
             account::look::opened(shared);

@@ -3,6 +3,7 @@
 pub(super) mod blue_tick;
 pub(super) mod look;
 pub(super) mod paying;
+pub(super) mod pin;
 mod storage;
 pub(super) mod username;
 pub(super) mod without_template;
