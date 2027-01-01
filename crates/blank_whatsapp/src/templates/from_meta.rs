@@ -6,12 +6,13 @@ use serde_json::Value;
 
 use crate::{
     ButtonKind, Category, CodeText, FileRef, Header, Location, Template, TemplateButton,
-    TemplateKind, VariableKind, language_called, rules::text::variables,
+    TemplateKind, VariableKind, language_called,
+    rules::{template::keeps, text::variables},
 };
 
 use super::{
     files::AT_TOP,
-    special,
+    special_read,
     state::{TemplateState, rejected_because},
 };
 
@@ -101,7 +102,11 @@ impl TemplateAtMeta {
         let parts: &[Value] = parts.map(Vec::as_slice).unwrap_or_default();
         let file = fill(&mut template, parts);
         let file = file.map(|file| (AT_TOP.to_string(), file));
-        if let Some(kind) = special::read(category, said) {
+        if let Some(kind) = special_read::read(category, said) {
+            // What a kind has fields for stands among the buttons too.
+            if !keeps(&kind, category).buttons {
+                template.buttons.clear();
+            }
             template.kind = kind;
         }
         let other = |name: &str| Category::read(text(name)).filter(|other| *other != category);
@@ -232,7 +237,7 @@ fn samples(part: &Value, example: &str, text: &str) -> BTreeMap<String, String> 
 
 /// A button, or nothing for one that only a special kind has. A flow is given by Meta's id of
 /// it when Meta doesn't give its name.
-fn button(said: &Value) -> Option<TemplateButton> {
+pub(super) fn button(said: &Value) -> Option<TemplateButton> {
     let text = |name: &str| match &said[name] {
         Value::Array(all) => all.first().and_then(Value::as_str).unwrap_or_default(),
         one => one.as_str().unwrap_or_default(),
