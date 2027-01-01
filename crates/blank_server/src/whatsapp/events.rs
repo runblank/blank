@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use crate::shared::Shared;
 
 mod apart;
+mod chats;
 mod contacts;
-#[allow(dead_code)]
 mod reports;
 
 /// How many events are read at once.
@@ -150,6 +150,9 @@ async fn one(shared: &Arc<Shared>, db: &Database, event: WhatsAppEvent) -> anyho
 /// has its line here, or in `apart` when Meta has to be asked about it first.
 async fn take(shared: &Arc<Shared>, db: &Database, change: &Change<'_>) -> anyhow::Result<Left> {
     match change.field {
+        "messages" | "smb_message_echoes" | "user_preferences" => {
+            chats::take(shared, db, change).await
+        }
         "smb_app_state_sync" => contacts::take(shared, db, change).await,
         _ => Ok(vec![(change.whole.clone(), Why::Unread)]),
     }
