@@ -1,4 +1,5 @@
-//! Opens the computer's microphone and gives its sound in 16 kHz mono chunks for speech.
+//! Opens the computer's microphone and gives its sound in mono chunks, at 16 kHz for speech or
+//! at another rate that is asked for.
 
 pub mod resample;
 
@@ -51,7 +52,7 @@ pub enum Problem {
 
 /// One stretch of sound from the microphone.
 pub struct Sound {
-    /// 16 kHz mono samples.
+    /// Mono samples.
     pub samples: Vec<f32>,
     /// How loud the sound is, from 0 for quiet to 1 for the loudest.
     pub level: f32,
@@ -59,7 +60,7 @@ pub struct Sound {
 
 /// What the microphone tells while it is on.
 pub enum Event {
-    /// A chunk of sound about 32 ms long.
+    /// One chunk of sound.
     Sound(Sound),
     /// The microphone stopped working, and why.
     Problem(Problem),
@@ -110,9 +111,15 @@ impl Mic {
     /// problem, to `on_event`. It returns at once; the microphone is opened on a thread
     /// of its own.
     pub fn start(on_event: impl FnMut(Event) + Send + 'static) -> Mic {
+        Self::start_at(RATE, CHUNK, on_event)
+    }
+
+    /// The same with `rate` samples a second and `chunk` of them at a time.
+    pub fn start_at(rate: u32, chunk: usize, on_event: impl FnMut(Event) + Send + 'static) -> Mic {
         let gate = Gate::new();
         let worker_gate = gate.clone();
-        thread::spawn(move || open(Box::new(on_event), worker_gate));
+        let chunks = Chunks::new(rate, chunk);
+        thread::spawn(move || open(chunks, Box::new(on_event), worker_gate));
         Mic { gate }
     }
 
@@ -157,6 +164,10 @@ struct Opened {
 
 /// Turns the device's sound into chunks, and remembers whether any arrived.
 struct Chunks {
+    /// How many samples a second are given out.
+    rate: u32,
+    /// How many samples one chunk holds.
+    size: usize,
     pending: Vec<f32>,
     /// Whether the stream that is open now has given sound.
     heard: bool,
@@ -164,11 +175,25 @@ struct Chunks {
     ever_heard: bool,
 }
 
+impl Chunks {
+    fn new(rate: u32, size: usize) -> Self {
+        // An empty chunk would be given out without end.
+        let size = size.max(1);
+        Self {
+            rate,
+            size,
+            pending: Vec::with_capacity(size * 2),
+            heard: false,
+            ever_heard: false,
+        }
+    }
+}
+
 /// Opens the microphone on this thread and gives its sound out until it is closed.
 ///
 /// A stream ends when a headset is put on or taken off, or changes its rate as it starts to
 /// be talked into. The computer's microphone at that moment is then opened afresh.
-fn open(mut on_event: Box<dyn FnMut(Event) + Send>, gate: Arc<Gate>) {
+fn open(mut chunks: Chunks, mut on_event: Box<dyn FnMut(Event) + Send>, gate: Arc<Gate>) {
     #[cfg(target_os = "macos")]
     match permission::ask(|| gate.is_closed()) {
         Some(true) => {}
@@ -178,11 +203,6 @@ fn open(mut on_event: Box<dyn FnMut(Event) + Send>, gate: Arc<Gate>) {
         }
         None => return,
     }
-    let mut chunks = Chunks {
-        pending: Vec::with_capacity(CHUNK * 2),
-        heard: false,
-        ever_heard: false,
-    };
     let mut silent_tries = 0;
     while !gate.is_closed() {
         chunks.heard = false;
@@ -243,7 +263,7 @@ fn listen() -> Result<Opened, Problem> {
 }
 
 /// Builds an input stream in the device's own sample format. The callback only copies the
-/// samples out, so it stays short; turning them into 16 kHz mono happens on a worker.
+/// samples out, so it stays short; turning them into mono happens on a worker.
 fn build<T>(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
@@ -291,7 +311,7 @@ fn problem(error: &cpal::Error) -> Problem {
     }
 }
 
-/// Mixes the stream's sound, lowers its rate and gives it out in chunks. Gives why the
+/// Mixes the stream's sound, changes its rate and gives it out in chunks. Gives why the
 /// stream ended, or nothing when the microphone was closed.
 fn give_out(
     opened: Opened,
@@ -300,7 +320,8 @@ fn give_out(
     gate: &Gate,
 ) -> Option<Problem> {
     let channels = opened.channels.max(1);
-    let mut resampler = Resampler::new(opened.rate, RATE);
+    let other_rate = opened.rate != chunks.rate;
+    let mut resampler = other_rate.then(|| Resampler::new(opened.rate, chunks.rate));
     let mut waits = 0;
     loop {
         let message = opened.raw.recv_timeout(SOUND_WAIT);
@@ -326,9 +347,12 @@ fn give_out(
             .chunks_exact(channels)
             .map(|frame| frame.iter().sum::<f32>() / channels as f32)
             .collect();
-        chunks.pending.extend(resampler.push(&mono));
-        while chunks.pending.len() >= CHUNK {
-            let samples: Vec<f32> = chunks.pending.drain(..CHUNK).collect();
+        chunks.pending.extend(match &mut resampler {
+            Some(resampler) => resampler.push(&mono),
+            None => mono,
+        });
+        while chunks.pending.len() >= chunks.size {
+            let samples: Vec<f32> = chunks.pending.drain(..chunks.size).collect();
             let level = level(&samples);
             gate.deliver(on_event, Event::Sound(Sound { samples, level }));
         }

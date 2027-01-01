@@ -1,4 +1,4 @@
-//! Turns sound from the microphone's rate into 16 kHz, keeping its pitch and loudness.
+//! Turns sound from one rate into another, keeping its pitch and loudness.
 //!
 //! A windowed sinc filter does the change and the low-pass that stops higher sounds from
 //! folding back down. The window is measured in periods of its cutoff so it is wide enough
