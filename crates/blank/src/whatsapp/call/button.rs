@@ -11,7 +11,7 @@ use gpui::{
     MouseDownEvent, Pixels, Point, Render, StyledText, Window, div, prelude::*, px,
 };
 
-use super::{name, stopped::stopped_from};
+use super::{bar::make, name, stopped::stopped_from};
 use crate::{
     cloud_file::now_secs,
     whatsapp::{
@@ -116,7 +116,7 @@ impl CallButton {
 
     fn call(&mut self, chat: &Chat, cx: &mut Context<Self>) {
         self.open = false;
-        call(chat, cx);
+        make(chat, cx);
         cx.notify();
     }
 
@@ -165,7 +165,7 @@ pub fn call_back(
             let whom = Whom::Chat(Box::new(chat));
             match next(&frame, &whom, cx) {
                 Next::Wait(why) => told(why, cx),
-                Next::Call(chat) => call(&chat, cx),
+                Next::Call(chat) => make(&chat, cx),
                 Next::Ask(place) => frame.open(place, cx),
                 Next::AskWithTemplate => choose_template(&frame, &whom, cx),
             }
@@ -210,12 +210,6 @@ fn next(frame: &Frame, whom: &Whom, cx: &App) -> Next {
         Next::Ask(Place::AskToCall { chat })
     } else {
         Next::AskWithTemplate
-    }
-}
-
-fn call(chat: &Chat, cx: &mut App) {
-    if let Some(sound) = CallSound::shared(cx) {
-        sound.update(cx, |sound, cx| sound.make(chat.id.clone(), cx));
     }
 }
 

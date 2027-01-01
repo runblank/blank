@@ -5,11 +5,12 @@ use std::{collections::HashSet, time::Duration};
 use blank_core::ListQuery;
 use blank_protocol::{
     call::WhatsAppCalls,
-    whatsapp::{CallNow, CallsOf, ListOf, Ringing},
+    whatsapp::{CallNow, CallsOf, Chat, ListOf, Ringing},
 };
 use blank_ui::{Button, ButtonVariant, icons};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, IntoElement, Render, Subscription, Task, Window, div,
+    AnyElement, App, Context, Entity, EventEmitter, Global, IntoElement, Render, Subscription,
+    Task, Window, div,
 };
 
 use super::{
@@ -110,6 +111,26 @@ impl Shown {
             },
         }
     }
+}
+
+/// Who is called from here. The server only knows the call a moment later.
+struct Called(Option<Shown>);
+
+impl Global for Called {}
+
+/// Calls the person of a chat. Every window shows it at once.
+pub fn make(chat: &Chat, cx: &mut App) {
+    let Some(sound) = CallSound::shared(cx) else {
+        return;
+    };
+    cx.set_global(Called(Some(Shown {
+        call: String::new(),
+        chat: chat.id.clone(),
+        name: name(&chat.person, chat.phone.as_deref()),
+        number: chat.number.clone(),
+        stands: Stands::Calls,
+    })));
+    sound.update(cx, |sound, cx| sound.make(chat.id.clone(), cx));
 }
 
 impl EventEmitter<CallBarEvent> for CallBar {}
@@ -213,15 +234,19 @@ impl CallBar {
         let Some((sound, stage)) = sound.and_then(|sound| Some((sound, sound.stage()?))) else {
             return first.map(|ring| Shown::ringing(ring, Stands::Rings));
         };
-        match (sound.now(), &self.shown) {
-            (Some(now), _) => Some(Shown::going_on(now, stage)),
-            // The server hasn't said yet how it stands. It is the one that rang here.
-            (None, Some(shown)) => Some(Shown {
-                stands: Stands::Connects,
-                ..shown.clone()
-            }),
-            (None, None) => None,
+        if let Some(now) = sound.now() {
+            return Some(Shown::going_on(now, stage));
         }
+        // The server hasn't said yet how it stands. It was made here, or is the one that rang.
+        let called = cx
+            .try_global::<Called>()
+            .and_then(|called| called.0.clone());
+        called.or_else(|| {
+            Some(Shown {
+                stands: Stands::Connects,
+                ..self.shown.clone()?
+            })
+        })
     }
 
     /// Tells what is wrong with a call, once. The row showed `before` until now.
@@ -296,6 +321,7 @@ impl CallBar {
     fn answer(&mut self, cx: &mut Context<Self>) {
         if let (Some(shown), Some(sound)) = (&self.shown, &self.sound) {
             let call = shown.call.clone();
+            cx.set_global(Called(None));
             sound.update(cx, |sound, cx| sound.take(call, cx));
         }
     }
