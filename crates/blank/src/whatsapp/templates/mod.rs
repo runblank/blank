@@ -1,6 +1,7 @@
 //! The Templates tab: every template, with search and filters.
 
 mod bar;
+mod find_place;
 mod list;
 pub mod panel;
 mod reading;

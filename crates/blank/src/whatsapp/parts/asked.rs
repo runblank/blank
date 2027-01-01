@@ -95,6 +95,6 @@ fn filter_asked(key: &SharedString, picked: &Picked) -> Filter {
 }
 
 /// A day as the database writes it, such as `2026-12-31`.
-fn day_written(day: LocalDay) -> String {
+pub fn day_written(day: LocalDay) -> String {
     format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
 }

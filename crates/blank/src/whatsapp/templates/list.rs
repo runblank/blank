@@ -6,7 +6,7 @@ use gpui::{
     div, prelude::*, px,
 };
 
-use super::{bar::filters_offered, rows::columns};
+use super::{bar::filters_offered, find_place::EDITED, rows::columns};
 use crate::whatsapp::{
     Frame, Place, TemplateKey,
     parts::{FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent, Table, TableEvent},
@@ -64,7 +64,7 @@ impl TemplateList {
                     .map(|list| list.read(cx).cells(row, cx))
                     .unwrap_or_default()
             };
-            Table::new(columns(false), cells, cx).ordered_by("edited_at", true)
+            Table::new(columns(false), cells, cx).ordered_by(EDITED, true)
         });
         let heard = vec![
             cx.subscribe(&find, |this, _, event, cx| {
@@ -138,6 +138,9 @@ impl TemplateList {
             table.set_columns(columns(open), cx);
             table.mark(marked, cx);
         });
+        if open && marked.is_none() {
+            self.find_place(cx);
+        }
         cx.notify();
     }
 
