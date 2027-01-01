@@ -1,10 +1,11 @@
-//! The frame of one message: its bubble and the line under it with the time and the ticks.
+//! The frame of one message: its bubble, the line under it with the time and the ticks, what
+//! went wrong and a reaction.
 
 use blank_theme::ActiveTheme;
 use blank_ui::{icons, sizes::CORNER_CONTAINER};
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement, RenderOnce,
-    SharedString, Window, div, prelude::*, px, relative, svg,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, IntoElement, ParentElement,
+    RenderOnce, SharedString, Window, div, prelude::*, px, relative, svg,
 };
 
 /// How wide a bubble gets at most, as a share of the chat.
@@ -23,6 +24,12 @@ pub enum Tick {
     Read,
 }
 
+/// Why a message didn't arrive, in red, with the button that tries again when there is one.
+struct Wrong {
+    words: SharedString,
+    button: Option<(SharedString, Press)>,
+}
+
 /// One message in the chat: at the left from a customer, at the right from the business.
 #[derive(IntoElement)]
 pub struct Bubble {
@@ -32,6 +39,9 @@ pub struct Bubble {
     time: SharedString,
     tick: Option<Tick>,
     on_ticks: Option<Press>,
+    wrong: Option<Wrong>,
+    later: Option<SharedString>,
+    reaction: Option<SharedString>,
     children: Vec<AnyElement>,
 }
 
@@ -45,6 +55,9 @@ impl Bubble {
             time: time.into(),
             tick: None,
             on_ticks: None,
+            wrong: None,
+            later: None,
+            reaction: None,
             children: Vec::new(),
         }
     }
@@ -67,6 +80,39 @@ impl Bubble {
         press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_ticks = Some(Box::new(press));
+        self
+    }
+
+    /// Says in red why it didn't arrive.
+    pub fn wrong(mut self, words: impl Into<SharedString>) -> Self {
+        self.wrong = Some(Wrong {
+            words: words.into(),
+            button: None,
+        });
+        self
+    }
+
+    /// The button behind the words of [`wrong`](Self::wrong).
+    pub fn wrong_button(
+        mut self,
+        label: impl Into<SharedString>,
+        press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        if let Some(wrong) = self.wrong.as_mut() {
+            wrong.button = Some((label.into(), Box::new(press)));
+        }
+        self
+    }
+
+    /// A line under what went wrong: when it can be sent again.
+    pub fn later(mut self, words: impl Into<SharedString>) -> Self {
+        self.later = Some(words.into());
+        self
+    }
+
+    /// The reaction on it.
+    pub fn reaction(mut self, emoji: Option<SharedString>) -> Self {
+        self.reaction = emoji;
         self
     }
 }
@@ -117,6 +163,47 @@ impl RenderOnce for Bubble {
                 this.cursor_pointer().on_click(press)
             });
 
+        let wrong = self.wrong.map(|wrong| {
+            small_line(colors.bad)
+                .child(
+                    svg()
+                        .data(icons::CIRCLE_ALERT)
+                        .flex_none()
+                        .size(px(13.0))
+                        .text_color(colors.bad),
+                )
+                .child(div().min_w_0().child(wrong.words))
+                .when_some(wrong.button, |this, (label, press)| {
+                    this.child(
+                        div()
+                            .id("again")
+                            .flex_none()
+                            .ml(px(5.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colors.wait)
+                            .cursor_pointer()
+                            .on_click(press)
+                            .child(label),
+                    )
+                })
+        });
+
+        let reaction = self.reaction.map(|emoji| {
+            div()
+                .absolute()
+                .right(px(8.0))
+                .bottom(px(-12.0))
+                .h(px(20.0))
+                .px(px(6.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(colors.line)
+                .bg(colors.bg)
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .child(emoji)
+        });
+
         div()
             .flex()
             .w_full()
@@ -124,6 +211,7 @@ impl RenderOnce for Bubble {
             .child(
                 div()
                     .id(self.id)
+                    .relative()
                     .flex()
                     .flex_col()
                     .max_w(relative(WIDEST))
@@ -136,11 +224,15 @@ impl RenderOnce for Bubble {
                     .border_color(line)
                     .rounded(px(CORNER_CONTAINER))
                     .bg(fill)
+                    .when(reaction.is_some(), |this| this.mb(px(10.0)))
                     .text_size(px(13.0))
                     .line_height(px(20.0))
                     .text_color(colors.ink)
                     .children(self.children)
-                    .child(time),
+                    .child(time)
+                    .children(wrong)
+                    .children(self.later.map(|words| small_line(colors.soft).child(words)))
+                    .children(reaction),
             )
     }
 }
