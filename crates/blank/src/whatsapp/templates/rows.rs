@@ -74,7 +74,7 @@ pub(super) fn quality_name(state: TemplateState, quality: Option<Quality>) -> Op
 }
 
 /// A part of a whole in percent, such as `45%`.
-pub(super) fn percent(part: u64, whole: u64) -> String {
+pub fn percent(part: u64, whole: u64) -> String {
     let whole = whole.max(1);
     format!("{}%", (part * 100 + whole / 2) / whole)
 }

@@ -9,7 +9,7 @@ pub mod panel;
 mod picked;
 mod picking;
 mod reading;
-mod rows;
+pub mod rows;
 
 use blank_protocol::whatsapp::{Part, WhatsAppNews};
 use gpui::{AnyElement, App, Context, Entity, FocusHandle, Focusable, Render, Window, prelude::*};
