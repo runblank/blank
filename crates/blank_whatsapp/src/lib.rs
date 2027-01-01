@@ -23,6 +23,7 @@ mod refusal;
 pub mod refusals;
 pub mod rules;
 mod selling;
+mod send;
 mod sent;
 mod template;
 
@@ -50,6 +51,7 @@ pub use selling::{
     DeliverTo, Order, OrderItem, OrderState, OrderStatus, PayButton, Payment, Product,
     ProductSection,
 };
+pub use send::MetaIds;
 pub use sent::{SentBooking, SentButton, SentCard, SentSpecial, SentTemplate};
 pub use template::{
     Category, CodeText, HighestPrice, OfferChanges, Template, TemplateButton, VariableKind,
