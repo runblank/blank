@@ -4,10 +4,13 @@ use std::collections::BTreeMap;
 
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Part, PaymentAccount, PaymentAccounts, ProductLine, WhatsAppNews},
+    whatsapp::{
+        Line, Message, MessagePage, MessagesOf, Part, PaymentAccount, PaymentAccounts,
+        Place as Lines, ProductLine, WhatsAppNews,
+    },
 };
 use blank_ui::{PickChoice, whatsapp::Said};
-use blank_whatsapp::{BY_UPI, Content};
+use blank_whatsapp::{BY_UPI, Content, OrderItem};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render,
     SharedString, Subscription, Task, Window, prelude::*,
@@ -36,16 +39,22 @@ const WIDTH: f32 = 860.0;
 /// How large the largest picture of a product is here.
 const PICTURE: f32 = 48.0;
 
+/// How many messages are looked through for the order and the address.
+const MESSAGES: u64 = 50;
+
 /// What is being read for the window.
 #[derive(Default)]
 struct Reading {
     accounts: Option<Task<()>>,
+    chat: Option<Task<()>>,
     products: Option<Task<()>>,
 }
 
 /// The window that asks one person for a payment.
 pub struct AskForPayment {
     out: Outgoing,
+    /// The id of the message with the order that this answers.
+    ordered: Option<String>,
     pub(super) asked: Asked,
     pub(super) mistakes: Mistakes,
     /// The fields that were shown so far, by the name of what stands in them.
@@ -76,6 +85,7 @@ impl AskForPayment {
         let mut this = Self {
             out: Outgoing::new(frame, cx.focus_handle()),
             asked: Asked::new(ordered.is_some()),
+            ordered,
             mistakes: Mistakes::default(),
             fields: BTreeMap::new(),
             picks: None,
@@ -124,6 +134,34 @@ impl AskForPayment {
             });
         }
         self.changed(cx);
+    }
+
+    /// Takes the order that is answered, when it is in these messages.
+    fn take_messages(&mut self, page: MessagePage, cx: &mut Context<Self>) {
+        let messages = page.lines.iter().filter_map(|line| match line {
+            Line::Message(message) => Some(&**message),
+            Line::Call(_) => None,
+        });
+        let messages: Vec<&Message> = messages.collect();
+        let ordered = messages
+            .iter()
+            .find(|it| Some(&it.id) == self.ordered.as_ref());
+        if let Some(Content::Order(order)) = ordered.map(|message| &message.content) {
+            self.read_order(order.items.clone(), cx);
+        }
+        self.fill_again(cx);
+    }
+
+    /// Takes what was ordered, as the catalog has it now.
+    fn read_order(&mut self, ordered: Vec<OrderItem>, cx: &mut Context<Self>) {
+        let codes = ordered.iter().filter_map(|item| item.code.clone());
+        let codes: Vec<String> = codes.collect();
+        let came = move |this: &mut Self, now: Vec<ProductLine>, cx: &mut Context<Self>| {
+            this.asked.take_order(&ordered, &now);
+            this.fill_again(cx);
+        };
+        let frame = &self.out.frame;
+        self.reading.products = read_products(frame, codes, cx, came);
     }
 
     /// Something in the order changed.
@@ -283,6 +321,14 @@ impl AboutOrder for AskForPayment {
             return;
         };
         self.asked.deliver_to.name = to.chat.person.clone();
+        let place = self.ordered.clone().map_or(Lines::End, Lines::Around);
+        let asked = MessagesOf {
+            chat: to.chat.id.clone(),
+            place,
+            count: MESSAGES,
+        };
+        let frame = &self.out.frame;
+        self.reading.chat = ask::<call::WhatsAppMessages, _>(frame, asked, cx, Self::take_messages);
         self.fill_again(cx);
     }
 }

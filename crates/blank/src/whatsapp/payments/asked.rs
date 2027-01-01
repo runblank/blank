@@ -8,7 +8,10 @@ use blank_whatsapp::{
 };
 
 use super::CURRENCY;
-use crate::whatsapp::parts::amount::{in_field, units};
+use crate::whatsapp::{
+    catalog::read_products::{is_sold_out, shown},
+    parts::amount::{in_field, units},
+};
 
 /// How long an order can be paid.
 pub const PAY_WITHIN: [&str; 5] = ["No limit", "1 hour", "1 day", "3 days", "7 days"];
@@ -67,6 +70,22 @@ impl Item {
         }
     }
 
+    /// What somebody ordered, as much of it as is there. Nothing when it is sold out.
+    fn ordered(item: &OrderItem, now: Option<&ProductLine>) -> Option<Self> {
+        if now.is_some_and(is_sold_out) {
+            return None;
+        }
+        let left = now.and_then(|now| now.in_stock);
+        let wants = i64::from(item.quantity);
+        Some(Self {
+            product: now.map(shown),
+            left,
+            name: now.map_or(&item.name, |now| &now.name).clone(),
+            quantity: left.map_or(wants, |left| left.min(wants)).to_string(),
+            price: in_field(&item.price),
+        })
+    }
+
     fn code(&self) -> Option<&str> {
         self.product.as_ref().map(|product| product.code.as_str())
     }
@@ -92,6 +111,18 @@ impl Asked {
             deliver_to: DeliverTo::default(),
             button: PayButton::default(),
             footer: String::new(),
+        }
+    }
+
+    /// Takes what was ordered, with the products as the catalog has them now.
+    pub fn take_order(&mut self, ordered: &[OrderItem], now: &[ProductLine]) {
+        let items = ordered.iter().filter_map(|item| {
+            let now = now.iter().find(|now| Some(&now.code) == item.code.as_ref());
+            Item::ordered(item, now)
+        });
+        let items: Vec<Item> = items.collect();
+        if !items.is_empty() {
+            self.items = items;
         }
     }
 
