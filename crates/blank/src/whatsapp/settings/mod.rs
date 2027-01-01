@@ -4,6 +4,7 @@ pub mod blocked;
 pub mod connect;
 pub mod move_number;
 pub mod profile;
+mod steps;
 
 use gpui::{Context, Empty, IntoElement, Render, Window};
 
