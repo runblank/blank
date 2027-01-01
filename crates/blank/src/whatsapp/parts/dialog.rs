@@ -60,6 +60,13 @@ impl Dialog {
         self
     }
 
+    /// Stands it higher than the middle of the window, as if it were `lift` taller at the
+    /// bottom.
+    pub fn lift(mut self, lift: f32) -> Self {
+        self.lift = lift;
+        self
+    }
+
     /// Makes it a small one, for a question: 460 wide, as high as what it says, a little
     /// above the middle, and without lines between its parts.
     pub fn small(mut self) -> Self {
