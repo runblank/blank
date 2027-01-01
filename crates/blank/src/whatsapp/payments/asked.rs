@@ -316,3 +316,21 @@ fn amount(typed: &str) -> f64 {
         typed => Money::read(typed, CURRENCY).map_or(f64::NAN, |read| units(&read)),
     }
 }
+
+/// Where to deliver, from an address that somebody filled in line by line.
+pub fn address_in(lines: &[(String, String)]) -> DeliverTo {
+    let mut to = DeliverTo::default();
+    let mut address: Vec<&str> = Vec::new();
+    for (what, line) in lines {
+        match what.as_str() {
+            "Name" => to.name = line.clone(),
+            "City" => to.city = line.clone(),
+            "State" => to.state = line.clone(),
+            "Pin code" => to.pin = line.clone(),
+            "Phone number" => {}
+            _ => address.push(line.trim()),
+        }
+    }
+    to.address = address.join(", ").chars().take(LONGEST_ADDRESS).collect();
+    to
+}

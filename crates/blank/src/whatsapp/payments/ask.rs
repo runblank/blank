@@ -10,7 +10,7 @@ use blank_protocol::{
     },
 };
 use blank_ui::{PickChoice, whatsapp::Said};
-use blank_whatsapp::{BY_UPI, Content, OrderItem};
+use blank_whatsapp::{BY_UPI, Content, DeliverTo, OrderItem};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render,
     SharedString, Subscription, Task, Window, prelude::*,
@@ -18,7 +18,7 @@ use gpui::{
 
 use super::{
     ask_fields::{Picks, THROUGH},
-    asked::{Asked, Item, is_right},
+    asked::{Asked, Item, address_in, is_right},
     outgoing::{AboutOrder, Outgoing},
 };
 use crate::whatsapp::{
@@ -136,13 +136,22 @@ impl AskForPayment {
         self.changed(cx);
     }
 
-    /// Takes the order that is answered, when it is in these messages.
+    /// Takes the order that is answered and the address, when they are in these messages.
     fn take_messages(&mut self, page: MessagePage, cx: &mut Context<Self>) {
         let messages = page.lines.iter().filter_map(|line| match line {
             Line::Message(message) => Some(&**message),
             Line::Call(_) => None,
         });
         let messages: Vec<&Message> = messages.collect();
+        let mut newest_first = messages.iter().rev();
+        if let Some(found) = newest_first.find_map(|message| delivered_to(&message.content)) {
+            let to = &mut self.asked.deliver_to;
+            let name = std::mem::take(&mut to.name);
+            *to = found;
+            if to.name.is_empty() {
+                to.name = name;
+            }
+        }
         let ordered = messages
             .iter()
             .find(|it| Some(&it.id) == self.ordered.as_ref());
@@ -309,6 +318,15 @@ impl AskForPayment {
 fn mistakes_of(at: &str) -> &str {
     let row = at.strip_suffix(".quantity");
     row.or_else(|| at.strip_suffix(".price")).unwrap_or(at)
+}
+
+/// Where somebody said that things go, when this is such a message.
+fn delivered_to(content: &Content) -> Option<DeliverTo> {
+    match content {
+        Content::Payment(payment) => payment.deliver_to.clone(),
+        Content::Address { lines } => Some(address_in(lines)),
+        _ => None,
+    }
 }
 
 impl AboutOrder for AskForPayment {
