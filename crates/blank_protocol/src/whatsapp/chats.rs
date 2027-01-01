@@ -92,7 +92,11 @@ pub struct Chat {
     pub code_changed_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offers_stopped_at: Option<i64>,
-    /// Meta read a message that was written without a template as an offer.
+    /// Meta lets this business write without a template once the 24 hours are over, as long
+    /// as it is no offer.
+    #[serde(default)]
+    pub without_template: bool,
+    /// When a message was sent without a template that Meta read as an offer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_as_offer_at: Option<i64>,
     /// The ad they came from.

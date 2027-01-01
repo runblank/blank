@@ -20,7 +20,13 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{calls, failed, find, listed, selling, whole};
-use crate::whatsapp::calls::ask_again_at;
+use crate::{
+    shared::unix_secs,
+    whatsapp::{account::without_template, calls::ask_again_at},
+};
+
+/// How long Meta reviews a message that it read as an offer, when it is asked to.
+const REVIEWED_WITHIN: i64 = 60 * 24 * 60 * 60;
 
 /// The kinds of message that can ask for a payment.
 const PAYABLE: [&str; 2] = ["payment", "template"];
@@ -133,6 +139,11 @@ pub(in crate::whatsapp) async fn one(
     let Some(chat) = chat.map_err(failed)? else {
         return Ok(None);
     };
+    let number = db.whatsapp_row::<WhatsAppNumber>(by, &[&chat.number]).await;
+    let number = number.map_err(failed)?.filter(|_| !chat.is_group);
+    let account = db.whatsapp_account(by).await.map_err(failed)?;
+    let now = unix_secs() as i64;
+    let allowed = |number| without_template::allowed(account.as_ref(), number, now);
     let pinned = match chat.is_group {
         true => db.whatsapp_pinned(&chat.id).await.map_err(failed)?,
         false => Vec::new(),
@@ -159,13 +170,16 @@ pub(in crate::whatsapp) async fn one(
         blocked_at: chat.blocked_at,
         code_changed_at: chat.code_changed_at,
         offers_stopped_at: chat.offers_stopped_at,
-        read_as_offer_at: chat.read_as_offer_at,
+        without_template: number.as_ref().is_some_and(allowed),
+        read_as_offer_at: chat
+            .read_as_offer_at
+            .filter(|at| *at > now - REVIEWED_WITHIN),
         free_until: chat.free_until,
     }))
 }
 
 fn may_call(chat: &WhatsAppChat) -> MayCall {
-    let now = crate::shared::unix_secs() as i64;
+    let now = unix_secs() as i64;
     match (chat.may_call_until, chat.asked_to_call_at) {
         (Some(i64::MAX), _) => MayCall::Always,
         (Some(until), _) if until > now => MayCall::Until { until },

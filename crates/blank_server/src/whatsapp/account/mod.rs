@@ -1,5 +1,7 @@
 //! The account at Meta and its numbers: how they stand, and what can be set for them.
 
+pub(super) mod without_template;
+
 use blank_db::WhatsAppNumber;
 use blank_whatsapp::{Clock, Refusal, WhyLeft, refusals::business};
 

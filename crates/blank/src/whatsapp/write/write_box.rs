@@ -183,11 +183,9 @@ impl WriteBox {
     }
 
     /// Whether the business writes here without a template although the 24 hours are over.
-    /// It is known from Meta having read such a message as an offer.
     pub(super) fn without_template(&self) -> bool {
-        let chat = self.chat.as_ref();
-        let written = chat.is_some_and(|chat| chat.read_as_offer_at.is_some() && !chat.is_group);
-        written && !self.is_open()
+        let allowed = (self.chat.as_ref()).is_some_and(|chat| chat.without_template);
+        allowed && !self.is_open()
     }
 
     /// What the menu of the paper clip offers in this chat.
