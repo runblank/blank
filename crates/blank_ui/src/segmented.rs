@@ -271,8 +271,10 @@ impl Segmented {
 
     /// Lets nobody pick the choices with these keys. The chosen one stays chosen.
     pub fn set_off(&mut self, keys: Vec<SharedString>, cx: &mut Context<Self>) {
-        self.off = keys;
-        cx.notify();
+        if self.off != keys {
+            self.off = keys;
+            cx.notify();
+        }
     }
 
     /// Builder: shows only the icons, with each choice's word in a tooltip.

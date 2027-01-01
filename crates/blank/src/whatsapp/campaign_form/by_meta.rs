@@ -10,7 +10,9 @@ use blank_whatsapp::{
     },
 };
 
-use super::{CampaignForm, meta_reads::Reads, values::moment, when::GoesOut};
+use super::{
+    CampaignForm, meta_fields::MetaFields, meta_reads::Reads, values::moment, when::GoesOut,
+};
 use crate::{
     cloud_file::now_secs,
     whatsapp::{
@@ -50,6 +52,7 @@ pub struct ByMeta {
     /// The budget and the highest price as they were typed.
     pub budget: Option<String>,
     pub price: Option<String>,
+    pub fields: Option<MetaFields>,
     pub reads: Reads,
 }
 
