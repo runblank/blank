@@ -22,7 +22,7 @@ use gpui::{
 use account_rows::AccountRows;
 use number_row::NumberRow;
 
-use crate::whatsapp::{Frame, Place, PlaceView};
+use crate::whatsapp::{Frame, Place, PlaceView, parts::Trouble};
 
 /// The height of a line of text in a row.
 const LINE: f32 = 20.0;
@@ -115,9 +115,16 @@ impl Render for Numbers {
             "Connect another number",
             Place::Connect { again: None },
         );
+        let standing = self
+            .frame
+            .store()
+            .and_then(|store| store.read(cx).whatsapp());
+        let trouble = standing.and_then(Trouble::of_account);
+        let trouble = trouble.map(|trouble| div().mb(px(4.0)).child(trouble.notice(&self.frame)));
         div()
             .flex()
             .flex_col()
+            .children(trouble)
             .children(self.rows.iter().cloned())
             .child(setting_row(14.0, cx).child(another.plain()))
             .child(self.account.clone())
