@@ -57,8 +57,10 @@ pub(in crate::whatsapp) async fn set_username(
     let wanted = (!wanted.is_empty()).then_some(wanted);
     let clock = Clock::of(Some(work.db.time_zone()));
     let same = wanted == number.username;
-    let numbers = work.db.whatsapp_numbers(WhatsAppBy::Person).await;
-    let other = numbers.map_err(broke)?.into_iter().find(|other| {
+    let seen = work.db.whatsapp_numbers(WhatsAppBy::Person).await;
+    let seen = seen.map_err(broke)?;
+    let hidden = hidden(work, &seen).await?;
+    let other = seen.into_iter().find(|other| {
         other.name != number.name && other.username.is_some() && other.username == wanted
     });
     let mut wrong = Vec::new();
@@ -73,6 +75,10 @@ pub(in crate::whatsapp) async fn set_username(
         }
         if let Some(other) = other.as_ref().filter(|_| !with.move_here) {
             wrong.push(refusals::username_on_number(&other.name));
+        }
+        // Somebody who doesn't see that number hears no more than that the name is taken.
+        if hidden.iter().any(|other| has(other, name)) {
+            wrong.extend(refusals::no_username(TAKEN[0], &number.name));
         }
     }
     let warned = nothing_stops(wrong)?;
@@ -98,7 +104,11 @@ pub(in crate::whatsapp) async fn set_username(
     }
     let (meta, id) = at_meta(work, &number).map_err(|no| vec![no.refusal()])?;
     let row = match &wanted {
-        Some(name) => take(work, &meta, id, &number, name, with.move_here).await?,
+        Some(name) => {
+            // Nobody knows whose it is at Meta when the person doesn't see every number.
+            let move_here = with.move_here && (other.is_some() || hidden.is_empty());
+            take(work, &meta, id, &number, name, move_here).await?
+        }
         None => {
             let path = format!("{id}/username");
             let gone = meta.ask(Method::DELETE, &path, &json!({})).await;
@@ -116,6 +126,20 @@ pub(in crate::whatsapp) async fn set_username(
     }
     news::changed(&work.shared, &[Part::Standing, Part::Number], None);
     Ok((Came::Done(gives(&row)), warned))
+}
+
+/// The numbers of the workspace that the person doesn't see.
+async fn hidden(work: &Work, seen: &[WhatsAppNumber]) -> Result<Vec<WhatsAppNumber>, Vec<Refusal>> {
+    let all = work.db.whatsapp_numbers(WhatsAppBy::Blank).await;
+    let mut all = all.map_err(broke)?;
+    all.retain(|one| !seen.iter().any(|seen| seen.name == one.name));
+    Ok(all)
+}
+
+/// Whether customers find a number by this name, or Meta keeps the name for it.
+fn has(number: &WhatsAppNumber, name: &str) -> bool {
+    let mut names = number.username.iter().chain(&number.username_reserved);
+    names.any(|known| known == name)
 }
 
 /// Has Meta give the number this name, and keeps what it said.
