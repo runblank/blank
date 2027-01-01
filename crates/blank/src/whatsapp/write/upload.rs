@@ -2,6 +2,8 @@
 //! while the person goes on writing.
 
 use std::{
+    collections::{HashMap, HashSet},
+    fs::File,
     io::Read,
     path::{Path, PathBuf},
 };
@@ -12,9 +14,83 @@ use blank_protocol::{
     whatsapp::{FilePut, MOST_PART_BYTES},
 };
 use blank_whatsapp::FileRef;
-use gpui::{App, AppContext, Entity, Task};
+use gpui::{App, Context, Entity, EventEmitter, Task, prelude::*};
 
 use crate::{mail_write::base64_encode, store::Store};
+
+/// What came of handing a file over. Each names where the file lies on this computer.
+pub enum UploadEvent {
+    /// The workspace has it now, as this file.
+    Arrived(String, FileRef),
+    Failed(String),
+}
+
+/// The files of one message on their way to the workspace. Until the workspace has a file it
+/// is known by where it lies on this computer.
+pub struct Uploads {
+    store: Option<Entity<Store>>,
+    waiting: HashMap<String, Task<()>>,
+    /// What the workspace has by now.
+    here: HashSet<String>,
+}
+
+impl EventEmitter<UploadEvent> for Uploads {}
+
+impl Uploads {
+    pub fn new(store: Option<Entity<Store>>) -> Self {
+        Self {
+            store,
+            waiting: HashMap::new(),
+            here: HashSet::new(),
+        }
+    }
+
+    /// Whether the workspace has this file.
+    pub fn has(&self, file: &FileRef) -> bool {
+        let path = file.path.as_ref();
+        path.is_some_and(|path| self.here.contains(path))
+    }
+
+    /// Hands a file of this computer over, as [`local_file`] named it.
+    pub fn start(&mut self, file: &FileRef, cx: &mut Context<Self>) {
+        let (Some(store), Some(path)) = (self.store.clone(), file.path.clone()) else {
+            return;
+        };
+        if self.waiting.contains_key(&path) {
+            return;
+        }
+        let (name, size, key) = (file.name.clone(), file.size, path.clone());
+        let task = cx.spawn(async move |this, cx| {
+            let arrived = async {
+                let from = path.clone();
+                let opened = cx.background_spawn(async move { File::open(from) }).await?;
+                cx.update(|cx| hand_over(&store, name, opened, size, cx))
+                    .await
+            };
+            let arrived = arrived.await;
+            this.update(cx, |this, cx| {
+                this.waiting.remove(&path);
+                cx.emit(match arrived {
+                    Ok(file) => {
+                        this.here.extend(file.path.clone());
+                        UploadEvent::Arrived(path, file)
+                    }
+                    Err(_) => UploadEvent::Failed(path),
+                });
+                cx.notify();
+            })
+            .ok();
+        });
+        self.waiting.insert(key, task);
+    }
+
+    /// Forgets a file that was taken out of the message.
+    pub fn stop(&mut self, file: &FileRef) {
+        if let Some(path) = &file.path {
+            self.waiting.remove(path);
+        }
+    }
+}
 
 /// A file of this computer as messages name it, before the workspace has it.
 pub fn local_file(path: &Path) -> Option<FileRef> {
