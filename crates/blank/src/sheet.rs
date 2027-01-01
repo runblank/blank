@@ -3764,7 +3764,11 @@ impl SheetView {
                     _ => None,
                 };
                 if let Some(mut element) = built {
-                    if let Some(fixed) = part.width {
+                    if part.kind_name() == "whatsapp" && !wide {
+                        // A chat needs the whole width here, so the others go on a line of
+                        // their own.
+                        element = element.flex_none().w_full();
+                    } else if let Some(fixed) = part.width {
                         element = element.flex_none().w(px(fixed.value()));
                     } else {
                         let grow = part.grow.map(|span| span.value()).unwrap_or(1.0);
