@@ -30,7 +30,7 @@ use self::{
 };
 use crate::whatsapp::{
     Frame, PlaceView, TemplateStart,
-    parts::{Mistakes, form_page, template_phone},
+    parts::{Mistakes, ValueFields, form_page, template_phone},
 };
 
 /// The width of the band with the phone.
@@ -52,6 +52,7 @@ pub struct TemplateForm {
     fields: HashMap<String, (Field, Subscription)>,
     picks: HashMap<String, Pick>,
     category: Option<(Entity<Segmented>, Subscription)>,
+    samples: Option<(Entity<ValueFields>, Subscription)>,
 }
 
 impl TemplateForm {
@@ -70,6 +71,7 @@ impl TemplateForm {
             fields: HashMap::new(),
             picks: HashMap::new(),
             category: None,
+            samples: None,
         };
         this.check();
         this.read_business(cx);

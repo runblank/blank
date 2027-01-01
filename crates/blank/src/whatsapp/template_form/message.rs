@@ -1,22 +1,27 @@
-//! The message of a template: what stands above it, and its words with their variables.
+//! The message of a template: what stands above it, its words with their variables, a sample
+//! for each of them.
 
 use blank_ui::PickChoice;
 use blank_whatsapp::{
-    Header, Template, VariableKind,
+    Header, Refusal, Template, VariableKind,
     rules::{
         template::{HeaderKind, LONGEST_HEADER, keeps, most_body, rename_variables},
-        text::variables,
+        text::{variables, written},
     },
 };
-use gpui::{Context, Div, IntoElement, Window, prelude::*};
+use gpui::{Context, Div, Entity, IntoElement, Window, prelude::*};
 
 use super::{TemplateForm, fields::Offer, words::read};
 use crate::whatsapp::parts::{
-    FormArea, FormCell, FormText, form_section, next_variable, variable_name,
+    FormArea, FormCell, FormFieldEvent, FormText, ValueEvent, ValueFields, ValueSlot, form_section,
+    next_variable, variable_name,
 };
 
 /// How high the field for the message is.
 const MESSAGE_HEIGHT: f32 = 128.0;
+/// The samples of the header's variables are told apart by this in front of their names.
+const IN_HEADER: &str = "header:";
+
 /// What can stand above the message, as the form calls it.
 fn header_name(kind: HeaderKind) -> &'static str {
     match kind {
@@ -52,6 +57,7 @@ impl TemplateForm {
             cx,
         );
         body.update(cx, |body, cx| body.set_max(most, cx));
+        let samples = self.samples_field(window, cx);
         form_section(false, cx)
             .children(header.map(|field| FormCell::new("Header").optional().child(field)))
             .child(FormCell::new("Type of variable").child(variables))
@@ -62,6 +68,7 @@ impl TemplateForm {
                     .grave_warnings()
                     .child(body),
             )
+            .children(samples)
     }
 
     fn header_field(
@@ -154,6 +161,111 @@ impl TemplateForm {
             field.clone().insert(&new, window, cx);
         }
     }
+
+    /// A field for the sample of each variable, when there are any.
+    fn samples_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<FormCell> {
+        let slots = sample_slots(&self.template);
+        let (fields, _) = self.samples.get_or_insert_with(|| {
+            let fields = cx.new(|_| ValueFields::new());
+            let heard = cx.subscribe_in(&fields, window, |this, fields, event, _, cx| {
+                this.sample_said(fields, event, cx);
+            });
+            (fields, heard)
+        });
+        let fields = fields.clone();
+        let mistakes = slots.iter().flat_map(|slot| {
+            let here = self.mistakes.at(&sample_at(&slot.key)).into_iter();
+            here.map(|mistake| Refusal {
+                at: Some(slot.key.clone()),
+                ..mistake.clone()
+            })
+        });
+        let mistakes: Vec<Refusal> = mistakes.collect();
+        let none = slots.is_empty();
+        fields.update(cx, |fields, cx| {
+            fields.set_slots(slots.clone(), window, cx);
+            // The template came to say something else than the fields.
+            let shown = fields.values(cx);
+            if slots
+                .iter()
+                .any(|slot| shown.get(&slot.key) != Some(&slot.sample))
+            {
+                fields.start(slots, window, cx);
+            }
+            fields.set_mistakes(mistakes, cx);
+        });
+        let cell = FormCell::new("Variable samples").columns(4);
+        (!none).then(|| cell.child(fields))
+    }
+
+    fn sample_said(
+        &mut self,
+        fields: &Entity<ValueFields>,
+        event: &ValueEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let at = sample_at(&event.key);
+        let value = fields.read(cx).values(cx).remove(&event.key);
+        let value = value.unwrap_or_default();
+        match event.what {
+            FormFieldEvent::Changed => {
+                let (samples, name) = match event.key.strip_prefix(IN_HEADER) {
+                    Some(name) => (&mut self.template.header_samples, name),
+                    None => (&mut self.template.samples, event.key.as_str()),
+                };
+                if samples.get(name).map_or("", String::as_str) == value {
+                    return;
+                }
+                samples.insert(name.to_string(), value);
+                self.mistakes.typed(&at);
+                self.changed(cx);
+            }
+            FormFieldEvent::Paused => self.mistakes.paused(),
+            FormFieldEvent::Left => self.mistakes.left(&at, !value.is_empty()),
+            FormFieldEvent::VariableWanted | FormFieldEvent::Removed => {}
+        }
+        cx.notify();
+    }
+}
+
+/// What the rules call the sample kept under `key`.
+fn sample_at(key: &str) -> String {
+    match key.strip_prefix(IN_HEADER) {
+        Some(name) => format!("header_samples.{name}"),
+        None => format!("samples.{key}"),
+    }
+}
+
+/// A field for the sample of each variable, those of the header first.
+fn sample_slots(template: &Template) -> Vec<ValueSlot> {
+    let above = match &template.header {
+        Header::Text { text } => variables(text),
+        _ => Vec::new(),
+    };
+    let below = variables(&template.body);
+    let mut slots = Vec::with_capacity(above.len() + below.len());
+    let in_body = if above.is_empty() { "" } else { "Body " };
+    for name in &above {
+        slots.push(ValueSlot {
+            key: format!("{IN_HEADER}{name}"),
+            label: format!("Header {}", written(name)).into(),
+            sample: template
+                .header_samples
+                .get(name)
+                .cloned()
+                .unwrap_or_default(),
+            ..ValueSlot::default()
+        });
+    }
+    for name in below {
+        slots.push(ValueSlot {
+            label: format!("{in_body}{}", written(&name)).into(),
+            sample: template.samples.get(&name).cloned().unwrap_or_default(),
+            key: name,
+            ..ValueSlot::default()
+        });
+    }
+    slots
 }
 
 /// Writes all variables as numbers or as names, and takes their samples along.
