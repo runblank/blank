@@ -30,3 +30,31 @@ pub fn to_fix(mistakes: usize, save_with: &str) -> Refusal {
     let why = format!("{} to fix", thousands(mistakes as u64));
     Refusal::new(why).next(format!("{save_with} with the mistakes fixed"))
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::Clock;
+
+    #[test]
+    fn moments_and_names_stand_in_the_words() {
+        let clock = Clock::of(Some("Asia/Kolkata"));
+        let at = |written: &str| clock.read(written).unwrap();
+        let blocked = super::chats::blocked(at("2026-12-31 11:30"), "Service", &clock);
+        assert_eq!(
+            blocked.why,
+            "You blocked them on December 31, 2026 at 11:30 am. They can't message or call \
+             Service."
+        );
+        let (from, until) = (at("2026-12-31 09:40"), at("2026-12-31 12:40"));
+        assert_eq!(
+            super::templates::paused(from, until, &clock).why,
+            "Meta paused this template on December 31, 2026 at 9:40 am because people reported \
+             it or didn't read it. You can send it again on December 31, 2026 at 12:40 pm."
+        );
+        assert_eq!(
+            super::business::card_needed(1_000, from, &clock).why,
+            "You've used your 1,000 free replies for December 2026. Add a card at Meta to send \
+             more."
+        );
+    }
+}
