@@ -1,4 +1,4 @@
-//! What Meta asks for before it gives the blue tick.
+//! Asking Meta for the blue tick.
 
 use blank_protocol::{
     call,
@@ -7,19 +7,21 @@ use blank_protocol::{
     },
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{TextStyles, icons};
+use blank_ui::{Button, TextStyles, icons};
+use blank_whatsapp::{AskBlueTick, Refusal};
 use gpui::{
-    App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div,
-    prelude::*, px, svg,
+    AnyElement, App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*, px, svg,
 };
 
-use super::seen::seen;
+use super::{refused_words, seen::seen};
 use crate::{
     cloud_file::now_secs,
     whatsapp::{
         Frame, PlaceView,
         chats::Files,
         parts::{FormCell, Help, Notice, NoticeSign, When, ask, form_page, form_section},
+        write::send::run,
     },
 };
 
@@ -32,6 +34,9 @@ pub struct BlueTick {
     number: String,
     /// How the number stands, once the server has said.
     found: Option<NumberFound>,
+    /// Why Meta could not be asked.
+    refused: Vec<Refusal>,
+    asking: Option<Task<()>>,
     reading: Option<Task<()>>,
     /// Where the photo of the business comes from.
     files: Entity<Files>,
@@ -46,6 +51,8 @@ impl BlueTick {
             frame,
             number,
             found: None,
+            refused: Vec::new(),
+            asking: None,
             reading: None,
             files,
             _heard: heard,
@@ -62,6 +69,26 @@ impl BlueTick {
         };
         let asked = ask::<call::WhatsAppNumber, _>(&self.frame, ByName { name }, cx, take);
         self.reading = asked;
+    }
+
+    fn ask_meta(&mut self, cx: &mut Context<Self>) {
+        let number = self.number.clone();
+        let Some(store) = self.frame.store().filter(|_| self.asking.is_none()) else {
+            return;
+        };
+        let asked = run::<AskBlueTick>(store, &AskBlueTick { number }, cx);
+        self.refused.clear();
+        self.asking = Some(cx.spawn(async move |this, cx| {
+            let refused = asked.await;
+            this.update(cx, |this, cx| {
+                this.asking = None;
+                this.refused = refused;
+                this.read(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 
     /// What Meta said so far.
@@ -144,6 +171,16 @@ fn is_early(tick: &Stands) -> bool {
     tick.since + WAITS > now_secs() as i64
 }
 
+/// Whether the button is there, and whether Meta can be asked with it now.
+fn button(tick: &Stands) -> Option<bool> {
+    match tick.answer {
+        _ if tick.verified_at.is_none() => None,
+        BlueTickAnswer::NotAsked => Some(!is_early(tick)),
+        BlueTickAnswer::No { again_at, .. } => (again_at <= now_secs() as i64).then_some(true),
+        BlueTickAnswer::Waiting { .. } | BlueTickAnswer::Yes { .. } => None,
+    }
+}
+
 /// What stands before a line of the list.
 #[derive(Clone, Copy)]
 enum Mark {
@@ -180,6 +217,19 @@ fn list(name: &'static str, lines: impl IntoIterator<Item = Div>) -> FormCell {
 }
 
 impl PlaceView for BlueTick {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let can_ask = (self.found.as_ref()).and_then(|found| button(&found.blue_tick));
+        let ask = can_ask.map(|can_ask| {
+            Button::new("ask-meta", "Ask Meta")
+                .working(self.asking.is_some())
+                .disabled(!can_ask)
+                .on_click(cx.listener(|this, _, _, cx| this.ask_meta(cx)))
+                .into_any_element()
+        });
+        let refused = self.refused.first().map(|one| refused_words(one, cx));
+        refused.into_iter().chain(ask).collect()
+    }
+
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
         if news.parts.contains(&Part::Number) || news.parts.contains(&Part::Standing) {
             self.read(cx);

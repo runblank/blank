@@ -13,10 +13,11 @@ use blank_protocol::{
     whatsapp::{Account, Part, Paying, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::Button;
+use blank_ui::{Button, TextStyles};
+use blank_whatsapp::Refusal;
 use gpui::{
-    App, Context, Div, FontWeight, IntoElement, Render, SharedString, Subscription, Task, Window,
-    div, prelude::*, px,
+    AnyElement, App, Context, Div, FontWeight, IntoElement, Render, SharedString, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 
 pub use self::problems::belongs_here;
@@ -29,6 +30,9 @@ use crate::whatsapp::{
 
 /// The room above and under what stands in a row.
 const ROOM: f32 = 11.0;
+
+/// How wide the reason at the top of a page gets.
+const REASON_WIDTH: f32 = 440.0;
 
 /// The account at Meta.
 pub struct AccountView {
@@ -103,6 +107,19 @@ impl AccountView {
         let button = button.on_click(move |_, _, cx| help.open(&frame, cx));
         row("Paying Meta", words.map(Into::into), Some(button), cx)
     }
+}
+
+/// Why something was refused, beside the button at the top of a page that asked for it. Meta's
+/// own words can be long and take two lines.
+fn refused_words(refused: &Refusal, cx: &App) -> AnyElement {
+    div()
+        .max_w(px(REASON_WIDTH))
+        .mr(px(2.0))
+        .line_clamp(2)
+        .text_strong()
+        .text_color(cx.theme().colors.bad)
+        .child(refused.why.clone())
+        .into_any_element()
 }
 
 /// What a row is about, and how it stands.
