@@ -29,6 +29,11 @@ impl Clock {
         self.write(at, "%B %Y")
     }
 
+    /// `2027-01-01T11:30:00+05:30`, for a computer.
+    pub fn stamp(&self, at: i64) -> String {
+        self.write(at, "%Y-%m-%dT%H:%M:%S%:z")
+    }
+
     /// Reads a moment written like `2027-01-31 20:00`, or a day like `2027-01-31`.
     pub fn read(&self, written: &str) -> Option<i64> {
         let moment: DateTime = written.trim().parse().ok()?;
@@ -58,6 +63,7 @@ mod tests {
         assert_eq!(at, 1_798_783_200);
         assert_eq!(clock.date_and_time(at), "January 1, 2027 at 11:30 am");
         assert_eq!(clock.date(at), "January 1, 2027");
+        assert_eq!(clock.stamp(at), "2027-01-01T11:30:00+05:30");
         assert_eq!(clock.read("2027-01-01"), Some(at - 11 * 3_600 - 1_800));
         assert_eq!(clock.read("next week"), None);
     }
