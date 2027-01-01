@@ -150,6 +150,7 @@ pub fn recording_row(
         .child(
             Button::new("delete-recording", "")
                 .quiet()
+                .soft()
                 .icon_only(icons::TRASH_2)
                 .on_click(delete),
         )

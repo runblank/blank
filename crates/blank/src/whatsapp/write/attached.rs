@@ -70,6 +70,7 @@ fn row(
         .child(
             Button::new(id, "")
                 .quiet()
+                .soft()
                 .icon_only(icons::X)
                 .on_click(off),
         )
