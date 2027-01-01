@@ -81,6 +81,7 @@ mod tests {
             place,
             body: json!({ "entry": [{ "id": "1", "changes": [change] }] }),
             age: 0,
+            refused: 0,
         }
     }
 

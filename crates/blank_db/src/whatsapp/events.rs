@@ -17,6 +17,8 @@ pub struct WhatsAppEvent {
     pub body: serde_json::Value,
     /// How many seconds ago it came in.
     pub age: i64,
+    /// How often it could not be kept.
+    pub refused: i32,
 }
 
 impl Database {
@@ -46,13 +48,15 @@ impl Database {
     ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppEvent>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
-            let rows: Vec<(i64, Stored<serde_json::Value>, i64)> = sqlx::query_as(
-                "SELECT place, body, floor(extract(epoch FROM now() - came_at))::bigint FROM \
-                    (SELECT place, body, came_at, \
+            let rows: Vec<(i64, Stored<serde_json::Value>, i64, i32)> = sqlx::query_as(
+                "SELECT place, body, floor(extract(epoch FROM now() - came_at))::bigint, refused \
+                   FROM \
+                    (SELECT place, body, came_at, refused, \
                             sum(pg_column_size(body)) OVER (ORDER BY place) \
                                 - pg_column_size(body) AS before \
                        FROM blank_core.whatsapp_events \
-                      WHERE calls = $3 AND next_try_at <= now() ORDER BY place LIMIT $1) due \
+                      WHERE calls = $3 AND next_try_at <= now() AND aside_at IS NULL \
+                      ORDER BY place LIMIT $1) due \
                   WHERE before < $2 ORDER BY place",
             )
             .bind(i64::from(count))
@@ -61,10 +65,14 @@ impl Database {
             .fetch_all(db.core())
             .await
             .context("read the events from Meta that wait")?;
-            Ok(rows
-                .into_iter()
-                .map(|(place, Stored(body), age)| WhatsAppEvent { place, body, age })
-                .collect())
+            let events = rows.into_iter();
+            let events = events.map(|(place, Stored(body), age, refused)| WhatsAppEvent {
+                place,
+                body,
+                age,
+                refused,
+            });
+            Ok(events.collect())
         })
     }
 
@@ -98,7 +106,7 @@ impl Database {
         self.run(async move {
             let seconds: Option<i64> = sqlx::query_scalar(
                 "SELECT ceil(extract(epoch FROM min(next_try_at) - now()))::bigint \
-                   FROM blank_core.whatsapp_events WHERE calls = $1",
+                   FROM blank_core.whatsapp_events WHERE calls = $1 AND aside_at IS NULL",
             )
             .bind(calls)
             .fetch_one(db.core())
@@ -133,6 +141,55 @@ impl Database {
             .await
             .context("put off an event from Meta")?;
             Ok(())
+        })
+    }
+
+    /// Keeps what Postgres refused of an event, and tries it again after some seconds. Without
+    /// them it is set aside. Why must hold no name, no number and no words of a message.
+    pub fn whatsapp_event_refused(
+        &self,
+        place: i64,
+        left: serde_json::Value,
+        why: &str,
+        seconds: Option<u32>,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let (db, why) = (self.clone(), why.to_string());
+        self.run(async move {
+            sqlx::query(
+                "UPDATE blank_core.whatsapp_events \
+                    SET body = $4, tries = tries + 1, refused = refused + 1, error = $2, \
+                        next_try_at = now() + make_interval(secs => coalesce($3, 0)), \
+                        aside_at = CASE WHEN $3 IS NULL THEN now() END \
+                  WHERE place = $1",
+            )
+            .bind(place)
+            .bind(&why)
+            .bind(seconds.map(f64::from))
+            .bind(Stored(left))
+            .execute(db.core())
+            .await
+            .context("put off an event that Postgres refused")?;
+            Ok(())
+        })
+    }
+
+    /// Lets what was set aside come again, each as if it had come only now. Gives how many.
+    pub fn whatsapp_events_from_aside(
+        &self,
+        calls: bool,
+    ) -> impl Future<Output = anyhow::Result<u64>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let come = sqlx::query(
+                "UPDATE blank_core.whatsapp_events \
+                    SET aside_at = NULL, refused = 0, next_try_at = now() \
+                  WHERE calls = $1 AND aside_at IS NOT NULL",
+            )
+            .bind(calls)
+            .execute(db.core())
+            .await
+            .context("take up the events that were set aside")?;
+            Ok(come.rows_affected())
         })
     }
 }
