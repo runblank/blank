@@ -6,8 +6,11 @@ use blank_ui::TextStyles;
 use gpui::{AnyElement, App, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::list::TemplateList;
-use crate::whatsapp::parts::{
-    ColumnWidth, StateMark, StateTone, TableColumn, Tick, When, amount::count, found, tick_box,
+use crate::whatsapp::{
+    parts::{
+        ColumnWidth, StateMark, StateTone, TableColumn, Tick, When, amount::count, found, tick_box,
+    },
+    template_form::draft::NO_NAME,
 };
 
 /// The columns. With a side panel beside the list there is only room for some.
@@ -47,6 +50,20 @@ pub(super) fn state_mark(state: TemplateState) -> StateMark {
         TemplateState::Draft | TemplateState::Archived => StateTone::Still,
     };
     StateMark::new(tone, state_name(state))
+}
+
+/// What a template is called in the list. A draft that nobody gave a name has one by the rules
+/// for names, and here it stands like other drafts without one.
+fn shown_name(line: &TemplateLine) -> String {
+    let number = line.name.strip_prefix(NO_NAME);
+    let number = number.filter(|_| line.state == TemplateState::Draft);
+    match number.map(|number| number.strip_prefix('_').unwrap_or(number)) {
+        Some("") => "No name".to_string(),
+        Some(number) if number.bytes().all(|byte| byte.is_ascii_digit()) => {
+            format!("No name {number}")
+        }
+        _ => line.name.clone(),
+    }
 }
 
 /// The word for how a template stands.
@@ -103,7 +120,7 @@ impl TemplateList {
                 div()
                     .min_w_0()
                     .truncate()
-                    .child(found(line.name.clone(), search, cx)),
+                    .child(found(shown_name(line), search, cx)),
             );
         let edited = quiet(When::at(line.edited_at).date());
         let category = div().child(line.category.name());
