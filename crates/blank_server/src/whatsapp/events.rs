@@ -9,11 +9,13 @@ use blank_whatsapp::events::Change;
 use serde_json::{Value, json};
 
 use crate::shared::Shared;
+use joined::{Joined, joined};
 
 mod apart;
 mod calls;
 mod chats;
 mod contacts;
+mod joined;
 mod reports;
 
 /// How many events are read at once.
@@ -118,11 +120,11 @@ async fn some(
     // They are taken out together. When this server stops before that, they are worked off
     // once more, which changes nothing.
     let mut done = Vec::new();
-    for event in due {
+    for Joined { event, others } in joined(due) {
         let place = event.place;
-        if one(shared, db, event).await? {
-            done.push(place);
-        }
+        let nothing_left = one(shared, db, event).await?;
+        done.extend(nothing_left.then_some(place));
+        done.extend(others);
     }
     db.whatsapp_events_done(done).await?;
     Ok(None)
