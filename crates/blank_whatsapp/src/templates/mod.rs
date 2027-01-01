@@ -1,6 +1,7 @@
 //! Templates and Meta: how one is written for its review, how Meta lists it, and what Meta tells
 //! about it by itself.
 
+mod compared;
 mod figures;
 mod files;
 mod from_meta;
@@ -13,6 +14,7 @@ mod state;
 mod tests;
 mod to_meta;
 
+pub use compared::{COMPARED_DAYS, ComparedAtMeta, FEWEST_COMPARED};
 pub use figures::TemplateDayAtMeta;
 pub use files::SampleFile;
 pub use from_meta::TemplateAtMeta;
