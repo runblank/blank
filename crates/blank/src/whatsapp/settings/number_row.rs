@@ -1,13 +1,17 @@
 //! One connected number in Settings: where it is used, and what can be done with it.
 
-use blank_protocol::whatsapp::{Number, NumberState};
+use blank_protocol::{
+    call,
+    whatsapp::{ByName, Number, NumberState},
+};
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, icons, sizes::CORNER_CONTROL};
+use blank_ui::{Button, TextStyles, icons, sizes::CORNER_CONTROL};
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Entity, Focusable, FontWeight, Render, Subscription,
-    Window, div, prelude::*, px, svg,
+    AnyElement, ClickEvent, Context, Div, Entity, Focusable, FontWeight, Render, SharedString,
+    Subscription, Window, div, prelude::*, px, svg,
 };
 
+use super::attempt::DID_NOT_WORK;
 use super::number_name::{Named, NumberName};
 use super::setting_row;
 use crate::whatsapp::{
@@ -26,6 +30,8 @@ enum Doing {
         name: Entity<NumberName>,
         _named: Subscription,
     },
+    /// Disconnecting it, which Blank asks about once.
+    Disconnecting,
 }
 
 /// The row of one number.
@@ -35,6 +41,8 @@ pub(super) struct NumberRow {
     /// The menu behind the three dots, made when it is opened for the first time.
     menu: Option<(Entity<Menu>, Subscription)>,
     doing: Doing,
+    /// Why the last change did not work.
+    failure: Option<SharedString>,
 }
 
 impl NumberRow {
@@ -44,6 +52,7 @@ impl NumberRow {
             number,
             menu: None,
             doing: Doing::Nothing,
+            failure: None,
         }
     }
 
@@ -72,6 +81,7 @@ impl NumberRow {
             lines.push(MenuChoice::new("username", "Username"));
             lines.push(MenuChoice::new("pin", "PIN and storage"));
         }
+        lines.push(MenuChoice::new("disconnect", "Disconnect").dangerous());
         lines.into_iter().map(MenuLine::from).collect()
     }
 
@@ -92,12 +102,14 @@ impl NumberRow {
 
     fn take(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let number = self.number.name.clone();
+        self.failure = None;
         match key {
             "rename" => self.rename(window, cx),
             "move" => self.frame.open(Place::MoveNumber { number }, cx),
             "tick" => self.frame.open(Place::BlueTick { number }, cx),
             "username" => self.frame.open(Place::Username { number }, cx),
             "pin" => self.frame.open(Place::PinAndStorage { number }, cx),
+            "disconnect" => self.doing = Doing::Disconnecting,
             _ => {}
         }
         cx.notify();
@@ -116,6 +128,29 @@ impl NumberRow {
             name,
             _named: named,
         };
+    }
+
+    fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self.doing = Doing::Nothing;
+        cx.notify();
+        let asked = ByName {
+            name: self.number.name.clone(),
+        };
+        let store = self.frame.store().map(|store| store.read(cx));
+        let told =
+            store.and_then(|store| store.whatsapp_ask::<call::WhatsAppDisconnect>(asked, cx));
+        cx.spawn(async move |this, cx| {
+            let told = match told {
+                Some(told) => told.await.is_ok(),
+                None => false,
+            };
+            this.update(cx, |this, cx| {
+                this.failure = (!told).then(|| DID_NOT_WORK.into());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 
@@ -139,6 +174,12 @@ impl NumberRow {
                     .working(saving)
                     .on_click(move |_, _, cx| name.update(cx, |name, cx| name.save(cx)));
                 return vec![cancel(cx), done.into_any_element()];
+            }
+            Doing::Disconnecting => {
+                let yes = Button::new("number-disconnect", "Disconnect")
+                    .danger()
+                    .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx)));
+                return vec![cancel(cx), yes.into_any_element()];
             }
         }
         let number = || self.number.name.clone();
@@ -230,13 +271,21 @@ impl Render for NumberRow {
                 let off = div().flex_none().text_color(colors.bad);
                 this.child(off.child("Disconnected"))
             });
+        let failure = self.failure.clone().map(|why| {
+            div()
+                .mt(px(4.0))
+                .text_meta()
+                .text_color(colors.bad)
+                .child(why)
+        });
         let words = div()
             .flex_1()
             .min_w_0()
             .text_color(colors.soft)
             .child(name)
             .children(username)
-            .child(phone);
+            .child(phone)
+            .children(failure);
         setting_row(14.0, cx)
             .child(words)
             .children(self.buttons(cx))
