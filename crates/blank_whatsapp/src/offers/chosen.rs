@@ -99,9 +99,8 @@ impl ChosenTemplate {
             .names
             .iter()
             .filter(|(key, _)| key.starts_with("button."));
-        let parts = whole["components"].as_array_mut().into_iter().flatten();
-        let buttons = parts.filter_map(|part| part["buttons"].as_array_mut());
-        for button in buttons.flatten() {
+        let parts = all(&mut whole, "components");
+        for button in parts.flat_map(|part| all(part, "buttons")) {
             let differs = button["url"]
                 .as_str()
                 .is_some_and(|url| url.ends_with("{{1}}"));
@@ -138,6 +137,13 @@ impl ChosenTemplate {
         let others = (!others.is_empty()).then_some(others);
         json!([digits(phone), person, others])
     }
+}
+
+/// Everything in a list of this name, when there is one. Going there by the name alone would put
+/// an empty one in.
+fn all<'a>(whole: &'a mut Value, name: &str) -> impl Iterator<Item = &'a mut Value> {
+    let list = whole.get_mut(name).and_then(Value::as_array_mut);
+    list.into_iter().flatten()
 }
 
 /// The template with what is the same for everybody, and Meta's names for the rest.
@@ -230,6 +236,7 @@ mod tests {
             .unwrap();
         let (body, buttons) = (&asked["components"][0], &asked["components"][1]["buttons"]);
         assert_eq!(asked["name"], "sale_1");
+        assert!(body.get("buttons").is_none());
         assert_eq!(
             body["text"],
             "Hi {{fn_plain}}, {{custom_param_1}} are 30% off. Buy {{custom_param_1}}!"
