@@ -4,8 +4,8 @@ use blank_protocol::whatsapp::{Chat, MayCall};
 use blank_ui::{Button, icons};
 use blank_whatsapp::{Clock, refusals::chats::asked_to_call};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, IntoElement, MouseDownEvent, Pixels, Point, Render,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, HighlightStyle, IntoElement,
+    MouseDownEvent, Pixels, Point, Render, StyledText, Window, div, prelude::*, px,
 };
 
 use super::{name, stopped::stopped_from};
@@ -14,7 +14,7 @@ use crate::{
     whatsapp::{
         Frame, Place, Somebody,
         call_sound::CallSound,
-        parts::{popup_frame, popup_under, pressed_at},
+        parts::{When, amount::price, popup_frame, popup_under, pressed_at},
         write::choose_template::ChooseTemplate,
     },
 };
@@ -113,11 +113,12 @@ impl CallButton {
             Next::Wait(why) => window_frame(cx).child(why),
             Next::Call(chat) => {
                 let person = name(&chat.person, chat.phone.as_deref());
+                let about = about(&chat);
                 let call = Button::new("call-now", format!("Call {person}"))
                     .icon(icons::PHONE)
                     .full()
                     .on_click(cx.listener(move |this, _, _, cx| this.call(&chat, cx)));
-                window_frame(cx).child(call)
+                window_frame(cx).children(about).child(call)
             }
             Next::Ask(_) | Next::AskWithTemplate => return None,
         };
@@ -195,6 +196,44 @@ fn window_frame(cx: &App) -> Div {
         .px(px(10.0))
         .pb(px(10.0))
         .line_height(px(19.0))
+}
+
+/// What to know before a call: what it costs, how long they allow it, and whether they
+/// answer.
+fn about(chat: &Chat) -> Vec<Div> {
+    let number = &chat.number;
+    let costs = chat.call_price.as_ref().filter(|costs| costs.amount > 0);
+    let costs = costs.map(|costs| {
+        let costs = price(costs.amount, &costs.currency);
+        format!(" Meta charges about {costs} a minute.")
+    });
+    let from = format!("From {number}.{}", costs.unwrap_or_default());
+    let strong = HighlightStyle {
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..HighlightStyle::default()
+    };
+    let at = "From ".len();
+    let from = StyledText::new(from).with_highlights([(at..at + number.len(), strong)]);
+    let until = match chat.calls {
+        MayCall::Until { until } => Some(format!(
+            "They allow calls until {}.",
+            When::at(until).full_date()
+        )),
+        _ => None,
+    };
+    let unanswered = (chat.unanswered_calls > 1).then(|| {
+        format!(
+            "They didn't answer your last {} calls. After 4 in a row, you have to ask again.",
+            chat.unanswered_calls
+        )
+    });
+    let lines = [Some(from.into_any_element())]
+        .into_iter()
+        .chain([until, unanswered].map(|line| line.map(IntoElement::into_any_element)));
+    lines
+        .flatten()
+        .map(|line| div().mb(px(9.0)).child(line))
+        .collect()
 }
 
 impl Render for CallButton {
