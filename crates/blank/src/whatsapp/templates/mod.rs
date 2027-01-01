@@ -3,6 +3,7 @@
 mod bar;
 mod find_place;
 mod list;
+mod notices;
 pub mod panel;
 mod reading;
 mod rows;

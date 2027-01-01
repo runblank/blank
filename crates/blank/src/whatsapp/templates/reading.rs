@@ -59,6 +59,7 @@ impl TemplateList {
             total,
             all: page.list.all,
             most: page.most,
+            read_at: page.read_at,
         });
         self.note_used(cx);
         let marked = self.marked();
@@ -77,7 +78,10 @@ impl TemplateList {
 
     /// Says under the list how much of Meta's limit is used.
     fn note_used(&mut self, cx: &mut Context<Self>) {
-        let known = self.known.filter(|known| known.most > 0);
+        let coming = self
+            .standing(cx)
+            .is_some_and(|now| now.templates_coming.is_some());
+        let known = self.known.filter(|known| known.most > 0 && !coming);
         let words = known.map(|known| {
             let (all, most) = (count(known.all), count(known.most));
             format!("{all} of {most} templates used").into()

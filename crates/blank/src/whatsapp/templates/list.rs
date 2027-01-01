@@ -23,6 +23,8 @@ pub(super) struct Known {
     pub all: u64,
     /// How many Meta allows, or 0 until Meta has said.
     pub most: u64,
+    /// When the list was last read from Meta.
+    pub read_at: Option<i64>,
 }
 
 /// The list with its search field, filters and pages.
@@ -42,6 +44,8 @@ pub(super) struct TemplateList {
     pub(super) toward: Option<bool>,
     /// The page that is being read is shown from its top.
     pub(super) from_top: bool,
+    /// Blank tries to reach Meta again.
+    pub(super) trying: Option<Task<()>>,
     pub(super) reading: Option<Task<()>>,
     pub(super) values_read: Option<Task<()>>,
     _heard: Vec<Subscription>,
@@ -90,6 +94,7 @@ impl TemplateList {
             beside: None,
             toward: None,
             from_top: false,
+            trying: None,
             reading: None,
             values_read: None,
             _heard: heard,
@@ -173,6 +178,7 @@ impl Render for TemplateList {
             .size_full()
             .min_w_0()
             .min_h(px(0.0))
+            .children(self.notice(cx))
             .child(self.bar(cx))
             .child(self.table.clone())
             .child(self.pages.clone())
