@@ -13,6 +13,7 @@ use gpui::{
 use super::{
     fields::Field,
     people::PeopleMenu,
+    products::Goods,
     send::{did_not_work, run},
     to_whom::{ToWhom, once_known},
     upload::Uploads,
@@ -21,7 +22,7 @@ use super::{
 use crate::{
     store::Store,
     whatsapp::{
-        Frame, PlaceView, Say,
+        Frame, PlaceView, Say, Show,
         parts::{Dialog, FormFieldEvent, Mistakes, Notice, phone},
     },
 };
@@ -48,6 +49,8 @@ pub struct SayDialog {
     pub(super) hold: Option<String>,
     /// The card that is open, among the cards of a message.
     pub(super) card: usize,
+    /// What a message that shows something from the catalog needs of it.
+    pub(super) goods: Option<Goods>,
     /// The id of the message this one answers.
     answers: Option<String>,
     /// What stood in the way when it was sent.
@@ -79,12 +82,16 @@ impl SayDialog {
             choosing: None,
             hold: None,
             card: 0,
+            goods: None,
             answers: None,
             refused: Vec::new(),
             known: None,
             reading: None,
             sending: None,
         };
+        if matches!(what, Say::Show(_)) {
+            this.goods = Some(Goods::new(&this.frame, cx));
+        }
         this.mistakes.set(this.written.mistakes());
         this.known = once_known(this.frame.store().cloned(), &mut this, cx, Self::read);
         this
@@ -201,7 +208,8 @@ impl SayDialog {
         let mut files = files.iter().filter_map(|file| file.as_ref());
         let here = files.all(|file| uploads.has(file));
         let free = self.sending.is_none() && self.to.is_some();
-        free && here && !stops(&self.written.mistakes())
+        let whole = !self.written.lacks_product() && !stops(&self.written.mistakes());
+        free && here && whole
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
@@ -238,9 +246,15 @@ impl SayDialog {
         let colors = cx.theme().colors;
         let uploads = self.uploads.read(cx);
         let files = self.written.files().into_iter().flatten();
-        let pictures: Vec<(FileRef, ImageSource)> = files
+        let mut pictures: Vec<(FileRef, ImageSource)> = files
             .filter_map(|file| Some((file.clone(), uploads.picture(file)?)))
             .collect();
+        let goods = self.goods.as_ref();
+        pictures.extend(
+            goods
+                .iter()
+                .flat_map(|goods| goods.pictures(&self.written.content, cx)),
+        );
         let business = self.to.as_ref().map(ToWhom::business_name);
         div()
             .flex_none()
@@ -252,6 +266,7 @@ impl SayDialog {
             .bg(colors.band)
             .child(
                 phone("say-phone", business.unwrap_or_default())
+                    .catalog(goods.map(Goods::on_phone).unwrap_or_default())
                     .pictures(move |file| {
                         let mut pictures = pictures.iter();
                         let found = pictures.find(|(other, _)| other == file);
@@ -271,7 +286,10 @@ impl PlaceView for SayDialog {
 impl Render for SayDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let wide = matches!(self.what, Say::List | Say::Cards);
+        let wide = matches!(
+            self.what,
+            Say::List | Say::Cards | Say::Show(Show::SeveralProducts | Show::ProductCards)
+        );
         let refused = self.refused.iter().map(|refusal| &refusal.why);
         let refused: Vec<Notice> = refused.map(|why| Notice::new(why.clone())).collect();
         let fields = self.draw_fields(window, cx);

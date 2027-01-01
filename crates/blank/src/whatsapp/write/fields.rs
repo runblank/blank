@@ -79,7 +79,7 @@ impl SayDialog {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let cells = match self.what {
-            Say::AskLocation | Say::AskAddress | Say::AskNumber | Say::Show(_) => {
+            Say::AskLocation | Say::AskAddress | Say::AskNumber => {
                 vec![self.message(LONGEST_BODY, window, cx).into_any_element()]
             }
             Say::Buttons => self.reply_buttons(window, cx),
@@ -89,6 +89,7 @@ impl SayDialog {
             Say::Cards => self.carousel(window, cx),
             Say::Location => self.location(window, cx),
             Say::Contact => self.contact(window, cx),
+            Say::Show(what) => self.show(what, window, cx),
         };
         let cells = cells.into_iter();
         cells

@@ -282,7 +282,7 @@ impl WriteBox {
             Add::Sticker => return self.choose(Some(Attached::Sticker), cx),
             Add::Say(what) => return self.say(chat, what, cx),
             Add::Flow => Place::SendFlow { chat },
-            Add::Show(what) => Place::Show { chat, what },
+            Add::Show(what) => return self.say(chat, Say::Show(what), cx),
             Add::Payment => Place::AskForPayment { chat, order: None },
         };
         self.frame.open(place, cx);

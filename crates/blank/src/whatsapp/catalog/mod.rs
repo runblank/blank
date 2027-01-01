@@ -13,7 +13,6 @@ pub mod read_products;
 pub mod rows;
 pub mod setup;
 pub mod setup_fields;
-pub mod show;
 
 use blank_protocol::whatsapp::WhatsAppNews;
 use gpui::{

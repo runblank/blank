@@ -247,6 +247,17 @@ impl Written {
         }
     }
 
+    /// Whether a product is missing that the message is about.
+    pub fn lacks_product(&self) -> bool {
+        match &self.content {
+            Content::Product { product, .. } => product.code.is_empty(),
+            Content::Products { sections, .. } => {
+                sections.iter().any(|section| section.products.is_empty())
+            }
+            _ => false,
+        }
+    }
+
     /// Everything that is wrong with it.
     pub fn mistakes(&self) -> Vec<Refusal> {
         if !matches!(self.content, Content::Location(_)) {

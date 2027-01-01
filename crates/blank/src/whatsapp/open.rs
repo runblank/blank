@@ -5,8 +5,9 @@ use std::rc::Rc;
 use gpui::{App, prelude::*};
 
 use super::{
-    Frame, Place, account, call, calls, campaign_form, campaigns, catalog, chats, flows, groups,
-    insights, links, offers, payments, settings, template_form, template_kinds, templates, write,
+    Frame, Place, Say, account, call, calls, campaign_form, campaigns, catalog, chats, flows,
+    groups, insights, links, offers, payments, settings, template_form, template_kinds, templates,
+    write,
 };
 use super::{
     flows::flow_form::{FlowForm, FlowStart},
@@ -154,7 +155,8 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
             Rc::new(cx.new(|cx| catalog::business::BusinessDetails::new(frame, cx)))
         }
         Place::Show { chat, what } => {
-            Rc::new(cx.new(|cx| catalog::show::ShowDialog::new(chat.clone(), *what, frame, cx)))
+            let what = Say::Show(*what);
+            Rc::new(cx.new(|cx| write::say::SayDialog::new(chat.clone(), what, frame, cx)))
         }
         Place::Payments => Rc::new(cx.new(|cx| payments::PaymentsView::new(frame, cx))),
         Place::AddPayments => Rc::new(cx.new(|cx| payments::add::AddPayments::new(frame, cx))),

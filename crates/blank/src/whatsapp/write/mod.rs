@@ -9,6 +9,7 @@ pub mod files;
 pub mod going_out;
 pub mod people;
 pub mod plus_menu;
+pub mod products;
 pub mod recording;
 pub mod rows;
 pub mod say;
