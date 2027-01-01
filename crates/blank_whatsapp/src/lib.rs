@@ -10,6 +10,7 @@ mod money;
 mod parts;
 mod refusal;
 mod selling;
+mod template;
 
 pub use file::{FileRef, Header};
 pub use flow::{
@@ -26,4 +27,7 @@ pub use refusal::{Fix, Refusal, stops};
 pub use selling::{
     DeliverTo, Order, OrderItem, OrderState, OrderStatus, PayButton, Payment, Product,
     ProductSection,
+};
+pub use template::{
+    Category, CodeText, HighestPrice, OfferChanges, Template, TemplateButton, VariableKind,
 };
