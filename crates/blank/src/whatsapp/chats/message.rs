@@ -12,6 +12,8 @@ pub struct ChatMessage {
     pub id: SharedString,
     /// The business sent it.
     pub mine: bool,
+    /// Who wrote it, in a group. Empty elsewhere and for what the business sent.
+    pub who: SharedString,
     /// Who of the team sent it, or the campaign it belongs to.
     pub by: SharedString,
     /// When, in seconds since 1970.

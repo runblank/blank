@@ -3,12 +3,13 @@
 use std::{collections::HashSet, rc::Rc};
 
 use blank_protocol::whatsapp::{Call, FromAd};
+use blank_theme::ActiveTheme;
 use blank_ui::Button;
 use blank_whatsapp::{Contact, Content, FileRef, FlowAnswers};
 use gpui::{
-    AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, ImageSource, IntoElement,
-    ListAlignment, ListState, MouseDownEvent, Pixels, Point, Render, SharedString, Subscription,
-    Window, div, list, prelude::*, px,
+    AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight,
+    ImageSource, IntoElement, ListAlignment, ListState, MouseDownEvent, Pixels, Point, Render,
+    SharedString, Subscription, Window, div, list, prelude::*, px,
 };
 
 use super::{
@@ -488,9 +489,21 @@ impl ChatView {
             .when(free, |this| {
                 this.on_reply(cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::Reply(id.clone()))))
             })
+            .children((!message.who.is_empty()).then(|| wrote(message.who.clone(), cx)))
             .children(inside)
             .into_any_element()
     }
+}
+
+/// Who wrote a message in a group, over its words.
+fn wrote(name: SharedString, cx: &App) -> Div {
+    div()
+        .mb(px(1.0))
+        .text_size(px(12.0))
+        .line_height(px(16.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().colors.wait)
+        .child(name)
 }
 
 impl Render for ChatView {

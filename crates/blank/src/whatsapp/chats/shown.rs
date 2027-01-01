@@ -91,9 +91,10 @@ fn call(seconds: u32) -> SharedString {
     }
 }
 
-/// One message for the chat with `person`, as it stands `now`.
-pub fn message(found: server::Message, person: &str, now: i64) -> ChatMessage {
+/// One message for the chat with `person`, or for the group of this name, as it stands `now`.
+pub fn message(found: server::Message, person: &str, group: bool, now: i64) -> ChatMessage {
     let mine = !found.from_customer;
+    let who = found.by.clone().filter(|_| group && !mine);
     let wrong = wrong(&found, now);
     let by = match (mine, found.campaign, &found.by) {
         (false, _, _) => SharedString::default(),
@@ -137,6 +138,7 @@ pub fn message(found: server::Message, person: &str, now: i64) -> ChatMessage {
     ChatMessage {
         id: found.id.into(),
         mine,
+        who: who.unwrap_or_default().into(),
         by,
         at: found.at,
         edited: found.edited_at.is_some(),

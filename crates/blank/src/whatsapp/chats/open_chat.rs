@@ -398,11 +398,12 @@ impl OpenChat {
 
     /// What the lines of a page show. A call stands there once it is over.
     fn items(&self, page: MessagePage) -> Vec<ChatItem> {
-        let person = self.chat.as_ref().map(|chat| chat.person.as_str());
-        let (person, now) = (person.unwrap_or_default(), now_secs() as i64);
+        let chat = self.chat.as_ref();
+        let chat = chat.map(|chat| (chat.person.as_str(), chat.is_group));
+        let ((person, group), now) = (chat.unwrap_or_default(), now_secs() as i64);
         let items = page.lines.into_iter().filter_map(|line| match line {
             Line::Message(message) => {
-                let message = shown::message(*message, person, now);
+                let message = shown::message(*message, person, group, now);
                 Some(ChatItem::Message(Box::new(message)))
             }
             Line::Call(call) => (!call.live).then_some(ChatItem::Call(call)),
