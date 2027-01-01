@@ -21,6 +21,9 @@ use crate::{
 const LONGEST_PLACE: usize = 100;
 const LONGEST_EMAIL: usize = 254;
 
+/// A campaign that would ask everybody to pay for the same order.
+const ONE_ORDER_FOR_ALL: &str = "Every customer needs their own order number. Choose a column.";
+
 /// For an agent, whatever is wrong with a value.
 const RIGHT: &str = "the right value";
 
@@ -306,7 +309,23 @@ pub fn check_campaign(
         let key = no.at.as_deref().and_then(|at| at.strip_prefix("values."));
         !key.is_some_and(|key| matches!(values.get(key), Some(ValueFrom::Column(_))))
     });
+    if asks_for_payment(&template.kind)
+        && let Some(ValueFrom::Text(order)) = values.get("order")
+        && !order.trim().is_empty()
+    {
+        let at = "values.order";
+        wrong.retain(|no| no.at.as_deref() != Some(at));
+        wrong.push(Refusal::at(at, ONE_ORDER_FOR_ALL).next(RIGHT));
+    }
     wrong
+}
+
+/// Whether a template asks for the payment of an order. Each order can only be asked for once.
+fn asks_for_payment(kind: &TemplateKind) -> bool {
+    matches!(
+        kind,
+        TemplateKind::OrderDetails | TemplateKind::CheckoutButton { .. }
+    )
 }
 
 /// Meta takes nothing else inside a template.

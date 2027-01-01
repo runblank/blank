@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use blank_protocol::whatsapp::AudiencePerson;
 use blank_whatsapp::{
     Clock, Found, Product, Refusal, SentTemplate, Template, ValueFrom,
-    rules::values::{Sending, Slot, Takes, check, slots},
+    rules::values::{Sending, Slot, Takes, check_campaign, slots},
 };
 
 use super::columns::Columns;
@@ -96,15 +96,11 @@ pub fn wrong_values(
     at: i64,
 ) -> Vec<Refusal> {
     let clock = Clock::of(None);
-    let wrong = check(template, &values_of(values, None), &sending(at, &clock));
+    let wrong = check_campaign(template, values, &sending(at, &clock));
     let wrong = wrong.into_iter().filter_map(|refusal| {
         let at = refusal.at.as_deref()?;
-        let key = at.strip_prefix(IN_RULES).unwrap_or(at).to_string();
-        let differs = matches!(values.get(&key), Some(ValueFrom::Column(_)));
-        (!differs).then_some(Refusal {
-            at: Some(key),
-            ..refusal
-        })
+        let at = Some(at.strip_prefix(IN_RULES).unwrap_or(at).to_string());
+        Some(Refusal { at, ..refusal })
     });
     wrong.collect()
 }

@@ -296,6 +296,17 @@ fn values_of_a_template() {
         campaign(&template, json!({"code": {"column": "code"}})),
         ["values.ends: Choose a date."]
     );
+    template.kind = TemplateKind::OrderDetails;
+    let order = |order: Value| {
+        let mut wrong = campaign(&template, json!({"order": order}));
+        wrong.retain(|no| no.starts_with("values.order"));
+        wrong
+    };
+    assert_eq!(
+        order(json!({"text": "1081"})),
+        ["values.order: Every customer needs their own order number. Choose a column."]
+    );
+    assert!(order(json!({"column": "number"})).is_empty());
     template.kind = TemplateKind::SeveralProducts;
     let values = read(json!({"products": "Shelves:A1,A2;Pots:B7"}));
     let codes = values::codes(&template, &values);
