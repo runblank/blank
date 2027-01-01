@@ -4,8 +4,10 @@
 //! light and dark look.
 
 mod colors;
+mod formatted;
 mod phone;
 mod zoom;
 
+pub use formatted::{Formatted, Look};
 pub use phone::Phone;
 pub use zoom::Zoom;
