@@ -27,6 +27,8 @@ pub enum Told {
 pub enum Asked {
     /// Take a packet that came in.
     Take(Came),
+    /// Send a piece of this person's voice, and when it is heard, as in [`Packet`].
+    Say(Vec<u8>, u32),
     Close,
 }
 
@@ -59,6 +61,10 @@ impl Connection {
             tracing::warn!(%error, "a call could not be started");
         }
         connection
+    }
+
+    pub fn say(&self, voice: Vec<u8>, time: u32) {
+        self.asks.send(Asked::Say(voice, time)).ok();
     }
 }
 

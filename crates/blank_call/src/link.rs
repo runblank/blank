@@ -17,9 +17,9 @@ use str0m::{
     change::SdpOffer,
     crypto::from_feature_flags,
     format::Codec,
-    media::Pt,
+    media::{Mid, Pt},
     net::{Protocol, Receive},
-    rtp::RtpPacket,
+    rtp::{RtpPacket, RtpWrite, SeqNo},
 };
 
 use crate::{
@@ -43,6 +43,9 @@ pub struct Link {
     lines: Vec<Line>,
     asks: Sender<Asked>,
     over: Arc<AtomicBool>,
+    mid: Option<Mid>,
+    /// The next piece of this person's voice.
+    number: SeqNo,
     /// Until when it has to be connected, unless it is.
     until: Option<Instant>,
 }
@@ -67,6 +70,8 @@ impl Link {
             lines: Vec::new(),
             asks,
             over,
+            mid: None,
+            number: SeqNo::from(1),
             until: None,
         };
         // Meta leaves open who begins the handshake, and expects this computer to.
@@ -118,6 +123,10 @@ impl Link {
                     return;
                 }
                 Ok(Asked::Take(came)) => self.take(&came),
+                Ok(Asked::Say(voice, time)) => {
+                    self.say(voice, time);
+                    Ok(())
+                }
                 Err(RecvTimeoutError::Timeout) => {
                     self.rtc.handle_input(Input::Timeout(Instant::now()))
                 }
@@ -147,6 +156,7 @@ impl Link {
 
     fn happened(&mut self, event: Event, told: &mut dyn FnMut(Told)) {
         match event {
+            Event::MediaAdded(added) => self.mid = Some(added.mid),
             Event::Connected => {
                 self.until = None;
                 told(Told::Connected);
@@ -180,6 +190,19 @@ impl Link {
         let packet = Receive::new(Protocol::Udp, came.from, came.here, &came.bytes)?;
         self.rtc
             .handle_input(Input::Receive(Instant::now(), packet))
+    }
+
+    fn say(&mut self, voice: Vec<u8>, time: u32) {
+        let (Some(mid), Some(opus)) = (self.mid, self.opus()) else {
+            return;
+        };
+        if !self.rtc.is_connected() {
+            return;
+        }
+        let number = self.number.inc();
+        if let Some(stream) = self.rtc.direct_api().stream_tx_by_mid(mid, None) {
+            stream.write_rtp(RtpWrite::new(opus, number, time, Instant::now(), voice));
+        }
     }
 }
 
