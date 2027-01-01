@@ -28,6 +28,7 @@ pub struct Dialog {
     width: f32,
     height: Option<f32>,
     lift: f32,
+    bar: Option<AnyElement>,
     body: Vec<AnyElement>,
     footer: Vec<AnyElement>,
 }
@@ -46,6 +47,7 @@ impl Dialog {
             width: 1040.0,
             height: Some(672.0),
             lift: 0.0,
+            bar: None,
             body: Vec::new(),
             footer: Vec::new(),
         }
@@ -64,6 +66,12 @@ impl Dialog {
         self.width = 460.0;
         self.height = None;
         self.lift = 120.0;
+        self
+    }
+
+    /// Puts something between the title and the line under it, such as a search field.
+    pub fn bar(mut self, bar: impl IntoElement) -> Self {
+        self.bar = Some(bar.into_any_element());
         self
     }
 
@@ -165,6 +173,7 @@ impl RenderOnce for Dialog {
                 }
             })
             .child(header)
+            .children(self.bar)
             .child(body)
             .child(footer);
         let dimmed = div()
