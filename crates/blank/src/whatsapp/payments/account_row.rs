@@ -32,7 +32,7 @@ pub(super) struct AccountRow {
     asks: bool,
     /// Where the press was that closed the question.
     closed_by: Option<Point<Pixels>>,
-    /// Why it couldn't be removed.
+    /// Why it couldn't be connected or removed.
     failure: Option<SharedString>,
 }
 
@@ -51,8 +51,15 @@ impl AccountRow {
     pub(super) fn set_account(&mut self, account: PaymentAccount, cx: &mut Context<Self>) {
         if self.account != account {
             self.account = account;
+            self.failure = None;
             cx.notify();
         }
+    }
+
+    /// Says in the row what went wrong, or nothing any more.
+    pub(super) fn set_failure(&mut self, why: Option<String>, cx: &mut Context<Self>) {
+        self.failure = why.map(SharedString::from);
+        cx.notify();
     }
 
     /// Closes what is open in the row. Returns whether anything was.
@@ -96,8 +103,7 @@ impl AccountRow {
         };
         run::<RemovePaymentAccount, _>(&self.frame, &with, cx, |this, refused, cx| {
             let first = refused.into_iter().next();
-            this.failure = first.map(|refusal| refusal.why.into());
-            cx.notify();
+            this.set_failure(first.map(|refusal| refusal.why), cx);
         });
         cx.notify();
     }
