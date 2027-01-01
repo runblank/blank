@@ -6,7 +6,9 @@ use std::{rc::Rc, time::Duration};
 use blank_core::Json;
 use blank_protocol::{
     call,
-    whatsapp::{Chat, ChatOf, DoOf, Line, MessagePage, MessagesOf, Part, Place, WhatsAppNews},
+    whatsapp::{
+        Chat, ChatOf, DoOf, InChat, Line, MessagePage, MessagesOf, Part, Place, WhatsAppNews,
+    },
 };
 use blank_ui::{Toast, ToastHolder, ToastTone};
 use blank_whatsapp::{FileRef, stops};
@@ -66,6 +68,8 @@ pub struct OpenChat {
     /// Something changed while it was read, so it has to be read once more.
     stale: bool,
     reading_older: Option<Task<()>>,
+    /// The newest message the server was told that somebody here saw.
+    seen: Option<SharedString>,
     /// Waits until they can no longer be written to.
     closes: Option<Task<()>>,
     _heard: Vec<Subscription>,
@@ -98,6 +102,7 @@ impl OpenChat {
                     this.say("Couldn't get this file. Try again.", ToastTone::Bad, cx);
                 }
             }),
+            cx.observe_window_activation(window, |_, _, cx| cx.notify()),
         ];
         Self {
             write: cx.new(|cx| WriteBox::new(frame.clone(), cx)),
@@ -113,6 +118,7 @@ impl OpenChat {
             reading: None,
             stale: false,
             reading_older: None,
+            seen: None,
             closes: None,
             _heard: heard,
         }
@@ -133,6 +139,7 @@ impl OpenChat {
         self.reading = None;
         self.reading_older = None;
         self.stale = false;
+        self.seen = None;
         self.view.update(cx, |view, cx| view.clear(cx));
         self.tell_box(cx);
         self.read(cx);
@@ -476,10 +483,31 @@ impl OpenChat {
         })
         .detach();
     }
+
+    /// Tells the server that somebody here has seen the chat, once for each newest message
+    /// that is really on screen.
+    fn tell_seen(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let messages = self.view.read(cx).messages();
+        let newest = messages.iter().rev().find(|message| !message.mine);
+        let newest = newest.map(|message| message.id.clone());
+        let (Some(store), Some(Who::Chat(chat))) = (self.frame.store(), &self.who) else {
+            return;
+        };
+        if !window.is_window_active() || newest.is_none() || newest == self.seen {
+            return;
+        }
+        let asked = InChat { chat: chat.clone() };
+        let told = store.read(cx).whatsapp_ask::<call::WhatsAppSeen>(asked, cx);
+        if let Some(told) = told {
+            self.seen = newest;
+            told.detach();
+        }
+    }
 }
 
 impl Render for OpenChat {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.tell_seen(window, cx);
         div()
             .relative()
             .flex()
