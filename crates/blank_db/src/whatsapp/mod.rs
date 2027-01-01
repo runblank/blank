@@ -38,7 +38,10 @@ mod templates;
 pub(crate) mod today;
 mod uploads;
 
-pub use audience::{WhatsAppAudience, WhatsAppAudienceOf, WhatsAppHome, WhatsAppPhoneList};
+pub use audience::{
+    WhatsAppAudience, WhatsAppAudienceOf, WhatsAppAudiencePage, WhatsAppAudiencePerson,
+    WhatsAppHome, WhatsAppPhoneList,
+};
 pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
 pub use came::WhatsAppMoved;
 pub use campaigns::{WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns};

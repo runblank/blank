@@ -3,14 +3,18 @@
 
 use anyhow::Context;
 use blank_core::{Filter, Json};
+use serde::Deserialize;
 use sqlx::postgres::{PgArguments, Postgres};
 use sqlx::query::Query;
 use sqlx::{AssertSqlSafe, PgConnection, Row};
 
 use super::people::{PhoneList, phone_list, phone_lists};
 use super::{Stored, WhatsAppBy, read};
-use crate::finds::{filters_to_json, map_find_error};
+use crate::finds::{filters_to_json, map_find_error, search_words};
 use crate::{Database, quote_identifier};
+
+/// The most people one read gives.
+const MOST_PEOPLE: u64 = 200;
 
 /// One of the owner's lists that a campaign can go to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +61,18 @@ pub struct WhatsAppHome {
     pub most: i32,
 }
 
+/// Which of them to read with the values of their row.
+#[derive(Clone, Default)]
+pub struct WhatsAppAudiencePage {
+    pub search: Option<String>,
+    /// Also the ones who don't get it.
+    pub everybody: bool,
+    /// Also the keys of all rows that are found, for ticking them at once.
+    pub keys: bool,
+    pub from: u64,
+    pub count: u64,
+}
+
 /// Who gets a campaign, and who doesn't.
 #[derive(Clone, Default)]
 pub struct WhatsAppAudience {
@@ -69,20 +85,46 @@ pub struct WhatsAppAudience {
     pub elsewhere: u64,
     /// Why others don't get it, in one word, and how many.
     pub left_out: Vec<(String, u64)>,
+    /// How many rows the search leaves, and how many the whole list has.
+    pub found: u64,
+    pub all: u64,
+    pub rows: Vec<WhatsAppAudiencePerson>,
+    pub keys: Vec<Json>,
+}
+
+/// One row of the list. It has no `Debug`, so that nobody's name or phone number is printed by
+/// accident.
+#[derive(Clone)]
+pub struct WhatsAppAudiencePerson {
+    pub key: Json,
+    pub person: String,
+    pub phone: String,
+    /// What each column holds, as a message writes it.
+    pub values: Vec<(String, String)>,
+    /// Why they don't get it, in one word.
+    pub left_out: Option<String>,
+    /// Somebody unticked them.
+    pub unticked: bool,
 }
 
 /// An audience with the SQL that works it out.
 struct Ready {
     of: WhatsAppAudienceOf,
+    words: Vec<String>,
     /// The names of the list's columns, in the order of `cells`.
     columns: Vec<String>,
     /// Everybody the filters leave as the table `people`. It takes the first 13 values.
     people: String,
+    view: String,
 }
 
 impl Ready {
     /// Nothing when there is no such list, or none with phone numbers.
-    async fn new(conn: &mut PgConnection, of: WhatsAppAudienceOf) -> anyhow::Result<Option<Ready>> {
+    async fn new(
+        conn: &mut PgConnection,
+        of: WhatsAppAudienceOf,
+        search: Option<&str>,
+    ) -> anyhow::Result<Option<Ready>> {
         let Some(list) = phone_list(&mut *conn, of.list.clone(), String::new()).await? else {
             return Ok(None);
         };
@@ -101,21 +143,25 @@ impl Ready {
         .fetch_all(&mut *conn)
         .await
         .context("read the columns of an audience")?;
-        let (key, filtered): (String, String) = sqlx::query_as(
-            "SELECT r.row_key, blank.list_filter_where($1, $2::jsonb) \
-               FROM blank.list_row_sql($1) r",
+        let words = search_words(search);
+        let (key, filtered, searched): (String, String, String) = sqlx::query_as(
+            "SELECT r.row_key, blank.list_filter_where($1, $2::jsonb), \
+                    blank.list_search_where($1, $3) FROM blank.list_row_sql($1) r",
         )
         .bind(&of.list)
         .bind(filters_to_json(&of.filters).to_string())
+        .bind(&words)
         .fetch_one(&mut *conn)
         .await
         .map_err(map_find_error)?;
         let (columns, cells): (Vec<String>, Vec<String>) = columns.into_iter().unzip();
-        let people = people_sql(&list, &key, &cells.join(", "), &filtered);
+        let people = people_sql(&list, &key, &cells.join(", "), &filtered, &searched);
         Ok(Some(Ready {
             of,
+            words,
             columns,
             people,
+            view: list.view,
         }))
     }
 
@@ -133,7 +179,7 @@ impl Ready {
         query
             .bind(None::<String>)
             .bind(Stored(filters_to_json(&of.filters)))
-            .bind(Vec::<String>::new())
+            .bind(&self.words)
             .bind(&of.number)
             .bind(of.offer.is_some())
             .bind(of.offer.clone().unwrap_or_default())
@@ -170,7 +216,7 @@ fn is_among(picked: &str) -> String {
 /// Everybody the filters leave, in the order of the list, with why they don't get it. Nobody
 /// gets it twice: of the rows with the same phone number, the first one that can be filled in
 /// counts.
-fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str) -> String {
+fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str, searched: &str) -> String {
     let (view, person, phone) = (
         quote_identifier(&list.view),
         quote_identifier(&list.person),
@@ -180,7 +226,8 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str) -> Strin
     format!(
         r"WITH rows AS (
             SELECT row_number() OVER () AS n, {key} AS key, t.{person}::text AS person,
-                   t.{phone}::text AS written, ARRAY[{cells}]::text[] AS cells
+                   t.{phone}::text AS written, ARRAY[{cells}]::text[] AS cells,
+                   true{searched} AS looked
               FROM org.{view} t{filtered}
         ), phones AS (
             SELECT r.*, CASE
@@ -207,7 +254,7 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str) -> Strin
                    bool_or(c.number = $4 AND c.free_until > now()) AS free
               FROM whatsapp.chats c WHERE c.phone IS NOT NULL GROUP BY c.phone
         ), people AS MATERIALIZED (
-            SELECT p.n, p.key, p.person, p.written, p.digits, p.cells, p.unticked,
+            SELECT p.n, p.key, p.person, p.written, p.digits, p.cells, p.looked, p.unticked,
                    coalesce(c.open, false) AS open,
                    coalesce(c.free OR c.open AND NOT $5, false) AS free,
                    starts_with(p.digits, $11) AS priced,
@@ -225,33 +272,80 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str) -> Strin
     )
 }
 
-async fn read_audience(conn: &mut PgConnection, ready: &Ready) -> anyhow::Result<WhatsAppAudience> {
+/// One row as Postgres gives it.
+#[derive(Deserialize)]
+struct Found {
+    key: Option<Json>,
+    person: Option<String>,
+    written: Option<String>,
+    cells: Vec<Option<String>>,
+    why: Option<String>,
+    unticked: bool,
+}
+
+async fn read_audience(
+    conn: &mut PgConnection,
+    ready: &Ready,
+    page: &WhatsAppAudiencePage,
+) -> anyhow::Result<WhatsAppAudience> {
     let sql = format!(
-        "{}, gets AS (
+        "{}, shown AS (
+            SELECT * FROM people WHERE looked AND ($14 OR why IS NULL AND NOT unticked)
+        ), part AS (
+            SELECT * FROM shown ORDER BY n LIMIT $16 OFFSET $17
+        ), gets AS (
             SELECT * FROM people WHERE why IS NULL AND NOT unticked
         )
         SELECT (SELECT count(*) FROM gets) AS people,
                (SELECT count(*) FROM gets WHERE NOT open) AS first,
                (SELECT count(*) FROM gets WHERE priced AND NOT free) AS charged,
                (SELECT count(*) FROM gets WHERE NOT priced) AS elsewhere,
+               (SELECT count(*) FROM shown) AS found,
+               (SELECT count(*) FROM org.{}) AS whole,
                (SELECT coalesce(jsonb_agg(jsonb_build_array(why, many) ORDER BY many DESC, why), '[]')
                   FROM (SELECT why, count(*) AS many FROM people
-                         WHERE why IS NOT NULL AND NOT unticked GROUP BY why) w) AS left_out",
+                         WHERE why IS NOT NULL AND NOT unticked GROUP BY why) w) AS left_out,
+               (SELECT coalesce(jsonb_agg(to_jsonb(part) ORDER BY n), '[]') FROM part) AS rows,
+               CASE WHEN $15 THEN (SELECT coalesce(jsonb_agg(key ORDER BY n), '[]') FROM shown
+                                    WHERE key IS NOT NULL) ELSE '[]' END AS keys",
         ready.people,
+        quote_identifier(&ready.view),
     );
     let row = ready
         .bind(sqlx::query(AssertSqlSafe(sql)))
+        .bind(page.everybody)
+        .bind(page.keys)
+        .bind(page.count.min(MOST_PEOPLE) as i64)
+        .bind(i64::try_from(page.from).unwrap_or(i64::MAX))
         .fetch_one(conn)
         .await
         .map_err(map_find_error)?;
     let count = |name: &str| row.try_get::<i64, _>(name).map(i64::unsigned_abs);
     let Stored(left_out) = row.try_get("left_out")?;
+    let Stored(keys) = row.try_get("keys")?;
+    let Stored(rows): Stored<Vec<Found>> = row.try_get("rows")?;
+    let rows = rows.into_iter().map(|found| {
+        let cells = found.cells.into_iter().map(Option::unwrap_or_default);
+        let written = found.written.unwrap_or_default();
+        WhatsAppAudiencePerson {
+            key: found.key.unwrap_or_default(),
+            person: found.person.unwrap_or_else(|| written.clone()),
+            phone: written,
+            values: ready.columns.iter().cloned().zip(cells).collect(),
+            left_out: found.why,
+            unticked: found.unticked,
+        }
+    });
     Ok(WhatsAppAudience {
         people: count("people")?,
         first: count("first")?,
         charged: count("charged")?,
         elsewhere: count("elsewhere")?,
         left_out,
+        found: count("found")?,
+        all: count("whole")?,
+        rows: rows.collect(),
+        keys,
     })
 }
 
@@ -294,12 +388,13 @@ impl Database {
     pub fn whatsapp_audience(
         &self,
         of: WhatsAppAudienceOf,
+        page: WhatsAppAudiencePage,
     ) -> impl Future<Output = anyhow::Result<Option<WhatsAppAudience>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
             read(&db, WhatsAppBy::Person, async |conn| {
-                match Ready::new(&mut *conn, of).await? {
-                    Some(ready) => read_audience(conn, &ready).await.map(Some),
+                match Ready::new(&mut *conn, of, page.search.as_deref()).await? {
+                    Some(ready) => read_audience(conn, &ready, &page).await.map(Some),
                     None => Ok(None),
                 }
             })
