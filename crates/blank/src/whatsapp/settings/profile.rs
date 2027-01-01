@@ -7,7 +7,7 @@ use blank_protocol::{
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, PickChoice, PickList, PickListEvent, PickListSize, TextStyles};
 use blank_whatsapp::{
-    Fix, Refusal, SaveNumber, SetProfile, business_categories,
+    FileRef, Fix, Refusal, SaveNumber, SetProfile, business_categories,
     rules::{
         address::{is_full_address, lacks_only_scheme},
         numbers::{
@@ -21,19 +21,24 @@ use gpui::{
     Task, Window, div, prelude::*, px,
 };
 
+use super::attempt::DID_NOT_WORK;
 use super::doing::run;
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{
-        FormArea, FormCell, FormFieldEvent, FormText, Mistakes, Notice, NoticeSign, form_page,
-        form_section,
+        FileField, FormArea, FormCell, FormFieldEvent, FormText, Mistakes, Notice, NoticeSign,
+        form_page, form_section,
     },
+    write::upload::{UploadEvent, Uploads, choose_file, local_file},
 };
 
 /// The fields by the names their mistakes go by.
 const NAME: &str = "profile.name";
 const EMAIL: &str = "profile.email";
 const WEBSITES: [&str; 2] = ["profile.websites.0", "profile.websites.1"];
+
+/// What a photo can be, by how its file ends.
+const PHOTO_ENDINGS: [&str; 3] = ["jpg", "jpeg", "png"];
 
 /// The business profile of one number.
 pub struct ProfileView {
@@ -44,8 +49,15 @@ pub struct ProfileView {
     form: Option<Form>,
     mistakes: Mistakes,
     saving: bool,
-    /// What the server refused when it was saved, until something is typed.
+    /// It is saved as soon as the workspace has the photo.
+    waits_for_photo: bool,
+    /// What was refused when it was saved, until something is typed.
     refused: Vec<Refusal>,
+    /// A photo that was chosen for it. Until the workspace has it, it is known by where it
+    /// lies on this computer.
+    photo: Option<FileRef>,
+    uploads: Entity<Uploads>,
+    _uploaded: Subscription,
     _reading: Option<Task<()>>,
 }
 
@@ -63,6 +75,8 @@ struct Form {
 
 impl ProfileView {
     pub fn new(number: String, frame: Frame, cx: &mut Context<Self>) -> Self {
+        let uploads = cx.new(|_| Uploads::new(frame.store().cloned()));
+        let uploaded = cx.subscribe(&uploads, |this, _, event, cx| this.photo_came(event, cx));
         let mut this = Self {
             frame,
             number,
@@ -70,7 +84,11 @@ impl ProfileView {
             form: None,
             mistakes: Mistakes::default(),
             saving: false,
+            waits_for_photo: false,
             refused: Vec::new(),
+            photo: None,
+            uploads,
+            _uploaded: uploaded,
             _reading: None,
         };
         this.read(cx);
@@ -264,7 +282,7 @@ impl ProfileView {
         Some(SetProfile {
             name: changed(now.name, was.name_in_review.as_ref().unwrap_or(&was.name)),
             category: changed(now.category, &was.category),
-            photo: None,
+            photo: self.photo.as_ref().and_then(|photo| photo.path.clone()),
             about: changed(now.about, &was.about),
             description: changed(now.description, &was.description),
             address: changed(now.address, &was.address),
@@ -277,6 +295,18 @@ impl ProfileView {
         self.refused.clear();
         self.check(cx);
         if self.saving || self.form.is_none() || self.go_to_mistake(window, cx) {
+            return;
+        }
+        self.send(cx);
+    }
+
+    /// Sends what was changed, once the workspace has the photo.
+    fn send(&mut self, cx: &mut Context<Self>) {
+        let uploads = self.uploads.read(cx);
+        self.waits_for_photo = self.photo.as_ref().is_some_and(|photo| !uploads.has(photo));
+        self.saving = self.waits_for_photo;
+        cx.notify();
+        if self.waits_for_photo {
             return;
         }
         let Some(profile) = self.changes(cx) else {
@@ -301,6 +331,63 @@ impl ProfileView {
             this.refused = refused;
             this.check(cx);
         });
+        cx.notify();
+    }
+}
+
+impl ProfileView {
+    /// The photo customers see now.
+    fn old_photo(&self) -> Option<&FileRef> {
+        self.was.as_ref()?.profile.photo.as_ref()
+    }
+
+    /// Asks for a photo and hands it over to the workspace.
+    fn choose_photo(&mut self, cx: &mut Context<Self>) {
+        let asked = choose_file(cx);
+        cx.spawn(async move |this, cx| {
+            let photo = asked.await.and_then(|path| local_file(&path))?;
+            this.update(cx, |this, cx| this.take_photo(photo, cx)).ok()
+        })
+        .detach();
+    }
+
+    fn take_photo(&mut self, photo: FileRef, cx: &mut Context<Self>) {
+        let ending = photo.name.rsplit_once('.').map(|(_, ending)| ending);
+        let fits = |one: &&str| ending.is_some_and(|ending| ending.eq_ignore_ascii_case(one));
+        if self.saving || !PHOTO_ENDINGS.iter().any(fits) {
+            return;
+        }
+        self.uploads.update(cx, |uploads, cx| {
+            if let Some(old) = &self.photo {
+                uploads.stop(old);
+            }
+            uploads.start(&photo, cx);
+        });
+        self.photo = Some(photo);
+        self.refused.clear();
+        cx.notify();
+    }
+
+    /// The workspace has the photo, or could not take it.
+    fn photo_came(&mut self, event: &UploadEvent, cx: &mut Context<Self>) {
+        let (UploadEvent::Arrived(from, _) | UploadEvent::Failed(from)) = event;
+        let mine = self.photo.as_ref().and_then(|photo| photo.path.as_ref());
+        if mine != Some(from) {
+            return;
+        }
+        match event {
+            UploadEvent::Arrived(_, photo) => {
+                self.photo = Some(photo.clone());
+                if self.waits_for_photo {
+                    self.send(cx);
+                }
+            }
+            UploadEvent::Failed(_) => {
+                self.photo = None;
+                self.refused = vec![Refusal::new(DID_NOT_WORK)];
+                (self.saving, self.waits_for_photo) = (false, false);
+            }
+        }
         cx.notify();
     }
 }
@@ -374,6 +461,11 @@ impl ProfileView {
                 })
                 .child(field)
         };
+        let chosen = self.photo.as_ref().or(self.old_photo());
+        let choose = cx.listener(|this, _, _, cx| this.choose_photo(cx));
+        let photo = FileField::new("profile-photo", choose)
+            .empty("No photo yet")
+            .name(chosen.map(|photo| photo.name.clone()));
         [
             form_section(true, cx)
                 .child(
@@ -381,7 +473,8 @@ impl ProfileView {
                         .child(form.name.clone())
                         .children(in_review),
                 )
-                .child(FormCell::new("Category").child(form.category.clone())),
+                .child(FormCell::new("Category").child(form.category.clone()))
+                .child(FormCell::new("Photo").child(photo)),
             form_section(false, cx)
                 .child(
                     FormCell::new("About")
