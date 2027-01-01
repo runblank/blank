@@ -53,6 +53,13 @@ impl Shape {
         }
     }
 
+    /// Shows a line without letting it be changed.
+    pub fn set_disabled(&self, disabled: bool, cx: &mut App) {
+        if let Self::Line(line) = self {
+            line.update(cx, |line, cx| line.set_disabled(disabled, cx));
+        }
+    }
+
     pub fn draw(&self) -> AnyElement {
         match self {
             Self::Line(line) => line.clone().into_any_element(),

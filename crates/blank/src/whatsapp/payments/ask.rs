@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Part, PaymentAccount, PaymentAccounts, WhatsAppNews},
+    whatsapp::{Part, PaymentAccount, PaymentAccounts, ProductLine, WhatsAppNews},
 };
 use blank_ui::{PickChoice, whatsapp::Said};
 use blank_whatsapp::{BY_UPI, Content};
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, IntoElement, Render, SharedString,
-    Subscription, Task, Window,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render,
+    SharedString, Subscription, Task, Window, prelude::*,
 };
 
 use super::{
@@ -20,6 +20,12 @@ use super::{
 };
 use crate::whatsapp::{
     Frame, PlaceView,
+    catalog::{
+        picker::{Many, ProductPicker, ProductsChosen},
+        picture::{pictures_here, product_files},
+        read_products::read_products,
+    },
+    chats::Files,
     parts::{FormFieldEvent, Mistakes, Notice, ask, phone, when::unix_now},
     write::{fields::Shape, say::Sent},
 };
@@ -27,10 +33,14 @@ use crate::whatsapp::{
 /// How wide the window is.
 const WIDTH: f32 = 860.0;
 
+/// How large the largest picture of a product is here.
+const PICTURE: f32 = 48.0;
+
 /// What is being read for the window.
 #[derive(Default)]
 struct Reading {
     accounts: Option<Task<()>>,
+    products: Option<Task<()>>,
 }
 
 /// The window that asks one person for a payment.
@@ -42,9 +52,12 @@ pub struct AskForPayment {
     pub(super) fields: BTreeMap<String, (Shape, Subscription)>,
     /// They need a window, so they are made when it is first drawn.
     pub(super) picks: Option<Picks>,
+    pub(super) picker: Option<(Entity<ProductPicker>, Subscription)>,
+    pub(super) pictures: Entity<Files>,
     /// The accounts that take payments. Missing until they are read.
     accounts: Option<Vec<PaymentAccount>>,
     reading: Reading,
+    _pictures: Subscription,
 }
 
 impl EventEmitter<Sent> for AskForPayment {}
@@ -58,14 +71,19 @@ impl AskForPayment {
         frame: Frame,
         cx: &mut Context<Self>,
     ) -> Self {
+        let pictures = product_files(&frame, PICTURE, PICTURE, cx);
+        let drawn = cx.observe(&pictures, |_, _, cx| cx.notify());
         let mut this = Self {
             out: Outgoing::new(frame, cx.focus_handle()),
             asked: Asked::new(ordered.is_some()),
             mistakes: Mistakes::default(),
             fields: BTreeMap::new(),
             picks: None,
+            picker: None,
+            pictures,
             accounts: None,
             reading: Reading::default(),
+            _pictures: drawn,
         };
         // What is too much for the account comes from the amounts, not from this field.
         this.mistakes.reached(THROUGH);
@@ -163,13 +181,56 @@ impl AskForPayment {
     fn fill_again(&mut self, cx: &mut Context<Self>) {
         let asked = &mut self.asked;
         self.fields.retain(|at, (shape, _)| {
+            let fixed = asked.is_fixed(at);
             let words = asked.words(at);
             if let Some(words) = &words {
                 shape.set_text(words, cx);
+                shape.set_disabled(fixed, cx);
             }
             words.is_some()
         });
         self.changed(cx);
+    }
+
+    /// Opens the catalog under the button, which is `under` high, or closes it.
+    pub(super) fn choose_products(
+        &mut self,
+        under: f32,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (picker, _) = self.picker.get_or_insert_with(|| {
+            let (frame, files) = (self.out.frame.clone(), self.pictures.clone());
+            let picker = cx.new(|cx| ProductPicker::new(frame, files, under, window, cx));
+            let heard = cx.subscribe(&picker, |this, _, event: &ProductsChosen, cx| {
+                this.asked.choose(&event.0);
+                this.read_stock(cx);
+                this.fill_again(cx);
+            });
+            (picker, heard)
+        });
+        let chosen = self.asked.products().cloned().collect();
+        let many = Many {
+            least: 1,
+            most: None,
+        };
+        picker.update(cx, |picker, cx| {
+            picker.toggle(chosen, Some(many), click, window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Finds out how many there are of the products in the order.
+    fn read_stock(&mut self, cx: &mut Context<Self>) {
+        let codes = self.asked.products().map(|product| product.code.clone());
+        let codes = codes.collect();
+        let came = |this: &mut Self, now: Vec<ProductLine>, cx: &mut Context<Self>| {
+            this.asked.take_stock(&now);
+            this.changed(cx);
+        };
+        let frame = &self.out.frame;
+        self.reading.products = read_products(frame, codes, cx, came);
     }
 
     pub(super) fn add_item(&mut self, cx: &mut Context<Self>) {
@@ -246,8 +307,15 @@ impl Render for AskForPayment {
         let notice = self.not_connected().map(IntoElement::into_any_element);
         let mut form: Vec<AnyElement> = notice.into_iter().collect();
         form.extend(self.form(window, cx));
+        let pictures = pictures_here(&self.pictures, self.asked.products(), cx);
         let says = Said::from(Content::Payment(Box::new(self.asked.payment(unix_now()))));
-        let phone = phone("payment-phone", self.out.business()).says([says]);
+        let phone = phone("payment-phone", self.out.business())
+            .pictures(move |file| {
+                let mut pictures = pictures.iter();
+                let found = pictures.find(|(other, _)| other == file);
+                found.map(|(_, picture)| picture.clone())
+            })
+            .says([says]);
         let send = self.out.send_button(self.is_ready());
         let send = send.on_click(cx.listener(|this, _, _, cx| this.send(cx)));
         let title = "Ask for a payment";

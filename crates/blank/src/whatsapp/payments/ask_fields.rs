@@ -3,7 +3,7 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, PickChoice, PickList, PickListEvent, PickListSize, Segmented, SegmentedEvent,
-    TextInput, icons,
+    TextInput, icons, sizes::CONTROL_HEIGHT,
 };
 use blank_whatsapp::{
     PayButton,
@@ -20,9 +20,10 @@ use gpui::{
 use super::{
     CURRENCY,
     ask::AskForPayment,
-    asked::{Asked, LONGEST_ADDRESS, PAY_WITHIN},
+    asked::{Asked, Item, LONGEST_ADDRESS, PAY_WITHIN},
 };
 use crate::whatsapp::{
+    catalog::picture::row_picture,
     parts::{FormArea, FormCell, FormText, amount::sign},
     write::{
         fields::{MESSAGE_HEIGHT, Shape},
@@ -169,9 +170,11 @@ impl AskForPayment {
     ) -> AnyElement {
         if !self.fields.contains_key(at) {
             let words = self.asked.words(at).cloned().unwrap_or_default();
+            let fixed = self.asked.is_fixed(at);
             let line = cx.new(|cx| {
                 let mut line = look.make(window, cx);
                 line.set_text(&words, cx);
+                line.set_disabled(fixed, cx);
                 line
             });
             let name = at.to_string();
@@ -214,13 +217,21 @@ impl AskForPayment {
         FormCell::new("Message").close().child(area)
     }
 
-    /// One thing that is sold: its name, how many, what one costs, and the cross that takes it
-    /// away.
-    fn item(&mut self, place: usize, window: &mut Window, cx: &mut Context<Self>) -> FormCell {
+    /// One thing that is sold: its picture, its name, how many, what one costs, and the cross
+    /// that takes it away.
+    fn item(
+        &mut self,
+        place: usize,
+        item: &Item,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let at = |what: &str| format!("items.{place}.{what}");
         let name = self.line(&at("name"), Look::Short(LONGEST_ITEM), window, cx);
         let quantity = self.line(&at("quantity"), Look::Short(4), window, cx);
         let price = self.line(&at("price"), Look::Amount(""), window, cx);
+        let product = item.product.as_ref();
+        let picture = product.and_then(|product| product.picture.as_ref());
         let remove = Button::new(format!("remove-item-{place}"), "")
             .quiet()
             .soft()
@@ -237,16 +248,37 @@ impl AskForPayment {
             .child(div().flex_none().w(px(28.0)).ml(px(-8.0)).child(remove));
         let mut mistakes = self.mistakes.at(&at("name"));
         mistakes.extend(self.mistakes.at(&format!("items.{place}")));
-        FormCell::new("").mistakes(mistakes).child(row)
+        let cell = FormCell::new("").mistakes(mistakes).child(row);
+        let picture = row_picture(&self.pictures, picture, cx);
+        let picture = div().flex_none().mt(px(1.0)).child(picture);
+        div()
+            .flex()
+            .gap(px(8.0))
+            .child(picture)
+            .child(div().flex_1().min_w_0().child(cell))
     }
 
-    /// Everything that is sold, and the button that adds to it.
+    /// Everything that is sold, and the buttons that add to it.
     fn items(&mut self, window: &mut Window, cx: &mut Context<Self>) -> FormCell {
-        let rows = 0..self.asked.items.len();
-        let rows: Vec<FormCell> = rows.map(|place| self.item(place, window, cx)).collect();
+        let items = self.asked.items.clone();
+        let items = items.iter().enumerate();
+        let rows: Vec<Div> = items
+            .map(|(place, item)| self.item(place, item, window, cx))
+            .collect();
+        let product = more_button("product", "Add product", false, cx).on_click(cx.listener(
+            |this, click, window, cx| {
+                this.choose_products(CONTROL_HEIGHT, click, window, cx);
+            },
+        ));
+        let picker = self.picker.as_ref().map(|(picker, _)| picker.clone());
         let other = more_button("something", "Add something else", false, cx)
             .on_click(cx.listener(|this, _, _, cx| this.add_item(cx)));
-        let more = div().flex().gap(px(6.0)).ml(px(-8.0)).child(other);
+        let more = div()
+            .flex()
+            .gap(px(6.0))
+            .ml(px(-8.0))
+            .child(div().relative().child(product).children(picker))
+            .child(other);
         let all = div().flex().flex_col().gap(px(6.0));
         let all = all.children(rows).child(more);
         FormCell::new("Products").close().child(all)

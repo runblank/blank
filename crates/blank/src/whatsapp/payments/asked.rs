@@ -1,13 +1,14 @@
 //! What somebody writes down to ask for a payment: the order, its sums and where it goes.
 
+use blank_protocol::whatsapp::ProductLine;
 use blank_whatsapp::{
     AskForPayment, AskedItem, DeliverTo, Delivery, Extra, Money, OrderItem, PayButton, Payment,
-    Refusal,
-    rules::selling::{MOST_BY_UPI, above_upi, check_payment, pay_within},
+    Product, Refusal,
+    rules::selling::{MOST_BY_UPI, above_upi, check_payment, in_stock, pay_within},
 };
 
 use super::CURRENCY;
-use crate::whatsapp::parts::amount::units;
+use crate::whatsapp::parts::amount::{in_field, units};
 
 /// How long an order can be paid.
 pub const PAY_WITHIN: [&str; 5] = ["No limit", "1 hour", "1 day", "3 days", "7 days"];
@@ -37,6 +38,10 @@ pub struct Asked {
 /// One line of it.
 #[derive(Clone, Default)]
 pub struct Item {
+    /// The product of the catalog it is, when it is one.
+    pub product: Option<Product>,
+    /// How many of it are in stock, where the list says so.
+    pub left: Option<i64>,
     pub name: String,
     pub quantity: String,
     /// What one costs.
@@ -50,6 +55,20 @@ impl Item {
             quantity: "1".to_string(),
             ..Self::default()
         }
+    }
+
+    /// One of a product.
+    pub fn of(product: Product) -> Self {
+        Self {
+            name: product.name.clone(),
+            price: product.price.as_ref().map(in_field).unwrap_or_default(),
+            product: Some(product),
+            ..Self::other()
+        }
+    }
+
+    fn code(&self) -> Option<&str> {
+        self.product.as_ref().map(|product| product.code.as_str())
     }
 }
 
@@ -73,6 +92,33 @@ impl Asked {
             deliver_to: DeliverTo::default(),
             button: PayButton::default(),
             footer: String::new(),
+        }
+    }
+
+    /// The products in it.
+    pub fn products(&self) -> impl Iterator<Item = &Product> {
+        self.items.iter().filter_map(|item| item.product.as_ref())
+    }
+
+    /// Takes the chosen products. Those that were there stay as they are, and so does what
+    /// isn't in the catalog.
+    pub fn choose(&mut self, products: &[Product]) {
+        let old = std::mem::take(&mut self.items);
+        let same = |product: &Product| {
+            let here = old.iter().find(|item| item.code() == Some(&product.code));
+            here.cloned().unwrap_or_else(|| Item::of(product.clone()))
+        };
+        self.items = products.iter().map(same).collect();
+        let others = old.into_iter();
+        let others = others.filter(|item| item.product.is_none() && !item.name.trim().is_empty());
+        self.items.extend(others);
+    }
+
+    /// Takes how many there are of each product.
+    pub fn take_stock(&mut self, now: &[ProductLine]) {
+        for item in &mut self.items {
+            let now = now.iter().find(|now| item.code() == Some(&now.code));
+            item.left = now.map_or(item.left, |now| now.in_stock);
         }
     }
 
@@ -104,13 +150,21 @@ impl Asked {
         })
     }
 
+    /// The words of this field come from the catalog, so nobody can write others.
+    pub fn is_fixed(&self, at: &str) -> bool {
+        let place = at.strip_prefix("items.");
+        let place = place.and_then(|at| at.strip_suffix(".name")?.parse::<usize>().ok());
+        let item = place.and_then(|place| self.items.get(place));
+        item.is_some_and(|item| item.product.is_some())
+    }
+
     /// What goes to the function, for the chat with this id.
     pub fn filled(&self, chat: &str) -> AskForPayment {
         let items = self.items.iter().map(|item| AskedItem {
             name: item.name.trim().to_string(),
             quantity: quantity(&item.quantity),
             price: amount(&item.price),
-            code: None,
+            code: item.code().map(str::to_string),
         });
         let to = &self.deliver_to;
         let to = DeliverTo {
@@ -147,6 +201,12 @@ impl Asked {
     /// Everything wrong with it. `to_upi` says that the money goes to a UPI ID.
     pub fn mistakes(&self, to_upi: bool) -> Vec<Refusal> {
         let mut wrong = check_payment(&self.filled(""), CURRENCY);
+        for (place, item) in self.items.iter().enumerate() {
+            let wants = item.quantity.trim().parse::<i64>().unwrap_or_default();
+            if let Some(left) = item.left.filter(|left| wants > *left) {
+                wrong.push(in_stock(place, left));
+            }
+        }
         let total = self.total().map_or(0, |total| total.amount);
         if to_upi && total > MOST_BY_UPI {
             wrong.push(above_upi());
@@ -166,12 +226,13 @@ impl Asked {
         let filled = self.filled("");
         let none_wrong = |units: f64| if units.is_nan() { 0.0 } else { units };
         let price = |units: f64| Money::near(none_wrong(units), CURRENCY);
-        let items = filled.items.iter().map(|filled| OrderItem {
-            code: None,
+        let items = self.items.iter().zip(&filled.items);
+        let items = items.map(|(item, filled)| OrderItem {
+            code: filled.code.clone(),
             name: filled.name.clone(),
             quantity: none_wrong(filled.quantity) as u32,
             price: price(filled.price).unwrap_or_else(|| rupees(0)),
-            picture: None,
+            picture: item.product.as_ref().and_then(|it| it.picture.clone()),
         });
         let sums = filled.sums(CURRENCY).unwrap_or_default();
         let limit = pay_within(&self.pay_within).ok().flatten();
