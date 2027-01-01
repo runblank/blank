@@ -5,7 +5,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use crate::days::{Day, MONTH_NAMES, days_from_civil};
 
 /// A day of the local calendar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LocalDay {
     /// The year.
     pub year: i32,
