@@ -42,6 +42,10 @@ pub struct FlowFound {
     /// Why Meta slowed it down or stopped it, in Meta's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// It was made elsewhere with more in it than Blank knows, so it can be sent and not
+    /// changed.
+    #[serde(default)]
+    pub fixed: bool,
     pub sent: u64,
     pub answered: u64,
     pub edited_at: i64,

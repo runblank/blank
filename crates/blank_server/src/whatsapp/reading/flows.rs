@@ -7,10 +7,10 @@ use blank_protocol::{
         FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, FlowState, ListOf, Listed, SavedRow,
     },
 };
-use blank_whatsapp::{Flow, FlowPartKind, FlowScreen};
 use serde::Deserialize;
 
 use super::{failed, find, list_called, listed, whole};
+use crate::whatsapp::flows::flow as flow_of;
 
 /// A part of the list of flows.
 pub(in crate::whatsapp) async fn list(
@@ -19,7 +19,7 @@ pub(in crate::whatsapp) async fn list(
 ) -> Result<Listed<FlowLine>, Failure> {
     let part = db.whatsapp_list::<WhatsAppFlow>((), find(asked));
     Ok(listed(part.await.map_err(failed)?, |flow| FlowLine {
-        questions: questions(&screens(&flow)),
+        questions: flow_of(&flow).questions().count() as u32,
         state: state(&flow.state),
         name: flow.name,
         answers_go_to: flow.answers_go_to,
@@ -27,29 +27,6 @@ pub(in crate::whatsapp) async fn list(
         answered: whole(flow.answered),
         edited_at: flow.edited_at,
     }))
-}
-
-fn screens(flow: &WhatsAppFlow) -> Vec<FlowScreen> {
-    let screens = flow.screens.iter();
-    screens
-        .filter_map(|screen| FlowScreen::deserialize(screen).ok())
-        .collect()
-}
-
-/// How many of the parts ask something.
-fn questions(screens: &[FlowScreen]) -> u32 {
-    let parts = screens.iter().flat_map(|screen| &screen.parts);
-    let asks = parts.filter(|part| {
-        !matches!(
-            part.kind,
-            FlowPartKind::LargeHeading
-                | FlowPartKind::SmallHeading
-                | FlowPartKind::Body
-                | FlowPartKind::Caption
-                | FlowPartKind::Image
-        )
-    });
-    asks.count() as u32
 }
 
 fn state(state: &str) -> FlowState {
@@ -75,13 +52,8 @@ pub(in crate::whatsapp) async fn one(
         sent: whole(flow.sent),
         answered: whole(flow.answered),
         edited_at: flow.edited_at,
-        flow: Flow {
-            screens: screens(&flow),
-            name: flow.name,
-            answers_go_to: flow.answers_go_to,
-            text: flow.text,
-            label: flow.button,
-        },
+        fixed: flow.fixed,
+        flow: flow_of(&flow),
     }))
 }
 

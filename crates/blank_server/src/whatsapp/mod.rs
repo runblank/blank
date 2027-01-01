@@ -31,6 +31,7 @@ mod door;
 pub(crate) mod events;
 pub(crate) mod fetch;
 mod files;
+mod flows;
 mod functions;
 mod key;
 pub(crate) mod library;
@@ -55,7 +56,7 @@ mod uploads;
 mod voice;
 
 use functions::{By, Step, Work};
-use reading::{chats, flows, groups, numbers, selling, standing};
+use reading::{chats, groups, numbers, selling, standing};
 
 /// What the server keeps for WhatsApp while it runs.
 pub(crate) struct WhatsApp {
@@ -268,13 +269,17 @@ pub(crate) async fn answer(
             .await
         }
         call::WhatsAppFlows::NAME => {
-            reply::<call::WhatsAppFlows, _>(params, |asked| flows::list(db, asked)).await
+            reply::<call::WhatsAppFlows, _>(params, |asked| reading::flows::list(db, asked)).await
         }
         call::WhatsAppFlow::NAME => {
-            reply::<call::WhatsAppFlow, _>(params, |asked| flows::one(db, asked.name)).await
+            reply::<call::WhatsAppFlow, _>(params, |asked| reading::flows::one(db, asked.name))
+                .await
         }
         call::WhatsAppFlowAnswers::NAME => {
-            reply::<call::WhatsAppFlowAnswers, _>(params, |asked| flows::answers(db, asked)).await
+            reply::<call::WhatsAppFlowAnswers, _>(params, |asked| {
+                reading::flows::answers(db, asked)
+            })
+            .await
         }
         call::WhatsAppCampaigns::NAME => {
             templates::figures::opened(shared);
