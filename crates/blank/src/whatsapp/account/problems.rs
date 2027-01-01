@@ -12,8 +12,8 @@ use crate::whatsapp::{
 /// What a notice says, with the sign of something that passes by itself and what helps.
 type Said = (String, NoticeSign, Option<Help>);
 
-/// Whether the page of the account says this. What stops every message stands on the page with
-/// the numbers and in the chats, and a disconnected number says so in its own row.
+/// Whether the page of the account says this. What stops messages until a day stands on the page
+/// with the numbers and in the chats, and a disconnected number says so in its own row.
 pub fn belongs_here(problem: &Problem) -> bool {
     said(problem).is_some()
 }
@@ -35,6 +35,13 @@ pub(super) fn notices(problems: &[Problem], frame: &Frame) -> Vec<AnyElement> {
 fn said(problem: &Problem) -> Option<Said> {
     let alert = NoticeSign::Alert;
     Some(match problem {
+        Problem::Locked { at } => {
+            let day = When::at(*at).full_date();
+            let words = format!(
+                "Meta locked your account on {day}. You can't send anything until Meta unlocks it."
+            );
+            (words, alert, Some(Help::Account))
+        }
         Problem::NoCard | Problem::MoneyUsedUp | Problem::CardFailed { .. } => {
             let trouble = Trouble::unpaid(problem)?;
             (trouble.words, alert, trouble.help)

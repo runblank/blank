@@ -39,6 +39,8 @@ pub enum Help {
     Pay,
     /// See the names of the numbers at Meta.
     Names,
+    /// See how the account stands at Meta.
+    Account,
 }
 
 impl Help {
@@ -50,7 +52,7 @@ impl Help {
             Self::AddCard => "Add a card at Meta",
             Self::AddMoney => "Add money at Meta",
             Self::Verify => "Verify with Meta",
-            Self::Pay | Self::Names => "Open Meta",
+            Self::Pay | Self::Names | Self::Account => "Open Meta",
         }
     }
 
@@ -64,7 +66,7 @@ impl Help {
     /// Opens what helps: a page of Meta's in the browser, or the way to connect.
     pub fn open(&self, frame: &Frame, cx: &mut App) {
         match self {
-            Self::Review => cx.open_url(REVIEW_PAGE),
+            Self::Review | Self::Account => cx.open_url(REVIEW_PAGE),
             Self::ReviewAccount => ask_for_review(None, frame, cx),
             Self::AddCard | Self::AddMoney | Self::Pay => cx.open_url(BILLING_PAGE),
             Self::Verify => cx.open_url(SECURITY_PAGE),
