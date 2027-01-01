@@ -58,7 +58,7 @@ pub use kinds::{
 };
 pub use language::{LANGUAGES, language_called, language_code};
 pub use message::Content;
-pub use money::Money;
+pub use money::{Money, decimals};
 pub use news::{GroupNews, SystemNews};
 pub use offers::{
     Chooses, ChosenStands, ChosenTemplate, OthersReach, PRICE_COUNTRIES, Turns, WebsiteDay,

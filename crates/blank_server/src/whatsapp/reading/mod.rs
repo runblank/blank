@@ -9,7 +9,7 @@ use blank_protocol::{
     Failure, Values, code,
     whatsapp::{ListName, ListOf, Listed, MOST_ROWS, Quality, Reason, ValuesOf, WhyNot},
 };
-use blank_whatsapp::{FileRef, Money};
+use blank_whatsapp::{FileRef, Money, decimals};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -93,12 +93,7 @@ pub(super) fn ten_thousandths(cost: &Money) -> i64 {
 
 /// The smallest unit of a currency, in ten-thousandths of the whole one.
 fn smallest_unit(currency: &str) -> i64 {
-    match currency {
-        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
-        | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 10_000,
-        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 10,
-        _ => 100,
-    }
+    10_i64.pow(4 - decimals(currency))
 }
 
 /// The owner's list with this name or id, as its id and its name.

@@ -13,30 +13,37 @@ pub struct Money {
     pub currency: String,
 }
 
-/// How one currency is written: its code, its sign, and how many digits follow the point.
-const CURRENCIES: [(&str, &str, u32); 12] = [
-    ("AUD", "A$", 2),
-    ("BRL", "R$", 2),
-    ("CAD", "CA$", 2),
-    ("EUR", "€", 2),
-    ("GBP", "£", 2),
-    ("IDR", "Rp", 2),
-    ("INR", "₹", 2),
-    ("JPY", "¥", 0),
-    ("KRW", "₩", 0),
-    ("MXN", "MX$", 2),
-    ("NGN", "₦", 2),
-    ("USD", "$", 2),
+/// The currencies with a sign of their own.
+const SIGNS: [(&str, &str); 12] = [
+    ("AUD", "A$"),
+    ("BRL", "R$"),
+    ("CAD", "CA$"),
+    ("EUR", "€"),
+    ("GBP", "£"),
+    ("IDR", "Rp"),
+    ("INR", "₹"),
+    ("JPY", "¥"),
+    ("KRW", "₩"),
+    ("MXN", "MX$"),
+    ("NGN", "₦"),
+    ("USD", "$"),
 ];
 
-fn known(code: &str) -> Option<&'static (&'static str, &'static str, u32)> {
-    CURRENCIES
+fn sign(code: &str) -> Option<&'static str> {
+    let known = SIGNS
         .iter()
-        .find(|(known, ..)| known.eq_ignore_ascii_case(code))
+        .find(|(known, _)| known.eq_ignore_ascii_case(code));
+    known.map(|(_, sign)| *sign)
 }
 
-fn decimals(code: &str) -> u32 {
-    known(code).map_or(2, |(.., decimals)| *decimals)
+/// How many digits of a currency follow the point.
+pub fn decimals(code: &str) -> u32 {
+    match code.to_ascii_uppercase().as_str() {
+        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
+        | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
+        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
+        _ => 2,
+    }
 }
 
 /// As a sentence says it: `₹18,400`, or `₹0.86` when it isn't a whole amount. A currency without
@@ -62,7 +69,7 @@ impl Money {
 
     /// Reads what somebody typed, such as `18,400` or `₹0.95`. An empty field is no amount.
     pub fn read(typed: &str, currency: &str) -> Option<Money> {
-        let sign = known(currency).map_or("", |(_, sign, _)| *sign);
+        let sign = sign(currency).unwrap_or_default();
         let typed = typed.trim();
         let digits: String = typed
             .strip_prefix(sign)
@@ -85,10 +92,9 @@ impl Money {
     }
 
     fn written(&self, always_decimals: bool) -> String {
-        let known = known(&self.currency);
-        let sign = known.map_or_else(
+        let sign = sign(&self.currency).map_or_else(
             || format!("{} ", self.currency.to_ascii_uppercase()),
-            |(_, sign, _)| sign.to_string(),
+            str::to_string,
         );
         let decimals = decimals(&self.currency);
         let (amount, unit) = (self.amount.unsigned_abs(), 10_u64.pow(decimals));
@@ -139,6 +145,7 @@ mod tests {
         assert_eq!(written(123_456_750, "USD"), "$1,234,567.50");
         assert_eq!(written(1_500, "JPY"), "¥1,500");
         assert_eq!(written(1_250, "CHF"), "CHF 12.50");
+        assert_eq!(written(1_250, "CLP"), "CLP 1,250");
         let one = Money {
             amount: 100,
             currency: "INR".to_string(),
