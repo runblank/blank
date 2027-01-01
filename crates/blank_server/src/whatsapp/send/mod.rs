@@ -21,6 +21,7 @@ mod draft;
 mod maps;
 mod message;
 mod people;
+mod person;
 mod products;
 mod put;
 mod stands;
@@ -33,6 +34,7 @@ mod why;
 pub(super) use again::send_again;
 use ask::Going;
 pub(super) use message::send_message;
+pub(super) use person::change_person;
 pub(super) use put::Sent;
 pub(super) use template::send_template;
 pub(super) use typing::{Typing, typing};
@@ -111,10 +113,20 @@ pub(super) async fn post(
     post_to(shared, number, "messages", body).await
 }
 
-/// Asks Meta for one of the things a number can do, such as `messages`.
+/// Hands Meta something for one of the things a number can do, such as `messages`.
 async fn post_to(
     shared: &Shared,
     number: &WhatsAppNumber,
+    what: &str,
+    body: &Value,
+) -> Result<Value, MetaError> {
+    ask_number(shared, number, Method::POST, what, body).await
+}
+
+async fn ask_number(
+    shared: &Shared,
+    number: &WhatsAppNumber,
+    method: Method,
     what: &str,
     body: &Value,
 ) -> Result<Value, MetaError> {
@@ -122,7 +134,7 @@ async fn post_to(
         return Err(MetaError::NoKey);
     };
     Meta::of(shared, account)?
-        .ask(Method::POST, &format!("{number}/{what}"), body)
+        .ask(method, &format!("{number}/{what}"), body)
         .await
 }
 

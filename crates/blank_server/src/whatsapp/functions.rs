@@ -94,6 +94,7 @@ functions! {
     blank_whatsapp::SendTemplate => super::send::send_template,
     blank_whatsapp::SendAgain => super::send::send_again,
     blank_whatsapp::MarkMessage => super::mark::mark_message,
+    blank_whatsapp::ChangePerson => super::send::change_person,
     blank_whatsapp::SaveNumber => super::save_number::save_number,
     blank_whatsapp::SaveTemplate => super::templates::save::save_template,
 }

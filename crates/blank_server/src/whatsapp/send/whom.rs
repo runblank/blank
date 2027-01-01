@@ -59,9 +59,7 @@ impl Whom {
             .and_then(|chat| Some((number(&chat)?, chat)))
             .map(|(number, chat)| (chat, number))
         else {
-            return Err(vec![
-                Refusal::at("to", "There is no chat with this id.").next(NAMES),
-            ]);
+            return Err(vec![no_chat("to").next(NAMES)]);
         };
         let group = match chat.is_group {
             true => {
@@ -164,6 +162,10 @@ fn the_one(to: &str, found: Vec<WhatsAppChat>) -> Result<Option<WhatsAppChat>, V
         return Err(vec![Refusal::at("to", why).next(NAMES)]);
     }
     Ok(found.into_iter().next())
+}
+
+pub(super) fn no_chat(at: &str) -> Refusal {
+    Refusal::at(at, "There is no chat with this id.")
 }
 
 fn which_number(numbers: &[WhatsAppNumber]) -> Refusal {
