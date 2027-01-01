@@ -25,6 +25,8 @@ use crate::whatsapp::{CampaignStart, Frame, Place, PlaceView};
 /// All campaigns.
 pub struct CampaignsView {
     frame: Frame,
+    /// The tab that was asked for last.
+    tab: CampaignTab,
     /// The campaign whose panel stands beside the list.
     beside: Option<String>,
     /// It needs a window, so it is made when it is first drawn.
@@ -37,11 +39,12 @@ pub struct CampaignsView {
 }
 
 impl CampaignsView {
-    pub fn new(frame: Frame, cx: &mut Context<Self>) -> Self {
+    pub fn new(place: &Place, frame: Frame, cx: &mut Context<Self>) -> Self {
         let store = frame.store();
         let standing = store.map(|store| cx.observe(store, |this, _, cx| this.meet_standing(cx)));
         let mut this = Self {
             frame,
+            tab: tab_of(place),
             beside: None,
             list: None,
             stopped_until: None,
@@ -59,10 +62,21 @@ impl CampaignsView {
         }
         let (frame, beside) = (self.frame.clone(), self.beside.clone());
         let list = cx.new(|cx| CampaignList::new(frame, beside, window, cx));
+        if self.tab != CampaignTab::All {
+            list.update(cx, |list, cx| list.show_tab(self.tab, cx));
+        }
         // The keys go through the rows from the start.
         window.focus(&list.focus_handle(cx), cx);
         self.list = Some(list.clone());
         list
+    }
+}
+
+/// Which campaigns a place is about.
+fn tab_of(place: &Place) -> CampaignTab {
+    match place {
+        Place::CampaignsIn(tab) => *tab,
+        _ => CampaignTab::All,
     }
 }
 
@@ -84,9 +98,10 @@ impl PlaceView for CampaignsView {
     }
 
     /// The tab of the title row shows every campaign again.
-    fn go(&mut self, _place: &Place, cx: &mut Context<Self>) {
+    fn go(&mut self, place: &Place, cx: &mut Context<Self>) {
+        self.tab = tab_of(place);
         if let Some(list) = &self.list {
-            list.update(cx, |list, cx| list.show_tab(CampaignTab::All, cx));
+            list.update(cx, |list, cx| list.show_tab(self.tab, cx));
         }
     }
 

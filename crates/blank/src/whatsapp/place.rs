@@ -2,6 +2,7 @@
 
 use std::mem::discriminant;
 
+use blank_protocol::whatsapp::CampaignTab;
 use gpui::SharedString;
 
 /// One tab of the title row, in the order the row shows them.
@@ -221,6 +222,8 @@ pub enum Place {
     Templates,
     Flows,
     Campaigns,
+    /// The campaigns of one kind, such as the drafts.
+    CampaignsIn(CampaignTab),
     Links {
         part: LinksPart,
     },
@@ -400,7 +403,7 @@ impl Place {
             Self::Calls => Kind::Tab(Tab::Calls),
             Self::Templates => Kind::Tab(Tab::Templates),
             Self::Flows => Kind::Tab(Tab::Flows),
-            Self::Campaigns => Kind::Tab(Tab::Campaigns),
+            Self::Campaigns | Self::CampaignsIn(_) => Kind::Tab(Tab::Campaigns),
             Self::Links { .. } => Kind::Tab(Tab::Links),
             Self::Catalog => Kind::Tab(Tab::Catalog),
             Self::Insights { .. } => Kind::Tab(Tab::Insights),
@@ -464,7 +467,10 @@ impl Place {
     /// Whether the same view shows both, such as two chats.
     pub(super) fn shares_view(&self, other: &Self) -> bool {
         let is_chat = |place: &Self| matches!(place, Self::Chats { .. } | Self::ChatWith(_));
-        discriminant(self) == discriminant(other) || is_chat(self) && is_chat(other)
+        let campaigns = |place: &Self| matches!(place, Self::Campaigns | Self::CampaignsIn(_));
+        discriminant(self) == discriminant(other)
+            || is_chat(self) && is_chat(other)
+            || campaigns(self) && campaigns(other)
     }
 
     /// The tab or page a side panel stands beside.
@@ -582,6 +588,7 @@ impl Place {
             | Self::Templates
             | Self::Flows
             | Self::Campaigns
+            | Self::CampaignsIn(_)
             | Self::Links { .. }
             | Self::Catalog
             | Self::Insights { .. } => match self.kind() {

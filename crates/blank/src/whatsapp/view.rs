@@ -269,6 +269,11 @@ impl WhatsAppView {
         let under = self.trail.last_mut().or(self.tab.as_mut());
         match under {
             Some(under) if under.place == beside => {}
+            // The panel of a campaign stands beside each of its tabs.
+            Some(Opened {
+                place: Place::CampaignsIn(_),
+                ..
+            }) if beside == Place::Campaigns => {}
             Some(under) if under.place.shares_view(&beside) => {
                 under.view.go(&beside, cx);
                 under.place = beside;

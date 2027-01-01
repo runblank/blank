@@ -59,7 +59,9 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
         Place::CompareTemplates { first, second } => Rc::new(cx.new(|cx| {
             template_kinds::compare::CompareTemplates::new(first.clone(), second.clone(), frame, cx)
         })),
-        Place::Campaigns => Rc::new(cx.new(|cx| campaigns::CampaignsView::new(frame, cx))),
+        Place::Campaigns | Place::CampaignsIn(_) => {
+            Rc::new(cx.new(|cx| campaigns::CampaignsView::new(place, frame, cx)))
+        }
         Place::Campaign { campaign } => {
             Rc::new(cx.new(|cx| campaigns::panel::CampaignPanel::new(campaign.clone(), frame, cx)))
         }
