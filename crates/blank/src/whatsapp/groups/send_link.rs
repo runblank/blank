@@ -6,17 +6,25 @@ use blank_protocol::{
 };
 use blank_theme::ActiveTheme;
 use blank_ui::Button;
-use blank_whatsapp::rules::groups::MOST_PEOPLE;
+use blank_whatsapp::{Content, FileRef, group_link_text, rules::groups::MOST_PEOPLE};
 use gpui::{
     App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement, Render,
     Subscription, Task, Window, div, prelude::*, px,
 };
 
-use super::link_people::{LinkPeople, PickedOthers};
+use super::{
+    group_fields::invite_phone,
+    link_people::{LinkPeople, PickedOthers},
+};
 use crate::whatsapp::{
     Frame, PlaceView,
+    chats::Files,
+    links::one::read_shown_name,
     parts::{Dialog, amount::count, ask},
 };
+
+/// How wide the picture of the group is on the phone.
+const PICTURE: f32 = 36.0;
 
 /// The window that chooses who gets the link.
 pub struct SendGroupLink {
@@ -25,20 +33,32 @@ pub struct SendGroupLink {
     frame: Frame,
     focus: FocusHandle,
     group: Option<Group>,
+    /// The name customers see above the chat.
+    business: String,
     /// It needs a window, so it is made when it is first drawn.
     people: Option<(Entity<LinkPeople>, Subscription)>,
+    /// Where the photo of the group comes from.
+    files: Entity<Files>,
     reading: Option<Task<()>>,
+    reading_name: Option<Task<()>>,
+    _heard: Subscription,
 }
 
 impl SendGroupLink {
     pub fn new(group: String, frame: Frame, cx: &mut Context<Self>) -> Self {
+        let files = cx.new(|_| Files::new(frame.store().cloned()).filling(PICTURE, PICTURE));
+        let heard = cx.observe(&files, |_, _, cx| cx.notify());
         let mut this = Self {
             id: group,
             frame,
             focus: cx.focus_handle(),
             group: None,
+            business: String::new(),
             people: None,
+            files,
             reading: None,
+            reading_name: None,
+            _heard: heard,
         };
         this.read(cx);
         this
@@ -51,6 +71,14 @@ impl SendGroupLink {
             let Some(group) = group else {
                 return this.frame.close_dialog(cx);
             };
+            if this.reading_name.is_none() {
+                let number = Some(group.line.number.clone());
+                let named = |this: &mut Self, name: String, cx: &mut Context<Self>| {
+                    this.business = name;
+                    cx.notify();
+                };
+                this.reading_name = read_shown_name(&this.frame, number, cx, named);
+            }
             this.group = Some(group);
             this.tell_people(cx);
             cx.notify();
@@ -95,6 +123,35 @@ impl SendGroupLink {
             );
         }
         line.child(many_picked)
+    }
+
+    /// The link on the phone of somebody who gets it.
+    fn phone(&self, group: &Group, cx: &App) -> Div {
+        let (people, colors) = (self.people.as_ref(), cx.theme().colors);
+        let person = people.and_then(|(people, _)| people.read(cx).on_phone());
+        let photo = group.photo.as_ref();
+        let photo = photo.and_then(|photo| Files::picture(&self.files, photo, cx));
+        let phone = person.map(|person| {
+            let link = group.link.clone().unwrap_or_default();
+            let invite = Content::GroupLink {
+                text: group_link_text(None, &person.person, &link),
+                group: group.line.name.clone(),
+                link,
+                photo: photo.as_ref().map(|_| FileRef::default()),
+                approved: group.approved,
+                id: String::new(),
+            };
+            invite_phone(&self.business, invite, photo)
+        });
+        div()
+            .flex_none()
+            .w(px(292.0))
+            .py(px(12.0))
+            .border_l_1()
+            .border_color(colors.line)
+            .bg(colors.band)
+            .overflow_hidden()
+            .children(phone)
     }
 }
 
@@ -145,7 +202,14 @@ impl Render for SendGroupLink {
         let (frame, close) = (self.frame.clone(), self.frame.clone());
         Dialog::new(title, &self.focus, move |_, cx| frame.close_dialog(cx))
             .bar(bar)
-            .child(div().flex().flex_1().min_h_0().children(people))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(people)
+                    .children(group.map(|group| self.phone(group, cx))),
+            )
             .footer(group.map_or_else(|| div().flex_1(), |group| self.stands(group, cx)))
             .footer(
                 Button::new("link-cancel", "Cancel")

@@ -32,6 +32,8 @@ pub struct LinkPeople {
     pages: Entity<Pages>,
     /// The people of the page shown. Missing until they are read.
     shown: Option<Listed<LinkPerson>>,
+    /// The first of all, whatever is searched for.
+    first: Option<LinkPerson>,
     /// Who was picked, on whatever page they are.
     picked: Vec<LinkPerson>,
     /// The number of the business, while the link only goes to who wrote to it lately.
@@ -62,6 +64,7 @@ impl LinkPeople {
             find,
             pages,
             shown: None,
+            first: None,
             picked: Vec::new(),
             in_review: None,
             scroll: ScrollHandle::new(),
@@ -84,6 +87,16 @@ impl LinkPeople {
         &self.picked
     }
 
+    /// Whose phone shows the link: the first who is picked, or else the first of all.
+    pub fn on_phone(&self) -> Option<&LinkPerson> {
+        let shown = self.shown.iter().flat_map(|shown| &shown.rows);
+        let mut picked = shown.filter(|person| self.is_picked(person));
+        picked
+            .next()
+            .or(self.picked.first())
+            .or(self.first.as_ref())
+    }
+
     fn is_picked(&self, person: &LinkPerson) -> bool {
         self.picked.iter().any(|one| one.phone == person.phone)
     }
@@ -99,6 +112,7 @@ impl LinkPeople {
         let words = self.find.read(cx).words(cx);
         let search = (!words.is_empty()).then(|| words.to_string());
         let pages = self.pages.read(cx);
+        let first = search.is_none() && pages.offset() == 0;
         let list = ListOf {
             from: pages.offset(),
             count: pages.limit(),
@@ -112,11 +126,14 @@ impl LinkPeople {
             list,
         };
         let frame = self.frame.clone();
-        let came = |this: &mut Self, found: Listed<LinkPerson>, cx: &mut Context<Self>| {
+        let came = move |this: &mut Self, found: Listed<LinkPerson>, cx: &mut Context<Self>| {
             let total = found.total;
             let gone = this
                 .pages
                 .update(cx, |pages, cx| pages.set_total(total, cx));
+            if first {
+                this.first = found.rows.first().cloned();
+            }
             this.shown = Some(found);
             if gone {
                 this.read(cx);

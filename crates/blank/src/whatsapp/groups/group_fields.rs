@@ -197,10 +197,14 @@ pub fn group_phone(
         approved,
         id: String::new(),
     };
+    invite_phone(business, invite, photo).joins(about.to_string())
+}
+
+/// A phone with the message that invites somebody to a group.
+pub fn invite_phone(business: &str, invite: Content, photo: Option<ImageSource>) -> Phone {
     phone("group-phone", business.to_string())
         .says([invite])
         .pictures(move |_| photo.clone())
-        .joins(about.to_string())
 }
 
 /// Why there can't be a group yet, and what helps.
