@@ -10,6 +10,7 @@ publish.workspace = true
 blank_mic = { path = "../blank_mic" }
 cpal = { workspace = true }
 opus-pure = { workspace = true }
+str0m = { workspace = true }
 tracing = { workspace = true }
 
 [lints]
