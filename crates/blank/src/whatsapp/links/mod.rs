@@ -72,7 +72,10 @@ impl LinksView {
 
     fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let choices = PARTS.map(|(_, key, title)| PickChoice::new(key, title));
-        let switch = cx.new(|cx| Segmented::new(cx).with_choices(choices.to_vec()));
+        let switch = cx.new(|cx| {
+            let switch = Segmented::new(cx).like_field();
+            switch.with_choices(choices.to_vec())
+        });
         let picked = |this: &mut Self, _, event: &SegmentedEvent, cx: &mut Context<Self>| {
             let SegmentedEvent::Picked(key) = event;
             if let Some((part, ..)) = PARTS.iter().find(|(_, known, _)| key == known) {

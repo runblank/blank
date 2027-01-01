@@ -36,8 +36,10 @@ impl NewChatFields {
             shows: cx.new(|cx| {
                 let choices = [(NEW_CHAT, "New chat"), (AFTER_SLASH, "After typing /")];
                 let choices = choices.map(|(key, words)| PickChoice::new(key, words));
-                let shows = Segmented::new(cx).with_choices(choices.to_vec());
-                shows.with_chosen(NEW_CHAT).full()
+                let shows = Segmented::new(cx)
+                    .like_field()
+                    .with_choices(choices.to_vec());
+                shows.with_chosen(NEW_CHAT).full().tall()
             }),
         }
     }
