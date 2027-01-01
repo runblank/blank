@@ -9,9 +9,9 @@ use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextInput, TextInputEvent};
 use blank_whatsapp::Product;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, Focusable, IntoElement,
-    KeyDownEvent, MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, Subscription,
-    Task, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, KeyDownEvent, MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -63,6 +63,8 @@ pub struct ProductPicker {
     /// The row the keys are on.
     lit: Option<usize>,
     scroll: ScrollHandle,
+    /// What held the keys before it opened. They go back there when it closes.
+    before: Option<FocusHandle>,
     /// Where the press was that closed it, so that the same press doesn't open it again.
     closed_by: Option<Point<Pixels>>,
     _heard: [Subscription; 2],
@@ -98,6 +100,7 @@ impl ProductPicker {
             chosen: Vec::new(),
             lit: None,
             scroll: ScrollHandle::new(),
+            before: None,
             closed_by: None,
             _heard: [typed, drawn],
         }
@@ -127,7 +130,16 @@ impl ProductPicker {
         self.search.update(cx, |search, cx| search.clear(cx));
         self.open = true;
         self.read(cx);
+        self.before = window.focused(cx);
         window.focus(&self.search.focus_handle(cx), cx);
+    }
+
+    /// Gives the keys back, unless somebody clicked into something else meanwhile.
+    fn give_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let held = self.search.focus_handle(cx).is_focused(window);
+        if let Some(before) = self.before.take().filter(|_| held) {
+            window.focus(&before, cx);
+        }
     }
 
     /// Closes it. Returns whether it was open.
@@ -339,8 +351,9 @@ pub fn can_sell(product: &ProductLine) -> bool {
 }
 
 impl Render for ProductPicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
+            self.give_back(window, cx);
             return div().into_any_element();
         }
         let products = self.rows().to_vec();
