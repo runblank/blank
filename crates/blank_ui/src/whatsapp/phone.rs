@@ -1,11 +1,16 @@
+use std::rc::Rc;
+
 use blank_theme::ActiveTheme;
+use blank_whatsapp::FileRef;
 use gpui::{
-    App, BoxShadow, Div, ElementId, FontWeight, Hsla, IntoElement, RenderOnce, SharedString, Svg,
-    Window, container_query, div, prelude::*, px, svg,
+    App, BoxShadow, Div, ElementId, FontWeight, Hsla, ImageSource, IntoElement, RenderOnce,
+    SharedString, Stateful, Svg, Window, container_query, div, prelude::*, px, svg,
 };
 
 use super::{
-    Said, colors,
+    Said,
+    brush::{Brush, Pictures},
+    colors,
     zoom::{PHONE_HEIGHT, Zoom},
 };
 use crate::icons;
@@ -31,6 +36,7 @@ pub struct Phone {
     name: SharedString,
     letters: SharedString,
     said: Vec<Said>,
+    pictures: Option<Pictures>,
 }
 
 impl Phone {
@@ -45,6 +51,7 @@ impl Phone {
             name: name.into(),
             letters: letters.into(),
             said: Vec::new(),
+            pictures: None,
         }
     }
 
@@ -54,9 +61,20 @@ impl Phone {
         self
     }
 
+    /// Where the pictures in the chat come from. An icon stands where there is none.
+    pub fn pictures(
+        mut self,
+        pictures: impl Fn(&FileRef) -> Option<ImageSource> + 'static,
+    ) -> Self {
+        self.pictures = Some(Rc::new(pictures));
+        self
+    }
+
     /// The phone at one size.
-    fn frame(self, zoom: Zoom, shade: Hsla) -> Div {
+    fn frame(self, brush: Brush, shade: Hsla) -> Stateful<Div> {
+        let zoom = brush.zoom;
         div()
+            .id(self.id.clone())
             .relative()
             .flex_none()
             .w(zoom.px(PHONE_WIDTH))
@@ -89,7 +107,7 @@ impl Phone {
                     .flex_col()
                     .child(status_bar(zoom))
                     .child(self.head(zoom))
-                    .child(self.chat(zoom)),
+                    .child(self.chat(brush)),
             )
             .child(
                 div()
@@ -130,7 +148,12 @@ impl Phone {
     }
 
     /// The chat on its wallpaper, with the box for writing over its lower end.
-    fn chat(&self, zoom: Zoom) -> Div {
+    fn chat(&self, brush: Brush) -> Div {
+        let zoom = brush.zoom;
+        let mut said = Vec::new();
+        for one in &self.said {
+            said.extend(one.draw(&brush));
+        }
         div()
             .relative()
             .flex_none()
@@ -147,7 +170,7 @@ impl Phone {
             )
             .child(
                 div()
-                    .id(self.id.clone())
+                    .id("chat")
                     .size_full()
                     .overflow_y_scroll()
                     .flex()
@@ -157,7 +180,7 @@ impl Phone {
                     .pt(zoom.px(12.0))
                     .px(zoom.px(10.0))
                     .pb(zoom.px(58.0))
-                    .children(self.said.iter().flat_map(|said| said.draw(zoom))),
+                    .children(said),
             )
             .child(writing_box(zoom))
     }
@@ -167,12 +190,16 @@ impl RenderOnce for Phone {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let shade = cx.theme().colors.shade;
         container_query(move |room, _window, _cx| {
+            let brush = Brush {
+                zoom: Zoom::to_fit(room.height),
+                pictures: self.pictures.clone(),
+            };
             div()
                 .size_full()
                 .flex()
                 .justify_center()
                 .items_start()
-                .child(self.frame(Zoom::to_fit(room.height), shade))
+                .child(self.frame(brush, shade))
         })
     }
 }

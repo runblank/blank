@@ -1,0 +1,86 @@
+use std::rc::Rc;
+
+use blank_whatsapp::FileRef;
+use gpui::{Div, ImageSource, ObjectFit, Svg, div, img, prelude::*};
+
+use super::{Zoom, colors, phone::icon};
+use crate::icons;
+
+/// Gives the picture behind a file, when it is there.
+pub(super) type Pictures = Rc<dyn Fn(&FileRef) -> Option<ImageSource>>;
+
+/// What every part of the chat needs to draw itself.
+#[derive(Clone)]
+pub(super) struct Brush {
+    pub(super) zoom: Zoom,
+    pub(super) pictures: Option<Pictures>,
+}
+
+impl Brush {
+    /// The picture behind a file, when it is there.
+    pub(super) fn source(&self, file: Option<&FileRef>) -> Option<ImageSource> {
+        self.pictures.as_ref()?(file?)
+    }
+
+    /// A picture that fills its room, with these round corners at the top and at the bottom.
+    /// An icon of the size `icon` stands there while the picture is missing.
+    pub(super) fn picture(&self, file: Option<&FileRef>, corners: (f32, f32), icon: f32) -> Div {
+        let (top, bottom) = (self.zoom.px(corners.0), self.zoom.px(corners.1));
+        let room = div()
+            .relative()
+            .rounded_t(top)
+            .rounded_b(bottom)
+            .bg(colors::media());
+        match self.source(file) {
+            Some(source) => room.child(
+                img(source)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .rounded_t(top)
+                    .rounded_b(bottom),
+            ),
+            None => room
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(self.missing(icons::IMAGE, icon)),
+        }
+    }
+
+    /// The icon of something that isn't there yet.
+    fn missing(&self, drawing: &[u8], size: f32) -> Svg {
+        icon(drawing, size, colors::media_icon(), self.zoom)
+    }
+
+    /// The picture at the top of a message, a little apart from its edge.
+    pub(super) fn top_picture(&self, file: Option<&FileRef>) -> Div {
+        let high = match self.source(file) {
+            Some(_) => 112.0,
+            None => 92.0,
+        };
+        at_top(self.picture(file, (7.0, 7.0), 26.0), high, self.zoom)
+    }
+
+    /// An icon where a video, a document or a place stands at the top of a message.
+    pub(super) fn top_icon(&self, drawing: &[u8]) -> Div {
+        let room = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(self.zoom.px(7.0))
+            .bg(colors::media())
+            .child(self.missing(drawing, 26.0));
+        at_top(room, 92.0, self.zoom)
+    }
+}
+
+/// Puts a picture to the top of a message, where it stands a little over the words.
+fn at_top(picture: Div, high: f32, zoom: Zoom) -> Div {
+    picture
+        .relative()
+        .top(zoom.px(3.0))
+        .mx(zoom.px(3.0))
+        .h(zoom.px(high))
+}

@@ -86,3 +86,13 @@ pub(super) fn button() -> Hsla {
 pub(super) fn link() -> Hsla {
     rgb(0x0b82b4).into()
 }
+
+/// The ground where a picture, a video or a file stands.
+pub(super) fn media() -> Hsla {
+    rgb(0xdfe3e6).into()
+}
+
+/// The icon on that ground.
+pub(super) fn media_icon() -> Hsla {
+    rgb(0x7d8990).into()
+}

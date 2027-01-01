@@ -3,6 +3,7 @@
 //! What the phone shows is WhatsApp's and not Blank's: its colors are the same in Blank's
 //! light and dark look.
 
+mod brush;
 mod bubble;
 mod colors;
 mod formatted;

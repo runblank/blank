@@ -2,7 +2,8 @@ use blank_whatsapp::{AskedFor, Content, Header};
 use gpui::AnyElement;
 
 use super::{
-    Formatted, Zoom,
+    Formatted,
+    brush::Brush,
     bubble::{Bubble, button},
 };
 use crate::icons;
@@ -22,18 +23,28 @@ impl From<Content> for Said {
 
 impl Said {
     /// What stands in the chat for it, from top to bottom.
-    pub(super) fn draw(&self, zoom: Zoom) -> Vec<AnyElement> {
+    pub(super) fn draw(&self, brush: &Brush) -> Vec<AnyElement> {
         match self {
-            Self::Message(content) => message(content, zoom),
+            Self::Message(content) => message(content, brush),
         }
     }
 }
 
 /// A message from the business.
-fn message(content: &Content, zoom: Zoom) -> Vec<AnyElement> {
+fn message(content: &Content, brush: &Brush) -> Vec<AnyElement> {
+    let zoom = brush.zoom;
     let bubble = Bubble::new(zoom);
     let bubble = match content {
         Content::Text { text } => bubble.text(&Formatted::new(text).with_links()),
+        Content::Photo { file, text } => {
+            under(bubble.wide().part(brush.top_picture(Some(file))), text)
+        }
+        Content::Video { text, .. } => {
+            under(bubble.wide().part(brush.top_icon(icons::VIDEO)), text)
+        }
+        Content::Document { text, .. } => {
+            under(bubble.wide().part(brush.top_icon(icons::FILE_TEXT)), text)
+        }
         Content::Buttons {
             header,
             text,
@@ -72,18 +83,31 @@ fn message(content: &Content, zoom: Zoom) -> Vec<AnyElement> {
             .text(&Formatted::new(text))
             .button(button(Some(icons::PHONE), label, zoom)),
         Content::AskFor { text, what } => {
-            let (icon, words) = match what {
-                AskedFor::Location => (Some(icons::MAP_PIN), "Send location"),
-                AskedFor::Address => (None, "Provide address"),
-                AskedFor::PhoneNumber => (Some(icons::CONTACT_ROUND), "Share Contact Info"),
-            };
-            bubble
-                .text(&Formatted::new(text))
-                .button(button(icon, words, zoom))
+            let bubble = bubble.text(&Formatted::new(text));
+            match what {
+                AskedFor::Location => {
+                    bubble.button(button(Some(icons::MAP_PIN), "Send location", zoom))
+                }
+                AskedFor::Address => bubble.button(button(None, "Provide address", zoom)),
+                AskedFor::PhoneNumber => bubble.button(button(
+                    Some(icons::CONTACT_ROUND),
+                    "Share Contact Info",
+                    zoom,
+                )),
+            }
         }
         _ => return Vec::new(),
     };
     vec![bubble.draw()]
+}
+
+/// The words under a picture or a file, when there are any.
+fn under(bubble: Bubble, text: &str) -> Bubble {
+    if text.is_empty() {
+        bubble
+    } else {
+        bubble.text(&Formatted::new(text).with_links())
+    }
 }
 
 /// What stands at the top of a message.
