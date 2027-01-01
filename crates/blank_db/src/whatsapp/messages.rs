@@ -16,7 +16,7 @@ kept! {
     "=id chat from_customer sent_by kind text answers file !at state why @try_again_at $cost \
      campaign number meta_id content login by_agent on_phone template language currency error \
      @delivered_at @read_at @failed_at @edited_at @deleted_at reactions @pinned_at \
-     @pinned_until @played_at transcript members",
+     @pinned_until @played_at transcript members counted_as",
     /// One message. It has no `Debug`, so that its words are never printed by accident.
     /// Moments are seconds since 1970 (UTC).
     pub struct WhatsAppMessage {
@@ -66,6 +66,8 @@ kept! {
         pub transcript: Option<String>,
         /// In a group: how far it got with each member.
         pub members: Stored<Vec<serde_json::Value>>,
+        /// What Meta counts it as, such as `marketing`.
+        pub counted_as: Option<String>,
     }
 }
 

@@ -18,7 +18,7 @@ kept! {
     "=id person phone username number is_group @customer_wrote_at @can_write_until \
      @may_call_until @blocked_at @code_changed_at @offers_stopped_at @free_until from_ad \
      waiting meta_id ad @from_ad_at unanswered_calls @asked_to_call_at unread @seen_at \
-     !last_at last_message last_call in_list @read_as_offer_at",
+     !last_at last_message last_call in_list @read_as_offer_at code",
     /// One chat: a person or a group on one number. It has no `Debug`, so that nobody's name
     /// or phone number is printed by accident. Moments are seconds since 1970 (UTC).
     pub struct WhatsAppChat {
@@ -56,6 +56,8 @@ kept! {
         /// False while it only holds messages of campaigns.
         pub in_list: bool,
         pub read_as_offer_at: Option<i64>,
+        /// Stands for their security code, and is another one once that changes.
+        pub code: Option<String>,
     }
 }
 
