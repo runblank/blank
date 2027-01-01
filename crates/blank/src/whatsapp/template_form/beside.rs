@@ -1,6 +1,11 @@
-//! What the form has to know beside the template: whose phone shows it.
+//! What the form has to know beside the template: whose phone shows it, and which flows
+//! there are.
 
-use blank_protocol::{Nothing, call, whatsapp::Account};
+use blank_core::{Filter, ListQuery};
+use blank_protocol::{
+    Nothing, call,
+    whatsapp::{Account, ByName, ListOf, MOST_ROWS},
+};
 use blank_whatsapp::rules::address::COUNTRIES;
 use gpui::Context;
 
@@ -12,6 +17,8 @@ pub struct Beside {
     pub business: String,
     /// The calling code of the business, such as 44, when the form knows that country.
     pub country: String,
+    /// The names of all published flows. Missing until they were read.
+    pub flows: Option<Vec<String>>,
 }
 
 impl TemplateForm {
@@ -22,6 +29,65 @@ impl TemplateForm {
                 this.beside.country = country_code(&account).unwrap_or_default().to_string();
                 this.check();
                 cx.notify();
+            }
+        });
+    }
+
+    /// Reads the names of all published flows, one part after the other.
+    pub(super) fn read_flows(&mut self, cx: &mut Context<Self>) {
+        self.read_flows_from(Vec::new(), cx);
+    }
+
+    fn read_flows_from(&mut self, mut names: Vec<String>, cx: &mut Context<Self>) {
+        let published = Filter {
+            column: "state".to_string(),
+            keep: vec!["published".to_string()],
+            from: None,
+            to: None,
+        };
+        let part = ListOf {
+            find: ListQuery {
+                filters: vec![published],
+                ..ListQuery::default()
+            },
+            from: names.len() as u64,
+            count: MOST_ROWS,
+        };
+        ask::<call::WhatsAppFlows, _>(&self.frame, part, cx, move |this, flows, cx| {
+            let more = !flows.rows.is_empty();
+            names.extend(flows.rows.into_iter().map(|flow| flow.name));
+            if more && (names.len() as u64) < flows.total {
+                this.read_flows_from(names, cx);
+                return;
+            }
+            this.beside.flows = Some(names);
+            this.check();
+            cx.notify();
+        });
+    }
+
+    /// A button opens this flow from now on. Without words of its own it takes the flow's.
+    pub(super) fn take_flow(&mut self, place: usize, flow: &str, cx: &mut Context<Self>) {
+        let Some(button) = self.template.buttons.get_mut(place) else {
+            return;
+        };
+        button.value = flow.to_string();
+        let empty = button.text.trim().is_empty();
+        self.changed(cx);
+        if !empty {
+            return;
+        }
+        let name = ByName {
+            name: flow.to_string(),
+        };
+        ask::<call::WhatsAppFlow, _>(&self.frame, name, cx, move |this, found, cx| {
+            let button = this.template.buttons.get_mut(place);
+            if let Some((found, button)) = found.zip(button)
+                && button.value == found.flow.name
+                && button.text.trim().is_empty()
+            {
+                button.text = found.flow.label;
+                this.changed(cx);
             }
         });
     }

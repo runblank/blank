@@ -72,6 +72,12 @@ impl Offer {
             empty: "Choose",
         }
     }
+
+    /// What the field says while nothing is chosen.
+    pub fn empty(mut self, words: &'static str) -> Self {
+        self.empty = words;
+        self
+    }
 }
 
 /// A field with a list of choices.

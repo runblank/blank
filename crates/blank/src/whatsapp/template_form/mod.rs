@@ -81,6 +81,7 @@ impl TemplateForm {
         };
         this.check();
         this.read_business(cx);
+        this.read_flows(cx);
         this
     }
 
@@ -93,6 +94,7 @@ impl TemplateForm {
     /// Looks at what is wrong.
     fn check(&mut self) {
         let known = Known {
+            flows: self.beside.flows.as_deref(),
             country: &self.beside.country,
             ..Known::default()
         };
@@ -146,8 +148,12 @@ fn phone_band(phone: impl IntoElement, cx: &App) -> Div {
 
 impl PlaceView for TemplateForm {
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
-        if news.parts.contains(&Part::Number) {
-            self.read_business(cx);
+        for part in &news.parts {
+            match part {
+                Part::Flows => self.read_flows(cx),
+                Part::Number => self.read_business(cx),
+                _ => {}
+            }
         }
     }
 

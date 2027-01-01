@@ -6,7 +6,7 @@ use blank_whatsapp::{
     ButtonKind,
     rules::{
         address::{COUNTRIES, LONGEST_ADDRESS},
-        template::most_button_text,
+        template::{LONGEST_CODE, most_button_text},
         text::written,
     },
 };
@@ -35,6 +35,18 @@ impl TemplateForm {
         let behind = match kind {
             ButtonKind::Website => self.website(place, window, cx),
             ButtonKind::PhoneNumber => self.phone_number(place, window, cx),
+            ButtonKind::Flow => self.flow(place, window, cx),
+            ButtonKind::CopyCode => {
+                let code = self.value(
+                    "Sample offer code",
+                    place,
+                    "value",
+                    LONGEST_CODE,
+                    window,
+                    cx,
+                );
+                vec![gap(), code.into_any_element()]
+            }
             _ => Vec::new(),
         };
         let remove = Button::new(("remove-button", place), "Remove button")
@@ -182,10 +194,7 @@ impl TemplateForm {
         ];
         if dynamic {
             let sample = self.value("Sample URL", place, "sample", LONGEST_ADDRESS, window, cx);
-            cells.extend([
-                div().into_any_element(),
-                sample.columns(3).into_any_element(),
-            ]);
+            cells.extend([gap(), sample.columns(3).into_any_element()]);
         }
         cells
     }
@@ -216,4 +225,30 @@ impl TemplateForm {
         let number = self.value("Phone number", place, "value", LONGEST_PHONE, window, cx);
         vec![country.into_any_element(), number.into_any_element()]
     }
+
+    fn flow(
+        &mut self,
+        place: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let at = of_button(place, "value");
+        let flows = self.beside.flows.iter().flatten();
+        let choices = flows.map(|name| PickChoice::new(name.clone(), name.clone()));
+        let chosen = self.template.buttons[place].value.clone();
+        let list = self.pick(
+            &at,
+            Offer::new(choices, chosen).empty("Choose a flow"),
+            move |this, key, cx| this.take_flow(place, key, cx),
+            window,
+            cx,
+        );
+        let cell = self.cell("Flow", &at, cx).small().child(list);
+        vec![gap(), cell.into_any_element()]
+    }
+}
+
+/// An empty cell, one column wide.
+fn gap() -> AnyElement {
+    div().into_any_element()
 }
