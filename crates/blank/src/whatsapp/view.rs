@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::mem::discriminant;
 use std::rc::Rc;
 
-use blank_core::SheetRef;
+use blank_core::{Json, SheetRef};
 use blank_protocol::whatsapp::{Standing, WhatsAppNews};
 use gpui::{
     AnyView, App, Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription, Window,
@@ -22,6 +22,9 @@ pub enum WhatsAppEvent {
     Opened,
     /// This sheet is to be shown in place of WhatsApp.
     OpenSheet(SheetRef),
+    /// The owner's list with this id is to be shown in place of WhatsApp, with the row of
+    /// this key marked.
+    List { list: String, row: Option<Json> },
 }
 
 /// Where the window shows the place that is open.
@@ -330,6 +333,13 @@ impl WhatsAppView {
         }
         self.keyboard_due = true;
         cx.emit(WhatsAppEvent::Opened);
+        cx.notify();
+    }
+
+    /// Leaves WhatsApp for one of the owner's lists.
+    pub(super) fn open_list(&mut self, list: String, row: Option<Json>, cx: &mut Context<Self>) {
+        self.dialog = None;
+        cx.emit(WhatsAppEvent::List { list, row });
         cx.notify();
     }
 

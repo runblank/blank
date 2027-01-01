@@ -3,7 +3,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use blank_core::{ActionWhatsApp, PersonsStep};
+use blank_core::{ActionWhatsApp, Json, PersonsStep};
 use blank_theme::ActiveTheme;
 use blank_ui::motion::{Leave, OPEN, Side};
 use gpui::{
@@ -44,6 +44,7 @@ impl WindowWhatsApp {
                 this.close_whatsapp(cx);
                 this.open_sheet(at.clone(), cx);
             }
+            WhatsAppEvent::List { list, row } => this.open_list_at(list, row.clone(), cx),
         });
         // The window draws its dialog, so it has to hear when one opens or closes.
         let changes = cx.observe(&view, |this, view, cx| {
@@ -144,6 +145,25 @@ impl BlankWindow {
     pub(super) fn open_persons_step(&mut self, step: &PersonsStep, cx: &mut Context<Self>) {
         let frame = Frame::of(&self.whatsapp.view, cx);
         open_step(step, &frame, cx);
+    }
+
+    /// Opens one of the owner's lists. A `row` is marked, and nothing that was looked for in
+    /// the list before hides it.
+    fn open_list_at(&mut self, list: &str, row: Option<Json>, cx: &mut Context<Self>) {
+        if row.is_some() {
+            self.chosen_scopes.remove(list);
+            if let Some(choices) = self.chosen_finds.borrow_mut().get_mut(list) {
+                choices.search.clear();
+                choices.filters.clear();
+            }
+        }
+        self.go_to(blank_core::Place::List(list.to_string()), cx);
+        if let Some(row) = row {
+            self.list.update(cx, |list, cx| {
+                list.sync_choices_from_outside(cx);
+                list.seek_row(row);
+            });
+        }
     }
 
     /// Shows the place WhatsApp has open where it belongs: in its view or in Settings.

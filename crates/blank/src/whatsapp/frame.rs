@@ -1,6 +1,6 @@
 //! What a place of WhatsApp tells the frame around it, and what the frame does for a place.
 
-use blank_core::SheetRef;
+use blank_core::{Json, SheetRef};
 use blank_protocol::whatsapp::WhatsAppNews;
 use blank_ui::Button;
 use gpui::{
@@ -156,6 +156,12 @@ impl Frame {
     /// Leaves WhatsApp for the sheet of something.
     pub fn open_sheet(&self, at: SheetRef, cx: &mut App) {
         self.after(cx, |_, cx| cx.emit(WhatsAppEvent::OpenSheet(at)));
+    }
+
+    /// Opens one of the owner's lists, which is known by its id, in place of WhatsApp. The
+    /// row with this key is marked there.
+    pub fn open_list(&self, list: String, row: Option<Json>, cx: &mut App) {
+        self.after(cx, |view, cx| view.open_list(list, row, cx));
     }
 
     /// Goes back from a page to what it lies over.
