@@ -31,6 +31,15 @@ pub struct ChatMessage {
     pub note: Option<SharedString>,
     /// How far a message of the business came.
     pub way: Way,
+    /// Whom it reached, in a group.
+    pub reached: Option<Reached>,
+}
+
+/// The people of a group who read a message of the business, and the others who have it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reached {
+    pub read: SharedString,
+    pub delivered: SharedString,
 }
 
 /// How far a message of the business came, and when.

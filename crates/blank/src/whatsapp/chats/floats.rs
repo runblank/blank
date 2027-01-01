@@ -3,7 +3,7 @@
 use blank_theme::ActiveTheme;
 use gpui::{App, Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
-use super::message::Way;
+use super::message::{Reached, Way};
 use crate::whatsapp::parts::{When, popup_frame};
 
 /// The reactions to choose from.
@@ -43,6 +43,35 @@ pub fn way_popup(way: &Way, voice: bool, cx: &App) -> Div {
                     .child("WhatsApp keeps trying for 30 days."),
             )
         })
+}
+
+/// Who of a group read a message of ours and who only has it.
+pub fn reached_popup(reached: &Reached, cx: &App) -> Div {
+    let line = |label: &'static str, people: &SharedString| {
+        div()
+            .flex()
+            .justify_between()
+            .gap(px(26.0))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(cx.theme().colors.soft)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .max_w(px(250.0))
+                    .text_right()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(people.clone()),
+            )
+    };
+    popup_frame(cx)
+        .px(px(12.0))
+        .py(px(8.0))
+        .line_height(px(24.0))
+        .child(line("Read", &reached.read))
+        .child(line("Delivered", &reached.delivered))
 }
 
 /// One reaction to choose, filled when it is the one that stands.

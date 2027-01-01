@@ -5,7 +5,9 @@ use blank_ui::icons;
 use blank_whatsapp::{Content, failures::NOT_DELIVERED};
 use gpui::SharedString;
 
-use super::{ChatLine, ChatMessage, Head, LastLine, Lock, Quoted, Way, Wrong, in_short::in_short};
+use super::{
+    ChatLine, ChatMessage, Head, LastLine, Lock, Quoted, Reached, Way, Wrong, in_short::in_short,
+};
 use crate::whatsapp::parts::{NoticeSign, Trouble, When, when::length, written_phone};
 
 /// How long after somebody wrote they can be written to.
@@ -95,6 +97,10 @@ fn call(seconds: u32) -> SharedString {
 pub fn message(found: server::Message, person: &str, group: bool, now: i64) -> ChatMessage {
     let mine = !found.from_customer;
     let who = found.by.clone().filter(|_| group && !mine);
+    let members = (group && mine).then(|| Reached {
+        read: names(&found.read_by),
+        delivered: names(&found.delivered_to),
+    });
     let wrong = wrong(&found, now);
     let by = match (mine, found.campaign, &found.by) {
         (false, _, _) => SharedString::default(),
@@ -149,6 +155,14 @@ pub fn message(found: server::Message, person: &str, group: bool, now: i64) -> C
         call_answer: None,
         note: note.map(Into::into),
         way,
+        reached: members,
+    }
+}
+
+fn names(people: &[String]) -> SharedString {
+    match people.is_empty() {
+        true => "Nobody yet".into(),
+        false => people.join(", ").into(),
     }
 }
 

@@ -17,7 +17,7 @@ use super::{
     ad::{ad_card, row_under_ad},
     call::call_bubble,
     filled::added_to,
-    floats::{REACTIONS, reaction_button, way_popup},
+    floats::{REACTIONS, reached_popup, reaction_button, way_popup},
     group_line,
     head::{ChatHead, Head, HeadEvent},
     item::ChatItem,
@@ -514,11 +514,11 @@ impl ChatView {
         let way = Floating::Way(id.clone());
         let reactions = Floating::Reactions(id.clone());
         let way_open = (self.floating.as_ref() == Some(&way)).then(|| {
-            way_popup(
-                &message.way,
-                matches!(message.content, Content::Voice { .. }),
-                cx,
-            )
+            let voice = matches!(message.content, Content::Voice { .. });
+            match &message.reached {
+                Some(reached) => reached_popup(reached, cx),
+                None => way_popup(&message.way, voice, cx),
+            }
             .on_mouse_down_out(cx.listener(Self::close_floating))
             .into_any_element()
         });
