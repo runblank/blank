@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
 use blank_ui::whatsapp::{Phone, Said, Words, first_letters, with_samples};
-use blank_whatsapp::{FileRef, SentSpecial, Template};
+use blank_whatsapp::{FileRef, SentSpecial, SentTemplate, Template};
 use gpui::{App, Div, ElementId, ImageSource, SharedString, div, prelude::*, px};
 
 use super::{
@@ -81,7 +81,17 @@ pub fn template_phone(
     pictures: Option<&Pictures>,
     cx: &App,
 ) -> Phone {
-    let sent = with_samples(template);
+    sent_phone(id, business, with_samples(template), pictures, cx)
+}
+
+/// That phone with a template as one person gets it.
+pub fn sent_phone(
+    id: impl Into<ElementId>,
+    business: impl Into<SharedString>,
+    sent: SentTemplate,
+    pictures: Option<&Pictures>,
+    cx: &App,
+) -> Phone {
     let cards = match &sent.special {
         Some(SentSpecial::Carousel { cards }) => cards.as_slice(),
         _ => &[],
