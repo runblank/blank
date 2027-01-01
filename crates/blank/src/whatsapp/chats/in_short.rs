@@ -4,6 +4,7 @@ use blank_ui::whatsapp::Formatted;
 use blank_whatsapp::Content;
 use gpui::SharedString;
 
+use super::sold::products;
 use crate::whatsapp::parts::written_phone;
 
 /// What stands in place of a message Blank has no way to show.
@@ -30,7 +31,9 @@ pub fn in_short(content: &Content) -> SharedString {
         Content::Video { text, .. } => (text.as_str(), "Video"),
         Content::Document { file, text } => (text.as_str(), file.name.as_str()),
         Content::Product { product, text, .. } => (text.as_str(), product.name.as_str()),
-        Content::Order(order) => (order.text.as_str(), ""),
+        Content::Order(order) => {
+            return format!("Order, {}", products(order.items.len())).into();
+        }
         Content::Payment(payment) => (payment.text.as_str(), payment.order.as_str()),
         Content::OrderStatus(status) => (status.order.as_str(), ""),
         Content::Template(sent) => (sent.body.as_str(), sent.name.as_str()),

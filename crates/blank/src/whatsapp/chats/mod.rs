@@ -27,6 +27,7 @@ mod row;
 mod said;
 mod shown;
 mod small_picture;
+mod sold;
 mod voice;
 
 use blank_ui::icons;
