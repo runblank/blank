@@ -55,6 +55,7 @@ pub(crate) struct WhatsApp {
     door: OnceLock<(u16, String)>,
     tries: connect::Tries,
     heard: account_news::Heard,
+    copying: templates::copy::Copying,
     /// Only one account is set up, looked at or changed at a time.
     alone: tokio::sync::Mutex<()>,
     outbox: outbox::Outbox,
@@ -69,6 +70,7 @@ impl WhatsApp {
             door: OnceLock::new(),
             tries: connect::Tries::default(),
             heard: account_news::Heard::default(),
+            copying: templates::copy::Copying::default(),
             alone: tokio::sync::Mutex::default(),
             outbox: outbox::Outbox::default(),
         }

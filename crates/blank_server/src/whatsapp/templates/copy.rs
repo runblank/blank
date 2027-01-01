@@ -1,0 +1,235 @@
+//! Blank's copy of all templates at Meta. It is read in parts when a number connects and again
+//! when somebody opens the templates, and Meta's news keeps it current in between.
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use anyhow::Context;
+use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppTemplate};
+use blank_protocol::whatsapp::Part;
+use blank_whatsapp::TemplateAtMeta;
+use reqwest::Method;
+use serde_json::{Value, json};
+
+use super::row;
+use crate::{
+    shared::{Shared, unix_secs},
+    whatsapp::{
+        meta::{Meta, MetaError},
+        news,
+    },
+};
+
+/// How many templates are read at once.
+const AT_ONCE: u32 = 200;
+
+/// The most parts that are read, which is more than Meta lets anybody have.
+const MOST_PARTS: usize = 100;
+
+/// How long a copy is good enough while Meta tells what changes, and how soon a try that
+/// failed is made again, in seconds.
+const FRESH: i64 = 5 * 60;
+const AGAIN: i64 = 5;
+
+/// How often the first copy is tried until somebody has to open the templates, and how long
+/// lies between.
+const TRIES: u32 = 10;
+const BETWEEN: Duration = Duration::from_secs(30);
+
+/// How the copying goes.
+#[derive(Default)]
+pub(in crate::whatsapp) struct Copying {
+    runs: AtomicBool,
+    /// When the last try ended, and whether it went well.
+    last: Mutex<Option<(i64, bool)>>,
+}
+
+impl Copying {
+    fn is_due(&self) -> bool {
+        let last = *self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        last.is_none_or(|(at, well)| {
+            let wait = if well { FRESH } else { AGAIN };
+            now() >= at + wait
+        })
+    }
+}
+
+fn now() -> i64 {
+    unix_secs() as i64
+}
+
+/// Somebody looks at the templates. They are read again unless that was done just now.
+pub(in crate::whatsapp) fn opened(shared: &Arc<Shared>) {
+    if shared.whatsapp.copying.is_due() {
+        begin(shared, 1);
+    }
+}
+
+/// A number has connected, or the server has started.
+pub(in crate::whatsapp) fn connected(shared: &Arc<Shared>) {
+    begin(shared, TRIES);
+}
+
+fn begin(shared: &Arc<Shared>, tries: u32) {
+    if shared.whatsapp.copying.runs.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        for time in 0..tries {
+            if time > 0 {
+                tokio::time::sleep(BETWEEN).await;
+            }
+            let out_before = shared.whatsapp.meta.out_since(Some(0)).is_some();
+            let copied = all(&shared).await;
+            let copying = &shared.whatsapp.copying;
+            *copying.last.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some((now(), copied.is_ok()));
+            let out = shared.whatsapp.meta.out_since(Some(0)).is_some();
+            if out != out_before {
+                news::changed(&shared, &[Part::Standing], None);
+            }
+            match copied {
+                Ok(()) => break,
+                Err(error) => {
+                    tracing::info!(reason = %format!("{error:#}"), "the templates were not copied");
+                }
+            }
+        }
+        shared.whatsapp.copying.runs.store(false, Ordering::Release);
+    });
+}
+
+/// Reads every template of the account once.
+async fn all(shared: &Arc<Shared>) -> anyhow::Result<()> {
+    let db = shared.database().context("the workspace is not open")?;
+    let by = WhatsAppBy::Blank;
+    let Some(account) = db.whatsapp_account(by).await? else {
+        return Ok(());
+    };
+    let first = account.templates_copied_at.is_none();
+    let copied = parts(shared, &db, &account.id, first).await;
+    let most = copied.as_ref().ok().copied();
+    let changed = db.change_whatsapp_row::<WhatsAppAccount>(by, &[&account.id], move |row| {
+        row.templates_copying = None;
+        if let Some(most) = most {
+            row.templates_copied_at = Some(now());
+            row.templates_most = most.or(row.templates_most);
+        }
+    });
+    changed.await?;
+    if first {
+        news::changed(shared, &[Part::Standing, Part::Templates], None);
+    }
+    copied.map(drop)
+}
+
+/// Reads the list part by part and gives how many templates the account can have.
+async fn parts(
+    shared: &Arc<Shared>,
+    db: &Database,
+    account: &str,
+    first: bool,
+) -> anyhow::Result<Option<i32>> {
+    let meta = Meta::of(shared, account).map_err(why)?;
+    let (began, flows) = (now(), flows(db).await?);
+    let known = db.whatsapp_template_ids().await?;
+    let path = format!("{account}/message_templates");
+    let mut with = json!({
+        "fields": TemplateAtMeta::FIELDS,
+        "limit": AT_ONCE,
+        "summary": "total_count,message_template_limit",
+    });
+    let (mut seen, mut most, mut whole) = (HashSet::new(), None, false);
+    for _ in 0..MOST_PARTS {
+        if first {
+            let so_far = i32::try_from(seen.len()).unwrap_or(i32::MAX);
+            copying(shared, db, account, so_far).await?;
+        }
+        let asked_at = now();
+        let said = meta.ask(Method::GET, &path, &with).await.map_err(why)?;
+        let part = said["data"].as_array().context("Meta gave no list")?;
+        let limit = said["summary"]["message_template_limit"].as_i64();
+        most = most.or(limit.and_then(|most| i32::try_from(most).ok()));
+        seen.extend(part.iter().filter_map(still_there));
+        let changed = take_in(db, part, &flows, asked_at).await?;
+        if changed > 0 {
+            news::changed(shared, &[Part::Templates], None);
+        }
+        if said["paging"]["next"].is_null() {
+            whole = true;
+            break;
+        }
+        with["after"] = said["paging"]["cursors"]["after"].clone();
+    }
+    // Only a whole list says what is no longer there.
+    if whole {
+        let gone = known.into_iter().filter(|id| !seen.contains(id)).collect();
+        if db.whatsapp_templates_gone(gone, began).await? > 0 {
+            news::changed(shared, &[Part::Templates], None);
+        }
+    }
+    Ok(most)
+}
+
+/// Says how far the first copy is.
+async fn copying(
+    shared: &Arc<Shared>,
+    db: &Database,
+    account: &str,
+    so_far: i32,
+) -> anyhow::Result<()> {
+    let by = WhatsAppBy::Blank;
+    let changed = db.change_whatsapp_row::<WhatsAppAccount>(by, &[account], move |row| {
+        row.templates_copying = Some(so_far);
+    });
+    changed.await?;
+    news::changed(shared, &[Part::Standing], None);
+    Ok(())
+}
+
+/// The id of a template that Meta isn't deleting. Also of one that Blank can't read.
+fn still_there(said: &Value) -> Option<String> {
+    let going = matches!(
+        said["status"].as_str(),
+        Some("DELETED" | "PENDING_DELETION")
+    );
+    let id = said["id"].as_str().filter(|_| !going)?;
+    Some(id.to_string())
+}
+
+async fn take_in(
+    db: &Database,
+    said: &[Value],
+    flows: &HashMap<String, String>,
+    asked_at: i64,
+) -> anyhow::Result<usize> {
+    let found = said.iter().filter_map(TemplateAtMeta::read);
+    let rows: Vec<WhatsAppTemplate> = found
+        .map(|found| row::from_meta(found, flows, asked_at))
+        .collect();
+    let changed = db.whatsapp_templates_came(rows, move |here, came| {
+        row::take_over(here, came, asked_at);
+    });
+    Ok(changed.await?.len())
+}
+
+/// The names of the flows by Meta's ids.
+async fn flows(db: &Database) -> anyhow::Result<HashMap<String, String>> {
+    Ok(db.whatsapp_flow_names().await?.into_iter().collect())
+}
+
+/// Why Meta gave nothing, for the log: only its numbers.
+fn why(error: MetaError) -> anyhow::Error {
+    match error {
+        MetaError::No(no) => anyhow::anyhow!("Meta said no with number {}", no.number),
+        MetaError::NoKey => anyhow::anyhow!("there is no key for the account"),
+        MetaError::NotReached | MetaError::NoAnswer => anyhow::anyhow!("Meta gave no answer"),
+    }
+}
