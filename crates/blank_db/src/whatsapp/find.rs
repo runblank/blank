@@ -2,7 +2,7 @@
 //! count. Only the rows that are shown are read.
 
 use anyhow::Context;
-use blank_core::{Filter, ListQuery};
+use blank_core::{Filter, ListQuery, ValueCount};
 use sqlx::postgres::{PgConnection, PgRow, Postgres};
 use sqlx::{FromRow, QueryBuilder};
 
@@ -209,6 +209,32 @@ pub(crate) async fn part<T: WhatsAppListed>(
     })
 }
 
+async fn values<T: WhatsAppListed>(
+    conn: &mut PgConnection,
+    of: &T::Of,
+    name: &str,
+    find: &ListQuery,
+) -> anyhow::Result<Vec<ValueCount>> {
+    let list = T::LIST;
+    let what = format!("{} AS value, count(*)", shown(column(&list, name)?));
+    let mut sql = start::<T>(&what, of);
+    narrow(&list, &mut sql, find, Some(name), &[])?;
+    sql.push(" GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ")
+        .push_bind(MOST_ROWS as i64);
+    let rows: Vec<(String, i64)> = sql
+        .build_query_as()
+        .fetch_all(conn)
+        .await
+        .context("count the values of a WhatsApp column")?;
+    Ok(rows
+        .into_iter()
+        .map(|(value, count)| ValueCount {
+            value,
+            count: count as u64,
+        })
+        .collect())
+}
+
 impl Database {
     /// A part of one of WhatsApp's lists, as the person asking sees it.
     pub fn whatsapp_list<T: WhatsAppListed>(
@@ -220,6 +246,23 @@ impl Database {
         self.run(async move {
             read(&db, WhatsAppBy::Person, async |conn| {
                 part::<T>(conn, &of, &asked, &[]).await
+            })
+            .await
+        })
+    }
+
+    /// The values a column of a list holds, each with its count, the most frequent first.
+    /// Only rows that the search and the other filters leave are counted.
+    pub fn whatsapp_values<T: WhatsAppListed>(
+        &self,
+        of: T::Of,
+        column: &str,
+        find: ListQuery,
+    ) -> impl Future<Output = anyhow::Result<Vec<ValueCount>>> + Send + 'static {
+        let (db, column) = (self.clone(), column.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                values::<T>(conn, &of, &column, &find).await
             })
             .await
         })
