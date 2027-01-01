@@ -16,7 +16,8 @@ pub struct Status {
     pub at: i64,
     /// Who it went to. In a group, the one member this is about.
     pub who: Option<Who>,
-    pub in_group: bool,
+    /// Meta's id of the group it went to.
+    pub group: Option<String>,
     /// What Blank wrote on the message when it sent it: its own id of it.
     pub ours: Option<String>,
     pub price: Option<Price>,
@@ -72,7 +73,9 @@ impl Status {
             },
             at: moment(&status["timestamp"])?,
             who: who.map(|who| who.with_contact(value, false)),
-            in_group,
+            group: text(&status["recipient_id"])
+                .filter(|_| in_group)
+                .map(str::to_string),
             ours: text(&status["biz_opaque_callback_data"]).map(str::to_string),
             price,
             free_until: moment(&conversation["expiration_timestamp"]).filter(|_| from_ad),
