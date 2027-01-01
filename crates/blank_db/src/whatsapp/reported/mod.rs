@@ -1,6 +1,7 @@
 //! What Meta reports about chats, worked off many at a time. Meta tells it late, twice and in
 //! any order, so all of it can be taken in again and is the same in the end.
 
+mod join;
 mod messages;
 mod news;
 mod people;
@@ -12,7 +13,9 @@ use sqlx::{AssertSqlSafe, PgConnection};
 pub use people::WhatsAppContact;
 pub use statuses::WhatsAppStatus;
 
-use super::came::chat_of;
+use join::join;
+
+use super::came::{chat_of, find};
 use super::kept::{save, select};
 use super::{
     WhatsAppBy, WhatsAppChat, WhatsAppMember, WhatsAppMessage, WhatsAppRow, quickly, write,
@@ -55,6 +58,13 @@ pub enum WhatsAppReported {
     Offers { stopped: bool },
     /// The customer's security code changed.
     CodeChanged,
+    /// They have another phone number now, or another id at Meta. Meta's own message about it
+    /// has this id.
+    Moved {
+        message: String,
+        phone: Option<String>,
+        meta_id: Option<String>,
+    },
 }
 
 /// What became of one report.
@@ -133,6 +143,11 @@ async fn take(conn: &mut PgConnection, report: &WhatsAppReport) -> anyhow::Resul
         WhatsAppReported::Deleted { message } => messages::take_back(conn, message, at).await,
         WhatsAppReported::Offers { stopped } => news::offers(conn, report, *stopped).await,
         WhatsAppReported::CodeChanged => news::another_code(conn, report).await,
+        WhatsAppReported::Moved {
+            message,
+            phone,
+            meta_id,
+        } => news::moved(conn, report, message, phone.as_deref(), meta_id.as_deref()).await,
     }
 }
 
@@ -156,7 +171,17 @@ async fn chat(
             .await
             .context("look for the chat of a group");
     }
-    let before = chat_of(&mut *conn, who).await?;
+    let mut before = chat_of(&mut *conn, who).await?;
+    // Another chat has the phone number: somebody the business wrote to before Meta said who
+    // it is.
+    if before.phone.is_none() && who.phone.is_some() {
+        for other in find(&mut *conn, who).await? {
+            if other.id != before.id && other.meta_id.is_none() {
+                join(&mut *conn, &before.id, &other.id).await?;
+                before = chat_of(&mut *conn, who).await?;
+            }
+        }
+    }
     let mut chat = before.clone();
     if let Some(name) = people::in_phone_book(&mut *conn, &chat).await? {
         chat.person = name;

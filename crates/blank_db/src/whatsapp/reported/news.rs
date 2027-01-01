@@ -1,11 +1,11 @@
-//! What happens to a chat that nobody wrote: a changed security code, stopped
+//! What happens to a chat that nobody wrote: a changed security code or phone number, stopped
 //! offers, free messages. Each leaves a line in the chat, once.
 
 use anyhow::Context;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 
-use super::{WhatsAppReport, WhatsAppTaken, change, chat};
+use super::{WhatsAppReport, WhatsAppTaken, change, chat, find, join};
 use crate::whatsapp::kept::{add_many, get};
 use crate::whatsapp::{Stored, WhatsAppChat, WhatsAppMessage};
 
@@ -14,6 +14,7 @@ async fn line(
     conn: &mut PgConnection,
     chat: &WhatsAppChat,
     at: i64,
+    meta_id: Option<&str>,
     (what, more): (&str, Value),
 ) -> anyhow::Result<bool> {
     let mut content = json!({ "kind": "system", "what": what });
@@ -41,6 +42,7 @@ async fn line(
         from_customer: true,
         kind: "system".to_string(),
         at,
+        meta_id: meta_id.map(str::to_string),
         content: Stored(content.as_object().cloned().unwrap_or_default()),
         ..WhatsAppMessage::default()
     };
@@ -75,7 +77,7 @@ async fn code_changed(
     chat: &WhatsAppChat,
     at: i64,
 ) -> anyhow::Result<bool> {
-    let new = line(&mut *conn, chat, at, ("code_changed", Value::Null)).await?;
+    let new = line(&mut *conn, chat, at, None, ("code_changed", Value::Null)).await?;
     if new {
         let now = WhatsAppChat {
             code_changed_at: chat.code_changed_at.max(Some(at)),
@@ -125,7 +127,7 @@ pub(super) async fn offers(
         true => "offers_stopped",
         false => "offers_resumed",
     };
-    line(&mut *conn, &chat, report.at, (what, Value::Null)).await?;
+    line(&mut *conn, &chat, report.at, None, (what, Value::Null)).await?;
     said.push((report.at, stopped));
     let last = said.iter().max_by_key(|(at, _)| *at);
     let now = WhatsAppChat {
@@ -164,6 +166,7 @@ pub(super) async fn free(
         &mut *conn,
         &chat,
         at,
+        None,
         ("free_until", json!({ "at": until })),
     )
     .await?;
@@ -173,6 +176,48 @@ pub(super) async fn free(
     };
     change(conn, &chat, &now).await?;
     Ok(true)
+}
+
+/// Somebody has another phone number or another id at Meta from now on. When they wrote with
+/// it already, both chats become one.
+pub(super) async fn moved(
+    conn: &mut PgConnection,
+    report: &WhatsAppReport,
+    message: &str,
+    phone: Option<&str>,
+    meta_id: Option<&str>,
+) -> anyhow::Result<WhatsAppTaken> {
+    let now = WhatsAppChat {
+        phone: phone.map(str::to_string),
+        meta_id: meta_id.map(str::to_string),
+        ..WhatsAppChat::default()
+    };
+    let Some(before) = find(&mut *conn, &report.who).await?.into_iter().next() else {
+        return Ok(WhatsAppTaken::Same);
+    };
+    let others = WhatsAppChat {
+        number: before.number.clone(),
+        ..now.clone()
+    };
+    for other in find(&mut *conn, &others).await? {
+        if other.id != before.id {
+            join(&mut *conn, &before.id, &other.id).await?;
+        }
+    }
+    let Some(before) = get::<WhatsAppChat>(&mut *conn, &[before.id], true).await? else {
+        return Ok(WhatsAppTaken::Same);
+    };
+    let chat = WhatsAppChat {
+        phone: now.phone.or(before.phone.clone()),
+        meta_id: now.meta_id.or(before.meta_id.clone()),
+        ..before.clone()
+    };
+    change(&mut *conn, &before, &chat).await?;
+    if let Some(phone) = phone.filter(|_| chat.phone != before.phone) {
+        let news = ("number_changed", json!({ "phone": phone }));
+        line(conn, &chat, report.at, Some(message), news).await?;
+    }
+    Ok(WhatsAppTaken::changed(&before.id, chat != before))
 }
 
 #[cfg(test)]

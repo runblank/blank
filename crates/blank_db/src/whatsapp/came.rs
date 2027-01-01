@@ -69,7 +69,10 @@ pub(super) fn move_on(message: &mut WhatsAppMessage, state: &str, at: i64) -> bo
 /// The chats with somebody, by Meta's id of them or their phone number on one number, or by
 /// their username when nothing else of them is known. The best comes first. They stay locked
 /// until the change is through.
-async fn find(conn: &mut PgConnection, who: &WhatsAppChat) -> anyhow::Result<Vec<WhatsAppChat>> {
+pub(super) async fn find(
+    conn: &mut PgConnection,
+    who: &WhatsAppChat,
+) -> anyhow::Result<Vec<WhatsAppChat>> {
     let sql = format!(
         "SELECT {} FROM whatsapp.chats t \
           WHERE t.number = $1 AND (t.meta_id = $2 OR t.phone = $3 \
