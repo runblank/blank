@@ -208,7 +208,8 @@ impl CampaignList {
             table.set_columns(columns, cx);
             table.mark(marked, cx);
         });
-        if open && marked.is_none() {
+        // The rows still shown say nothing about the page on its way.
+        if open && (marked.is_none() || self.from_top) {
             self.find_place(cx);
         }
         cx.notify();
