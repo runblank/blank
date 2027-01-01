@@ -6,6 +6,7 @@ pub mod business_fields;
 pub mod choice;
 mod copy_link;
 mod list;
+pub mod picker;
 pub mod picture;
 pub mod product;
 pub mod read_products;
