@@ -1,0 +1,152 @@
+//! Amounts of money, counts and file sizes in the words of the WhatsApp screens.
+
+/// How one currency is written: its code, its sign, and how many digits follow the point.
+struct Currency {
+    code: &'static str,
+    sign: &'static str,
+    decimals: u32,
+}
+
+/// The currencies that have a sign of their own here. Any other is written with its code.
+const CURRENCIES: &[Currency] = &[
+    currency("AUD", "A$", 2),
+    currency("BRL", "R$", 2),
+    currency("CAD", "CA$", 2),
+    currency("EUR", "€", 2),
+    currency("GBP", "£", 2),
+    currency("IDR", "Rp", 2),
+    currency("INR", "₹", 2),
+    currency("JPY", "¥", 0),
+    currency("KRW", "₩", 0),
+    currency("MXN", "MX$", 2),
+    currency("NGN", "₦", 2),
+    currency("USD", "$", 2),
+];
+
+const fn currency(code: &'static str, sign: &'static str, decimals: u32) -> Currency {
+    Currency {
+        code,
+        sign,
+        decimals,
+    }
+}
+
+/// An amount with its currency, a whole number of the smallest unit: 1840000 in `INR` is
+/// `₹18,400`. What is not a whole amount keeps its decimals: `₹0.86`.
+pub fn money(smallest: i64, code: &str) -> String {
+    write_money(smallest, code, false)
+}
+
+/// A price for one thing, always with its decimals: `₹1.00`.
+pub fn price(smallest: i64, code: &str) -> String {
+    write_money(smallest, code, true)
+}
+
+/// What something costs about: to the whole unit from 10 on, such as `₹94`, and exactly below
+/// it, such as `₹7.13`.
+pub fn rough_cost(smallest: i64, code: &str) -> String {
+    let unit = 10_i64.pow(known(code).map_or(2, |known| known.decimals));
+    if smallest.abs() < 10 * unit {
+        return price(smallest, code);
+    }
+    let whole = (smallest.abs() + unit / 2) / unit * unit;
+    money(whole * smallest.signum(), code)
+}
+
+fn known(code: &str) -> Option<&'static Currency> {
+    CURRENCIES
+        .iter()
+        .find(|known| known.code.eq_ignore_ascii_case(code))
+}
+
+fn write_money(smallest: i64, code: &str, always_decimals: bool) -> String {
+    let (sign, decimals) = match known(code) {
+        Some(known) => (known.sign.to_string(), known.decimals),
+        None => (format!("{} ", code.to_ascii_uppercase()), 2),
+    };
+    let unit = 10_u64.pow(decimals);
+    let (whole, rest) = (
+        smallest.unsigned_abs() / unit,
+        smallest.unsigned_abs() % unit,
+    );
+    let minus = if smallest < 0 { "-" } else { "" };
+    let whole = if code.eq_ignore_ascii_case("INR") {
+        group(whole, 2)
+    } else {
+        group(whole, 3)
+    };
+    if decimals > 0 && (always_decimals || rest > 0) {
+        let width = decimals as usize;
+        format!("{minus}{sign}{whole}.{rest:0width$}")
+    } else {
+        format!("{minus}{sign}{whole}")
+    }
+}
+
+/// A count with a comma at each thousand: `1,284`.
+pub fn count(number: u64) -> String {
+    group(number, 3)
+}
+
+/// Puts commas into `number`: before the last three digits, and then at every `step` digits.
+/// Rupees go on in steps of two: `2,40,000`.
+fn group(number: u64, step: usize) -> String {
+    let digits = number.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 2);
+    for (at, digit) in digits.chars().enumerate() {
+        let left = digits.len() - at;
+        if at > 0 && left >= 3 && (left - 3).is_multiple_of(step) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// The size of a file: `312 KB`, `1.1 MB`, `24 MB`.
+pub fn file_size(bytes: u64) -> String {
+    let thousands = ((bytes + 500) / 1000).max(1);
+    if thousands < 1000 {
+        return format!("{thousands} KB");
+    }
+    let tenths = (bytes + 50_000) / 100_000;
+    match tenths % 10 {
+        0 => format!("{} MB", tenths / 10),
+        rest => format!("{}.{rest} MB", tenths / 10),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amounts_follow_their_currency() {
+        assert_eq!(money(1_840_000, "INR"), "₹18,400");
+        assert_eq!(money(24_000_000, "INR"), "₹2,40,000");
+        assert_eq!(money(1_234_567_800, "INR"), "₹1,23,45,678");
+        assert_eq!(money(86, "INR"), "₹0.86");
+        assert_eq!(money(-45_000, "inr"), "-₹450");
+        assert_eq!(money(123_456_750, "USD"), "$1,234,567.50");
+        assert_eq!(money(1_500, "JPY"), "¥1,500");
+        assert_eq!(money(1_250, "CHF"), "CHF 12.50");
+        assert_eq!(price(100, "INR"), "₹1.00");
+    }
+
+    #[test]
+    fn a_rough_cost_rounds_from_ten_on() {
+        assert_eq!(rough_cost(713, "INR"), "₹7.13");
+        assert_eq!(rough_cost(9_380, "INR"), "₹94");
+        assert_eq!(rough_cost(999, "INR"), "₹9.99");
+    }
+
+    #[test]
+    fn sizes_go_from_thousands_to_millions() {
+        assert_eq!(file_size(12), "1 KB");
+        assert_eq!(file_size(312_400), "312 KB");
+        assert_eq!(file_size(999_700), "1 MB");
+        assert_eq!(file_size(1_140_000), "1.1 MB");
+        assert_eq!(file_size(24_000_000), "24 MB");
+        assert_eq!(count(1_284), "1,284");
+    }
+}

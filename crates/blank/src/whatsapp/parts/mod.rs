@@ -1,5 +1,6 @@
 //! The parts that many WhatsApp screens share. Each is made once, here.
 
+pub mod amount;
 pub mod notice;
 pub mod state_mark;
 pub mod when;
