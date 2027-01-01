@@ -24,6 +24,7 @@ use super::{
     written::Written,
 };
 use crate::{
+    cloud_file::now_secs,
     store::Store,
     whatsapp::{CampaignStart, chats::missed::reason},
 };
@@ -205,7 +206,10 @@ impl Begun {
         let at = line.at.filter(|_| is == Some(CampaignState::Scheduled));
         let submitted = is.is_some_and(|is| is != CampaignState::Draft);
         let goes_out = match &meta_chooses {
-            Some(chooses) if submitted => GoesOut::on(chooses.starts),
+            // A draft keeps the begin that somebody chose, until it has passed.
+            Some(chooses) if submitted || chooses.starts > now_secs() as i64 => {
+                GoesOut::on(chooses.starts)
+            }
             Some(_) => first_begin(),
             None => at.map(GoesOut::on).unwrap_or_default(),
         };
@@ -214,7 +218,7 @@ impl Begun {
             from: line.number,
             audience,
             template,
-            meta_chooses: meta_chooses.map(|chooses| written_by(&chooses, is.is_none())),
+            meta_chooses: meta_chooses.map(|chooses| written_by(&chooses, &goes_out, is.is_none())),
             highest_price: saved.as_ref().and_then(|saved| saved.highest_price),
             ..Written::default()
         };

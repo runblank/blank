@@ -48,6 +48,8 @@ pub(super) fn kept(
     if ends.is_none() && (written.is_some() || asked.budget_is == BudgetIs::InTotal) {
         wrong.push(Refusal::at("meta_chooses.ends", "Choose a date."));
     }
+    let starts = asked.starts.as_deref();
+    let starts = starts.and_then(|starts| stands.clock.read(starts));
     let kept = MetaChooses {
         looks_for: match asked.looks_for {
             Looks::Deliveries => LooksFor::MostDeliveries,
@@ -57,7 +59,7 @@ pub(super) fn kept(
         budget: Money::of(asked.budget, currency).unwrap_or_else(|| amount(0)),
         each_day: asked.budget_is == BudgetIs::EachDay,
         spent: amount(0),
-        starts: stands.now,
+        starts: starts.unwrap_or(stands.now),
         ends,
         leave_out: asked.leave_out_campaign.clone(),
     };

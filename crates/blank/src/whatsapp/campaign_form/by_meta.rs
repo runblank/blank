@@ -80,8 +80,9 @@ pub fn first_begin() -> GoesOut {
     }
 }
 
-/// What Meta was told about a campaign, as the form writes it. A copy gets an end of its own.
-pub fn written_by(set: &SetAtMeta, copy: bool) -> MetaChooses {
+/// What Meta was told about a campaign that `begins` then, as the form writes it. A copy gets
+/// an end of its own.
+pub fn written_by(set: &SetAtMeta, begins: &GoesOut, copy: bool) -> MetaChooses {
     let unit = Money::of(1.0, &set.budget.currency).map_or(1, |unit| unit.amount.max(1));
     let ends = set.ends.and_then(|ends| GoesOut::on(ends).written());
     MetaChooses {
@@ -100,6 +101,7 @@ pub fn written_by(set: &SetAtMeta, copy: bool) -> MetaChooses {
             ends
         },
         leave_out_campaign: set.leave_out.clone(),
+        starts: begins.written(),
     }
 }
 
@@ -127,6 +129,7 @@ impl CampaignForm {
             budget_is: BudgetIs::InTotal,
             ends: Some(first_end()),
             leave_out_campaign: None,
+            starts: first_begin().written(),
         });
         self.by_meta.everyones = Some(std::mem::replace(&mut self.goes_out, first_begin()));
         (self.by_meta.budget, self.by_meta.ended) = (None, None);

@@ -167,7 +167,8 @@ impl MetaFields {
                 MomentPart::Day(day) => this.goes_out.choose_day(day),
                 MomentPart::Time(time) => this.goes_out.time = time,
             }
-            cx.notify();
+            let begins = this.goes_out.written();
+            this.set_by_meta(cx, |chooses| chooses.starts = begins);
         };
         Self {
             who,

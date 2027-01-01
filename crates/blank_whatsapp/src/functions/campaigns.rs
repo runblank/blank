@@ -89,6 +89,9 @@ pub struct MetaChooses {
     /// An earlier campaign whose people don't get this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leave_out_campaign: Option<String>,
+    /// From a form: the day and the time it begins, which a draft keeps until it is started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
