@@ -4,7 +4,7 @@ use anyhow::Context;
 use sqlx::AssertSqlSafe;
 
 use super::standing_still::HALTS;
-use super::{WhatsAppBy, read, write};
+use super::{Stored, WhatsAppBy, read, write};
 use crate::Database;
 
 /// Whom a campaign didn't reach that could still get it.
@@ -15,41 +15,45 @@ pub struct WhatsAppRest {
     /// How many Meta held back that can be tried again now, and when the others can.
     pub again: i64,
     pub again_at: Option<i64>,
-    /// How many of both have a phone number of another country than the one given.
-    pub elsewhere: i64,
+    /// The first digits of their phone numbers, each with how many of them never had their turn
+    /// and how many can be tried again now.
+    pub phones: Vec<(String, u64, u64)>,
 }
 
 impl Database {
-    /// Whom a campaign didn't reach. `country` is a calling code such as `91`.
+    /// Whom a campaign didn't reach.
     pub fn whatsapp_rest(
         &self,
         campaign: &str,
-        country: &str,
     ) -> impl Future<Output = anyhow::Result<WhatsAppRest>> + Send + 'static {
         let (db, campaign) = (self.clone(), campaign.to_string());
-        let country = format!("+{country}");
         self.run(async move {
             read(&db, WhatsAppBy::Person, async |conn| {
                 let sql = format!(
-                    "SELECT count(*) FILTER (WHERE waits) AS wait, \
+                    "WITH left_over AS ( \
+                         SELECT left(p.phone, 5) AS phone, p.try_again_at, \
+                                p.state = 'waiting' OR p.reason IN {HALTS} AS waits, \
+                                p.reason = 'held_back' AND p.try_again_at <= now() AS again \
+                           FROM whatsapp.campaign_people p \
+                          WHERE p.campaign = $1 \
+                            AND (p.state = 'waiting' OR p.reason IN {HALTS} \
+                                 OR p.state = 'failed' AND p.reason = 'held_back' \
+                                    AND p.try_again_at IS NOT NULL)) \
+                     SELECT count(*) FILTER (WHERE waits) AS wait, \
                             count(*) FILTER (WHERE again) AS again, \
                             floor(extract(epoch FROM min(try_again_at) \
                                                      FILTER (WHERE NOT waits AND NOT again))) \
                                 ::bigint AS again_at, \
-                            count(*) FILTER (WHERE (waits OR again) \
-                                               AND NOT starts_with(phone, $2)) AS elsewhere \
-                       FROM (SELECT p.phone, p.try_again_at, \
-                                    p.state = 'waiting' OR p.reason IN {HALTS} AS waits, \
-                                    p.reason = 'held_back' AND p.try_again_at <= now() AS again \
-                               FROM whatsapp.campaign_people p \
-                              WHERE p.campaign = $1 \
-                                AND (p.state = 'waiting' OR p.reason IN {HALTS} \
-                                     OR p.state = 'failed' AND p.reason = 'held_back' \
-                                        AND p.try_again_at IS NOT NULL)) left_over"
+                            (SELECT coalesce(jsonb_agg(jsonb_build_array(phone, wait, again)), \
+                                             '[]') \
+                               FROM (SELECT phone, count(*) FILTER (WHERE waits) AS wait, \
+                                            count(*) FILTER (WHERE again) AS again \
+                                       FROM left_over WHERE waits OR again GROUP BY phone) p) \
+                                AS phones \
+                       FROM left_over"
                 );
-                let (wait, again, again_at, elsewhere) = sqlx::query_as(AssertSqlSafe(sql))
+                let (wait, again, again_at, Stored(phones)) = sqlx::query_as(AssertSqlSafe(sql))
                     .bind(&campaign)
-                    .bind(&country)
                     .fetch_one(conn)
                     .await
                     .context("count whom a campaign didn't reach")?;
@@ -57,7 +61,7 @@ impl Database {
                     wait,
                     again,
                     again_at,
-                    elsewhere,
+                    phones,
                 })
             })
             .await

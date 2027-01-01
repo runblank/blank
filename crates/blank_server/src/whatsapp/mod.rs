@@ -47,6 +47,7 @@ mod offers;
 pub(crate) mod outbox;
 mod parts;
 mod photo;
+mod prices;
 mod profile;
 mod reading;
 mod save_number;

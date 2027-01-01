@@ -56,8 +56,6 @@ pub struct WhatsAppAudienceOf {
     pub offer: Option<Vec<i32>>,
     /// The columns that have to hold something, such as the ones a message takes values from.
     pub needs: Vec<String>,
-    /// The calling code of the country whose prices are known.
-    pub priced: String,
     /// The campaigns whose people don't get this one.
     pub after: Vec<String>,
 }
@@ -91,9 +89,8 @@ pub struct WhatsAppAudience {
     pub people: u64,
     /// How many of them count for what can be written to first in a day.
     pub first: u64,
-    /// How many of them cost something at the known prices, and how many live elsewhere.
-    pub charged: u64,
-    pub elsewhere: u64,
+    /// The ones Meta charges for: the first digits of their phone numbers, and how many.
+    pub charged: Vec<(String, u64)>,
     /// Why others don't get it, in one word, and how many.
     pub left_out: Vec<(String, u64)>,
     /// How many rows the search leaves, and how many the whole list has.
@@ -124,7 +121,7 @@ pub(super) struct Ready {
     words: Vec<String>,
     /// The names of the list's columns, in the order of `cells`.
     pub(super) columns: Vec<String>,
-    /// Everybody the filters leave as the table `people`. It takes the first 14 values.
+    /// Everybody the filters leave as the table `people`. It takes the first 13 values.
     pub(super) people: String,
     view: String,
 }
@@ -198,7 +195,6 @@ impl Ready {
             .bind(home.least)
             .bind(home.most)
             .bind(needs.collect::<Vec<i32>>())
-            .bind(&of.priced)
             .bind(Stored(&of.only))
             .bind(Stored(&of.leave_out))
             .bind(&of.after)
@@ -234,7 +230,7 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str, searched
         quote_identifier(&list.person),
         quote_identifier(&list.phone),
     );
-    let (only, left_out) = (is_among("$12"), is_among("$13"));
+    let (only, left_out) = (is_among("$11"), is_among("$12"));
     format!(
         r"WITH rows AS (
             SELECT row_number() OVER () AS n, {key} AS key, t.{person}::text AS person,
@@ -257,9 +253,9 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str, searched
                             WHERE coalesce(btrim(p.cells[needed.place]), '') = '') AS empty
               FROM phones p
         ), picked AS (
-            SELECT w.*, jsonb_array_length($12::jsonb) > 0 AND NOT {only} OR {left_out}
+            SELECT w.*, jsonb_array_length($11::jsonb) > 0 AND NOT {only} OR {left_out}
                    OR EXISTS (SELECT 1 FROM whatsapp.campaign_people e
-                               WHERE e.campaign = ANY ($14) AND e.phone = '+' || w.digits
+                               WHERE e.campaign = ANY ($13) AND e.phone = '+' || w.digits
                                  AND e.sent_at IS NOT NULL) AS unticked
               FROM whole w
         ), chats AS (
@@ -271,8 +267,7 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str, searched
         ), people AS MATERIALIZED (
             SELECT p.n, p.key, p.person, p.written, p.digits, p.cells, p.looked, p.unticked,
                    coalesce(c.open, false) AS open,
-                   coalesce(c.free OR c.open AND NOT $5, false) AS free,
-                   starts_with(p.digits, $11) AS priced,
+                   coalesce(c.free, false) AS free,
                    CASE WHEN p.digits IS NULL THEN 'no_phone'
                         WHEN row_number() OVER (PARTITION BY p.digits, p.unticked
                                                 ORDER BY p.empty, p.n) > 1 THEN 'twice'
@@ -305,23 +300,24 @@ async fn read_audience(
 ) -> anyhow::Result<WhatsAppAudience> {
     let sql = format!(
         "{}, shown AS (
-            SELECT * FROM people WHERE looked AND ($15 OR why IS NULL AND NOT unticked)
+            SELECT * FROM people WHERE looked AND ($14 OR why IS NULL AND NOT unticked)
         ), part AS (
-            SELECT * FROM shown ORDER BY n LIMIT $17 OFFSET $18
+            SELECT * FROM shown ORDER BY n LIMIT $16 OFFSET $17
         ), gets AS (
             SELECT * FROM people WHERE why IS NULL AND NOT unticked
         )
         SELECT (SELECT count(*) FROM gets) AS people,
                (SELECT count(*) FROM gets WHERE NOT open) AS first,
-               (SELECT count(*) FROM gets WHERE priced AND NOT free) AS charged,
-               (SELECT count(*) FROM gets WHERE NOT priced) AS elsewhere,
+               (SELECT coalesce(jsonb_agg(jsonb_build_array(code, many)), '[]')
+                  FROM (SELECT left(digits, 4) AS code, count(*) AS many FROM gets
+                         WHERE NOT free GROUP BY 1) c) AS charged,
                (SELECT count(*) FROM shown) AS found,
                (SELECT count(*) FROM org.{}) AS whole,
                (SELECT coalesce(jsonb_agg(jsonb_build_array(why, many) ORDER BY many DESC, why), '[]')
                   FROM (SELECT why, count(*) AS many FROM people
                          WHERE why IS NOT NULL AND NOT unticked GROUP BY why) w) AS left_out,
                (SELECT coalesce(jsonb_agg(to_jsonb(part) ORDER BY n), '[]') FROM part) AS rows,
-               CASE WHEN $16 THEN (SELECT coalesce(jsonb_agg(key ORDER BY n), '[]') FROM shown
+               CASE WHEN $15 THEN (SELECT coalesce(jsonb_agg(key ORDER BY n), '[]') FROM shown
                                     WHERE key IS NOT NULL) ELSE '[]' END AS keys",
         ready.people,
         quote_identifier(&ready.view),
@@ -336,6 +332,7 @@ async fn read_audience(
         .await
         .map_err(map_find_error)?;
     let count = |name: &str| row.try_get::<i64, _>(name).map(i64::unsigned_abs);
+    let Stored(charged) = row.try_get("charged")?;
     let Stored(left_out) = row.try_get("left_out")?;
     let Stored(keys) = row.try_get("keys")?;
     let Stored(rows): Stored<Vec<Found>> = row.try_get("rows")?;
@@ -354,8 +351,7 @@ async fn read_audience(
     Ok(WhatsAppAudience {
         people: count("people")?,
         first: count("first")?,
-        charged: count("charged")?,
-        elsewhere: count("elsewhere")?,
+        charged,
         left_out,
         found: count("found")?,
         all: count("whole")?,

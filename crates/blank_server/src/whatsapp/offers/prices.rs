@@ -5,26 +5,21 @@ use blank_protocol::{
     Failure,
     whatsapp::{Estimate, Prices, PricesOf},
 };
-use blank_whatsapp::{
-    Category, Money,
-    rules::reach::{PRICED_IN, cost},
-};
+use blank_whatsapp::{Category, Charge};
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::{
     shared::{Shared, unix_secs},
     whatsapp::{
-        meta::{Meta, MetaError},
-        reading::failed,
+        meta::Meta,
+        prices::PriceList,
+        reading::{cost, failed},
     },
 };
 
 /// How far back Blank looks for what Meta charged, in seconds.
 const CHARGED_WITHIN: i64 = 90 * 24 * 60 * 60;
-
-/// The country whose prices Blank knows.
-const LISTED: &str = "IN";
 
 /// Meta counts prices and costs for so many deliveries at once.
 const DELIVERIES: f64 = 1_000.0;
@@ -43,7 +38,13 @@ pub(in crate::whatsapp) async fn prices(
     let (Some(country), Some(currency)) = (&account.country, &account.currency) else {
         return Ok(None);
     };
-    let Some(price) = at_meta(shared, &account, country, currency).await else {
+    let listed = PriceList::now(shared, db).await.map_err(failed)?;
+    let listed = listed.and_then(|prices| prices.at_home(Charge::Template(Category::Marketing)));
+    let price = match listed {
+        Some(listed) => Some(listed.amount),
+        None => charged(shared, &account.id, country, currency).await,
+    };
+    let Some(price) = price else {
         return Ok(None);
     };
     Ok(Some(Prices {
@@ -54,25 +55,9 @@ pub(in crate::whatsapp) async fn prices(
     }))
 }
 
-/// What Meta takes for one offer there, as it charged the last ones. Before the first one it is
-/// what Meta's list says, where Blank knows it.
-async fn at_meta(
-    shared: &Shared,
-    account: &WhatsAppAccount,
-    country: &str,
-    currency: &str,
-) -> Option<i64> {
-    if let Ok(Some(each)) = charged(shared, &account.id, country).await {
-        // The same unit as every other price: 0.8631 rupees are 86 paise.
-        let unit = Money::of(1.0, currency)?.amount;
-        return Some((each * unit as f64).round() as i64);
-    }
-    let is_listed = country == LISTED && currency == PRICED_IN;
-    is_listed.then(|| cost(Category::Marketing, 1).amount)
-}
-
-/// What the last offers cost each, without those that had a highest price.
-async fn charged(shared: &Shared, account: &str, country: &str) -> Result<Option<f64>, MetaError> {
+/// What Meta took for the last offers there, without those that had a highest price. It stands
+/// in for the price in a currency that Meta has no list for.
+async fn charged(shared: &Shared, account: &str, country: &str, currency: &str) -> Option<i64> {
     let now = unix_secs() as i64;
     let fields = format!(
         "pricing_analytics.start({}).end({now}).granularity(DAILY).country_codes([\"{country}\"])\
@@ -80,16 +65,18 @@ async fn charged(shared: &Shared, account: &str, country: &str) -> Result<Option
          .metric_types([\"COST\",\"VOLUME\"])",
         now - CHARGED_WITHIN
     );
-    let meta = Meta::of(shared, account)?;
+    let meta = Meta::of(shared, account).ok()?;
     let said = meta
         .ask(Method::GET, account, &json!({ "fields": fields }))
-        .await?;
+        .await
+        .ok()?;
     let of = &said["pricing_analytics"]["data"][0]["data_points"];
     let days = of.as_array().into_iter().flatten().filter_map(|day| {
         let (cost, count) = (day["cost"].as_f64()?, day["volume"].as_f64()?);
         (cost > 0.0 && count > 0.0).then_some((day["start"].as_i64()?, cost / count))
     });
-    Ok(days.max_by_key(|(start, _)| *start).map(|(_, each)| each))
+    let (_, each) = days.max_by_key(|(start, _)| *start)?;
+    Some(cost((each * 10_000.0).round() as i64, currency).amount)
 }
 
 /// What Meta expects at each price, from what happened in the last days.

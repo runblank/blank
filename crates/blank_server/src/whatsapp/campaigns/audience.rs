@@ -12,7 +12,7 @@ use blank_protocol::{
     whatsapp::{Audience, AudienceList, AudienceOf, AudiencePerson, LeftOut, LeftOutWhy, Listed},
 };
 use blank_whatsapp::{
-    Category, Money, Template, ValueFrom,
+    Category, Charge, Money, Template, ValueFrom,
     rules::{
         address::{NOT_IN_THE_US, country_of},
         reach,
@@ -21,7 +21,10 @@ use blank_whatsapp::{
 };
 use serde_json::Value;
 
-use crate::{shared::Shared, whatsapp::reading::failed};
+use crate::{
+    shared::Shared,
+    whatsapp::{prices::PriceList, reading::failed},
+};
 
 /// What decides who gets a campaign and what it costs.
 pub(super) struct Asked {
@@ -93,7 +96,6 @@ impl Asked {
                     ValueFrom::Text(_) => None,
                 })
                 .collect(),
-            priced: reach::PRICED.to_string(),
             after: self.after.clone(),
         }
     }
@@ -108,7 +110,7 @@ impl Asked {
         let Some(found) = db.whatsapp_audience(self.of(), page).await? else {
             return Ok(None);
         };
-        // The account and everybody's messages of today are Blank's own to know.
+        // Everybody's messages of today are Blank's own to know.
         let own = shared.database();
         let own = own.as_ref().unwrap_or(db);
         let days = match self.number.people_a_day.map(u64::try_from) {
@@ -119,9 +121,8 @@ impl Asked {
             }
             _ => Vec::new(),
         };
-        let account = own.whatsapp_account(WhatsAppBy::Blank).await?;
-        let currency = account.and_then(|account| account.currency);
-        let (cost, at_most) = self.cost(&found, currency.as_deref()).unzip();
+        let prices = PriceList::now(shared, db).await?;
+        let (cost, at_most) = self.cost(&found.charged, prices.as_ref()).unzip();
         Ok(Some(Reach {
             left_out: left_out(&found.left_out),
             days,
@@ -131,16 +132,15 @@ impl Asked {
         }))
     }
 
-    /// What it costs, and whether that is the most it can be.
+    /// What it costs for these people, counted by the first digits of their phone numbers, and
+    /// whether that is the most it can be.
     pub(super) fn cost(
         &self,
-        found: &blank_db::WhatsAppAudience,
-        currency: Option<&str>,
+        people: &[(String, u64)],
+        prices: Option<&PriceList>,
     ) -> Option<(Money, bool)> {
-        let (template, currency) = (self.template.as_ref()?, currency?);
-        if found.elsewhere > 0 {
-            return None;
-        }
+        let (template, prices) = (self.template.as_ref()?, prices?);
+        let currency = &prices.currency;
         let own = self
             .highest_price
             .and_then(|price| Money::of(price, currency));
@@ -148,15 +148,16 @@ impl Asked {
         let highest = template.highest_price.as_ref().map(|highest| highest.price);
         let highest = own.or(highest).filter(|_| self.is_offer());
         if let Some(price) = highest.filter(|price| *price > 0) {
-            let messages = i64::try_from(found.charged).unwrap_or(i64::MAX);
+            let messages = people.iter().map(|(_, count)| count).sum::<u64>();
+            let messages = i64::try_from(messages).unwrap_or(i64::MAX);
             let most = Money {
                 amount: price.saturating_mul(messages),
                 currency: currency.to_string(),
             };
             return Some((most, true));
         }
-        (currency == reach::PRICED_IN)
-            .then(|| (reach::cost(template.category, found.charged), false))
+        let cost = prices.sum(Charge::Template(template.category), people)?;
+        Some((cost, false))
     }
 }
 

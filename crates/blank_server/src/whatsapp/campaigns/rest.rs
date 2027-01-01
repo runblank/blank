@@ -1,6 +1,6 @@
 //! Sends a campaign to the people who should have got it and didn't.
 
-use blank_db::{WhatsAppAudience, WhatsAppBy, WhatsAppCampaign};
+use blank_db::{WhatsAppBy, WhatsAppCampaign};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
     Refusal, SendRest, SentRest, StartCampaign,
@@ -8,7 +8,6 @@ use blank_whatsapp::{
         campaigns::{nobody_waits, rest_waits_for_template},
         chats::held_back,
     },
-    rules::reach::PRICED,
 };
 use serde_json::json;
 
@@ -21,6 +20,7 @@ use super::{
 use crate::whatsapp::{
     functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
     news,
+    prices::PriceList,
     send::{Stands, Stops},
 };
 
@@ -39,10 +39,11 @@ pub(in crate::whatsapp) async fn send_rest(
     let found = Asked::of_row(&work.db, &row).await.map_err(broke)?;
     let (asked, template) = found.map_err(|gone| vec![gone.why()])?;
     let stands = Stands::now(work).await?;
-    let rest = work.db.whatsapp_rest(&row.name, PRICED).await;
+    let rest = work.db.whatsapp_rest(&row.name).await;
     let rest = rest.map_err(broke)?;
     // While it goes out, the ones who wait get it anyway.
-    let wait = if row.state == "stopped" { rest.wait } else { 0 };
+    let stopped = row.state == "stopped";
+    let wait = if stopped { rest.wait } else { 0 };
     let people = (wait + rest.again).unsigned_abs();
     let stops = troubles(&stands, &asked.number, &template).into_iter();
     let mut found: Vec<Refusal> = stops
@@ -62,12 +63,10 @@ pub(in crate::whatsapp) async fn send_rest(
         left_out: others.max(0).unsigned_abs(),
     };
     if step == Step::Check {
-        let them = WhatsAppAudience {
-            charged: people,
-            elsewhere: rest.elsewhere.unsigned_abs(),
-            ..WhatsAppAudience::default()
-        };
-        let cost = asked.cost(&them, Some(stands.currency()));
+        let of = |(phone, wait, again)| (phone, if stopped { wait + again } else { again });
+        let them: Vec<(String, u64)> = rest.phones.into_iter().map(of).collect();
+        let prices = PriceList::now(&work.shared, &work.db).await;
+        let cost = asked.cost(&them, prices.map_err(broke)?.as_ref());
         let would = json!({
             "people": people,
             "left_out": gives.left_out,
