@@ -14,7 +14,7 @@ use super::{
     fields::Field,
     people::PeopleMenu,
     send::{did_not_work, run},
-    to_whom::ToWhom,
+    to_whom::{ToWhom, once_known},
     upload::Uploads,
     written::Written,
 };
@@ -52,6 +52,7 @@ pub struct SayDialog {
     answers: Option<String>,
     /// What stood in the way when it was sent.
     refused: Vec<Refusal>,
+    known: Option<Subscription>,
     reading: Option<Task<()>>,
     sending: Option<Task<()>>,
 }
@@ -80,11 +81,12 @@ impl SayDialog {
             card: 0,
             answers: None,
             refused: Vec::new(),
+            known: None,
             reading: None,
             sending: None,
         };
         this.mistakes.set(this.written.mistakes());
-        this.read(cx);
+        this.known = once_known(this.frame.store().cloned(), &mut this, cx, Self::read);
         this
     }
 

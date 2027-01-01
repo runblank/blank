@@ -4,7 +4,7 @@ use blank_protocol::{
     call,
     whatsapp::{ByName, Chat, ChatOf, Profile},
 };
-use gpui::{App, AppContext, Entity, Task};
+use gpui::{App, AppContext, Context, Entity, Subscription, Task};
 
 use crate::store::Store;
 
@@ -50,6 +50,28 @@ impl ToWhom {
             Some(Self { chat, business })
         })
     }
+}
+
+/// Runs `then` once it is known which numbers the business has: at once, or a moment after
+/// Blank was opened. Keep what it gives until then.
+pub fn once_known<T: 'static>(
+    store: Option<Entity<Store>>,
+    this: &mut T,
+    cx: &mut Context<T>,
+    then: fn(&mut T, &mut Context<T>),
+) -> Option<Subscription> {
+    let store = store?;
+    if store.read(cx).whatsapp().is_some() {
+        then(this, cx);
+        return None;
+    }
+    let mut waits = true;
+    Some(cx.observe(&store, move |this, store, cx| {
+        if waits && store.read(cx).whatsapp().is_some() {
+            waits = false;
+            then(this, cx);
+        }
+    }))
 }
 
 /// What the business says about itself on the number with this name.

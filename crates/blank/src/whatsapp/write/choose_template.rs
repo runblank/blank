@@ -14,7 +14,7 @@ use gpui::{
 
 use super::{
     send::run,
-    to_whom::{ToWhom, business_on, name_on_phone},
+    to_whom::{ToWhom, business_on, name_on_phone, once_known},
 };
 use crate::whatsapp::{
     Frame, PlaceView, Somebody,
@@ -44,6 +44,7 @@ pub struct ChooseTemplate {
     looked: bool,
     chooser: Option<(Entity<TemplateChooser>, Subscription)>,
     refused: Rc<RefCell<Refused>>,
+    known: Option<Subscription>,
     reading: Option<Task<()>>,
     sending: Option<Task<()>>,
 }
@@ -60,10 +61,11 @@ impl ChooseTemplate {
             looked: false,
             chooser: None,
             refused: Rc::default(),
+            known: None,
             reading: None,
             sending: None,
         };
-        this.read(cx);
+        this.known = once_known(this.frame.store().cloned(), &mut this, cx, Self::read);
         this
     }
 
