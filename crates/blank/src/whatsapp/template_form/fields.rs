@@ -43,6 +43,14 @@ impl Field {
             }),
         }
     }
+
+    /// Types `text` where the caret is, and holds the field.
+    pub fn insert(&self, text: &str, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Line(line) => line.update(cx, |line, cx| line.insert(text, window, cx)),
+            Self::Area(area) => area.update(cx, |area, cx| area.insert(text, window, cx)),
+        }
+    }
 }
 
 /// What a field with a list of choices offers.
@@ -89,8 +97,8 @@ impl TemplateForm {
         let line = known.unwrap_or_else(|| {
             let line = cx.new(|cx| make(window, cx));
             let name = at.to_string();
-            let heard = cx.subscribe(&line, move |this, _, event, cx| {
-                this.field_said(&name, *event, cx);
+            let heard = cx.subscribe_in(&line, window, move |this, _, event, window, cx| {
+                this.field_said(&name, *event, window, cx);
             });
             let field = Field::Line(line.clone());
             self.fields.insert(at.to_string(), (field, heard));
@@ -115,8 +123,8 @@ impl TemplateForm {
         let area = known.unwrap_or_else(|| {
             let area = cx.new(|cx| make(window, cx));
             let name = at.to_string();
-            let heard = cx.subscribe(&area, move |this, _, event, cx| {
-                this.field_said(&name, *event, cx);
+            let heard = cx.subscribe_in(&area, window, move |this, _, event, window, cx| {
+                this.field_said(&name, *event, window, cx);
             });
             let field = Field::Area(area.clone());
             self.fields.insert(at.to_string(), (field, heard));
@@ -133,7 +141,13 @@ impl TemplateForm {
         }
     }
 
-    fn field_said(&mut self, at: &str, event: FormFieldEvent, cx: &mut Context<Self>) {
+    fn field_said(
+        &mut self,
+        at: &str,
+        event: FormFieldEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((field, _)) = self.fields.get(at) else {
             return;
         };
@@ -150,7 +164,8 @@ impl TemplateForm {
             }
             FormFieldEvent::Paused => self.mistakes.paused(),
             FormFieldEvent::Left => self.mistakes.left(at, !words.is_empty()),
-            FormFieldEvent::VariableWanted | FormFieldEvent::Removed => {}
+            FormFieldEvent::VariableWanted => self.add_variable(at, window, cx),
+            FormFieldEvent::Removed => {}
         }
         cx.notify();
     }

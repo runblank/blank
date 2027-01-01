@@ -44,6 +44,8 @@ pub struct TemplateForm {
     frame: Frame,
     start: TemplateStart,
     template: Template,
+    /// The text at the top, for when somebody chooses a text there again.
+    header_text: String,
     beside: Beside,
     mistakes: Mistakes,
     /// The fields drawn so far, by what the rules call them.
@@ -62,6 +64,7 @@ impl TemplateForm {
             frame,
             start,
             template,
+            header_text: String::new(),
             beside: Beside::default(),
             mistakes: Mistakes::default(),
             fields: HashMap::new(),
