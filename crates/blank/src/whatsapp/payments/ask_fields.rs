@@ -1,22 +1,26 @@
 //! The fields of the window that asks for a payment.
 
-use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
+use blank_ui::{Button, PickChoice, PickList, PickListEvent, PickListSize, TextInput, icons};
 use blank_whatsapp::{
     PayButton,
     rules::{
         message::{LONGEST_BODY, LONGEST_FOOTER},
-        selling::LONGEST_ORDER,
+        selling::{LONGEST_ITEM, LONGEST_ORDER},
     },
 };
 use gpui::{AnyElement, Context, Div, Entity, Subscription, Window, div, prelude::*, px};
 
 use super::{
+    CURRENCY,
     ask::AskForPayment,
     asked::{Asked, PAY_WITHIN},
 };
 use crate::whatsapp::{
-    parts::{FormArea, FormCell, FormText},
-    write::fields::{MESSAGE_HEIGHT, Shape},
+    parts::{FormArea, FormCell, FormText, amount::sign},
+    write::{
+        fields::{MESSAGE_HEIGHT, Shape},
+        rows::more_button,
+    },
 };
 
 /// The field with the message.
@@ -36,12 +40,23 @@ const BUTTONS: [(PayButton, &str); 2] = [
 enum Look {
     /// Counts its characters against the most it holds.
     Counted(usize),
+    /// Holds this many.
+    Short(usize),
+    /// An amount behind the sign of its currency. This stands there while it is empty.
+    Amount(&'static str),
 }
 
 impl Look {
     fn make(self, window: &mut Window, cx: &mut Context<FormText>) -> FormText {
         match self {
             Self::Counted(max) => FormText::counted(max, window, cx).in_dialog(),
+            Self::Short(max) => {
+                FormText::with_input(window, cx, |input| input.with_max_length(max))
+            }
+            Self::Amount(empty) => {
+                let amount = |input: TextInput| input.with_placeholder(empty).with_max_length(12);
+                FormText::with_input(window, cx, amount).starts_with(sign(CURRENCY))
+            }
         }
     }
 }
@@ -160,6 +175,44 @@ impl AskForPayment {
         FormCell::new("Message").close().child(area)
     }
 
+    /// One thing that is sold: its name, how many, what one costs, and the cross that takes it
+    /// away.
+    fn item(&mut self, place: usize, window: &mut Window, cx: &mut Context<Self>) -> FormCell {
+        let at = |what: &str| format!("items.{place}.{what}");
+        let name = self.line(&at("name"), Look::Short(LONGEST_ITEM), window, cx);
+        let quantity = self.line(&at("quantity"), Look::Short(4), window, cx);
+        let price = self.line(&at("price"), Look::Amount(""), window, cx);
+        let remove = Button::new(format!("remove-item-{place}"), "")
+            .quiet()
+            .soft()
+            .icon_only(icons::X)
+            .disabled(self.asked.items.len() < 2)
+            .on_click(cx.listener(move |this, _, _, cx| this.remove_item(place, cx)));
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(div().flex_1().min_w_0().child(name))
+            .child(div().flex_none().w(px(54.0)).child(quantity))
+            .child(div().flex_none().w(px(108.0)).child(price))
+            .child(div().flex_none().w(px(28.0)).ml(px(-8.0)).child(remove));
+        let mut mistakes = self.mistakes.at(&at("name"));
+        mistakes.extend(self.mistakes.at(&format!("items.{place}")));
+        FormCell::new("").mistakes(mistakes).child(row)
+    }
+
+    /// Everything that is sold, and the button that adds to it.
+    fn items(&mut self, window: &mut Window, cx: &mut Context<Self>) -> FormCell {
+        let rows = 0..self.asked.items.len();
+        let rows: Vec<FormCell> = rows.map(|place| self.item(place, window, cx)).collect();
+        let other = more_button("something", "Add something else", false, cx)
+            .on_click(cx.listener(|this, _, _, cx| this.add_item(cx)));
+        let more = div().flex().gap(px(6.0)).ml(px(-8.0)).child(other);
+        let all = div().flex().flex_col().gap(px(6.0));
+        let all = all.children(rows).child(more);
+        FormCell::new("Products").close().child(all)
+    }
+
     /// All fields, from top to bottom.
     pub(super) fn form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(picks) = &self.picks else {
@@ -177,6 +230,7 @@ impl AskForPayment {
         let mut rows = vec![
             beside([order, pick("Pay within", within.into_any_element())]).into_any_element(),
             self.message(window, cx).into_any_element(),
+            self.items(window, cx).into_any_element(),
         ];
         let footer = self.cell(
             "Footer",

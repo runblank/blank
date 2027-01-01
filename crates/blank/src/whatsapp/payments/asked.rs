@@ -1,11 +1,12 @@
 //! What somebody writes down to ask for a payment: the order, its sums and where it goes.
 
 use blank_whatsapp::{
-    AskForPayment, Money, PayButton, Payment, Refusal,
+    AskForPayment, AskedItem, Money, OrderItem, PayButton, Payment, Refusal,
     rules::selling::{check_payment, pay_within},
 };
 
 use super::CURRENCY;
+use crate::whatsapp::parts::amount::units;
 
 /// How long an order can be paid.
 pub const PAY_WITHIN: [&str; 5] = ["No limit", "1 hour", "1 day", "3 days", "7 days"];
@@ -16,8 +17,28 @@ pub struct Asked {
     /// One of [`PAY_WITHIN`].
     pub pay_within: String,
     pub text: String,
+    pub items: Vec<Item>,
     pub button: PayButton,
     pub footer: String,
+}
+
+/// One line of it.
+#[derive(Clone, Default)]
+pub struct Item {
+    pub name: String,
+    pub quantity: String,
+    /// What one costs.
+    pub price: String,
+}
+
+impl Item {
+    /// Something that isn't in the catalog.
+    pub fn other() -> Self {
+        Self {
+            quantity: "1".to_string(),
+            ..Self::default()
+        }
+    }
 }
 
 impl Asked {
@@ -31,6 +52,7 @@ impl Asked {
             order: String::new(),
             pay_within: PAY_WITHIN[2].to_string(),
             text: text.to_string(),
+            items: vec![Item::other()],
             button: PayButton::default(),
             footer: String::new(),
         }
@@ -42,17 +64,32 @@ impl Asked {
             "order" => &mut self.order,
             "text" => &mut self.text,
             "footer" => &mut self.footer,
-            _ => return None,
+            _ => {
+                let (place, what) = at.strip_prefix("items.")?.split_once('.')?;
+                let item = self.items.get_mut(place.parse::<usize>().ok()?)?;
+                match what {
+                    "name" => &mut item.name,
+                    "quantity" => &mut item.quantity,
+                    "price" => &mut item.price,
+                    _ => return None,
+                }
+            }
         })
     }
 
     /// What goes to the function, for the chat with this id.
     pub fn filled(&self, chat: &str) -> AskForPayment {
+        let items = self.items.iter().map(|item| AskedItem {
+            name: item.name.trim().to_string(),
+            quantity: quantity(&item.quantity),
+            price: amount(&item.price),
+            code: None,
+        });
         AskForPayment {
             to: chat.to_string(),
             text: self.text.trim().to_string(),
             order: self.order.trim().to_string(),
-            items: Vec::new(),
+            items: items.collect(),
             extra: None,
             pay_within: Some(self.pay_within.clone()),
             through: None,
@@ -70,13 +107,22 @@ impl Asked {
     /// The message as the phone shows it, for somebody who asks at the moment `now`.
     pub fn payment(&self, now: i64) -> Payment {
         let filled = self.filled("");
+        let none_wrong = |units: f64| if units.is_nan() { 0.0 } else { units };
+        let price = |units: f64| Money::near(none_wrong(units), CURRENCY);
+        let items = filled.items.iter().map(|filled| OrderItem {
+            code: None,
+            name: filled.name.clone(),
+            quantity: none_wrong(filled.quantity) as u32,
+            price: price(filled.price).unwrap_or_else(|| rupees(0)),
+            picture: None,
+        });
         let sums = filled.sums(CURRENCY).unwrap_or_default();
         let limit = pay_within(&self.pay_within).ok().flatten();
         Payment {
             order: filled.order,
             text: filled.text,
             footer: filled.footer,
-            items: Vec::new(),
+            items: items.collect(),
             tax: sums.tax,
             delivery: sums.delivery,
             discount: sums.discount,
@@ -93,5 +139,31 @@ fn rupees(amount: i64) -> Money {
     Money {
         amount,
         currency: CURRENCY.to_string(),
+    }
+}
+
+/// How many, as the functions take it. Nothing typed is one.
+fn quantity(typed: &str) -> f64 {
+    match typed.trim() {
+        "" => 1.0,
+        typed => typed.parse().unwrap_or(f64::NAN),
+    }
+}
+
+/// How many there are of a thing and what one costs share their mistakes. This says that the
+/// one of the two known as `at` is right with these words in it.
+pub fn is_right(at: &str, words: &str) -> bool {
+    if at.ends_with(".price") {
+        return !amount(words).is_nan();
+    }
+    let many = quantity(words);
+    at.ends_with(".quantity") && many >= 1.0 && many.fract() == 0.0
+}
+
+/// An amount as the functions take it. Nothing typed is zero.
+fn amount(typed: &str) -> f64 {
+    match typed.trim() {
+        "" => 0.0,
+        typed => Money::read(typed, CURRENCY).map_or(f64::NAN, |read| units(&read)),
     }
 }

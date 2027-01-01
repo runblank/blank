@@ -8,7 +8,7 @@ use gpui::{App, Context, EventEmitter, FocusHandle, IntoElement, Render, Subscri
 
 use super::{
     ask_fields::Picks,
-    asked::Asked,
+    asked::{Asked, Item, is_right},
     outgoing::{AboutOrder, Outgoing},
 };
 use crate::whatsapp::{
@@ -64,7 +64,8 @@ impl AskForPayment {
     /// Marks the fields red that are wrong.
     fn mark(&self, cx: &mut Context<Self>) {
         for (at, (shape, _)) in &self.fields {
-            let bad = self.mistakes.is_bad(at);
+            let bad = self.mistakes.is_bad(mistakes_of(at));
+            let bad = bad && !is_right(at, &shape.text(cx));
             shape.set_bad(bad, cx);
         }
     }
@@ -80,20 +81,54 @@ impl AskForPayment {
                     && *words != text
                 {
                     *words = text;
-                    self.mistakes.typed(at);
+                    self.mistakes.typed(mistakes_of(at));
                     self.changed(cx);
                 }
             }
             FormFieldEvent::Paused => self.mistakes.paused(),
             FormFieldEvent::Left => {
                 let filled = !text.trim().is_empty();
-                self.mistakes.left(at, filled);
+                self.mistakes.left(mistakes_of(at), filled);
             }
             FormFieldEvent::Removed | FormFieldEvent::VariableWanted => {}
         }
         self.mark(cx);
         cx.notify();
     }
+
+    /// Writes the order into its fields again after it changed in another way than by typing,
+    /// and forgets the fields of what is no longer in it.
+    fn fill_again(&mut self, cx: &mut Context<Self>) {
+        let asked = &mut self.asked;
+        self.fields.retain(|at, (shape, _)| {
+            let words = asked.words(at);
+            if let Some(words) = &words {
+                shape.set_text(words, cx);
+            }
+            words.is_some()
+        });
+        self.changed(cx);
+    }
+
+    pub(super) fn add_item(&mut self, cx: &mut Context<Self>) {
+        self.asked.items.push(Item::other());
+        self.changed(cx);
+    }
+
+    pub(super) fn remove_item(&mut self, place: usize, cx: &mut Context<Self>) {
+        if self.asked.items.len() > 1 {
+            self.asked.items.remove(place);
+            self.mistakes.forget("items.");
+            self.fill_again(cx);
+        }
+    }
+}
+
+/// The name that the mistakes of the field `at` have: how many and what one costs share the one
+/// of their row.
+fn mistakes_of(at: &str) -> &str {
+    let row = at.strip_suffix(".quantity");
+    row.or_else(|| at.strip_suffix(".price")).unwrap_or(at)
 }
 
 impl AboutOrder for AskForPayment {
