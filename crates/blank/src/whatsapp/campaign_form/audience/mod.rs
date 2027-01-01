@@ -1,6 +1,7 @@
 //! Choosing who gets a campaign.
 
 pub mod filters;
+pub mod rows;
 
 use gpui::{App, Context, FocusHandle, IntoElement, Render, Window};
 
