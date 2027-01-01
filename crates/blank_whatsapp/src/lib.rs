@@ -79,7 +79,7 @@ pub use prices::{Charge, list_price};
 pub use profile::{ProfileAtMeta, business_categories};
 pub use qr::QrCode;
 pub use refusal::{Fix, Refusal, stops};
-pub use said::{CALL_LANGUAGES, GREETINGS, call_language, greeting};
+pub use said::{CALL_LANGUAGES, GREETINGS, before_recording, call_language, greeting};
 pub use selling::{
     DeliverTo, Order, OrderItem, OrderState, OrderStatus, PayButton, Payment, Product,
     ProductSection,

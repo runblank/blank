@@ -1,5 +1,7 @@
 //! What Meta says in a call by itself: the greeting of a voicemail and why a call is recorded.
 
+use crate::RecordedAs;
+
 /// The languages Meta says it in, each by its name and Meta's code.
 pub const CALL_LANGUAGES: [(&str, &str); 13] = [
     ("English", "en"),
@@ -16,6 +18,89 @@ pub const CALL_LANGUAGES: [(&str, &str); 13] = [
     ("Telugu", "te"),
     ("Vietnamese", "vi"),
 ];
+
+/// What both people hear before a call is recorded, written down, or both, in front of the
+/// reason. In the order of [`CALL_LANGUAGES`].
+const BEFORE_RECORDING: [[&str; 3]; 13] = [
+    [
+        "This call will be recorded for:",
+        "This call will be transcribed for:",
+        "This call will be recorded and transcribed for:",
+    ],
+    [
+        "Deze oproep wordt opgenomen voor:",
+        "Deze oproep wordt getranscribeerd voor:",
+        "Deze oproep wordt opgenomen en getranscribeerd voor:",
+    ],
+    [
+        "Cet appel sera enregistré pour :",
+        "Cet appel sera transcrit pour :",
+        "Cet appel sera enregistré et transcrit pour :",
+    ],
+    [
+        "Dieser Anruf wird aufgezeichnet für:",
+        "Dieser Anruf wird transkribiert für:",
+        "Dieser Anruf wird aufgezeichnet und transkribiert für:",
+    ],
+    [
+        "यह कॉल इन उद्देश्यों के लिए रिकॉर्ड की जाएगी:",
+        "इस कॉल को इन उद्देश्यों के लिए ट्रांसक्राइब किया जाएगा:",
+        "यह कॉल इन उद्देश्यों के लिए रिकॉर्ड और ट्रांसक्राइब की जाएगी:",
+    ],
+    [
+        "Telepon ini akan direkam untuk:",
+        "Telepon ini akan ditranskripsikan untuk:",
+        "Telepon ini akan direkam dan ditranskripsikan untuk:",
+    ],
+    [
+        "Questa chiamata verrà registrata per:",
+        "Questa chiamata verrà trascritta per:",
+        "Questa chiamata verrà registrata e trascritta per:",
+    ],
+    [
+        "ಈ ಕರೆಯನ್ನು ಇದಕ್ಕಾಗಿ ರೆಕಾರ್ಡ್ ಮಾಡಲಾಗುತ್ತದೆ:",
+        "ಈ ಕರೆಯನ್ನು ಇದಕ್ಕಾಗಿ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲಾಗುತ್ತದೆ:",
+        "ಈ ಕರೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಲಾಗುತ್ತದೆ ಮತ್ತು ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲಾಗುತ್ತದೆ:",
+    ],
+    [
+        "Esta ligação será gravada para:",
+        "Esta ligação será transcrita para:",
+        "Esta ligação será gravada e transcrita para:",
+    ],
+    [
+        "Esta llamada se grabará para:",
+        "Esta llamada se transcribirá para:",
+        "Esta llamada se grabará y transcribirá con el siguiente fin:",
+    ],
+    [
+        "Esta llamada se grabará con este fin:",
+        "Esta llamada se transcribirá con este fin:",
+        "Esta llamada se grabará y transcribirá con este fin:",
+    ],
+    [
+        "ఈ కాల్‌ను దీని కోసం రికార్డ్ చేయడం జరుగుతుంది:",
+        "ఈ కాల్‌ను దీని కోసం ట్రాన్స్‌క్రైబ్ చేయడం జరుగుతుంది:",
+        "ఈ కాల్‌ను దీని కోసం రికార్డ్ చేసి, ట్రాన్స్‌క్రైబ్ చేయడం జరుగుతుంది:",
+    ],
+    [
+        "Cuộc gọi này sẽ được ghi âm để:",
+        "Cuộc gọi này sẽ được chép lời để:",
+        "Cuộc gọi này sẽ được ghi âm và chép lời để:",
+    ],
+];
+
+/// What both people hear in front of the reason, in a language of [`CALL_LANGUAGES`].
+pub fn before_recording(language: &str, keep: RecordedAs) -> Option<&'static str> {
+    let known = CALL_LANGUAGES
+        .iter()
+        .position(|(name, _)| *name == language)?;
+    let [sound, text, both] = BEFORE_RECORDING.get(known)?;
+    Some(match keep {
+        RecordedAs::Sound => sound,
+        RecordedAs::Text => text,
+        RecordedAs::SoundAndText => both,
+    })
+}
 
 /// Meta's greetings for a voicemail, each by Meta's name and its words in English.
 pub const GREETINGS: [(&str, &str); 3] = [
