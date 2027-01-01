@@ -14,7 +14,7 @@ use blank_whatsapp::{AccountNews, AccountSaid, Held, Stop, Stopped, digits};
 use super::{
     links, look,
     meta::{Meta, MetaError},
-    news, profile, set_up,
+    news, offers, profile, set_up,
 };
 use crate::shared::{Shared, unix_secs};
 
@@ -240,6 +240,11 @@ pub(super) async fn look_again(
     };
     if let Some(at_meta) = &at_meta {
         look::keep_account(db, at_meta).await?;
+        if let Some(meta) = &meta {
+            offers::look(shared, db, meta, account)
+                .await
+                .map_err(later)?;
+        }
     }
     let by = WhatsAppBy::Blank;
     let now = unix_secs() as i64;

@@ -37,6 +37,7 @@ mod look;
 mod mark;
 mod meta;
 mod news;
+mod offers;
 pub(crate) mod outbox;
 mod parts;
 mod photo;
