@@ -1,0 +1,215 @@
+//! Files of messages: found where somebody says they lie, kept with the workspace, and handed
+//! to Meta once.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use blank_core::file_field::path_in;
+use blank_whatsapp::{FileRef, Refusal, rules::files::Attached};
+use rand::{RngExt, distr::Alphanumeric};
+
+use super::{photo, voice};
+
+/// The folder for them, inside the workspace's files folder.
+const FOLDER: &str = "whatsapp";
+
+/// The most bytes of a file that is read whole, such as a photo before it is made smaller.
+const MOST_READ: u64 = 100 * 1024 * 1024;
+
+/// What a file is sent as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Goes {
+    As(Attached),
+    Voice,
+}
+
+/// A file that is there, before anything was done with it.
+pub(super) struct Found {
+    at: PathBuf,
+    pub(super) file: FileRef,
+}
+
+/// Looks at a file that a form handed over before.
+pub(super) fn handed_over(workspace: &Path, file: &FileRef) -> Option<Found> {
+    let path = file.path.as_deref()?;
+    let inside = path.strip_prefix(FOLDER)?.starts_with('/');
+    let at = path_in(workspace, path).filter(|_| inside)?;
+    let mut found = found(at)?;
+    found.file.path = Some(path.to_string());
+    Some(found)
+}
+
+/// Looks at a file that an agent names: by its full path, or as a file field holds it. It has
+/// to lie in one of the folders that the agent may use.
+pub(super) fn named(workspace: &Path, folders: &[PathBuf], path: &str) -> Option<Found> {
+    let at = match Path::new(path).is_absolute() {
+        true => PathBuf::from(path),
+        false => path_in(workspace, path)?,
+    };
+    // A link must not lead out of the folders.
+    let at = at.canonicalize().ok()?;
+    let inside = folders.iter().any(|folder| {
+        let folder = folder.canonicalize();
+        folder.is_ok_and(|folder| at.starts_with(folder))
+    });
+    found(at).filter(|_| inside)
+}
+
+fn found(at: PathBuf) -> Option<Found> {
+    let about = fs::symlink_metadata(&at).ok().filter(|at| at.is_file())?;
+    let name = at.file_name()?.to_str()?.to_string();
+    let file = FileRef {
+        mime: mime(&name).unwrap_or_default().to_string(),
+        size: about.len(),
+        name,
+        ..FileRef::default()
+    };
+    Some(Found { at, file })
+}
+
+/// What kind of file this is, by the end of its name.
+fn mime(name: &str) -> Option<&'static str> {
+    let (_, ending) = name.rsplit_once('.')?;
+    Some(match ending.to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "mp4" => "video/mp4",
+        "3gp" => "video/3gpp",
+        "pdf" => "application/pdf",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "txt" => "text/plain",
+        "ogg" | "opus" => "audio/ogg",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "amr" => "audio/amr",
+        "wav" => "audio/wav",
+        _ => return None,
+    })
+}
+
+/// What is wrong with a file, as far as it can be seen without opening it.
+pub(super) fn wrong(goes: Goes, at: &str, file: &FileRef) -> Option<Refusal> {
+    match goes {
+        Goes::As(attached) => attached.wrong(at, file),
+        Goes::Voice => (!file.mime.starts_with("audio/")).then(|| wont_work(at, &file.name)),
+    }
+}
+
+pub(super) fn wont_work(at: &str, name: &str) -> Refusal {
+    Refusal::at(at, format!("{name} won't work here."))
+}
+
+/// A file that lies in the workspace as it goes out, with the seconds of a voice message.
+pub(super) struct Kept {
+    pub(super) file: FileRef,
+    pub(super) seconds: u32,
+}
+
+/// Puts a file with the others of WhatsApp, in the form Meta takes. Nothing when it isn't what
+/// it says it is.
+pub(super) async fn keep(
+    workspace: &Path,
+    found: Found,
+    goes: Goes,
+) -> anyhow::Result<Option<Kept>> {
+    let workspace = workspace.to_path_buf();
+    // Photos and sound take a while.
+    tokio::task::spawn_blocking(move || put(&workspace, found, goes)).await?
+}
+
+fn put(
+    workspace: &Path,
+    Found { at, mut file }: Found,
+    goes: Goes,
+) -> anyhow::Result<Option<Kept>> {
+    let mut seconds = 0;
+    let made = match goes {
+        Goes::As(Attached::Photo) => {
+            let Some(photo) = read(&at)?.and_then(photo::fit) else {
+                return Ok(None);
+            };
+            (file.width, file.height) = (Some(photo.width), Some(photo.height));
+            let same = photo.bytes.len() as u64 == file.size && photo.mime == file.mime;
+            file.mime = photo.mime.to_string();
+            (!same).then_some((photo.bytes, photo.ending))
+        }
+        Goes::Voice => match read(&at)?.and_then(voice::of) {
+            Some(voice) => {
+                seconds = voice.seconds;
+                file.mime = "audio/ogg; codecs=opus".to_string();
+                Some((voice.bytes, "ogg"))
+            }
+            // The others arrive as a sound, without the look of a voice message.
+            None if file.mime == "audio/wav" || file.mime == "audio/ogg" => return Ok(None),
+            None => None,
+        },
+        Goes::As(_) => None,
+    };
+    if made.is_none() && file.path.is_some() {
+        return Ok(Some(Kept { file, seconds }));
+    }
+    let (folder, path) = new_place(workspace)?;
+    if let Some((bytes, ending)) = made {
+        let name = file
+            .name
+            .rsplit_once('.')
+            .map_or(&*file.name, |name| name.0);
+        file.name = format!("{name}.{ending}");
+        file.size = bytes.len() as u64;
+        fs::write(folder.join(&file.name), bytes)?;
+    } else {
+        file.size = fs::copy(at, folder.join(&file.name))?;
+    }
+    file.path = Some(format!("{path}/{}", file.name));
+    Ok(Some(Kept { file, seconds }))
+}
+
+/// Makes a folder that nobody can guess, and says how a file in it is named.
+fn new_place(workspace: &Path) -> io::Result<(PathBuf, String)> {
+    let random = rand::rng().sample_iter(Alphanumeric).take(12);
+    let path = format!("{FOLDER}/{}", random.map(char::from).collect::<String>());
+    let folder = path_in(workspace, &path).ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(&folder)?;
+    Ok((folder, path))
+}
+
+fn read(at: &Path) -> io::Result<Option<Vec<u8>>> {
+    let small = fs::metadata(at)?.len() <= MOST_READ;
+    small.then(|| fs::read(at)).transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_reaches_only_its_folders() -> io::Result<()> {
+        let name = format!("blank-whatsapp-files-{}", std::process::id());
+        let workspace = std::env::temp_dir().join(name);
+        let files = workspace.join("files");
+        fs::create_dir_all(files.join("a"))?;
+        fs::write(files.join("a/Quote.pdf"), "%PDF")?;
+        fs::write(workspace.join("key.txt"), "secret")?;
+
+        let folders = [files.clone()];
+        let named = |path: &str| named(&workspace, &folders, path).map(|found| found.file);
+        let full = files.join("a/Quote.pdf");
+        let quote = named(full.to_str().unwrap()).unwrap();
+        assert_eq!((quote.size, &*quote.mime), (4, "application/pdf"));
+        assert!(named("a/Quote.pdf") == Some(quote));
+        for out in ["../key.txt", "a/../../key.txt", "a", "a/Other.pdf"] {
+            assert!(named(out).is_none(), "{out}");
+        }
+        assert!(named(workspace.join("key.txt").to_str().unwrap()).is_none());
+        fs::remove_dir_all(workspace)
+    }
+}

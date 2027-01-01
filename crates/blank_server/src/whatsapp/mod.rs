@@ -20,6 +20,8 @@ mod account_news;
 mod ask_person;
 mod connect;
 mod current;
+#[allow(dead_code)]
+mod files;
 mod functions;
 mod key;
 mod look;
