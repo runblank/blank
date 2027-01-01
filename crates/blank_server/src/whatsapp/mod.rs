@@ -16,6 +16,8 @@ use crate::{
 mod account_news;
 mod connect;
 mod current;
+#[allow(dead_code)]
+mod functions;
 mod key;
 mod look;
 mod meta;

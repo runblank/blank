@@ -1,0 +1,130 @@
+//! The functions of WhatsApp. A button and an agent run the same one, and Postgres decides
+//! for both whether the person may.
+
+use std::sync::Arc;
+
+use blank_db::Database;
+use blank_whatsapp::{Function, Refusal, Right, stops};
+use serde_json::Value;
+
+use crate::{person::Person, shared::Shared};
+
+/// Work for one person, whether they pressed a button or an agent does it for them.
+#[allow(dead_code)]
+pub(super) struct Work {
+    pub(super) shared: Arc<Shared>,
+    pub(super) person: Arc<Person>,
+    /// Works as the person.
+    pub(super) db: Database,
+    pub(super) by: By,
+}
+
+impl Work {
+    /// The name that goes beside what this person does, as far as it is known.
+    pub(super) async fn name(&self) -> Option<String> {
+        let people = self.db.people().await.unwrap_or_default();
+        let login = self.person.login();
+        let me = people.into_iter().find(|person| person.login == login)?;
+        me.name.or(me.email)
+    }
+}
+
+/// Who does the work.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum By {
+    Hand,
+    Agent { turn: i64 },
+}
+
+/// How far to go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    /// Check everything and say what would happen.
+    Check,
+    Do,
+}
+
+/// What came of a function.
+pub(super) enum Came<T> {
+    /// What would happen.
+    Would(Value),
+    /// What it gives, now that it is done.
+    Done(T),
+}
+
+/// What came of a function, with what a person should know all the same.
+pub(super) struct Outcome {
+    pub(super) done: Option<Value>,
+    pub(super) would: Option<Value>,
+    pub(super) warned: Vec<Refusal>,
+}
+
+/// What a function answers: what came of it with its warnings, or everything that stands in
+/// its way.
+pub(super) type Answer<F> = Result<(Came<<F as Function>::Gives>, Vec<Refusal>), Vec<Refusal>>;
+
+fn refused(why: String) -> Vec<Refusal> {
+    vec![Refusal::new(why)]
+}
+
+/// The refusal for somebody without the right, in the words of every other change.
+pub(super) fn not_allowed() -> Vec<Refusal> {
+    vec![Refusal::new(blank_db::NOT_ALLOWED)]
+}
+
+/// Asks Postgres whether the person has the right the function needs.
+async fn may<F: Function>(work: &Work) -> Result<(), Vec<Refusal>> {
+    let (table, right) = F::NEEDS;
+    let right = match right {
+        Right::See => "SELECT",
+        Right::Add => "INSERT",
+        Right::Change => "UPDATE",
+        Right::Delete => "DELETE",
+    };
+    match work.db.whatsapp_allows(table, right).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(not_allowed()),
+        Err(error) => Err(broke(error)),
+    }
+}
+
+fn read<F: Function>(with: Value) -> Result<F::With, Vec<Refusal>> {
+    serde_json::from_value(with).map_err(|error| refused(format!("{}: {error}", F::NAME)))
+}
+
+fn finish<F: Function>(answer: Answer<F>) -> Result<Outcome, Vec<Refusal>> {
+    let (came, warned) = answer?;
+    let (done, would) = match came {
+        Came::Done(gives) => {
+            let gives = serde_json::to_value(gives).map_err(|error| refused(error.to_string()))?;
+            (Some(gives), None)
+        }
+        Came::Would(would) => (None, Some(would)),
+    };
+    Ok(Outcome {
+        done,
+        would,
+        warned,
+    })
+}
+
+/// Goes on when nothing of what was found stops the function, and keeps what only warns.
+pub(super) fn nothing_stops(found: Vec<Refusal>) -> Result<Vec<Refusal>, Vec<Refusal>> {
+    match stops(&found) {
+        true => Err(found),
+        false => Ok(found),
+    }
+}
+
+/// The refusal when the database failed.
+pub(super) fn broke(error: anyhow::Error) -> Vec<Refusal> {
+    if error
+        .downcast_ref::<blank_db::WhatsAppNotAllowed>()
+        .is_some()
+    {
+        return not_allowed();
+    }
+    tracing::warn!(reason = %format!("{error:#}"), "a function of WhatsApp failed");
+    vec![Refusal::new(blank_db::NOT_SAVED)]
+}
