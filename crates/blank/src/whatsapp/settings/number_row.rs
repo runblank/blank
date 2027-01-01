@@ -2,12 +2,13 @@
 
 use blank_protocol::whatsapp::{Number, NumberState};
 use blank_theme::ActiveTheme;
-use blank_ui::{icons, sizes::CORNER_CONTROL};
+use blank_ui::{Button, icons, sizes::CORNER_CONTROL};
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Entity, FontWeight, Render, Subscription, Window, div,
-    prelude::*, px, svg,
+    AnyElement, ClickEvent, Context, Div, Entity, Focusable, FontWeight, Render, Subscription,
+    Window, div, prelude::*, px, svg,
 };
 
+use super::number_name::{Named, NumberName};
 use super::setting_row;
 use crate::whatsapp::{
     Frame, Place,
@@ -17,12 +18,23 @@ use crate::whatsapp::{
 /// The height of the button that opens the menu, and of a field in a row.
 const BUTTON: f32 = 28.0;
 
+/// What a person is doing with the number in its row.
+enum Doing {
+    Nothing,
+    /// Giving it another name.
+    Renaming {
+        name: Entity<NumberName>,
+        _named: Subscription,
+    },
+}
+
 /// The row of one number.
 pub(super) struct NumberRow {
     frame: Frame,
     pub(super) number: Number,
     /// The menu behind the three dots, made when it is opened for the first time.
     menu: Option<(Entity<Menu>, Subscription)>,
+    doing: Doing,
 }
 
 impl NumberRow {
@@ -31,6 +43,7 @@ impl NumberRow {
             frame,
             number,
             menu: None,
+            doing: Doing::Nothing,
         }
     }
 
@@ -42,13 +55,16 @@ impl NumberRow {
             menu.update(cx, |menu, cx| menu.close(cx));
             return true;
         }
-        false
+        let was_open = !matches!(self.doing, Doing::Nothing);
+        self.doing = Doing::Nothing;
+        cx.notify();
+        was_open
     }
 
     /// What the menu offers. A number on the phone can be moved, and one that is only in
     /// Blank has settings of its own.
     fn choices(&self) -> Vec<MenuLine> {
-        let mut lines = Vec::new();
+        let mut lines = vec![MenuChoice::new("rename", "Rename")];
         if self.number.on_phone {
             lines.push(MenuChoice::new("move", "Use only in Blank"));
         } else {
@@ -62,9 +78,9 @@ impl NumberRow {
     fn open_menu(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let (menu, _) = self.menu.get_or_insert_with(|| {
             let menu = cx.new(|cx| Menu::new(BUTTON, window, cx).ends_with(BUTTON));
-            let taken = cx.subscribe_in(&menu, window, |this, _, event, _, cx| {
+            let taken = cx.subscribe_in(&menu, window, |this, _, event, window, cx| {
                 let MenuEvent::Taken(key) = event;
-                this.take(key, cx);
+                this.take(key, window, cx);
             });
             (menu, taken)
         });
@@ -74,9 +90,10 @@ impl NumberRow {
         cx.notify();
     }
 
-    fn take(&mut self, key: &str, cx: &mut Context<Self>) {
+    fn take(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let number = self.number.name.clone();
         match key {
+            "rename" => self.rename(window, cx),
             "move" => self.frame.open(Place::MoveNumber { number }, cx),
             "tick" => self.frame.open(Place::BlueTick { number }, cx),
             "username" => self.frame.open(Place::Username { number }, cx),
@@ -85,11 +102,45 @@ impl NumberRow {
         }
         cx.notify();
     }
+
+    fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (number, frame) = (self.number.name.clone(), self.frame.clone());
+        let name = cx.new(|cx| NumberName::new(number, frame, window, cx));
+        window.focus(&name.focus_handle(cx), cx);
+        let named = cx.subscribe(&name, |this, _, Named(name), cx| {
+            this.number.name = name.clone();
+            this.doing = Doing::Nothing;
+            cx.notify();
+        });
+        self.doing = Doing::Renaming {
+            name,
+            _named: named,
+        };
+    }
 }
 
 impl NumberRow {
     /// The buttons at the right of the row.
     fn buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let cancel = |cx: &mut Context<Self>| {
+            Button::new("number-cancel", "Cancel")
+                .plain()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.dismiss(cx);
+                }))
+                .into_any_element()
+        };
+        match &self.doing {
+            Doing::Nothing => {}
+            Doing::Renaming { name, .. } => {
+                let saving = name.read(cx).is_saving();
+                let name = name.clone();
+                let done = Button::new("number-done", "Done")
+                    .working(saving)
+                    .on_click(move |_, _, cx| name.update(cx, |name, cx| name.save(cx)));
+                return vec![cancel(cx), done.into_any_element()];
+            }
+        }
         let number = || self.number.name.clone();
         let opens = |id, label, place| {
             let button = self.frame.opens(id, label, place).plain();
@@ -153,11 +204,14 @@ impl Render for NumberRow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let number = &self.number;
-        let name = div()
-            .truncate()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(colors.ink)
-            .child(number.name.clone());
+        let name = match &self.doing {
+            Doing::Renaming { name, .. } => div().mb(px(4.0)).child(name.clone()),
+            _ => div()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.ink)
+                .child(number.name.clone()),
+        };
         let place = if number.on_phone {
             "also on your phone"
         } else {

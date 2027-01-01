@@ -16,7 +16,7 @@ use crate::whatsapp::{
 
 /// The number has this name now.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Named;
+pub(super) struct Named(pub(super) String);
 
 /// The name of one number, to be changed.
 pub(super) struct NumberName {
@@ -72,19 +72,19 @@ impl NumberName {
         if name.is_empty() {
             self.failure = Some("Enter the name.".into());
         } else if name == self.number {
-            cx.emit(Named);
+            cx.emit(Named(name));
         } else {
             self.saving = true;
             let with = SaveNumber {
                 number: self.number.clone(),
-                new_name: Some(name),
+                new_name: Some(name.clone()),
                 ..SaveNumber::default()
             };
             run::<SaveNumber, _>(&self.frame, &with, cx, |this, refused, cx| {
                 this.saving = false;
                 match refused.into_iter().next() {
                     Some(refusal) => this.failure = Some(refusal.why.into()),
-                    None => cx.emit(Named),
+                    None => cx.emit(Named(name)),
                 }
                 cx.notify();
             });
