@@ -6,6 +6,7 @@ mod choice;
 mod columns;
 mod draft;
 mod fields;
+mod merge;
 mod part;
 mod parts;
 mod picture;
@@ -25,7 +26,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 
-use self::{columns::Columns, parts::Dragged, picture::FlowPictures};
+use self::{columns::Columns, draft::Draft, parts::Dragged, picture::FlowPictures};
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{
@@ -56,6 +57,7 @@ pub struct FlowForm {
     frame: Frame,
     start: FlowStart,
     flow: Flow,
+    draft: Draft,
     /// The name customers see above a chat.
     business: String,
     /// The screen whose parts are shown, and the part of it that is open.
@@ -106,6 +108,7 @@ impl FlowForm {
             })
         });
         let mut this = Self {
+            draft: Draft::new(flow.clone()),
             flow,
             business: String::new(),
             screen: 0,
@@ -219,6 +222,9 @@ impl FlowForm {
 
 impl PlaceView for FlowForm {
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        if news.parts.contains(&Part::Flows) {
+            self.read_again(cx);
+        }
         if news.parts.contains(&Part::Number) {
             self.read_business(cx);
         }
