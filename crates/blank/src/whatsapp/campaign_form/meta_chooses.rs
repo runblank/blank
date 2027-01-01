@@ -1,14 +1,16 @@
 //! Who of the audience gets it: everyone, or those that Meta chooses within a budget.
 
+use blank_theme::ActiveTheme;
 use blank_ui::icons;
 use blank_whatsapp::{BudgetIs, Money, Refusal};
-use gpui::{AnyElement, App, Context, Div, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Div, FontWeight, Window, div, prelude::*, px};
 
 use super::{
     CampaignForm,
     by_meta::{BUDGET, LOOKS_FOR, STARTS, STOPS},
     meta_fields::{MetaFields, Shown},
     moment::MomentFields,
+    people_words::people,
     value_field::FIELD,
     values::day_and_time,
 };
@@ -18,11 +20,14 @@ use crate::{
         offers::price_fields::written,
         parts::{
             FieldLook, FormCell,
-            amount::{money, sign},
+            amount::{count, money, rough_cost, sign},
             form_frame, form_section, short_date,
         },
     },
 };
+
+/// From this share of what everybody costs on, a budget is enough for everybody.
+const ENOUGH: f64 = 0.99;
 
 impl CampaignForm {
     /// The sections for who gets an offer, as far as there is something to choose.
@@ -99,7 +104,8 @@ impl CampaignForm {
                     .w(px(124.0))
                     .child(fields.budget_is.clone()),
             )
-            .child(div().flex_none().w(px(150.0)).child(fields.budget.clone()));
+            .child(div().flex_none().w(px(150.0)).child(fields.budget.clone()))
+            .child(self.what_it_is_enough_for(cx));
         let budget = FormCell::new("Budget")
             .columns(4)
             .mistakes(of(BUDGET))
@@ -123,6 +129,58 @@ impl CampaignForm {
             .child(budget)
             .child(starts)
             .child(FormCell::new("Ends").mistakes(of(STOPS)).child(ends))
+    }
+
+    /// What is said beside the budget: how many people it is enough for, or what all of them
+    /// cost.
+    fn what_it_is_enough_for(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let note = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .pl(px(6.0))
+            .text_color(colors.soft);
+        let all = self.to_choose_from();
+        let chooses = self.written.meta_chooses.as_ref();
+        let chooses = chooses.filter(|_| all > 0 && self.written.template.is_some());
+        let Some((chooses, each)) = chooses.zip(self.each_costs()) else {
+            return note;
+        };
+        let currency = self.currency().to_string();
+        let unit = Money::of(1.0, &currency).map_or(100, |unit| unit.amount.max(1)) as f64;
+        let cost = all as f64 * each;
+        let budget = chooses.budget * unit;
+        if budget <= 0.0 {
+            let costs = if all == 1 { "costs" } else { "cost" };
+            let about = rough_cost(cost.round() as i64, &currency);
+            let words = format!("{} {costs} about {about}.", people(all));
+            let whole = (cost / unit).ceil() * unit;
+            let take = plain_amount(whole as i64, &currency);
+            let take = cx.listener(move |this, _, _, cx| this.type_budget(take.clone(), cx));
+            let link = div()
+                .id("use-what-all-cost")
+                .ml(px(5.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.wait)
+                .cursor_pointer()
+                .hover(|link| link.underline())
+                .on_click(take)
+                .child("Use this");
+            return note.child(words).child(link);
+        }
+        if budget >= cost * ENOUGH {
+            return note.child("Enough for everyone.");
+        }
+        let some = count((budget / each).floor() as u64);
+        let a_day = match chooses.budget_is {
+            BudgetIs::EachDay => " a day",
+            BudgetIs::InTotal => "",
+        };
+        note.child(format!(
+            "Enough for about {some} of {}{a_day}.",
+            people(all)
+        ))
     }
 
     /// The most one delivery may cost, as the template has it.
