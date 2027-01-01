@@ -13,7 +13,8 @@ use serde_json::json;
 
 use super::{Found, add, change, code, greetings, named, now, number};
 use crate::whatsapp::{
-    functions::{Answer, Came, Step, Work, broke, nothing_stops},
+    functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
+    may,
     meta::MetaError,
     news,
     save_number::at_meta,
@@ -86,6 +87,7 @@ pub(in crate::whatsapp) async fn save_link(
             change(work, before, &after, told).await?
         }
         None => {
+            may::add(&work.db, after.clone()).await?;
             let row = addressed(work, &number, after).await?;
             let forget = forget(work, &number, &row);
             add(work, row.clone(), forget).await?
@@ -175,6 +177,7 @@ pub(in crate::whatsapp) async fn remove_link(
         }]);
     };
     let place = row.place.to_string();
+    may::remove::<WhatsAppLink>(&work.db, vec![vec![place.clone()]]).await?;
     if with.kind == LinkKind::AdGreeting {
         greetings::remove(work, &row, step).await?;
     }
@@ -196,7 +199,9 @@ pub(in crate::whatsapp) async fn remove_link(
         }
     }
     let removed = work.db.remove_whatsapp_row::<WhatsAppLink>(by, &[&place]);
-    removed.await.map_err(broke)?;
+    if !removed.await.map_err(broke)? {
+        return Err(not_allowed());
+    }
     code::remove(work, &row);
     news::changed(&work.shared, &[Part::Links, Part::Standing], None);
     Ok((Came::Done(Done {}), Vec::new()))

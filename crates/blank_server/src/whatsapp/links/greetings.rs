@@ -20,6 +20,7 @@ use crate::{
     shared::Shared,
     whatsapp::{
         functions::{Answer, Came, Step, Work, nothing_stops},
+        may,
         meta::{Meta, MetaError},
         news,
     },
@@ -98,6 +99,7 @@ pub(in crate::whatsapp) async fn save_ad_greeting(
     let row = match found.row {
         Some(before) => change(work, before, &after, told).await?,
         None => {
+            may::add(&work.db, after.clone()).await?;
             let row = told.await?;
             let forget = forget(work, &account, &row);
             add(work, row.clone(), forget).await?

@@ -37,3 +37,11 @@ pub(super) async fn change_all<T: WhatsAppRow + Clone>(
 pub(super) async fn add<T: WhatsAppRow>(db: &Database, row: T) -> Result<(), Vec<Refusal>> {
     said(db.whatsapp_may_add(row).await)
 }
+
+/// Goes on when the person may take out all of the rows with these keys.
+pub(super) async fn remove<T: WhatsAppRow>(
+    db: &Database,
+    keys: Vec<Vec<String>>,
+) -> Result<(), Vec<Refusal>> {
+    said(db.whatsapp_may_remove::<T>(keys).await)
+}

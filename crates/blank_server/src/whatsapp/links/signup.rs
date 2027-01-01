@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::{Found, account, add, change, code, now, number};
 use crate::whatsapp::{
     functions::{Answer, By, Came, Step, Work, broke, nothing_stops},
+    may,
     meta::{Meta, MetaError},
     news,
 };
@@ -104,6 +105,7 @@ pub(in crate::whatsapp) async fn save_signup_link(
     let row = match found.row {
         Some(before) => change(work, before, &after, told).await?,
         None => {
+            may::add(&work.db, after.clone()).await?;
             let row = told.await?;
             let close = async {
                 let meta = Meta::of(&work.shared, &account.id)?;
