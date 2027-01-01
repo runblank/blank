@@ -1,5 +1,7 @@
 //! Web addresses, phone numbers and email addresses.
 
+use std::ops::Range;
+
 /// The most characters Meta takes in a web address.
 pub const LONGEST_ADDRESS: usize = 2000;
 
@@ -31,6 +33,27 @@ pub fn wrong_button_address(address: &str) -> Option<&'static str> {
 /// Whether it starts with https:// or http:// and names a whole website.
 pub fn is_full_address(address: &str) -> bool {
     after_scheme(address.trim()).is_some_and(names_website)
+}
+
+/// Where web addresses stand in a text, without the punctuation after them.
+pub fn addresses_in(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(next) = text[at..].find("http") {
+        let start = at + next;
+        let end = text[start..]
+            .find(char::is_whitespace)
+            .map_or(text.len(), |length| start + length);
+        let address = text[start..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+        let host = address
+            .strip_prefix("https://")
+            .or_else(|| address.strip_prefix("http://"));
+        if host.is_some_and(|host| !host.is_empty()) {
+            found.push(start..start + address.len());
+        }
+        at = end;
+    }
+    found
 }
 
 /// Whether it would be a full address with https:// before it.

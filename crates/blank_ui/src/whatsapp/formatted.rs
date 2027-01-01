@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use blank_whatsapp::rules::address::addresses_in;
 use gpui::{FontStyle, FontWeight, HighlightStyle, Hsla, SharedString, StyledText, px};
 
 /// The letters that are all equally wide, for words between ```.
@@ -50,7 +51,7 @@ impl Formatted {
 
     /// The same words with their web addresses as links.
     pub fn with_links(mut self) -> Self {
-        let links = links(&self.text);
+        let links = addresses_in(&self.text);
         let mut looks = Vec::with_capacity(self.looks.len());
         for (range, look) in self.looks {
             let mut at = range.start;
@@ -196,27 +197,6 @@ fn code_block(text: &str) -> Option<(&str, &str, &str)> {
     let (before, rest) = text.split_once("```")?;
     let (code, after) = rest.split_once("```")?;
     (!code.is_empty() && !code.contains('`')).then_some((before, code, after))
-}
-
-/// Where web addresses stand in `text`.
-fn links(text: &str) -> Vec<Range<usize>> {
-    let mut found = Vec::new();
-    let mut at = 0;
-    while let Some(next) = text[at..].find("http") {
-        let start = at + next;
-        let end = text[start..]
-            .find(char::is_whitespace)
-            .map_or(text.len(), |length| start + length);
-        let address = text[start..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
-        let host = address
-            .strip_prefix("https://")
-            .or_else(|| address.strip_prefix("http://"));
-        if host.is_some_and(|host| !host.is_empty()) {
-            found.push(start..start + address.len());
-        }
-        at = end;
-    }
-    found
 }
 
 #[cfg(test)]
