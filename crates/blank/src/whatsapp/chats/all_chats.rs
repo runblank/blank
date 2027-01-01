@@ -29,6 +29,9 @@ pub struct ChatsView {
     reading: HashMap<usize, Task<()>>,
     /// How WhatsApp stood when it was last shown.
     standing: Option<Standing>,
+    /// Whether there are groups to choose.
+    has_groups: bool,
+    looking: Option<Task<()>>,
 }
 
 /// The two halves of the view. They need a window, so they are made when it is first drawn.
@@ -46,6 +49,8 @@ impl ChatsView {
             parts: None,
             reading: HashMap::new(),
             standing: None,
+            has_groups: false,
+            looking: None,
         }
     }
 
@@ -162,11 +167,39 @@ impl ChatsView {
         };
         let numbers = standing.numbers.iter();
         let numbers = numbers.map(|number| number.name.clone().into()).collect();
-        let (waiting, groups) = (standing.counts.not_answered, false);
+        let (waiting, groups) = (standing.counts.not_answered, self.has_groups);
         parts.list.update(cx, |list, cx| {
             list.set_standing(waiting, numbers, groups, cx);
         });
         parts.open.update(cx, |open, cx| open.show(cx));
+    }
+}
+
+impl ChatsView {
+    /// Looks whether there is any group.
+    fn look_for_groups(&mut self, cx: &mut Context<Self>) {
+        let wanted = Wanted {
+            only_groups: true,
+            ..Wanted::default()
+        };
+        let asked = ListOf {
+            find: query(&wanted),
+            from: 0,
+            count: 1,
+        };
+        let store = self.frame.store().map(|store| store.read(cx));
+        let asked = store.and_then(|store| store.whatsapp_ask::<call::WhatsAppChats>(asked, cx));
+        self.looking = asked.map(|asked| {
+            cx.spawn(async move |this, cx| {
+                if let Ok(found) = asked.await {
+                    this.update(cx, |this, cx| {
+                        this.has_groups = found.total > 0;
+                        this.show_standing(cx);
+                    })
+                    .ok();
+                }
+            })
+        });
     }
 }
 
@@ -240,6 +273,9 @@ impl PlaceView for ChatsView {
             parts.list.update(cx, |list, cx| list.read_again(cx));
         }
         parts.open.update(cx, |open, cx| open.heard(news, cx));
+        if news.parts.contains(&Part::Groups) {
+            self.look_for_groups(cx);
+        }
     }
 
     fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
@@ -257,6 +293,7 @@ impl Render for ChatsView {
             let list = parts.list.clone();
             self.parts = Some(parts);
             self.show_standing(cx);
+            self.look_for_groups(cx);
             if let Some(place) = self.wanted.take() {
                 self.go(&place, cx);
             }
