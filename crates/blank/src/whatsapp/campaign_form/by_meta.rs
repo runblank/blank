@@ -5,11 +5,8 @@ use blank_protocol::whatsapp::{
     CampaignLine, CampaignState, LooksFor as AtMeta, MetaChooses as SetAtMeta, Prices,
 };
 use blank_whatsapp::{
-    BudgetIs, Category, Clock, LooksFor, MetaChooses, Money, Refusal, ValueFrom,
-    rules::{
-        campaigns::{Known, check, has_link},
-        values::{Takes, slots},
-    },
+    BudgetIs, Category, ChosenTemplate, Clock, LooksFor, MetaChooses, Money, Refusal, ValueFrom,
+    rules::campaigns::{Known, check, has_link},
 };
 
 use super::{
@@ -153,30 +150,22 @@ impl CampaignForm {
         }
     }
 
-    /// Whether Meta picks the products in the value `key` for each person. The value is then
-    /// kept empty.
+    /// The value with the products that Meta picks for each person, when it chooses. The value
+    /// is then kept empty.
+    pub fn picks(&self) -> Option<&'static str> {
+        ChosenTemplate::picks(&self.written.template.as_ref()?.kind)
+    }
+
+    /// Whether Meta picks what stands in the value `key`.
     pub fn meta_picks(&self, key: &str) -> bool {
-        let template = self
-            .written
-            .template
-            .as_ref()
-            .filter(|_| self.meta_chooses());
-        template.is_some_and(|template| {
-            let mut slots = slots(template).into_iter();
-            slots.any(|slot| slot.key == key && picked(slot.takes))
-        })
+        self.meta_chooses() && self.picks() == Some(key)
     }
 
     /// Products that somebody chose are none that Meta picks, and the other way around.
     fn forget_products(&mut self) {
-        let slots = self.written.template.as_ref().map(slots);
-        for slot in slots
-            .into_iter()
-            .flatten()
-            .filter(|slot| picked(slot.takes))
-        {
+        if let Some(key) = self.picks() {
             let nothing = ValueFrom::Text(String::new());
-            self.written.values.insert(slot.key, nothing);
+            self.written.values.insert(key.to_string(), nothing);
         }
     }
 
@@ -291,9 +280,4 @@ impl CampaignForm {
             .or(prices.map(|prices| prices.meta as f64))
             .filter(|each| *each > 0.0)
     }
-}
-
-/// Whether Meta can pick what the value has to be.
-fn picked(takes: Takes) -> bool {
-    matches!(takes, Takes::Product | Takes::Products)
 }
