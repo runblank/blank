@@ -137,6 +137,7 @@ pub(crate) fn changes(method: &str) -> bool {
         call::WhatsAppConnectBegin::NAME,
         call::WhatsAppDisconnect::NAME,
         call::WhatsAppSendAgreement::NAME,
+        call::WhatsAppCountWebsite::NAME,
     ]
     .contains(&method)
 }
@@ -330,6 +331,12 @@ pub(crate) async fn answer(
         call::WhatsAppSendAgreement::NAME => {
             reply::<call::WhatsAppSendAgreement, _>(params, |signer| {
                 offers::send_agreement(shared, db, signer)
+            })
+            .await
+        }
+        call::WhatsAppCountWebsite::NAME => {
+            reply::<call::WhatsAppCountWebsite, _>(params, |asked| {
+                offers::count_website(shared, db, asked)
             })
             .await
         }

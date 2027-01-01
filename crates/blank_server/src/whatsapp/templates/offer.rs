@@ -3,7 +3,7 @@
 
 use blank_db::{WhatsAppBy, WhatsAppTemplate};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::{Category, HighestPrice, OfferChanges, Refusal, Template};
+use blank_whatsapp::{ButtonKind, Category, HighestPrice, OfferChanges, Refusal, Template};
 use reqwest::Method;
 use serde_json::{Map, Value};
 
@@ -105,6 +105,13 @@ pub(in crate::whatsapp) fn offer_of(
 ) -> (Option<OfferChanges>, Option<HighestPrice>) {
     let template = row::template(row);
     (template.changes, template.highest_price)
+}
+
+/// The addresses behind the buttons of a template.
+pub(in crate::whatsapp) fn links_of(row: &WhatsAppTemplate) -> Vec<String> {
+    let buttons = row::template(row).buttons.into_iter();
+    let links = buttons.filter(|button| button.kind == ButtonKind::Website);
+    links.map(|button| button.value).collect()
 }
 
 /// Sets it here and then at Meta, and puts it back when Meta says no.

@@ -49,6 +49,12 @@ pub struct Signer {
     pub email: String,
 }
 
+/// Counts what people do on the website after they tapped in an offer, or stops counting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CountWebsite {
+    pub on: bool,
+}
+
 /// Asks what Meta expects at different highest prices.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PricesOf {

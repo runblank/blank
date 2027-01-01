@@ -10,12 +10,14 @@ mod prices;
 mod set;
 mod settings;
 mod standing;
+mod website;
 
 pub(super) use agreement::send_agreement;
 pub(super) use prices::prices;
 pub(super) use set::set_offers;
 pub(super) use settings::look;
 pub(super) use standing::{Looked, look_now, offers, opened};
+pub(super) use website::count_website;
 
 /// The names under which an account keeps what is set for offers.
 const CHANGES: &str = "changes";

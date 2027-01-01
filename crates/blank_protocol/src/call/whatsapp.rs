@@ -8,12 +8,12 @@ use crate::{
         Account, AdGreeting, AttemptOf, Audience, AudienceList, AudienceOf, BlockedOf,
         BlockedPerson, BusinessDetails, ByName, Call, CallsOf, Campaign, CampaignLine,
         CampaignPeople, CampaignPeopleOf, CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf,
-        ConnectBegin, ConnectState, ConnectUrl, DoOf, DoneOr, FileOf, FilePart, FilePut, FileTaken,
-        FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, Group, GroupLine, GroupOf, InChat,
-        Insights, InsightsOf, LinkLine, ListOf, Listed, MessagePage, MessagesOf, NumberFound,
-        Offers, PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf, ProductLine,
-        ReadyTemplate, Signer, SignupLink, Standing, TemplateFound, TemplateGroup, TemplateOf,
-        TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
+        ConnectBegin, ConnectState, ConnectUrl, CountWebsite, DoOf, DoneOr, FileOf, FilePart,
+        FilePut, FileTaken, FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, Group, GroupLine,
+        GroupOf, InChat, Insights, InsightsOf, LinkLine, ListOf, Listed, MessagePage, MessagesOf,
+        NumberFound, Offers, PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf,
+        ProductLine, ReadyTemplate, Signer, SignupLink, Standing, TemplateFound, TemplateGroup,
+        TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -349,6 +349,15 @@ impl Method for WhatsAppSendAgreement {
     const NAME: &'static str = "whatsapp_send_agreement";
     type Params = Signer;
     type Answer = DoneOr;
+}
+
+/// Counts what people do on the website, as soon as Meta hears of it, or stops counting.
+pub struct WhatsAppCountWebsite;
+
+impl Method for WhatsAppCountWebsite {
+    const NAME: &'static str = "whatsapp_count_website";
+    type Params = CountWebsite;
+    type Answer = Offers;
 }
 
 /// What Meta expects at different highest prices, or nothing when it does not say.
