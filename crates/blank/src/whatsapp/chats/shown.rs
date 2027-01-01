@@ -215,7 +215,7 @@ pub fn trouble_lock(trouble: &Trouble) -> Lock {
     Lock {
         words: trouble.words.clone().into(),
         sign: NoticeSign::Alert,
-        button: trouble.help.name().into(),
+        button: Some(trouble.help.name().into()),
     }
 }
 
@@ -231,7 +231,7 @@ pub fn lock(chat: &server::Chat) -> Option<Lock> {
             )
             .into(),
             sign: NoticeSign::Ban,
-            button: "Unblock".into(),
+            button: Some("Unblock".into()),
         });
     }
     chat.code_changed_at.map(|at| Lock {
@@ -242,6 +242,6 @@ pub fn lock(chat: &server::Chat) -> Option<Lock> {
         )
         .into(),
         sign: NoticeSign::Alert,
-        button: "It's the same person".into(),
+        button: Some("It's the same person".into()),
     })
 }

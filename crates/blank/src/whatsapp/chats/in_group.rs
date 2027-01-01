@@ -1,10 +1,11 @@
 //! What a group's chat has and does that no other chat does.
 
-use blank_protocol::whatsapp::Group;
+use blank_protocol::whatsapp::{Group, GroupState};
+use blank_whatsapp::{Clock, refusals::groups};
 use gpui::{Context, SharedString};
 
-use super::{GroupHead, Head, OpenChat};
-use crate::whatsapp::{Place, groups::over_since};
+use super::{GroupHead, Head, Lock, OpenChat};
+use crate::whatsapp::{Place, groups::over_since, parts::NoticeSign};
 
 /// Adds to the top of a chat what belongs to its group.
 pub fn group_head(head: Head, group: &Group) -> Head {
@@ -28,6 +29,21 @@ fn first_names(group: &Group) -> SharedString {
         true => "Nobody has joined yet".into(),
         false => names.join(", ").into(),
     }
+}
+
+/// Why nobody can write in a group any more.
+pub fn group_lock(group: &Group) -> Option<Lock> {
+    let clock = Clock::of(None);
+    let why = match group.line.state {
+        GroupState::Deleted { at } => groups::deleted(at, &clock),
+        GroupState::Closed { at } => groups::closed(at, &clock),
+        GroupState::Making | GroupState::Failed { .. } | GroupState::Open => return None,
+    };
+    Some(Lock {
+        words: why.why.into(),
+        sign: NoticeSign::Clock,
+        button: None,
+    })
 }
 
 impl OpenChat {

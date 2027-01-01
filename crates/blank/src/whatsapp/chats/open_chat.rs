@@ -23,7 +23,7 @@ use gpui::{
 use super::{
     Bottom, ChatEvent, ChatItem, ChatView, Head, Quoted,
     files::{FileEvent, Files},
-    in_group::group_head,
+    in_group::{group_head, group_lock},
     in_short::in_short,
     permission::answer_template,
     shop::ShopHere,
@@ -498,6 +498,9 @@ impl OpenChat {
 
     /// What keeps the chat from being written in, beside what stands in the chat itself.
     fn find_trouble(&self, cx: &App) -> Option<Trouble> {
+        if self.group.as_ref().and_then(group_lock).is_some() {
+            return None;
+        }
         let (number, until) = match (&self.chat, &self.who) {
             (Some(chat), _) if shown::lock(chat).is_some() => return None,
             (Some(chat), _) => (&chat.number, chat.can_write_until),
@@ -534,6 +537,7 @@ impl OpenChat {
         };
         self.call.update(cx, |call, cx| call.set_whom(whom, cx));
         self.trouble = self.find_trouble(cx);
+        let lock = lock.or_else(|| self.group.as_ref().and_then(group_lock));
         let lock = lock.or_else(|| self.trouble.as_ref().map(shown::trouble_lock));
         let open = until.filter(|until| *until > now && !self.only_looks);
         let is_group = self.chat.as_ref().is_some_and(|chat| chat.is_group);

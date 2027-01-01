@@ -1,4 +1,5 @@
-//! The box at the bottom when nothing can be written: why, and the one button that helps.
+//! The box at the bottom when nothing can be written: why, and the one button that helps, when
+//! there is one.
 
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, sizes::CORNER_CONTAINER};
@@ -11,12 +12,12 @@ use crate::whatsapp::parts::{Notice, NoticeSign};
 pub struct Lock {
     pub words: SharedString,
     pub sign: NoticeSign,
-    /// The words of the button.
-    pub button: SharedString,
+    /// The words of the button. Missing where nothing helps any more.
+    pub button: Option<SharedString>,
 }
 
 /// The box with the reason and `button` under it.
-pub fn lock_box(lock: &Lock, button: Button, cx: &App) -> Div {
+pub fn lock_box(lock: &Lock, button: Option<Button>, cx: &App) -> Div {
     let colors = cx.theme().colors;
     div()
         .flex()
@@ -36,12 +37,12 @@ pub fn lock_box(lock: &Lock, button: Button, cx: &App) -> Div {
                 .mb(px(10.0))
                 .child(Notice::new(lock.words.clone()).sign(lock.sign)),
         )
-        .child(
+        .children(button.map(|button| {
             div()
                 .flex()
                 .justify_end()
                 .h(px(38.0))
                 .px(px(8.0))
-                .child(button),
-        )
+                .child(button)
+        }))
 }

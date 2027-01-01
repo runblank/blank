@@ -523,8 +523,10 @@ impl Render for ChatView {
             Bottom::Nothing => None,
             Bottom::Write(view) => Some(view.clone().into_any_element()),
             Bottom::Lock(lock) => {
-                let button = Button::new("unlock", lock.button.clone())
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::Unlock)));
+                let button = lock.button.clone().map(|words| {
+                    Button::new("unlock", words)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::Unlock)))
+                });
                 Some(lock_box(lock, button, cx).into_any_element())
             }
         };
