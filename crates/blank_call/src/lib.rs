@@ -1,6 +1,9 @@
 //! The sound of a call: the voices between this computer's microphone and loudspeaker and
 //! Meta. They never go through the workspace's server, which only passes on how each side can
 //! be reached.
+//!
+//! [`Call`] is a call, [`Ringing`] the sound of one that waits to be taken, and [`Player`] plays
+//! a voice that was recorded.
 
 mod call;
 mod clean;

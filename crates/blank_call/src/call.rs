@@ -3,7 +3,7 @@
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
     },
     thread,
@@ -29,6 +29,9 @@ const QUIET: Duration = Duration::from_millis(100);
 
 /// How long to wait before a microphone that went away is looked for again.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
+
+/// How many times the loudness of a voice is counted for the screen.
+const LOUDNESS: f32 = 3.0;
 
 /// What a call tells. It comes from other threads, so hand it over and return.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,9 +74,11 @@ struct Shared {
     incoming: Mutex<Option<Incoming>>,
     connection: Mutex<Option<Connection>>,
     over: AtomicBool,
+    muted: AtomicBool,
     speaks: AtomicBool,
     /// It rings at the other person, and this one hears it.
     rings: AtomicBool,
+    level: AtomicU32,
     /// The microphone or the loudspeaker went away.
     no_microphone: AtomicBool,
     no_loudspeaker: AtomicBool,
@@ -90,8 +95,10 @@ impl Call {
             incoming: Mutex::new(Incoming::new(Instant::now())),
             connection: Mutex::new(None),
             over: AtomicBool::new(false),
+            muted: AtomicBool::new(false),
             speaks: AtomicBool::new(false),
             rings: AtomicBool::new(false),
+            level: AtomicU32::new(0),
             no_microphone: AtomicBool::new(false),
             no_loudspeaker: AtomicBool::new(false),
         });
@@ -144,6 +151,21 @@ impl Call {
     pub fn speak(&self) {
         self.shared.rings.store(false, Ordering::Relaxed);
         self.shared.speaks.store(true, Ordering::Relaxed);
+    }
+
+    /// Keeps this person from being heard, or lets them be heard again.
+    pub fn mute(&self, muted: bool) {
+        self.shared.muted.store(muted, Ordering::Relaxed);
+    }
+
+    /// Whether this person is muted.
+    pub fn is_muted(&self) -> bool {
+        self.shared.muted.load(Ordering::Relaxed)
+    }
+
+    /// How loud this person is now, from 0 to 1. Nothing while they are muted.
+    pub fn level(&self) -> f32 {
+        f32::from_bits(self.shared.level.load(Ordering::Relaxed))
     }
 }
 
@@ -272,6 +294,12 @@ impl Shared {
     /// Takes 10 ms of what the microphone heard.
     fn hear(&self, block: &mut Block, outgoing: &mut Outgoing) {
         self.cleaner.clean(block);
+        if self.muted.load(Ordering::Relaxed) {
+            block.fill(0.0);
+        }
+        let mean = block.iter().map(|sample| sample * sample).sum::<f32>() / BLOCK as f32;
+        let level = (mean.sqrt() * LOUDNESS).clamp(0.0, 1.0);
+        self.level.store(level.to_bits(), Ordering::Relaxed);
         self.say(block, outgoing);
     }
 
@@ -287,6 +315,7 @@ impl Shared {
     }
 
     fn send_silence(&self, outgoing: &mut Outgoing) {
+        self.level.store(0, Ordering::Relaxed);
         for _ in 0..2 {
             self.say(&[0.0; BLOCK], outgoing);
         }
