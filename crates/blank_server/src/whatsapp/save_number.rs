@@ -100,7 +100,7 @@ pub(super) async fn save_number(work: &Work, with: SaveNumber, step: Step) -> An
 }
 
 /// Changes the number as the person, and gives how it stands then.
-async fn change(
+pub(super) async fn change(
     work: &Work,
     name: &str,
     change: impl FnOnce(&mut WhatsAppNumber) + Send + 'static,

@@ -12,8 +12,10 @@ use crate::shared::unix_secs;
 
 mod code;
 mod link;
+mod new_chat;
 
 pub(super) use link::save_link;
+pub(super) use new_chat::set_new_chat;
 
 /// What stands under a name in one of the lists.
 struct Found {

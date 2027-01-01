@@ -106,6 +106,7 @@ functions! {
     blank_whatsapp::SendAgain => super::send::send_again,
     blank_whatsapp::SendMessage => super::send::send_message,
     blank_whatsapp::SendTemplate => super::send::send_template,
+    blank_whatsapp::SetNewChat => super::links::set_new_chat,
     blank_whatsapp::SubmitTemplate => super::templates::submit::submit_template,
 }
 
