@@ -15,6 +15,8 @@ use super::{
 };
 use crate::shared::{Shared, unix_secs};
 
+#[allow(dead_code)]
+mod ask;
 mod why;
 
 pub(super) use why::{Why, why};
@@ -82,11 +84,21 @@ pub(super) async fn post(
     number: &WhatsAppNumber,
     body: &Value,
 ) -> Result<Value, MetaError> {
+    post_to(shared, number, "messages", body).await
+}
+
+/// Asks Meta for one of the things a number can do, such as `messages`.
+async fn post_to(
+    shared: &Shared,
+    number: &WhatsAppNumber,
+    what: &str,
+    body: &Value,
+) -> Result<Value, MetaError> {
     let (Some(account), Some(number)) = (&number.account_id, &number.meta_id) else {
         return Err(MetaError::NoKey);
     };
     Meta::of(shared, account)?
-        .ask(Method::POST, &format!("{number}/messages"), body)
+        .ask(Method::POST, &format!("{number}/{what}"), body)
         .await
 }
 
