@@ -162,6 +162,12 @@ impl Table {
         }
     }
 
+    /// Puts the rows in another order without telling the owner, such as for another tab.
+    pub fn set_order(&mut self, order: TableOrder, cx: &mut Context<Self>) {
+        self.order = Some(order);
+        cx.notify();
+    }
+
     pub fn order(&self) -> Option<&TableOrder> {
         self.order.as_ref()
     }
