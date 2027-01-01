@@ -68,6 +68,8 @@ pub const FILE_TEXT: &[u8] = include_bytes!("../assets/icons/file-text.svg");
 pub const FORWARD: &[u8] = include_bytes!("../assets/icons/forward.svg");
 /// Cards side by side.
 pub const GALLERY_HORIZONTAL: &[u8] = include_bytes!("../assets/icons/gallery-horizontal.svg");
+/// The website of a business.
+pub const GLOBE: &[u8] = include_bytes!("../assets/icons/globe.svg");
 /// A number sign.
 pub const HASH: &[u8] = include_bytes!("../assets/icons/hash.svg");
 /// A house.
@@ -268,6 +270,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "gallery-horizontal",
         svg: GALLERY_HORIZONTAL,
+    },
+    Icon {
+        name: "globe",
+        svg: GLOBE,
     },
     Icon {
         name: "hash",
