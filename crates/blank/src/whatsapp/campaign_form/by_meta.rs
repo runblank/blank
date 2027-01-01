@@ -2,7 +2,10 @@
 //! what is wrong with it.
 
 use blank_protocol::whatsapp::CampaignState;
-use blank_whatsapp::{BudgetIs, Category, LooksFor, MetaChooses};
+use blank_whatsapp::{
+    BudgetIs, Category, LooksFor, MetaChooses, ValueFrom,
+    rules::values::{Takes, slots},
+};
 
 use super::{CampaignForm, values::moment, when::GoesOut};
 use crate::whatsapp::{
@@ -79,12 +82,14 @@ impl CampaignForm {
         });
         self.by_meta.everyones = Some(std::mem::replace(&mut self.goes_out, first_begin()));
         self.by_meta.ended = None;
+        self.forget_products();
     }
 
     /// Sends it to everyone again.
     pub fn leave_to_everyone(&mut self) {
         if self.written.meta_chooses.take().is_some() {
             self.goes_out = self.by_meta.everyones.take().unwrap_or_default();
+            self.forget_products();
         }
     }
 
@@ -93,6 +98,33 @@ impl CampaignForm {
         let can = self.is_offer() && self.by_meta.chooses;
         if !can && self.by_meta.submitted.is_none() {
             self.leave_to_everyone();
+        }
+    }
+
+    /// Whether Meta picks the products in the value `key` for each person. The value is then
+    /// kept empty.
+    pub fn meta_picks(&self, key: &str) -> bool {
+        let template = self
+            .written
+            .template
+            .as_ref()
+            .filter(|_| self.meta_chooses());
+        template.is_some_and(|template| {
+            let mut slots = slots(template).into_iter();
+            slots.any(|slot| slot.key == key && picked(slot.takes))
+        })
+    }
+
+    /// Products that somebody chose are none that Meta picks, and the other way around.
+    fn forget_products(&mut self) {
+        let slots = self.written.template.as_ref().map(slots);
+        for slot in slots
+            .into_iter()
+            .flatten()
+            .filter(|slot| picked(slot.takes))
+        {
+            let nothing = ValueFrom::Text(String::new());
+            self.written.values.insert(slot.key, nothing);
         }
     }
 
@@ -110,4 +142,9 @@ impl CampaignForm {
             _ => {}
         }
     }
+}
+
+/// Whether Meta can pick what the value has to be.
+fn picked(takes: Takes) -> bool {
+    matches!(takes, Takes::Product | Takes::Products)
 }

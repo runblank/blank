@@ -31,6 +31,8 @@ enum Fields {
     Moment(MomentFields),
     /// A time on the day of another value.
     Time(Entity<PickList>),
+    /// Products that Meta picks for each person.
+    Picked(Entity<PickList>),
 }
 
 /// The fields of the variables, by their keys.
@@ -57,7 +59,7 @@ impl VariableFields {
                         return true;
                     }
                 }
-                Fields::Time(_) => {}
+                Fields::Time(_) | Fields::Picked(_) => {}
             }
         }
         false
@@ -74,9 +76,12 @@ impl CampaignForm {
     ) -> Option<FormCell> {
         let slots = slots(self.written.template.as_ref()?);
         let keys: Vec<&String> = slots.iter().map(|slot| &slot.key).collect();
+        let picked = keys.iter().filter(|key| self.meta_picks(key));
+        let picked: Vec<&String> = picked.copied().collect();
         let fields = &mut self.variables.fields;
-        fields.retain(|key, (known, _, _)| {
-            keys.contains(&key) && slots.iter().any(|slot| slot == known)
+        fields.retain(|key, (known, fields, _)| {
+            let same = matches!(fields, Fields::Picked(_)) == picked.contains(&key);
+            same && slots.iter().any(|slot| slot == known)
         });
         if slots.is_empty() {
             return None;
@@ -113,7 +118,10 @@ impl CampaignForm {
         let from = self.written.values.get(&key).cloned();
         let from = from.unwrap_or_else(|| ValueFrom::Text(String::new()));
         if !self.variables.fields.contains_key(&key) {
-            let (fields, heard) = make_fields(&slot, window, cx);
+            let (fields, heard) = match self.meta_picks(&key) {
+                true => (picked_field(window, cx), None),
+                false => make_fields(&slot, window, cx),
+            };
             let known = (slot, fields, heard);
             self.variables.fields.insert(key.clone(), known);
         }
@@ -164,6 +172,10 @@ impl CampaignForm {
                 let cell = cell(label).mistakes(wrong).child(list.clone());
                 vec![cell.into_any_element()]
             }
+            Fields::Picked(list) => {
+                let cell = cell("Products".into()).columns(2).child(list.clone());
+                vec![cell.into_any_element()]
+            }
         }
     }
 
@@ -208,6 +220,19 @@ impl CampaignForm {
 const LAST: &str = "23:59";
 /// The value with the day that a [`Takes::SameDay`] goes along with.
 const STARTS: &str = "starts";
+
+/// The field for products that Meta picks for each person.
+fn picked_field(window: &mut Window, cx: &mut Context<CampaignForm>) -> Fields {
+    const ALL: &str = "all";
+    let choice = PickChoice::new(ALL, "Meta picks for each person, from all in stock");
+    Fields::Picked(cx.new(|cx| {
+        PickList::new(window, cx)
+            .with_choices(vec![choice])
+            .with_chosen(ALL)
+            .with_no_none()
+            .with_size(PickListSize::Tall)
+    }))
+}
 
 fn make_fields(
     slot: &Slot,

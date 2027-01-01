@@ -155,9 +155,16 @@ impl CampaignForm {
     /// What is wrong with the values that are the same for everybody.
     fn wrong_values(&self) -> Vec<Refusal> {
         let template = self.written.template.as_ref();
-        template.map_or_else(Vec::new, |template| {
+        let mut wrong = template.map_or_else(Vec::new, |template| {
             values::wrong_values(template, &self.written.values, self.goes_out.at())
-        })
+        });
+        wrong.retain(|refusal| {
+            !refusal
+                .at
+                .as_deref()
+                .is_some_and(|key| self.meta_picks(key))
+        });
+        wrong
     }
 
     /// The pictures of the files that the workspace has.
