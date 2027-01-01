@@ -119,3 +119,38 @@ fn an_order_is_added_up() {
     };
     assert_eq!(Some(order.total), Money::of(1399., "INR"));
 }
+
+#[test]
+fn old_chats_know_who_wrote() {
+    let message = |from: Value, status: &str| {
+        json!({
+            "from": from, "id": "wamid.3", "timestamp": "1740000000",
+            "type": "text", "text": { "body": "Hello" },
+            "history_context": { "status": status },
+        })
+    };
+    let value = json!({
+        "metadata": { "display_phone_number": "+91 00000 00000" },
+        "history": [{
+            "metadata": { "phase": 0, "chunk_order": 1, "progress": 55 },
+            "threads": [{
+                "id": "15550001",
+                "messages": [
+                    message(json!("910000000000"), "PLAYED"),
+                    message(json!("15550001"), "READ"),
+                    json!({ "id": "wamid.4" }),
+                ],
+            }],
+        }],
+    });
+    let pieces = OldChats::all(&value);
+    assert!(pieces[0].percent == 55 && !pieces[0].declined);
+    let read: Vec<_> = pieces[0]
+        .messages()
+        .map(|message| message.map(|old| (old.came.from_customer, old.state)))
+        .collect();
+    assert_eq!(
+        read,
+        [Some((false, Some("read"))), Some((true, None)), None]
+    );
+}
