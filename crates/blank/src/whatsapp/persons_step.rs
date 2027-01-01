@@ -45,9 +45,12 @@ pub fn open_step(asked: &PersonsStep, frame: &Frame, cx: &mut App) {
         (PersonStep::MoveNumber, Some(number)) => {
             open_from_settings(Place::MoveNumber { number }, frame, cx);
         }
+        (PersonStep::ChangePin, Some(number)) => {
+            open_from_settings(Place::PinAndStorage { number }, frame, cx);
+        }
+        (PersonStep::VerifyBusiness, _) => open_from_settings(Place::AccountAtMeta, frame, cx),
         (PersonStep::AddCard, _) => Help::AddCard.open(frame, cx),
         (PersonStep::AddMoney, _) => Help::AddMoney.open(frame, cx),
-        (PersonStep::VerifyBusiness, _) => Help::Verify.open(frame, cx),
         (PersonStep::AskForReview, _) => Help::Review.open(frame, cx),
         (PersonStep::AcceptOfferTerms, _) => cx.open_url(MANAGER_PAGE),
         (PersonStep::SignPriceAgreement, _) => {
