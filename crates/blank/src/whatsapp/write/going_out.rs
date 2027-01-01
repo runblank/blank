@@ -15,7 +15,10 @@ use super::{
     upload::{UploadEvent, Uploads, choose_file, local_file},
     write_box::WriteBox,
 };
-use crate::whatsapp::{Place, PlaceView, Say, flows::send_flow::SendFlow};
+use crate::{
+    store::Store,
+    whatsapp::{Place, PlaceView, Say, flows::send_flow::SendFlow},
+};
 
 /// A message that left the box.
 #[derive(Clone)]
@@ -25,6 +28,22 @@ pub(super) struct GoingOut {
     to: String,
     from: String,
     draft: Draft,
+}
+
+/// Holds a file for a message that is being written.
+fn hold(store: &Entity<Store>, file: &Attachment, cx: &mut App) {
+    let uploads = Drafts::uploads(Some(store), cx);
+    uploads.update(cx, |uploads, cx| {
+        uploads.hold(&file.file);
+        uploads.look(&file.file, cx);
+    });
+}
+
+fn let_go(store: &Entity<Store>, file: Option<&Attachment>, cx: &mut App) {
+    if let Some(file) = file {
+        let uploads = Drafts::uploads(Some(store), cx);
+        uploads.update(cx, |uploads, _| uploads.let_go(&file.file));
+    }
 }
 
 impl WriteBox {
@@ -139,9 +158,8 @@ impl WriteBox {
             this.update(cx, |this, cx| {
                 if !refused.is_empty() {
                     this.take_back(going, refused, cx);
-                } else if let Some(sent) = going.draft.file {
-                    this.uploads
-                        .update(cx, |uploads, _| uploads.stop(&sent.file));
+                } else if let Some(store) = this.frame.store().cloned() {
+                    let_go(&store, going.draft.file.as_ref(), cx);
                 }
             })
             .ok();
@@ -217,36 +235,33 @@ impl WriteBox {
     }
 
     pub(super) fn attach(&mut self, attachment: Attachment, cx: &mut Context<Self>) {
-        let Some(key) = self.key() else {
+        let (Some(key), Some(store)) = (self.key(), self.frame.store().cloned()) else {
             return;
         };
-        self.remove_file(cx);
-        let (file, mut fits) = (attachment.file.clone(), false);
+        hold(&store, &attachment, cx);
+        let file = attachment.file.clone();
+        let (mut old, mut fits) = (None, false);
         Drafts::change(&key, cx, |draft| {
-            draft.file = Some(attachment);
+            old = draft.file.replace(attachment);
             draft.refused.clear();
             fits = draft.file_refused().is_none();
         });
-        self.uploads.update(cx, |uploads, cx| {
-            uploads.look(&file, cx);
-            if fits {
-                uploads.start(&file, cx);
-            }
-        });
+        let_go(&store, old.as_ref(), cx);
+        if fits {
+            let uploads = self.uploads.clone();
+            uploads.update(cx, |uploads, cx| uploads.start(&file, cx));
+        }
         self.hold = true;
         cx.notify();
     }
 
     pub(super) fn remove_file(&mut self, cx: &mut Context<Self>) {
+        let (Some(key), Some(store)) = (self.key(), self.frame.store().cloned()) else {
+            return;
+        };
         let mut old = None;
-        if let Some(key) = self.key() {
-            Drafts::change(&key, cx, |draft| old = draft.file.take());
-        }
-        if let Some(old) = old {
-            self.uploads
-                .update(cx, |uploads, _| uploads.stop(&old.file));
-        }
-        cx.notify();
+        Drafts::change(&key, cx, |draft| old = draft.file.take());
+        let_go(&store, old.as_ref(), cx);
     }
 
     /// Asks for a file to send as `kind`. Without one it is a photo or a video.
