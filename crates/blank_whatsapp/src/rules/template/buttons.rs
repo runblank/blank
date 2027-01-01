@@ -2,6 +2,7 @@
 
 use crate::{
     ButtonKind, Category, Fix, Refusal, Template, TemplateButton,
+    refusals::business::flow_stopped,
     rules::{
         address::{NEEDS_SCHEME, lacks_only_scheme, wrong_button_address, wrong_phone},
         emoji::has_emoji,
@@ -187,6 +188,9 @@ fn check_value(
         }
         ButtonKind::Flow if value.is_empty() => {
             wrong.push(Refusal::empty(at("value"), "Choose a flow."));
+        }
+        ButtonKind::Flow if known.stopped_flows.iter().any(|flow| flow == value) => {
+            wrong.push(Refusal::at(at("value"), flow_stopped(value).why));
         }
         ButtonKind::Flow => {
             if known

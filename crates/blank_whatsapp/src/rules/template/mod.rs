@@ -53,6 +53,8 @@ pub struct Known<'a> {
     pub same_message: Option<&'a str>,
     /// The names of all published flows. Missing when nobody looked them up.
     pub flows: Option<&'a [String]>,
+    /// The names of the flows that Meta stopped.
+    pub stopped_flows: &'a [String],
     /// The calling code for phone numbers written without one, such as 91.
     pub country: &'a str,
     /// Meta doesn't let the business use ready templates with a form yet.

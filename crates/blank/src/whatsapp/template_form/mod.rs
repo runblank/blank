@@ -184,6 +184,7 @@ impl TemplateForm {
         let known = Known {
             name_taken: self.draft.is_taken(&self.template),
             flows: self.beside.flows.as_deref(),
+            stopped_flows: &self.beside.stopped_flows,
             country: &self.beside.country,
             ..Known::default()
         };

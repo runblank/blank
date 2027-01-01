@@ -4,7 +4,7 @@
 use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Account, ByName, ListOf, MOST_ROWS, Offers, PricesOf},
+    whatsapp::{Account, ByName, FlowLine, FlowState, ListOf, MOST_ROWS, Offers, PricesOf},
 };
 use blank_whatsapp::rules::address::COUNTRIES;
 use gpui::Context;
@@ -22,6 +22,8 @@ pub struct Beside {
     pub country: String,
     /// The names of all published flows. Missing until they were read.
     pub flows: Option<Vec<String>>,
+    /// The names of the flows that Meta stopped.
+    pub stopped_flows: Vec<String>,
     pub offers: Option<Offers>,
     /// What Meta takes for an offer, in the smallest unit of a currency.
     pub meta_price: Option<(i64, String)>,
@@ -54,34 +56,40 @@ impl TemplateForm {
         });
     }
 
-    /// Reads the names of all published flows, one part after the other.
+    /// Reads the names of all flows that are published or that Meta stopped, one part after the
+    /// other.
     pub(super) fn read_flows(&mut self, cx: &mut Context<Self>) {
         self.read_flows_from(Vec::new(), cx);
     }
 
-    fn read_flows_from(&mut self, mut names: Vec<String>, cx: &mut Context<Self>) {
-        let published = Filter {
+    fn read_flows_from(&mut self, mut known: Vec<FlowLine>, cx: &mut Context<Self>) {
+        let were_out = Filter {
             column: "state".to_string(),
-            keep: vec!["published".to_string()],
+            keep: vec!["published".to_string(), "stopped".to_string()],
             from: None,
             to: None,
         };
         let part = ListOf {
             find: ListQuery {
-                filters: vec![published],
+                filters: vec![were_out],
                 ..ListQuery::default()
             },
-            from: names.len() as u64,
+            from: known.len() as u64,
             count: MOST_ROWS,
         };
         ask::<call::WhatsAppFlows, _>(&self.frame, part, cx, move |this, flows, cx| {
             let more = !flows.rows.is_empty();
-            names.extend(flows.rows.into_iter().map(|flow| flow.name));
-            if more && (names.len() as u64) < flows.total {
-                this.read_flows_from(names, cx);
+            known.extend(flows.rows);
+            if more && (known.len() as u64) < flows.total {
+                this.read_flows_from(known, cx);
                 return;
             }
-            this.beside.flows = Some(names);
+            let (stopped, published): (Vec<FlowLine>, _) = known
+                .into_iter()
+                .partition(|flow| flow.state == FlowState::Stopped);
+            let names = |flows: Vec<FlowLine>| flows.into_iter().map(|flow| flow.name).collect();
+            this.beside.flows = Some(names(published));
+            this.beside.stopped_flows = names(stopped);
             this.check();
             cx.notify();
         });

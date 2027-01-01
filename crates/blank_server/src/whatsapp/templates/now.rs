@@ -72,8 +72,9 @@ impl Now {
         let free_at = self.name_free_at(work, name, language).await?;
         let free_at = free_at.filter(|_| !known);
         let free_on = free_at.map(|free| self.clock.date(free));
-        let flows = work.db.whatsapp_flows_in(WhatsAppBy::Person, "published");
-        let flows = flows.await.map_err(broke)?;
+        let flows = |state| work.db.whatsapp_flows_in(WhatsAppBy::Person, state);
+        let stopped = flows("stopped").await.map_err(broke)?;
+        let flows = flows("published").await.map_err(broke)?;
         let numbers = work.db.whatsapp_numbers(WhatsAppBy::Blank);
         let most = numbers.await.map_err(broke)?;
         let most = most.iter().find_map(|number| number.people_a_day);
@@ -83,6 +84,7 @@ impl Now {
             name_free_on: free_on.as_deref(),
             same_message: same.map(|(name, _)| name.as_str()),
             flows: Some(&flows),
+            stopped_flows: &stopped,
             country: self.country(),
             no_forms: few.is_some_and(|few| few <= templates::TOO_FEW_FOR_FORMS),
         };
