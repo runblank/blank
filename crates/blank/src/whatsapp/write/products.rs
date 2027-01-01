@@ -2,27 +2,24 @@
 
 use blank_protocol::whatsapp::{Listed, ProductLine};
 use blank_theme::ActiveTheme;
-use blank_ui::{
-    Button, icons,
-    sizes::{CONTROL_HEIGHT, CORNER_SMALL},
-};
+use blank_ui::{Button, icons, sizes::CONTROL_HEIGHT};
 use blank_whatsapp::{
     Content, FileRef, Product,
     rules::message::{FEWEST_CARDS, LONGEST_BODY, LONGEST_HEADER, MOST_CARDS, MOST_PRODUCTS},
 };
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, ImageSource, Subscription, Task,
-    Window, div, prelude::*, px, svg,
+    AnyElement, App, ClickEvent, Context, Div, Entity, ImageSource, Subscription, Task, Window,
+    div, prelude::*, px, svg,
 };
 
 use super::{fields::counted, rows::more_button, say::SayDialog};
 use crate::whatsapp::{
     Frame, Show,
     catalog::{
+        chosen::{MOST_SECTIONS, chosen_row, under_sections},
         picker::{Many, ProductPicker, ProductsChosen, can_sell},
         picture::{SMALL, pictures_here, product_files, row_picture},
         read_products::{read_first, shown},
-        rows::price,
     },
     chats::Files,
     parts::{FieldLook, FormCell, form_frame},
@@ -33,9 +30,6 @@ const PRODUCT: &str = "product";
 
 /// The products of a message with cards.
 const PRODUCTS: &str = "products";
-
-/// The most sections the products of one message can stand in.
-const MOST_SECTIONS: usize = 10;
 
 /// How high the field with one product is.
 const FIELD_HEIGHT: f32 = 38.0;
@@ -310,7 +304,7 @@ impl SayDialog {
         let products = self.written.products(at).cloned().unwrap_or_default();
         let rows = products.iter().enumerate();
         let rows: Vec<Div> = rows
-            .map(|(place, product)| self.product_row(format!("{at}.{place}"), product, cx))
+            .filter_map(|(place, product)| self.product_row(format!("{at}.{place}"), product, cx))
             .collect();
         let name = at.to_string();
         let more = more_button(at, words, full, cx).when(!full, |this| {
@@ -328,47 +322,14 @@ impl SayDialog {
             .child(more)
     }
 
-    /// One chosen product: its picture, its name, what it costs and the cross that takes it
-    /// away.
-    fn product_row(&self, at: String, product: &Product, cx: &mut Context<Self>) -> Div {
-        let colors = cx.theme().colors;
-        let goods = self.goods.as_ref();
-        let picture = goods.map(|goods| row_picture(&goods.small, product.picture.as_ref(), cx));
-        let cross = div()
-            .id(format!("remove-{at}"))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(22.0))
-            .ml(px(5.0))
-            .mr(px(-5.0))
-            .rounded(px(CORNER_SMALL))
-            .cursor_pointer()
-            .hover(move |style| style.bg(colors.fill))
-            .on_click(cx.listener(move |this, _, _, cx| this.remove(&at, cx)))
-            .child(svg().data(icons::X).size(px(12.0)).text_color(colors.soft));
-        div()
-            .flex()
-            .items_center()
-            .gap(px(9.0))
-            .min_h(px(34.0))
-            .children(picture)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(product.name.clone()),
-            )
-            .children(
-                product
-                    .price
-                    .as_ref()
-                    .map(|it| div().flex_none().child(price(it))),
-            )
-            .child(cross)
+    /// One chosen product, with the cross that takes it away.
+    fn product_row(&self, at: String, product: &Product, cx: &mut Context<Self>) -> Option<Div> {
+        let files = self.goods.as_ref()?.small.clone();
+        let (this, name) = (cx.weak_entity(), at.clone());
+        let remove = move |_: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| this.remove(&name, cx)).ok();
+        };
+        Some(chosen_row(&at, &files, product, remove, cx))
     }
 
     /// The sections with products, each in its box, and under them how many products there are.
@@ -394,13 +355,7 @@ impl SayDialog {
             .icon(icons::PLUS)
             .disabled(sections.len() >= MOST_SECTIONS)
             .on_click(cx.listener(|this, _, _, cx| this.add("sections", cx)));
-        let end = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .text_color(cx.theme().colors.soft)
-            .child(more)
-            .child(format!("{count} of {MOST_PRODUCTS} products"));
+        let end = under_sections(more, count, MOST_PRODUCTS, cx);
         all.push(end.into_any_element());
         all
     }

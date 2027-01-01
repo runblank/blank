@@ -4,6 +4,7 @@ mod bar;
 pub mod business;
 pub mod business_fields;
 pub mod choice;
+pub mod chosen;
 mod copy_link;
 mod list;
 pub mod picker;

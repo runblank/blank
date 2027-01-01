@@ -3,7 +3,7 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, TextStyles, icons,
-    sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL},
+    sizes::{CONTROL_HEIGHT, CORNER_CONTROL},
 };
 use blank_whatsapp::{
     Content,
@@ -18,7 +18,7 @@ use super::{
     fields::{LineLook, Shape, counted, halves},
     say::SayDialog,
 };
-use crate::whatsapp::parts::FormCell;
+use crate::whatsapp::{catalog::chosen::section_box, parts::FormCell};
 
 /// The quiet button that adds one more, as it looks.
 pub fn more_button(at: &str, words: &'static str, full: bool, cx: &App) -> Stateful<Div> {
@@ -192,24 +192,7 @@ impl SayDialog {
         let title = format!("{section}.title");
         let title = self.cell("Section", &title, counted(LONGEST_OPTION), window, cx);
         let cross = (!only).then(|| self.cross(section.clone(), false, cx));
-        let top = div()
-            .flex()
-            .items_end()
-            .gap(px(6.0))
-            .mb(px(12.0))
-            .child(div().flex_1().min_w_0().child(title))
-            .children(cross.map(|cross| div().pb(px(1.0)).child(cross)));
-        let colors = cx.theme().colors;
-        div()
-            .pt(px(12.0))
-            .px(px(12.0))
-            .pb(px(8.0))
-            .rounded(px(CORNER_CONTAINER))
-            .border_1()
-            .border_color(colors.edge)
-            .bg(colors.bg)
-            .child(top)
-            .child(lines)
+        section_box(title, cross, lines, cx)
     }
 
     /// One option: its name, its note and the cross that takes it away.
