@@ -27,11 +27,14 @@ pub fn table_columns(columns: &Columns) -> Vec<TableColumn> {
 }
 
 /// Why somebody can't be ticked, beside their name.
-fn why_not(why: LeftOutWhy) -> Option<&'static str> {
+fn why_not(why: LeftOutWhy) -> &'static str {
     match why {
-        LeftOutWhy::AskedToStop => Some("Asked to stop"),
-        LeftOutWhy::UnitedStates => Some("US number"),
-        _ => None,
+        LeftOutWhy::AskedToStop => "Asked to stop",
+        LeftOutWhy::UnitedStates => "US number",
+        LeftOutWhy::NoPhone => "No phone number",
+        LeftOutWhy::Twice => "Twice in the list",
+        LeftOutWhy::Blocked => "Blocked",
+        LeftOutWhy::NoValue => "Empty column",
     }
 }
 
@@ -58,7 +61,9 @@ fn in_table(row: &AudiencePerson, column: &Column) -> SharedString {
 /// marked in them.
 pub fn cells(row: &AudiencePerson, columns: &Columns, search: &str, cx: &App) -> Vec<AnyElement> {
     let soft = cx.theme().colors.soft;
-    let why = row.left_out.and_then(why_not);
+    // Where nothing stands at all, the column of the phone number says it.
+    let no_number = row.left_out == Some(LeftOutWhy::NoPhone) && row.phone.trim().is_empty();
+    let why = row.left_out.filter(|_| !no_number).map(why_not);
     let name = div()
         .flex()
         .items_center()
@@ -77,9 +82,9 @@ pub fn cells(row: &AudiencePerson, columns: &Columns, search: &str, cx: &App) ->
                 .font_weight(FontWeight::NORMAL)
                 .child(why)
         }));
-    let phone = match row.left_out {
-        Some(LeftOutWhy::NoPhone) => div().child("No number"),
-        _ => div().truncate().child(found(row.phone.clone(), search, cx)),
+    let phone = match no_number {
+        true => div().child("No number"),
+        false => div().truncate().child(found(row.phone.clone(), search, cx)),
     };
     let others = columns.others().map(|column| {
         let words = found(in_table(row, column), search, cx);
