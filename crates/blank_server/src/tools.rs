@@ -357,7 +357,7 @@ pub(crate) async fn call(
     reading: Option<&ReadingPassInfo>,
 ) -> Said {
     match name {
-        "guide" if reading.is_none() => guide(given, shared.on_machine()),
+        "guide" if reading.is_none() => guide(db, given, shared.on_machine()).await,
         "workspace" => workspace(db, given, person).await,
         "read" => read(db, given, reading, person).await,
         "today" => today(db, given).await,
@@ -507,7 +507,14 @@ async fn workspace(db: &Database, given: Value, person: &Person) -> Said {
     }
     if show.is_empty() {
         return match db.workspace_map().await {
-            Ok(map) => Said::yes(map),
+            Ok(map) => Said::yes(map + &library::tables(db).await),
+            Err(error) => broke(error),
+        };
+    }
+    if let Some(table) = show.strip_prefix("whatsapp.") {
+        return match db.whatsapp_tables(&[table]).await {
+            Ok(Some(table)) => Said::yes(table),
+            Ok(None) => Said::yes(format!("The workspace has nothing named {show}.")),
             Err(error) => broke(error),
         };
     }
@@ -542,7 +549,7 @@ fn guide_takes() -> Value {
 }
 
 /// Gives the manual: where it begins, or one of its topics.
-fn guide(given: Value, on_machine: bool) -> Said {
+async fn guide(db: &Database, given: Value, on_machine: bool) -> Said {
     let asked: GuideAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -550,6 +557,9 @@ fn guide(given: Value, on_machine: bool) -> Said {
     let about = asked.about.as_deref().map(str::trim).unwrap_or_default();
     if about.is_empty() {
         return Said::yes(manual::start());
+    }
+    if about.eq_ignore_ascii_case("whatsapp") && library::opens(db).await {
+        return Said::yes(library::start());
     }
     match manual::topic(about, on_machine) {
         Some(text) => Said::yes(text),

@@ -108,6 +108,28 @@ pub(crate) fn has(tool: &str) -> bool {
     TOOLS.iter().any(|known| known.name == tool)
 }
 
+/// What the map of the workspace says of WhatsApp: the names of its tables, for somebody who
+/// has the library.
+pub(crate) async fn tables(db: &Database) -> String {
+    if !opens(db).await {
+        return String::new();
+    }
+    let tables = db.whatsapp_tables(&[]).await.ok().flatten();
+    let tables = tables.unwrap_or_default();
+    let names = tables.lines().filter_map(|line| line.split('`').nth(1));
+    let names: Vec<&str> = names.collect();
+    format!(
+        "\nWhatsApp, which is connected\n\n{}\n  Read them with read, and with show one of them \
+         in full. Nothing is written there by hand: the guide on whatsapp says how to work.\n",
+        names.join(", ")
+    )
+}
+
+/// The first page of the library.
+pub(crate) fn start() -> String {
+    open::start()
+}
+
 /// Runs one of the library's tools for a turn of a person.
 pub(crate) async fn call(
     shared: &Arc<Shared>,
@@ -153,7 +175,7 @@ async fn open(db: &Database, given: Value) -> Said {
     };
     let part = open.part.as_deref().map(str::trim).unwrap_or_default();
     if part.is_empty() {
-        return Said::yes(open::start());
+        return Said::yes(start());
     }
     match open::part(db, part).await {
         Ok(text) => Said::yes(text),

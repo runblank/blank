@@ -50,6 +50,8 @@ you. It works only where you declared it (the topics `editing` and `actions`).
 - `fact`: records something that happened, for the workspace's own rules to act on.
 - `file_tools` and `file_tool`: read and change Excel, Word and PDF files with the
   tools of Blank's editors. Read the topic `files` first.
+- `whatsapp_open`, `whatsapp_check` and `whatsapp_do`: only there when the business has
+  connected a WhatsApp number that the person may see. Read the topic `whatsapp` first.
 
 ## How to work
 
@@ -260,7 +262,7 @@ Blank keeps records and rules. It cannot:
 
 - send anything by itself. A person writes and sends email in Blank from their own mailbox,
   and you can give a record a button that opens one (the topic `email`). There is no text
-  message, chat message or notification;
+  message or notification, and a chat message only on WhatsApp, when you have its tools;
 - take, refund or move money;
 - reach another app or a website: no link to a shop, a bank, a calendar or another
   business app, and no page or form for people outside the business;
