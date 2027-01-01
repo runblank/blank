@@ -179,7 +179,11 @@ pub(in crate::whatsapp) async fn remove_link(
         greetings::remove(work, &row, step).await?;
     }
     if step == Step::Check {
-        return Ok((Came::Would(json!(with)), Vec::new()));
+        let mut would = json!(with);
+        if with.kind == LinkKind::Link {
+            would["opens"] = row.kind.into();
+        }
+        return Ok((Came::Would(would), Vec::new()));
     }
     if with.kind == LinkKind::Link
         && let Some(name) = &row.number

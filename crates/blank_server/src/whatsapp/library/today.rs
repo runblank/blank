@@ -88,10 +88,12 @@ fn card(name: &str, with: &Value, would: &Value) -> Value {
         .filter_map(|value| Some(value.as_array()?.len()))
         .max()
         .unwrap_or(1);
-    let plan = match count > 1 && !today.many.is_empty() {
-        true => &today.many,
-        false => &today.plan,
-    };
+    let when = today.when.iter().find_map(|(field, plans)| {
+        let value = would[field].as_str().or_else(|| with[field].as_str())?;
+        plans.get(value)
+    });
+    let many = Some(&today.many).filter(|many| count > 1 && !many.is_empty());
+    let plan = when.or(many).unwrap_or(&today.plan);
     let plan = plan
         .iter()
         .map(|said| said.replace("{count}", &thousands(count as u64)));
@@ -255,6 +257,10 @@ mod tests {
                 .unwrap()
                 .starts_with("This deletes 2 templates for good.")
         );
+        let with = json!({ "kind": "link", "name": "Service sticker" });
+        let opens = |opens: &str| json!({ "opens": opens });
+        let link = |to: &str| super::card("remove_link", &with, &opens(to));
+        assert_ne!(link("call")["plan"], link("chat")["plan"]);
         let would = json!({ "people": 1939, "cost": { "amount": 9667, "currency": "INR" } });
         let plan = "To {people} people for {cost}.";
         let said = filled(plan, &json!({ "people": "the agent's" }), &would);

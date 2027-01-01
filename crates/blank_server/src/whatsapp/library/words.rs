@@ -70,6 +70,9 @@ pub(super) struct OnToday {
     pub(super) plan: Vec<String>,
     /// In place of the plan when it is about several things.
     pub(super) many: Vec<String>,
+    /// In place of the plan for what has this value in this field, such as another kind of
+    /// link.
+    pub(super) when: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 /// The words of each part, in the order of [`PARTS`].
