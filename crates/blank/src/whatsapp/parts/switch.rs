@@ -15,6 +15,7 @@ pub struct Switched;
 /// The switch at the right of what it turns on.
 pub struct Switch {
     on: bool,
+    /// Nobody can turn it now.
     disabled: bool,
     focus: FocusHandle,
 }
@@ -40,6 +41,15 @@ impl Switch {
             (self.on, self.disabled) = (on, disabled);
             cx.notify();
         }
+    }
+
+    /// Turns it without telling the owner.
+    pub fn set_on(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.show(on, self.disabled, cx);
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        self.show(self.on, disabled, cx);
     }
 
     fn turn(&mut self, cx: &mut Context<Self>) {
