@@ -1,8 +1,10 @@
-//! The flow in the form and in the workspace. It is read again when somebody else changed it.
+//! The flow in the form and in the workspace. It is read again when somebody else changed it,
+//! such as an AI that makes it while the form stands open.
 
+use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     call,
-    whatsapp::{ByName, FlowFound},
+    whatsapp::{ByName, FlowFound, ListOf},
 };
 use blank_whatsapp::{Flow, FlowPartKind, FlowScreen};
 use gpui::Context;
@@ -15,6 +17,8 @@ pub struct Draft {
     /// Its name there. `None` while it isn't there.
     pub name: Option<String>,
     pub kept: Flow,
+    /// When the newest draft was written that stood there before the form was opened.
+    before: Option<i64>,
 }
 
 /// What kinds of parts stand on the screens.
@@ -26,7 +30,11 @@ fn kinds(flow: &Flow) -> Vec<Vec<FlowPartKind>> {
 impl Draft {
     /// A draft that is nowhere yet.
     pub fn new(kept: Flow) -> Self {
-        Self { name: None, kept }
+        Self {
+            name: None,
+            kept,
+            before: None,
+        }
     }
 }
 
@@ -34,7 +42,7 @@ impl FlowForm {
     /// Reads what the form begins with.
     pub(super) fn begin(&mut self, cx: &mut Context<Self>) {
         match self.start.clone() {
-            FlowStart::New => {}
+            FlowStart::New => self.look_for_written(cx),
             FlowStart::Edit(name) => self.read_draft(name, cx),
             FlowStart::Copy(name) => {
                 let asked = ByName { name };
@@ -51,6 +59,35 @@ impl FlowForm {
         }
     }
 
+    /// Opens a draft that was written while the form stood open, such as by an AI. Those
+    /// that were there before are opened from the list.
+    fn look_for_written(&mut self, cx: &mut Context<Self>) {
+        let drafts = Filter {
+            column: "state".to_string(),
+            keep: vec!["draft".to_string()],
+            from: None,
+            to: None,
+        };
+        let newest = ListOf {
+            find: ListQuery {
+                filters: vec![drafts],
+                ..ListQuery::default()
+            },
+            from: 0,
+            count: 1,
+        };
+        ask::<call::WhatsAppFlows, _>(&self.frame, newest, cx, |this, page, cx| {
+            let line = page.rows.into_iter().next();
+            let written = line.as_ref().map_or(i64::MIN, |line| line.edited_at);
+            let before = *this.draft.before.get_or_insert(written);
+            if let Some(line) = line.filter(|_| written > before)
+                && this.draft.name.is_none()
+            {
+                this.read_draft(line.name, cx);
+            }
+        });
+    }
+
     fn read_draft(&mut self, name: String, cx: &mut Context<Self>) {
         let asked = ByName { name };
         ask::<call::WhatsAppFlow, _>(&self.frame, asked, cx, |this, found, cx| {
@@ -61,6 +98,11 @@ impl FlowForm {
     }
 
     fn take(&mut self, found: FlowFound, cx: &mut Context<Self>) {
+        let begun = self.draft.name.is_none() && self.draft.kept != self.to_send();
+        if begun && self.start == FlowStart::New {
+            // Somebody began to make something of their own.
+            return;
+        }
         self.draft.name = Some(found.flow.name.clone());
         self.take_over(found.flow, cx);
     }
@@ -83,8 +125,18 @@ impl FlowForm {
 
     /// Flows changed in the workspace.
     pub(super) fn read_again(&mut self, cx: &mut Context<Self>) {
-        if let Some(name) = self.draft.name.clone() {
-            self.read_draft(name, cx);
+        match self.draft.name.clone() {
+            Some(name) => self.read_draft(name, cx),
+            None if self.start == FlowStart::New => self.look_for_written(cx),
+            None => {}
         }
+    }
+
+    /// The flow as the workspace can keep it.
+    pub(super) fn to_send(&self) -> Flow {
+        let mut flow = self.flow.clone();
+        flow.name = flow.name.trim().to_string();
+        self.pictures.without_uploads(&mut flow);
+        flow
     }
 }

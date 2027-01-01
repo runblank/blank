@@ -68,6 +68,15 @@ impl FlowPictures {
     pub fn forget_wrong(&mut self) {
         self.wrong = None;
     }
+
+    /// Takes the pictures out of `flow` that the workspace doesn't have yet.
+    pub fn without_uploads(&self, flow: &mut Flow) {
+        for ask in pictures_in(flow) {
+            if self.on_its_way.contains(ask) {
+                ask.clear();
+            }
+        }
+    }
 }
 
 /// The path of every picture in a flow.
