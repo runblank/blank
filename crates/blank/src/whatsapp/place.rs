@@ -164,6 +164,8 @@ pub enum TemplateStart {
     Edit(TemplateKey),
     /// A copy of a template under a new name.
     Copy(TemplateKey),
+    /// What the ready template of this name says, in words that can be changed.
+    Ready(String),
     /// A button that opens this flow.
     Flow(String),
 }
