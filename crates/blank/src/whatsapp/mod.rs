@@ -10,6 +10,7 @@ mod open;
 pub mod parts;
 mod place;
 mod view;
+pub mod write;
 
 pub use frame::{Frame, PlaceView};
 pub use in_settings::SettingsPane;
