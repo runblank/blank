@@ -132,6 +132,12 @@ impl TextInput {
         self
     }
 
+    /// Builder: lets Tab move on to it from the field before.
+    pub fn with_tab_stop(mut self) -> Self {
+        self.focus_handle = self.focus_handle.clone().tab_stop(true);
+        self
+    }
+
     /// Builder: another color for the text and the caret, on a ground that isn't Blank's.
     pub fn with_ink(mut self, ink: Hsla) -> Self {
         self.ink = Some(ink);

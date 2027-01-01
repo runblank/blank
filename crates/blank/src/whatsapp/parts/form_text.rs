@@ -42,7 +42,7 @@ impl FormText {
         cx: &mut Context<Self>,
         set_up: impl FnOnce(TextInput) -> TextInput,
     ) -> Self {
-        let input = cx.new(|cx| set_up(TextInput::new(window, cx)));
+        let input = cx.new(|cx| set_up(TextInput::new(window, cx).with_tab_stop()));
         let typed = cx.subscribe(&input, |this, _, event, cx| {
             if *event == TextInputEvent::Changed {
                 this.typed(cx);
