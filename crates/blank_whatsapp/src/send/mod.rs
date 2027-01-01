@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::{Contact, Content, FileRef, Location};
 
 mod interactive;
+mod selling;
 
 /// What Meta knows by ids of its own. Whoever sends a message looks up those it needs.
 #[derive(Clone, Default)]
@@ -16,6 +17,10 @@ pub struct MetaIds {
     pub files: BTreeMap<String, String>,
     /// The flow that a button opens.
     pub flow: Option<String>,
+    /// The catalog that the products are in.
+    pub catalog: Option<String>,
+    /// The company behind a payment account, as Meta calls it. Missing for a UPI ID.
+    pub paid_through: Option<String>,
 }
 
 impl MetaIds {
@@ -46,7 +51,11 @@ impl Content {
             }
             Content::Location(place) => ("location", location(place)),
             Content::Contact(person) => ("contacts", json!([contact(person)])),
-            _ => ("interactive", interactive::interactive(self, ids)?),
+            _ => {
+                let tapped = interactive::interactive(self, ids);
+                let all = tapped.or_else(|| selling::selling(self, ids))?;
+                ("interactive", all)
+            }
         })
     }
 }
