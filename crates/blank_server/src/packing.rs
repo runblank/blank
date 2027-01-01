@@ -9,7 +9,7 @@ use std::{
 };
 
 use blank_core::TurnState;
-use blank_db::{CopyError, CopyKind, CopyStop, Database};
+use blank_db::{CopyError, CopyKind, CopyStop, Database, WhatsAppBy};
 use blank_protocol::{Failure, HoldsState, Packed, code};
 use sha2::{Digest, Sha256};
 
@@ -32,7 +32,7 @@ pub(crate) async fn workspace_holds(state_dir: &Path, db: &Database) -> anyhow::
     if has_files(state_dir) {
         return Ok(true);
     }
-    if db.has_approved_change().await? {
+    if db.has_approved_change().await? || has_whatsapp(db).await? {
         return Ok(true);
     }
     Ok(db
@@ -48,7 +48,7 @@ pub(crate) fn workspace_holds_blocking(state_dir: &Path, db: &Database) -> anyho
         return Ok(true);
     }
     db.block_on(async {
-        if db.has_approved_change().await? {
+        if db.has_approved_change().await? || has_whatsapp(db).await? {
             return Ok(true);
         }
         Ok(db
@@ -57,6 +57,11 @@ pub(crate) fn workspace_holds_blocking(state_dir: &Path, db: &Database) -> anyho
             .iter()
             .any(|item| matches!(item.kind.as_str(), "table" | "view" | "materialized view")))
     })
+}
+
+/// Whether a WhatsApp number was ever connected, so that there are chats to lose.
+async fn has_whatsapp(db: &Database) -> anyhow::Result<bool> {
+    Ok(!db.whatsapp_numbers(WhatsAppBy::Blank).await?.is_empty())
 }
 
 /// Whether the workspace's files folder holds any file, in any folder under it.
