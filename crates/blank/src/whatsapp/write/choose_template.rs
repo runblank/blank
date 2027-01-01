@@ -5,6 +5,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use blank_whatsapp::{
     Category, Refusal, SendTemplate, Template,
     refusals::chats::{no_offers_to_us, stopped_offers},
+    rules::address::is_us_phone,
 };
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription,
@@ -159,7 +160,7 @@ impl ChooseTemplate {
         let stopped = chat.is_some_and(|chat| chat.offers_stopped_at.is_some());
         let new = self.new.as_ref().map(|new| new.phone.as_str());
         let phone = chat.and_then(|chat| chat.phone.as_deref()).or(new);
-        let in_the_us = phone.is_some_and(|phone| phone.starts_with("+1 "));
+        let in_the_us = phone.is_some_and(is_us_phone);
         let refused = self.refused.clone();
         Rc::new(move |template: &Template, values, _: &App| {
             if template.category == Category::Marketing && (stopped || in_the_us) {
