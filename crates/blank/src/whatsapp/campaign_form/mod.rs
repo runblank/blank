@@ -1,6 +1,7 @@
 //! Making and changing a campaign.
 
 pub mod audience;
+pub mod columns;
 
 use gpui::{Context, Empty, IntoElement, Render, Window};
 
