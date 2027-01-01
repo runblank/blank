@@ -11,7 +11,7 @@ use blank_protocol::{
     },
 };
 use blank_ui::{Button, PickChoice, whatsapp::Said};
-use blank_whatsapp::{BY_UPI, Content, DeliverTo, OrderItem};
+use blank_whatsapp::{BY_UPI, Content, DeliverTo, OrderItem, payment_company};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render,
     SharedString, Subscription, Task, Window, prelude::*,
@@ -73,6 +73,8 @@ pub struct AskForPayment {
     pub(super) pictures: Entity<Files>,
     /// The accounts that take payments. Missing until they are read.
     accounts: Option<Vec<PaymentAccount>>,
+    /// The payment company that wants a test payment before the first real one.
+    wants_test: Option<String>,
     /// The order numbers of which it is known that they are taken.
     taken: BTreeSet<String>,
     reading: Reading,
@@ -102,6 +104,7 @@ impl AskForPayment {
             picker: None,
             pictures,
             accounts: None,
+            wants_test: None,
             taken: BTreeSet::new(),
             reading: Reading::default(),
             _pictures: drawn,
@@ -116,6 +119,10 @@ impl AskForPayment {
 
     fn read_accounts(&mut self, cx: &mut Context<Self>) {
         let came = |this: &mut Self, told: PaymentAccounts, cx: &mut Context<Self>| {
+            let mut all = told.accounts.iter();
+            let wants_test = all.find(|account| account.needs_testing);
+            let company = wants_test.map(|account| payment_company(&account.service));
+            this.wants_test = company.map(str::to_string);
             let active = told.accounts.into_iter().filter(|account| account.active);
             this.accounts = Some(active.collect());
             this.show_accounts(cx);
@@ -359,6 +366,11 @@ impl AskForPayment {
     fn not_connected(&self) -> Option<Notice> {
         let none = self.accounts.as_ref().is_some_and(Vec::is_empty);
         none.then(|| {
+            if let Some(company) = &self.wants_test {
+                return Notice::new(format!(
+                    "{company} wants a test payment first. Make one in Settings."
+                ));
+            }
             let frame = self.out.frame.clone();
             let connect = Button::new("connect-payments", "Connect one");
             let connect = connect.on_click(move |_, _, cx| {
