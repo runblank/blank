@@ -141,6 +141,35 @@ CREATE POLICY deals_changed ON org.deals FOR UPDATE TO sales
   a won deal makes an invoice, the trigger's function runs that way. The rules decide who
   may make the change, not what follows from it.
 
+## Who sees WhatsApp
+
+The tables in the schema `whatsapp` are there when the business uses WhatsApp. Blank fills
+them, so never change what is in them or how they are made, but who sees them is decided
+here as for any other table. Whoever sees a number sees its chats, messages, calls and
+campaigns, so one rule on `whatsapp.numbers` is enough. This lets sales read and answer the
+chats of one number:
+
+```sql
+-- up
+GRANT SELECT ON ALL TABLES IN SCHEMA whatsapp TO sales;
+GRANT INSERT ON whatsapp.messages TO sales;
+GRANT UPDATE ON whatsapp.chats TO sales;
+CREATE POLICY sales_sees ON whatsapp.numbers FOR SELECT TO sales
+    USING (phone = '+919000000001');
+-- down
+DROP POLICY sales_sees ON whatsapp.numbers;
+REVOKE ALL ON ALL TABLES IN SCHEMA whatsapp FROM sales;
+```
+
+- Name the number by its `phone`. Its name can be changed by anybody who may change numbers.
+  Every number: `USING (true)`.
+- `SELECT` alone lets them look. `INSERT` on `messages` lets them write to customers, and
+  the other rights work the same way: on `campaigns` for offers to many people, on
+  `templates` for templates, on `numbers` for the numbers themselves.
+- What they may do there, you may do for them with `whatsapp_do`, and nothing more.
+- A check for somebody in sales: `SELECT number, count(*) FROM whatsapp.chats GROUP BY
+  number`. It gives one number, and is refused for somebody outside.
+
 ## Pages, sheets, actions and facts
 
 - New functions start closed. Grant each page, sheet, action and fact rule to the groups
