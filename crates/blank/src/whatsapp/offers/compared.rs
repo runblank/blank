@@ -40,10 +40,11 @@ pub fn compared(
     let taps = bar(taps, share(tapped), others.map(|all| all.tapped), cx);
     let about = others.map(|others| {
         let country = country_name(&others.country);
-        let day = written_day(&others.day);
-        div().mt(px(6.0)).text_color(colors.soft).child(format!(
-            "Compared with similar businesses in {country} on {day}."
-        ))
+        // The month and the day stay on one line.
+        let day = written_day(&others.day).replacen(' ', "\u{a0}", 1);
+        let words = format!("Compared with similar businesses in {country} on {day}.");
+        let about = div().mt(px(7.5)).line_height(px(20.5));
+        about.text_color(colors.soft).child(words)
     });
     div().child(head).child(read).child(taps).children(about)
 }

@@ -40,8 +40,9 @@ pub fn estimates(prices: &Prices, chosen: Option<i64>, take: &TakePrice, cx: &Ap
         "Cost of each",
     )
     .text_meta()
+    .line_height(px(19.0))
     .text_color(colors.soft)
-    .pb(px(5.0))
+    .pb(px(5.5))
     .border_b_1()
     .border_color(colors.edge);
     let rows = prices.estimates.iter().enumerate().map(|(at, estimate)| {

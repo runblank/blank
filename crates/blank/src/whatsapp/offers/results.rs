@@ -376,7 +376,13 @@ impl TemplateResults {
             div()
                 .mt(px(10.0))
                 .text_color(cx.theme().colors.ink)
-                .child(div().mb(px(3.0)).text_button().child("Meta suggests"))
+                .child(
+                    div()
+                        .mb(px(3.0))
+                        .text_button()
+                        .line_height(px(20.0))
+                        .child("Meta suggests"),
+                )
                 .children(can)
                 .child(div().flex().mt(px(9.0)).child(edit.plain())),
         )
