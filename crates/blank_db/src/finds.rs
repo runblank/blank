@@ -100,7 +100,7 @@ impl Database {
                 let mut rows = Vec::with_capacity(read.len());
                 let mut keys = Vec::with_capacity(read.len());
                 let mut row_keys = Vec::with_capacity(read.len());
-                let mut phones = Vec::with_capacity(read.len());
+                let mut whom = Vec::with_capacity(read.len());
                 let mut matching = None;
                 for (cells, cell_keys, key, matched) in read {
                     if matching.is_none() {
@@ -109,7 +109,7 @@ impl Database {
                     let Some(cells) = cells else {
                         continue;
                     };
-                    phones.push(read_columns.phone(&cells));
+                    whom.push(read_columns.whom(&cells));
                     rows.push(crate::looks::ordered_cells(&read_columns.places, &cells));
                     let cell_keys = cell_keys.unwrap_or_default();
                     keys.push(crate::looks::ordered_cells(
@@ -124,7 +124,7 @@ impl Database {
                     row_keys.clear();
                 }
                 Ok(ListPage {
-                    whatsapp: read_columns.whatsapp(phones),
+                    whatsapp: read_columns.whatsapp(whom),
                     columns: read_columns.columns,
                     rows,
                     keys,

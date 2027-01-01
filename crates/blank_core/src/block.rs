@@ -1,6 +1,8 @@
 //! The blocks a page, a list's tiles or a sheet is made of, and the actions a sheet
 //! offers. Plain data, filled in by whatever reads the workspace.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 
@@ -361,26 +363,55 @@ impl std::fmt::Debug for ActionWhatsApp {
     }
 }
 
-/// A WhatsApp template, which is known by its name and its language.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A WhatsApp template, which is known by its name and its language. It has no derived `Debug`,
+/// because what it starts with is about somebody.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionTemplate {
     pub name: String,
     pub language: String,
+    /// What the fields of its variables hold at first, by the variable. The person can change
+    /// it before they send it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, String>,
+}
+
+impl std::fmt::Debug for ActionTemplate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ActionTemplate")
+            .field("name", &self.name)
+            .field("language", &self.language)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ActionWhatsApp {
     /// Reads `"whatsapp"` from an action leniently. `None` without a phone number, and a
-    /// template that lacks its name or its language is left out.
+    /// template that lacks its name or its language is left out. A value is text, as it is or
+    /// as `{"text": …}`, or a number.
     pub(crate) fn from_value(value: &Value) -> Option<ActionWhatsApp> {
         let object = value.as_object()?;
         let words = |name: &str| {
             let words = object.get(name)?.as_str()?.trim();
             (!words.is_empty()).then(|| words.to_string())
         };
+        let value = |(key, value): (&String, &Value)| {
+            let text = match value.get("text").unwrap_or(value) {
+                Value::String(text) => text.trim().to_string(),
+                Value::Number(number) => number.to_string(),
+                _ => return None,
+            };
+            (!text.is_empty()).then(|| (key.clone(), text))
+        };
+        let values = object.get("values").and_then(Value::as_object);
+        let values = values.into_iter().flatten().filter_map(value).collect();
         let template = words("template").zip(words("language"));
         Some(ActionWhatsApp {
             to: words("to").filter(|to| has_digits(to))?,
-            template: template.map(|(name, language)| ActionTemplate { name, language }),
+            template: template.map(|(name, language)| ActionTemplate {
+                name,
+                language,
+                values,
+            }),
         })
     }
 }
@@ -395,19 +426,19 @@ pub struct RowsWhatsApp {
 }
 
 impl RowsWhatsApp {
-    /// The button that a list's settings give its rows, with the phone number of each row.
-    /// `None` when it has no words.
-    pub fn new(button: &Value, phones: Vec<Option<String>>) -> Option<RowsWhatsApp> {
+    /// The button that a list's settings give its rows, with what each row puts into it: the
+    /// phone number and the values. `None` when it has no words.
+    pub fn new(button: &Value, rows: Vec<Option<Map<String, Value>>>) -> Option<RowsWhatsApp> {
         let button = button.as_object()?;
         let label = text(button.get("label"))?;
-        let whom = |phone: Option<String>| {
+        let whom = |row: Option<Map<String, Value>>| {
             let mut whom = button.clone();
-            whom.insert("to".to_string(), Value::String(phone?));
+            whom.extend(row?);
             ActionWhatsApp::from_value(&Value::Object(whom))
         };
         Some(RowsWhatsApp {
             label,
-            rows: phones.into_iter().map(whom).collect(),
+            rows: rows.into_iter().map(whom).collect(),
         })
     }
 }

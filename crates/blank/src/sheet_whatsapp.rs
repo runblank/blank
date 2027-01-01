@@ -42,7 +42,11 @@ pub(crate) fn write_to(whom: &ActionWhatsApp, frame: &Frame, cx: &mut App) {
     else {
         return frame.open(Place::Chats { chat: phone }, cx);
     };
-    let ActionTemplate { name, language } = template.clone();
+    let ActionTemplate {
+        name,
+        language,
+        values,
+    } = template.clone();
     let somebody = Somebody {
         name: String::new(),
         phone: phone.clone(),
@@ -51,7 +55,7 @@ pub(crate) fn write_to(whom: &ActionWhatsApp, frame: &Frame, cx: &mut App) {
     let dialog = cx.new(|cx| {
         ChooseTemplate::new(phone.clone(), frame.clone(), cx)
             .writing_to(Some(somebody))
-            .starting_with(TemplateOf { name, language })
+            .starting_with(TemplateOf { name, language }, values)
     });
     frame.open_dialog(Place::ChooseTemplate { chat: phone }, dialog, cx);
 }

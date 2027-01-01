@@ -51,24 +51,31 @@ An action with `"whatsapp"` in place of `"act"` opens the chat with somebody:
              "whatsapp": {"to": "+91 98450 11223"}}]
 ```
 
-With a template it opens that template instead, ready to be filled in and sent:
+With a template it opens that template instead, filled in and ready to be sent:
 
 ```json
 "actions": [{"label": "Remind them",
              "whatsapp": {"to": "+91 98450 11223",
-                          "template": "visit_reminder", "language": "English"}}]
+                          "template": "visit_reminder", "language": "English",
+                          "values": {"1": "Ann", "2": "January 5"}}}]
 ```
 
 - `"to"`: their phone number. Leave the button out when the record has none.
 - `"template"` and `"language"`: both, as they stand in `whatsapp.templates`. Use one that is
   active. Without them the button opens the chat.
+- `"values"`: what stands in the field of each variable at first, looked up in the sheet's
+  function. The names are those in the template's `variables`. The person sees them in the
+  message and can change them before they press Send. A variable you leave out has an empty
+  field.
 
 The rows of a list get the same button in their menu from the list's comment. The phone number
-is the one in the row, and a row without one has no button:
+is the one in the row, and a row without one has no button. Each variable takes a column of the
+list, by the name above it, or the same text for every row:
 
 ```json
 "whatsapp": {"button": {"label": "Remind them",
-                        "template": "visit_reminder", "language": "English"}}
+                        "template": "visit_reminder", "language": "English",
+                        "values": {"1": {"column": "Name"}, "2": {"text": "10 am"}}}}
 ```
 
 `"beside"` and `"button"` stand together in one `"whatsapp"`.

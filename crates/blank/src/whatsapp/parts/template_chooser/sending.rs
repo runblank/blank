@@ -19,11 +19,14 @@ pub struct SendingTo {
     pub from: String,
     /// The first name of the person who gets it, when it is one person.
     pub person: Option<String>,
+    /// What the fields of the template that is chosen at first hold then, by their keys.
+    pub values: BTreeMap<String, String>,
     pub judge: Option<Judge>,
 }
 
 impl TemplateChooser {
-    /// Shows the whole template that was read, with an empty field for each of its values.
+    /// Shows the whole template that was read, with a field for each of its values. They are
+    /// empty, apart from what is known of the person and of the template chosen at first.
     pub(super) fn opened(
         &mut self,
         template: Option<Template>,
@@ -31,15 +34,24 @@ impl TemplateChooser {
         cx: &mut Context<Self>,
     ) {
         let mut slots = Vec::new();
+        self.touched.clear();
         if let (Some(template), Some(sending)) = (&template, &self.why.sending) {
             slots = template_slots(template);
             if let Some(name) = &sending.person {
                 greet(&mut slots, template, name);
             }
+            if self.chosen.is_some() && self.chosen == self.why.chosen {
+                for slot in &mut slots {
+                    if let Some(value) = sending.values.get(&slot.key) {
+                        slot.sample = value.clone();
+                        // Somebody else filled it in, so what is wrong with it is said at once.
+                        self.touched.insert(slot.key.clone());
+                    }
+                }
+            }
         }
         self.values
             .update(cx, |values, cx| values.start(slots, window, cx));
-        self.touched.clear();
         self.open = template;
         self.check(cx);
     }

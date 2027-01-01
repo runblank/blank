@@ -40,8 +40,9 @@ pub struct ChooseTemplate {
     chat: String,
     /// Who it is when there is no chat with them yet.
     new: Option<Somebody>,
-    /// The template that is chosen at first.
+    /// The template that is chosen at first, and what its fields hold then.
     first: Option<TemplateOf>,
+    values: BTreeMap<String, String>,
     /// Only templates that ask whether the business may call.
     asks_to_call: bool,
     to: Option<ToWhom>,
@@ -69,6 +70,7 @@ impl ChooseTemplate {
             chat,
             new: None,
             first: None,
+            values: BTreeMap::new(),
             asks_to_call: false,
             to: None,
             business: String::new(),
@@ -91,9 +93,10 @@ impl ChooseTemplate {
         self
     }
 
-    /// Chooses a template at first, in place of the first of the list.
-    pub fn starting_with(mut self, template: TemplateOf) -> Self {
+    /// Chooses a template at first, in place of the first of the list, and fills in `values`.
+    pub fn starting_with(mut self, template: TemplateOf, values: BTreeMap<String, String>) -> Self {
         self.first = Some(template);
+        self.values = values;
         self
     }
 
@@ -164,6 +167,7 @@ impl ChooseTemplate {
             numbers: self.numbers(cx),
             from: self.from(cx),
             person: first.map(str::to_string),
+            values: self.values.clone(),
             judge: Some(self.judge()),
         };
         let files = self.files.clone();

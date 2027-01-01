@@ -680,7 +680,8 @@ mod tests {
             "layout": [[{"part": "fields"}, {"part": "whatsapp", "height": 360}]],
             "actions": [
                 {"label": "Chat", "whatsapp": {"to": " +91 90000 12345 "}},
-                {"label": "Remind", "whatsapp": {"to": "90000 12345", "template": "visit", "language": "en"}},
+                {"label": "Remind", "whatsapp": {"to": "90000 12345", "template": "visit", "language": "en",
+                    "values": {"1": " Ann ", "2": 12, "3": {"text": "10 am"}, "4": null, "5": {"column": "Day"}}}},
                 {"label": "No language", "whatsapp": {"to": "90000 12345", "template": "visit"}},
                 {"label": "No number", "whatsapp": {"to": "", "template": "visit", "language": "en"}},
                 {"label": "No words", "whatsapp": {"to": "ask at the desk"}}
@@ -691,6 +692,10 @@ mod tests {
         let chats = &sheet.layout.unwrap().rows[0][1];
         assert_eq!(chats.kind, SheetPartKind::WhatsApp);
         assert_eq!(chats.height, Some(SheetSpan(360.0)));
+        let remind = sheet.actions[1].whatsapp.as_ref().unwrap();
+        let values = remind.template.as_ref().unwrap().values.iter();
+        let values: Vec<(&str, &str)> = values.map(|(at, value)| (&**at, &**value)).collect();
+        assert_eq!(values, [("1", "Ann"), ("2", "12"), ("3", "10 am")]);
         let actions = sheet.actions.into_iter();
         let read: Vec<(String, String, Option<String>)> = actions
             .filter_map(|action| {
