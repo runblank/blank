@@ -92,9 +92,19 @@ pub(super) fn dim() -> Hsla {
     rgba(0x0b141a73).into()
 }
 
+/// The green button of a sheet, and what is chosen on it.
+pub(super) fn go() -> Hsla {
+    rgb(0x1b8755).into()
+}
+
 /// The line between the rows of a sheet.
 pub(super) fn row_line() -> Hsla {
     rgb(0xeef1f3).into()
+}
+
+/// The ring beside a choice, and the line around a field.
+pub(super) fn ring() -> Hsla {
+    rgb(0x8696a0).into()
 }
 
 /// The ground where a picture, a video or a file stands.

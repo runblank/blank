@@ -1,15 +1,16 @@
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FontWeight, IntoElement, SharedString, Stateful, Window, div,
-    prelude::*,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful,
+    Window, div, prelude::*,
 };
 
-use super::{brush::Brush, colors};
+use super::{Zoom, brush::Brush, colors, phone::icon};
+use crate::icons;
 
 /// How high a sheet can be.
 const HIGHEST: f32 = 388.8;
 
-/// What slides up from below when a person taps a button of a message: a title, and parts
-/// under it that scroll when there are many.
+/// What slides up from below when a person taps a button of a message: a title with a cross,
+/// and parts under it that scroll when there are many.
 pub(super) struct Sheet {
     brush: Brush,
     title: SharedString,
@@ -31,14 +32,55 @@ impl Sheet {
         self
     }
 
+    /// A title over some of the rows, when there is one.
+    pub(super) fn heading(self, words: &str) -> Self {
+        if words.is_empty() {
+            return self;
+        }
+        let zoom = self.brush.zoom;
+        self.part(
+            div()
+                .flex_none()
+                .pt(zoom.px(10.0))
+                .px(zoom.px(16.0))
+                .pb(zoom.px(2.0))
+                .text_size(zoom.px(12.5))
+                .line_height(zoom.px(16.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(colors::go())
+                .child(words.to_owned()),
+        )
+    }
+
     fn close(&self) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let touched = self.brush.touched.clone();
         move |_, _, cx| touched.update(cx, |touched, cx| touched.close(cx))
     }
 
     /// A part that closes the sheet when it is tapped.
-    fn closing(&self, id: &'static str, part: Div) -> Stateful<Div> {
+    fn closing(&self, id: impl Into<ElementId>, part: Div) -> Stateful<Div> {
         part.id(id).cursor_pointer().on_click(self.close())
+    }
+
+    /// The title between the cross and an equal room at the right.
+    fn head(&self) -> Div {
+        let zoom = self.brush.zoom;
+        let cross = icon(icons::X, 18.0, colors::icon(), zoom);
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .h(zoom.px(44.0))
+            .px(zoom.px(14.0))
+            .child(self.closing("sheet-cross", div()).child(cross))
+            .child(
+                div()
+                    .flex_1()
+                    .mr(zoom.px(18.0))
+                    .text_center()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.title.clone()),
+            )
     }
 
     /// The sheet over the dimmed chat. A tap beside it closes it.
@@ -51,14 +93,7 @@ impl Sheet {
             .flex_col()
             .min_h_0()
             .overflow_y_scroll()
-            .child(
-                div()
-                    .flex_none()
-                    .py(zoom.px(12.0))
-                    .text_center()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.title.clone()),
-            )
+            .child(self.head())
             .children(parts)
             .child(div().flex_none().h(zoom.px(10.0)));
         let paper = div()
@@ -86,4 +121,14 @@ impl Sheet {
             .child(paper)
             .into_any_element()
     }
+}
+
+/// The ring beside something that can be chosen.
+pub(super) fn ring(zoom: Zoom) -> Div {
+    div()
+        .flex_none()
+        .size(zoom.px(17.0))
+        .rounded_full()
+        .border(zoom.px(1.5))
+        .border_color(colors::ring())
 }

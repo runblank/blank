@@ -1,14 +1,20 @@
 use blank_whatsapp::{ListOption, ListSection};
 use gpui::{AnyElement, Div, FontWeight, div, prelude::*};
 
-use super::{Zoom, brush::Brush, colors, sheet::Sheet};
+use super::{
+    Zoom,
+    brush::Brush,
+    colors,
+    sheet::{Sheet, ring},
+};
 
-/// The opened list of a message, with its options.
+/// The opened list of a message, with its options under their titles.
 pub(super) fn list_sheet(button: &str, sections: &[ListSection], brush: &Brush) -> AnyElement {
     let sheet = Sheet::new(button.to_owned(), brush);
     sections
         .iter()
         .fold(sheet, |sheet, section| {
+            let sheet = sheet.heading(&section.title);
             section
                 .options
                 .iter()
@@ -17,7 +23,7 @@ pub(super) fn list_sheet(button: &str, sections: &[ListSection], brush: &Brush) 
         .draw()
 }
 
-/// One option by its name.
+/// One option: its name, what it means, and the ring that chooses it.
 fn option(option: &ListOption, zoom: Zoom) -> Div {
     let name = if option.name.is_empty() {
         "Option"
@@ -38,6 +44,16 @@ fn option(option: &ListOption, zoom: Zoom) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().font_weight(FontWeight::MEDIUM).child(name.to_owned())),
+                .child(div().font_weight(FontWeight::MEDIUM).child(name.to_owned()))
+                .when(!option.note.is_empty(), |words| {
+                    words.child(
+                        div()
+                            .text_size(zoom.px(12.0))
+                            .line_height(zoom.px(15.0))
+                            .text_color(colors::soft())
+                            .child(option.note.clone()),
+                    )
+                }),
         )
+        .child(ring(zoom))
 }
