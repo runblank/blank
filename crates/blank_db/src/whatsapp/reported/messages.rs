@@ -6,8 +6,8 @@ use sqlx::PgConnection;
 
 use super::people::{self, Named};
 use super::{WhatsAppReport, WhatsAppTaken, chat, news};
-use crate::whatsapp::kept::{add_many, by_meta_id, save};
-use crate::whatsapp::{Stored, WhatsAppMessage};
+use crate::whatsapp::kept::{add_many, by_meta_id, get, save};
+use crate::whatsapp::{Stored, WhatsAppChat, WhatsAppMessage};
 
 /// A message whose words or file Meta doesn't pass on, or not yet.
 const NOT_SUPPORTED: &str = "unsupported";
@@ -20,7 +20,13 @@ pub(super) async fn came(
     message: &WhatsAppMessage,
     file: Option<&str>,
 ) -> anyhow::Result<WhatsAppTaken> {
-    let Some(chat) = chat(&mut *conn, report).await? else {
+    let who = &report.who;
+    let chat = match [&who.meta_id, &who.phone, &who.username] {
+        // Meta doesn't say whose chat it is in, but the message stands there already.
+        [None, None, None] => chat_with(&mut *conn, message).await?,
+        _ => chat(&mut *conn, report).await?,
+    };
+    let Some(chat) = chat else {
         return Ok(WhatsAppTaken::Unknown);
     };
     let mut row = WhatsAppMessage {
@@ -83,6 +89,18 @@ pub(super) async fn came(
     .await
     .context("find the replies to a message")?;
     Ok(WhatsAppTaken::Came(kept.into()))
+}
+
+/// The chat in which a message with the same id stands.
+async fn chat_with(
+    conn: &mut PgConnection,
+    message: &WhatsAppMessage,
+) -> anyhow::Result<Option<WhatsAppChat>> {
+    let meta_id = message.meta_id.as_deref().unwrap_or_default();
+    match by_meta_id::<WhatsAppMessage>(&mut *conn, meta_id, true).await? {
+        Some(known) => get(conn, &[known.chat], true).await,
+        None => Ok(None),
+    }
 }
 
 /// Changes a message by Meta's id of it.

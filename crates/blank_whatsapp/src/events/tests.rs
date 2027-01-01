@@ -156,4 +156,16 @@ fn old_chats_know_who_wrote() {
         .collect();
     let (ours, theirs) = (vec![(false, Some("read"))], vec![(true, None)]);
     assert_eq!(read, [Some(ours), Some(theirs), None]);
+
+    // The file of one comes by itself, and Meta doesn't say whose chat it is in.
+    let file = json!({
+        "from": "910000000000", "id": "wamid.5", "timestamp": "1740000000",
+        "type": "audio", "audio": { "id": "55" },
+    });
+    let value = json!({
+        "metadata": { "display_phone_number": "+91 00000 00000" },
+        "messages": [file],
+    });
+    let came = MessageCame::read(&value, &value["messages"][0], true).unwrap_or_default();
+    assert!(came.len() == 1 && !came[0].from_customer && came[0].who == Who::default());
 }

@@ -4,8 +4,8 @@
 use serde_json::Value;
 
 use super::{Who, content, text, written};
-use crate::Content;
 use crate::account::moment;
+use crate::{Content, digits};
 
 /// One thing that happened in a chat.
 #[derive(Clone, PartialEq)]
@@ -64,8 +64,12 @@ pub struct Ad {
 impl MessageCame {
     /// Reads one message out of a change. `value` is the value of the change and has the names
     /// of the people in it. Several contacts sent at once become one message each. Gives
-    /// nothing when it can't be read.
+    /// nothing when it can't be read. Of a file that the business once sent from its phone,
+    /// Meta doesn't say who got it.
     pub fn read(value: &Value, message: &Value, from_customer: bool) -> Option<Vec<MessageCame>> {
+        if from_customer && by_the_business(value, message) {
+            return MessageCame::of(Who::default(), message, false);
+        }
         let who = match from_customer {
             true => named_by_writer(message),
             false => Who::named(&message["to"], &message["to_user_id"]),
@@ -101,6 +105,13 @@ impl MessageCame {
             });
         Some(all.collect())
     }
+}
+
+/// Whether the business itself wrote a message that stands among those of customers.
+fn by_the_business(value: &Value, message: &Value) -> bool {
+    let own = text(&value["metadata"]["display_phone_number"]).map(digits);
+    let from = text(&message["from"]).map(digits);
+    message["from_user_id"].is_null() && from.is_some() && from == own
 }
 
 /// Who wrote a message. When somebody's number or id changed, it is who they were before.
