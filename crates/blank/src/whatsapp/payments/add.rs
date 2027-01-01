@@ -10,13 +10,14 @@ use blank_whatsapp::{
     rules::accounts::{LONGEST_ACCOUNT, NewAccount, check_account},
 };
 use gpui::{
-    App, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window, div,
-    prelude::*, px,
+    App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
-use super::{COMPANIES, ask_fields::beside, service_name, sign_in::sign_in};
+use super::{COMPANIES, ask_fields::beside, looking::look_again, service_name, sign_in::sign_in};
 use crate::whatsapp::{
     Frame, Place, PlaceView,
+    frame::first_why,
     parts::{Dialog, FormCell, FormFieldEvent, FormText, Mistakes, Notice, ask},
 };
 
@@ -49,8 +50,9 @@ pub struct AddPayments {
     accounts: Vec<PaymentAccount>,
     /// What stood in the way when it was added.
     refused: Vec<Refusal>,
-    /// It is being added.
+    /// It is being added, under this name.
     adding: Option<Task<()>>,
+    name: SharedString,
     _reading: Option<Task<()>>,
 }
 
@@ -70,6 +72,7 @@ impl AddPayments {
             accounts: Vec::new(),
             refused: Vec::new(),
             adding: None,
+            name: SharedString::default(),
             _reading: reading,
         }
     }
@@ -181,10 +184,15 @@ impl AddPayments {
             merchant_code: text(MERCHANT),
             purpose_code: text(PURPOSE),
         };
+        self.name = new.name.clone().into();
         let frame = self.frame.clone();
         let came = |this: &mut Self, refused: Vec<Refusal>, cx: &mut Context<Self>| {
             this.adding = None;
             if refused.is_empty() {
+                // The page with the accounts may be closed by now.
+                if let Some(store) = this.frame.store() {
+                    look_again(store, cx);
+                }
                 return this.frame.close_dialog(cx);
             }
             let in_field = |refusal: &Refusal| {
@@ -205,6 +213,23 @@ impl AddPayments {
 impl PlaceView for AddPayments {
     fn keyboard(&self, _cx: &App) -> Option<FocusHandle> {
         Some(self.focus.clone())
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.adding.is_some().then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        let in_field = || Some(self.mistakes.first()?.why.clone().into());
+        first_why(&self.refused).or_else(in_field)
+    }
+
+    fn called(&self) -> Option<SharedString> {
+        Some(self.name.clone())
+    }
+
+    fn has_words(&self) -> bool {
+        true
     }
 }
 

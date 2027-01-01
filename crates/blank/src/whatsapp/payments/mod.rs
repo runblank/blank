@@ -5,6 +5,7 @@ pub mod add;
 pub mod ask;
 mod ask_fields;
 mod asked;
+mod looking;
 pub mod order;
 pub mod order_card;
 pub mod order_menu;
@@ -13,8 +14,6 @@ mod refund;
 mod sign_in;
 pub mod update_order;
 pub mod value;
-
-use std::time::Duration;
 
 use blank_protocol::{
     Nothing, call,
@@ -25,11 +24,14 @@ use blank_whatsapp::{
     BY_UPI, Refusal, payment_company,
     refusals::selling::{accept_payment_terms, not_connected},
 };
-use gpui::{Context, Entity, IntoElement, Render, Task, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Entity, IntoElement, Render, SharedString, Task, Window, div, prelude::*, px,
+};
 
-use self::{account_row::AccountRow, sign_in::sign_in};
+use self::{account_row::AccountRow, looking::look_again, sign_in::sign_in};
 use crate::whatsapp::{
     Frame, Place, PlaceView,
+    frame::first_why,
     parts::{self, Notice},
     persons_step::MANAGER_PAGE,
     settings::setting_row,
@@ -40,11 +42,6 @@ pub const CURRENCY: &str = "INR";
 
 /// The payment companies to choose from, by Meta's words for them.
 const COMPANIES: [&str; 4] = ["razorpay", "payu", "billdesk", "zaakpay"];
-
-/// How often the accounts are read again while somebody is at Meta or a payment company to get
-/// one going, and how many times at most, which is a quarter of an hour.
-const LOOKS_EVERY: Duration = Duration::from_secs(5);
-const LOOKS: usize = 180;
 
 /// What a way to take payments is called, by Meta's word for it.
 fn service_name(service: &str) -> &str {
@@ -65,8 +62,9 @@ pub struct PaymentsView {
     reading: Option<Task<()>>,
     /// The page to sign in on is being asked for.
     connecting: Option<Task<()>>,
-    /// The accounts are read again and again until they can take payments.
-    looking: Option<Task<()>>,
+    /// The account it was asked for last, and why there was none.
+    connected: SharedString,
+    refused: Option<SharedString>,
 }
 
 impl PaymentsView {
@@ -78,7 +76,8 @@ impl PaymentsView {
             rows: Vec::new(),
             reading: None,
             connecting: None,
-            looking: None,
+            connected: SharedString::default(),
+            refused: None,
         };
         this.read(cx);
         this
@@ -116,29 +115,21 @@ impl PaymentsView {
     }
 
     /// Reads the accounts every few seconds while something has to be done for them elsewhere.
-    fn look_again(&mut self, cx: &mut Context<Self>) {
-        self.looking = Some(cx.spawn(async move |this, cx| {
-            for _ in 0..LOOKS {
-                cx.background_executor().timer(LOOKS_EVERY).await;
-                let goes_on = this.update(cx, |this, cx| {
-                    this.read(cx);
-                    let mut rows = this.rows.iter();
-                    this.terms_accepted != Some(true)
-                        || rows.any(|row| !row.read(cx).account.active)
-                });
-                if !goes_on.unwrap_or(false) {
-                    return;
-                }
-            }
-        }));
+    fn look_again(&self, cx: &mut Context<Self>) {
+        if let Some(store) = self.frame.store() {
+            look_again(store, cx);
+        }
     }
 
     /// Opens the page where somebody signs in to the payment company of this account.
     fn connect(&mut self, name: String, cx: &mut Context<Self>) {
         let frame = self.frame.clone();
         let with = ByName { name: name.clone() };
+        self.connected = name.clone().into();
+        self.refused = None;
         let came = move |this: &mut Self, refused: Vec<Refusal>, cx: &mut Context<Self>| {
             this.connecting = None;
+            this.refused = first_why(&refused);
             let first = refused.into_iter().next().map(|refusal| refusal.why);
             // The notice says that one.
             let failure = first.filter(|why| *why != accept_payment_terms().why);
@@ -187,6 +178,18 @@ impl PlaceView for PaymentsView {
         let rows = self.rows.iter();
         let open = |row: &&Entity<AccountRow>| row.update(cx, |row, cx| row.dismiss(cx));
         rows.filter(open).count() > 0
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.connecting.is_some().then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.refused.clone()
+    }
+
+    fn called(&self) -> Option<SharedString> {
+        Some(self.connected.clone())
     }
 }
 
