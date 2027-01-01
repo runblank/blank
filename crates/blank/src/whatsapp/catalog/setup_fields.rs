@@ -237,7 +237,6 @@ impl SetupFields {
                 .flex()
                 .items_center()
                 .gap(px(16.0))
-                .min_h(px(20.0))
                 .child(name.flex_1().min_w_0())
                 .child(shows.flex_none().w(px(SHOWS_WIDTH)))
                 .child(cart.flex_none().w(px(CART_WIDTH)))
@@ -251,12 +250,14 @@ impl SetupFields {
             quiet("Show catalog"),
             quiet("Cart"),
         );
+        let head = head.h(px(18.0));
         let numbers = self.numbers.iter().map(|it| {
             row(
                 div().truncate().child(it.number.clone()),
                 div().child(it.shows.clone()),
                 div().child(it.cart.clone()),
             )
+            .min_h(px(20.0))
         });
         let rows = div().col_span(4).flex().flex_col().gap(px(12.0));
         form_section(false, cx).child(rows.child(head).children(numbers))
