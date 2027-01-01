@@ -245,3 +245,122 @@ impl Incoming {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{ops::Range, time::Duration};
+
+    use opus_pure::{Application, OpusEncoder};
+
+    use super::*;
+
+    const HERTZ: f32 = 440.0;
+
+    /// How strongly `sound` holds the tone, from 0 to 1.
+    fn tone(sound: &[f32]) -> f32 {
+        let (mut across, mut along) = (0.0, 0.0);
+        for (at, sample) in sound.iter().enumerate() {
+            let angle = at as f32 * HERTZ * std::f32::consts::TAU / RATE as f32;
+            across += sample * angle.cos();
+            along += sample * angle.sin();
+        }
+        2.0 * (across * across + along * along).sqrt() / sound.len() as f32
+    }
+
+    /// Sends `seconds` of a tone through a network where each piece is `late` milliseconds late
+    /// or lost, to a loudspeaker that plays `quick` times as fast as the sender speaks. Gives
+    /// what it played.
+    fn played(seconds: u64, quick: f64, late: impl Fn(u64) -> Option<u64>) -> Vec<f32> {
+        played_but(0..0, seconds, quick, late)
+    }
+
+    /// The same with a loudspeaker that stands still meanwhile, in hundredths of a second.
+    fn played_but(
+        still: Range<u64>,
+        seconds: u64,
+        quick: f64,
+        late: impl Fn(u64) -> Option<u64>,
+    ) -> Vec<f32> {
+        let start = Instant::now();
+        let mut encoder = OpusEncoder::new(RATE as i32, 1, Application::Voip).unwrap();
+        encoder.use_inband_fec = true;
+        encoder.packet_loss_perc = 10;
+        let mut arrive = BTreeMap::new();
+        for number in 0..seconds * 50 {
+            let from = number * USUAL as u64;
+            let wave = |at| (at as f32 * HERTZ * std::f32::consts::TAU / RATE as f32).sin() * 0.3;
+            let voice: Vec<f32> = (from..from + USUAL as u64).map(wave).collect();
+            let mut bytes = vec![0; 1275];
+            let size = encoder.encode(&voice, USUAL, &mut bytes).unwrap();
+            let packet = || Packet {
+                time: 90_000 + from,
+                bytes: bytes[..size].into(),
+            };
+            let Some(late) = late(number) else {
+                continue;
+            };
+            arrive.insert((number * 20 + late, number, 0), packet());
+            if number % 9 == 0 {
+                arrive.insert((number * 20 + late + 30, number, 1), packet());
+            }
+        }
+        let mut incoming = Incoming::new(start).unwrap();
+        let mut sound = Vec::new();
+        for at in 0..(seconds as f64 * 100.0 * quick) as u64 {
+            let now = start + Duration::from_secs_f64(at as f64 / 100.0 / quick);
+            while let Some(first) = arrive.first_entry() {
+                let came = start + Duration::from_millis(first.key().0);
+                if came > now {
+                    break;
+                }
+                incoming.take(first.remove(), came);
+            }
+            if still.contains(&at) {
+                continue;
+            }
+            let mut block = [0.0; BLOCK];
+            incoming.fill(&mut block, now);
+            sound.extend(block);
+        }
+        sound
+    }
+
+    /// How many of the 100 ms parts of a sound don't hold the tone as they should.
+    fn rough(sound: &[f32]) -> usize {
+        let (parts, _) = sound.as_chunks::<{ RATE as usize / 10 }>();
+        parts.iter().filter(|part| tone(*part) < 0.2).count()
+    }
+
+    #[test]
+    fn a_voice_stays_smooth_when_pieces_are_late_lost_or_doubled() {
+        let steady = played(8, 1.0, |_| Some(50));
+        assert!(rough(&steady[RATE as usize / 2..]) == 0);
+
+        // Up to 90 ms late, so that they also overtake each other, and every 20th is lost.
+        let shaky = |number| (number % 20 != 7).then_some(number * 7919 % 90);
+        let sound = played(12, 1.0, shaky);
+        let parts = rough(&sound[RATE as usize..]);
+        assert!(parts <= 4, "{parts} of 110 parts are rough");
+    }
+
+    #[test]
+    fn a_loudspeaker_with_another_clock_neither_runs_dry_nor_falls_behind() {
+        for quick in [0.99, 1.01] {
+            let sound = played(30, quick, |number| Some(number * 7919 % 30));
+            let parts = rough(&sound[RATE as usize..]);
+            assert!(parts <= 3, "{parts} of 290 parts are rough at {quick}");
+        }
+    }
+
+    #[test]
+    fn a_voice_goes_on_after_the_loudspeaker_stood_still() {
+        let sound = played_but(300..407, 8, 1.01, |number| Some(number * 7919 % 30));
+        assert!(rough(&sound[RATE as usize * 4..]) == 0);
+    }
+
+    #[test]
+    fn a_voice_comes_back_after_its_way_became_longer() {
+        let sound = played(8, 1.0, |number| Some(if number < 200 { 20 } else { 700 }));
+        assert!(rough(&sound[RATE as usize * 6..]) == 0);
+    }
+}
