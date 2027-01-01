@@ -5,7 +5,7 @@ use blank_ui::Button;
 use blank_whatsapp::{FlowPart, FlowPartKind, rules::flow::PartRule};
 use gpui::{AnyElement, Context, Div, IntoElement, Window, div, prelude::*, px};
 
-use super::{FlowForm, words::of_part};
+use super::{FlowForm, add::takes_files, words::of_part};
 use crate::whatsapp::parts::{FormArea, FormCell, FormText, Tick, tick_box};
 
 /// How high a text of several lines is.
@@ -141,11 +141,17 @@ impl FlowForm {
         let (screen, place) = spot;
         let at = of_part(screen, place, "ask");
         let label = self.counted(&at, rule.longest.unwrap_or_default(), window, cx);
+        let only_in_chat = self.flow.answers_go_to.is_none();
         let (words, wide) = match part.kind {
             FlowPartKind::OptIn => ("Text to agree to", 4),
+            FlowPartKind::ShortAnswer => ("Label", 2),
+            _ if only_in_chat && !takes_files(part.kind) => ("Label", 4),
             _ => ("Label", 2),
         };
         let label = self.cell(words, &at).small().columns(wide).child(label);
-        vec![label.into_any_element()]
+        let mut cells = vec![label.into_any_element()];
+        let column = self.column_field(spot, part, window, cx);
+        cells.extend(column.map(IntoElement::into_any_element));
+        cells
     }
 }

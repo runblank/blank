@@ -11,6 +11,8 @@ use super::{FlowForm, add::kind_name, words::of_part};
 const HEAD: f32 = 36.0;
 const HANDLE: (f32, f32) = (28.0, 34.0);
 const KIND_WIDTH: f32 = 98.0;
+/// How wide the words get that say where the answer goes.
+const WIDEST_COLUMN: f32 = 210.0;
 
 impl FlowForm {
     pub(super) fn part_of(&self, screen: usize, place: usize) -> Option<&FlowPart> {
@@ -85,6 +87,7 @@ impl FlowForm {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let colors = cx.theme().colors;
+        let goes_to = part.kind.rule().asks.then(|| self.goes_to(part)).flatten();
         let arrow = match open {
             true => icons::CHEVRON_UP,
             false => icons::CHEVRON_DOWN,
@@ -118,6 +121,14 @@ impl FlowForm {
                     .font_weight(FontWeight::MEDIUM)
                     .child(part.ask.replace('\n', " ")),
             )
+            .children(goes_to.map(|words| {
+                div()
+                    .flex_none()
+                    .max_w(px(WIDEST_COLUMN))
+                    .truncate()
+                    .text_color(colors.soft)
+                    .child(words)
+            }))
             .child(
                 svg()
                     .data(arrow)

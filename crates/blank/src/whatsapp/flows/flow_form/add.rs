@@ -22,3 +22,8 @@ pub fn kind_name(kind: FlowPartKind) -> &'static str {
         FlowPartKind::Documents => "Documents",
     }
 }
+
+/// Whether somebody answers it with files.
+pub fn takes_files(kind: FlowPartKind) -> bool {
+    matches!(kind, FlowPartKind::Photos | FlowPartKind::Documents)
+}

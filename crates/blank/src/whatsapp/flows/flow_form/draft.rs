@@ -22,6 +22,7 @@ impl FlowForm {
                     this.flow.name.push_str(", copy");
                 }
                 this.check();
+                this.read_columns(cx);
                 cx.notify();
             }
         });

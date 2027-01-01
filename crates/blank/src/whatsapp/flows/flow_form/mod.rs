@@ -24,6 +24,7 @@ use gpui::{
     prelude::*,
 };
 
+use self::columns::Columns;
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{FormText, Menu, Mistakes, form_page, form_section, phone, phone_side},
@@ -59,6 +60,7 @@ pub struct FlowForm {
     part: Option<usize>,
     /// The phone shows the screen, and not the chat.
     playing: bool,
+    columns: Columns,
     mistakes: Mistakes,
     /// What only warns. It shows at once.
     warned: Vec<Refusal>,
@@ -87,16 +89,20 @@ impl FlowForm {
             screens: vec![new_screen(GOES_ON)],
             ..Flow::default()
         };
-        // The lists come from there.
-        let heard = store
-            .as_ref()
-            .map(|store| cx.observe(store, |_, _, cx| cx.notify()));
+        // The lists and their columns come from there.
+        let heard = store.as_ref().map(|store| {
+            cx.observe(store, |this, _, cx| {
+                this.read_columns(cx);
+                cx.notify();
+            })
+        });
         let mut this = Self {
             flow,
             business: String::new(),
             screen: 0,
             part: None,
             playing: true,
+            columns: Columns::default(),
             mistakes: Mistakes::default(),
             warned: Vec::new(),
             fields: HashMap::new(),
@@ -107,6 +113,7 @@ impl FlowForm {
             frame,
         };
         this.check();
+        this.read_columns(cx);
         this.read_business(cx);
         this.begin(cx);
         this
