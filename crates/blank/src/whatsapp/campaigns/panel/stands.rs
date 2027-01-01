@@ -78,7 +78,7 @@ impl CampaignPanel {
         button.plain()
     }
 
-    fn edit_template(&self, found: &TemplateFound) -> Button {
+    pub(super) fn edit_template(&self, found: &TemplateFound) -> Button {
         let start = TemplateStart::Edit(TemplateKey {
             name: found.template.name.clone(),
             language: found.template.language.clone(),

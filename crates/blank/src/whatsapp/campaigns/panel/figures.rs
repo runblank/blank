@@ -83,7 +83,7 @@ fn on_website(website: &OnWebsite, cx: &App) -> Div {
         .child(figure(sales, "Website sales", cx))
 }
 
-fn figure_line() -> Div {
+pub(super) fn figure_line() -> Div {
     div()
         .flex()
         .flex_none()
@@ -93,7 +93,7 @@ fn figure_line() -> Div {
 }
 
 /// A figure over what it is.
-fn figure(figure: String, words: &'static str, cx: &App) -> Div {
+pub(super) fn figure(figure: String, words: &'static str, cx: &App) -> Div {
     let label = div().text_meta().line_height(px(20.5));
     div()
         .flex_none()

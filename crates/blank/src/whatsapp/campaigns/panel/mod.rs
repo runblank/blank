@@ -1,5 +1,6 @@
 //! One campaign beside the list: how it went, whom it did not reach, and its message.
 
+pub mod chosen;
 mod figures;
 mod reasons;
 mod stands;
@@ -204,12 +205,24 @@ impl Render for CampaignPanel {
         };
         let line = &shown.campaign.line;
         let mut panel = SidePanel::new(line.name.clone(), close).mark(state_mark(line));
-        panel = self.stands(shown, panel, cx);
+        let figures = match &shown.campaign.meta_chooses {
+            Some(chooses) => {
+                panel = match self.chosen_notice(shown, chooses) {
+                    Some(notice) => panel.notice(notice),
+                    None => panel,
+                };
+                self.chosen_figures(shown, chooses, cx)
+            }
+            None => {
+                panel = self.stands(shown, panel, cx);
+                self.figures(shown, cx)
+            }
+        };
         if let Some(why) = &self.refused {
             panel = panel.notice(Notice::new(why.clone()));
         }
         panel
-            .children(self.figures(shown, cx))
+            .children(figures)
             .children(self.reasons(&shown.campaign, cx))
             .child(self.phone(shown, cx))
     }
