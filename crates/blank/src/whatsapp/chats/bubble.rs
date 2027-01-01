@@ -176,12 +176,18 @@ fn tool(id: &'static str, icon: &'static [u8], held: bool, press: Press, cx: &Ap
         .justify_center()
         .size(px(26.0))
         .rounded(px(5.0))
-        .text_color(if held { colors.ink } else { colors.soft })
+        .group("tool")
         .when(held, |this| this.bg(colors.fill))
-        .hover(|style| style.bg(colors.fill).text_color(colors.ink))
+        .hover(|style| style.bg(colors.fill))
         .cursor_pointer()
         .on_click(press)
-        .child(svg().data(icon).size(px(15.0)))
+        .child(
+            svg()
+                .data(icon)
+                .size(px(15.0))
+                .text_color(if held { colors.ink } else { colors.soft })
+                .group_hover("tool", |style| style.text_color(colors.ink)),
+        )
         .into_any_element()
 }
 
