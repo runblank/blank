@@ -10,7 +10,7 @@ use blank_whatsapp::{
     refusals::groups::of_meta,
 };
 
-use super::told;
+use super::{save::hand_over_photo, told};
 use crate::{shared::Shared, whatsapp::send::name_in_lists};
 
 /// Takes in one thing Meta told about a group on this number. Gives false when Blank doesn't
@@ -28,11 +28,25 @@ pub(in crate::whatsapp) async fn came(
         at: came.at,
         what: said(db, came.said).await?,
     };
-    let now = db.whatsapp_group_told(report).await?;
-    if let Some(now) = now.as_ref().filter(|now| now.changed) {
+    let made = matches!(report.what, Said::Made(_));
+    let Some(now) = db.whatsapp_group_told(report).await? else {
+        return Ok(false);
+    };
+    if now.changed {
         told(shared, &now.group.id);
     }
-    Ok(now.is_some())
+    let group = now.group;
+    if made && group.new_photo.is_some() && group.request.is_none() {
+        let (shared, db) = (shared.clone(), db.clone());
+        // The other news don't wait for Meta's answer.
+        tokio::spawn(async move {
+            if let Err(error) = hand_over_photo(&shared, &db, &group).await {
+                let reason = error.root_cause().to_string();
+                tracing::warn!(reason, "the photo of a group was not handed over");
+            }
+        });
+    }
+    Ok(true)
 }
 
 /// The same as the workspace takes it in.

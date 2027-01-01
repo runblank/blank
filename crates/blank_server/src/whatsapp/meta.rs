@@ -306,23 +306,6 @@ impl<'a> Meta<'a> {
         id.ok_or(MetaError::NoAnswer)
     }
 
-    /// Changes the name of a group and what it is for, by Meta's id of it. Meta answers later
-    /// how it went.
-    pub(super) async fn change_group(
-        &self,
-        id: &str,
-        name: Option<&str>,
-        about: Option<&str>,
-    ) -> Result<Value, MetaError> {
-        let mut with = json!({ "messaging_product": "whatsapp" });
-        for (part, words) in [("subject", name), ("description", about)] {
-            if let Some(words) = words {
-                with[part] = words.into();
-            }
-        }
-        self.ask(Method::POST, id, &with).await
-    }
-
     /// Hands over what is in a flow, by Meta's id of it, and gives what Meta says about it.
     pub(super) async fn put_in_flow(&self, id: &str, inside: &Value) -> Result<Value, MetaError> {
         let parts = [
@@ -334,6 +317,37 @@ impl<'a> Meta<'a> {
             ),
         ];
         self.form(&format!("{id}/assets"), &parts).await
+    }
+
+    /// Changes a group, by Meta's id of it: its words, and its photo, which is a JPG. Meta
+    /// answers later how it went.
+    pub(super) async fn change_group(
+        &self,
+        id: &str,
+        (name, about): (Option<&str>, Option<&str>),
+        photo: Option<Vec<u8>>,
+    ) -> Result<Value, MetaError> {
+        let Some(photo) = photo else {
+            let mut with = json!({ "messaging_product": "whatsapp" });
+            for (part, words) in [("subject", name), ("description", about)] {
+                if let Some(words) = words {
+                    with[part] = words.into();
+                }
+            }
+            return self.ask(Method::POST, id, &with).await;
+        };
+        let words = [
+            ("name=\"messaging_product\"", Some("whatsapp")),
+            ("name=\"subject\"", name),
+            ("name=\"description\"", about),
+        ];
+        let words = words.into_iter();
+        let mut parts: Vec<_> = words
+            .filter_map(|(part, words)| Some((part, words?.as_bytes().to_vec())))
+            .collect();
+        let of_photo = "name=\"file\"; filename=\"photo.jpg\"\r\nContent-Type: image/jpeg";
+        parts.push((of_photo, photo));
+        self.form(id, &parts).await
     }
 
     /// Sends a form with files in it, each part with what it says about itself.
