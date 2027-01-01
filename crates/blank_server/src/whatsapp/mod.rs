@@ -32,6 +32,7 @@ mod current;
 mod door;
 pub(crate) mod events;
 pub(crate) mod fetch;
+mod figures;
 mod files;
 mod flows;
 mod functions;
@@ -78,6 +79,7 @@ pub(crate) struct WhatsApp {
     copying: templates::copy::Copying,
     library: templates::library::Library,
     counting: templates::figures::Counting,
+    figures: figures::Copying,
     greetings: links::greetings::Looked,
     /// When the flows were last read from Meta.
     flows: flows::copy::Looked,
@@ -112,6 +114,7 @@ impl WhatsApp {
             copying: templates::copy::Copying::default(),
             library: templates::library::Library::default(),
             counting: templates::figures::Counting::default(),
+            figures: figures::Copying::default(),
             greetings: links::greetings::Looked::default(),
             flows: flows::copy::Looked::default(),
             offers: offers::Looked::default(),
@@ -395,6 +398,7 @@ pub(crate) async fn answer(
             .await
         }
         call::WhatsAppInsights::NAME => {
+            figures::opened(shared);
             reply::<call::WhatsAppInsights, _>(params, |asked| {
                 reading::insights::insights(shared, db, asked)
             })

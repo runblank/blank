@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::{
     account_news::look_again,
-    ask_person, key,
+    ask_person, figures, key,
     meta::{Meta, MetaError},
     news,
     service::Service,
@@ -106,6 +106,7 @@ async fn look(shared: &Arc<Shared>, db: &Database) -> bool {
         }
     }
     templates::copy::opened(shared);
+    figures::opened(shared);
     news::changed(shared, &[Part::Standing, Part::Number], None);
     went_well
 }
