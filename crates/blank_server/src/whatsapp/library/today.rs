@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use blank_db::{Database, DecisionOutcome, WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting};
-use blank_whatsapp::{Listed, Money, Reach, Refusal};
+use blank_whatsapp::{Listed, Money, Reach, Refusal, function};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::words;
 use crate::{
@@ -22,6 +22,9 @@ struct Waiting {
     with: Value,
     /// What it said it would do when it was put there.
     would: Value,
+    /// Everything it was about then. Without it a yes counts for nothing.
+    #[serde(default)]
+    about: Value,
     /// What takes it back. Without one there is no undo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     undo: Option<Undo>,
@@ -55,6 +58,16 @@ fn undo(name: &str, with: &Value) -> Option<Undo> {
     RUNS.contains(&name.as_str()).then_some(Undo { name, with })
 }
 
+/// What the function with these fields is about now, in full.
+async fn about(work: &Work, function: &Listed, with: &Value) -> Result<Value, Vec<Refusal>> {
+    let (table, _) = function.needs;
+    let about = work.db.whatsapp_about(table, with).await.map_err(broke)?;
+    about.ok_or_else(|| {
+        tracing::error!(function = function.name, "what a row is about wasn't found");
+        vec![Refusal::new(blank_db::NOT_SAVED)]
+    })
+}
+
 /// Puts a function that was checked on Today. Gives the row's number.
 pub(super) async fn put(
     work: &Work,
@@ -65,6 +78,7 @@ pub(super) async fn put(
     let card = card(function.name, &with, &would);
     let waiting = Waiting {
         name: function.name.to_string(),
+        about: about(work, function, &with).await?,
         undo: undo(function.name, &with),
         with,
         would,
@@ -202,7 +216,9 @@ async fn carry_out(
         (WhatsAppDecision::Approve, _) => {
             let now = functions::run(work, &waiting.name, waiting.with.clone(), Step::Check);
             let now = now.await.map_err(said)?.would.unwrap_or_default();
-            if reaches_further(&waiting.would, &now) {
+            let function = function(&waiting.name).ok_or(WhatsAppRefused::OutOfDate)?;
+            let is_about = about(work, function, &waiting.with).await.map_err(said)?;
+            if is_about != waiting.about || does_else(&waiting.would, &now) {
                 return Err(WhatsAppRefused::OutOfDate);
             }
             (waiting.name, waiting.with)
@@ -216,13 +232,25 @@ async fn carry_out(
         .map_err(said)
 }
 
-/// Whether more people would get it, or it would cost more, than the row said.
-fn reaches_further(then: &Value, now: &Value) -> bool {
-    let more = |at: &str| {
-        let (then, now) = (then.pointer(at), now.pointer(at));
-        now.and_then(Value::as_i64) > then.and_then(Value::as_i64)
-    };
-    more("/people") || more("/cost/amount")
+/// Whether it would now do anything else than the row said. Fewer people may get it and it may
+/// cost less, and what moves by itself doesn't count.
+fn does_else(then: &Value, now: &Value) -> bool {
+    let fields = |would: &Value| would.as_object().cloned().unwrap_or_default();
+    let (then, now) = (fields(then), fields(now));
+    let mut named = then.keys().chain(now.keys());
+    named.any(|name| {
+        let of = |would: &Map<String, Value>| would.get(name).cloned().unwrap_or_default();
+        let (then, now) = (of(&then), of(&now));
+        match name.as_str() {
+            "left_out" | "days" | "goes_out_at" | "sent" => false,
+            "people" | "waiting" => now.as_i64() > then.as_i64(),
+            "cost" => {
+                now["currency"] != then["currency"]
+                    || now["amount"].as_i64() > then["amount"].as_i64()
+            }
+            _ => then != now,
+        }
+    })
 }
 
 fn said(refusals: Vec<Refusal>) -> WhatsAppRefused {
@@ -233,6 +261,9 @@ fn said(refusals: Vec<Refusal>) -> WhatsAppRefused {
 
 #[cfg(test)]
 mod tests {
+    use blank_db::WHATSAPP_ABOUT;
+    use blank_whatsapp::FUNCTIONS;
+
     use super::*;
 
     #[test]
@@ -269,21 +300,34 @@ mod tests {
     }
 
     #[test]
-    fn a_row_that_would_reach_further_than_it_said_is_out_of_date() {
-        let then = json!({ "people": 112, "cost": { "amount": 9667, "currency": "INR" } });
-        assert!(!reaches_further(&then, &then));
-        assert!(!reaches_further(
-            &then,
-            &json!({ "people": 111, "cost": { "amount": 9581 } })
-        ));
-        assert!(reaches_further(
-            &then,
-            &json!({ "people": 400, "cost": { "amount": 9667 } })
-        ));
-        assert!(reaches_further(
-            &then,
-            &json!({ "people": 112, "cost": { "amount": 9668 } })
-        ));
-        assert!(!reaches_further(&json!({}), &json!({ "names": ["a"] })));
+    fn a_row_that_would_do_anything_else_is_out_of_date() {
+        let then = json!({
+            "people": 112, "cost": { "amount": 9667, "currency": "INR" }, "left_out": 3,
+            "each_day": false,
+        });
+        let now = |name: &str, value: Value| {
+            let mut now = then.clone();
+            now[name] = value;
+            does_else(&then, &now)
+        };
+        let cost = |amount: i64, currency: &str| json!({ "amount": amount, "currency": currency });
+        assert!(!now("people", json!(111)));
+        assert!(!now("cost", cost(9581, "INR")));
+        assert!(!now("left_out", json!(4)));
+        assert!(now("people", json!(113)));
+        assert!(now("cost", cost(9668, "INR")));
+        assert!(now("cost", cost(9667, "USD")));
+        assert!(now("each_day", json!(true)));
+        assert!(now("until", json!("January 31")));
+        assert!(does_else(&json!({}), &json!({ "names": ["a"] })));
+    }
+
+    #[test]
+    fn every_row_knows_what_it_is_about() {
+        for function in FUNCTIONS.iter().filter(|function| waits(function)) {
+            let (table, _) = function.needs;
+            let known = WHATSAPP_ABOUT.iter().any(|(of, _)| *of == table);
+            assert!(known, "{}", function.name);
+        }
     }
 }
