@@ -3,11 +3,15 @@
 use blank_protocol::whatsapp::{TemplateFound, TemplateState};
 use blank_theme::ActiveTheme;
 use blank_ui::{TextStyles, icons};
-use blank_whatsapp::{ButtonKind, Category, Template, TemplateKind};
+use blank_whatsapp::Category;
 use gpui::{App, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, svg};
 
 use super::{TemplatePanel, actions::key_of};
-use crate::whatsapp::{Place, parts::amount::price, templates::rows::percent};
+use crate::whatsapp::{
+    Place,
+    parts::{amount::price, tap_words},
+    templates::rows::percent,
+};
 
 impl TemplatePanel {
     /// The line with the figures. Only offers have one.
@@ -26,11 +30,7 @@ impl TemplatePanel {
             let read = percent(found.read, found.delivered);
             figures.push(self.figure("template-read", read, "Read", results(), cx));
             let taps = found.tapped as f64 * 100.0 / found.delivered as f64;
-            let words = if has_link(template) {
-                "Link taps"
-            } else {
-                "Button taps"
-            };
+            let words = tap_words(template);
             let taps = format!("{taps:.1}%");
             figures.push(self.figure("template-taps", taps, words, results(), cx));
         }
@@ -111,18 +111,4 @@ impl TemplatePanel {
                     ),
             )
     }
-}
-
-/// Whether a tap on the template opens a website or something of the shop.
-fn has_link(template: &Template) -> bool {
-    let mut buttons = template.buttons.iter();
-    buttons.any(|button| button.kind == ButtonKind::Website)
-        || matches!(
-            template.kind,
-            TemplateKind::Catalog
-                | TemplateKind::OneProduct
-                | TemplateKind::SeveralProducts
-                | TemplateKind::ProductCarousel(_)
-                | TemplateKind::CheckoutButton { .. }
-        )
 }

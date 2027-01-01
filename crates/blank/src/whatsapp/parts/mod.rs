@@ -33,6 +33,7 @@ pub mod side_panel;
 pub mod state_mark;
 pub mod switch;
 pub mod table;
+pub mod taps;
 pub mod template_chooser;
 pub mod tick;
 pub mod trouble;
@@ -68,6 +69,7 @@ pub use side_panel::{SIDE_PANEL_WIDTH, SidePanel, reason_box};
 pub use state_mark::{StateMark, StateTone};
 pub use switch::{Switch, Switched};
 pub use table::{RowTick, Table, TableEvent};
+pub use taps::tap_words;
 pub use template_chooser::{
     ChooseFor, ChooserEvent, Judge, Reading, SendingTo, TakenTemplate, TemplateChooser,
     TemplateSource, greet, template_slots, template_with, wrong_values,
