@@ -6,7 +6,7 @@ use std::mem::{self, discriminant};
 use std::rc::Rc;
 
 use blank_core::{Json, SheetRef};
-use blank_protocol::whatsapp::{Standing, WhatsAppNews};
+use blank_protocol::whatsapp::{Part, Standing, WhatsAppNews};
 use gpui::{
     AnyView, App, Context, Entity, EntityId, EventEmitter, FocusHandle, SharedString, Subscription,
     Window,
@@ -395,6 +395,12 @@ impl WhatsAppView {
     pub(super) fn back(&mut self, cx: &mut Context<Self>) {
         self.trail.pop();
         self.dialog = None;
+        // What the panel beside is about may have another name by now, or be gone.
+        let under = self.trail.last().or(self.tab.as_ref());
+        if let Some((_, side)) = under.and_then(|under| under.side.as_ref()) {
+            let parts = Part::ALL.to_vec();
+            side.heard(&WhatsAppNews { parts, chat: None }, cx);
+        }
         if self.trail.is_empty() && self.tab.is_none() {
             self.open(Tab::Chats.place(), cx);
         }
