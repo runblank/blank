@@ -10,6 +10,8 @@ use super::ListOf;
 pub struct FlowLine {
     pub name: String,
     pub state: FlowState,
+    /// The message it goes out with.
+    pub text: String,
     /// The list its answers are saved in. Missing when they only stay in the chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers_go_to: Option<String>,

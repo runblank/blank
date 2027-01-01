@@ -27,6 +27,7 @@ pub(in crate::whatsapp) async fn list(
         questions: flow_of(&flow).questions().count() as u32,
         state: state(&flow.state),
         name: flow.name,
+        text: flow.text,
         answers_go_to: flow
             .list
             .and_then(|list| names.get(&list).cloned())
