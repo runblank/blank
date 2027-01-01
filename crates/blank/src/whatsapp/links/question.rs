@@ -6,10 +6,7 @@ use gpui::{
     SharedString, Window, div, prelude::*, px,
 };
 
-use crate::whatsapp::parts::{popup_frame, popup_under};
-
-/// How wide the question is.
-const WIDTH: f32 = 252.0;
+use crate::whatsapp::parts::{popup_under, popup_words};
 
 /// The question was answered with its button.
 pub struct Confirmed;
@@ -63,14 +60,9 @@ impl Render for Question {
             return div();
         };
         let button = Button::new("question-confirm", button).plain().full();
-        let popup = popup_frame(cx)
+        let popup = popup_words(cx)
             .id("question")
             .track_focus(&self.focus)
-            .w(px(WIDTH))
-            .pt(px(8.0))
-            .px(px(10.0))
-            .pb(px(10.0))
-            .line_height(px(19.0))
             .child(div().mb(px(9.0)).child(words))
             .child(button.on_click(cx.listener(|this, _, _, cx| this.confirm(cx))))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {

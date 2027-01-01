@@ -8,10 +8,7 @@ use blank_ui::{Button, sizes::CONTROL_HEIGHT};
 use gpui::{Context, Div, IntoElement, MouseDownEvent, div, prelude::*, px};
 
 use super::{OffersView, row};
-use crate::whatsapp::parts::{numbered_steps, popup_frame, popup_under};
-
-/// How wide the box under the button is.
-const WIDTH: f32 = 252.0;
+use crate::whatsapp::parts::{numbered_steps, popup_under, popup_words};
 
 /// What has to be there before Meta hears of the website.
 const STEPS: [&str; 3] = [
@@ -59,11 +56,7 @@ impl OffersView {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.ask_meta::<call::WhatsAppCountWebsite>(count, cx);
             }));
-        popup_frame(cx)
-            .w(px(WIDTH))
-            .pt(px(8.0))
-            .px(px(10.0))
-            .pb(px(10.0))
+        popup_words(cx)
             .child(
                 numbered_steps(&STEPS, cx)
                     .gap(px(7.0))
