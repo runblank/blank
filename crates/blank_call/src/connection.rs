@@ -29,6 +29,8 @@ pub enum Asked {
     Take(Came),
     /// Send a piece of this person's voice, and when it is heard, as in [`Packet`].
     Say(Vec<u8>, u32),
+    /// Connect with Meta, which answered the offer of this computer.
+    Answered(String),
     Close,
 }
 
@@ -39,9 +41,9 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Connects with Meta after `offer`, its words about the sound of a call. Returns at once
-    /// and tells the rest to `told`.
-    pub fn open(offer: String, told: impl FnMut(Told) + Send + 'static) -> Self {
+    /// Connects with Meta after `offer`, its words about the sound of a call, or begins one
+    /// with an offer of this computer. Returns at once and tells the rest to `told`.
+    pub fn open(offer: Option<String>, told: impl FnMut(Told) + Send + 'static) -> Self {
         let (asks, asked) = mpsc::channel();
         let over = Arc::new(AtomicBool::new(false));
         let mut told = Box::new(told);
@@ -49,7 +51,7 @@ impl Connection {
             asks: asks.clone(),
             over: over.clone(),
         };
-        let run = move || match Link::new(&offer, asks, over.clone(), &mut *told) {
+        let run = move || match Link::new(offer, asks, over.clone(), &mut *told) {
             Ok(mut link) => link.run(&asked, &mut *told),
             Err(error) => {
                 tracing::warn!(%error, "a call could not be prepared");
@@ -65,6 +67,10 @@ impl Connection {
 
     pub fn say(&self, voice: Vec<u8>, time: u32) {
         self.asks.send(Asked::Say(voice, time)).ok();
+    }
+
+    pub fn answered(&self, theirs: String) {
+        self.asks.send(Asked::Answered(theirs)).ok();
     }
 }
 

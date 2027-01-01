@@ -14,10 +14,10 @@ use std::{
 
 use str0m::{
     Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig, RtcError,
-    change::SdpOffer,
+    change::{SdpAnswer, SdpOffer, SdpPendingOffer},
     crypto::from_feature_flags,
     format::Codec,
-    media::{Mid, Pt},
+    media::{Direction, MediaKind, Mid, Pt},
     net::{Protocol, Receive},
     rtp::{RtpPacket, RtpWrite, SeqNo},
 };
@@ -44,6 +44,8 @@ pub struct Link {
     asks: Sender<Asked>,
     over: Arc<AtomicBool>,
     mid: Option<Mid>,
+    /// The offer of this computer that Meta has not answered yet.
+    open: Option<SdpPendingOffer>,
     /// The next piece of this person's voice.
     number: SeqNo,
     /// Until when it has to be connected, unless it is.
@@ -51,10 +53,10 @@ pub struct Link {
 }
 
 impl Link {
-    /// Prepares a connection for Meta's `offer`. `asks` is where the packets that come in are
-    /// handed to, until it is `over`.
+    /// Prepares a connection for Meta's `offer`, or one with an offer of this computer. `asks`
+    /// is where the packets that come in are handed to, until it is `over`.
     pub fn new(
-        theirs: &str,
+        offer: Option<String>,
         asks: Sender<Asked>,
         over: Arc<AtomicBool>,
         told: &mut dyn FnMut(Told),
@@ -71,14 +73,30 @@ impl Link {
             asks,
             over,
             mid: None,
+            open: None,
             number: SeqNo::from(1),
             until: None,
         };
-        // Meta leaves open who begins the handshake, and expects this computer to.
-        let asked = theirs.replace("a=setup:actpass", "a=setup:passive");
-        let offer = SdpOffer::from_sdp_string(&asked)?;
-        let ours = link.rtc.sdp_api().accept_offer(offer)?.to_sdp_string();
-        link.reach(theirs);
+        let ours = match offer {
+            Some(theirs) => {
+                // Meta leaves open who begins the handshake, and expects this computer to.
+                let asked = theirs.replace("a=setup:actpass", "a=setup:passive");
+                let offer = SdpOffer::from_sdp_string(&asked)?;
+                let answer = link.rtc.sdp_api().accept_offer(offer)?;
+                link.reach(&theirs);
+                answer.to_sdp_string()
+            }
+            None => {
+                let mut change = link.rtc.sdp_api();
+                let both = Direction::SendRecv;
+                link.mid = Some(change.add_media(MediaKind::Audio, both, None, None, None));
+                let offered = change.apply();
+                let (offer, open) =
+                    offered.ok_or_else(|| RtcError::RemoteSdp("nothing to offer".into()))?;
+                link.open = Some(open);
+                offer.to_sdp_string()
+            }
+        };
         told(Told::Ours(ours));
         Ok(link)
     }
@@ -125,6 +143,14 @@ impl Link {
                 Ok(Asked::Take(came)) => self.take(&came),
                 Ok(Asked::Say(voice, time)) => {
                     self.say(voice, time);
+                    Ok(())
+                }
+                Ok(Asked::Answered(theirs)) => {
+                    if let Err(error) = self.connect(&theirs) {
+                        tracing::warn!(%error, "the answer to a call makes no sense");
+                        told(Told::Lost);
+                        return;
+                    }
                     Ok(())
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -192,6 +218,16 @@ impl Link {
             .handle_input(Input::Receive(Instant::now(), packet))
     }
 
+    fn connect(&mut self, theirs: &str) -> Result<(), RtcError> {
+        let Some(open) = self.open.take() else {
+            return Ok(());
+        };
+        let answer = SdpAnswer::from_sdp_string(theirs)?;
+        self.rtc.sdp_api().accept_answer(open, answer)?;
+        self.reach(theirs);
+        Ok(())
+    }
+
     fn say(&mut self, voice: Vec<u8>, time: u32) {
         let (Some(mid), Some(opus)) = (self.mid, self.opus()) else {
             return;
@@ -210,5 +246,50 @@ fn heard(packet: &RtpPacket) -> Packet {
     Packet {
         time: packet.time.numer(),
         bytes: packet.payload.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    /// How Meta begins a call, with the address of this computer in the place of its own.
+    const THEIRS: &str = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
+        a=group:BUNDLE audio\r\na=ice-lite\r\na=msid-semantic: WMS a\r\n\
+        m=audio 3478 UDP/TLS/RTP/SAVPF 111 126\r\nc=IN IP4 127.0.0.1\r\n\
+        a=rtcp:9 IN IP4 0.0.0.0\r\n\
+        a=candidate:1 1 udp 2113937151 127.0.0.1 3478 typ host generation 0\r\n\
+        a=ice-ufrag:abcdefgh\r\na=ice-pwd:abcdefghijklmnopqrstuvwx\r\n\
+        a=fingerprint:sha-256 35:47:24:24:9F:93:C4:3E:DB:37:7F:BB:ED:F8:20:B5:\
+        AD:AC:DC:35:C2:7D:67:EE:6C:35:54:DF:A6:00:5C:4A\r\n\
+        a=setup:actpass\r\na=mid:audio\r\na=sendrecv\r\na=rtcp-mux\r\n\
+        a=rtpmap:111 opus/48000/2\r\n\
+        a=fmtp:111 maxaveragebitrate=20000;minptime=20;useinbandfec=1\r\n\
+        a=rtpmap:126 telephone-event/8000\r\na=maxptime:20\r\na=ptime:20\r\n\
+        a=ssrc:1 cname:a\r\n";
+
+    #[test]
+    fn meta_is_answered_with_sound_only_and_without_where_this_computer_is() {
+        let (asks, _asked) = mpsc::channel();
+        let mut ours = String::new();
+        let mut told = |told| {
+            if let Told::Ours(words) = told {
+                ours = words;
+            }
+        };
+        let offer = Some(THEIRS.to_owned());
+        assert!(Link::new(offer, asks, Arc::new(AtomicBool::new(true)), &mut told).is_ok());
+        for line in [
+            "a=setup:active",
+            "a=mid:audio",
+            "a=rtpmap:111 opus/48000/2",
+            "a=sendrecv",
+        ] {
+            assert!(ours.contains(&format!("{line}\r\n")), "{line} is missing");
+        }
+        assert!(!ours.contains("a=candidate") && !ours.contains("127.0.0.1"));
+        assert!(!ours.contains("telephone-event"));
     }
 }
