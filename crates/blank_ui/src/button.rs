@@ -51,6 +51,7 @@ pub struct Button {
     disabled: bool,
     large: bool,
     round: bool,
+    low: Option<f32>,
     on_click: Option<ClickHandler>,
 }
 
@@ -67,6 +68,7 @@ impl Button {
             disabled: false,
             large: false,
             round: false,
+            low: None,
             on_click: None,
         }
     }
@@ -135,6 +137,13 @@ impl Button {
         self
     }
 
+    /// Draws the button lower than usual: 24 px in a row of a table, 26 px in a page line.
+    /// An icon button of 24 px is square; one of 26 px keeps its width.
+    pub fn low(mut self, height: f32) -> Self {
+        self.low = Some(height);
+        self
+    }
+
     /// Registers a click handler for the button.
     pub fn on_click(
         mut self,
@@ -158,6 +167,7 @@ impl RenderOnce for Button {
             disabled,
             large,
             round,
+            low,
             on_click,
         } = self;
 
@@ -166,7 +176,12 @@ impl RenderOnce for Button {
         } else if large {
             LARGE_HEIGHT
         } else {
+            low.unwrap_or(CONTROL_HEIGHT)
+        };
+        let icon_width = if low.is_some_and(|height| height >= ROUND_SIZE) {
             CONTROL_HEIGHT
+        } else {
+            height
         };
         let corner = if round {
             ROUND_SIZE / 2.0
@@ -175,7 +190,11 @@ impl RenderOnce for Button {
         } else {
             CORNER_CONTROL
         };
-        let side_padding = if large { 20.0 } else { 12.0 };
+        let side_padding = match (large, low) {
+            (true, _) => 20.0,
+            (false, Some(_)) => 9.0,
+            (false, None) => 12.0,
+        };
         let wide =
             large && !icon_only && !matches!(variant, ButtonVariant::Text | ButtonVariant::Quiet);
 
@@ -260,7 +279,7 @@ impl RenderOnce for Button {
             .justify_center()
             .gap(px(7.0))
             .h(px(height))
-            .when(icon_only, |this| this.w(px(height)).px(px(0.0)))
+            .when(icon_only, |this| this.w(px(icon_width)).px(px(0.0)))
             .when(!icon_only, |this| this.px(px(side_padding)))
             .when(wide, |this| this.min_w(px(LARGE_MIN_WIDTH)))
             .rounded(px(corner))
