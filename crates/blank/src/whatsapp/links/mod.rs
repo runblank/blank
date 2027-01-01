@@ -1,6 +1,7 @@
 //! The Links tab: links with their codes, ad greetings and sign-up links.
 
 pub mod address;
+pub mod code;
 pub mod finder;
 pub mod greeting;
 pub mod greeting_form;
