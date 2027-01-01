@@ -8,8 +8,8 @@ use blank_ui::Button;
 use blank_whatsapp::{Contact, Content, FileRef, FlowAnswers};
 use gpui::{
     AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight,
-    IntoElement, ListAlignment, ListState, MouseDownEvent, Pixels, Point, Render, SharedString,
-    Subscription, Window, div, list, prelude::*, px,
+    IntoElement, ListAlignment, ListOffset, ListState, MouseDownEvent, Pixels, Point, Render,
+    SharedString, Subscription, Window, div, list, prelude::*, px,
 };
 
 use super::{
@@ -280,6 +280,25 @@ impl ChatView {
     /// Newer messages could not be read; they are asked for again with the next scroll.
     pub fn newer_failed(&mut self) {
         self.asked_newer = false;
+    }
+
+    /// Scrolls to one message.
+    pub fn go_to(&mut self, message: &str, cx: &mut Context<Self>) {
+        let mut items = self.items().iter();
+        if let Some(item_ix) = items.position(|item| item.id() == message) {
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: px(0.0),
+            });
+            cx.notify();
+        }
+    }
+
+    /// Whether somebody has scrolled as far down as to this message or call.
+    pub fn has_come_to(&self, id: &SharedString) -> bool {
+        let mut items = self.items().iter();
+        let at = items.position(|item| item.id() == *id);
+        at.is_some_and(|at| self.list.item_is_below_viewport(at) == Some(false))
     }
 
     /// Older messages could not be read; they are asked for again with the next scroll.

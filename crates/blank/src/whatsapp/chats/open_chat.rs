@@ -86,6 +86,10 @@ pub enum OpenChatEvent {
 pub struct OpenChat {
     pub(super) frame: Frame,
     who: Option<Who>,
+    /// The message it was opened at, when that isn't its end.
+    at: Option<String>,
+    /// That message was drawn once, so that it is known what stands below it.
+    at_drawn: bool,
     pub(super) chat: Option<Chat>,
     /// The group, when it is the chat of one.
     pub(super) group: Option<Group>,
@@ -172,6 +176,8 @@ impl OpenChat {
             write: cx.new(|cx| WriteBox::new(frame.clone(), cx)),
             frame,
             who: None,
+            at: None,
+            at_drawn: false,
             chat: None,
             group: None,
             has_side: false,
@@ -203,10 +209,17 @@ impl OpenChat {
 
     /// Opens another chat.
     pub fn open(&mut self, who: Who, cx: &mut Context<Self>) {
+        self.open_at(who, None, cx);
+    }
+
+    /// Opens another chat at one of its messages, or at its end.
+    pub fn open_at(&mut self, who: Who, message: Option<String>, cx: &mut Context<Self>) {
         if self.who.as_ref() == Some(&who) {
             return;
         }
         self.who = Some(who);
+        self.at = message;
+        self.at_drawn = false;
         self.chat = None;
         self.group = None;
         self.oldest = None;
@@ -265,8 +278,9 @@ impl OpenChat {
         let view = self.view.read(cx);
         let items = view.items();
         let here = items.len() as u64;
-        match items.len().checked_sub(1) {
-            Some(last) if view.has_newer() => {
+        match (&self.at, items.len().checked_sub(1)) {
+            (Some(at), None) => (Place::Around(at.clone()), PART),
+            (_, Some(last)) if view.has_newer() => {
                 // As many before a line as after it, up to the last one here.
                 let half = (last / 2).min(MOST as usize / 2);
                 let middle = items[last - half].id().to_string();
@@ -408,6 +422,12 @@ impl OpenChat {
         let Some(page) = lines else {
             return;
         };
+        let opens = self.view.read(cx).items().is_empty();
+        if opens && page.lines.is_empty() && self.at.take().is_some() {
+            // The message is gone, so the chat opens at its end.
+            self.stale = true;
+            return;
+        }
         let first = page.lines.first().map(id_of);
         let newer = page.more_after;
         let (more, mut items) = (page.more_before, self.items(page));
@@ -418,6 +438,9 @@ impl OpenChat {
         self.view.update(cx, |view, cx| {
             view.set_newest(items, u64::from(more), cx);
             view.set_newer(newer);
+            if let Some(at) = self.at.as_ref().filter(|_| opens) {
+                view.go_to(at, cx);
+            }
         });
         let top = self.view.read(cx).items().first();
         if self.oldest.is_none() || top.map(ChatItem::id) == newest {
@@ -797,7 +820,7 @@ impl OpenChat {
 
     /// Tells the server that somebody here has seen the chat, once for each newest message
     /// or call of theirs that is really on screen.
-    fn tell_seen(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn tell_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let items = self.view.read(cx).items();
         let newest = items.iter().rev().find(|item| !item.mine());
         let newest = newest.map(ChatItem::id);
@@ -806,6 +829,15 @@ impl OpenChat {
         };
         let looks = window.is_window_active() && self.in_sight;
         if !looks || newest.is_none() || newest == self.seen {
+            return;
+        }
+        // Opened at an older message, the newest one may still be out of sight.
+        let view = self.view.read(cx);
+        let reached = newest.as_ref().is_some_and(|id| view.has_come_to(id));
+        if self.at.is_some() && (view.has_newer() || !reached) {
+            if !std::mem::replace(&mut self.at_drawn, true) {
+                cx.on_next_frame(window, |_, _, cx| cx.notify());
+            }
             return;
         }
         let asked = InChat { chat: chat.clone() };

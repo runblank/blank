@@ -31,6 +31,8 @@ pub struct MissedView {
     parts: Option<Parts>,
     /// The parts of the list that are being read, by their first row.
     reading: HashMap<usize, Task<()>>,
+    /// The message of the campaign in the chats that were read, by the chat.
+    messages: HashMap<SharedString, String>,
 }
 
 /// The two halves of the view. They need a window, so they are made when it is first drawn.
@@ -48,6 +50,7 @@ impl MissedView {
             frame,
             parts: None,
             reading: HashMap::new(),
+            messages: HashMap::new(),
         }
     }
 
@@ -84,11 +87,14 @@ impl MissedView {
         }
     }
 
-    /// Opens the chat with one of them.
+    /// Opens the chat with one of them at the message of the campaign.
     fn show(&mut self, chat: SharedString, cx: &mut Context<Self>) {
         if let Some(parts) = &self.parts {
             let who = Who::Chat(chat.to_string());
-            parts.open.update(cx, |open, cx| open.open(who, cx));
+            let message = self.messages.get(&chat).cloned();
+            parts
+                .open
+                .update(cx, |open, cx| open.open_at(who, message, cx));
             let list = &parts.list;
             list.update(cx, |list, cx| list.set_open(Some(chat), cx));
         }
@@ -153,6 +159,11 @@ impl MissedView {
         // The numbers at the top are those of all of them, and not of those searched for.
         let all = list.read(cx).wanted().words.is_empty();
         let (rows, total) = (found.people.rows, found.people.total);
+        let messages = rows.iter().filter_map(|row| {
+            let message = row.message.clone()?;
+            Some((SharedString::from(&row.chat), message))
+        });
+        self.messages.extend(messages);
         let rows: Vec<_> = rows.into_iter().map(line).collect();
         let first = rows.first().map(|row| row.id.clone());
         list.update(cx, |list, cx| {
@@ -219,6 +230,7 @@ impl PlaceView for MissedView {
         if (&self.campaign, &self.why) != (campaign, why) {
             (self.campaign, self.why) = (campaign.clone(), why.clone());
             self.reading.clear();
+            self.messages.clear();
             self.parts = None;
             cx.notify();
         }
