@@ -1,0 +1,157 @@
+//! What Meta tells about a call. It tells it late, twice and in any order, so a call only ever
+//! goes forward: what is over never rings again.
+
+use std::sync::Arc;
+
+use blank_db::{Database, WhatsAppCall, WhatsAppChat};
+use blank_whatsapp::events::{CallCame, CallSaid};
+
+use super::{ENDED, RINGING, TALKING, moment, over, told};
+use crate::shared::Shared;
+
+/// How long a call can ring, in seconds. Meta gives up after a minute at most.
+const RINGS_AT_MOST: i64 = 90;
+
+/// Takes in one thing Meta told about a call with `who`. Gives false when Blank doesn't know
+/// the call yet.
+pub(in crate::whatsapp) async fn came(
+    shared: &Arc<Shared>,
+    db: &Database,
+    who: Option<WhatsAppChat>,
+    came: CallCame,
+) -> anyhow::Result<bool> {
+    if matches!(came.said, CallSaid::Begun { sound: None } | CallSaid::Rings) {
+        // The phone system of the business takes it, or there is nothing new.
+        return Ok(true);
+    }
+    let calls = &shared.whatsapp.calls;
+    if came.from_customer != Some(true) {
+        // Somebody of the team may be making this very call.
+        drop(calls.making.lock().await);
+    }
+    // Only a call that Meta says the direction of can be a new one.
+    let who = who.filter(|_| came.from_customer.is_some());
+    let (said, at) = (came.said.clone(), came.at);
+    let from_customer = came.from_customer.unwrap_or_default();
+    let now = moment();
+    let called = db.whatsapp_call_came(&came.id, who, move |call| {
+        if call.id.is_empty() {
+            call.from_customer = from_customer;
+            call.state = RINGING.to_string();
+            call.started_at = at;
+        }
+        hear(call, &said, at, now);
+    });
+    let Some(called) = called.await? else {
+        return Ok(false);
+    };
+    let call = called.call;
+    let mut new = called.changed;
+    if call.state == ENDED {
+        calls.sounds().remove(&call.id);
+    } else if let CallSaid::Begun { sound } = came.said {
+        let mut sounds = calls.sounds();
+        let known = &mut sounds.entry(call.id.clone()).or_default().theirs;
+        new |= *known != sound;
+        *known = sound;
+    }
+    if new {
+        told(shared, &call);
+    }
+    Ok(true)
+}
+
+/// Puts what Meta told into a call.
+fn hear(call: &mut WhatsAppCall, said: &CallSaid, at: i64, now: i64) {
+    match said {
+        CallSaid::Begun { .. } => {
+            call.started_at = call.started_at.min(at);
+            // Nobody is there any more when Meta tells it this late.
+            if call.state == RINGING && at < now - RINGS_AT_MOST {
+                over(call, at);
+            }
+        }
+        CallSaid::Taken => {
+            if !call.answered {
+                call.answered = true;
+                call.answered_at = Some(at);
+            }
+            if call.state == RINGING {
+                call.state = TALKING.to_string();
+            }
+        }
+        CallSaid::Declined => over(call, at),
+        CallSaid::Ended { talked } => {
+            if let Some((from, seconds)) = *talked {
+                call.answered = true;
+                call.answered_at = Some(from);
+                call.missed = false;
+                call.started_at = call.started_at.min(from);
+                over(call, at);
+                call.seconds = seconds.try_into().unwrap_or(i32::MAX);
+            } else {
+                over(call, at);
+            }
+        }
+        CallSaid::Rings | CallSaid::Recorded { .. } | CallSaid::Written { .. } => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AT: i64 = 1_800_000_000;
+    const BEGUN: CallSaid = CallSaid::Begun {
+        sound: Some(String::new()),
+    };
+    const NOBODY: CallSaid = CallSaid::Ended { talked: None };
+    const TALKED: CallSaid = CallSaid::Ended {
+        talked: Some((AT + 5, 60)),
+    };
+
+    fn call(from_customer: bool, told: &[(CallSaid, i64)]) -> WhatsAppCall {
+        let mut call = WhatsAppCall {
+            from_customer,
+            state: RINGING.to_string(),
+            started_at: told[0].1,
+            ..WhatsAppCall::default()
+        };
+        for (said, at) in told {
+            hear(&mut call, said, *at, AT + 10);
+        }
+        call
+    }
+
+    #[test]
+    fn what_is_over_never_rings_again() {
+        let call = call(true, &[(NOBODY, AT + 40), (BEGUN, AT), (BEGUN, AT)]);
+        assert!(call.state == ENDED && call.missed && !call.answered);
+        assert_eq!((call.started_at, call.ended_at), (AT, Some(AT + 40)));
+    }
+
+    #[test]
+    fn a_call_told_very_late_is_missed_at_once() {
+        let call = call(true, &[(BEGUN, AT - 3_600)]);
+        assert!(call.state == ENDED && call.missed);
+    }
+
+    #[test]
+    fn a_missed_call_stays_settled_when_its_end_is_told_twice() {
+        let mut call = call(true, &[(BEGUN, AT), (NOBODY, AT + 40)]);
+        // Somebody called back.
+        call.missed = false;
+        hear(&mut call, &NOBODY, AT + 40, AT + 50);
+        assert!(!call.missed);
+    }
+
+    #[test]
+    fn who_took_it_can_be_told_after_its_end() {
+        let call = call(
+            false,
+            &[(BEGUN, AT), (TALKED, AT + 65), (CallSaid::Taken, AT + 5)],
+        );
+        assert!(call.state == ENDED && call.answered);
+        assert_eq!((call.seconds, call.answered_at), (60, Some(AT + 5)));
+    }
+}

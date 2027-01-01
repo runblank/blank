@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 const OTHER_CODE: i64 = 137_000;
 
 /// The chat with this person on a number, as far as Meta says.
-fn with(number: &str, who: Who) -> WhatsAppChat {
+pub(super) fn with(number: &str, who: Who) -> WhatsAppChat {
     WhatsAppChat {
         number: number.to_string(),
         phone: who.phone,

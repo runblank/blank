@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::shared::Shared;
 
 mod apart;
+mod calls;
 mod chats;
 mod contacts;
 mod reports;
@@ -153,6 +154,7 @@ async fn take(shared: &Arc<Shared>, db: &Database, change: &Change<'_>) -> anyho
         "messages" | "smb_message_echoes" | "history" | "user_preferences" => {
             chats::take(shared, db, change).await
         }
+        "calls" => calls::take(shared, db, change).await,
         "smb_app_state_sync" => contacts::take(shared, db, change).await,
         _ => Ok(vec![(change.whole.clone(), Why::Unread)]),
     }
