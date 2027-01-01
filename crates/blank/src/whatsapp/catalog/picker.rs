@@ -6,11 +6,12 @@ use blank_protocol::{
     whatsapp::{ListOf, Listed, ProductLine, ProductState},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{TextInput, TextInputEvent};
+use blank_ui::{Button, TextInput, TextInputEvent};
 use blank_whatsapp::Product;
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, EventEmitter, Focusable, IntoElement, MouseDownEvent,
-    Pixels, Point, Render, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, Focusable, IntoElement,
+    KeyDownEvent, MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -21,7 +22,10 @@ use super::{
 use crate::whatsapp::{
     Frame,
     chats::Files,
-    parts::{ask, find_box, found, popup_frame, popup_line, popup_under, pressed_at},
+    parts::{
+        amount::count, ask, find_box, found, popup_frame, popup_line, popup_under, pressed_at,
+        tick_mark,
+    },
 };
 
 /// How many products are shown at once.
@@ -34,6 +38,13 @@ const ROW_HEIGHT: f32 = 38.0;
 /// These products were chosen, in the order somebody took them.
 pub struct ProductsChosen(pub Vec<Product>);
 
+/// How many products can be chosen together.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Many {
+    pub least: usize,
+    pub most: usize,
+}
+
 /// The products to choose from. Put it beside its button, in a box that is `relative()`, and
 /// call [`ProductPicker::toggle`] from the button.
 pub struct ProductPicker {
@@ -41,11 +52,17 @@ pub struct ProductPicker {
     files: Entity<Files>,
     /// How high the button is.
     under: f32,
+    /// Missing when the first one that is taken closes it.
+    many: Option<Many>,
     open: bool,
     search: Entity<TextInput>,
     /// What is found for the words in the search line, once that is read.
     found: Option<Listed<ProductLine>>,
     reading: Option<Task<()>>,
+    chosen: Vec<Product>,
+    /// The row the keys are on.
+    lit: Option<usize>,
+    scroll: ScrollHandle,
     /// Where the press was that closed it, so that the same press doesn't open it again.
     closed_by: Option<Point<Pixels>>,
     _heard: [Subscription; 2],
@@ -63,20 +80,24 @@ impl ProductPicker {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| TextInput::new(window, cx).with_placeholder("Search products"));
-        let typed = cx.subscribe(&search, |this, _, event, cx| {
-            if matches!(event, TextInputEvent::Changed) && this.open {
-                this.read(cx);
-            }
+        let typed = cx.subscribe(&search, |this, _, event, cx| match event {
+            TextInputEvent::Changed if this.open => this.read(cx),
+            TextInputEvent::Changed => {}
+            TextInputEvent::Submitted(_) => this.take_lit(cx),
         });
         let drawn = cx.observe(&files, |_, _, cx| cx.notify());
         Self {
             frame,
             files,
             under,
+            many: None,
             open: false,
             search,
             found: None,
             reading: None,
+            chosen: Vec::new(),
+            lit: None,
+            scroll: ScrollHandle::new(),
             closed_by: None,
             _heard: [typed, drawn],
         }
@@ -86,13 +107,22 @@ impl ProductPicker {
         self.open
     }
 
-    /// Opens it, or closes it when it is open.
-    pub fn toggle(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens it with these products chosen, or closes it when it is open.
+    pub fn toggle(
+        &mut self,
+        chosen: Vec<Product>,
+        many: Option<Many>,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let press = self.closed_by.take();
         if self.open || press.is_some_and(|press| pressed_at(click) == Some(press)) {
             self.close(cx);
             return;
         }
+        self.many = many;
+        self.chosen = chosen;
         self.found = None;
         self.search.update(cx, |search, cx| search.clear(cx));
         self.open = true;
@@ -129,6 +159,9 @@ impl ProductPicker {
         };
         let came = |this: &mut Self, found, cx: &mut Context<Self>| {
             this.found = Some(found);
+            let typed = !this.search.read(cx).is_empty();
+            this.lit = typed.then(|| this.takeable().first().copied()).flatten();
+            this.scroll.scroll_to_item(0);
             cx.notify();
         };
         self.reading = ask::<call::WhatsAppCatalog, _>(&self.frame, asked, cx, came);
@@ -139,13 +172,74 @@ impl ProductPicker {
         self.found.as_ref().map_or(&[], |found| &found.rows)
     }
 
+    fn is_chosen(&self, product: &ProductLine) -> bool {
+        self.chosen.iter().any(|it| it.code == product.code)
+    }
+
+    fn can_take(&self, product: &ProductLine) -> bool {
+        let full = self.many.is_some_and(|it| self.chosen.len() >= it.most);
+        can_sell(product) && (!full || self.is_chosen(product))
+    }
+
+    /// The places of the rows that can be taken.
+    fn takeable(&self) -> Vec<usize> {
+        let rows = self.rows().iter().enumerate();
+        rows.filter(|(_, row)| self.can_take(row))
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    fn take_lit(&mut self, cx: &mut Context<Self>) {
+        if let Some(at) = self.lit {
+            self.take(at, cx);
+        }
+    }
+
     fn take(&mut self, at: usize, cx: &mut Context<Self>) {
-        let Some(row) = self.rows().get(at).filter(|row| can_sell(row)) else {
+        let Some(row) = self.rows().get(at).filter(|row| self.can_take(row)) else {
             return;
         };
         let product = shown(row);
+        if self.many.is_none() {
+            self.chosen = vec![product];
+            return self.done(cx);
+        }
+        match self.chosen.iter().position(|it| it.code == product.code) {
+            Some(place) => {
+                self.chosen.remove(place);
+            }
+            None => self.chosen.push(product),
+        }
+        cx.notify();
+    }
+
+    fn done(&mut self, cx: &mut Context<Self>) {
         self.close(cx);
-        cx.emit(ProductsChosen(vec![product]));
+        cx.emit(ProductsChosen(std::mem::take(&mut self.chosen)));
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let places = self.takeable();
+        let last = places.len().saturating_sub(1);
+        let now = self
+            .lit
+            .and_then(|lit| places.iter().position(|at| *at == lit));
+        let next = match event.keystroke.key.as_str() {
+            "escape" => {
+                self.close(cx);
+                cx.stop_propagation();
+                return;
+            }
+            "down" => now.map_or(0, |now| (now + 1).min(last)),
+            "up" => now.map_or(last, |now| now.saturating_sub(1)),
+            _ => return,
+        };
+        self.lit = places.get(next).copied();
+        if let Some(lit) = self.lit {
+            self.scroll.scroll_to_item(lit);
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn pressed_outside(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -155,7 +249,7 @@ impl ProductPicker {
 
     fn row(&self, at: usize, product: &ProductLine, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
-        let can_take = can_sell(product);
+        let (chosen, can_take) = (self.is_chosen(product), self.can_take(product));
         let says: SharedString = match (product.state, &product.price) {
             (ProductState::Shown, _) if is_sold_out(product) => SOLD_OUT.into(),
             (ProductState::Shown, Some(costs)) => price(costs),
@@ -167,10 +261,12 @@ impl ProductPicker {
         let picture = row_picture(&self.files, product.picture.as_ref(), cx);
         let quiet = if can_take { colors.soft } else { colors.off };
         let what = [
-            picture.when(!can_take, |this| this.opacity(0.45)),
-            name.child(found(product.name.clone(), &typed, cx)),
-            div().flex_none().text_color(quiet).child(says),
+            self.many.map(|_| tick_mark(chosen, cx)),
+            Some(picture.when(!can_take, |this| this.opacity(0.45))),
+            Some(name.child(found(product.name.clone(), &typed, cx))),
+            Some(div().flex_none().text_color(quiet).child(says)),
         ];
+        let what = what.into_iter().flatten();
         if !can_take {
             return div()
                 .flex()
@@ -183,11 +279,51 @@ impl ProductPicker {
                 .children(what)
                 .into_any_element();
         }
-        popup_line(("product", at), false, cx)
+        popup_line(("product", at), self.lit == Some(at), cx)
             .h(px(ROW_HEIGHT))
+            .when(chosen && self.many.is_none(), |this| this.bg(colors.pick))
             .children(what)
             .on_click(cx.listener(move |this, _, _, cx| this.take(at, cx)))
             .into_any_element()
+    }
+
+    /// What stands under the rows when they aren't all there is.
+    fn rest(&self) -> Option<String> {
+        let found = self.found.as_ref()?;
+        if found.rows.is_empty() {
+            return Some("Nothing found.".to_string());
+        }
+        let all = count(found.total);
+        (found.total > AT_ONCE)
+            .then(|| format!("Showing {AT_ONCE} of {all}. Search to find the rest."))
+    }
+
+    /// How many are chosen, and the button that takes them.
+    fn footer(&self, many: Many, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let chosen = self.chosen.len();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .mt(px(4.0))
+            .pt(px(6.0))
+            .pr(px(4.0))
+            .pb(px(2.0))
+            .pl(px(9.0))
+            .border_t_1()
+            .border_color(colors.line)
+            .child(
+                div()
+                    .flex_1()
+                    .text_color(colors.soft)
+                    .child(format!("{chosen} of {}", many.most)),
+            )
+            .child(
+                Button::new("products-chosen", "Done")
+                    .disabled(chosen < many.least)
+                    .on_click(cx.listener(|this, _, _, cx| this.done(cx))),
+            )
     }
 }
 
@@ -207,9 +343,15 @@ impl Render for ProductPicker {
             .enumerate()
             .map(|(at, product)| self.row(at, product, cx))
             .collect();
+        let rest = self.rest().map(|rest| {
+            let rest = div().p(px(9.0)).child(rest);
+            rest.text_color(cx.theme().colors.soft)
+        });
+        let footer = self.many.map(|many| self.footer(many, cx));
         let search = find_box(&self.search, cx);
         let frame = popup_frame(cx)
             .id("product-picker")
+            .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down_out(cx.listener(Self::pressed_outside))
             .flex()
             .flex_col()
@@ -223,8 +365,11 @@ impl Render for ProductPicker {
                     .flex_col()
                     .max_h(px(LIST_HEIGHT))
                     .overflow_y_scroll()
-                    .children(rows),
-            );
+                    .track_scroll(&self.scroll)
+                    .children(rows)
+                    .children(rest),
+            )
+            .children(footer);
         popup_under(self.under, frame).into_any_element()
     }
 }
