@@ -93,7 +93,9 @@ pub struct Around<'a> {
 /// block, are not in a bubble and give nothing here.
 pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Vec<AnyElement> {
     let mut pieces: Vec<AnyElement> = Vec::new();
-    if let Some(quoted) = &around.quoted {
+    // What somebody filled in has its own labels, so it needs no words above it.
+    let labelled = matches!(content, Content::Address { .. } | Content::FlowAnswer(_));
+    if let Some(quoted) = around.quoted.as_ref().filter(|_| !labelled) {
         pieces.push(quote(quoted.who.clone(), quoted.words.clone(), cx).into_any_element());
     }
     match content {
