@@ -1473,6 +1473,9 @@ impl Store {
                     tracing::info!("the workspace is open");
                     self.ready = true;
                     self.read(cx);
+                    // What changed while there was no connection was told to nobody.
+                    cx.emit(StoreEvent::Changed);
+                    self.whatsapp_opened(cx);
                     self.cloud_items_ready(cx);
                 }
             }

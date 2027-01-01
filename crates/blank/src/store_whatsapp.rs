@@ -102,6 +102,16 @@ impl Store {
         cx.emit(StoreEvent::WhatsApp(news));
     }
 
+    /// The connection to the workspace is there, for the first time or again: everything of
+    /// WhatsApp that is open is read again, as if each part had changed.
+    pub(crate) fn whatsapp_opened(&mut self, cx: &mut Context<Self>) {
+        self.read_whatsapp_products(cx);
+        cx.emit(StoreEvent::WhatsApp(WhatsAppNews {
+            parts: Part::ALL.to_vec(),
+            chat: None,
+        }));
+    }
+
     /// Asks the server how WhatsApp stands, once at a time. Does nothing while the workspace
     /// is not open.
     pub(crate) fn read_whatsapp(&mut self, cx: &mut Context<Self>) {
