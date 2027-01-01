@@ -10,6 +10,7 @@ use gpui::{
 use super::rows::{TIME, columns};
 use crate::whatsapp::{
     Frame, Place,
+    call::button,
     parts::{
         Filter, FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent, Table, TableEvent,
         TableOrder, amount::count, list_bar, list_count,
@@ -43,6 +44,8 @@ pub(super) struct CallList {
     pub(super) values_read: Option<Task<()>>,
     /// How many calls wait for somebody to call back, as the tab says.
     counted: Option<u64>,
+    /// The call whose caller can't be called back now, and why.
+    pub(super) kept: Option<(String, String)>,
     _heard: Vec<Subscription>,
 }
 
@@ -128,6 +131,7 @@ impl CallList {
             reading: None,
             values_read: None,
             counted: None,
+            kept: None,
             _heard: heard,
         };
         this.count_missed(cx);
@@ -164,6 +168,28 @@ impl CallList {
             let chat = Some(call.chat.clone());
             self.frame.open(Place::Chats { chat }, cx);
         }
+    }
+
+    /// Calls somebody back. What keeps a person from it shows under the button.
+    pub(super) fn call_back(&mut self, row: usize, cx: &mut Context<Self>) {
+        let Some(call) = self.rows.get(row) else {
+            return;
+        };
+        let (list, about) = (cx.weak_entity(), call.id.clone());
+        let told = move |why: String, cx: &mut App| {
+            let shown = list.update(cx, |list, cx| {
+                list.kept = Some((about, why));
+                cx.notify();
+            });
+            shown.ok();
+        };
+        button::call_back(&self.frame, call.chat.clone(), told, cx);
+    }
+
+    /// Closes the small window under a button. Returns whether it was open.
+    pub(super) fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        self.kept.take().is_some()
     }
 
     /// Writes beside "Missed" how many wait for somebody to call back.

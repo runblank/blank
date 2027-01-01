@@ -3,15 +3,22 @@
 use blank_protocol::whatsapp::{Call, CallKind};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles, icons};
-use gpui::{AnyElement, App, Context, Div, SharedString, WeakEntity, div, prelude::*, px, svg};
+use gpui::{AnyElement, App, Div, SharedString, WeakEntity, div, prelude::*, px, svg};
 
 use super::list::CallList;
 use crate::whatsapp::parts::{
-    ColumnWidth, FilterValue, TableColumn, When, found, when::running, written_phone,
+    ColumnWidth, FilterValue, TableColumn, When, found, popup_under, popup_words, when::running,
+    written_phone,
 };
 
 /// The column with the time, by which the list is ordered at first.
 pub(super) const TIME: &str = "started_at";
+
+/// How high the button "Call back" is.
+const CALL_BACK: f32 = 24.0;
+
+/// More lines than the longest reason why somebody can't be called back has.
+const WHY_LINES: usize = 12;
 
 /// The kinds of calls as the filter knows them, in the order they are offered.
 const KINDS: [(&str, CallKind); 5] = [
@@ -124,27 +131,39 @@ impl CallList {
             div()
                 .flex()
                 .justify_end()
-                .children(call_back(row, call, list)),
+                .children(self.call_back_button(row, call, list, cx)),
         ];
         cells.into_iter().map(Div::into_any_element).collect()
     }
 
-    /// Calls somebody back.
-    fn call_back(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.open_row(row, cx);
-    }
-}
-
-/// The button of a call that nobody took and nobody has called back yet.
-fn call_back(row: usize, call: &Call, list: &WeakEntity<CallList>) -> Option<Button> {
-    let list = list.clone();
-    call.call_back.then(|| {
-        Button::new(("call-back", row), "Call back")
+    /// The button of a call that nobody took and nobody has called back yet.
+    fn call_back_button(
+        &self,
+        row: usize,
+        call: &Call,
+        list: &WeakEntity<Self>,
+        cx: &App,
+    ) -> Option<Div> {
+        let pressed = list.clone();
+        let button = Button::new(("call-back", row), "Call back")
             .plain()
-            .low(24.0)
+            .low(CALL_BACK)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                list.update(cx, |list, cx| list.call_back(row, cx)).ok();
-            })
-    })
+                pressed.update(cx, |list, cx| list.call_back(row, cx)).ok();
+            });
+        let kept = self.kept.as_ref().filter(|(about, _)| *about == call.id);
+        let why = kept.map(|(_, why)| {
+            let list = list.clone();
+            // A cell keeps its words in one line.
+            let words = popup_words(cx).whitespace_normal().line_clamp(WHY_LINES);
+            let why = words.child(why.clone());
+            let why = why.on_mouse_down_out(move |_, _, cx| {
+                list.update(cx, |list, cx| list.dismiss(cx)).ok();
+            });
+            popup_under(CALL_BACK, why)
+        });
+        call.call_back
+            .then(|| div().relative().child(button).children(why))
+    }
 }

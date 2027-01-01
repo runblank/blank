@@ -52,6 +52,11 @@ impl PlaceView for CallsView {
         }
     }
 
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let list = self.list.as_ref();
+        list.is_some_and(|list| list.update(cx, CallList::dismiss))
+    }
+
     fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
         self.list.as_ref().map(|list| list.focus_handle(cx))
     }
