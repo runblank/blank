@@ -1,9 +1,12 @@
 //! When people can call: the days of the week, and the days that differ.
 
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{TextStyles, icons, sizes::CORNER_SMALL};
 use blank_whatsapp::{Weekday, rules::numbers::wrong_times};
-use gpui::{AnyElement, ClickEvent, Context, Div, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Div, ElementId, SharedString, Window, div, prelude::*,
+    px, svg,
+};
 
 use super::{
     CHOICE, CallSettings, FIELD,
@@ -29,6 +32,29 @@ fn line(name: impl IntoElement) -> Div {
     let name = div().flex_1().min_w_0().child(name);
     let line = div().flex().items_center().gap(px(GAP)).min_h(px(FIELD));
     line.text_body().child(name)
+}
+
+/// A small button with only an icon, at the end of a line.
+fn end_button(
+    id: impl Into<ElementId>,
+    icon: &'static [u8],
+    cx: &App,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(BUTTON))
+        .rounded(px(CORNER_SMALL))
+        .cursor_pointer()
+        .hover(move |style| style.bg(colors.fill))
+        .on_click(click)
+        .child(svg().data(icon).size(px(16.0)).text_color(colors.soft))
+        .into_any_element()
 }
 
 impl CallSettings {
@@ -65,6 +91,21 @@ impl CallSettings {
         let times = self.time(of, 0, first, draft, (window, cx));
         let mut lines = div().flex().flex_col().gap(px(4.0));
         lines = lines.child(line(name).children(times));
+        for place in 1..day.times.len() {
+            let about = of.clone();
+            let remove = cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                let part = about.part();
+                this.change(part, cx, |draft| {
+                    if let Some(day) = draft.day_mut(&about) {
+                        day.times.truncate(place);
+                    }
+                });
+            });
+            let id = SharedString::from(format!("remove-time-{of:?}-{place}"));
+            let remove = end_button(id, icons::X, cx, remove);
+            let times = self.time(of, place, remove, draft, (window, cx));
+            lines = lines.child(line(div()).children(times));
+        }
         let wrong = wrong_times(&day.times).map(|why| {
             let wrong = mistake(why, cx).mb(px(4.0)).text_right();
             wrong.pr(px(BUTTON + GAP))
@@ -108,11 +149,27 @@ impl CallSettings {
                 week = week.child(line(name).child(closed.child("Closed")));
                 continue;
             }
-            let more = div().flex_none().w(px(BUTTON)).into_any_element();
+            let more = match day.times.len() {
+                1 => {
+                    let add = cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                        this.change(Part::Hours, cx, |draft| draft.week[place].add_time());
+                    });
+                    end_button(("add-time", place), icons::PLUS, cx, add)
+                }
+                _ => div().flex_none().w(px(BUTTON)).into_any_element(),
+            };
             let of = Of::Week(place);
             week = week.child(self.times(&of, day, (name, more), draft, (window, cx)));
         }
         rows.push(week.into_any_element());
         rows
+    }
+}
+
+impl Of {
+    fn part(&self) -> Part {
+        match self {
+            Of::Week(_) => Part::Hours,
+        }
     }
 }

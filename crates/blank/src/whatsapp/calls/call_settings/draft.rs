@@ -4,7 +4,7 @@
 use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, Hours, Recording, Voicemail};
 use blank_whatsapp::{
     CALL_LANGUAGES, FileRef, GREETINGS, RecordedAs, SetCalls, SetRecording, SetVoicemail, Times,
-    Weekday, country_name,
+    Weekday, country_name, rules::numbers::minutes,
 };
 
 /// What is saved at once. Everything else stays as it is.
@@ -153,6 +153,20 @@ impl Day {
             false => Vec::new(),
         }
     }
+
+    /// Adds a second time, an hour after the first one ends and two hours long where the day
+    /// still has the room.
+    pub fn add_time(&mut self) {
+        let closes = self.times.last().and_then(|(_, to)| minutes(to));
+        let from = (closes.unwrap_or(0) + 60).min(22 * 60);
+        let to = (from + 120).min(23 * 60);
+        self.times.push((clock(from), clock(to)));
+    }
+}
+
+/// Minutes since midnight as `HH:MM`.
+fn clock(minutes: u32) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 /// The times of a week nobody has set yet.
@@ -389,5 +403,15 @@ mod tests {
         draft.turn_day(6);
         draft.turn_day(6);
         assert_eq!(draft.week[6].times[0].0, "12:00");
+    }
+
+    #[test]
+    fn a_second_time_stays_within_the_day() {
+        let mut day = Day::of(&vec![("09:30".into(), "19:00".into())], USUAL);
+        day.add_time();
+        assert_eq!(day.times[1], ("20:00".into(), "22:00".into()));
+        let mut late = Day::of(&vec![("09:30".into(), "22:30".into())], USUAL);
+        late.add_time();
+        assert_eq!(late.times[1], ("22:00".into(), "23:00".into()));
     }
 }
