@@ -275,7 +275,7 @@ where
 {
     let data_tx = tx.clone();
     device.build_input_stream(
-        config.config(),
+        quickly(config),
         move |data: &[T], _: &cpal::InputCallbackInfo| {
             let samples = data.iter().map(|&s| f32::from_sample(s)).collect();
             let _ = data_tx.send(Raw::Sound(samples));
@@ -287,6 +287,19 @@ where
         },
         None,
     )
+}
+
+/// Asks for the device's sound in pieces of 20 ms on Linux, where a sound server otherwise
+/// gathers up to a second of it. Elsewhere the computer's own pieces are short.
+fn quickly(config: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
+    let mut asked = config.config();
+    if cfg!(target_os = "linux")
+        && let cpal::SupportedBufferSize::Range { min, max } = *config.buffer_size()
+    {
+        let piece = config.sample_rate() / 50;
+        asked.buffer_size = cpal::BufferSize::Fixed(piece.clamp(min, max.max(min)));
+    }
+    asked
 }
 
 /// Whether the stream is over after `error`. A short gap in the sound, or a stream that
