@@ -2,12 +2,13 @@
 
 use blank_protocol::whatsapp::{FlowFound, FlowState};
 use blank_ui::{Button, icons, sizes::CONTROL_HEIGHT};
-use blank_whatsapp::RemoveFlow;
+use blank_whatsapp::{Function, PublishFlow, RemoveFlow};
 use gpui::{ClickEvent, Context, Entity, Window, div, prelude::*, px};
 
 use super::FlowPanel;
 use crate::whatsapp::{
     Place, TemplateStart,
+    flows::can_publish,
     parts::{Menu, MenuChoice, MenuEvent, SidePanel},
     write::send::run,
 };
@@ -33,6 +34,14 @@ impl FlowPanel {
         if !deprecated && !found.fixed && found.state != FlowState::Stopped {
             let flow = Some(name.clone());
             panel = panel.action(opens("flow-edit", "Edit", Place::FlowForm { flow }));
+        }
+        if found.state == FlowState::Draft && found.fixed {
+            // The form can't open it, where the others are published.
+            let publish = Button::new("flow-publish", "Publish")
+                .plain()
+                .disabled(self.doing.is_some() || !can_publish(&self.frame, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.publish(cx)));
+            panel = panel.action(publish);
         }
         let copy = Place::CopyFlow { flow: name.clone() };
         panel = panel.action(opens("flow-copy", "Duplicate", copy));
@@ -72,14 +81,35 @@ impl FlowPanel {
         menu.update(cx, |menu, cx| menu.toggle(lines, click, window, cx));
     }
 
+    /// Publishes it the way it stands at Meta.
+    fn publish(&mut self, cx: &mut Context<Self>) {
+        let Some(found) = &self.found else {
+            return;
+        };
+        let name = found.flow.name.clone();
+        self.run::<PublishFlow>(&PublishFlow { name }, false, cx);
+    }
+
     /// Deletes a draft, and lets nobody open a published flow anymore.
     fn remove(&mut self, cx: &mut Context<Self>) {
-        let (Some(store), Some(found)) = (self.frame.store(), &self.found) else {
+        let Some(found) = &self.found else {
             return;
         };
         let name = found.flow.name.clone();
         let goes = found.state == FlowState::Draft;
-        let run = run::<RemoveFlow>(store, &RemoveFlow { name: name.clone() }, cx);
+        self.run::<RemoveFlow>(&RemoveFlow { name }, goes, cx);
+    }
+
+    /// Does something with the flow. The panel closes after it when the flow `goes`.
+    fn run<F: Function>(&mut self, with: &F::With, goes: bool, cx: &mut Context<Self>)
+    where
+        F::Gives: Send + 'static,
+    {
+        let (Some(store), Some(found)) = (self.frame.store(), &self.found) else {
+            return;
+        };
+        let name = found.flow.name.clone();
+        let run = run::<F>(store, with, cx);
         self.refused = None;
         self.doing = Some(cx.spawn(async move |this, cx| {
             let refused = run.await;

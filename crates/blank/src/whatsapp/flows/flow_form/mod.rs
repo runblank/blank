@@ -18,7 +18,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Part, Problem, WhatsAppNews},
+    whatsapp::{Part, WhatsAppNews},
 };
 use blank_ui::{Button, TextInput};
 use blank_whatsapp::{Content, Flow, FlowScreen, Refusal, rules::flow as rules};
@@ -35,6 +35,7 @@ use self::{
     picture::FlowPictures,
     words::{of_screen, place_of},
 };
+use super::can_publish;
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{
@@ -207,13 +208,6 @@ impl FlowForm {
         cx.notify();
     }
 
-    /// Whether Meta lets this business publish flows.
-    fn is_verified(&self, cx: &App) -> bool {
-        let store = self.frame.store().map(|store| store.read(cx));
-        let standing = store.and_then(|store| store.whatsapp());
-        standing.is_none_or(|standing| !standing.problems.contains(&Problem::NotVerified))
-    }
-
     /// The flow on a phone. A tap there goes to the same screen in the form.
     fn phone(&self, cx: &mut Context<Self>) -> Div {
         let or = |words: &String, other: &str| match words.is_empty() {
@@ -263,7 +257,7 @@ impl FlowForm {
     /// What stands over the fields: that it can't be published yet, that the draft couldn't
     /// be kept, and what stood in the way.
     fn notices(&self, cx: &App) -> impl Iterator<Item = Div> + use<> {
-        let verify = (!self.is_verified(cx))
+        let verify = (!can_publish(&self.frame, cx))
             .then(|| Notice::new(NOT_VERIFIED).button(Help::Verify.button(&self.frame)));
         let lost = self.draft.is_lost().then(|| Notice::new(LOST));
         let refused = self.refused.iter().map(|one| Notice::new(one.why.clone()));
@@ -284,7 +278,7 @@ impl PlaceView for FlowForm {
             .working(busy && !publishing)
             .on_click(cx.listener(|this, _, _, cx| this.finish(false, cx)));
         let publish = Button::new("publish-flow", "Publish")
-            .disabled(!self.is_verified(cx))
+            .disabled(!can_publish(&self.frame, cx))
             .working(publishing)
             .on_click(cx.listener(|this, _, _, cx| this.publish(cx)));
         let rest = [save.into_any_element(), publish.into_any_element()];

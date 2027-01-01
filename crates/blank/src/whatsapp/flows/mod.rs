@@ -9,13 +9,20 @@ mod reading;
 mod rows;
 pub mod send_flow;
 
-use blank_protocol::whatsapp::{Part, WhatsAppNews};
+use blank_protocol::whatsapp::{Part, Problem, WhatsAppNews};
 use blank_ui::icons;
 use gpui::{AnyElement, App, Context, Entity, FocusHandle, Focusable, Render, Window, prelude::*};
 
 use crate::whatsapp::{Frame, Place, PlaceView};
 
 use list::FlowList;
+
+/// Whether Meta lets this business publish flows.
+fn can_publish(frame: &Frame, cx: &App) -> bool {
+    let store = frame.store().map(|store| store.read(cx));
+    let standing = store.and_then(|store| store.whatsapp());
+    standing.is_none_or(|standing| !standing.problems.contains(&Problem::NotVerified))
+}
 
 /// All flows.
 pub struct FlowsView {
