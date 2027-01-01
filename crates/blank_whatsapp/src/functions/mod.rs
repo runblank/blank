@@ -5,11 +5,13 @@
 
 mod chats;
 mod links;
+mod templates;
 
 use serde::{Deserialize, Serialize};
 
 pub use chats::*;
 pub use links::*;
+pub use templates::*;
 
 /// Makes a type one function of the library: what it is called, how far it reaches, which right
 /// on which table it needs, and what it gives. The type itself is what it takes.
