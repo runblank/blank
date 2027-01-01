@@ -2,6 +2,7 @@
 
 use blank_theme::ActiveTheme;
 use blank_ui::Button;
+use blank_whatsapp::BlockedBy;
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, div, prelude::*, px};
 
 use super::compare::CompareTemplates;
@@ -102,10 +103,9 @@ impl CompareTemplates {
     }
 
     /// Whether fewer people blocked the template at `at` than the other one. `None` while Meta
-    /// hasn't said it about both.
+    /// doesn't compare the two.
     fn is_blocked_less(&self, at: usize) -> Option<bool> {
-        let [first, second] = self.figures.as_ref()?;
-        let first_is_less = first.blocked_of_1000? <= second.blocked_of_1000?;
-        Some(first_is_less == (at == 0))
+        let blocked_by = self.figures.as_ref()?[at].blocked_by?;
+        Some(blocked_by == BlockedBy::Fewer)
     }
 }

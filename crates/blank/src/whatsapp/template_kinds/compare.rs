@@ -153,6 +153,7 @@ impl CompareTemplates {
             first: first.name.clone(),
             second: second.name.clone(),
             days: self.days,
+            languages: Some([first.language.clone(), second.language.clone()]),
         };
         let store = self.frame.store().map(|store| store.read(cx));
         let Some(asked) = store.and_then(|store| store.whatsapp_do::<Compare>(&with, cx)) else {
