@@ -31,6 +31,7 @@ impl Database {
                     AND m.at > now() - interval '24 hours' AND m.state <> 'failed' \
                     AND NOT EXISTS (SELECT 1 FROM whatsapp.messages i \
                                      WHERE i.chat = m.chat AND i.from_customer \
+                                       AND i.kind NOT IN ('system', 'group_news') \
                                        AND i.at <= m.at AND i.at > m.at - interval '24 hours')",
             )
             .bind(&who)
