@@ -1,4 +1,4 @@
-//! The people of one list: searched, in pages, and ticked by hand.
+//! The people of one list: searched, narrowed by filters, in pages, and ticked by hand.
 
 use std::rc::Rc;
 
@@ -8,25 +8,29 @@ use blank_protocol::{
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, IntoElement, Render,
-    Subscription, Task, Window, div, prelude::*, px,
+    SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::{
     AudienceFor,
+    filters::{filters_offered, values_in_words},
     rows::{cells, table_columns},
 };
 use crate::whatsapp::{
     Frame,
     campaign_form::{
-        chosen::{Chosen, Ticks},
+        chosen::{Chosen, Narrowed, Ticks},
         columns::Columns,
         people_words::left_out,
     },
     parts::{
-        FindEvent, FindField, Pages, PagesEvent, Table, TableEvent, Tick, amount::count, ask,
-        list_count,
+        FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent, Table, TableEvent, Tick,
+        amount::count, ask, list_count,
     },
 };
+
+/// The most values a filter offers.
+const MOST_VALUES: u32 = 100;
 
 /// The people of one list, as the window shows them.
 pub struct People {
@@ -36,6 +40,7 @@ pub struct People {
     pub(super) columns: Rc<Columns>,
     pub(super) ticks: Ticks,
     pub(super) find: Entity<FindField>,
+    filters: Entity<FilterRow>,
     pages: Entity<Pages>,
     pub(super) table: Entity<Table>,
     /// The people of the page shown, also the ones who can't get it.
@@ -45,6 +50,7 @@ pub struct People {
     /// The page that is being read is shown from its top.
     from_top: bool,
     reading: Option<Task<()>>,
+    values_read: Option<Task<()>>,
     _heard: Vec<Subscription>,
 }
 
@@ -57,6 +63,7 @@ impl People {
         cx: &mut Context<Self>,
     ) -> Self {
         let find = cx.new(|cx| FindField::new("Search people", window, cx).width(214.0));
+        let filters = cx.new(|cx| FilterRow::new(Vec::new(), cx));
         let pages = cx.new(|cx| Pages::new(window, cx).right(16.0));
         let (cells_of, ticks_of) = (cx.weak_entity(), cx.weak_entity());
         let table = cx.new(|cx| {
@@ -78,6 +85,10 @@ impl People {
                     this.search(cx);
                 }
             }),
+            cx.subscribe(&filters, |this, _, event, cx| match event {
+                FilterEvent::Opened(key) => this.read_values(key, cx),
+                FilterEvent::Changed => this.search(cx),
+            }),
             cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.read(true, cx)),
             cx.subscribe(&table, |this, _, event, cx| match event {
                 TableEvent::Ticked(row) => this.tick_row(*row, cx),
@@ -93,18 +104,24 @@ impl People {
             columns: Rc::default(),
             ticks: Ticks::default(),
             find,
+            filters,
             pages,
             table,
             rows: Vec::new(),
             reach: None,
             from_top: true,
             reading: None,
+            values_read: None,
             _heard: heard,
         };
         match chosen {
             Some(chosen) => {
                 this.ticks = chosen.ticks;
+                let narrowed = chosen.narrowed.into_iter();
+                let picked = narrowed.map(|one| (one.column, one.picked)).collect();
                 this.show_columns(chosen.columns, cx);
+                let filters = &this.filters;
+                filters.update(cx, |filters, cx| filters.set_all(picked, cx));
                 this.read(true, cx);
             }
             None => this.read_list(cx),
@@ -143,10 +160,15 @@ impl People {
         }));
     }
 
-    /// The table follows the columns of the list. The rows come later.
+    /// The filters and the table follow the columns of the list. The rows come later.
     fn show_columns(&mut self, columns: Rc<Columns>, cx: &mut Context<Self>) {
         self.rows.clear();
         self.reach = None;
+        let offered = filters_offered(&columns);
+        self.filters.update(cx, |filters, cx| {
+            filters.set_all(Vec::new(), cx);
+            filters.set_filters(offered, cx);
+        });
         let titles = table_columns(&columns);
         self.table.update(cx, |table, cx| {
             table.set_columns(titles, cx);
@@ -166,7 +188,7 @@ impl People {
         let words = self.find.read(cx).words(cx).to_string();
         let page = self.pages.read(cx);
         let page = (page.offset(), page.limit());
-        let chosen = self.now();
+        let chosen = self.now(cx);
         let asked = AudienceOf {
             all_keys: !words.is_empty(),
             search: Some(words).filter(|words| !words.is_empty()),
@@ -190,22 +212,58 @@ impl People {
         self.show_ticks(cx);
     }
 
+    /// Reads the values that the filter over the column `key` offers.
+    fn read_values(&mut self, key: &SharedString, cx: &mut Context<Self>) {
+        let mut columns = self.columns.all.iter();
+        let kind = columns.find(|column| column.name == key.as_ref());
+        let kind = kind.map(|column| column.kind).unwrap_or_default();
+        let values = self.frame.store().and_then(|store| {
+            let store = store.read(cx);
+            store.values(&self.list.list, key, None, MOST_VALUES, cx)
+        });
+        let key = key.clone();
+        self.values_read = values.map(|values| {
+            cx.spawn(async move |this, cx| {
+                let Ok(values) = values.await else {
+                    tracing::warn!("the values of a filter could not be read");
+                    return;
+                };
+                this.update(cx, |this, cx| {
+                    let filters = &this.filters;
+                    let values = values_in_words(values, kind);
+                    filters.update(cx, |filters, cx| filters.set_values(&key, values, cx));
+                })
+                .ok();
+            })
+        });
+    }
+
     /// The people as they are chosen now.
-    fn now(&self) -> Chosen {
+    fn now(&self, cx: &App) -> Chosen {
+        let filters = self.filters.read(cx).all_picked();
+        let narrowed = filters.map(|(key, picked)| {
+            let mut columns = self.columns.all.iter();
+            let column = columns.find(|column| column.name == key.as_ref());
+            Narrowed {
+                column: key.clone(),
+                title: column.map_or_else(|| key.clone(), |column| column.title.clone()),
+                picked: picked.clone(),
+            }
+        });
         Chosen {
             list: self.list.list.clone(),
             name: self.list.name.clone().into(),
             columns: self.columns.clone(),
-            narrowed: Vec::new(),
+            narrowed: narrowed.collect(),
             ticks: self.ticks.clone(),
             from: None,
         }
     }
 
     /// The people to take, when there is somebody.
-    pub fn chosen(&self) -> Option<Chosen> {
+    pub fn chosen(&self, cx: &App) -> Option<Chosen> {
         let (number, _) = self.summary()?;
-        (number > 0).then(|| self.now())
+        (number > 0).then(|| self.now(cx))
     }
 
     /// How many get it, and why others don't.
@@ -226,7 +284,7 @@ impl People {
         row.map_or_else(Vec::new, |row| cells(row, &self.columns, search, cx))
     }
 
-    /// The line over the people: the search field, and how many are found.
+    /// The line over the people: the search field, the filters, and how many are found.
     fn bar(&self, cx: &App) -> Div {
         // The line with the pages says it too.
         let pages = self.pages.read(cx).is_shown();
@@ -244,6 +302,7 @@ impl People {
             .pl(px(16.0))
             .pr(px(20.0))
             .child(self.find.clone())
+            .child(self.filters.clone())
             .children(found)
     }
 }
