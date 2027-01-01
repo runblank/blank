@@ -2,12 +2,13 @@
 //! Meta. They never go through the workspace's server, which only passes on how each side can
 //! be reached.
 
-pub mod clean;
+mod call;
+mod clean;
 pub mod connection;
 pub mod incoming;
 mod line;
 mod link;
-pub mod outgoing;
+mod outgoing;
 mod player;
 mod speaker;
 mod stretch;
@@ -15,6 +16,7 @@ mod tone;
 
 use std::sync::{Mutex, MutexGuard};
 
+pub use call::{Call, Event, Problem};
 pub use player::Player;
 pub use tone::Ringing;
 

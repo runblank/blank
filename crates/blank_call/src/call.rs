@@ -1,0 +1,237 @@
+//! One call on this computer, from opening the microphone to hanging up.
+
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use blank_mic::Mic;
+
+use crate::{
+    BLOCK, Block, RATE,
+    clean::Cleaner,
+    connection::{Connection, Told},
+    incoming::Incoming,
+    lock,
+    outgoing::Outgoing,
+    speaker::Speaker,
+};
+
+/// How long to wait for the microphone before silence is sent in its place. Without anything
+/// for 30 seconds WhatsApp hangs up.
+const QUIET: Duration = Duration::from_millis(100);
+
+/// What a call tells. It comes from other threads, so hand it over and return.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// The microphone is open. Now the call can be taken with [`Call::take`].
+    Ready,
+    /// What this computer says of its sound, for Meta: its answer to the offer of a call that
+    /// was taken.
+    Ours(String),
+    /// This computer and Meta are connected. Nobody hears this person before [`Call::speak`].
+    Connected,
+    /// What is wrong now, or nothing any more.
+    Problem(Option<Problem>),
+}
+
+/// What can go wrong with the sound of a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// The person or the computer doesn't let Blank use the microphone.
+    Refused,
+    /// There is no microphone.
+    NoMicrophone,
+    /// There is no loudspeaker. One that is plugged in is used.
+    NoLoudspeaker,
+    /// There is no connection with Meta, or not any more. The call is over.
+    Lost,
+}
+
+/// The sound of one call. Dropping it hangs up.
+pub struct Call {
+    shared: Arc<Shared>,
+    _speaker: Speaker,
+}
+
+struct Shared {
+    tell: Box<dyn Fn(Event) + Send + Sync>,
+    cleaner: Cleaner,
+    incoming: Mutex<Option<Incoming>>,
+    connection: Mutex<Option<Connection>>,
+    over: AtomicBool,
+    speaks: AtomicBool,
+    /// The microphone or the loudspeaker went away.
+    no_microphone: AtomicBool,
+    no_loudspeaker: AtomicBool,
+}
+
+impl Call {
+    /// Opens the microphone and the loudspeaker, and asks the person for the microphone when
+    /// the computer wants that. Returns at once; [`Event::Ready`] says when a call can begin,
+    /// and a [`Problem`] before it that none can.
+    pub fn open(tell: impl Fn(Event) + Send + Sync + 'static) -> Self {
+        let shared = Arc::new(Shared {
+            tell: Box::new(tell),
+            cleaner: Cleaner::default(),
+            incoming: Mutex::new(Incoming::new(Instant::now())),
+            connection: Mutex::new(None),
+            over: AtomicBool::new(false),
+            speaks: AtomicBool::new(false),
+            no_microphone: AtomicBool::new(false),
+            no_loudspeaker: AtomicBool::new(false),
+        });
+        let heard = shared.clone();
+        let thread = thread::Builder::new().name("call microphone".into());
+        if let Err(error) = thread.spawn(move || heard.keep_listening()) {
+            tracing::warn!(%error, "the microphone could not be started");
+        }
+        let (plays, told) = (shared.clone(), shared.clone());
+        let fill = move |block: &mut Block| plays.play(block);
+        let speaker = Speaker::start(fill, move |works| {
+            told.no_loudspeaker.store(!works, Ordering::Relaxed);
+            told.tell_what_is_missing();
+        });
+        Self {
+            shared,
+            _speaker: speaker,
+        }
+    }
+
+    /// Takes a call with Meta's offer. Its answer comes as [`Event::Ours`].
+    pub fn take(&self, offer: String) {
+        let shared = self.shared.clone();
+        let told = move |told| shared.told(told);
+        *lock(&self.shared.connection) = Some(Connection::open(Some(offer), told));
+    }
+
+    /// Lets the other person hear this one. Not before the call is taken on both sides, because
+    /// WhatsApp counts a call as taken with the first sound.
+    pub fn speak(&self) {
+        self.shared.speaks.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        self.shared.over.store(true, Ordering::Relaxed);
+        lock(&self.shared.connection).take();
+    }
+}
+
+impl Shared {
+    fn told(&self, told: Told) {
+        // Nothing is heard of a call after it was hung up.
+        if self.over.load(Ordering::Relaxed) {
+            return;
+        }
+        match told {
+            Told::Ours(ours) => (self.tell)(Event::Ours(ours)),
+            Told::Connected => (self.tell)(Event::Connected),
+            Told::Lost => (self.tell)(Event::Problem(Some(Problem::Lost))),
+            Told::Heard(packet) => {
+                if let Some(incoming) = &mut *lock(&self.incoming) {
+                    incoming.take(packet, Instant::now());
+                }
+            }
+        }
+    }
+
+    /// Tells which device is missing in the call. Without a microphone nobody hears this person,
+    /// so that comes first.
+    fn tell_what_is_missing(&self) {
+        let missing = [
+            (&self.no_microphone, Problem::NoMicrophone),
+            (&self.no_loudspeaker, Problem::NoLoudspeaker),
+        ];
+        let missing = missing
+            .iter()
+            .find(|(gone, _)| gone.load(Ordering::Relaxed));
+        (self.tell)(Event::Problem(missing.map(|(_, problem)| *problem)));
+    }
+
+    /// What the loudspeaker plays next.
+    fn play(&self, block: &mut Block) {
+        block.fill(0.0);
+        if let Some(incoming) = &mut *lock(&self.incoming) {
+            incoming.fill(block, Instant::now());
+        }
+        self.cleaner.plays(block);
+    }
+
+    /// Listens to this person until the call is over.
+    fn keep_listening(&self) {
+        let Some(mut outgoing) = Outgoing::new() else {
+            (self.tell)(Event::Problem(Some(Problem::NoMicrophone)));
+            return;
+        };
+        let (tell, told) = mpsc::channel();
+        let _mic = Mic::start_at(RATE, BLOCK, move |event| {
+            tell.send(event).ok();
+        });
+        let ready = || (self.tell)(Event::Ready);
+        if let Some(why) = self.listen(&told, &mut outgoing, ready) {
+            (self.tell)(Event::Problem(Some(why)));
+        }
+    }
+
+    /// Hands on what one microphone hears, and calls `hears` with the first sound of it. Gives
+    /// why it ended, or nothing when the call is over.
+    fn listen(
+        &self,
+        told: &Receiver<blank_mic::Event>,
+        outgoing: &mut Outgoing,
+        hears: impl FnOnce(),
+    ) -> Option<Problem> {
+        let mut hears = Some(hears);
+        while !self.over.load(Ordering::Relaxed) {
+            match told.recv_timeout(QUIET) {
+                Ok(blank_mic::Event::Sound(sound)) => {
+                    if let Some(hears) = hears.take() {
+                        hears();
+                    }
+                    if let Ok(mut block) = Block::try_from(sound.samples.as_slice()) {
+                        self.hear(&mut block, outgoing);
+                    }
+                }
+                Ok(blank_mic::Event::Problem(problem)) => {
+                    return Some(match problem {
+                        blank_mic::Problem::Refused => Problem::Refused,
+                        _ => Problem::NoMicrophone,
+                    });
+                }
+                Err(RecvTimeoutError::Timeout) => self.send_silence(outgoing),
+                Err(RecvTimeoutError::Disconnected) => return Some(Problem::NoMicrophone),
+            }
+        }
+        None
+    }
+
+    /// Takes 10 ms of what the microphone heard.
+    fn hear(&self, block: &mut Block, outgoing: &mut Outgoing) {
+        self.cleaner.clean(block);
+        self.say(block, outgoing);
+    }
+
+    fn say(&self, block: &Block, outgoing: &mut Outgoing) {
+        if !self.speaks.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some((voice, time)) = outgoing.pack(block, Instant::now())
+            && let Some(connection) = &*lock(&self.connection)
+        {
+            connection.say(voice, time);
+        }
+    }
+
+    fn send_silence(&self, outgoing: &mut Outgoing) {
+        for _ in 0..2 {
+            self.say(&[0.0; BLOCK], outgoing);
+        }
+    }
+}
