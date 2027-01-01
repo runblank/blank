@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::{Left, Why, number, reports};
 use crate::{
     shared::Shared,
-    whatsapp::{campaigns::chosen_by_meta, catalog, flows::answers, look, news},
+    whatsapp::{campaigns::chosen_by_meta, catalog, flows::answers, look, news, send},
 };
 
 /// How many things are taken in with one change of the database.
@@ -173,11 +173,13 @@ async fn follow(shared: &Arc<Shared>, db: &Database, taken: WhatsAppTaken) -> Op
         WhatsAppTaken::Changed(chat) => news::changed(shared, &chats, Some(&chat)),
         WhatsAppTaken::Voicemail => shared.whatsapp.files.notify_one(),
         WhatsAppTaken::Moved(message) => {
+            let learned = send::learn_later(shared, db, &message).await;
             news::changed(shared, &chats, Some(&message.chat));
             if message.campaign.is_some() {
                 news::changed(shared, &[Part::Campaigns], None);
                 shared.whatsapp.campaigns.wake();
             }
+            return learned.is_err().then_some(Why::Failed);
         }
         WhatsAppTaken::TakenBack(chat, file) => {
             news::changed(shared, &chats, Some(&chat));

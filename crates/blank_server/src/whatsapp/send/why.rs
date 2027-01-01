@@ -1,6 +1,8 @@
 //! Why a message didn't get through, in the words that stand under it, and from when it may
 //! be sent once more.
 
+use std::sync::Arc;
+
 use blank_db::{
     Database, WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppNumber, WhatsAppTemplate,
 };
@@ -11,6 +13,7 @@ use blank_whatsapp::{
 };
 
 use super::person::line;
+use crate::{shared::Shared, whatsapp::account::paying};
 
 /// How many replies a month Meta sends for nothing.
 const FREE_REPLIES: u64 = 1_000;
@@ -26,17 +29,49 @@ pub(in crate::whatsapp) struct Why {
     pub(in crate::whatsapp) again_at: Option<i64>,
 }
 
-/// Meta's number for a Marketing template to somebody who stopped offers.
+/// Meta's number for a Marketing template to somebody who stopped offers, and for a message
+/// that was not sent because Meta isn't paid.
 const OFFERS_STOPPED: i64 = 131_050;
+const NOT_PAID: i64 = 131_042;
 
-/// Keeps what a failure tells about a person: Meta says only like this that they stopped
-/// offers.
-pub(in crate::whatsapp) async fn learn(db: &Database, chat: &str, number: i64, at: i64) {
+/// Keeps what a failure tells about a person or about the business: Meta says only like this
+/// that they stopped offers, and that it isn't paid.
+pub(in crate::whatsapp) async fn learn(
+    shared: &Arc<Shared>,
+    db: &Database,
+    message: &WhatsAppMessage,
+    number: i64,
+    at: i64,
+) {
     if number == OFFERS_STOPPED
-        && let Err(error) = stopped(db, chat, at).await
+        && let Err(error) = stopped(db, &message.chat, at).await
     {
         tracing::warn!(reason = %format!("{error:#}"), "a stop of offers was not kept");
     }
+    if number == NOT_PAID {
+        paying::refused(shared, message.template.is_none()).await;
+    }
+}
+
+/// Learns from a message that Meta took at first and didn't deliver, and puts the better words
+/// under it.
+pub(in crate::whatsapp) async fn learn_later(
+    shared: &Arc<Shared>,
+    db: &Database,
+    message: &WhatsAppMessage,
+) -> anyhow::Result<()> {
+    let not_paid = i32::try_from(NOT_PAID).ok();
+    if message.state.as_deref() != Some("failed") || message.error != not_paid {
+        return Ok(());
+    }
+    let at = message.failed_at.unwrap_or(message.at);
+    learn(shared, db, message, NOT_PAID, at).await;
+    let Some(words) = why(db, message, NOT_PAID, at).await.words else {
+        return Ok(());
+    };
+    let change = move |row: &mut WhatsAppMessage| row.why = Some(words);
+    let changed = db.change_whatsapp_row(WhatsAppBy::Blank, &[&message.id], change);
+    changed.await.map(drop)
 }
 
 async fn stopped(db: &Database, chat: &str, at: i64) -> anyhow::Result<()> {
@@ -86,9 +121,12 @@ async fn looked_up(
     let refusal = match reason {
         NotDelivered::NoMoney => {
             let account = db.whatsapp_account(by).await?;
-            match account.and_then(|account| account.pays_by).as_deref() {
-                Some("money added") => business::money_used_up(),
-                None if message.template.is_none() => {
+            let failed_at = account.as_ref().and_then(|account| account.card_failed_at);
+            let pays_by = account.and_then(|account| account.pays_by);
+            match (failed_at, pays_by.as_deref()) {
+                (Some(at), _) => business::card_failed(at, &clock),
+                (None, Some("money added")) => business::money_used_up(),
+                (None, None) if message.template.is_none() => {
                     business::card_needed(FREE_REPLIES, at, &clock)
                 }
                 _ => business::no_way_to_pay(),

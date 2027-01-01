@@ -49,7 +49,7 @@ pub(super) use to_call::ask_to_call;
 pub(super) use typing::{Typing, typing};
 pub(super) use values::look_up;
 pub(super) use whom::{name_in_lists, which_number};
-pub(super) use why::{Why, learn, why};
+pub(super) use why::{Why, learn, learn_later, why};
 
 /// Meta's number for an offer whose template it is still making ready.
 const NOT_READY: i64 = 134_101;
@@ -142,7 +142,7 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
     let now = unix_secs() as i64;
     let why = match &said {
         Err(MetaError::No(no)) => {
-            learn(&db, &going.chat.id, no.number, now).await;
+            learn(shared, &db, &going.message, no.number, now).await;
             Some(why(&db, &going.message, no.number, now).await)
         }
         _ => None,

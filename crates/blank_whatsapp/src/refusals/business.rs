@@ -61,6 +61,15 @@ pub fn card_needed(free: u64, month: i64, clock: &Clock) -> Refusal {
     .next("ask_person with add card")
 }
 
+/// The card at Meta could not be charged.
+pub fn card_failed(at: i64, clock: &Clock) -> Refusal {
+    let at = clock.date(at);
+    Refusal::new(format!(
+        "Meta couldn't charge your card on {at}. You can't send anything until you pay."
+    ))
+    .next("ask_person with add card")
+}
+
 pub fn no_way_to_pay() -> Refusal {
     Refusal::new("Meta has no payment method for you. Add one at Meta.")
         .next("ask_person with add card")
