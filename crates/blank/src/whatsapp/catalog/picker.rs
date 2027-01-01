@@ -230,6 +230,12 @@ impl ProductPicker {
                 cx.stop_propagation();
                 return;
             }
+            // The search line keeps the key for itself once something is typed.
+            "enter" => {
+                self.take_lit(cx);
+                cx.stop_propagation();
+                return;
+            }
             "down" => now.map_or(0, |now| (now + 1).min(last)),
             "up" => now.map_or(last, |now| now.saturating_sub(1)),
             _ => return,
