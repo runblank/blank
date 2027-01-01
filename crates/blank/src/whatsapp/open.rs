@@ -13,10 +13,9 @@ use super::{
 /// Makes the view of a place.
 pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPlace> {
     match place {
-        Place::Chats { chat } => {
-            Rc::new(cx.new(|cx| chats::ChatsView::new(chat.clone(), frame, cx)))
+        Place::Chats { .. } | Place::ChatWith(_) => {
+            Rc::new(cx.new(|cx| chats::ChatsView::new(place.clone(), frame, cx)))
         }
-        Place::ChatWith(_) => Rc::new(cx.new(|cx| chats::ChatsView::new(None, frame, cx))),
         Place::Missed { campaign, why } => Rc::new(
             cx.new(|cx| chats::missed::MissedView::new(campaign.clone(), why.clone(), frame, cx)),
         ),
