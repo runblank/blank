@@ -7,7 +7,8 @@ use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     call,
     whatsapp::{
-        Chat, ChatOf, InChat, Line, ListOf, MessagePage, MessagesOf, Part, Place, WhatsAppNews,
+        Chat, ChatOf, Group, GroupOf, InChat, Line, ListOf, MessagePage, MessagesOf, Part, Place,
+        WhatsAppNews,
     },
 };
 use blank_ui::{Toast, ToastHolder, ToastTone};
@@ -22,6 +23,7 @@ use gpui::{
 use super::{
     Bottom, ChatEvent, ChatItem, ChatView, Head, Quoted,
     files::{FileEvent, Files},
+    in_group::group_head,
     in_short::in_short,
     permission::answer_template,
     shop::ShopHere,
@@ -85,6 +87,10 @@ pub struct OpenChat {
     pub(super) frame: Frame,
     who: Option<Who>,
     pub(super) chat: Option<Chat>,
+    /// The group, when it is the chat of one.
+    pub(super) group: Option<Group>,
+    /// Something stands at the right of the chat.
+    pub(super) has_side: bool,
     view: Entity<ChatView>,
     call: Entity<CallButton>,
     files: Entity<Files>,
@@ -166,6 +172,8 @@ impl OpenChat {
             frame,
             who: None,
             chat: None,
+            group: None,
+            has_side: false,
             view,
             call,
             files,
@@ -198,6 +206,7 @@ impl OpenChat {
         }
         self.who = Some(who);
         self.chat = None;
+        self.group = None;
         self.oldest = None;
         self.reading = None;
         self.reading_older = None;
@@ -218,7 +227,7 @@ impl OpenChat {
         if news.parts.contains(&Part::Catalog) {
             self.shop.update(cx, ShopHere::read_again);
         }
-        let parts = [Part::Chats, Part::Messages];
+        let parts = [Part::Chats, Part::Messages, Part::Groups];
         if about_it && news.parts.iter().any(|part| parts.contains(part)) {
             self.read(cx);
         }
@@ -230,6 +239,11 @@ impl OpenChat {
             self.in_sight = in_sight;
             cx.notify();
         }
+    }
+
+    /// Whether something stands at the right of the chat.
+    pub fn set_side(&mut self, has_side: bool) {
+        self.has_side = has_side;
     }
 
     /// Whether the messages can still be scrolled this way.
@@ -279,9 +293,23 @@ impl OpenChat {
                 Some(lines) => lines.await.ok(),
                 None => None,
             };
+            let in_group = chat.as_ref().ok().and_then(Option::as_ref);
+            let in_group = in_group.filter(|chat| chat.is_group);
+            let id = in_group.map(|chat| chat.id.clone());
+            let asked = this.update(cx, |this, cx| {
+                let store = this.frame.store()?.read(cx);
+                store.whatsapp_ask::<call::WhatsAppGroup>(GroupOf { id: id? }, cx)
+            });
+            let group = match asked.ok().flatten() {
+                Some(asked) => asked.await.ok().flatten(),
+                None => None,
+            };
             this.update(cx, |this, cx| {
                 this.reading = None;
                 if let Ok(chat) = chat {
+                    if group.is_some() {
+                        this.group = group;
+                    }
                     this.take(chat, lines, cx);
                 }
                 if std::mem::take(&mut this.stale) {
@@ -491,6 +519,9 @@ impl OpenChat {
                     head.can_call = false;
                     head.has_menu = false;
                 }
+                if let Some(group) = &self.group {
+                    head = group_head(head, group);
+                }
                 (head, chat.can_write_until, shown::lock(chat))
             }
             (None, Some(Who::With(new))) => (self.new_head(new, cx), None, None),
@@ -571,6 +602,8 @@ impl OpenChat {
         match event.clone() {
             ChatEvent::Older => self.read_older(cx),
             ChatEvent::CallBack => self.call.update(cx, CallButton::call_back),
+            ChatEvent::GroupInfo => self.press_info(cx),
+            ChatEvent::GroupAsked => self.show_info(cx),
             ChatEvent::Block => self.change_person(PersonAction::Block, cx),
             ChatEvent::Unblock => self.change_person(PersonAction::Unblock, cx),
             ChatEvent::Unlock => {

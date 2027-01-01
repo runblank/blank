@@ -274,6 +274,10 @@ impl PlaceView for ChatsView {
 
     fn beside(&mut self, side: Option<&Place>, cx: &mut Context<Self>) {
         self.has_side = side.is_some();
+        if let Some(parts) = &self.parts {
+            let has_side = self.has_side;
+            parts.open.update(cx, |open, _| open.set_side(has_side));
+        }
         cx.notify();
     }
 

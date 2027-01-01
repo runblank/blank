@@ -202,6 +202,7 @@ pub fn head(chat: &server::Chat, can_call: bool, now: i64) -> Head {
         phone,
         number: chat.number.clone().into(),
         can_call: can_call && !chat.is_group,
+        group: None,
         has_menu: !chat.is_group,
         blocked: chat.blocked_at.is_some(),
         wrote_lately: chat.customer_wrote_at.is_some_and(|at| now - at < DAY),

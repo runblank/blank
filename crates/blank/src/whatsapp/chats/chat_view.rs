@@ -8,8 +8,8 @@ use blank_ui::Button;
 use blank_whatsapp::{Contact, Content, FileRef, FlowAnswers};
 use gpui::{
     AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight,
-    ImageSource, IntoElement, ListAlignment, ListState, MouseDownEvent, Pixels, Point, Render,
-    SharedString, Subscription, Window, div, list, prelude::*, px,
+    IntoElement, ListAlignment, ListState, MouseDownEvent, Pixels, Point, Render, SharedString,
+    Subscription, Window, div, list, prelude::*, px,
 };
 
 use super::{
@@ -30,7 +30,7 @@ use crate::{
     cloud_file::now_secs,
     whatsapp::{
         call::button::CallButton,
-        parts::{When, popup_frame, pressed_at},
+        parts::{Pictures, When, popup_frame, pressed_at},
     },
 };
 
@@ -46,6 +46,10 @@ pub enum ChatEvent {
     Older,
     Block,
     Unblock,
+    /// Show who is in the group, or hide it again.
+    GroupInfo,
+    /// Show who wants to join the group.
+    GroupAsked,
     /// The button of the box that says why nothing can be written.
     Unlock,
     /// Send this message again.
@@ -86,8 +90,6 @@ pub enum Bottom {
     Lock(Lock),
 }
 
-type Pictures = Rc<dyn Fn(&FileRef, &App) -> Option<ImageSource>>;
-
 /// One open chat.
 pub struct ChatView {
     head: Entity<ChatHead>,
@@ -125,11 +127,13 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let head = cx.new(|cx| ChatHead::new(call, window, cx));
+        let head = cx.new(|cx| ChatHead::new(pictures.clone(), call, window, cx));
         let heard = cx.subscribe(&head, |_, _, event, cx| {
             cx.emit(match event {
                 HeadEvent::Block => ChatEvent::Block,
                 HeadEvent::Unblock => ChatEvent::Unblock,
+                HeadEvent::Info => ChatEvent::GroupInfo,
+                HeadEvent::Asked => ChatEvent::GroupAsked,
             });
         });
         Self {

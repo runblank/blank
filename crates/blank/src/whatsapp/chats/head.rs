@@ -2,6 +2,7 @@
 
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, icons};
+use blank_whatsapp::FileRef;
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, HighlightStyle, IntoElement,
     MouseDownEvent, Pixels, Point, Render, SharedString, StyledText, Subscription, Window, div,
@@ -10,7 +11,10 @@ use gpui::{
 
 use crate::whatsapp::{
     call::button::CallButton,
-    parts::{Menu, MenuChoice, MenuEvent, MenuLine, popup_under, popup_words, pressed_at},
+    groups::group_picture,
+    parts::{
+        Menu, MenuChoice, MenuEvent, MenuLine, Pictures, popup_under, popup_words, pressed_at,
+    },
 };
 
 const BLOCK: &str = "block";
@@ -20,7 +24,7 @@ const UNBLOCK: &str = "unblock";
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Head {
     pub name: SharedString,
-    /// The phone number, or the username when they don't show it.
+    /// The phone number, or the username when they don't show it. For a group its people.
     pub phone: SharedString,
     /// The number of the business the chat is on.
     pub number: SharedString,
@@ -33,6 +37,15 @@ pub struct Head {
     pub wrote_lately: bool,
     /// They have written at some time.
     pub wrote_ever: bool,
+    pub group: Option<GroupHead>,
+}
+
+/// What stands at the top of a group's chat and of no other.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GroupHead {
+    pub photo: Option<FileRef>,
+    /// How many want to join and can be let in.
+    pub asked: u32,
 }
 
 /// What somebody asked for at the top of a chat.
@@ -40,12 +53,17 @@ pub struct Head {
 pub enum HeadEvent {
     Block,
     Unblock,
+    /// Show who is in the group, or hide it again.
+    Info,
+    /// Show who wants to join the group.
+    Asked,
 }
 
 /// The top of a chat.
 pub struct ChatHead {
     head: Head,
     call: Entity<CallButton>,
+    pictures: Pictures,
     menu: Entity<Menu>,
     /// The question before a block is open.
     asks: bool,
@@ -57,7 +75,12 @@ pub struct ChatHead {
 impl EventEmitter<HeadEvent> for ChatHead {}
 
 impl ChatHead {
-    pub fn new(call: Entity<CallButton>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        pictures: Pictures,
+        call: Entity<CallButton>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let menu = cx.new(|cx| Menu::new(28.0, window, cx));
         let taken = cx.subscribe(&menu, |this, _, event, cx| {
             let MenuEvent::Taken(key) = event;
@@ -71,6 +94,7 @@ impl ChatHead {
         Self {
             head: Head::default(),
             call,
+            pictures,
             menu,
             asks: false,
             closed_by: None,
@@ -160,6 +184,17 @@ impl Render for ChatHead {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let question = self.asks.then(|| popup_under(28.0, self.question(cx)));
+        let group = self.head.group.clone();
+        let asked = group.as_ref().map_or(0, |group| group.asked);
+        let photo = group.as_ref().map(|group| {
+            let photo = group.photo.as_ref();
+            group_picture(
+                photo.and_then(|photo| (self.pictures)(photo, cx)),
+                32.0,
+                16.0,
+                cx,
+            )
+        });
         div()
             .flex()
             .flex_none()
@@ -170,6 +205,7 @@ impl Render for ChatHead {
             .pr(px(14.0))
             .border_b_1()
             .border_color(colors.line)
+            .children(photo)
             .child(
                 div()
                     .flex_1()
@@ -206,6 +242,25 @@ impl Render for ChatHead {
                         )
                         .child(self.menu.clone())
                         .children(question),
+                )
+            })
+            .when(asked > 0, |this| {
+                let words = match asked {
+                    1 => "1 wants to join".to_string(),
+                    asked => format!("{asked} want to join"),
+                };
+                this.child(
+                    Button::new("asked", words)
+                        .plain()
+                        .waiting()
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(HeadEvent::Asked))),
+                )
+            })
+            .when(group.is_some(), |this| {
+                this.child(
+                    Button::new("group-info", "Group info")
+                        .plain()
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(HeadEvent::Info))),
                 )
             })
     }
