@@ -24,7 +24,7 @@ use blank_ui::{Button, TextInput};
 use blank_whatsapp::{Content, Flow, FlowScreen, Refusal, rules::flow as rules};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Render,
-    Subscription, Window, div, prelude::*, px,
+    ScrollHandle, Subscription, Window, div, prelude::*, px,
 };
 
 use self::{
@@ -75,7 +75,7 @@ pub struct FlowForm {
     mistakes: Mistakes,
     /// What only warns. It shows at once.
     warned: Vec<Refusal>,
-    /// What didn't work and belongs to no field.
+    /// What stood in the way of publishing it, when that belongs to no field.
     refused: Vec<Refusal>,
     finishing: Option<Finishing>,
     /// The fields drawn so far, by what the rules call them.
@@ -84,6 +84,7 @@ pub struct FlowForm {
     dragged: Option<Dragged>,
     /// What holds the keyboard while a part is moved with the keys.
     handles: Vec<FocusHandle>,
+    scroll: ScrollHandle,
     /// Where the fields and the parts stand in the window, by what the rules call them.
     places: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     _heard: Vec<Subscription>,
@@ -130,6 +131,7 @@ impl FlowForm {
             menus: HashMap::new(),
             dragged: None,
             handles: Vec::new(),
+            scroll: ScrollHandle::new(),
             places: Rc::default(),
             _heard: heard
                 .into_iter()
@@ -244,11 +246,15 @@ impl FlowForm {
 impl PlaceView for FlowForm {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let busy = self.finishing.is_some();
+        let publishing = self.finishing.as_ref().is_some_and(|doing| doing.publish);
         let save = Button::new("save-flow", "Save draft")
             .quiet()
-            .working(busy)
-            .on_click(cx.listener(|this, _, _, cx| this.finish(cx)));
-        vec![save.into_any_element()]
+            .working(busy && !publishing)
+            .on_click(cx.listener(|this, _, _, cx| this.finish(false, cx)));
+        let publish = Button::new("publish-flow", "Publish")
+            .working(publishing)
+            .on_click(cx.listener(|this, _, _, cx| this.publish(cx)));
+        vec![save.into_any_element(), publish.into_any_element()]
     }
 
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
@@ -279,6 +285,7 @@ impl Render for FlowForm {
         self.takes_drags(form, cx)
             .child(
                 form_page()
+                    .track_scroll(&self.scroll)
                     .children(self.notices())
                     .child(about)
                     .child(screens),
