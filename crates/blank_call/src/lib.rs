@@ -2,9 +2,12 @@
 //! Meta. They never go through the workspace's server, which only passes on how each side can
 //! be reached.
 
-pub mod speaker;
+mod speaker;
+mod tone;
 
 use std::sync::{Mutex, MutexGuard};
+
+pub use tone::Ringing;
 
 /// How many samples a second everything in here has.
 const RATE: u32 = 48_000;
