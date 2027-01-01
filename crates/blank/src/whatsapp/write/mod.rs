@@ -1,6 +1,7 @@
 //! Writing in a chat: the box, and each kind of message with a window of its own.
 
 pub mod choose_template;
+pub mod fields;
 pub mod say;
 pub mod send;
 pub mod to_whom;
