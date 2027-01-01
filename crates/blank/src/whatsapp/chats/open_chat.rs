@@ -420,8 +420,11 @@ impl OpenChat {
             Some(Who::With(new)) => Some(new.clone()),
             _ => None,
         };
-        self.write
-            .update(cx, |write, cx| write.set_chat(chat, new, cx));
+        let group = self.group.clone();
+        self.write.update(cx, |write, cx| {
+            write.set_group(group, cx);
+            write.set_chat(chat, new, cx);
+        });
     }
 
     /// What the lines of a page show. A call stands there once it is over.

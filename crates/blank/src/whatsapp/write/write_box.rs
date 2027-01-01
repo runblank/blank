@@ -8,7 +8,7 @@ use std::{
 
 use blank_protocol::{
     call,
-    whatsapp::{Chat, InChat, Number},
+    whatsapp::{Chat, Group, InChat, Number},
 };
 use blank_ui::{LongTextInput, LongTextInputEvent};
 use blank_whatsapp::{
@@ -53,6 +53,8 @@ pub struct WriteBox {
     pub(super) frame: Frame,
     /// The open chat, once it was read.
     pub(super) chat: Option<Chat>,
+    /// The group, when it is the chat of one.
+    pub(super) group: Option<Group>,
     /// Who to write to when there is no chat with them yet.
     pub(super) new: Option<Somebody>,
     /// The field for the words. It is made with the first picture of the box.
@@ -91,6 +93,7 @@ impl WriteBox {
         Self {
             frame,
             chat: None,
+            group: None,
             new: None,
             words: None,
             beside: Beside::default(),
@@ -146,6 +149,12 @@ impl WriteBox {
             self.typing_told = None;
         }
         self.show_draft(cx);
+        cx.notify();
+    }
+
+    /// Takes the group whose chat is open.
+    pub fn set_group(&mut self, group: Option<Group>, cx: &mut Context<Self>) {
+        self.group = group;
         cx.notify();
     }
 

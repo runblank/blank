@@ -1,12 +1,13 @@
 //! How the box under a chat looks.
 
+use blank_protocol::whatsapp::Group;
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, TextStyles, icons,
     long_text::Paste,
     sizes::{CONTROL_HEIGHT, CORNER_CONTAINER},
 };
-use blank_whatsapp::{FileRef, rules::files::Attached};
+use blank_whatsapp::{FileRef, refusals, rules::files::Attached};
 use gpui::{
     AnyElement, ClipboardEntry, Context, Div, ExternalPaths, Focusable, FontWeight, ImageFormat,
     IntoElement, Render, Window, div, prelude::*, px, svg,
@@ -100,10 +101,11 @@ impl WriteBox {
 
     /// The box while only a template can be sent.
     fn closed(&self, cx: &mut Context<Self>) -> Div {
-        let wrote = match &self.chat {
-            Some(chat) => chat.is_group || chat.customer_wrote_at.is_some(),
-            None => false,
-        };
+        if let Some(group) = &self.group {
+            return self.closed_group(group, cx);
+        }
+        let chat = self.chat.as_ref();
+        let wrote = chat.is_some_and(|chat| chat.customer_wrote_at.is_some());
         let why = match wrote {
             true => {
                 "No message from them in the last 24 hours. Until they reply, you can only send a \
@@ -116,6 +118,33 @@ impl WriteBox {
         let notice = Notice::new(why).sign(NoticeSign::Clock).large();
         let bottom = self.bottom(cx).child(self.choose_template(cx));
         self.frame(cx).child(over(notice)).child(bottom)
+    }
+
+    /// The same for a group, in which nobody has written for a while or nobody is yet.
+    fn closed_group(&self, group: &Group, cx: &mut Context<Self>) -> Div {
+        let empty = group.members.is_empty();
+        let (why, button) = match empty {
+            true => (refusals::groups::nobody_joined(), self.send_link(group, cx)),
+            false => {
+                let people = group.members.len() as u64;
+                let why = refusals::groups::only_a_template(people);
+                (why, self.choose_template(cx))
+            }
+        };
+        let notice = Notice::new(why.why).sign(NoticeSign::Clock).large();
+        let bottom = self.bottom(cx).child(button);
+        self.frame(cx).child(over(notice)).child(bottom)
+    }
+
+    /// Opens the window that sends the link to join. Meta makes the link with the group.
+    fn send_link(&self, group: &Group, cx: &mut Context<Self>) -> Button {
+        let id = group.line.id.clone();
+        Button::new("send-link", "Send the link")
+            .disabled(group.link.is_none())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let group = id.clone();
+                this.frame.open(Place::SendGroupLink { group }, cx);
+            }))
     }
 
     /// What has to be known before somebody writes here.
