@@ -2,11 +2,13 @@
 //! with it is not decided here. None of these has a `Debug`, so that a phone number or the
 //! words of a message are never printed by accident.
 
+mod people;
 mod statuses;
 mod who;
 
 use serde_json::Value;
 
+pub use people::{ContactCame, OffersSaid};
 pub use statuses::{Price, Status, Trouble};
 pub use who::Who;
 
