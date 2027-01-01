@@ -754,7 +754,7 @@ impl OpenChat {
                     self.frame.open(place, cx);
                 }
             }
-            ChatEvent::OpenList(list) => self.frame.open_list(list, None, cx),
+            ChatEvent::OpenOrder(row) => self.frame.open_list(row.list, Some(row.key), cx),
             ChatEvent::WriteTo(person) => {
                 let Some(chat) = &self.chat else { return };
                 cx.emit(OpenChatEvent::WriteTo(Somebody {

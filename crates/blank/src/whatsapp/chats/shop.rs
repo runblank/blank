@@ -5,16 +5,13 @@ use std::{
     rc::Rc,
 };
 
-use blank_protocol::{
-    Nothing, call,
-    whatsapp::{CatalogSetup, ProductLine},
-};
+use blank_protocol::whatsapp::ProductLine;
 use blank_whatsapp::{Content, OrderItem};
 use gpui::{Context, Task};
 
 use super::{ChatMessage, permission::asks_to_call, sold::Shop};
 use crate::whatsapp::{
-    Frame, catalog::read_products::read_products, links::one::read_shown_name, parts::ask,
+    Frame, catalog::read_products::read_products, links::one::read_shown_name,
     payments::order::order_in,
 };
 
@@ -29,7 +26,6 @@ pub struct ShopHere {
     shows_name: bool,
     reading_name: Option<Task<()>>,
     reading_products: Option<Task<()>>,
-    reading_setup: Option<Task<()>>,
 }
 
 impl ShopHere {
@@ -42,7 +38,6 @@ impl ShopHere {
             shows_name: false,
             reading_name: None,
             reading_products: None,
-            reading_setup: None,
         }
     }
 
@@ -96,7 +91,7 @@ impl ShopHere {
         });
     }
 
-    /// Reads the ordered products and where orders go, when there is an order here.
+    /// Reads the ordered products, when there is an order here.
     pub fn read_again(&mut self, cx: &mut Context<Self>) {
         if self.codes.is_empty() {
             return;
@@ -108,16 +103,6 @@ impl ShopHere {
             cx.notify();
         };
         self.reading_products = read_products(&frame, codes, cx, came);
-        let came = |this: &mut Self, setup: Option<CatalogSetup>, cx: &mut Context<Self>| {
-            let list = setup.and_then(|setup| setup.orders_go_to);
-            let store = this.frame.store().map(|store| store.read(cx));
-            this.shop.orders_go_to = list.zip(store).and_then(|(list, store)| {
-                let found = store.lists().iter().find(|it| it.id == list);
-                found.map(|found| (list, found.name.clone().into()))
-            });
-            cx.notify();
-        };
-        self.reading_setup = ask::<call::WhatsAppCatalogSetup, _>(&frame, Nothing {}, cx, came);
     }
 }
 

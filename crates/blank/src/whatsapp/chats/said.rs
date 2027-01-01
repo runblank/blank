@@ -9,7 +9,7 @@ use blank_ui::{
 };
 use blank_whatsapp::{
     AskedFor, CallAnswer, Contact, Content, FileRef, FlowAnswers, Header, ListSection, OrderItem,
-    OrderStatus, SentSpecial,
+    OrderStatus, SavedRow, SentSpecial,
 };
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, ImageSource, InteractiveText, SharedString, Window,
@@ -47,8 +47,8 @@ pub enum Pressed {
     Tell,
     /// Ask for the payment of this order.
     AskForPayment,
-    /// Show the workspace's list with this id.
-    OpenList(String),
+    /// Show the row that an order became.
+    OpenOrder(SavedRow),
     /// Show the row that these answers became.
     OpenRow(FlowAnswers),
     /// Call the person whose call nobody took.
@@ -319,7 +319,7 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
         Content::Order(order) => {
             pieces.push(sold::order(order, around, cx));
             pieces.extend(written(&order.text, cx));
-            pieces.extend(sold::order_buttons(around, cx));
+            pieces.extend(sold::order_buttons(order, around, cx));
         }
         Content::Deleted => pieces.push(instead("They deleted this message.", cx)),
         Content::Unsupported => pieces.push(instead(CANT_SHOW, cx)),

@@ -30,8 +30,6 @@ pub struct Shop {
     pub business: SharedString,
     /// The ordered products as they are in the catalog now, by their codes.
     pub products: Rc<HashMap<String, ProductLine>>,
-    /// The id and the name of the list orders are saved in.
-    pub orders_go_to: Option<(String, SharedString)>,
     /// The chat is on a number that can ask for a payment.
     pub takes_payment: bool,
 }
@@ -193,8 +191,8 @@ fn ordered(item: &OrderItem, around: &Around, cx: &App) -> Div {
         )))
 }
 
-/// What can be done with an order: ask for the payment, and see it in the list of orders.
-pub fn order_buttons(around: &Around, cx: &App) -> Option<AnyElement> {
+/// What can be done with an order: ask for the payment, and see the row it became.
+pub fn order_buttons(order: &Order, around: &Around, cx: &App) -> Option<AnyElement> {
     let pressed = &around.pressed;
     let pay = around.shop.takes_payment.then(|| {
         let pressed = pressed.clone();
@@ -202,7 +200,8 @@ pub fn order_buttons(around: &Around, cx: &App) -> Option<AnyElement> {
             .plain()
             .on_click(move |_, window, cx| pressed(Pressed::AskForPayment, window, cx))
     });
-    let saved = around.shop.orders_go_to.clone().map(|(list, name)| {
+    let saved = order.saved_in.as_ref().zip(order.row.clone());
+    let saved = saved.map(|(name, row)| {
         let pressed = pressed.clone();
         let sign = svg().data(icons::CHECK).flex_none().size(px(14.0));
         div()
@@ -217,7 +216,7 @@ pub fn order_buttons(around: &Around, cx: &App) -> Option<AnyElement> {
             .hover(|style| style.bg(cx.theme().colors.fill))
             .font_weight(FontWeight::MEDIUM)
             .on_click(move |_, window, cx| {
-                pressed(Pressed::OpenList(list.clone()), window, cx);
+                pressed(Pressed::OpenOrder(row.clone()), window, cx);
             })
             .child(sign.text_color(cx.theme().colors.status_ok))
             .child(format!("Saved in {name}"))

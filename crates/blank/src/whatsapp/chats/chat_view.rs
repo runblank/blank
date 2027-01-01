@@ -5,7 +5,7 @@ use std::{collections::HashSet, rc::Rc};
 use blank_protocol::whatsapp::{Call, FromAd};
 use blank_theme::ActiveTheme;
 use blank_ui::Button;
-use blank_whatsapp::{Contact, Content, FileRef, FlowAnswers};
+use blank_whatsapp::{Contact, Content, FileRef, FlowAnswers, SavedRow};
 use gpui::{
     AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight,
     IntoElement, ListAlignment, ListOffset, ListState, MouseDownEvent, Pixels, Point, Render,
@@ -70,8 +70,8 @@ pub enum ChatEvent {
     Play(SharedString, FileRef),
     /// Ask for the payment of the order in this message.
     AskForPayment(SharedString),
-    /// Show the workspace's list with this id.
-    OpenList(String),
+    /// Show the row that an order became.
+    OpenOrder(SavedRow),
     /// Show the row that the answers somebody sent at this moment became.
     OpenRow(FlowAnswers, i64),
     /// Call the person, whose call nobody took.
@@ -431,7 +431,7 @@ impl ChatView {
                 Pressed::WriteTo(person) => ChatEvent::WriteTo(person),
                 Pressed::Play(file) => ChatEvent::Play(id.clone(), file),
                 Pressed::AskForPayment => ChatEvent::AskForPayment(id.clone()),
-                Pressed::OpenList(list) => ChatEvent::OpenList(list),
+                Pressed::OpenOrder(row) => ChatEvent::OpenOrder(row),
                 Pressed::OpenRow(answers) => ChatEvent::OpenRow(answers, at),
                 Pressed::CallBack => ChatEvent::CallBack,
                 Pressed::Tell => {
