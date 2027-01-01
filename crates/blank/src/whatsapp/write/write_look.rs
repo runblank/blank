@@ -9,7 +9,7 @@ use gpui::{
     Context, Div, Focusable, FontWeight, IntoElement, Render, Window, div, prelude::*, px, svg,
 };
 
-use super::{choose_template::ChooseTemplate, write_box::WriteBox};
+use super::{attached::answers_row, choose_template::ChooseTemplate, write_box::WriteBox};
 use crate::whatsapp::{
     Place,
     parts::{Notice, NoticeSign, amount::count},
@@ -104,7 +104,18 @@ impl WriteBox {
     /// The box while anything can be written.
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let field = self.field(window, cx);
+        if std::mem::take(&mut self.hold) {
+            let focus = field.focus_handle(cx);
+            window.focus(&focus, cx);
+        }
         field.update(cx, |field, cx| field.set_placeholder("Write a message", cx));
+        let answers = self.beside.answers.as_ref().map(|(_, quoted)| {
+            let off = cx.listener(|this, _, _, cx| {
+                this.beside.answers = None;
+                cx.notify();
+            });
+            answers_row(quoted, off, cx)
+        });
         let words = div().pt(px(10.0)).px(px(12.0)).pb(px(8.0)).child(field);
         let refused = self.refused.iter();
         let refused = refused.map(|refusal| over(Notice::new(refusal.why.clone())));
@@ -130,6 +141,7 @@ impl WriteBox {
             }));
         let bottom = self.bottom(cx);
         self.frame(cx)
+            .children(answers)
             .children(refused)
             .child(words)
             .child(bottom.children(too_long).child(send))

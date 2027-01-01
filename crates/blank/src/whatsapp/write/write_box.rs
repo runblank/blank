@@ -1,6 +1,8 @@
 //! The box under a chat, where a message is written. What somebody was writing stays in each
 //! chat until it is sent.
 
+use std::collections::HashMap;
+
 use blank_protocol::whatsapp::Chat;
 use blank_ui::{LongTextInput, LongTextInputEvent};
 use blank_whatsapp::{
@@ -16,6 +18,13 @@ use crate::{
     whatsapp::{Frame, Somebody, chats::Quoted},
 };
 
+/// What goes out with the words.
+#[derive(Clone, Default)]
+pub(super) struct Beside {
+    /// The message that is answered: its id, and what stands over the box for it.
+    pub answers: Option<(SharedString, Quoted)>,
+}
+
 /// The box under the open chat. Chats holds one and tells it which chat is open.
 pub struct WriteBox {
     pub(super) frame: Frame,
@@ -25,8 +34,13 @@ pub struct WriteBox {
     pub(super) new: Option<Somebody>,
     /// The field for the words. It is made with the first picture of the box.
     pub(super) words: Option<Entity<LongTextInput>>,
+    pub(super) beside: Beside,
+    /// The same for the other chats.
+    others: HashMap<String, Beside>,
     /// Why the last message didn't go out.
     pub(super) refused: Vec<Refusal>,
+    /// The field gets the keys with the next picture of the box.
+    pub(super) hold: bool,
     _heard: Vec<Subscription>,
 }
 
@@ -37,7 +51,10 @@ impl WriteBox {
             chat: None,
             new: None,
             words: None,
+            beside: Beside::default(),
+            others: HashMap::new(),
             refused: Vec::new(),
+            hold: false,
             _heard: Vec::new(),
         }
     }
@@ -65,6 +82,12 @@ impl WriteBox {
                 Drafts::keep(key, &words, cx);
             }
         } else {
+            let beside = std::mem::take(&mut self.beside);
+            if let Some(before) = before {
+                self.others.insert(before, beside);
+            }
+            let kept = key.as_ref().and_then(|key| self.others.remove(key));
+            self.beside = kept.unwrap_or_default();
             self.refused.clear();
         }
         self.show_draft(cx);
@@ -72,7 +95,11 @@ impl WriteBox {
     }
 
     /// Answers a message of the open chat.
-    pub fn answer(&mut self, _message: SharedString, _quoted: Quoted, _: &mut Context<Self>) {}
+    pub fn answer(&mut self, message: SharedString, quoted: Quoted, cx: &mut Context<Self>) {
+        self.beside.answers = Some((message, quoted));
+        self.hold = true;
+        cx.notify();
+    }
 
     /// What the words of the open chat are kept under.
     pub(super) fn key(&self) -> Option<String> {
@@ -168,5 +195,13 @@ impl WriteBox {
 
     pub(super) fn can_send(&self, cx: &App) -> bool {
         self.too_long(cx).is_none() && !stops(&check(&self.content(cx)))
+    }
+
+    /// The state of a chat by its key, whether it is the open one or not.
+    pub(super) fn beside_of(&mut self, key: &str) -> &mut Beside {
+        if self.key().as_deref() == Some(key) {
+            return &mut self.beside;
+        }
+        self.others.entry(key.to_string()).or_default()
     }
 }

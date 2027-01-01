@@ -4,7 +4,11 @@
 use blank_whatsapp::{Content, Refusal, SendMessage};
 use gpui::Context;
 
-use super::{drafts::Drafts, send::run, write_box::WriteBox};
+use super::{
+    drafts::Drafts,
+    send::run,
+    write_box::{Beside, WriteBox},
+};
 
 /// A message that left the box.
 #[derive(Clone)]
@@ -14,6 +18,7 @@ pub(super) struct GoingOut {
     to: String,
     from: String,
     text: String,
+    beside: Beside,
 }
 
 impl WriteBox {
@@ -23,7 +28,8 @@ impl WriteBox {
             return;
         }
         let text = self.text(cx).trim().to_string();
-        if let Some(going) = self.going_out(text) {
+        let beside = std::mem::take(&mut self.beside);
+        if let Some(going) = self.going_out(text, beside) {
             Drafts::keep(&going.key, "", cx);
             self.show_draft(cx);
             self.refused.clear();
@@ -32,12 +38,13 @@ impl WriteBox {
         cx.notify();
     }
 
-    fn going_out(&self, text: String) -> Option<GoingOut> {
+    fn going_out(&self, text: String, beside: Beside) -> Option<GoingOut> {
         Some(GoingOut {
             key: self.key()?,
             to: self.to()?,
             from: self.from(),
             text,
+            beside,
         })
     }
 
@@ -48,9 +55,11 @@ impl WriteBox {
         let content = Content::Text {
             text: going.text.clone(),
         };
+        let answers = going.beside.answers.as_ref();
         let message = SendMessage {
             to: going.to.clone(),
             from: Some(going.from.clone()),
+            reply_to: answers.map(|(id, _)| id.to_string()),
             content: Some(Box::new(content)),
             ..SendMessage::default()
         };
@@ -74,6 +83,8 @@ impl WriteBox {
         let parts = [going.text, since];
         let parts: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
         Drafts::keep(&going.key, &parts.join("\n"), cx);
+        let here = self.beside_of(&going.key);
+        here.answers = here.answers.take().or(going.beside.answers);
         if self.key().as_ref() == Some(&going.key) {
             self.show_draft(cx);
             self.refused = refused;
