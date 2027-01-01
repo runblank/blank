@@ -19,7 +19,7 @@ mod meta;
 mod news;
 mod reading;
 
-use reading::standing;
+use reading::{calls, standing};
 
 /// What the server keeps for WhatsApp while it runs.
 pub(crate) struct WhatsApp {
@@ -59,6 +59,9 @@ pub(crate) async fn answer(
     match method {
         call::WhatsAppStanding::NAME => {
             reply::<call::WhatsAppStanding, _>(params, |_| standing::standing(shared, db)).await
+        }
+        call::WhatsAppCalls::NAME => {
+            reply::<call::WhatsAppCalls, _>(params, |asked| calls::list(db, asked)).await
         }
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,
