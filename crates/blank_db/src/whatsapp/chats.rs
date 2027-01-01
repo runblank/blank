@@ -10,7 +10,8 @@ use super::find::{WhatsAppList, WhatsAppListed, part};
 use super::kept::{kept, select};
 use super::messages::{WhatsAppLine, WhatsAppMessage, whole};
 use super::{
-    StoredObject, WhatsAppBy, WhatsAppFind, WhatsAppPart, WhatsAppRow, allowed, read, write,
+    StoredObject, WhatsAppBy, WhatsAppFind, WhatsAppPart, WhatsAppPayment, WhatsAppRow, allowed,
+    read, write,
 };
 use crate::Database;
 
@@ -122,6 +123,8 @@ pub struct WhatsAppChatLine {
     pub chat: WhatsAppChat,
     /// Its newest line, or the newest message that the search found.
     pub line: Option<WhatsAppLine>,
+    /// What was paid after that, in the smallest unit of this currency.
+    pub paid: Option<(i64, String)>,
 }
 
 impl Database {
@@ -179,6 +182,9 @@ impl Database {
                 };
                 let ids: Vec<String> = part.rows.iter().filter_map(shown).collect();
                 let lines = whole(&mut *conn, &ids).await?;
+                let others = part.rows.iter().map(|chat| chat.id.clone());
+                let others = others.filter(|id| !found.contains_key(id)).collect();
+                let mut paid = paid_last(&mut *conn, others).await?;
                 let mut lines: HashMap<String, WhatsAppLine> = lines
                     .into_iter()
                     .map(|line| (line.id().to_string(), line))
@@ -192,6 +198,7 @@ impl Database {
                         .into_iter()
                         .map(|chat| WhatsAppChatLine {
                             line: shown(&chat).and_then(|id| lines.remove(&id)),
+                            paid: paid.remove(&chat.id),
                             chat,
                         })
                         .collect(),
@@ -225,6 +232,30 @@ impl Database {
             .await
         })
     }
+}
+
+/// What was paid in these chats after their newest line, as far as the person sees payments.
+async fn paid_last(
+    conn: &mut PgConnection,
+    chats: Vec<String>,
+) -> anyhow::Result<HashMap<String, (i64, String)>> {
+    if !allowed(&mut *conn, WhatsAppPayment::TABLE).await? {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(String, i64, String)> = sqlx::query_as(
+        "SELECT DISTINCT ON (p.chat) p.chat, p.amount, p.currency \
+           FROM whatsapp.payments p JOIN whatsapp.chats c ON c.id = p.chat \
+          WHERE p.chat = ANY($1) AND p.paid_at >= c.last_at \
+          ORDER BY p.chat, p.paid_at DESC",
+    )
+    .bind(chats)
+    .fetch_all(conn)
+    .await
+    .context("read what was paid last in chats")?;
+    let paid = rows.into_iter();
+    Ok(paid
+        .map(|(chat, amount, currency)| (chat, (amount, currency)))
+        .collect())
 }
 
 /// For each chat the newest message that has every word, or words that begin with them.

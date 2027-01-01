@@ -87,6 +87,7 @@ fn last_line(last: &server::LastLine) -> LastLine {
             CallKind::Incoming => LastLine::Other(icons::PHONE_INCOMING, call(*seconds)),
             CallKind::Outgoing => LastLine::Other(icons::PHONE_OUTGOING, call(*seconds)),
         },
+        server::LastLine::Paid { amount } => LastLine::Theirs(format!("Paid {amount}").into()),
     }
 }
 

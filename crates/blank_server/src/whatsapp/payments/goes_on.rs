@@ -6,11 +6,11 @@ use blank_db::{
     Database, WhatsAppAccount, WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppNumber,
     WhatsAppOrderList, WhatsAppPayment,
 };
-use blank_protocol::Notice;
+use blank_protocol::{Notice, whatsapp::Part};
 use blank_whatsapp::{OrderState, rules::address::full_phone};
 use serde_json::Value;
 
-use crate::shared::Shared;
+use crate::{shared::Shared, whatsapp::news};
 
 /// Changes a payment and its row in the owner's list, and tells the windows when something is
 /// different now.
@@ -70,6 +70,9 @@ async fn saying(
         ask_at: before.ask_at,
         ..after.clone()
     };
+    if let Some(at) = after.paid_at.filter(|_| before.paid_at.is_none()) {
+        moves_up(shared, db, &after.chat, at).await?;
+    }
     if same != before {
         super::changed(shared, &after.chat);
     }
@@ -77,6 +80,15 @@ async fn saying(
         shared.recheck_people().await;
         shared.tell(Notice::Changed);
     }
+    Ok(())
+}
+
+/// A payment is news in its chat, as a message is.
+async fn moves_up(shared: &Arc<Shared>, db: &Database, chat: &str, at: i64) -> anyhow::Result<()> {
+    let newest = move |chat: &mut WhatsAppChat| chat.last_at = chat.last_at.max(at);
+    let moved = db.change_whatsapp_row(WhatsAppBy::Blank, &[chat], newest);
+    moved.await?;
+    news::changed(shared, &[Part::Chats], Some(chat));
     Ok(())
 }
 

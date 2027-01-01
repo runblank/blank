@@ -14,7 +14,7 @@ use blank_protocol::{
         Record, RecordValue,
     },
 };
-use blank_whatsapp::{Charge, Content, digits, rules::address::full_phone};
+use blank_whatsapp::{Charge, Content, Money, digits, rules::address::full_phone};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -39,7 +39,7 @@ pub(in crate::whatsapp) async fn list(
     Ok(listed(part, chat_line))
 }
 
-fn chat_line(WhatsAppChatLine { chat, line }: WhatsAppChatLine) -> ChatLine {
+fn chat_line(WhatsAppChatLine { chat, line, paid }: WhatsAppChatLine) -> ChatLine {
     let last = line.map(|line| match line {
         WhatsAppLine::Message(message) => LastLine::Message {
             content: Box::new(content(&message)),
@@ -55,6 +55,9 @@ fn chat_line(WhatsAppChatLine { chat, line }: WhatsAppChatLine) -> ChatLine {
             id: call.id,
         },
     });
+    let paid = paid.map(|(amount, currency)| LastLine::Paid {
+        amount: Money { amount, currency },
+    });
     ChatLine {
         id: chat.id,
         person: chat.person,
@@ -66,7 +69,7 @@ fn chat_line(WhatsAppChatLine { chat, line }: WhatsAppChatLine) -> ChatLine {
         waiting: chat.waiting,
         blocked: chat.blocked_at.is_some(),
         at: chat.last_at,
-        last,
+        last: paid.or(last),
     }
 }
 

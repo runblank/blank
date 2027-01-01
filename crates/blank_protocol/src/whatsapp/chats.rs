@@ -54,6 +54,8 @@ pub enum LastLine {
         kind: CallKind,
         seconds: u32,
     },
+    /// The customer paid an order.
+    Paid { amount: Money },
 }
 
 /// Asks for one chat: by its id, or by the number of the business and the person's phone
