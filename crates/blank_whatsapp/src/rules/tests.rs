@@ -389,3 +389,25 @@ fn us_numbers() {
         assert!(!address::is_us_phone(phone), "{phone}");
     }
 }
+
+#[test]
+fn a_phone_number_of_a_record_is_brought_into_one_form() {
+    let own = "+91 90000 00001";
+    for (written, whole) in [
+        ("+91 98200-11223", Some("+919820011223")),
+        ("0091 98200 11223", Some("+919820011223")),
+        ("098200 11223", Some("+919820011223")),
+        ("(98200) 11223", Some("+919820011223")),
+        ("91 98200 11223", Some("+919820011223")),
+        ("+1 212 555 0142", Some("+12125550142")),
+        ("212 555", None),
+        ("98200 11223 ext. 4", None),
+        ("", None),
+    ] {
+        assert_eq!(
+            address::full_phone(written, own).as_deref(),
+            whole,
+            "{written}"
+        );
+    }
+}

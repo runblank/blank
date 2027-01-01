@@ -148,6 +148,34 @@ pub fn country_of(phone: &str) -> Option<(&'static str, usize, usize)> {
     Some((country.code, least, most))
 }
 
+/// A phone number of the owner's own records in the one form a chat keeps it in: `+` and
+/// digits. Without a country it is one of the same country as `own`, a number of the business.
+/// `None` when it can't be a phone number.
+pub fn full_phone(written: &str, own: &str) -> Option<String> {
+    let written = written.trim();
+    let allowed = |letter: char| {
+        letter.is_ascii_digit() || letter.is_whitespace() || "+().-".contains(letter)
+    };
+    if !written.chars().all(allowed) {
+        return None;
+    }
+    let digits = crate::digits(written);
+    let digits = digits.trim_start_matches('0');
+    let whole = if written.starts_with('+') || written.starts_with("00") {
+        digits.to_string()
+    } else {
+        let (code, least, most) = country_of(own)?;
+        let fits = |rest: &str| (least..=most).contains(&rest.len());
+        if fits(digits) {
+            format!("{code}{digits}")
+        } else {
+            digits.strip_prefix(code).filter(|rest| fits(rest))?;
+            digits.to_string()
+        }
+    };
+    (7..=15).contains(&whole.len()).then(|| format!("+{whole}"))
+}
+
 impl Country {
     fn takes(&self, digits: &str) -> bool {
         let all_digits = digits.bytes().all(|byte| byte.is_ascii_digit());
