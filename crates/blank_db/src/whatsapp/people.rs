@@ -1,0 +1,174 @@
+//! The people with a phone number in the owner's own lists.
+
+use anyhow::Context;
+use blank_core::FieldKind;
+use sqlx::{AssertSqlSafe, PgConnection};
+
+use super::find::escaped;
+use super::{WhatsAppBy, WhatsAppPart, read};
+use crate::{Database, quote_identifier, quote_literal};
+
+/// The most people one read gives.
+const MOST_PEOPLE: u64 = 200;
+
+/// Somebody with a phone number in one of the owner's lists.
+#[derive(Clone, PartialEq, Eq)]
+pub struct WhatsAppPerson {
+    pub person: String,
+    /// As it stands in the first list they are in.
+    pub phone: String,
+    /// The names of the lists they are in.
+    pub lists: Vec<String>,
+}
+
+/// One of the owner's lists that has a column for phone numbers.
+struct PhoneList {
+    /// The view it is read from, and what it is called.
+    view: String,
+    name: String,
+    /// The column that names a row, which is the first one shown.
+    person: String,
+    phone: String,
+}
+
+/// The lists whose settings say that a column holds phone numbers. One that can't be read
+/// is left out.
+async fn phone_lists(conn: &mut PgConnection) -> anyhow::Result<Vec<PhoneList>> {
+    let lists: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM blank.lists()")
+        .fetch_all(&mut *conn)
+        .await
+        .context("read the lists to look for phone numbers")?;
+    let mut with_phone = Vec::new();
+    for (view, name) in lists {
+        let Some(declared) = crate::edits::list_declaration(&mut *conn, &view).await? else {
+            continue;
+        };
+        let phone = declared
+            .columns
+            .into_iter()
+            .find(|column| column.spec.kind == FieldKind::Phone)
+            .and_then(|column| column.view_column);
+        let Some(phone) = phone else { continue };
+        let shown: Vec<String> = sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
+            .bind(&view)
+            .fetch_all(&mut *conn)
+            .await
+            .context("read the columns of a list with phone numbers")?;
+        let person = shown.into_iter().find(|column| *column != phone);
+        let list = PhoneList {
+            person: person.unwrap_or_else(|| phone.clone()),
+            view,
+            name,
+            phone,
+        };
+        if readable(&mut *conn, &list).await? {
+            with_phone.push(list);
+        }
+    }
+    Ok(with_phone)
+}
+
+/// Whether a list can be read at all, so that one broken list doesn't hide the others.
+async fn readable(conn: &mut PgConnection, list: &PhoneList) -> anyhow::Result<bool> {
+    let mut inner = sqlx::Connection::begin(conn)
+        .await
+        .context("begin to try a list")?;
+    let sql = format!("SELECT 1 FROM org.{} LIMIT 0", quote_identifier(&list.view));
+    let tried = sqlx::query(AssertSqlSafe(sql)).execute(&mut *inner).await;
+    inner.rollback().await.context("end trying a list")?;
+    match tried {
+        Ok(_) => Ok(true),
+        Err(sqlx::Error::Database(_)) => Ok(false),
+        Err(error) => Err(error).context("try a list"),
+    }
+}
+
+/// Everybody in these lists, each phone number once, as the table `people`.
+fn people_of(lists: &[PhoneList]) -> String {
+    let rows: Vec<String> = lists
+        .iter()
+        .enumerate()
+        .map(|(at, list)| {
+            let phone = quote_identifier(&list.phone);
+            format!(
+                "SELECT {at} AS at, {} AS list, v.{}::text AS person, v.{phone}::text AS phone, \
+                        regexp_replace(v.{phone}::text, '\\D', '', 'g') AS digits \
+                   FROM org.{} v WHERE v.{phone} IS NOT NULL",
+                quote_literal(&list.name),
+                quote_identifier(&list.person),
+                quote_identifier(&list.view),
+            )
+        })
+        .collect();
+    format!(
+        "WITH in_list AS ( \
+             SELECT digits, at, list, min(coalesce(person, phone)) AS person, \
+                    min(phone) AS phone \
+               FROM ({}) r WHERE length(digits) BETWEEN 7 AND 15 GROUP BY digits, at, list \
+         ), people AS ( \
+             SELECT digits, (array_agg(person ORDER BY at))[1] AS person, \
+                    (array_agg(phone ORDER BY at))[1] AS phone, \
+                    array_agg(list ORDER BY at) AS lists \
+               FROM in_list GROUP BY digits \
+         )",
+        rows.join(" UNION ALL ")
+    )
+}
+
+impl Database {
+    /// A part of the people with a phone number in the owner's lists, each once, by name.
+    /// The search looks in the names and in the numbers, however they are written.
+    pub fn whatsapp_people(
+        &self,
+        search: Option<&str>,
+        from: u64,
+        count: u64,
+    ) -> impl Future<Output = anyhow::Result<WhatsAppPart<WhatsAppPerson>>> + Send + 'static {
+        let db = self.clone();
+        let words: Vec<String> = crate::finds::search_words(search)
+            .iter()
+            .map(|word| escaped(word))
+            .collect();
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                let lists = phone_lists(&mut *conn).await?;
+                if lists.is_empty() {
+                    return Ok(WhatsAppPart::default());
+                }
+                let people = people_of(&lists);
+                let found = "concat_ws(' ', person, phone, digits) ILIKE ALL ($1)";
+                let (all, total): (i64, i64) = sqlx::query_as(AssertSqlSafe(format!(
+                    "{people} SELECT count(*), count(*) FILTER (WHERE {found}) FROM people"
+                )))
+                .bind(&words)
+                .fetch_one(&mut *conn)
+                .await
+                .context("count the people with a phone number")?;
+                let rows: Vec<(String, String, Vec<String>)> =
+                    sqlx::query_as(AssertSqlSafe(format!(
+                        "{people} SELECT person, phone, lists FROM people WHERE {found} \
+                      ORDER BY person, digits LIMIT $2 OFFSET $3"
+                    )))
+                    .bind(&words)
+                    .bind(count.min(MOST_PEOPLE) as i64)
+                    .bind(i64::try_from(from).unwrap_or(i64::MAX))
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("read the people with a phone number")?;
+                let rows = rows.into_iter();
+                let person = |(person, phone, lists)| WhatsAppPerson {
+                    person,
+                    phone,
+                    lists,
+                };
+                Ok(WhatsAppPart {
+                    rows: rows.map(person).collect(),
+                    from,
+                    total: total.unsigned_abs(),
+                    all: all.unsigned_abs(),
+                })
+            })
+            .await
+        })
+    }
+}

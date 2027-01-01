@@ -98,7 +98,7 @@ fn shown((read, kind): (&str, Option<&str>)) -> String {
 }
 
 /// A word as a LIKE pattern in which every character means itself.
-fn escaped(word: &str) -> String {
+pub(super) fn escaped(word: &str) -> String {
     let word = word.replace('\\', "\\\\").replace('%', "\\%");
     format!("%{}%", word.replace('_', "\\_"))
 }
