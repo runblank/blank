@@ -9,11 +9,11 @@ use std::{
         atomic::AtomicBool,
         mpsc::{Receiver, RecvTimeoutError, Sender},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use str0m::{
-    Candidate, Event, Input, Output, Rtc, RtcConfig, RtcError,
+    Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig, RtcError,
     change::SdpOffer,
     crypto::from_feature_flags,
     format::Codec,
@@ -28,12 +28,23 @@ use crate::{
     line::{Came, Line, lines_to},
 };
 
+/// How long connecting may take once both sides know of each other.
+const CONNECTING: Duration = Duration::from_secs(20);
+
+/// How long a connection that broke off may take to come back.
+const COMING_BACK: Duration = Duration::from_secs(10);
+
+/// How often the two times above are looked at.
+const LOOK: Duration = Duration::from_millis(500);
+
 /// One end of the connection, on its thread.
 pub struct Link {
     rtc: Rtc,
     lines: Vec<Line>,
     asks: Sender<Asked>,
     over: Arc<AtomicBool>,
+    /// Until when it has to be connected, unless it is.
+    until: Option<Instant>,
 }
 
 impl Link {
@@ -56,6 +67,7 @@ impl Link {
             lines: Vec::new(),
             asks,
             over,
+            until: None,
         };
         // Meta leaves open who begins the handshake, and expects this computer to.
         let asked = theirs.replace("a=setup:actpass", "a=setup:passive");
@@ -79,14 +91,16 @@ impl Link {
                 self.lines.push(line);
             }
         }
+        self.until = Some(Instant::now() + CONNECTING);
     }
 
     /// Does what it is asked until the call is over, and tells what happens.
     pub fn run(&mut self, asked: &Receiver<Asked>, told: &mut dyn FnMut(Told)) {
         loop {
+            let late = self.until.is_some_and(|until| until < Instant::now());
             let next = self.send_out(told);
             let next = match next {
-                Ok(next) if self.rtc.is_alive() => next,
+                Ok(next) if self.rtc.is_alive() && !late => next,
                 next => {
                     if let Err(error) = next {
                         tracing::warn!(%error, "a call broke off");
@@ -95,7 +109,7 @@ impl Link {
                     return;
                 }
             };
-            let wait = next.saturating_duration_since(Instant::now());
+            let wait = next.saturating_duration_since(Instant::now()).min(LOOK);
             let done = match asked.recv_timeout(wait) {
                 Ok(Asked::Close) | Err(RecvTimeoutError::Disconnected) => {
                     self.rtc.close().ok();
@@ -133,7 +147,21 @@ impl Link {
 
     fn happened(&mut self, event: Event, told: &mut dyn FnMut(Told)) {
         match event {
-            Event::Connected => told(Told::Connected),
+            Event::Connected => {
+                self.until = None;
+                told(Told::Connected);
+            }
+            Event::IceConnectionStateChange(state) => match state {
+                IceConnectionState::Disconnected => {
+                    self.until.get_or_insert(Instant::now() + COMING_BACK);
+                }
+                IceConnectionState::Connected | IceConnectionState::Completed
+                    if self.rtc.is_connected() =>
+                {
+                    self.until = None;
+                }
+                _ => {}
+            },
             Event::RtpPacket(packet) if Some(packet.header.payload_type) == self.opus() => {
                 told(Told::Heard(heard(&packet)));
             }
