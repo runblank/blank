@@ -2,7 +2,7 @@
 
 use blank_theme::ActiveTheme;
 use blank_ui::{TextStyles, sizes::CORNER_CONTROL};
-use gpui::{App, BoxShadow, Div, Stateful, div, prelude::*, px};
+use gpui::{App, Div, Stateful, div, prelude::*, px};
 
 /// The height of a line of text in a choice.
 const LINE: f32 = 20.0;
@@ -37,20 +37,25 @@ pub(super) fn where_used(on_phone: bool, chosen: bool, cx: &App) -> Stateful<Div
         .flex()
         .items_start()
         .gap(px(11.0))
-        .pt(px(9.0))
-        .px(px(12.0))
-        .pb(px(10.0))
         .rounded(px(CORNER_CONTROL))
-        .border_1()
-        .border_color(colors.edge)
         .bg(colors.field)
         .cursor_pointer()
-        .when(!chosen, |this| {
-            this.hover(move |style| style.border_color(colors.edge_over))
-        })
-        .when(chosen, |this| {
-            let line = BoxShadow::new(px(0.0), px(0.0), colors.main).spread_radius(px(1.0));
-            this.border_color(colors.main).shadow(vec![line.inset()])
+        // The thicker line of the taken one goes inwards, so that its words stay in place.
+        .map(|this| {
+            if chosen {
+                this.pt(px(8.0))
+                    .px(px(11.0))
+                    .pb(px(9.0))
+                    .border_2()
+                    .border_color(colors.main)
+            } else {
+                this.pt(px(9.0))
+                    .px(px(12.0))
+                    .pb(px(10.0))
+                    .border_1()
+                    .border_color(colors.edge)
+                    .hover(move |style| style.border_color(colors.edge_over))
+            }
         })
         .child(div().flex().items_center().h(px(LINE)).child(circle))
         .child(
