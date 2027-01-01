@@ -1,10 +1,12 @@
 //! The settings for calls as they stand on the page, with what a choice hides, such as the
 //! times of a day that is closed now.
 
-use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, Hours, Recording, Voicemail};
+use blank_protocol::whatsapp::{
+    ButtonFor, CallSettings, Greeting, Hours, Recording, SpecialDay, Voicemail,
+};
 use blank_whatsapp::{
-    CALL_LANGUAGES, FileRef, GREETINGS, RecordedAs, SetCalls, SetRecording, SetVoicemail, Times,
-    Weekday, country_name, rules::numbers::minutes,
+    CALL_LANGUAGES, FileRef, GREETINGS, RecordedAs, SetCalls, SetRecording, SetVoicemail,
+    SpecialDay as SetSpecialDay, Times, Weekday, country_name, rules::numbers::minutes,
 };
 
 /// What is saved at once. Everything else stays as it is.
@@ -12,6 +14,7 @@ use blank_whatsapp::{
 pub(super) enum Part {
     On,
     Hours,
+    SpecialDays,
     Button,
     Voicemail,
     CallBack,
@@ -19,9 +22,10 @@ pub(super) enum Part {
 }
 
 impl Part {
-    pub const ALL: [Part; 6] = [
+    pub const ALL: [Part; 7] = [
         Part::On,
         Part::Hours,
+        Part::SpecialDays,
         Part::Button,
         Part::Voicemail,
         Part::CallBack,
@@ -33,6 +37,7 @@ impl Part {
         match self {
             Part::On => one.on == other.on,
             Part::Hours => one.hours == other.hours,
+            Part::SpecialDays => one.special_days == other.special_days,
             Part::Button => one.button_for == other.button_for,
             Part::Voicemail => one.voicemail == other.voicemail,
             Part::CallBack => one.offer_call_back == other.offer_call_back,
@@ -45,6 +50,7 @@ impl Part {
         match self {
             Part::On => into.on = from.on,
             Part::Hours => into.hours = from.hours.clone(),
+            Part::SpecialDays => into.special_days = from.special_days.clone(),
             Part::Button => into.button_for = from.button_for.clone(),
             Part::Voicemail => into.voicemail = from.voicemail.clone(),
             Part::CallBack => into.offer_call_back = from.offer_call_back,
@@ -63,6 +69,14 @@ impl Part {
             Part::Hours => {
                 let hours = settings.hours.iter().flatten().cloned();
                 set.hours = Some(Weekday::ALL.into_iter().zip(hours).collect());
+            }
+            Part::SpecialDays => {
+                let days = settings.special_days.iter().map(|special| SetSpecialDay {
+                    day: special.day.clone(),
+                    hours: special.hours.clone(),
+                });
+                set.special_days = Some(days.collect());
+                set.only_these_days = true;
             }
             Part::Button => set.button_for = Some(button_named(&settings.button_for)),
             Part::Voicemail => set.voicemail = Some(voicemail_set(settings.voicemail.as_ref())),
@@ -169,8 +183,17 @@ fn clock(minutes: u32) -> String {
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
-/// The times of a week nobody has set yet.
+/// A day that differs from the week.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Special {
+    /// As `YYYY-MM-DD`.
+    pub day: String,
+    pub hours: Day,
+}
+
+/// The times of a week nobody has set yet, and of a special day.
 const USUAL: (&str, &str) = ("09:00", "18:00");
+const SPECIAL: (&str, &str) = ("10:00", "14:00");
 
 /// Who sees the button, as it is chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,6 +209,9 @@ pub(super) struct Draft {
     pub on: bool,
     pub any_time: bool,
     pub week: [Day; 7],
+    /// Days that differ have a place on the page: always when there are hours.
+    pub has_special_days: bool,
+    pub special_days: Vec<Special>,
     pub button: Button,
     /// The codes of the countries.
     pub countries: Vec<String>,
@@ -213,6 +239,8 @@ impl Draft {
             on: false,
             any_time: true,
             week: std::array::from_fn(weekday),
+            has_special_days: false,
+            special_days: Vec::new(),
             button: Button::Everyone,
             countries: Vec::new(),
             voicemail: false,
@@ -244,6 +272,15 @@ impl Draft {
                         false => *day = Day::of(hours, USUAL),
                     }
                 }
+                self.has_special_days = !self.any_time || !from.special_days.is_empty();
+            }
+            Part::SpecialDays => {
+                self.has_special_days = !self.any_time || !from.special_days.is_empty();
+                let special = from.special_days.iter().map(|special| Special {
+                    day: special.day.clone(),
+                    hours: Day::of(&special.hours, SPECIAL),
+                });
+                self.special_days = special.collect();
             }
             Part::Button => match &from.button_for {
                 ButtonFor::Everyone => self.button = Button::Everyone,
@@ -284,9 +321,15 @@ impl Draft {
 
     /// The settings as the page has them.
     pub fn settings(&self) -> CallSettings {
+        let special = self.special_days.iter().filter(|_| self.has_special_days);
+        let special = special.map(|special| SpecialDay {
+            day: special.day.clone(),
+            hours: special.hours.hours(),
+        });
         CallSettings {
             on: self.on,
             hours: (!self.any_time).then(|| self.week.iter().map(Day::hours).collect()),
+            special_days: special.collect(),
             button_for: match self.button {
                 Button::Everyone => ButtonFor::Everyone,
                 Button::Some if !self.countries.is_empty() => {
@@ -354,6 +397,16 @@ impl Draft {
         if let Some(times) = times.filter(|_| day.open && unset) {
             day.times = times;
         }
+    }
+
+    /// Adds a day that differs, closed at first, unless it is there.
+    pub fn add_special_day(&mut self, day: String) {
+        if self.special_days.iter().any(|special| special.day == day) {
+            return;
+        }
+        let hours = Day::of(&Vec::new(), SPECIAL);
+        self.special_days.push(Special { day, hours });
+        self.special_days.sort_by(|a, b| a.day.cmp(&b.day));
     }
 
     /// Ticks a country or takes its tick away.

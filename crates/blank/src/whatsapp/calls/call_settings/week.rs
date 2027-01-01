@@ -1,8 +1,11 @@
 //! When people can call: the days of the week, and the days that differ.
 
 use blank_theme::ActiveTheme;
-use blank_ui::{TextStyles, icons, sizes::CORNER_SMALL};
-use blank_whatsapp::{Weekday, rules::numbers::wrong_times};
+use blank_ui::{Button, TextStyles, icons, sizes::CORNER_SMALL};
+use blank_whatsapp::{
+    Weekday,
+    rules::numbers::{MOST_SPECIAL_DAYS, wrong_times},
+};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, SharedString, Window, div, prelude::*,
     px, svg,
@@ -12,9 +15,12 @@ use super::{
     CHOICE, CallSettings, FIELD,
     choices::{Of, Pick},
     draft::{Day, Draft, Part},
-    mistake, row,
+    explained, mistake, row,
 };
-use crate::whatsapp::parts::tick_mark;
+use crate::{
+    cloud_time::{LocalDay, full_date_text},
+    whatsapp::parts::{When, day_read, month::days_after, tick_mark},
+};
 
 /// How wide the field for a time is, "to" between two of them, and the button behind them.
 const TIME: f32 = 104.0;
@@ -164,12 +170,78 @@ impl CallSettings {
         rows.push(week.into_any_element());
         rows
     }
+
+    /// The days that differ from the week.
+    pub(super) fn special_days(
+        &mut self,
+        draft: &Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if !draft.has_special_days {
+            return Vec::new();
+        }
+        let full = draft.special_days.len() >= MOST_SPECIAL_DAYS;
+        let under = full.then(|| format!("Meta allows up to {MOST_SPECIAL_DAYS} days.").into());
+        let add = Button::new("add-special-day", "Add a day")
+            .plain()
+            .disabled(full)
+            .on_click(cx.listener(|this, click, window, cx| this.ask_for_day(click, window, cx)));
+        let add = div().relative().flex_none().child(add);
+        let add = add.child(self.calendar.clone());
+        let mut rows = vec![explained("Special days", under, add, cx).into_any_element()];
+        rows.extend(
+            self.refusal(Part::SpecialDays, cx)
+                .map(Div::into_any_element),
+        );
+        let mut list = days();
+        for special in &draft.special_days {
+            let day = special.day.clone();
+            let remove = cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                this.change(Part::SpecialDays, cx, |draft| {
+                    draft.special_days.retain(|special| special.day != day);
+                });
+            });
+            let id = SharedString::from(format!("remove-{}", special.day));
+            let remove = end_button(id, icons::X, cx, remove);
+            let name = day_read(&special.day).map_or_else(|| special.day.clone(), full_date_text);
+            let name = div().text_strong().child(name).into_any_element();
+            let of = Of::Special(special.day.clone());
+            list = list.child(match special.hours.open {
+                true => self.times(&of, &special.hours, (name, remove), draft, (window, cx)),
+                false => {
+                    let pick = Pick::SpecialDay(special.day.clone());
+                    let width = 2.0 * TIME + TO + 2.0 * GAP;
+                    let closed = self.pick(pick, width, draft, window, cx);
+                    line(name).child(closed).child(remove)
+                }
+            });
+        }
+        if !draft.special_days.is_empty() {
+            rows.push(list.into_any_element());
+        }
+        rows
+    }
+
+    /// Opens the calendar at tomorrow. Days that are over or already in the list can't be
+    /// chosen.
+    fn ask_for_day(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self.draft.iter().flat_map(|draft| &draft.special_days);
+        let taken: Vec<LocalDay> = draft.filter_map(|special| day_read(&special.day)).collect();
+        let today = When::now().day();
+        let tomorrow = days_after(today, 1);
+        self.calendar.update(cx, |calendar, cx| {
+            calendar.allow(today, taken);
+            calendar.toggle(Some(tomorrow), click, window, cx);
+        });
+    }
 }
 
 impl Of {
     fn part(&self) -> Part {
         match self {
             Of::Week(_) => Part::Hours,
+            Of::Special(_) => Part::SpecialDays,
         }
     }
 }

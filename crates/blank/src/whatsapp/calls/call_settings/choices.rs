@@ -17,6 +17,7 @@ use crate::whatsapp::parts::moment_fields::in_words;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Of {
     Week(usize),
+    Special(String),
 }
 
 /// One of the fields.
@@ -29,6 +30,7 @@ pub(super) enum Pick {
         place: usize,
         ends: bool,
     },
+    SpecialDay(String),
     Button,
     Voicemail,
     Greeting,
@@ -39,6 +41,7 @@ pub(super) enum Pick {
 }
 
 const HOURS: [&str; 2] = ["Any time", "Set hours"];
+const SPECIAL: [&str; 2] = ["Closed", "Other hours"];
 const BUTTON: [(&str, Button); 3] = [
     ("Everyone", Button::Everyone),
     ("Some countries", Button::Some),
@@ -96,6 +99,7 @@ impl Pick {
                 let chosen = if *ends { to } else { from };
                 (times(&chosen), chosen)
             }
+            Pick::SpecialDay(_) => (plain(SPECIAL), SPECIAL[0].to_string()),
             Pick::Button => {
                 let names = BUTTON.map(|(name, _)| name);
                 (plain(names), named(&BUTTON, &draft.button))
@@ -136,6 +140,7 @@ impl Pick {
             | Pick::Time {
                 of: Of::Week(_), ..
             } => Part::Hours,
+            Pick::SpecialDay(_) | Pick::Time { .. } => Part::SpecialDays,
             Pick::Button => Part::Button,
             Pick::Voicemail | Pick::Greeting | Pick::GreetingLanguage | Pick::StartsAfter => {
                 Part::Voicemail
@@ -149,11 +154,18 @@ impl Pick {
         match self {
             Pick::Hours => {
                 draft.any_time = chosen == HOURS[0];
+                // Nothing differs from any time.
+                draft.has_special_days = !draft.any_time;
             }
             Pick::Time { of, place, ends } => {
                 let day = draft.day_mut(of);
                 if let Some((from, to)) = day.and_then(|day| day.times.get_mut(*place)) {
                     *(if *ends { to } else { from }) = chosen.to_string();
+                }
+            }
+            Pick::SpecialDay(day) => {
+                if let Some(day) = draft.day_mut(&Of::Special(day.clone())) {
+                    day.open = chosen != SPECIAL[0];
                 }
             }
             Pick::Button => {
@@ -186,12 +198,22 @@ impl Draft {
     pub fn day(&self, of: &Of) -> Option<&Day> {
         match of {
             Of::Week(place) => self.week.get(*place),
+            Of::Special(day) => {
+                let mut special = self.special_days.iter();
+                let special = special.find(|special| special.day == *day);
+                special.map(|special| &special.hours)
+            }
         }
     }
 
     pub fn day_mut(&mut self, of: &Of) -> Option<&mut Day> {
         match of {
             Of::Week(place) => self.week.get_mut(*place),
+            Of::Special(day) => {
+                let mut special = self.special_days.iter_mut();
+                let special = special.find(|special| special.day == *day);
+                special.map(|special| &mut special.hours)
+            }
         }
     }
 }

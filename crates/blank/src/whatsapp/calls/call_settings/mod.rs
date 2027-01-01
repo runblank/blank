@@ -24,7 +24,10 @@ use gpui::{
 use crate::whatsapp::{
     Frame, Place, PlaceView,
     call::stopped::stopped,
-    parts::{FormFieldEvent, FormText, Help, Notice, Switch, Switched, When, ask},
+    parts::{
+        DayChosen, DayMenu, FormFieldEvent, FormText, Help, Notice, Switch, Switched, When, ask,
+        day_written,
+    },
     settings::setting_row,
     write::upload::Uploads,
 };
@@ -58,6 +61,7 @@ pub struct CallSettings {
     call_back: Entity<Switch>,
     /// The fields with choices, each made when it is first drawn.
     picks: HashMap<Pick, (Entity<PickList>, Subscription)>,
+    calendar: Entity<DayMenu>,
     countries: Entity<CountryMenu>,
     reason: Option<(Entity<FormText>, Subscription)>,
     uploads: Entity<Uploads>,
@@ -70,6 +74,7 @@ impl CallSettings {
     pub fn new(number: String, frame: Frame, cx: &mut Context<Self>) -> Self {
         let on = cx.new(|cx| Switch::new(false, cx));
         let call_back = cx.new(|cx| Switch::new(false, cx));
+        let calendar = cx.new(|cx| DayMenu::new(FIELD, cx));
         let countries = cx.new(|_| CountryMenu::new());
         let uploads = cx.new(|_| Uploads::new(frame.store().cloned()));
         let mut heard = vec![
@@ -80,6 +85,10 @@ impl CallSettings {
             cx.subscribe(&call_back, |this, switch, _: &Switched, cx| {
                 let on = switch.read(cx).is_on();
                 this.change(Part::CallBack, cx, |draft| draft.call_back = on);
+            }),
+            cx.subscribe(&calendar, |this, _, DayChosen(day), cx| {
+                let day = day_written(*day);
+                this.change(Part::SpecialDays, cx, |draft| draft.add_special_day(day));
             }),
             cx.subscribe(&countries, |this, _, CountryTurned(code), cx| {
                 this.change(Part::Button, cx, |draft| draft.turn_country(code));
@@ -102,6 +111,7 @@ impl CallSettings {
             on,
             call_back,
             picks: HashMap::new(),
+            calendar,
             countries,
             reason: None,
             uploads,
@@ -171,7 +181,9 @@ impl PlaceView for CallSettings {
     }
 
     fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
-        self.countries.update(cx, |menu, cx| menu.close(cx))
+        let calendar = self.calendar.read(cx).is_open();
+        self.calendar.update(cx, |calendar, cx| calendar.close(cx));
+        self.countries.update(cx, |menu, cx| menu.close(cx)) || calendar
     }
 }
 
@@ -281,6 +293,7 @@ impl Render for CallSettings {
         let mut rows: Vec<AnyElement> = Vec::new();
         if on {
             rows.extend(self.week(&draft, window, cx));
+            rows.extend(self.special_days(&draft, window, cx));
             rows.extend(self.button(&draft, window, cx));
             rows.extend(self.voicemail(&draft, window, cx));
             let back = "Ask callers if you can call them back";
