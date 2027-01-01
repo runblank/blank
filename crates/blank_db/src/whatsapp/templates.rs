@@ -1,11 +1,13 @@
-//! The templates.
+//! The templates, their groups and what became of their messages.
 
-use sqlx::QueryBuilder;
+use anyhow::Context;
 use sqlx::postgres::Postgres;
+use sqlx::{AssertSqlSafe, QueryBuilder};
 
 use super::find::{WhatsAppList, WhatsAppListed};
-use super::kept::kept;
-use super::{StoredObject, WhatsAppRow};
+use super::kept::{kept, select};
+use super::{StoredObject, WhatsAppBy, WhatsAppRow, read};
+use crate::Database;
 
 kept! {
     "whatsapp.templates",
@@ -84,5 +86,91 @@ impl WhatsAppListed for WhatsAppTemplate {
 
     fn only(_: &(), sql: &mut QueryBuilder<Postgres>) {
         sql.push("true");
+    }
+}
+
+kept! {
+    "whatsapp.template_days",
+    "template = {} AND language = {} AND day = {}::text::date",
+    "template language ~day sent delivered read replied tapped blocked $cost currency",
+    /// What became of a template's messages on one day.
+    #[derive(Debug)]
+    pub struct WhatsAppTemplateDay {
+        pub template: String,
+        pub language: String,
+        /// As `YYYY-MM-DD`.
+        pub day: String,
+        pub sent: i32,
+        pub delivered: i32,
+        pub read: i32,
+        pub replied: i32,
+        pub tapped: i32,
+        pub blocked: i32,
+        /// In ten-thousandths of the currency.
+        pub cost: i64,
+        pub currency: Option<String>,
+    }
+}
+
+impl Database {
+    /// The days of one template from one day to another, both included and written as
+    /// `YYYY-MM-DD`, the oldest first. A day without messages is left out.
+    pub fn whatsapp_template_days(
+        &self,
+        name: &str,
+        language: &str,
+        (from, to): (&str, &str),
+    ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppTemplateDay>>> + Send + 'static {
+        let db = self.clone();
+        let asked = [name, language, from, to].map(str::to_string);
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.template_days t \
+                      WHERE t.template = $1 AND t.language = $2 \
+                        AND t.day BETWEEN $3::text::date AND $4::text::date ORDER BY t.day",
+                    select("t", WhatsAppTemplateDay::COLUMNS)
+                );
+                let mut query = sqlx::query_as(AssertSqlSafe(sql));
+                for value in &asked {
+                    query = query.bind(value);
+                }
+                query
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("read the days of a template")
+            })
+            .await
+        })
+    }
+
+    /// Meta's numbers for why messages of a template failed since a day, each with how many
+    /// messages it stopped, the most frequent first.
+    pub fn whatsapp_template_failures(
+        &self,
+        name: &str,
+        language: &str,
+        since: &str,
+    ) -> impl Future<Output = anyhow::Result<Vec<(Option<i32>, i64)>>> + Send + 'static {
+        let db = self.clone();
+        let asked = [name, language, since].map(str::to_string);
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                let mut query = sqlx::query_as(
+                    "SELECT error, count(*) FROM whatsapp.messages \
+                      WHERE template = $1 AND language = $2 AND at >= $3::text::date \
+                        AND state = 'failed' \
+                      GROUP BY error ORDER BY 2 DESC, 1",
+                );
+                for value in &asked {
+                    query = query.bind(value);
+                }
+                query
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("count why messages of a template failed")
+            })
+            .await
+        })
     }
 }

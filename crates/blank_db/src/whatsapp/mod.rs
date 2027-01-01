@@ -25,7 +25,7 @@ pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
 pub use kept::{WhatsAppBy, WhatsAppRow};
 pub use messages::{WhatsAppLine, WhatsAppLines, WhatsAppMessage, WhatsAppPlace};
 pub use numbers::{WhatsAppAccount, WhatsAppNumber};
-pub use templates::WhatsAppTemplate;
+pub use templates::{WhatsAppTemplate, WhatsAppTemplateDay};
 
 /// Any JSON object, such as the settings of a number.
 pub type StoredObject = Stored<serde_json::Map<String, serde_json::Value>>;
