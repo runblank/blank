@@ -127,6 +127,23 @@ fn seconds(column: &str) -> String {
 }
 
 impl Database {
+    /// Whether the person asking may add a number. Before the first one there is none that
+    /// anybody could see.
+    pub fn whatsapp_may_connect(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                sqlx::query_scalar("SELECT has_table_privilege('whatsapp.numbers', 'INSERT')")
+                    .fetch_one(&mut *conn)
+                    .await
+                    .context("ask whether the person may connect a WhatsApp number")
+            })
+            .await
+        })
+    }
+
     /// Whether the person asking has this right on one of WhatsApp's tables, such as
     /// `("whatsapp.messages", "INSERT")`, and sees at least one number.
     pub fn whatsapp_allows(

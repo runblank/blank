@@ -11,6 +11,7 @@ use crate::{
     shared::{Caller, Shared},
 };
 
+mod connect;
 #[allow(dead_code)]
 mod key;
 #[allow(dead_code)]
@@ -38,6 +39,7 @@ pub(crate) struct WhatsApp {
     service: OnceLock<service::Service>,
     /// The port and the secret path on which Meta reaches this machine.
     door: OnceLock<(u16, String)>,
+    tries: connect::Tries,
     /// Only one account is set up, looked at or changed at a time.
     alone: tokio::sync::Mutex<()>,
 }
@@ -49,6 +51,7 @@ impl WhatsApp {
             news: news::News::default(),
             service: OnceLock::new(),
             door: OnceLock::new(),
+            tries: connect::Tries::default(),
             alone: tokio::sync::Mutex::default(),
         }
     }
@@ -67,7 +70,7 @@ pub(crate) async fn answer(
     params: Value,
 ) -> Result<Value, Failure> {
     let person = caller.person.as_ref();
-    let Some(db) = person.and_then(|person| person.database()) else {
+    let Some((person, db)) = person.and_then(|person| Some((person, person.database()?))) else {
         return Err(Failure::new(
             code::NOT_OPEN,
             "The workspace is not open.".to_string(),
@@ -168,6 +171,24 @@ pub(crate) async fn answer(
         }
         call::WhatsAppOffers::NAME => {
             reply::<call::WhatsAppOffers, _>(params, |_| numbers::offers(db)).await
+        }
+        call::WhatsAppConnectBegin::NAME => {
+            reply::<call::WhatsAppConnectBegin, _>(params, |asked| {
+                connect::begin(shared, person, db.clone(), asked)
+            })
+            .await
+        }
+        call::WhatsAppConnectState::NAME => {
+            reply::<call::WhatsAppConnectState, _>(params, async |asked| {
+                Ok(connect::state(shared, person, &asked))
+            })
+            .await
+        }
+        call::WhatsAppConnectCancel::NAME => {
+            reply::<call::WhatsAppConnectCancel, _>(params, async |asked| {
+                Ok(connect::cancel(shared, person, &asked).await)
+            })
+            .await
         }
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,
