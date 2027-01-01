@@ -1,0 +1,225 @@
+//! What Meta reports about groups: that one is made, closed or deleted.
+
+use anyhow::Context;
+use sqlx::{AssertSqlSafe, PgConnection};
+
+use crate::Database;
+use crate::whatsapp::kept::{save, select};
+use crate::whatsapp::{WhatsAppBy, WhatsAppGroup, WhatsAppRow, write};
+
+/// What stands for what Meta was asked until it gave an id for it.
+const ASKED_META: &str = "asked";
+
+/// One thing Meta reports about a group. It has no `Debug`, like everything that is reported.
+#[derive(Clone)]
+pub struct WhatsAppGroupReport {
+    /// The number of the business it is on.
+    pub number: String,
+    /// Meta's id of the group.
+    pub meta_id: String,
+    /// Meta's id of what it was asked, when this is the answer.
+    pub request: Option<String>,
+    /// In seconds since 1970 (UTC).
+    pub at: i64,
+    pub what: WhatsAppGroupSaid,
+}
+
+#[derive(Clone)]
+pub enum WhatsAppGroupSaid {
+    /// It is made: its name, what it is for, its link, and whether each person is approved.
+    Made(Box<WhatsAppGroup>),
+    /// Meta didn't make the group with this name, and why.
+    NotMade {
+        name: String,
+        why: String,
+    },
+    Deleted,
+    NotDeleted {
+        why: String,
+    },
+    /// WhatsApp closed it, or opened it again.
+    Closed,
+    OpenAgain,
+}
+
+/// A group as it is now that Meta told something about it.
+#[derive(Clone, PartialEq)]
+pub struct WhatsAppGroupTold {
+    pub group: WhatsAppGroup,
+    /// Something about it is different than before.
+    pub changed: bool,
+}
+
+impl Database {
+    /// Takes in what Meta reports about a group. Gives nothing for one that Blank doesn't know,
+    /// or not yet.
+    pub fn whatsapp_group_told(
+        &self,
+        report: WhatsAppGroupReport,
+    ) -> impl Future<Output = anyhow::Result<Option<WhatsAppGroupTold>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                let Some(before) = find(&mut *conn, &report).await? else {
+                    return Ok(None);
+                };
+                let mut group = before.clone();
+                hear(&mut group, &report);
+                let key = std::slice::from_ref(&before.id);
+                save(&mut *conn, key, &before, &group).await?;
+                let changed = group != before;
+                Ok(Some(WhatsAppGroupTold { group, changed }))
+            })
+            .await
+        })
+    }
+}
+
+/// The group by Meta's id of it. One that is being made has none yet and is found by what Meta
+/// was asked, or by its name when Meta was quicker with its news than with its answer.
+async fn find(
+    conn: &mut PgConnection,
+    report: &WhatsAppGroupReport,
+) -> anyhow::Result<Option<WhatsAppGroup>> {
+    let name = match &report.what {
+        WhatsAppGroupSaid::Made(group) => Some(&group.name),
+        WhatsAppGroupSaid::NotMade { name, .. } => Some(name),
+        _ => None,
+    };
+    let sql = format!(
+        "SELECT {} FROM whatsapp.groups t \
+          WHERE t.number = $1 AND (t.meta_id = $2 \
+                OR $4 IS NOT NULL AND t.meta_id IS NULL AND t.state = 'making' \
+                   AND (t.request = $3 OR t.request = 'asked' AND t.name = $4)) \
+          ORDER BY t.meta_id IS NULL, t.request = $3 DESC NULLS LAST, t.state_at \
+          LIMIT 1 FOR UPDATE",
+        select("t", WhatsAppGroup::COLUMNS)
+    );
+    sqlx::query_as(AssertSqlSafe(sql))
+        .bind(&report.number)
+        .bind(&report.meta_id)
+        .bind(&report.request)
+        .bind(name)
+        .fetch_optional(conn)
+        .await
+        .context("look for a group")
+}
+
+/// Takes in what is said about the group itself.
+fn hear(group: &mut WhatsAppGroup, report: &WhatsAppGroupReport) {
+    let at = report.at;
+    let answers = group.request.is_some()
+        && (group.request == report.request || group.request.as_deref() == Some(ASKED_META));
+    let gone = group.state == "deleted";
+    match &report.what {
+        WhatsAppGroupSaid::Made(made) => {
+            if group.state == "making" {
+                stand(group, "open", at);
+                group.meta_id = Some(report.meta_id.clone());
+                group.name.clone_from(&made.name);
+                group.about.clone_from(&made.about);
+                group.link.clone_from(&made.link);
+                group.approves = made.approves;
+                answered(group, None);
+            }
+        }
+        WhatsAppGroupSaid::NotMade { why, .. } => {
+            if group.state == "making" {
+                stand(group, "failed", at);
+                answered(group, Some(why));
+            }
+        }
+        WhatsAppGroupSaid::Deleted => {
+            if !gone {
+                stand(group, "deleted", at);
+                answered(group, None);
+            }
+        }
+        WhatsAppGroupSaid::NotDeleted { why } if answers => {
+            if group.state == "deleting" {
+                group.state = "open".to_string();
+            }
+            answered(group, Some(why));
+        }
+        WhatsAppGroupSaid::Closed if !gone => {
+            if at >= group.state_at {
+                stand(group, "closed", at);
+            }
+        }
+        WhatsAppGroupSaid::OpenAgain if !gone && at >= group.state_at => {
+            // Also when it stands open: that it was closed may be told later.
+            stand(group, "open", at);
+        }
+        _ => {}
+    }
+}
+
+fn stand(group: &mut WhatsAppGroup, state: &str, at: i64) {
+    group.state = state.to_string();
+    group.state_at = at;
+}
+
+/// Nothing waits any more.
+fn answered(group: &mut WhatsAppGroup, why: Option<&String>) {
+    (group.request, group.new_photo) = (None, None);
+    group.why = why.cloned();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(at: i64, request: &str, what: WhatsAppGroupSaid) -> WhatsAppGroupReport {
+        WhatsAppGroupReport {
+            number: "Service".to_string(),
+            meta_id: "g".to_string(),
+            request: Some(request.to_string()).filter(|request| !request.is_empty()),
+            at,
+            what,
+        }
+    }
+
+    fn group(state: &str, request: Option<&str>) -> WhatsAppGroup {
+        WhatsAppGroup {
+            name: "Harbor".to_string(),
+            state: state.to_string(),
+            state_at: 10,
+            request: request.map(str::to_string),
+            ..WhatsAppGroup::default()
+        }
+    }
+
+    #[test]
+    fn a_closed_group_stands_as_whatsapp_said_last() {
+        let (closed, open) = (WhatsAppGroupSaid::Closed, WhatsAppGroupSaid::OpenAgain);
+        let (closed, open) = (report(20, "", closed), report(30, "", open));
+        for order in [[&closed, &open, &closed], [&open, &closed, &open]] {
+            let mut row = group("open", None);
+            for said in order {
+                hear(&mut row, said);
+            }
+            assert_eq!((row.state.as_str(), row.state_at), ("open", 30));
+        }
+        let mut row = group("open", None);
+        hear(&mut row, &report(40, "d", WhatsAppGroupSaid::Deleted));
+        hear(&mut row, &report(50, "", WhatsAppGroupSaid::OpenAgain));
+        hear(&mut row, &report(60, "", WhatsAppGroupSaid::Closed));
+        assert_eq!((row.state.as_str(), row.state_at), ("deleted", 40));
+    }
+
+    #[test]
+    fn a_group_is_made_once() {
+        let made = WhatsAppGroup {
+            link: Some("one".to_string()),
+            ..group("", None)
+        };
+        let made = report(20, "a", WhatsAppGroupSaid::Made(made.into()));
+        let mut row = group("making", Some("asked"));
+        hear(&mut row, &made);
+        assert_eq!((row.state.as_str(), row.request.as_ref()), ("open", None));
+        // A new link is there by the time Meta tells it once more.
+        row.link = Some("two".to_string());
+        hear(&mut row, &made);
+        assert_eq!(row.link.as_deref(), Some("two"));
+    }
+}

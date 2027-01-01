@@ -2,6 +2,7 @@
 //! any order, so all of it can be taken in again and is the same in the end.
 
 mod calls;
+mod groups;
 mod join;
 mod may_call;
 mod messages;
@@ -13,6 +14,7 @@ use anyhow::Context;
 use sqlx::{AssertSqlSafe, PgConnection};
 
 pub use calls::WhatsAppCalled;
+pub use groups::{WhatsAppGroupReport, WhatsAppGroupSaid, WhatsAppGroupTold};
 pub use people::WhatsAppContact;
 pub use statuses::WhatsAppStatus;
 
