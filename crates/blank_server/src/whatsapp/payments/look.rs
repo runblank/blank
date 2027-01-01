@@ -2,7 +2,10 @@
 //! otherwise, because that news can get lost. Everything stands in the tables, so a restart goes
 //! on where it stopped.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use blank_db::{Database, WhatsAppBy, WhatsAppNumber, WhatsAppPayment, WhatsAppPaymentAccount};
 use blank_whatsapp::{BY_UPI, PaymentAtMeta, PaymentTold};
@@ -12,7 +15,7 @@ use tokio::sync::Notify;
 
 use super::{
     goes_on::goes_on,
-    stands::{Answer, alone},
+    stands::{Answer, alone, settle},
 };
 use crate::{
     shared::{Shared, unix_secs},
@@ -150,41 +153,51 @@ async fn look(
         goes_on(shared, db, &order, change).await?;
         return Ok(true);
     };
-    let Some(answer) = ask(shared, db, &payment, &account.name).await? else {
-        return Ok(false);
-    };
+    let number = db.whatsapp_row::<WhatsAppNumber>(by, &[&payment.number]);
+    let number = number.await?.unwrap_or_default();
+    let mut answers = Vec::new();
+    for reference in db.whatsapp_payment_references(&order).await? {
+        let Some(answer) = ask(shared, &number, &account.name, &reference).await else {
+            return Ok(false);
+        };
+        answers.push((reference, answer));
+    }
+    let twice = Arc::new(Mutex::new(Vec::new()));
+    let kept = twice.clone();
     goes_on(shared, db, &order, move |payment| {
         // More may have happened while Meta was asked. Then it is due once more.
         let due = payment.ask_at.filter(|_| payment.ask_at != taken_until);
-        answer.settle(payment, unix_secs() as i64);
+        let besides = settle(&answers, payment, unix_secs() as i64);
+        *kept.lock().unwrap_or_else(PoisonError::into_inner) = besides;
         payment.ask_at = due.or(payment.ask_at);
     })
     .await?;
+    let twice = std::mem::take(&mut *twice.lock().unwrap_or_else(PoisonError::into_inner));
+    for paid in twice {
+        db.whatsapp_paid_twice(paid).await?;
+        super::changed(shared, &payment.chat);
+    }
     Ok(true)
 }
 
-/// What Meta says about a payment, or nothing when it can't be reached.
+/// What Meta says about one reference of an order, or nothing when it can't be reached.
 async fn ask(
     shared: &Shared,
-    db: &Database,
-    payment: &WhatsAppPayment,
+    number: &WhatsAppNumber,
     account: &str,
-) -> anyhow::Result<Option<Answer>> {
-    let number = db.whatsapp_row::<WhatsAppNumber>(WhatsAppBy::Blank, &[&payment.number]);
-    let number = number.await?.unwrap_or_default();
+    reference: &str,
+) -> Option<Answer> {
     let (Some(of), Some(number)) = (&number.account_id, &number.meta_id) else {
-        return Ok(Some(Answer::None));
+        return Some(Answer::None);
     };
     let said = match Meta::of(shared, of) {
-        Ok(meta) => meta.payment(number, account, &payment.reference).await,
+        Ok(meta) => meta.payment(number, account, reference).await,
         Err(error) => Err(error),
     };
-    Ok(Some(match said {
-        Ok(said) => {
-            PaymentAtMeta::read(&said, &payment.reference).map_or(Answer::None, Answer::Stands)
-        }
+    Some(match said {
+        Ok(said) => PaymentAtMeta::read(&said, reference).map_or(Answer::None, Answer::Stands),
         Err(MetaError::No(no)) if no.number == NOT_KNOWN => Answer::Unknown,
         Err(MetaError::No(_) | MetaError::NoKey) => Answer::None,
-        Err(MetaError::NotReached | MetaError::NoAnswer) => return Ok(None),
-    }))
+        Err(MetaError::NotReached | MetaError::NoAnswer) => return None,
+    })
 }
