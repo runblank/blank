@@ -5,13 +5,16 @@ use std::time::Duration;
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::{TextStyles, icons, sizes::CORNER_CONTAINER};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, BoxShadow, Div, FontWeight, SharedString, div,
-    prelude::*, px, svg,
+    Animation, AnimationExt, AnyElement, App, Div, FontWeight, SharedString, div, prelude::*, px,
+    svg,
 };
 
 /// How often the circle of a ringing call sends out a ring, and how wide that grows.
 const PULSE: Duration = Duration::from_millis(1500);
 const PULSE_WIDTH: f32 = 11.0;
+
+/// How wide the circle is.
+const CIRCLE: f32 = 28.0;
 
 /// The sign at the left of the row.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,7 +61,6 @@ pub(super) fn call_row(
         .items_center()
         .gap(px(10.0))
         .min_h(px(46.0))
-        .mb(px(8.0))
         .pl(px(12.0))
         .pr(px(9.0))
         .border_1()
@@ -90,11 +92,12 @@ fn circle(sign: Sign, colors: ThemeColors) -> AnyElement {
         Sign::Talks => (colors.status_ok, gpui::white(), icons::PHONE),
     };
     let circle = div()
+        .relative()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(28.0))
+        .size(px(CIRCLE))
         .rounded_full()
         .bg(ground)
         .child(svg().data(icon).size(px(14.0)).text_color(color));
@@ -104,10 +107,19 @@ fn circle(sign: Sign, colors: ThemeColors) -> AnyElement {
     let pulse = Animation::new(PULSE)
         .repeat()
         .with_easing(|at| 1.0 - (1.0 - at) * (1.0 - at));
-    circle
-        .with_animation("call-rings", pulse, move |circle, at| {
-            let ring = BoxShadow::new(px(0.0), px(0.0), ground.opacity(0.55 * (1.0 - at)));
-            circle.shadow(vec![ring.spread_radius(px(PULSE_WIDTH * at))])
-        })
+    let ring = div().absolute().rounded_full();
+    let ring = ring.with_animation("call-rings", pulse, move |ring, at| {
+        let width = PULSE_WIDTH * at;
+        ring.top(px(-width))
+            .left(px(-width))
+            .size(px(CIRCLE + 2.0 * width))
+            .bg(ground.opacity(0.55 * (1.0 - at)))
+    });
+    div()
+        .relative()
+        .flex_none()
+        .size(px(CIRCLE))
+        .child(ring)
+        .child(circle)
         .into_any_element()
 }
