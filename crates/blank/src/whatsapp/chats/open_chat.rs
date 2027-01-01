@@ -109,6 +109,7 @@ pub struct OpenChat {
     /// Something changed while it was read, so it has to be read once more.
     stale: bool,
     reading_older: Option<Task<()>>,
+    reading_newer: Option<Task<()>>,
     /// The row is looked for that somebody's answers became.
     pub(super) finding_row: Option<Task<()>>,
     /// The newest message the server was told that somebody here saw.
@@ -187,6 +188,7 @@ impl OpenChat {
             reading: None,
             stale: false,
             reading_older: None,
+            reading_newer: None,
             finding_row: None,
             seen: None,
             closes: None,
@@ -210,6 +212,7 @@ impl OpenChat {
         self.oldest = None;
         self.reading = None;
         self.reading_older = None;
+        self.reading_newer = None;
         self.stale = false;
         self.seen = None;
         self.playing.update(cx, |playing, cx| playing.pause(cx));
@@ -256,9 +259,26 @@ impl OpenChat {
         self.view.update(cx, |view, cx| view.dismiss(cx))
     }
 
-    /// Reads the chat and its newest messages, once at a time.
+    /// Which part of the chat to read: its newest messages, or while newer ones follow those
+    /// that are here, the ones that are here.
+    fn part_here(&self, cx: &App) -> (Place, u64) {
+        let view = self.view.read(cx);
+        let items = view.items();
+        let here = items.len() as u64;
+        match items.len().checked_sub(1) {
+            Some(last) if view.has_newer() => {
+                // As many before a line as after it, up to the last one here.
+                let half = (last / 2).min(MOST as usize / 2);
+                let middle = items[last - half].id().to_string();
+                (Place::Around(middle), 2 * half as u64)
+            }
+            _ => (Place::End, here.clamp(PART, MOST)),
+        }
+    }
+
+    /// Reads the chat and its messages, once at a time.
     fn read(&mut self, cx: &mut Context<Self>) {
-        if self.reading.is_some() {
+        if self.reading.is_some() || self.reading_newer.is_some() {
             self.stale = true;
             return;
         }
@@ -270,15 +290,15 @@ impl OpenChat {
             return;
         };
         let store = store.read(cx);
-        let here = self.view.read(cx).items().len() as u64;
+        let (place, count) = self.part_here(cx);
         let (of, lines) = match who {
             Who::Chat(id) => {
-                let newest = MessagesOf {
+                let part = MessagesOf {
                     chat: id.clone(),
-                    place: Place::End,
-                    count: here.clamp(PART, MOST),
+                    place,
+                    count,
                 };
-                let lines = store.whatsapp_ask::<call::WhatsAppMessages>(newest, cx);
+                let lines = store.whatsapp_ask::<call::WhatsAppMessages>(part, cx);
                 (ChatOf::Id(id), lines)
             }
             Who::With(Somebody { phone, number, .. }) => (ChatOf::With { number, phone }, None),
@@ -389,6 +409,7 @@ impl OpenChat {
             return;
         };
         let first = page.lines.first().map(id_of);
+        let newer = page.more_after;
         let (more, mut items) = (page.more_before, self.items(page));
         if let Some(chat) = &self.chat {
             answer_template(&mut items, chat.calls);
@@ -396,6 +417,7 @@ impl OpenChat {
         let newest = items.first().map(ChatItem::id);
         self.view.update(cx, |view, cx| {
             view.set_newest(items, u64::from(more), cx);
+            view.set_newer(newer);
         });
         let top = self.view.read(cx).items().first();
         if self.oldest.is_none() || top.map(ChatItem::id) == newest {
@@ -476,6 +498,48 @@ impl OpenChat {
                     view.add_older(items, u64::from(more), cx);
                 });
                 this.look_at_shop(cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// Reads the part of the chat after what is here.
+    fn read_newer(&mut self, cx: &mut Context<Self>) {
+        let last = self.view.read(cx).items().last().map(ChatItem::id);
+        let asked = match (self.frame.store(), &self.who, last) {
+            // What is being read right now would take the place of what comes.
+            (Some(store), Some(Who::Chat(chat)), Some(last)) if self.reading.is_none() => {
+                let newer = MessagesOf {
+                    chat: chat.clone(),
+                    place: Place::After(last.to_string()),
+                    count: PART,
+                };
+                store
+                    .read(cx)
+                    .whatsapp_ask::<call::WhatsAppMessages>(newer, cx)
+            }
+            _ => None,
+        };
+        let Some(asked) = asked else {
+            self.view.update(cx, |view, _| view.newer_failed());
+            return;
+        };
+        self.reading_newer = Some(cx.spawn(async move |this, cx| {
+            let page = asked.await;
+            this.update(cx, |this, cx| {
+                this.reading_newer = None;
+                match page {
+                    Ok(page) => {
+                        let (more, items) = (page.more_after, this.items(page));
+                        this.view
+                            .update(cx, |view, cx| view.add_newer(items, more, cx));
+                        this.look_at_shop(cx);
+                    }
+                    Err(_) => this.view.update(cx, |view, _| view.newer_failed()),
+                }
+                if std::mem::take(&mut this.stale) {
+                    this.read(cx);
+                }
             })
             .ok();
         }));
@@ -611,6 +675,7 @@ impl OpenChat {
     fn asked(&mut self, _: Entity<ChatView>, event: &ChatEvent, cx: &mut Context<Self>) {
         match event.clone() {
             ChatEvent::Older => self.read_older(cx),
+            ChatEvent::Newer => self.read_newer(cx),
             ChatEvent::CallBack => self.call.update(cx, CallButton::call_back),
             ChatEvent::GroupInfo => self.press_info(cx),
             ChatEvent::GroupAsked => self.show_info(cx),

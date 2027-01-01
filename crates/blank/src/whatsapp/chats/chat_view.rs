@@ -36,7 +36,7 @@ use crate::{
     },
 };
 
-/// Older messages are asked for when fewer than this are left above.
+/// More messages are asked for when fewer than this are left above or below.
 const ROWS_AHEAD: usize = 20;
 /// How far beyond the edges messages are measured, so that scrolling meets no surprise.
 const OVERDRAW: f32 = 400.0;
@@ -46,6 +46,8 @@ const OVERDRAW: f32 = 400.0;
 pub enum ChatEvent {
     /// The top of what is here comes near: read the part before it.
     Older,
+    /// The end of what is here comes near, and the chat goes on: read the part after it.
+    Newer,
     Block,
     Unblock,
     /// Show who is in the group, or hide it again.
@@ -109,6 +111,8 @@ pub struct ChatView {
     told: HashSet<SharedString>,
     /// Older messages are on their way.
     asked_older: bool,
+    /// Newer messages are on their way.
+    asked_newer: bool,
     /// Messages can be answered and reacted to now.
     free: bool,
     /// The pinned messages, the newest first, where messages can be pinned.
@@ -152,6 +156,7 @@ impl ChatView {
             read: false,
             told: HashSet::new(),
             asked_older: false,
+            asked_newer: false,
             free: false,
             pins: None,
             bottom: Bottom::Nothing,
@@ -230,6 +235,7 @@ impl ChatView {
         self.read = false;
         self.told.clear();
         self.asked_older = false;
+        self.asked_newer = false;
         self.floating = None;
         self.playing = None;
         cx.notify();
@@ -252,6 +258,28 @@ impl ChatView {
         self.apply(&change);
         self.asked_older = false;
         cx.notify();
+    }
+
+    /// Whether there are newer messages than the last one here.
+    pub fn has_newer(&self) -> bool {
+        self.items.has_newer()
+    }
+
+    pub fn set_newer(&mut self, newer: bool) {
+        self.items.set_newer(newer);
+    }
+
+    /// Puts what is newer below what is here. `more` says whether there is more after it.
+    pub fn add_newer(&mut self, newer: Vec<ChatItem>, more: bool, cx: &mut Context<Self>) {
+        let change = self.items.add_newer(newer, more, ChatItem::id);
+        self.apply(&change);
+        self.asked_newer = false;
+        cx.notify();
+    }
+
+    /// Newer messages could not be read; they are asked for again with the next scroll.
+    pub fn newer_failed(&mut self) {
+        self.asked_newer = false;
     }
 
     /// Older messages could not be read; they are asked for again with the next scroll.
@@ -424,6 +452,11 @@ impl ChatView {
         if index < ROWS_AHEAD && self.items.has_older() && !self.asked_older {
             self.asked_older = true;
             cx.emit(ChatEvent::Older);
+        }
+        let near_end = index + ROWS_AHEAD >= self.items().len();
+        if near_end && self.has_newer() && !self.asked_newer {
+            self.asked_newer = true;
+            cx.emit(ChatEvent::Newer);
         }
         let day = self.day_line(index, cx);
         let Some(item) = self.items.rows().get(index).cloned() else {
