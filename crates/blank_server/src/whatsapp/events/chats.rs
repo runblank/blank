@@ -204,6 +204,7 @@ async fn follow(shared: &Arc<Shared>, db: &Database, taken: WhatsAppTaken) -> Op
 async fn sets_off(db: &Database, message: &WhatsAppMessage) -> Option<Why> {
     let done = match message.kind.as_str() {
         "call_permission" if message.from_customer => may_call(db, message).await,
+        "text" if message.from_customer => db.whatsapp_through_link(&message.id).await,
         _ => Ok(()),
     };
     done.is_err().then_some(Why::Failed)
