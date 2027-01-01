@@ -23,6 +23,42 @@ pub fn without(text: &str) -> String {
     })
 }
 
+/// How many words a text has beside its variables.
+pub fn words(text: &str) -> usize {
+    replace_brackets(text, |name| match is_word(name) {
+        true => " ".to_string(),
+        false => written(name),
+    })
+    .split_whitespace()
+    .filter(|word| word.contains(char::is_alphanumeric))
+    .count()
+}
+
+/// Where the variables of a message stand, when its formatting and spaces don't count.
+pub struct Core {
+    pub starts_at_variable: bool,
+    pub ends_at_variable: bool,
+    /// Two variables with no word between them, not even a space.
+    pub side_by_side: bool,
+}
+
+pub fn core(body: &str) -> Core {
+    // A variable becomes one letter that nobody can type into a message.
+    const VARIABLE: char = '\0';
+    let marked = replace_brackets(body, |name| match is_word(name) {
+        true => VARIABLE.to_string(),
+        false => written(name),
+    });
+    let is_mark = |letter: &char| matches!(letter, '*' | '_' | '~' | '`');
+    let unmarked: String = marked.chars().filter(|letter| !is_mark(letter)).collect();
+    let bare = unmarked.trim();
+    Core {
+        starts_at_variable: bare.starts_with(VARIABLE),
+        ends_at_variable: bare.ends_with(VARIABLE),
+        side_by_side: unmarked.contains("\0\0"),
+    }
+}
+
 /// Checks how the variables are written. Says whether they all are as they should be.
 pub fn check(at: &str, text: &str, kind: VariableKind, wrong: &mut Vec<Refusal>) -> bool {
     let named = kind == VariableKind::Name;

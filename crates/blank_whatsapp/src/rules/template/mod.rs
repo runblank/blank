@@ -1,14 +1,18 @@
 //! What Meta allows in a template. Read from Meta's own pages on December 31, 2026 and January 1,
 //! 2027; a few rules come from the refusals that large providers report.
 
+mod tidy;
 mod variables;
 
 use crate::{
-    Header, Refusal, Template,
+    Fix, Header, Refusal, Template, TemplateKind,
     rules::{
         emoji::has_emoji,
         files::FileRule,
-        text::{ASKS_FOR_NUMBERS, asks_for_numbers, has_formatting, too_long},
+        text::{
+            ASKS_FOR_NUMBERS, asks_for_numbers, has_formatting, length, thousands, too_long,
+            variables,
+        },
     },
 };
 
@@ -21,11 +25,60 @@ pub const LONGEST_CODE: usize = 20;
 pub const MOST_BUTTONS: usize = 10;
 pub const MOST_MINUTES: u32 = 90;
 
+/// What is known beside the template itself. Whoever asks looks it up, so that nobody has to
+/// read thousands of templates to check one.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Known<'a> {
+    /// Another template has this name in this language.
+    pub name_taken: bool,
+    /// The name was deleted less than 30 days ago: the day it is free again, written out.
+    pub name_free_on: Option<&'a str>,
+    /// Another template in this language with the same message and footer.
+    pub same_message: Option<&'a str>,
+}
+
 /// Everything wrong with a template, in the order of the form.
-pub fn check(template: &Template) -> Vec<Refusal> {
+pub fn check(template: &Template, known: &Known) -> Vec<Refusal> {
     let mut wrong = Vec::new();
+    check_name(template, known, &mut wrong);
     check_header(template, &mut wrong);
+    check_body(template, known, &mut wrong);
+    check_footer(template, &mut wrong);
     wrong
+}
+
+/// The most characters the message may have.
+pub fn most_body(kind: &TemplateKind) -> usize {
+    match kind {
+        TemplateKind::LimitedOffer(_) => 600,
+        TemplateKind::OneProduct => 160,
+        _ => LONGEST_BODY,
+    }
+}
+
+fn check_name(template: &Template, known: &Known, wrong: &mut Vec<Refusal>) {
+    let (name, language) = (&template.name, &template.language);
+    if name.is_empty() {
+        wrong.push(Refusal::empty("name", "Enter a template name."));
+    } else if !name
+        .bytes()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+    {
+        wrong.push(Refusal::at("name", "Small letters, numbers and _ only."));
+    } else if known.name_taken {
+        wrong.push(Refusal::at(
+            "name",
+            format!("{name} already exists in {language}."),
+        ));
+    } else if let Some(day) = known.name_free_on {
+        wrong.push(Refusal::at(
+            "name",
+            format!(
+                "You deleted {name} less than 30 days ago. You can use the name again on {day}."
+            ),
+        ));
+    }
+    wrong.extend(too_long("name", name, LONGEST_NAME));
 }
 
 fn check_header(template: &Template, wrong: &mut Vec<Refusal>) {
@@ -63,4 +116,76 @@ fn check_header(template: &Template, wrong: &mut Vec<Refusal>) {
         wrong.extend(too_long(at, text, LONGEST_HEADER));
     }
     variables::check_samples("header_samples", text, &template.header_samples, wrong);
+}
+
+fn check_body(template: &Template, known: &Known, wrong: &mut Vec<Refusal>) {
+    let (at, body) = ("body", &template.body);
+    if body.trim().is_empty() {
+        wrong.push(Refusal::empty(at, "Enter the message."));
+        return;
+    }
+    let fine = variables::check(at, body, template.variables, wrong);
+    let mut no = |why: &str| wrong.push(Refusal::at(at, why));
+    let core = variables::core(body);
+    if core.starts_at_variable {
+        no("A message can't start with a variable.");
+    }
+    if core.ends_at_variable {
+        no("A message can't end with a variable.");
+    }
+    if core.side_by_side {
+        no("Put at least one word between two variables.");
+    }
+    if tidy::has_empty_lines(body) {
+        wrong.push(
+            Refusal::at(at, "Leave only 1 empty line between paragraphs.")
+                .fix(Fix::RemoveEmptyLines),
+        );
+    }
+    if body.contains('\t') || body.contains("     ") {
+        wrong.push(Refusal::at(at, "Use up to 4 spaces in a row and no tabs."));
+    }
+    let names = variables(body);
+    if fine && !names.is_empty() && variables::words(body) < 2 * names.len() + 1 {
+        wrong.push(
+            Refusal::at(
+                at,
+                "Meta may reject this. It has a lot of variables for such a short message.",
+            )
+            .warning(),
+        );
+    }
+    if let Some(other) = known.same_message {
+        wrong.push(Refusal::at(
+            at,
+            format!("{other} already has this message and footer. Meta rejects duplicates."),
+        ));
+    }
+    if asks_for_numbers(body) {
+        wrong.push(Refusal::at(at, ASKS_FOR_NUMBERS).warning());
+    }
+    let most = most_body(&template.kind);
+    if length(body) > most {
+        let most = thousands(most as u64);
+        wrong.push(Refusal::at(
+            at,
+            match template.kind {
+                TemplateKind::LimitedOffer(_) => format!("An offer can have {most} characters."),
+                TemplateKind::OneProduct => format!("This kind can have {most} characters."),
+                _ => format!("Up to {most} characters."),
+            },
+        ));
+    }
+    variables::check_samples("samples", body, &template.samples, wrong);
+}
+
+fn check_footer(template: &Template, wrong: &mut Vec<Refusal>) {
+    let (at, footer) = ("footer", &template.footer);
+    if footer.contains("{{") || footer.contains("}}") {
+        wrong.push(Refusal::at(at, "A footer can't have variables."));
+    }
+    if has_emoji(footer) {
+        wrong.push(Refusal::at(at, "A footer can't have emojis."));
+    }
+    wrong.extend(too_long(at, footer, LONGEST_FOOTER));
 }
