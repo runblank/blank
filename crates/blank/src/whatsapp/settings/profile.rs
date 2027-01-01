@@ -6,9 +6,13 @@ use blank_protocol::{
 };
 use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
 use blank_whatsapp::{
-    business_categories,
-    rules::numbers::{
-        LONGEST_ABOUT, LONGEST_ADDRESS, LONGEST_DESCRIPTION, LONGEST_EMAIL, LONGEST_WEBSITE,
+    Fix, Refusal, SetProfile, business_categories,
+    rules::{
+        address::{is_full_address, lacks_only_scheme},
+        numbers::{
+            LONGEST_ABOUT, LONGEST_ADDRESS, LONGEST_DESCRIPTION, LONGEST_EMAIL, LONGEST_WEBSITE,
+            check_profile,
+        },
     },
 };
 use gpui::{
@@ -17,8 +21,16 @@ use gpui::{
 
 use crate::whatsapp::{
     Frame, PlaceView,
-    parts::{FormArea, FormCell, FormText, Notice, NoticeSign, form_page, form_section},
+    parts::{
+        FormArea, FormCell, FormFieldEvent, FormText, Mistakes, Notice, NoticeSign, form_page,
+        form_section,
+    },
 };
+
+/// The fields by the names their mistakes go by.
+const NAME: &str = "profile.name";
+const EMAIL: &str = "profile.email";
+const WEBSITES: [&str; 2] = ["profile.websites.0", "profile.websites.1"];
 
 /// The business profile of one number.
 pub struct ProfileView {
@@ -27,6 +39,7 @@ pub struct ProfileView {
     /// How the number stands, once the server has said.
     was: Option<NumberFound>,
     form: Option<Form>,
+    mistakes: Mistakes,
     _reading: Option<Task<()>>,
 }
 
@@ -49,6 +62,7 @@ impl ProfileView {
             number,
             was: None,
             form: None,
+            mistakes: Mistakes::default(),
             _reading: None,
         };
         this.read(cx);
@@ -82,7 +96,7 @@ impl ProfileView {
         };
         let mut heard = Vec::new();
         let mut field =
-            |text: &str, max: usize, counted, window: &mut Window, cx: &mut Context<Self>| {
+            |key, text: &str, max: usize, counted, window: &mut Window, cx: &mut Context<Self>| {
                 let field = cx.new(|cx| {
                     let mut field = match counted {
                         true => FormText::counted(max, window, cx),
@@ -93,16 +107,28 @@ impl ProfileView {
                     field.set_text(text, cx);
                     field
                 });
-                heard.push(cx.observe(&field, |_, _, cx| cx.notify()));
+                heard.push(cx.subscribe(&field, move |this, field, event, cx| {
+                    let filled = !field.read(cx).text(cx).is_empty();
+                    this.changed(key, filled, *event, cx);
+                }));
                 field
             };
         let name = was.name_in_review.as_ref().unwrap_or(&was.name);
         let website = |at: usize| was.websites.get(at).cloned().unwrap_or_default();
-        let name = field(name, LONGEST_ADDRESS, false, window, cx);
-        let about = field(&was.about, LONGEST_ABOUT, true, window, cx);
-        let email = field(&was.email, LONGEST_EMAIL, false, window, cx);
-        let address = field(&was.address, LONGEST_ADDRESS, true, window, cx);
-        let websites = [0, 1].map(|at| field(&website(at), LONGEST_WEBSITE, false, window, cx));
+        let name = field(NAME, name, LONGEST_ADDRESS, false, window, cx);
+        let about = field("about", &was.about, LONGEST_ABOUT, true, window, cx);
+        let email = field(EMAIL, &was.email, LONGEST_EMAIL, false, window, cx);
+        let address = field("address", &was.address, LONGEST_ADDRESS, true, window, cx);
+        let websites = [0, 1].map(|at| {
+            field(
+                WEBSITES[at],
+                &website(at),
+                LONGEST_WEBSITE,
+                false,
+                window,
+                cx,
+            )
+        });
         let description = cx.new(|cx| {
             let mut area = FormArea::new(128.0, LONGEST_DESCRIPTION, window, cx);
             area.set_text(&was.description, cx);
@@ -131,11 +157,93 @@ impl ProfileView {
     }
 }
 
+impl ProfileView {
+    /// The profile as it stands in the fields, with both website fields.
+    fn filled(&self, cx: &Context<Self>) -> Option<SetProfile> {
+        let form = self.form.as_ref()?;
+        let text = |field: &Entity<FormText>| field.read(cx).text(cx).trim().to_string();
+        Some(SetProfile {
+            name: Some(text(&form.name)),
+            category: form.category.read(cx).chosen().map(str::to_string),
+            photo: None,
+            about: Some(text(&form.about)),
+            description: Some(form.description.read(cx).text(cx).trim().to_string()),
+            address: Some(text(&form.address)),
+            email: Some(text(&form.email)),
+            websites: Some(form.websites.iter().map(text).collect()),
+        })
+    }
+
+    /// Somebody types in a field, paused or left it.
+    fn changed(
+        &mut self,
+        key: &'static str,
+        filled: bool,
+        event: FormFieldEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FormFieldEvent::Changed => self.mistakes.typed(key),
+            FormFieldEvent::Paused => self.mistakes.paused(),
+            FormFieldEvent::Left => self.mistakes.left(key, filled),
+            FormFieldEvent::VariableWanted | FormFieldEvent::Removed => {}
+        }
+        self.check(cx);
+    }
+
+    /// Finds again what is wrong, and marks the fields.
+    fn check(&mut self, cx: &mut Context<Self>) {
+        if let Some(profile) = self.filled(cx) {
+            self.mistakes.set(wrong(&profile));
+        }
+        self.mark_fields(cx);
+    }
+
+    fn mark_fields(&mut self, cx: &mut Context<Self>) {
+        for key in [NAME, EMAIL, WEBSITES[0], WEBSITES[1]] {
+            let bad = self.mistakes.is_bad(key);
+            if let Some(field) = self.field(key) {
+                field.update(cx, |field, cx| field.set_bad(bad, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn field(&self, key: &str) -> Option<Entity<FormText>> {
+        let form = self.form.as_ref()?;
+        let field = match key {
+            NAME => &form.name,
+            EMAIL => &form.email,
+            key if key == WEBSITES[0] => &form.websites[0],
+            key if key == WEBSITES[1] => &form.websites[1],
+            _ => return None,
+        };
+        Some(field.clone())
+    }
+}
+
+/// Everything that is wrong with what stands in the fields.
+fn wrong(profile: &SetProfile) -> Vec<Refusal> {
+    let mut wrong = check_profile(profile);
+    let websites = profile.websites.iter().flatten();
+    for (at, website) in WEBSITES.into_iter().zip(websites) {
+        let here = |one: &&mut Refusal| one.at.as_deref() == Some(at) && !is_full_address(website);
+        if lacks_only_scheme(website)
+            && let Some(refusal) = wrong.iter_mut().find(here)
+        {
+            refusal.fix = Some(Fix::AddHttps);
+        }
+    }
+    wrong
+}
+
 impl PlaceView for ProfileView {}
 
 impl ProfileView {
     /// The sections of the form.
     fn sections(&self, form: &Form, cx: &mut Context<Self>) -> [Div; 3] {
+        let cell =
+            |label: &'static str, key: &str| FormCell::new(label).mistakes(self.mistakes.at(key));
         let old = self.was.as_ref().map(|was| was.profile.name.clone());
         let now = form.name.read(cx).text(cx).trim().to_string();
         let in_review = old.filter(|old| *old != now && !now.is_empty()).map(|old| {
@@ -144,11 +252,22 @@ impl ProfileView {
                 .mt(px(8.0))
                 .child(Notice::new(words).sign(NoticeSign::Clock))
         });
-        let website = |at: usize, label| FormCell::new(label).child(form.websites[at].clone());
+        let website = |at: usize, label| {
+            let field = form.websites[at].clone();
+            let fix = field.clone();
+            cell(label, WEBSITES[at])
+                .on_fix(move |_, _, cx| {
+                    fix.update(cx, |field, cx| {
+                        let text = format!("https://{}", field.text(cx).trim());
+                        field.set_text(&text, cx);
+                    });
+                })
+                .child(field)
+        };
         [
             form_section(true, cx)
                 .child(
-                    FormCell::new("Name customers see")
+                    cell("Name customers see", NAME)
                         .child(form.name.clone())
                         .children(in_review),
                 )
@@ -167,7 +286,7 @@ impl ProfileView {
                         .child(form.description.clone()),
                 ),
             form_section(false, cx)
-                .child(FormCell::new("Email").child(form.email.clone()))
+                .child(cell("Email", EMAIL).child(form.email.clone()))
                 .child(
                     FormCell::new("Address")
                         .optional()
