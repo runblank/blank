@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, Div, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
 };
 
-use super::{dialog::Close, state_mark::StateMark};
+use super::{dialog::Close, notice::Notice, state_mark::StateMark};
 
 /// How wide a side panel is.
 pub const SIDE_PANEL_WIDTH: f32 = 334.0;
@@ -21,6 +21,8 @@ pub struct SidePanel {
     close: Close,
     mark: Option<StateMark>,
     more: Option<SharedString>,
+    known: Vec<AnyElement>,
+    first: Option<Button>,
     actions: Vec<AnyElement>,
     children: Vec<AnyElement>,
 }
@@ -35,6 +37,8 @@ impl SidePanel {
             close: Rc::new(close),
             mark: None,
             more: None,
+            known: Vec::new(),
+            first: None,
             actions: Vec::new(),
             children: Vec::new(),
         }
@@ -49,6 +53,26 @@ impl SidePanel {
     /// Small quiet words beside how it stands, or under the name.
     pub fn more(mut self, words: impl Into<SharedString>) -> Self {
         self.more = Some(words.into());
+        self
+    }
+
+    /// Puts a notice over the buttons.
+    pub fn notice(mut self, notice: Notice) -> Self {
+        let notice = div().child(notice.narrow());
+        let notice = notice.flex_none().mt(px(10.0)).mx(px(20.0));
+        self.known.push(notice.into_any_element());
+        self
+    }
+
+    /// Says over the buttons why Meta said no, in a red box.
+    pub fn reason(mut self, words: impl Into<SharedString>, cx: &App) -> Self {
+        self.known.push(reason_box(words, cx).into_any_element());
+        self
+    }
+
+    /// The button that puts right what a notice says, as wide as the panel over the others.
+    pub fn first_action(mut self, button: Button) -> Self {
+        self.first = Some(button.plain().full());
         self
     }
 
@@ -108,11 +132,14 @@ impl RenderOnce for SidePanel {
                     .icon_only(icons::X)
                     .on_click(move |_, window, cx| close(window, cx)),
             );
+        // One line of buttons stands nearer to the other than to what is over them.
+        let over = if self.first.is_some() { 6.0 } else { 12.0 };
         let actions = div()
             .flex()
+            .flex_wrap()
             .flex_none()
             .gap(px(6.0))
-            .pt(px(12.0))
+            .pt(px(over))
             .px(px(20.0));
         div()
             .flex()
@@ -127,6 +154,11 @@ impl RenderOnce for SidePanel {
             .line_height(px(20.0))
             .text_color(colors.ink)
             .child(header)
+            .children(self.known)
+            .children(
+                self.first
+                    .map(|first| div().flex_none().pt(px(12.0)).px(px(20.0)).child(first)),
+            )
             .when(!self.actions.is_empty(), |this| {
                 this.child(actions.children(self.actions))
             })
