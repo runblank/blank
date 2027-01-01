@@ -35,6 +35,8 @@ mod save_number;
 mod send;
 mod service;
 mod set_up;
+#[allow(dead_code)]
+mod voice;
 
 use functions::{By, Step, Work};
 use reading::{

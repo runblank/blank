@@ -906,6 +906,7 @@ dependencies = [
  "futures-util",
  "image",
  "jiff",
+ "opus-pure",
  "rand 0.10.5",
  "reqwest",
  "rustix",
@@ -4867,6 +4868,12 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+
+[[package]]
+name = "opus-pure"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2da4787754eb8715b77c17af519b5de1e1c37d8fdb009c5aac8ae4c14da8fa79"
 
 [[package]]
 name = "ordered-float"

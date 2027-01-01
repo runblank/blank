@@ -22,6 +22,7 @@ ed25519-dalek = { workspace = true }
 futures-util = { workspace = true }
 image = { workspace = true }
 jiff = { workspace = true }
+opus-pure = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
