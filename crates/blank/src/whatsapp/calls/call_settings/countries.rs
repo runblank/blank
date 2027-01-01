@@ -68,7 +68,7 @@ impl CountryMenu {
             return;
         }
         self.open = true;
-        let find = cx.new(|cx| FindField::new("Search", window, cx));
+        let find = cx.new(|cx| FindField::new("Search countries", window, cx));
         let heard = cx.subscribe(&find, |_, _, _: &FindEvent, cx| cx.notify());
         window.focus(&find.focus_handle(cx), cx);
         self.find = Some((find, heard));
