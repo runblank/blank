@@ -14,11 +14,14 @@ use std::collections::HashMap;
 
 use blank_protocol::whatsapp::{Part, WhatsAppNews};
 use blank_theme::ActiveTheme;
+use blank_ui::Segmented;
 use blank_whatsapp::{
-    Fix, Template,
+    Category, Fix, Header, Template,
     rules::template::{Known, check, fix, settle},
 };
-use gpui::{App, Context, Div, IntoElement, Render, Subscription, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Div, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px,
+};
 
 use self::{
     beside::Beside,
@@ -45,6 +48,7 @@ pub struct TemplateForm {
     /// The fields drawn so far, by what the rules call them.
     fields: HashMap<String, (Field, Subscription)>,
     picks: HashMap<String, Pick>,
+    category: Option<(Entity<Segmented>, Subscription)>,
 }
 
 impl TemplateForm {
@@ -61,6 +65,7 @@ impl TemplateForm {
             mistakes: Mistakes::default(),
             fields: HashMap::new(),
             picks: HashMap::new(),
+            category: None,
         };
         this.check();
         this.read_business(cx);
@@ -87,6 +92,9 @@ impl TemplateForm {
     /// The template as Meta would get it: a kind has only the parts it can have.
     fn finished(&self) -> Template {
         let mut template = self.template.clone();
+        if template.category == Category::Authentication {
+            template.header = Header::None;
+        }
         settle(&mut template);
         template
     }
