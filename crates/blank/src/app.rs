@@ -4848,7 +4848,10 @@ impl BlankWindow {
             view.update(cx, |view, _| view.set_from_list());
         }
         let store = self.store.clone();
-        view.update(cx, |view, cx| view.hand_over(at.clone(), store, cx));
+        let whatsapp = crate::whatsapp::Frame::of(&self.whatsapp.view, cx);
+        view.update(cx, |view, cx| {
+            view.hand_over(at.clone(), store, whatsapp, cx);
+        });
         let events = cx.subscribe(&view, |this, _, event: &SheetEvent, cx| match event {
             SheetEvent::Back => this.back(cx),
             SheetEvent::Opened(at) => this.open_sheet(at.clone(), cx),
@@ -5148,7 +5151,7 @@ impl BlankWindow {
             return;
         }
         // Escape leaves what lies over the work before it stops the work.
-        if self.dismiss_in_whatsapp(cx) {
+        if self.dismiss_in_whatsapp(cx) || self.dismiss_on_sheet(cx) {
             return;
         }
         if self.mail.is_open() && !self.settings.is_open() && !self.upgrade.is_open() {
@@ -5192,6 +5195,18 @@ impl BlankWindow {
         if self.preview {
             cx.propagate();
         }
+    }
+
+    /// Escape on a sheet that is in sight: closes what is open in a chat on it. Returns
+    /// whether there was something.
+    fn dismiss_on_sheet(&mut self, cx: &mut Context<Self>) -> bool {
+        let covered = self.settings.is_open()
+            || self.mail.is_open()
+            || self.whatsapp.is_open()
+            || self.upgrade.is_open();
+        let sheet = self.sheets.last().filter(|_| !covered);
+        let sheet = sheet.map(|open| open.view.clone());
+        sheet.is_some_and(|sheet| sheet.update(cx, |sheet, cx| sheet.dismiss(cx)))
     }
 
     /// Whether a text field has the keys, so what is typed and Cmd+Z belong to the field.

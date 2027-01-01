@@ -31,7 +31,9 @@ use crate::sheet_edit::{
     cleared_text, key_text, money_sign, normalize_time, read_moment, shown_number, stored_text,
     value_equal,
 };
+use crate::sheet_whatsapp::SheetWhatsApp;
 use crate::store::Store;
+use crate::whatsapp::Frame;
 
 /// What a sheet tells the window.
 #[derive(Clone, PartialEq, Eq)]
@@ -391,6 +393,8 @@ pub struct SheetView {
     group_snap: Cell<bool>,
     /// The person's emails with the record's addresses.
     pub(crate) emails: crate::sheet_emails::SheetEmails,
+    /// The WhatsApp chats with the record's phone numbers, in a window that has WhatsApp.
+    whatsapp: Option<Entity<SheetWhatsApp>>,
     /// The time words on the email lines, as last shown.
     clock_key: Option<String>,
     /// The timer that checks whether those words have changed.
@@ -424,6 +428,7 @@ impl SheetView {
             group_add: crate::sheet_group_add::SheetGroupAdd::new(),
             group_snap: Cell::new(false),
             emails: crate::sheet_emails::SheetEmails::new(cx),
+            whatsapp: None,
             clock_key: None,
             _clock: None,
             room: Room::new(),
@@ -496,16 +501,43 @@ impl SheetView {
         self.origin.clone()
     }
 
-    /// Hands the view the store changes are asked of and which sheet it shows.
+    /// Hands the view the store changes are asked of, which sheet it shows, and the way into
+    /// WhatsApp.
     pub fn hand_over(
         &mut self,
         at: SheetRef,
         store: Option<Entity<Store>>,
+        whatsapp: Frame,
         cx: &mut Context<Self>,
     ) {
         self.origin = Some(at);
         self.store = store;
+        let whatsapp = cx.new(|cx| SheetWhatsApp::new(whatsapp, cx));
+        cx.observe(&whatsapp, |_, _, cx| cx.notify()).detach();
+        self.whatsapp = Some(whatsapp);
         cx.notify();
+    }
+
+    /// Escape: closes the topmost thing that is open in a chat on the sheet. Returns whether
+    /// there was one.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let whatsapp = self.whatsapp.clone();
+        whatsapp.is_some_and(|chats| chats.update(cx, |chats, cx| chats.dismiss(cx)))
+    }
+
+    /// The record's WhatsApp chats, when it has any to show.
+    fn whatsapp_part(&self, top_padding: bool, cx: &App) -> Option<Div> {
+        let chats = self.whatsapp.as_ref()?;
+        let padding = if top_padding { px(18.0) } else { px(0.0) };
+        (!chats.read(cx).is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .min_w_0()
+                .pt(padding)
+                .child(chats.clone())
+        })
     }
 
     /// Shows what was read.
@@ -630,6 +662,9 @@ impl SheetView {
         let offered = sheet.actions.clone();
         let emails = sheet.emails.clone();
         self.actions.sync(&offered, cx);
+        if let Some(chats) = &self.whatsapp {
+            chats.update(cx, |chats, cx| chats.show(&sheet, cx));
+        }
         let now = cx.background_executor().now();
         if let State::Shown(old) = &self.state {
             self.group_add
@@ -3513,6 +3548,7 @@ impl SheetView {
         let mut seen_groups: Vec<String> = Vec::new();
         let mut seen_actions = false;
         let mut seen_emails = false;
+        let mut seen_whatsapp = false;
         let mut seen_history = false;
         let mut seen_memory = false;
         let mut first_fields_block = true;
@@ -3689,6 +3725,11 @@ impl SheetView {
                             }
                             part
                         }
+                    }
+                    "whatsapp" if !seen_whatsapp => {
+                        let part = self.whatsapp_part(false, cx);
+                        seen_whatsapp = part.is_some();
+                        part
                     }
                     "history" => {
                         if seen_history {
@@ -3978,6 +4019,7 @@ impl Render for SheetView {
                 if let Some(emails) = self.emails_render(window, colors, true, cx) {
                     main = main.child(emails);
                 }
+                main = main.children(self.whatsapp_part(true, cx));
 
                 if !wide {
                     let mut body = div()
