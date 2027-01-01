@@ -6,9 +6,9 @@ use std::time::Duration;
 use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     call,
-    whatsapp::{ListOf, TemplateFound, TemplateOf, TemplateState},
+    whatsapp::{ByName, ListOf, TemplateFound, TemplateOf, TemplateState},
 };
-use blank_whatsapp::{Refusal, SaveTemplate, SavedTemplate, Template};
+use blank_whatsapp::{ButtonKind, Category, Refusal, SaveTemplate, SavedTemplate, Template};
 use gpui::{App, Context, Task};
 
 use super::{TemplateForm, asking::ask, merge::merge};
@@ -126,7 +126,18 @@ impl TemplateForm {
         match start {
             TemplateStart::New => self.find_left(cx),
             TemplateStart::Edit(key) => self.read_draft(key.clone(), cx),
-            _ => {}
+            TemplateStart::Copy(key) => {
+                let asked = template_of(key);
+                ask::<call::WhatsAppTemplate, _>(&self.frame, asked, cx, |this, found, cx| {
+                    if let Some(found) = found {
+                        this.template = found.template;
+                        this.template.name.push_str("_copy");
+                        this.look_for_name(cx);
+                    }
+                });
+            }
+            TemplateStart::Ready(_) => {}
+            TemplateStart::Flow(flow) => self.begin_with_flow(flow.clone(), cx),
         }
     }
 
@@ -180,6 +191,27 @@ impl TemplateForm {
         cx.notify();
     }
 
+    /// A button opens a flow, with the words the flow has for the message.
+    fn begin_with_flow(&mut self, flow: String, cx: &mut Context<Self>) {
+        let name = ByName { name: flow };
+        ask::<call::WhatsAppFlow, _>(&self.frame, name, cx, |this, found, cx| {
+            let Some(flow) = found.map(|found| found.flow) else {
+                return;
+            };
+            let mut button = this.new_button(ButtonKind::Flow, flow.label);
+            button.value.clone_from(&flow.name);
+            let letters = flow.name.chars().map(super::about::name_letter);
+            this.template = Template {
+                name: format!("{}_reminder", letters.collect::<String>()),
+                category: Category::Utility,
+                body: format!("Hi {{{{1}}}},\n\n{}", flow.text),
+                buttons: vec![button],
+                ..std::mem::take(&mut this.template)
+            };
+            this.look_for_name(cx);
+        });
+    }
+
     /// Something about templates changed in the workspace.
     pub(super) fn read_again(&mut self, cx: &mut Context<Self>) {
         match self.draft.key.clone() {
@@ -187,6 +219,19 @@ impl TemplateForm {
             None if self.start == TemplateStart::New => self.find_left(cx),
             None => {}
         }
+    }
+
+    /// Looks whether the name is free.
+    fn look_for_name(&mut self, cx: &mut Context<Self>) {
+        self.check();
+        cx.notify();
+        let key = key_of(&self.template);
+        let asked = template_of(&key);
+        ask::<call::WhatsAppTemplate, _>(&self.frame, asked, cx, |this, found, cx| {
+            this.draft.taken = found.map(|_| key);
+            this.check();
+            cx.notify();
+        });
     }
 
     /// Keeps the draft once nothing was changed for a moment.
