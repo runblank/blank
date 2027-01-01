@@ -5,7 +5,11 @@ use std::path::PathBuf;
 use blank_whatsapp::{
     Category, FileRef, Header, Refusal, SampleFile, SaveTemplate, Template, TemplateKind,
     VariableKind, language_called, language_code,
-    rules::{files::Attached, template::settle, text::variables},
+    rules::{
+        files::Attached,
+        template::{login_text, settle},
+        text::variables,
+    },
 };
 
 use super::{
@@ -52,6 +56,11 @@ impl Written {
         settle(template);
         made.find_files(work);
         made.still_ready(work).await;
+        // A login code has Meta's own words, and the code goes out in them.
+        let template = &mut made.template;
+        if template.category == Category::Authentication && template.ready.is_none() {
+            (template.body, template.footer) = login_text(&template.code);
+        }
         made
     }
 

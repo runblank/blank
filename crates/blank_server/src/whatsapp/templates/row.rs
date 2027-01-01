@@ -5,8 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use blank_db::{Stored, StoredObject, WhatsAppTemplate};
 use blank_whatsapp::{
     ButtonKind, Category, MOST_EDITS, OfferChanges, SampleFile, Template, TemplateAtMeta,
-    TemplateIds, TemplateKind, TemplateState, editable_again,
-    rules::template::{MOST_CARDS, login_text},
+    TemplateIds, TemplateKind, TemplateState, editable_again, rules::template::MOST_CARDS,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -18,11 +17,7 @@ const UNUSED: i64 = 360 * 24 * 60 * 60;
 
 /// The words a template is kept with, and the whole of it.
 pub(super) fn write(row: &mut WhatsAppTemplate, template: &Template) {
-    let login = template.category == Category::Authentication;
-    row.text = match login {
-        true => login_text(&template.code).0,
-        false => template.body.clone(),
-    };
+    row.text.clone_from(&template.body);
     row.category = template.category.name().to_string();
     row.kind = template.kind.name().to_string();
     row.variables = object(&template.samples);
