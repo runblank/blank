@@ -9,6 +9,7 @@ mod audience;
 mod calls;
 mod campaigns;
 mod chats;
+mod connecting;
 mod flows;
 mod groups;
 mod insights;
@@ -30,6 +31,7 @@ pub use campaigns::{
     CampaignTab, CampaignsOf, LooksFor, MetaChooses, OnWebsite,
 };
 pub use chats::{Chat, ChatLine, ChatOf, FromAd, LastLine, MayCall, PersonFound, Pinned};
+pub use connecting::{AttemptOf, ConnectBegin, ConnectState, ConnectUrl, InChat};
 pub use flows::{FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, FlowState, SavedRow};
 pub use groups::{Group, GroupLine, GroupOf, GroupState, Member};
 pub use insights::{Charged, Figures, FreeReplies, Insights, InsightsOf};

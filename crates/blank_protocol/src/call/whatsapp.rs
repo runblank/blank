@@ -5,14 +5,14 @@ use super::Method;
 use crate::{
     Named, Nothing,
     whatsapp::{
-        Account, AdGreeting, Audience, AudienceList, AudienceOf, BlockedOf, BlockedPerson,
-        BusinessDetails, Call, CallsOf, Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf,
-        CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf, FlowAnswerLine, FlowAnswersOf,
-        FlowFound, FlowLine, Group, GroupLine, GroupOf, Insights, InsightsOf, LinkLine, ListOf,
-        Listed, MessagePage, MessagesOf, NumberFound, Offers, PaymentAccounts, PaymentLine,
-        PersonFound, Prices, PricesOf, ProductLine, ReadyTemplate, SignupLink, Standing,
-        TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf,
-        ValuesOf,
+        Account, AdGreeting, AttemptOf, Audience, AudienceList, AudienceOf, BlockedOf,
+        BlockedPerson, BusinessDetails, Call, CallsOf, Campaign, CampaignLine, CampaignPeople,
+        CampaignPeopleOf, CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf, ConnectBegin,
+        ConnectState, ConnectUrl, FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, Group,
+        GroupLine, GroupOf, InChat, Insights, InsightsOf, LinkLine, ListOf, Listed, MessagePage,
+        MessagesOf, NumberFound, Offers, PaymentAccounts, PaymentLine, PersonFound, Prices,
+        PricesOf, ProductLine, ReadyTemplate, SignupLink, Standing, TemplateFound, TemplateGroup,
+        TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -339,4 +339,49 @@ impl Method for WhatsAppPrices {
     const NAME: &'static str = "whatsapp_prices";
     type Params = PricesOf;
     type Answer = Option<Prices>;
+}
+
+/// Begins connecting a number and answers where the browser should go.
+pub struct WhatsAppConnectBegin;
+
+impl Method for WhatsAppConnectBegin {
+    const NAME: &'static str = "whatsapp_connect_begin";
+    type Params = ConnectBegin;
+    type Answer = ConnectUrl;
+}
+
+/// How a try to connect a number stands.
+pub struct WhatsAppConnectState;
+
+impl Method for WhatsAppConnectState {
+    const NAME: &'static str = "whatsapp_connect_state";
+    type Params = AttemptOf;
+    type Answer = ConnectState;
+}
+
+/// Gives up a try to connect a number.
+pub struct WhatsAppConnectCancel;
+
+impl Method for WhatsAppConnectCancel {
+    const NAME: &'static str = "whatsapp_connect_cancel";
+    type Params = AttemptOf;
+    type Answer = Nothing;
+}
+
+/// Somebody looked at a chat, so its messages count as seen.
+pub struct WhatsAppSeen;
+
+impl Method for WhatsAppSeen {
+    const NAME: &'static str = "whatsapp_seen";
+    type Params = InChat;
+    type Answer = Nothing;
+}
+
+/// Somebody types in a chat, which the customer sees for a moment.
+pub struct WhatsAppTyping;
+
+impl Method for WhatsAppTyping {
+    const NAME: &'static str = "whatsapp_typing";
+    type Params = InChat;
+    type Answer = Nothing;
 }
