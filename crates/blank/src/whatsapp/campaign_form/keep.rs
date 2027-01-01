@@ -57,7 +57,7 @@ pub struct Draft {
     again: bool,
     /// What the workspace didn't take, and why.
     refused: Option<(SaveCampaign, Vec<Refusal>)>,
-    /// The workspace couldn't be reached. It is tried again.
+    /// The workspace couldn't be reached or couldn't write it. It is tried again.
     pub failed: bool,
 }
 
@@ -152,8 +152,11 @@ impl CampaignForm {
                 this.draft.keeping = None;
                 match done {
                     Some(done) if done.gave.is_some() => this.draft.is_kept(written),
-                    Some(done) => this.draft.is_refused(written, done.refused),
-                    None => {
+                    // What is wrong with a field can only be put right there.
+                    Some(done) if done.refused.iter().any(|why| why.at.is_some()) => {
+                        this.draft.is_refused(written, done.refused);
+                    }
+                    _ => {
                         this.draft.failed = true;
                         this.keep_after(TRY_AGAIN, cx);
                     }
