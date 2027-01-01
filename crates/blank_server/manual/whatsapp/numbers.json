@@ -25,6 +25,7 @@
       "number": "Name of the number.",
       "username": "3 to 35 of the letters a to z, numbers, periods and underscores. Leave it out to remove it."
     },
+    "form": ["move_here"],
     "example": {"number": "Service", "username": "hillside.kitchens"},
     "gives": "The username, or names that are free."
   },

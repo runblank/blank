@@ -50,13 +50,16 @@ pub struct SetUsername {
     pub number: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
+    /// Take the name from the number of the business that has it now.
+    #[serde(default)]
+    pub move_here: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsernameStands {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
-    /// Names that are free, when the one that was asked for isn't.
+    /// Names that are free for it, while it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub free: Vec<String>,
 }

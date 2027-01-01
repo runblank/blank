@@ -13,7 +13,7 @@ use blank_whatsapp::{MoreOfNumber, PersonStep};
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
-use super::{blue_tick, storage};
+use super::{blue_tick, storage, username::is_shown};
 use crate::{
     shared::{Shared, unix_secs},
     whatsapp::{
@@ -93,11 +93,18 @@ pub(in crate::whatsapp) async fn look(shared: &Shared, number: &WhatsAppNumber) 
         let path = format!("{id}/{what}");
         meta.ask(Method::GET, &path, &none).await.ok()
     };
-    let username = get("username").await;
-    let username = username.map(|said| said["username"].as_str().map(str::to_string));
-    let reserved = match &username {
-        Some(None) => get("username_suggestions").await.map(|said| names(&said)),
-        _ => None,
+    let name = get("username").await.map(|said| {
+        let name = said["username"].as_str().map(str::to_string);
+        (is_shown(&said), name)
+    });
+    let (username, reserved) = match name {
+        Some((true, Some(name))) => (Some(Some(name)), None),
+        Some((false, Some(name))) => (Some(None), Some(vec![name])),
+        Some((_, None)) => {
+            let free = get("username_suggestions").await;
+            (Some(None), free.map(|said| names(&said)))
+        }
+        None => (None, None),
     };
     let settings = match number.on_phone {
         true => None,

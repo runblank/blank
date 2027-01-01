@@ -137,6 +137,7 @@ functions! {
     blank_whatsapp::SetNewChat => super::links::set_new_chat,
     blank_whatsapp::SetOffers => super::offers::set_offers,
     blank_whatsapp::SetPhoneSystem => super::calls::set_phone_system,
+    blank_whatsapp::SetUsername => super::account::username::set_username,
     blank_whatsapp::StartCampaign => super::campaigns::start_campaign,
     blank_whatsapp::SubmitTemplate => super::templates::submit::submit_template,
 }

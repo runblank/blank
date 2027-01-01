@@ -18,6 +18,16 @@ pub fn username_taken() -> Refusal {
         .next("one of the names the answer suggests")
 }
 
+/// The name belongs to a page on Facebook that may be the business's own.
+pub fn username_on_facebook() -> Refusal {
+    Refusal::at(
+        "username",
+        "This username is taken on Facebook or Instagram. If that account is yours, link it to \
+         your business at Meta first.",
+    )
+    .next("tell the person")
+}
+
 /// The name belongs to an Instagram account of the business.
 pub fn username_on_instagram(number: &str) -> Refusal {
     Refusal::at(
@@ -38,12 +48,12 @@ pub fn username_on_number(other: &str) -> Refusal {
 
 /// Why a username can't be had, from Meta's own number for it. Missing when Blank has no words
 /// of its own, and then Meta's are all there is.
-pub fn no_username(why: i64, number: &str, other: &str) -> Option<Refusal> {
+pub fn no_username(why: i64, number: &str) -> Option<Refusal> {
     match why {
         147_001 | 147_007 => Some(username_taken()),
         147_002 | 147_006 => Some(no_username_yet()),
+        147_003 => Some(username_on_facebook()),
         147_004 => Some(username_on_instagram(number)),
-        147_005 => Some(username_on_number(other)),
         _ => None,
     }
 }
