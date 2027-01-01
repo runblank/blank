@@ -19,7 +19,9 @@ mod meta;
 mod news;
 mod reading;
 
-use reading::{calls, campaigns, chats, flows, groups, links, selling, standing, templates};
+use reading::{
+    calls, campaigns, chats, flows, groups, links, numbers, selling, standing, templates,
+};
 
 /// What the server keeps for WhatsApp while it runs.
 pub(crate) struct WhatsApp {
@@ -135,6 +137,12 @@ pub(crate) async fn answer(
         }
         call::WhatsAppGroup::NAME => {
             reply::<call::WhatsAppGroup, _>(params, |asked| groups::one(db, asked.id)).await
+        }
+        call::WhatsAppNumber::NAME => {
+            reply::<call::WhatsAppNumber, _>(params, |asked| numbers::one(db, asked.name)).await
+        }
+        call::WhatsAppBlocked::NAME => {
+            reply::<call::WhatsAppBlocked, _>(params, |asked| numbers::blocked(db, asked)).await
         }
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,

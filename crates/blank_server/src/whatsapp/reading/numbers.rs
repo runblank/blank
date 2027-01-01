@@ -1,7 +1,16 @@
 //! What is set for each number, and how the account at Meta stands that they share.
 
-use blank_db::WhatsAppNumber;
-use blank_protocol::whatsapp::{Number, NumberState};
+use blank_db::{Database, WhatsAppBy, WhatsAppChat, WhatsAppChats, WhatsAppFind, WhatsAppNumber};
+use blank_protocol::{
+    Failure,
+    whatsapp::{
+        BlockedOf, BlockedPerson, BlueTick, BlueTickAnswer, CallSettings, KeptIn, Listed, Number,
+        NumberFound, NumberState, Profile, Usernames,
+    },
+};
+use serde::de::DeserializeOwned;
+
+use super::{failed, filled, find, listed};
 
 /// One connected number as most screens show it.
 pub(super) fn number(number: WhatsAppNumber) -> Number {
@@ -24,4 +33,87 @@ pub(super) fn number(number: WhatsAppNumber) -> Number {
             .and_then(|left| left.try_into().ok()),
         history_percent: number.history_percent.and_then(|part| part.try_into().ok()),
     }
+}
+
+/// One number by its name with everything that is set for it, when it is there.
+pub(in crate::whatsapp) async fn one(
+    db: &Database,
+    name: String,
+) -> Result<Option<NumberFound>, Failure> {
+    let by = WhatsAppBy::Person;
+    let found = db.whatsapp_row::<WhatsAppNumber>(by, &[&name]);
+    let Some(found) = found.await.map_err(failed)? else {
+        return Ok(None);
+    };
+    let account = db.whatsapp_account(by).await.map_err(failed)?;
+    let blocked = WhatsAppChats::Blocked(name);
+    let blocked = db.whatsapp_list::<WhatsAppChat>(blocked, WhatsAppFind::default());
+    let mut profile: Profile = filled(&found.profile);
+    if let Some(shown) = &found.shown_name {
+        profile.name = shown.clone();
+    }
+    let calls = CallSettings {
+        voicemail_forced_at: found.voicemail_forced_at,
+        phone_system: (found.phone_system.as_ref())
+            .and_then(|system| field(system, "server").zip(field(system, "port")))
+            .map(|(server, port)| blank_protocol::whatsapp::PhoneSystem { server, port }),
+        ..filled(&found.calls)
+    };
+    Ok(Some(NumberFound {
+        profile,
+        calls,
+        new_chat: filled(&found.new_chat),
+        hold_on_new_code: found.hold_on_new_code,
+        blocked: blocked.await.map_err(failed)?.total,
+        blue_tick: BlueTick {
+            since: found.connected_at,
+            verified_at: account.and_then(|account| account.verified_at),
+            name_approved: found.shown_name.is_some(),
+            answer: match (found.blue_tick, found.blue_tick_asked_at) {
+                (true, at) => BlueTickAnswer::Yes {
+                    at: at.unwrap_or(found.connected_at),
+                },
+                (false, Some(asked_at)) => BlueTickAnswer::Waiting { asked_at },
+                (false, None) => BlueTickAnswer::NotAsked,
+            },
+        },
+        username: Usernames {
+            now: found.username.clone(),
+            allowed: found.username.is_some(),
+            ..Usernames::default()
+        },
+        pin_set_at: found.pin_set_at,
+        kept_in: match found.storage.as_deref() {
+            None => KeptIn::MetaDecides,
+            Some("none") => KeptIn::OneHour,
+            Some(country) => KeptIn::Country(country.to_string()),
+        },
+        number: number(found),
+    }))
+}
+
+/// One field of a JSON column, when it is there and can be read.
+fn field<T: DeserializeOwned>(object: &blank_db::StoredObject, name: &str) -> Option<T> {
+    serde_json::from_value(object.get(name)?.clone()).ok()
+}
+
+/// A part of the people one number has blocked.
+pub(in crate::whatsapp) async fn blocked(
+    db: &Database,
+    asked: BlockedOf,
+) -> Result<Listed<BlockedPerson>, Failure> {
+    let mut find = find(asked.list);
+    if find.find.sort.is_none() {
+        find.find.sort = Some(blank_core::SortBy {
+            column: "blocked_at".to_string(),
+            descending: true,
+        });
+    }
+    let part = db.whatsapp_list::<WhatsAppChat>(WhatsAppChats::Blocked(asked.number), find);
+    Ok(listed(part.await.map_err(failed)?, |chat| BlockedPerson {
+        at: chat.blocked_at.unwrap_or_default(),
+        chat: chat.id,
+        person: chat.person,
+        phone: chat.phone,
+    }))
 }
