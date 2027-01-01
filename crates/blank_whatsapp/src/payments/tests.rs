@@ -58,3 +58,35 @@ fn news_of_a_payment_is_no_news_of_a_message() {
     let message = json!({ "id": "wamid.1", "status": "delivered", "timestamp": "1750000000" });
     assert!(PaymentTold::read(&message).is_none());
 }
+
+#[test]
+fn accounts_are_read_as_meta_lists_them() {
+    let code = |code: &str| json!({ "code": code, "description": "Something" });
+    let list = json!({ "data": [{ "payment_configurations": [
+        {
+            "configuration_name": "Online orders", "provider_name": "RazorPay",
+            "status": "Needs_Testing", "merchant_category_code": code("5712"),
+            "purpose_code": code("00"),
+        },
+        { "configuration_name": "Shop UPI", "merchant_vpa": "ada@upi", "status": "Active" },
+        { "configuration_name": "Something new", "status": "Asleep" },
+    ] }] });
+    let all = PaymentAccountAtMeta::all(&list).unwrap_or_default();
+    let read: Vec<_> = all
+        .iter()
+        .map(|one| (one.name.as_str(), one.through.as_str(), one.stands))
+        .collect();
+    let online = ("Online orders", "razorpay", AccountStands::NeedsTesting);
+    assert_eq!(read, [online, ("Shop UPI", BY_UPI, AccountStands::Active)]);
+    assert!(PaymentAccountAtMeta::all(&json!({ "error": {} })).is_none());
+}
+
+#[test]
+fn terms_are_only_accepted_at_meta() {
+    let said = "Terms of Service acceptance pending. Use this link: https://fb.me/12345.";
+    assert_eq!(
+        payment_terms_at(said).as_deref(),
+        Some("https://fb.me/12345")
+    );
+    assert!(payment_terms_at("Go to https://notfb.me/12345 now").is_none());
+}
