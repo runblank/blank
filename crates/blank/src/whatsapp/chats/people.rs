@@ -1,4 +1,5 @@
-//! Everyone with a phone number in the owner's lists, to start a chat with one of them.
+//! Everyone with a phone number in the owner's lists, to start a chat with one of them, or
+//! with a number that is in none of the lists.
 
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, PickChoice, PickList, PickListEvent, icons};
@@ -131,8 +132,11 @@ impl People {
                 cx.emit(PeopleEvent::Changed);
             }
             FindEvent::Key(FindKey::Enter) => {
+                let typed = self.words(cx);
                 if let Some(first) = self.rows.first() {
                     self.choose(first.phone.to_string(), cx);
+                } else if self.total == Some(0) && is_whole_number(&typed) {
+                    self.choose(typed, cx);
                 }
             }
             FindEvent::Key(_) => {}
@@ -212,17 +216,45 @@ impl People {
                     .into_any_element()
             }));
         }
-        list.child(
+        let nothing = |said: &'static str, cx: &App| {
             div()
                 .p(px(26.0))
                 .text_color(cx.theme().colors.soft)
-                .child("Nothing found."),
-        )
+                .child(said)
+        };
+        if is_whole_number(&words) {
+            let said = (words.clone().into(), "".into(), "Not in your lists".into());
+            list.child(self.row(0, said, words, "", cx))
+        } else if looks_like_number(&words) {
+            list.child(nothing(
+                "Enter the number with its country code, like +91 90000 12345.",
+                cx,
+            ))
+        } else {
+            list.child(nothing("Nothing found.", cx))
+        }
     }
 
     fn close(cx: &mut Context<Self>) {
         cx.emit(PeopleEvent::Close);
     }
+}
+
+/// Whether somebody typed a number and not a name.
+fn looks_like_number(words: &str) -> bool {
+    let mut letters = words.chars();
+    let begins = letters
+        .next()
+        .is_some_and(|first| first == '+' || first.is_ascii_digit());
+    begins
+        && letters.clone().count() >= 3
+        && letters.all(|letter| letter.is_ascii_digit() || letter.is_whitespace() || letter == '-')
+}
+
+/// Whether the number has its country code and could be one.
+fn is_whole_number(words: &str) -> bool {
+    let digits = words.chars().filter(char::is_ascii_digit).count();
+    looks_like_number(words) && words.starts_with('+') && (8..=15).contains(&digits)
 }
 
 impl Render for People {
