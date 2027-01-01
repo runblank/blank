@@ -15,14 +15,14 @@ use blank_protocol::{
         Record, RecordValue,
     },
 };
-use blank_whatsapp::{Content, digits, rules::address::full_phone};
+use blank_whatsapp::{Charge, Content, digits, rules::address::full_phone};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::{calls, failed, find, listed, selling, whole};
 use crate::{
-    shared::unix_secs,
-    whatsapp::{account::without_template, calls::ask_again_at},
+    shared::{Shared, unix_secs},
+    whatsapp::{account::without_template, calls::ask_again_at, prices::PriceList},
 };
 
 /// How long Meta reviews a message that it read as an offer, when it is asked to.
@@ -124,6 +124,7 @@ pub(in crate::whatsapp) async fn records(
 
 /// What stands around one chat, or nothing when the person doesn't see one.
 pub(in crate::whatsapp) async fn one(
+    shared: &Shared,
     db: &Database,
     asked: ChatOf,
 ) -> Result<Option<Chat>, Failure> {
@@ -144,6 +145,12 @@ pub(in crate::whatsapp) async fn one(
     let account = db.whatsapp_account(by).await.map_err(failed)?;
     let now = unix_secs() as i64;
     let allowed = |number| without_template::allowed(account.as_ref(), number, now);
+    let prices = match chat.is_group {
+        true => None,
+        false => PriceList::now(shared, db).await.map_err(failed)?,
+    };
+    let who = chat.phone.as_ref().or(chat.meta_id.as_ref());
+    let who = who.map(|who| (who.clone(), 1));
     let pinned = match chat.is_group {
         true => db.whatsapp_pinned(&chat.id).await.map_err(failed)?,
         false => Vec::new(),
@@ -155,6 +162,7 @@ pub(in crate::whatsapp) async fn one(
     });
     Ok(Some(Chat {
         calls: may_call(&chat),
+        call_price: prices.and_then(|prices| prices.sum(Charge::CallMinute, &[who?])),
         ad: from_ad(&chat),
         pinned: pinned.collect(),
         id: chat.id,

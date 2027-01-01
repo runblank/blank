@@ -229,7 +229,7 @@ pub(crate) async fn answer(
             reply::<call::WhatsAppRecords, _>(params, |asked| chats::records(db, asked)).await
         }
         call::WhatsAppChat::NAME => {
-            reply::<call::WhatsAppChat, _>(params, |asked| chats::one(db, asked)).await
+            reply::<call::WhatsAppChat, _>(params, |asked| chats::one(shared, db, asked)).await
         }
         call::WhatsAppMessages::NAME => {
             reply::<call::WhatsAppMessages, _>(params, |asked| chats::messages(db, asked)).await

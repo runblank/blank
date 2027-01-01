@@ -1,7 +1,7 @@
 //! The list of chats and what stands around one chat.
 
 use blank_core::{ColumnKind, SheetRef};
-use blank_whatsapp::{Content, FileRef};
+use blank_whatsapp::{Content, FileRef, Money};
 use serde::{Deserialize, Serialize};
 
 use super::{CallKind, MessageState};
@@ -85,6 +85,9 @@ pub struct Chat {
     pub calls: MayCall,
     /// How many calls in a row they didn't answer.
     pub unanswered_calls: u32,
+    /// What Meta charges about for a minute of a call to them. Missing when Blank doesn't know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_price: Option<Money>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_at: Option<i64>,
     /// Their security code changed, and nobody has said yet that it is the same person.
