@@ -3,7 +3,7 @@
 use blank_db::{Database, StoredObject, WhatsAppFind, WhatsAppPart};
 use blank_protocol::{
     Failure, code,
-    whatsapp::{ListOf, Listed},
+    whatsapp::{ListOf, Listed, Quality},
 };
 use blank_whatsapp::FileRef;
 use serde::de::DeserializeOwned;
@@ -14,6 +14,7 @@ pub(super) mod chats;
 pub(super) mod numbers;
 pub(super) mod selling;
 pub(super) mod standing;
+pub(super) mod templates;
 
 pub(super) fn failed(error: anyhow::Error) -> Failure {
     Failure::new(code::FAILED, format!("{error:#}"))
@@ -47,6 +48,15 @@ fn filled<T: DeserializeOwned + Default>(object: &StoredObject) -> T {
 /// A moment that is still to come.
 fn ahead(until: Option<i64>) -> Option<i64> {
     until.filter(|until| *until > crate::shared::unix_secs() as i64)
+}
+
+fn quality(said: &str) -> Option<Quality> {
+    match said {
+        "High" => Some(Quality::High),
+        "Medium" => Some(Quality::Medium),
+        "Low" => Some(Quality::Low),
+        _ => None,
+    }
 }
 
 /// A file that is known only by where it lies.
