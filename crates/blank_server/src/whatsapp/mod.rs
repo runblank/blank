@@ -21,6 +21,7 @@ use crate::{
     shared::{Caller, Shared},
 };
 
+mod account;
 mod account_news;
 mod ask_person;
 pub(crate) mod calls;

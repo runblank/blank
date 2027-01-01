@@ -1,10 +1,7 @@
 //! Calling a customer.
 
 use blank_db::{WhatsAppBy, WhatsAppCall, WhatsAppChat, WhatsAppNumber};
-use blank_whatsapp::{
-    Clock, Refusal,
-    refusals::{business, chats},
-};
+use blank_whatsapp::{Clock, Refusal, refusals::chats};
 use serde_json::{Value, json};
 
 use super::{
@@ -16,6 +13,7 @@ use super::{
     told,
 };
 use crate::whatsapp::{
+    account,
     functions::{Work, broke, not_allowed},
     meta::MetaError,
     send,
@@ -100,8 +98,8 @@ pub(in crate::whatsapp) fn in_the_way(number: &WhatsAppNumber, clock: &Clock) ->
     if number.on_phone {
         return Some(chats::calls_on_the_phone());
     }
-    if number.state == "disconnected" {
-        return Some(business::disconnected(name, number.state_at, clock));
+    if let Some(why) = account::disconnected(number, clock) {
+        return Some(why);
     }
     if let Some(most) = number.people_a_day.filter(|most| *most < TRUSTED_FROM) {
         return Some(chats::no_calls_yet(most.try_into().unwrap_or_default()));

@@ -5,7 +5,7 @@ use blank_db::{Stored, WhatsAppBy, WhatsAppChat, WhatsAppMessage};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
     ChangePerson, Content, Done, PersonAction, Refusal, SystemNews,
-    refusals::{business, chats::too_late_to_block},
+    refusals::chats::too_late_to_block,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -16,6 +16,7 @@ use super::{
     whom::{Whom, no_chat},
 };
 use crate::whatsapp::{
+    account,
     functions::{Answer, By, Came, Step, Work, broke, not_allowed, nothing_stops},
     meta::MetaError,
     news,
@@ -46,9 +47,8 @@ pub(in crate::whatsapp) async fn change_person(
         wrong.push(too_late_to_block());
     }
     let number = &whom.number;
-    if action != PersonAction::SamePerson && number.state == "disconnected" {
-        let why = business::disconnected(&number.name, number.state_at, &stands.clock);
-        wrong.push(why);
+    if action != PersonAction::SamePerson {
+        wrong.extend(account::disconnected(number, &stands.clock));
     }
     let warned = nothing_stops(wrong)?;
     if step == Step::Check {

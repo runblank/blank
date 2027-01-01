@@ -32,10 +32,7 @@ pub enum AccountSaid {
     /// it is, which is also right when this comes late or twice.
     Changed,
     /// Numbers stopped working in Blank. Which ones Meta doesn't say, so it has to be asked.
-    Disconnected {
-        /// Nobody opened WhatsApp on the number's phone for about two weeks.
-        phone_unused: bool,
-    },
+    Disconnected(WhyLeft),
     /// Meta holds these back.
     Stopped(Vec<Stop>),
     /// Nothing can be sent until Meta has reviewed the account.
@@ -54,6 +51,49 @@ pub enum AccountSaid {
     VoicemailForced { phone: String },
     /// Nothing that Blank shows or does anything about.
     Nothing,
+}
+
+/// Why a number that is also on a phone stopped working in Blank.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WhyLeft {
+    /// Nobody opened WhatsApp on its phone for about two weeks.
+    PhoneUnused,
+    /// Somebody disconnected it on its phone.
+    OnItsPhone,
+    /// Meta doesn't say.
+    #[default]
+    NotSaid,
+}
+
+impl WhyLeft {
+    fn read(value: &Value) -> WhyLeft {
+        let about = &value["disconnection_info"];
+        if about["reason"] == "PRIMARY_INACTIVITY" {
+            WhyLeft::PhoneUnused
+        } else if about["initiated_by"] == "USER" {
+            WhyLeft::OnItsPhone
+        } else {
+            WhyLeft::NotSaid
+        }
+    }
+
+    /// The words that stand with the number.
+    pub fn words(self) -> Option<&'static str> {
+        match self {
+            WhyLeft::PhoneUnused => {
+                Some("nobody opened WhatsApp Business on its phone for two weeks")
+            }
+            WhyLeft::OnItsPhone => Some("it was disconnected on its phone"),
+            WhyLeft::NotSaid => None,
+        }
+    }
+
+    /// Finds it again by these words.
+    pub fn of(words: Option<&str>) -> WhyLeft {
+        let all = [WhyLeft::PhoneUnused, WhyLeft::OnItsPhone];
+        let found = all.into_iter().find(|why| why.words() == words);
+        found.unwrap_or_default()
+    }
 }
 
 /// Something Meta holds back until a moment.
@@ -157,9 +197,7 @@ impl Held {
 
 fn update(value: &Value) -> AccountSaid {
     match value["event"].as_str().unwrap_or_default() {
-        "PARTNER_REMOVED" | "ACCOUNT_DELETED" => AccountSaid::Disconnected {
-            phone_unused: value["disconnection_info"]["reason"] == "PRIMARY_INACTIVITY",
-        },
+        "PARTNER_REMOVED" | "ACCOUNT_DELETED" => AccountSaid::Disconnected(WhyLeft::read(value)),
         "ACCOUNT_OFFBOARDED"
         | "ACCOUNT_RECONNECTED"
         | "PARTNER_ADDED"
@@ -264,12 +302,11 @@ mod tests {
                 "disconnection_info": { "reason": "PRIMARY_INACTIVITY", "initiated_by": "SYSTEM" },
             }),
         );
-        let phone_unused = true;
         assert!(
             news == Some(AccountNews {
                 account: "980".to_string(),
                 at: 1_743_451_903,
-                said: AccountSaid::Disconnected { phone_unused },
+                said: AccountSaid::Disconnected(WhyLeft::PhoneUnused),
             })
         );
         assert!(read("messages", json!({})).is_none());

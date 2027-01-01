@@ -37,7 +37,7 @@ mod shape;
 mod template;
 mod templates;
 
-pub use account::{ACCOUNT_FIELDS, AccountNews, AccountSaid, Held, Stop, Stopped, digits};
+pub use account::{ACCOUNT_FIELDS, AccountNews, AccountSaid, Held, Stop, Stopped, WhyLeft, digits};
 pub use at_meta::{AccountAtMeta, NumberAtMeta, PeopleADay, Quality, just_connected};
 pub use clock::Clock;
 pub use countries::{countries, country_code, country_name, country_of_phone};

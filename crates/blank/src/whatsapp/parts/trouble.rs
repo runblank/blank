@@ -130,6 +130,7 @@ impl Trouble {
             number: name,
             at,
             phone_unused,
+            on_its_phone,
         } = problem
         else {
             return None;
@@ -140,6 +141,8 @@ impl Trouble {
                 "{name} was disconnected on {day} because nobody opened WhatsApp Business on its \
                  phone for two weeks."
             )
+        } else if *on_its_phone {
+            format!("{name} was disconnected on its phone on {day}.")
         } else {
             format!("{name} was disconnected on {day}.")
         };

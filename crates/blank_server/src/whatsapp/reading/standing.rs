@@ -9,9 +9,10 @@ use blank_protocol::{
     Failure,
     whatsapp::{Counts, MOST_ROWS, Problem, Ringing, Standing},
 };
+use blank_whatsapp::WhyLeft;
 
 use super::{ahead, failed, numbers, whole};
-use crate::{shared::Shared, whatsapp::account_news::PHONE_UNUSED};
+use crate::shared::Shared;
 
 pub(in crate::whatsapp) async fn standing(
     shared: &Shared,
@@ -108,10 +109,12 @@ fn of_account(account: &WhatsAppAccount, problems: &mut Vec<Problem>) {
 fn of_number(number: &WhatsAppNumber, problems: &mut Vec<Problem>) {
     let name = || number.name.clone();
     if number.state == "disconnected" {
+        let why = WhyLeft::of(number.stopped_why.as_deref());
         problems.push(Problem::Disconnected {
             number: name(),
             at: number.state_at,
-            phone_unused: number.stopped_why.as_deref() == Some(PHONE_UNUSED),
+            phone_unused: why == WhyLeft::PhoneUnused,
+            on_its_phone: why == WhyLeft::OnItsPhone,
         });
     }
     if let Some(until) = ahead(number.calls_stopped_until) {

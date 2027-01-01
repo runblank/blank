@@ -1,6 +1,6 @@
 //! What stands in the way of everything a business does: the account, its money and Meta's terms.
 
-use crate::{Clock, Refusal, rules::text::thousands};
+use crate::{Clock, Refusal, WhyLeft, rules::text::thousands};
 
 const WAIT: &str = "wait, and tell the person";
 
@@ -33,14 +33,18 @@ pub fn locked(at: i64, clock: &Clock) -> Refusal {
     .next("ask_person with ask Meta for a review")
 }
 
-/// A number that is also on a phone was left alone for two weeks.
-pub fn disconnected(number: &str, at: i64, clock: &Clock) -> Refusal {
+/// The number no longer works in Blank.
+pub fn disconnected(number: &str, at: i64, why: WhyLeft, clock: &Clock) -> Refusal {
     let at = clock.date(at);
-    Refusal::new(format!(
-        "{number} was disconnected on {at} because nobody opened WhatsApp Business on its phone \
-         for two weeks."
-    ))
-    .next("ask_person with connect again")
+    let why = match why {
+        WhyLeft::PhoneUnused => format!(
+            "{number} was disconnected on {at} because nobody opened WhatsApp Business on its \
+             phone for two weeks."
+        ),
+        WhyLeft::OnItsPhone => format!("{number} was disconnected on its phone on {at}."),
+        WhyLeft::NotSaid => format!("{number} was disconnected on {at}."),
+    };
+    Refusal::new(why).next("ask_person with connect again")
 }
 
 pub fn money_used_up() -> Refusal {

@@ -6,7 +6,7 @@ use blank_db::{WhatsAppBy, WhatsAppNumber};
 use blank_protocol::whatsapp::{CallSettings, Greeting, Part};
 use blank_whatsapp::{
     Clock, FileRef, Refusal, SetCalls,
-    refusals::{business, chats},
+    refusals::chats,
     rules::numbers::{check_calls, wrong_greeting},
 };
 use reqwest::Method;
@@ -19,7 +19,7 @@ use super::{
     settings::{TRUSTED_FROM, as_given, field, known, put},
 };
 use crate::whatsapp::{
-    files,
+    account, files,
     functions::{Answer, Came, Step, Work, broke, nothing_stops},
     links, news,
     save_number::{at_meta, change},
@@ -104,8 +104,7 @@ pub(super) fn usable(number: &WhatsAppNumber, clock: &Clock) -> Result<(), Vec<R
         let why = chats::calls_on_the_phone();
         return Err(vec![why.next("nothing in Blank: it is set on the phone")]);
     }
-    if number.state == "disconnected" {
-        let why = business::disconnected(&number.name, number.state_at, clock);
+    if let Some(why) = account::disconnected(number, clock) {
         return Err(vec![why]);
     }
     Ok(())

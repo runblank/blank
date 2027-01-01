@@ -111,6 +111,9 @@ pub enum Problem {
         number: String,
         at: i64,
         phone_unused: bool,
+        /// Somebody disconnected it on its phone.
+        #[serde(default)]
+        on_its_phone: bool,
     },
     /// Meta has stopped the calls of a number. People can still call it.
     CallsStopped { number: String, until: i64 },

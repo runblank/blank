@@ -12,7 +12,10 @@ use blank_whatsapp::{
 use super::whom::Whom;
 use crate::{
     shared::unix_secs,
-    whatsapp::functions::{Work, broke},
+    whatsapp::{
+        account,
+        functions::{Work, broke},
+    },
 };
 
 /// From October 13, 2027, Meta sends offers only for businesses that accepted its terms.
@@ -76,8 +79,7 @@ impl Stands {
         } else if let Some(until) = self.ahead(stopped.max(of_number)) {
             found.push((Stops::Stopped, business::stopped(until, clock)));
         }
-        if number.state == "disconnected" {
-            let why = business::disconnected(&number.name, number.state_at, clock);
+        if let Some(why) = account::disconnected(number, clock) {
             found.push((Stops::Disconnected, why));
         }
         if let Some(account) = account

@@ -9,7 +9,7 @@ use std::{
 
 use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::{AccountNews, AccountSaid, Held, Stop, Stopped, digits};
+use blank_whatsapp::{AccountNews, AccountSaid, Held, Stop, Stopped, WhyLeft, digits};
 
 use super::{
     calls, links, look,
@@ -23,9 +23,6 @@ const REPORTED: &str = "people reported them";
 
 /// Why Meta holds calls back, in the words of the screens.
 const BLOCKED: &str = "people blocked or reported them";
-
-/// Why a number on a phone stopped working here, in the words of the screens.
-pub(super) const PHONE_UNUSED: &str = "nobody opened WhatsApp Business on its phone for two weeks";
 
 /// A lock Meta doesn't speak of any more is over when it is older than this.
 const LOCK_SHOWS: i64 = 60 * 60;
@@ -78,10 +75,10 @@ pub(super) async fn hear(shared: &Arc<Shared>, told: AccountNews) -> anyhow::Res
         AccountSaid::Changed => {
             look_again(shared, &db, &told.account, None).await?;
         }
-        AccountSaid::Disconnected { phone_unused } => {
+        AccountSaid::Disconnected(why) => {
             let left = Left {
                 at: told.at,
-                phone_unused: *phone_unused,
+                why: *why,
             };
             if !look_again(shared, &db, &told.account, Some(left)).await? {
                 tokio::spawn(look_later(shared.clone(), told.account.clone(), left));
@@ -102,7 +99,7 @@ fn open(shared: &Shared) -> anyhow::Result<Database> {
 #[derive(Clone, Copy)]
 pub(super) struct Left {
     at: i64,
-    phone_unused: bool,
+    why: WhyLeft,
 }
 
 /// Takes in that Meta holds something back, or no longer does.
@@ -336,8 +333,9 @@ fn no_longer_reached(row: &mut WhatsAppNumber, left: Option<Left>, now: i64) {
         row.stopped_why = None;
         row.history_percent = None;
     }
-    if row.on_phone && left.is_some_and(|left| left.phone_unused) {
-        row.stopped_why = Some(PHONE_UNUSED.to_string());
+    let why = left.filter(|_| row.on_phone);
+    if let Some(words) = why.and_then(|left| left.why.words()) {
+        row.stopped_why = Some(words.to_string());
     }
 }
 
