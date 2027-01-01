@@ -1,6 +1,8 @@
 //! What somebody writes down to ask for a payment: the order, its sums and where it goes.
 
-use blank_whatsapp::{AskForPayment, Money, PayButton, Payment};
+use blank_whatsapp::{
+    AskForPayment, Money, PayButton, Payment, Refusal, rules::selling::check_payment,
+};
 
 use super::CURRENCY;
 
@@ -8,6 +10,7 @@ use super::CURRENCY;
 pub struct Asked {
     pub order: String,
     pub text: String,
+    pub footer: String,
 }
 
 impl Asked {
@@ -20,7 +23,18 @@ impl Asked {
         Self {
             order: String::new(),
             text: text.to_string(),
+            footer: String::new(),
         }
+    }
+
+    /// The words of the field `at`, by the name its mistakes have.
+    pub fn words(&mut self, at: &str) -> Option<&mut String> {
+        Some(match at {
+            "order" => &mut self.order,
+            "text" => &mut self.text,
+            "footer" => &mut self.footer,
+            _ => return None,
+        })
     }
 
     /// What goes to the function, for the chat with this id.
@@ -34,9 +48,14 @@ impl Asked {
             pay_within: None,
             through: None,
             deliver_to: None,
-            footer: String::new(),
+            footer: self.footer.trim().to_string(),
             button: None,
         }
+    }
+
+    /// Everything wrong with it.
+    pub fn mistakes(&self) -> Vec<Refusal> {
+        check_payment(&self.filled(""), CURRENCY)
     }
 
     /// The message as the phone shows it.

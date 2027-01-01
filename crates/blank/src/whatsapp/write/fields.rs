@@ -53,7 +53,7 @@ impl Shape {
         }
     }
 
-    fn draw(&self) -> AnyElement {
+    pub fn draw(&self) -> AnyElement {
         match self {
             Self::Line(line) => line.clone().into_any_element(),
             Self::Area(area) => area.clone().into_any_element(),
