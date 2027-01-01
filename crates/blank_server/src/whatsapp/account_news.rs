@@ -12,7 +12,7 @@ use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{AccountNews, AccountSaid, Held, Stop, Stopped, digits};
 
 use super::{
-    look,
+    links, look,
     meta::{Meta, MetaError},
     news, profile, set_up,
 };
@@ -273,11 +273,12 @@ pub(super) async fn look_again(
                 }
                 None => no_longer_reached(row, left, now),
             });
+        let Some(row) = changed.await?.filter(|row| row.state != "disconnected") else {
+            continue;
+        };
+        links::new_chat::look(shared, &row).await;
         // The profile of a number on a phone stays on the phone.
-        if let Some(row) = changed.await?
-            && row.state != "disconnected"
-            && !row.on_phone
-        {
+        if !row.on_phone {
             profile::look(shared.clone(), row).await;
         }
     }

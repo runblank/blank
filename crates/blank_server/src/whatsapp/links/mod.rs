@@ -12,7 +12,7 @@ use crate::shared::unix_secs;
 
 mod code;
 mod link;
-mod new_chat;
+pub(super) mod new_chat;
 
 pub(super) use link::save_link;
 pub(super) use new_chat::set_new_chat;

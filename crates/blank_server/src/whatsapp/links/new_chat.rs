@@ -1,6 +1,8 @@
 //! What somebody sees who opens a new chat with a number: questions to tap, and commands to
 //! pick after a slash.
 
+use std::sync::Arc;
+
 use blank_db::{WhatsAppBy, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{ChatCommand, SetNewChat, rules::links::check_new_chat};
@@ -9,11 +11,14 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use super::number;
-use crate::whatsapp::{
-    functions::{Answer, Came, Step, Work, broke, nothing_stops},
-    meta::MetaError,
-    news,
-    save_number::{at_meta, change},
+use crate::{
+    shared::Shared,
+    whatsapp::{
+        functions::{Answer, Came, Step, Work, broke, nothing_stops},
+        meta::{Meta, MetaError},
+        news,
+        save_number::{at_meta, change},
+    },
 };
 
 /// What Meta calls both together.
@@ -112,4 +117,50 @@ fn stands(number: &WhatsAppNumber) -> SetNewChat {
 
 fn part<T: DeserializeOwned>(kept: &Map<String, Value>, name: &str) -> Option<T> {
     serde_json::from_value(kept.get(name)?.clone()).ok()
+}
+
+/// Reads at Meta what a new chat with a number shows, and keeps it.
+pub(in crate::whatsapp) async fn look(shared: &Arc<Shared>, number: &WhatsAppNumber) {
+    match read(shared, number).await {
+        Ok(true) => news::changed(shared, &[Part::Number], None),
+        Ok(false) => {}
+        Err(error) => {
+            tracing::info!(reason = %format!("{error:#}"), "what a new chat shows was not read");
+        }
+    }
+}
+
+/// Gives whether it is something else than before.
+async fn read(shared: &Shared, number: &WhatsAppNumber) -> anyhow::Result<bool> {
+    let (Some(account), Some(id), Some(db)) =
+        (&number.account_id, &number.meta_id, shared.database())
+    else {
+        return Ok(false);
+    };
+    let no = |_: MetaError| anyhow::anyhow!("Meta did not say what it is");
+    let meta = Meta::of(shared, account).map_err(no)?;
+    let fields = json!({ "fields": AT_META });
+    let said = meta.ask(Method::GET, id, &fields).await.map_err(no)?;
+    let said = &said[AT_META];
+    let questions = said["prompts"].as_array().into_iter().flatten();
+    let questions = questions.filter_map(|asks| asks.as_str().map(str::to_string));
+    let commands = said["commands"].as_array().into_iter().flatten();
+    let commands = commands.filter_map(|command| {
+        Some(ChatCommand {
+            name: command["command_name"].as_str()?.to_string(),
+            does: command["command_description"].as_str()?.to_string(),
+        })
+    });
+    let mut now = number.new_chat.clone();
+    keep(
+        &mut now,
+        Some(questions.collect()),
+        Some(commands.collect()),
+    );
+    if now == number.new_chat {
+        return Ok(false);
+    }
+    let keep = move |row: &mut WhatsAppNumber| row.new_chat = now;
+    let kept = db.change_whatsapp_row(WhatsAppBy::Blank, &[&number.name], keep);
+    Ok(kept.await?.is_some())
 }
