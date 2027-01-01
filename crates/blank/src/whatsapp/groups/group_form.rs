@@ -1,17 +1,21 @@
 //! Making a group.
 
 use blank_protocol::whatsapp::Number;
+use blank_ui::PickListEvent;
 use blank_whatsapp::{Refusal, SaveGroup, rules::groups::check_group};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, IntoElement, Render, Subscription, Window, div,
+    AnyElement, App, Context, FocusHandle, IntoElement, Render, Subscription, Task, Window, div,
     prelude::*,
 };
 
 use super::group_fields::{GroupFields, NAME};
 use crate::whatsapp::{
     Frame, PlaceView,
-    links::form::{Form, Progress},
-    parts::form_page,
+    links::{
+        form::{Form, Progress},
+        one::read_shown_name,
+    },
+    parts::{form_page, phone_side},
 };
 
 /// The form of a group.
@@ -19,16 +23,31 @@ pub struct GroupForm {
     frame: Frame,
     progress: Progress,
     /// Made when the window first draws what the group holds.
-    pub(super) fields: Option<(GroupFields, [Subscription; 2])>,
+    pub(super) fields: Option<(GroupFields, [Subscription; 3])>,
+    /// The name customers see above the chat.
+    business: String,
+    reading_name: Option<Task<()>>,
 }
 
 impl GroupForm {
-    pub fn new(_group: Option<String>, frame: Frame, _cx: &mut Context<Self>) -> Self {
-        Self {
+    pub fn new(_group: Option<String>, frame: Frame, cx: &mut Context<Self>) -> Self {
+        let mut this = Self {
             frame,
             progress: Progress::default(),
             fields: None,
-        }
+            business: String::new(),
+            reading_name: None,
+        };
+        this.read_name(None, cx);
+        this
+    }
+
+    fn read_name(&mut self, number: Option<String>, cx: &mut Context<Self>) {
+        self.reading_name =
+            read_shown_name(&self.frame, number, cx, |this: &mut Self, name, cx| {
+                this.business = name;
+                cx.notify();
+            });
     }
 
     /// The numbers of the business. Empty until they are known.
@@ -51,8 +70,22 @@ impl GroupForm {
                 this.touched(NAME, filled, *event, cx);
             }),
             cx.observe(&fields.about, |_, _, cx| cx.notify()),
+            cx.subscribe(&fields.number, |this, list, _: &PickListEvent, cx| {
+                let number = list.read(cx).chosen().map(str::to_string);
+                this.read_name(number, cx);
+            }),
         ];
+        let number = fields.number.read(cx).chosen().map(str::to_string);
         self.fields = Some((fields, heard));
+        self.read_name(number, cx);
+    }
+
+    /// Lets in only the people somebody approves, or everybody with the link.
+    pub(super) fn set_joining(&mut self, approved: bool, cx: &mut Context<Self>) {
+        if let Some((fields, _)) = &mut self.fields {
+            fields.approved = approved;
+            cx.notify();
+        }
     }
 }
 
@@ -115,8 +148,10 @@ impl Render for GroupForm {
         let Some((fields, _)) = &self.fields else {
             return row;
         };
+        let phone = fields.phone(&self.business, cx);
         let mistakes = &self.progress.mistakes;
-        let section = fields.section(mistakes, cx);
-        row.child(form_page().child(section))
+        let sections = fields.sections(mistakes, cx);
+        row.child(form_page().children(sections))
+            .child(phone_side(phone, cx))
     }
 }
