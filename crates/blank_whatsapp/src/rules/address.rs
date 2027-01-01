@@ -133,6 +133,21 @@ pub fn calling_code(short: &str) -> Option<&'static str> {
     Some(country.code)
 }
 
+/// The country of a phone number: its calling code, and how many digits stand behind it at least
+/// and at most.
+pub fn country_of(phone: &str) -> Option<(&'static str, usize, usize)> {
+    let digits = crate::digits(phone);
+    let country = COUNTRIES
+        .iter()
+        .find(|country| digits.starts_with(country.code))?;
+    let (least, most) = match country.code {
+        "971" => (8, 9),
+        "65" => (8, 8),
+        _ => (10, 10),
+    };
+    Some((country.code, least, most))
+}
+
 impl Country {
     fn takes(&self, digits: &str) -> bool {
         let all_digits = digits.bytes().all(|byte| byte.is_ascii_digit());
@@ -190,7 +205,7 @@ pub fn is_phone(phone: &str) -> bool {
 }
 
 /// The area codes behind +1 that aren't in the United States: Canada, and then the islands.
-const NOT_IN_THE_US: [u16; 79] = [
+pub const NOT_IN_THE_US: [u16; 79] = [
     204, 226, 236, 249, 250, 257, 263, 289, 306, 343, 354, 365, 367, 368, 382, 387, 403, 416, 418,
     428, 431, 437, 438, 450, 460, 468, 474, 506, 514, 519, 548, 579, 581, 584, 587, 604, 613, 639,
     647, 672, 683, 705, 709, 742, 753, 778, 780, 782, 807, 819, 825, 867, 873, 879, 902, 905, 942,
