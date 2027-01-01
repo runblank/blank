@@ -100,7 +100,8 @@ pub(super) async fn give(
 }
 
 /// Meta's id of the catalog that has the products of the owner's list. The one the account has
-/// is taken when nothing else is in it.
+/// is taken when nothing else is in it. Otherwise that one stays as it is, and the account gets
+/// a new one.
 pub(super) async fn catalog(
     db: &Database,
     meta: &Meta<'_>,
@@ -119,9 +120,32 @@ pub(super) async fn catalog(
             return Ok(begin(db, account, id.clone(), has.collect()).await?);
         }
     }
-    Err(NotReady::Here(anyhow::anyhow!(
-        "the account has no catalog for these products"
-    )))
+    let made = match &setup.made {
+        Some(made) => made.clone(),
+        None => {
+            let made = make(meta, account).await?;
+            let kept = made.clone();
+            change(db, &account.id, |setup| setup.made = Some(kept)).await?;
+            made
+        }
+    };
+    let path = format!("{}/product_catalogs", account.id);
+    if let Some(old) = connected.filter(|old| *old != made) {
+        let with = json!({ "catalog_id": old });
+        meta.ask(Method::DELETE, &path, &with).await?;
+    }
+    let with = json!({ "catalog_id": made });
+    meta.ask(Method::POST, &path, &with).await?;
+    Ok(begin(db, account, made, Vec::new()).await?)
+}
+
+async fn make(meta: &Meta<'_>, account: &WhatsAppAccount) -> Result<String, MetaError> {
+    let business = account.business_id.as_ref().ok_or(MetaError::NoAnswer)?;
+    let path = format!("{business}/owned_product_catalogs");
+    let with = json!({ "name": account.business, "vertical": "commerce" });
+    let said = meta.ask(Method::POST, &path, &with).await?;
+    let id = said["id"].as_str().ok_or(MetaError::NoAnswer)?;
+    Ok(id.to_string())
 }
 
 /// From here on, this catalog has the products. `has` are the codes of those it has already.
