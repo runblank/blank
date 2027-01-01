@@ -30,7 +30,10 @@ impl TemplateList {
 
     /// The notice over the list, when there is something to know.
     pub(super) fn notice(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let notice = self.standing_notice(cx)?;
+        let notice = match &self.refused {
+            Some(why) => Notice::new(why.clone()),
+            None => self.standing_notice(cx)?,
+        };
         let notice = div()
             .flex_none()
             .ml(px(26.0))

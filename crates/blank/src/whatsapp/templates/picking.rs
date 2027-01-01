@@ -5,12 +5,12 @@ use std::{collections::HashSet, rc::Rc};
 use blank_protocol::whatsapp::{TemplateLine, TemplateState};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles, sizes::CORNER_CONTROL};
-use gpui::{Context, Div, FontWeight, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, Pixels, Point, Task, div, prelude::*, px};
 
 use super::list::{TemplateList, key_of};
 use crate::whatsapp::{
     TemplateKey,
-    parts::{RowTick, Tick},
+    parts::{RowTick, Tick, popup_under},
 };
 
 /// How many templates Meta takes at once.
@@ -20,6 +20,11 @@ const MOST: usize = 100;
 #[derive(Default)]
 pub(super) struct Picking {
     pub(super) picked: HashSet<TemplateKey>,
+    /// The question before they are deleted is open.
+    pub(super) asks: bool,
+    /// Where the press was that closed the question, so that it doesn't open it again.
+    pub(super) closed_by: Option<Point<Pixels>>,
+    pub(super) doing: Option<Task<()>>,
 }
 
 /// Whether a template can be archived or deleted.
@@ -35,6 +40,7 @@ impl TemplateList {
     pub(super) fn pick_several(&mut self, cx: &mut Context<Self>) {
         self.frame.close_side(cx);
         self.picking = Some(Picking::default());
+        self.refused = None;
         let list = cx.weak_entity();
         let tick: RowTick = Rc::new(move |row, cx| {
             let list = list.upgrade();
@@ -91,6 +97,7 @@ impl TemplateList {
         let colors = cx.theme().colors;
         let picking = self.picking.as_ref()?;
         let count = picking.picked.len();
+        let off = count == 0 || count > MOST || picking.doing.is_some();
         let words = match count {
             0 => "Pick templates".to_string(),
             count => format!("{count} picked"),
@@ -99,6 +106,11 @@ impl TemplateList {
             let words = format!("Meta takes {MOST} at a time.");
             div().text_color(colors.bad).child(words)
         });
+        let archive = Button::new("picked-archive", "Archive").plain();
+        let delete = Button::new("picked-delete", "Delete").plain();
+        let question = picking
+            .asks
+            .then(|| popup_under(28.0, self.question(count, cx)));
         Some(
             div()
                 .flex()
@@ -123,6 +135,21 @@ impl TemplateList {
                         .child(words),
                 )
                 .children(too_many)
+                .child(
+                    archive
+                        .disabled(off)
+                        .on_click(cx.listener(|this, _, _, cx| this.archive_picked(cx))),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .child(
+                            delete
+                                .disabled(off)
+                                .on_click(cx.listener(Self::ask_to_delete)),
+                        )
+                        .children(question),
+                )
                 .child(
                     Button::new("pick-page", "Pick all on this page")
                         .quiet()

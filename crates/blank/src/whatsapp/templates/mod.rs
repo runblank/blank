@@ -6,6 +6,7 @@ mod list;
 mod more;
 mod notices;
 pub mod panel;
+mod picked;
 mod picking;
 mod reading;
 mod rows;

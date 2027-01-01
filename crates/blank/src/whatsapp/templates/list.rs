@@ -2,8 +2,8 @@
 
 use blank_protocol::whatsapp::TemplateLine;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription, Task, Window,
-    div, prelude::*, px,
+    App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -53,6 +53,9 @@ pub(super) struct TemplateList {
     pub(super) menu: Entity<Menu>,
     /// Several templates are being picked.
     pub(super) picking: Option<Picking>,
+    pub(super) question_focus: FocusHandle,
+    /// What was asked last was not done, and why.
+    pub(super) refused: Option<SharedString>,
     /// Blank tries to reach Meta again.
     pub(super) trying: Option<Task<()>>,
     pub(super) reading: Option<Task<()>>,
@@ -109,6 +112,8 @@ impl TemplateList {
             from_top: false,
             menu,
             picking: None,
+            question_focus: cx.focus_handle(),
+            refused: None,
             trying: None,
             reading: None,
             values_read: None,
@@ -153,6 +158,7 @@ impl TemplateList {
         let open = beside.is_some();
         if open {
             self.stop_picking(cx);
+            self.refused = None;
         }
         self.beside = beside;
         let width = if open { FIND_WIDTH.1 } else { FIND_WIDTH.0 };
@@ -178,6 +184,9 @@ impl TemplateList {
     pub(super) fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
         if self.menu.read(cx).is_open() {
             self.menu.update(cx, |menu, cx| menu.close(cx));
+            return true;
+        }
+        if self.close_question(cx) || self.refused.take().is_some() {
             return true;
         }
         let picking = self.picking.is_some();
