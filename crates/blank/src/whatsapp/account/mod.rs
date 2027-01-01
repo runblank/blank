@@ -3,6 +3,7 @@
 pub mod blue_tick;
 mod people_a_day;
 pub mod pin_and_storage;
+mod problems;
 mod table;
 pub mod username;
 
@@ -13,11 +14,12 @@ use blank_protocol::{
 use blank_theme::ActiveTheme;
 use blank_ui::Button;
 use gpui::{
-    App, Context, Div, FontWeight, IntoElement, Render, SharedString, Task, Window, div,
-    prelude::*, px,
+    App, Context, Div, FontWeight, IntoElement, Render, SharedString, Subscription, Task, Window,
+    div, prelude::*, px,
 };
 
-use self::{people_a_day::people_a_day, table::table};
+pub use self::problems::belongs_here;
+use self::{people_a_day::people_a_day, problems::notices, table::table};
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{Help, When, amount::money, ask},
@@ -33,14 +35,18 @@ pub struct AccountView {
     /// How it stands, once it was read.
     account: Option<Account>,
     reading: Option<Task<()>>,
+    _standing: Option<Subscription>,
 }
 
 impl AccountView {
     pub fn new(frame: Frame, cx: &mut Context<Self>) -> Self {
+        let store = frame.store().cloned();
+        let standing = store.map(|store| cx.observe(&store, |_, _, cx| cx.notify()));
         let mut this = Self {
             frame,
             account: None,
             reading: None,
+            _standing: standing,
         };
         this.read(cx);
         this
@@ -136,9 +142,17 @@ impl Render for AccountView {
         let Some(account) = &self.account else {
             return page;
         };
-        page.child(self.business(account, cx))
-            .child(setting_row(ROOM, cx).child(people_a_day(account, cx)))
-            .child(self.paying(account, cx))
-            .child(div().mt(px(10.0)).child(table(&account.numbers, cx)))
+        let store = self.frame.store();
+        let standing = store.and_then(|store| store.read(cx).whatsapp());
+        let problems = standing.map_or(&[][..], |standing| &standing.problems);
+        let notices = notices(problems, &self.frame);
+        page.when(!notices.is_empty(), |this| {
+            let notices = div().flex().flex_col().gap(px(12.0)).children(notices);
+            this.child(notices.mb(px(4.0)))
+        })
+        .child(self.business(account, cx))
+        .child(setting_row(ROOM, cx).child(people_a_day(account, cx)))
+        .child(self.paying(account, cx))
+        .child(div().mt(px(10.0)).child(table(&account.numbers, cx)))
     }
 }

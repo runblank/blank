@@ -1,33 +1,41 @@
 //! Amounts of money, counts and file sizes in the words of the WhatsApp screens.
 
-/// How one currency is written: its code, its sign, and how many digits follow the point.
+/// How one currency is written: its code, its sign, how many digits follow the point, and what
+/// its money is called.
 struct Currency {
     code: &'static str,
     sign: &'static str,
     decimals: u32,
+    name: &'static str,
 }
 
 /// The currencies that have a sign of their own here. Any other is written with its code.
 const CURRENCIES: &[Currency] = &[
-    currency("AUD", "A$", 2),
-    currency("BRL", "R$", 2),
-    currency("CAD", "CA$", 2),
-    currency("EUR", "€", 2),
-    currency("GBP", "£", 2),
-    currency("IDR", "Rp", 2),
-    currency("INR", "₹", 2),
-    currency("JPY", "¥", 0),
-    currency("KRW", "₩", 0),
-    currency("MXN", "MX$", 2),
-    currency("NGN", "₦", 2),
-    currency("USD", "$", 2),
+    currency("AUD", "A$", 2, "Australian dollars"),
+    currency("BRL", "R$", 2, "Brazilian reais"),
+    currency("CAD", "CA$", 2, "Canadian dollars"),
+    currency("EUR", "€", 2, "euros"),
+    currency("GBP", "£", 2, "pounds"),
+    currency("IDR", "Rp", 2, "Indonesian rupiah"),
+    currency("INR", "₹", 2, "rupees"),
+    currency("JPY", "¥", 0, "yen"),
+    currency("KRW", "₩", 0, "won"),
+    currency("MXN", "MX$", 2, "Mexican pesos"),
+    currency("NGN", "₦", 2, "naira"),
+    currency("USD", "$", 2, "US dollars"),
 ];
 
-const fn currency(code: &'static str, sign: &'static str, decimals: u32) -> Currency {
+const fn currency(
+    code: &'static str,
+    sign: &'static str,
+    decimals: u32,
+    name: &'static str,
+) -> Currency {
     Currency {
         code,
         sign,
         decimals,
+        name,
     }
 }
 
@@ -82,6 +90,11 @@ pub fn charged(smallest: i64, code: &str) -> String {
 /// The sign of a currency, for the field of an amount, or else its code.
 pub fn sign(code: &str) -> String {
     known(code).map_or_else(|| code.to_ascii_uppercase(), |known| known.sign.to_string())
+}
+
+/// What the money of a currency is called in a sentence, such as `US dollars`, or else its code.
+pub fn currency_name(code: &str) -> String {
+    known(code).map_or_else(|| code.to_ascii_uppercase(), |known| known.name.to_string())
 }
 
 fn known(code: &str) -> Option<&'static Currency> {

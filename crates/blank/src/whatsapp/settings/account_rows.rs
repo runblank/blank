@@ -10,7 +10,7 @@ use blank_theme::ActiveTheme;
 use gpui::{Context, Div, FontWeight, Render, SharedString, Window, div, prelude::*, px};
 
 use super::setting_row;
-use crate::whatsapp::{Frame, Place};
+use crate::whatsapp::{Frame, Place, account::belongs_here};
 
 /// The rows under the numbers. What the server hasn't said yet is left out.
 pub(super) struct AccountRows {
@@ -80,16 +80,8 @@ impl AccountRows {
     /// How many things are to be fixed at Meta.
     fn to_fix(&self, cx: &Context<Self>) -> Option<String> {
         let standing = self.frame.store()?.read(cx).whatsapp()?;
-        let counts = |problem: &&Problem| {
-            matches!(
-                problem,
-                Problem::CardFailed { .. }
-                    | Problem::Currency { .. }
-                    | Problem::NameInReview { .. }
-                    | Problem::LowQuality { .. }
-                    | Problem::NotVerified
-            )
-        };
+        let counts =
+            |problem: &&Problem| belongs_here(problem) || matches!(problem, Problem::NotVerified);
         match standing.problems.iter().filter(counts).count() {
             0 => None,
             1 => Some("1 problem to fix".to_string()),

@@ -18,6 +18,9 @@ const BILLING_PAGE: &str = "https://business.facebook.com/billing_hub/payment_se
 /// Where Meta verifies a business.
 const SECURITY_PAGE: &str = "https://business.facebook.com/settings/security";
 
+/// Where the names of the numbers stand.
+const NUMBERS_PAGE: &str = "https://business.facebook.com/wa/manage/phone-numbers/";
+
 /// What a person can do about it.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Help {
@@ -29,6 +32,8 @@ pub enum Help {
     Verify,
     /// See how Meta is paid, and change it there.
     Pay,
+    /// See the names of the numbers at Meta.
+    Names,
 }
 
 impl Help {
@@ -40,7 +45,7 @@ impl Help {
             Self::AddCard => "Add a card at Meta",
             Self::AddMoney => "Add money at Meta",
             Self::Verify => "Verify with Meta",
-            Self::Pay => "Open Meta",
+            Self::Pay | Self::Names => "Open Meta",
         }
     }
 
@@ -57,6 +62,7 @@ impl Help {
             Self::Review => cx.open_url(REVIEW_PAGE),
             Self::AddCard | Self::AddMoney | Self::Pay => cx.open_url(BILLING_PAGE),
             Self::Verify => cx.open_url(SECURITY_PAGE),
+            Self::Names => cx.open_url(NUMBERS_PAGE),
             Self::ConnectAgain(number) => {
                 // Connecting belongs to Settings, and leads back there.
                 frame.open(Place::Numbers, cx);
@@ -206,7 +212,8 @@ impl Trouble {
         })
     }
 
-    fn unpaid(problem: &Problem) -> Option<Self> {
+    /// What Meta wasn't paid, which keeps every number from sending.
+    pub fn unpaid(problem: &Problem) -> Option<Self> {
         match problem {
             Problem::CardFailed { at } => {
                 let day = When::at(*at).full_date();
