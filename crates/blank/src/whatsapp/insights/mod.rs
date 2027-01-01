@@ -19,28 +19,33 @@ use crate::whatsapp::{
 pub struct InsightsView {
     frame: Frame,
     part: InsightsPart,
+    /// It needs a window, so it is made when it is first drawn.
     choices: Option<(Entity<Choices>, Subscription)>,
     /// What was asked for, and the figures that came.
     found: Option<(InsightsOf, Insights)>,
     reading: Option<Task<()>>,
+    _standing: Option<Subscription>,
 }
 
 impl InsightsView {
-    pub fn new(part: InsightsPart, frame: Frame, _cx: &mut Context<Self>) -> Self {
+    pub fn new(part: InsightsPart, frame: Frame, cx: &mut Context<Self>) -> Self {
+        let store = frame.store();
+        let standing = store.map(|store| cx.observe(store, |this, _, cx| this.meet_standing(cx)));
         Self {
             frame,
             part,
             choices: None,
             found: None,
             reading: None,
+            _standing: standing,
         }
     }
 
-    fn choices(&mut self, cx: &mut Context<Self>) -> Entity<Choices> {
+    fn choices(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Choices> {
         if let Some((choices, _)) = &self.choices {
             return choices.clone();
         }
-        let choices = cx.new(|cx| Choices::new(self.part, cx));
+        let choices = cx.new(|cx| Choices::new(self.part, window, cx));
         let heard = cx.subscribe(&choices, |this, _, event, cx| match event {
             ChoicesEvent::Part(part) => {
                 this.part = *part;
@@ -49,8 +54,23 @@ impl InsightsView {
             ChoicesEvent::Changed => this.read(cx),
         });
         self.choices = Some((choices.clone(), heard));
+        self.meet_standing(cx);
         self.read(cx);
         choices
+    }
+
+    /// Takes which numbers there are, and how the money at Meta stands.
+    fn meet_standing(&mut self, cx: &mut Context<Self>) {
+        let standing = self
+            .frame
+            .store()
+            .and_then(|store| store.read(cx).whatsapp());
+        let names = standing.map(|now| now.numbers.iter().map(|one| one.name.clone()).collect());
+        let names: Option<Vec<String>> = names;
+        if let (Some((choices, _)), Some(names)) = (&self.choices, names) {
+            choices.update(cx, |choices, cx| choices.set_numbers(&names, cx));
+        }
+        cx.notify();
     }
 
     /// What the choices ask for.
@@ -75,6 +95,9 @@ impl InsightsView {
     fn take(&mut self, asked: InsightsOf, came: Insights, cx: &mut Context<Self>) {
         let begins = |of: &Insights| of.first_day.clone();
         let other_begin = self.found.as_ref().map(|(_, old)| begins(old)) != Some(begins(&came));
+        if let Some((choices, _)) = &self.choices {
+            choices.update(cx, |choices, cx| choices.set_countries(&came.countries, cx));
+        }
         self.found = Some((asked, came));
         // Only now it is known how far back the figures go.
         let is_same = self.found.as_ref().map(|(asked, _)| asked) == self.asked(cx).as_ref();
@@ -107,8 +130,8 @@ impl PlaceView for InsightsView {
 }
 
 impl Render for InsightsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let choices = self.choices(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let choices = self.choices(window, cx);
         div().flex().flex_col().size_full().child(choices)
     }
 }
