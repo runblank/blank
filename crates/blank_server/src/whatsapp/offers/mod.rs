@@ -5,8 +5,10 @@ use blank_protocol::whatsapp::Agreement;
 use blank_whatsapp::OfferChanges;
 use serde::de::DeserializeOwned;
 
+mod prices;
 mod settings;
 
+pub(super) use prices::prices;
 pub(super) use settings::look;
 
 /// The names under which an account keeps what is set for offers.

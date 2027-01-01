@@ -320,6 +320,10 @@ pub(crate) async fn answer(
         call::WhatsAppOffers::NAME => {
             reply::<call::WhatsAppOffers, _>(params, |_| numbers::offers(db)).await
         }
+        call::WhatsAppPrices::NAME => {
+            reply::<call::WhatsAppPrices, _>(params, |asked| offers::prices(shared, db, asked))
+                .await
+        }
         call::WhatsAppConnectBegin::NAME => {
             reply::<call::WhatsAppConnectBegin, _>(params, |asked| {
                 connect::begin(shared, person, db.clone(), asked)
