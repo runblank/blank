@@ -1,4 +1,4 @@
-//! What Meta reports about groups: that one is made, closed or deleted.
+//! What Meta reports about groups: that one is made, changed, closed or deleted.
 
 use anyhow::Context;
 use sqlx::{AssertSqlSafe, PgConnection};
@@ -36,6 +36,13 @@ pub enum WhatsAppGroupSaid {
     Deleted,
     NotDeleted {
         why: String,
+    },
+    /// What is different now, and why the rest isn't.
+    Changed {
+        name: Option<String>,
+        about: Option<String>,
+        photo: bool,
+        why: Option<String>,
     },
     /// WhatsApp closed it, or opened it again.
     Closed,
@@ -141,6 +148,26 @@ fn hear(group: &mut WhatsAppGroup, report: &WhatsAppGroupReport) {
             }
             answered(group, Some(why));
         }
+        WhatsAppGroupSaid::Changed {
+            name,
+            about,
+            photo,
+            why,
+        } => {
+            let late = group.changed_at > Some(at);
+            if gone || late {
+                return;
+            }
+            group.changed_at = Some(at);
+            group.name = name.clone().unwrap_or_else(|| group.name.clone());
+            group.about = about.clone().unwrap_or_else(|| group.about.clone());
+            if *photo {
+                group.photo = group.new_photo.take().or(group.photo.take());
+            }
+            if answers {
+                answered(group, why.as_ref());
+            }
+        }
         WhatsAppGroupSaid::Closed if !gone => {
             if at >= group.state_at {
                 stand(group, "closed", at);
@@ -205,6 +232,27 @@ mod tests {
         hear(&mut row, &report(50, "", WhatsAppGroupSaid::OpenAgain));
         hear(&mut row, &report(60, "", WhatsAppGroupSaid::Closed));
         assert_eq!((row.state.as_str(), row.state_at), ("deleted", 40));
+    }
+
+    #[test]
+    fn an_older_name_does_not_come_back() {
+        let named = |at, request, name: &str, why: Option<&str>| {
+            let what = WhatsAppGroupSaid::Changed {
+                name: Some(name.to_string()),
+                about: None,
+                photo: false,
+                why: why.map(str::to_string),
+            };
+            report(at, request, what)
+        };
+        let mut row = group("open", Some("b"));
+        hear(&mut row, &named(20, "a", "First", None));
+        // Something else was asked meanwhile, and that still waits.
+        assert_eq!((row.name.as_str(), row.request.is_some()), ("First", true));
+        hear(&mut row, &named(30, "b", "Second", Some("no photo")));
+        assert_eq!((row.request.as_ref(), row.why.is_some()), (None, true));
+        hear(&mut row, &named(20, "a", "First", None));
+        assert_eq!(row.name, "Second");
     }
 
     #[test]
