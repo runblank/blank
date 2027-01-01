@@ -2,16 +2,18 @@
 
 use blank_protocol::{
     call,
-    whatsapp::{ByName, Part, WhatsAppNews},
+    whatsapp::{ByName, NumberFound, Part, WhatsAppNews},
 };
+use blank_theme::ActiveTheme;
+use blank_ui::TextStyles;
 use blank_whatsapp::{Refusal, SetCalls, refusals::chats::no_calls_yet};
 use gpui::{
-    Context, Entity, FontWeight, IntoElement, Render, Subscription, Task, Window, div, prelude::*,
-    px,
+    App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 
 use crate::whatsapp::{
-    Frame, PlaceView,
+    Frame, Place, PlaceView,
     call::stopped::stopped,
     parts::{Help, Notice, Switch},
     settings::setting_row,
@@ -25,6 +27,8 @@ const TRUSTED_FROM: u64 = 2_000;
 pub struct CallSettings {
     frame: Frame,
     number: String,
+    /// The number as the server has it. Missing until it was read.
+    found: Option<NumberFound>,
     /// Whether it takes calls in Blank. Missing until it was read.
     takes: Option<Entity<Switch>>,
     /// What stood in the way of the last change.
@@ -40,6 +44,7 @@ impl CallSettings {
         let mut this = Self {
             frame,
             number,
+            found: None,
             takes: None,
             refused: Vec::new(),
             reading: None,
@@ -61,8 +66,12 @@ impl CallSettings {
         };
         self.reading = Some(cx.spawn(async move |this, cx| {
             if let Ok(Some(found)) = asked.await {
-                this.update(cx, |this, cx| this.take(found.calls.on, cx))
-                    .ok();
+                this.update(cx, |this, cx| {
+                    this.take(found.calls.on, cx);
+                    this.found = Some(found);
+                    cx.notify();
+                })
+                .ok();
             }
         }));
     }
@@ -142,6 +151,43 @@ impl PlaceView for CallSettings {
     }
 }
 
+impl CallSettings {
+    /// The company's own phone system, which has a page of its own.
+    fn phone_system(&self, cx: &App) -> Div {
+        let found = self.found.as_ref();
+        let system = found.and_then(|found| found.calls.phone_system.as_ref());
+        let (under, button) = match system {
+            Some(system) => (format!("{}, port {}", system.server, system.port), "Edit"),
+            None => ("Not connected".to_string(), "Connect"),
+        };
+        let place = Place::PhoneSystem {
+            number: self.number.clone(),
+        };
+        let button = self.frame.opens("phone-system", button, place).plain();
+        explained("Phone system", Some(under.into()), button, cx)
+    }
+}
+
+/// One setting: its name and, at the right, how it is set.
+fn row(name: &'static str, set: impl IntoElement, cx: &App) -> Div {
+    explained(name, None, set, cx)
+}
+
+/// The same with a quiet line under the name.
+fn explained(
+    name: &'static str,
+    under: Option<SharedString>,
+    set: impl IntoElement,
+    cx: &App,
+) -> Div {
+    let soft = cx.theme().colors.soft;
+    let name = div().text_strong().line_height(px(20.0)).child(name);
+    let under = under.map(|under| div().truncate().text_color(soft).child(under));
+    setting_row(11.0, cx)
+        .child(div().flex_1().min_w_0().child(name).children(under))
+        .child(set)
+}
+
 impl Render for CallSettings {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (notice, allowed) = self.notice(cx);
@@ -153,11 +199,12 @@ impl Render for CallSettings {
             takes.update(cx, |takes, cx| {
                 takes.set_disabled(!allowed && !takes.is_on(), cx)
             });
-            let name = div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM);
-            setting_row(11.0, cx)
-                .child(name.child("Take calls in Blank"))
-                .child(takes)
+            row("Take calls in Blank", takes, cx)
         });
+        let on = self
+            .takes
+            .as_ref()
+            .is_some_and(|takes| takes.read(cx).is_on());
         div()
             .flex()
             .flex_col()
@@ -168,5 +215,6 @@ impl Render for CallSettings {
                     .map(|notice| div().mb(px(4.0)).child(notice)),
             )
             .children(takes)
+            .children(on.then(|| self.phone_system(cx)))
     }
 }
