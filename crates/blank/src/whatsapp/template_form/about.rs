@@ -4,11 +4,11 @@
 use blank_ui::{PickChoice, PickList, Segmented, SegmentedEvent, icons};
 use blank_whatsapp::{
     Category, LANGUAGES,
-    rules::template::{LONGEST_NAME, latest_delivery, settle},
+    rules::template::{LONGEST_NAME, kinds_of, latest_delivery, settle},
 };
 use gpui::{Context, Div, Entity, IntoElement, Window, prelude::*};
 
-use super::{TemplateForm, fields::Offer, special};
+use super::{TemplateForm, fields::Offer};
 use crate::whatsapp::{
     TemplateStart,
     parts::{FormCell, FormText, form_section},
@@ -125,7 +125,7 @@ impl TemplateForm {
         }
         self.template.category = category;
         self.template.deliver_within = None;
-        let kinds = special::kinds(category);
+        let kinds = kinds_of(category);
         let now = self.template.kind.name();
         if !kinds.iter().any(|kind| kind.name() == now)
             && let Some(usual) = kinds.into_iter().next()
@@ -145,7 +145,7 @@ impl TemplateForm {
 
     fn kind_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PickList> {
         let shown = self.template.kind.name();
-        let kinds = special::kinds(self.template.category);
+        let kinds = kinds_of(self.template.category);
         let mut names: Vec<&str> = kinds.iter().map(|kind| kind.name()).collect();
         if !names.contains(&shown) {
             names.push(shown);
@@ -155,7 +155,7 @@ impl TemplateForm {
             "kind",
             Offer::new(choices, shown),
             |this, key, cx| {
-                let kinds = special::kinds(this.template.category);
+                let kinds = kinds_of(this.template.category);
                 let taken = kinds.into_iter().find(|kind| kind.name() == key);
                 if let Some(kind) = taken
                     && kind.name() != this.template.kind.name()

@@ -2,38 +2,12 @@
 
 use blank_whatsapp::{
     Category, TemplateKind,
-    rules::template::{keeps, kinds_of, settle},
+    rules::template::{keeps, settle},
 };
 use gpui::{Context, Div, Window, prelude::*};
 
 use super::{TemplateForm, kind_words::OF_KIND};
 use crate::whatsapp::parts::{FormCell, FormText};
-
-/// Whether the form has the fields of this kind.
-fn is_ready(kind: &TemplateKind) -> bool {
-    matches!(
-        kind,
-        TemplateKind::Default
-            | TemplateKind::Carousel(_)
-            | TemplateKind::LimitedOffer(_)
-            | TemplateKind::Booking(_)
-            | TemplateKind::CopyCode
-            | TemplateKind::OneTap(_)
-            | TemplateKind::ZeroTap(_)
-            | TemplateKind::Catalog
-            | TemplateKind::OneProduct
-            | TemplateKind::SeveralProducts
-            | TemplateKind::ProductCarousel(_)
-            | TemplateKind::CheckoutButton { .. }
-    )
-}
-
-/// The kinds that can be chosen in a category, as the form starts them.
-pub fn kinds(category: Category) -> Vec<TemplateKind> {
-    let mut kinds = kinds_of(category);
-    kinds.retain(is_ready);
-    kinds
-}
 
 impl TemplateForm {
     /// The sections that only this kind has.
