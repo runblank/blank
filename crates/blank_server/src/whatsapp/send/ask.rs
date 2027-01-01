@@ -98,8 +98,8 @@ impl Going {
         Ok((said, files.from_before))
     }
 
-    /// Hands a template in. Offers have an address of their own, once the business accepted
-    /// Meta's terms for them.
+    /// Hands a template in. Offers have an address of their own, and Meta sends them the normal
+    /// way by itself as long as the business hasn't accepted its terms for them.
     async fn template(
         &self,
         shared: &Shared,
@@ -117,9 +117,8 @@ impl Going {
         let clock = Clock::of(Some(db.time_zone()));
         let holds = sent.for_meta(&of, ids, &clock);
         put(&mut body, "template", holds.ok_or(MetaError::NotReached)?);
-        let terms = account.is_some_and(|account| account.offer_terms_at.is_some());
         let shares_taps = account.and_then(offers::chosen_to_share);
-        let (way, other) = match row.category == "Marketing" && terms {
+        let (way, other) = match row.category == "Marketing" {
             true => (OFFERS, MESSAGES),
             false => (MESSAGES, OFFERS),
         };
