@@ -53,7 +53,6 @@ pub(super) async fn came(
         });
     };
     let mut message = before.clone();
-    message.meta_id = Some(status.meta_id.clone());
     message.cost = status.cost.or(before.cost);
     message.counted_as = status.counted_as.clone().or(message.counted_as);
     if before.template.is_none() {
@@ -82,6 +81,7 @@ pub(super) async fn came(
         message.why = status.why.clone();
         message.try_again_at = status.try_again_at;
     }
+    message.meta_id = Some(status.meta_id.clone());
     save(
         &mut *conn,
         std::slice::from_ref(&before.id),

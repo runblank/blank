@@ -19,35 +19,45 @@ pub enum WhatsAppMoved {
 }
 
 /// How far a state is. Meta holds some messages until it has seen how the first people react,
-/// and then accepts them.
+/// and then accepts them. What arrived can't fail any more, in whatever order Meta tells it.
 fn far(state: &str) -> Option<u8> {
     Some(match state {
         "sending" => 0,
         "held" => 1,
         "accepted" => 2,
-        "delivered" => 3,
-        "read" => 4,
-        "failed" => 5,
+        "failed" => 3,
+        "delivered" => 4,
+        "read" => 5,
         _ => return None,
     })
 }
 
-/// Whether a message goes from one state to another. What arrived can't fail any more, and
-/// what failed stays so.
+/// Whether a message goes from one state to another.
 fn moves(from: Option<&str>, to: &str) -> bool {
-    match (from.and_then(far), far(to)) {
-        (Some(from), Some(5)) => from < 3,
-        (Some(from), Some(to)) => from < to,
-        _ => false,
-    }
+    matches!((from.and_then(far), far(to)), (Some(from), Some(to)) if from < to)
+}
+
+/// Whether Blank gave a message up and Meta hasn't said a word about it. Whatever Meta says
+/// then is how it stands.
+fn given_up(message: &WhatsAppMessage) -> bool {
+    message.state.as_deref() == Some("failed")
+        && message.meta_id.is_none()
+        && message.error.is_none()
 }
 
 /// Takes in how far a message got at this moment, and gives whether it got further.
 pub(super) fn move_on(message: &mut WhatsAppMessage, state: &str, at: i64) -> bool {
-    let before = message.state.as_deref();
+    let before = match given_up(message) {
+        true => Some("sending"),
+        false => message.state.as_deref(),
+    };
     let moved = moves(before, state);
     // A read message was delivered, also when Meta tells that later.
     let late = state == "delivered" && before == Some("read");
+    if moved && message.state.as_deref() == Some("failed") {
+        (message.failed_at, message.error) = (None, None);
+        (message.why, message.try_again_at) = (None, None);
+    }
     let moment = match state {
         "delivered" => &mut message.delivered_at,
         "read" => &mut message.read_at,
@@ -223,7 +233,7 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use super::moves;
+    use super::*;
 
     /// The state after Meta said all this in this order.
     fn after(said: &[&'static str]) -> &'static str {
@@ -241,11 +251,35 @@ mod tests {
         assert_eq!(after(&["accepted", "delivered", "read"]), "read");
         assert_eq!(after(&["read", "delivered", "accepted"]), "read");
         assert_eq!(after(&["accepted", "delivered", "failed"]), "delivered");
-        assert_eq!(after(&["failed", "accepted", "delivered"]), "failed");
+        assert_eq!(after(&["failed", "delivered", "accepted"]), "delivered");
+        assert_eq!(after(&["failed", "accepted"]), "failed");
         assert_eq!(after(&["held", "accepted"]), "accepted");
         assert_eq!(after(&["accepted", "held"]), "accepted");
         assert_eq!(after(&["something new"]), "sending");
         // What a customer wrote has no state.
         assert!(!moves(None, "read"));
+    }
+
+    #[test]
+    fn what_was_given_up_stands_as_meta_says_later() {
+        let given_up = WhatsAppMessage {
+            state: Some("failed".to_string()),
+            failed_at: Some(400),
+            ..WhatsAppMessage::default()
+        };
+        for state in ["accepted", "read"] {
+            let mut message = given_up.clone();
+            assert!(move_on(&mut message, state, 100));
+            assert_eq!(message.state.as_deref(), Some(state));
+            assert_eq!(message.failed_at, None);
+        }
+        let mut refused = WhatsAppMessage {
+            error: Some(131_026),
+            ..given_up.clone()
+        };
+        assert!(!move_on(&mut refused, "accepted", 100));
+        let mut failed = given_up;
+        assert!(move_on(&mut failed, "failed", 100));
+        assert_eq!(failed.failed_at, Some(100));
     }
 }
