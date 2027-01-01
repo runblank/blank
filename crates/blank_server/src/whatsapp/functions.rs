@@ -129,6 +129,7 @@ functions! {
     blank_whatsapp::SendMessage => super::send::send_message,
     blank_whatsapp::SendRest => super::campaigns::send_rest,
     blank_whatsapp::SendTemplate => super::send::send_template,
+    blank_whatsapp::SetBusinessDetails => super::catalog::set_business_details,
     blank_whatsapp::SetCalls => super::calls::set_calls,
     blank_whatsapp::SetNewChat => super::links::set_new_chat,
     blank_whatsapp::SetOffers => super::offers::set_offers,
