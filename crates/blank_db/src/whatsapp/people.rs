@@ -29,6 +29,8 @@ pub(super) struct PhoneList {
     /// The column that names a row, which is the first one shown.
     pub(super) person: String,
     pub(super) phone: String,
+    /// The columns as they are shown, each with its name in the table when it can be edited.
+    pub(super) columns: Vec<(String, Option<String>)>,
 }
 
 /// The lists whose settings say that a column holds phone numbers. One that can't be read
@@ -56,9 +58,9 @@ pub(super) async fn phone_list(
     };
     let phone = declared
         .columns
-        .into_iter()
+        .iter()
         .find(|column| column.spec.kind == FieldKind::Phone)
-        .and_then(|column| column.view_column);
+        .and_then(|column| column.view_column.clone());
     let Some(phone) = phone else {
         return Ok(None);
     };
@@ -67,9 +69,18 @@ pub(super) async fn phone_list(
         .fetch_all(&mut *conn)
         .await
         .context("read the columns of a list with phone numbers")?;
-    let person = shown.into_iter().find(|column| *column != phone);
+    let person = shown.iter().find(|column| **column != phone).cloned();
+    let in_table = |shown: &String| {
+        let mut columns = declared.columns.iter();
+        let column = columns.find(|column| column.view_column.as_ref() == Some(shown));
+        column.map(|column| column.table_column.clone())
+    };
     let list = PhoneList {
         person: person.unwrap_or_else(|| phone.clone()),
+        columns: shown
+            .iter()
+            .map(|name| (name.clone(), in_table(name)))
+            .collect(),
         view,
         name,
         phone,

@@ -73,6 +73,7 @@ pub use views::{
     BoardColumnAsk, BoardColumnMore, BoardNarrow, CalendarDayAsk, CalendarDayMore, CalendarNarrow,
     ListNarrow,
 };
+pub use whatsapp::audience::WhatsAppListColumns;
 pub use whatsapp::begins::WhatsAppBegins;
 pub use whatsapp::chat_readings::WhatsAppReadingEnd;
 pub use whatsapp::going_out::{WhatsAppRoom, WhatsAppTurn, WhatsAppTurns};

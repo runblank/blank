@@ -27,6 +27,15 @@ pub struct WhatsAppPhoneList {
     pub people: u64,
 }
 
+/// What the columns of such a list are called.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhatsAppListColumns {
+    pub id: String,
+    pub name: String,
+    /// The name that is shown, and the one in the table when the column can be edited.
+    pub columns: Vec<(String, Option<String>)>,
+}
+
 /// Which people of a list are meant, and what leaves them out. It has no `Debug`, because of
 /// the people picked by hand.
 #[derive(Clone, Default)]
@@ -378,6 +387,25 @@ impl Database {
                     });
                 }
                 Ok(lists)
+            })
+            .await
+        })
+    }
+
+    /// The same lists with their columns, and without counting anybody.
+    pub fn whatsapp_list_columns(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppListColumns>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                let lists = phone_lists(conn).await?.into_iter();
+                let lists = lists.map(|list| WhatsAppListColumns {
+                    id: list.view,
+                    name: list.name,
+                    columns: list.columns,
+                });
+                Ok(lists.collect())
             })
             .await
         })
