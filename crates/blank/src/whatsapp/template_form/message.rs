@@ -47,8 +47,8 @@ impl TemplateForm {
     /// The section with the message and what stands around it.
     pub(super) fn message(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let keeps = keeps(&self.template.kind, self.template.category);
-        let has_header = keeps.headers.len() > 1 || keeps.headers != [HeaderKind::None];
-        let header = has_header.then(|| self.header_field(window, cx));
+        let has_choice = keeps.headers.len() > 1;
+        let header = has_choice.then(|| self.header_field(window, cx));
         let variables = self.variables_field(window, cx);
         let top = match &self.template.header {
             Header::Text { .. } => self.header_words(window, cx),
