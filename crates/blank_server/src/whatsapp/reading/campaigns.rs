@@ -88,7 +88,8 @@ pub(in crate::whatsapp) async fn one(
     let reasons = db.whatsapp_campaign_reasons(&name).await.map_err(failed)?;
     let not_delivered = reasons
         .into_iter()
-        .filter(|(state, _, _)| state != "left out")
+        // Whoever Meta holds may still get it.
+        .filter(|(state, _, _)| state == "failed")
         .map(|(_, reason, count)| (why_not(reason.as_deref()), whole(count)));
     let read = |object: &blank_db::StoredObject| Value::Object(object.0.clone());
     Ok(Some(Campaign {
@@ -137,7 +138,7 @@ pub(in crate::whatsapp) async fn people(
         can_get_again: whole(again),
         again_at,
         people: listed(people, |person| CampaignPerson {
-            sent_again: !matches!(person.state.as_str(), "failed" | "held"),
+            sent_again: person.state != "failed",
             chat: person.chat.unwrap_or_default(),
             message: person.message,
             person: person.person,
