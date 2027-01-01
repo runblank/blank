@@ -25,6 +25,11 @@ impl HandColumn {
         self.view_column.as_deref() == Some(label)
     }
 
+    /// Whether its own name says that it holds the name of somebody or something.
+    pub(super) fn holds_name(&self) -> bool {
+        self.name_of("").is_some()
+    }
+
     /// As much of somebody's name as it is for, when its own name says that it holds one.
     fn name_of<'a>(&self, person: &'a str) -> Option<&'a str> {
         let shown = self.view_column.as_deref().unwrap_or_default();

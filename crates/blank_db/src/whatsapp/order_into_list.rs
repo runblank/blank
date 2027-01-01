@@ -4,14 +4,14 @@
 use anyhow::{Context, ensure};
 use blank_core::FieldKind;
 use serde_json::{Value, json};
-use sqlx::PgConnection;
+use sqlx::{AssertSqlSafe, PgConnection};
 
 use super::answer_person::{WhatsAppAnswering, phone_once};
 use super::answer_row::{Plan, plan};
 use super::answer_value::{WhatsAppAnswerValue, WhatsAppAnswerValues};
 use super::{Stored, WhatsAppAnswerList, WhatsAppBy, answer_list::answer_list, read};
-use crate::Database;
 use crate::edits::{HandColumn, HandDecl, apply_hand_changes_with, list_declaration};
+use crate::{Database, quote_identifier};
 
 /// What an order says, for a row of a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,21 +126,34 @@ async fn values(
     .await
     .context("read how a list writes its numbers")?;
     let formats = formats.unwrap_or_default();
-    let fill_themselves: Vec<String> = sqlx::query_scalar(
-        "SELECT a.attname::text FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid \
+    let by_itself: Vec<(String, bool, bool)> = sqlx::query_as(
+        "SELECT a.attname::text, a.atthasdef OR a.attidentity <> '', \
+                EXISTS (SELECT 1 FROM pg_index i \
+                         WHERE i.indrelid = a.attrelid AND i.indisunique AND i.indnkeyatts = 1 \
+                           AND i.indkey[0] = a.attnum) \
+           FROM pg_attribute a \
+           JOIN pg_class c ON c.oid = a.attrelid \
           WHERE c.relnamespace = 'org'::regnamespace AND c.relname = $1 \
-            AND (a.atthasdef OR a.attidentity <> '')",
+            AND a.attnum > 0 AND NOT a.attisdropped",
     )
     .bind(&declared.table)
     .fetch_all(&mut *conn)
     .await
-    .context("read which columns for an order fill themselves")?;
+    .context("read what the columns for an order do by themselves")?;
+    let known = |column: &HandColumn| {
+        let mut all = by_itself.iter();
+        let found = all.find(|(name, ..)| *name == column.table_column);
+        found.map_or((true, false), |(_, fills_itself, once)| {
+            (*fills_itself, *once)
+        })
+    };
 
     let mut columns = declared.columns;
     columns.sort_by_key(|column| list.columns.iter().position(|shown| column.is(shown)));
     let total = money(&columns, &formats, &order.sign);
     let (mut values, mut dated) = (Vec::new(), false);
     for column in &columns {
+        let (fills_itself, once) = known(column);
         let Some(label) = column.view_column.clone() else {
             continue;
         };
@@ -148,7 +161,7 @@ async fn values(
             Text(order.products.clone())
         } else if total.is_some_and(|total| total.table_column == column.table_column) {
             Text(order.total.clone())
-        } else if fill_themselves.contains(&column.table_column) {
+        } else if fills_itself {
             continue;
         } else {
             match column.spec.kind {
@@ -158,6 +171,12 @@ async fn values(
                         FieldKind::Date => day.clone(),
                         _ => moment.clone(),
                     })
+                }
+                FieldKind::Text | FieldKind::Number if once || column.spec.required => {
+                    match next_number(&mut *conn, &declared.table, column, once).await? {
+                        Some(number) => Text(number),
+                        None => continue,
+                    }
                 }
                 _ => continue,
             }
@@ -187,4 +206,60 @@ fn money<'a>(columns: &'a [HandColumn], formats: &Value, sign: &str) -> Option<&
         format.contains(sign) || short.is_some_and(|short| format.contains(short))
     };
     of(FieldKind::Money)(&|_| true).or_else(|| of(FieldKind::Number)(&with_sign))
+}
+
+/// The number after the highest one in a column that numbers its rows, such as invoices.
+/// Nothing when it holds something else.
+async fn next_number(
+    conn: &mut PgConnection,
+    table: &str,
+    column: &HandColumn,
+    once: bool,
+) -> anyhow::Result<Option<String>> {
+    let (table, name) = (quote_identifier(table), &column.table_column);
+    let written = match column.spec.kind {
+        FieldKind::Number => format!("trunc(t.{}::numeric)::text", quote_identifier(name)),
+        _ => format!("t.{}::text", quote_identifier(name)),
+    };
+    let sql = format!(
+        "SELECT coalesce(bool_and(x.written ~ '\\d$'), true), \
+                (array_agg(x.written \
+                     ORDER BY substring(x.written FROM '\\d{{1,18}}$')::numeric DESC NULLS LAST))[1] \
+           FROM (SELECT {written} AS written FROM org.{table} t) x \
+          WHERE x.written <> ''"
+    );
+    let (numbers, highest): (bool, Option<String>) = sqlx::query_as(AssertSqlSafe(sql))
+        .fetch_one(conn)
+        .await
+        .context("look for the highest number in a list")?;
+    Ok(match highest {
+        Some(highest) => numbers.then(|| after(&highest)).flatten(),
+        None => {
+            let counts = once && column.spec.required && !column.holds_name();
+            counts.then(|| "1".to_string())
+        }
+    })
+}
+
+/// Keeps what stands before the digits, and zeros at their start.
+fn after(number: &str) -> Option<String> {
+    let digits = number.bytes().rev().take_while(u8::is_ascii_digit).count();
+    let digits = digits.min(18);
+    let (before, last) = number.split_at(number.len() - digits);
+    let next = last.parse::<u64>().ok()? + 1;
+    Some(format!("{before}{next:0digits$}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_number_is_written_like_the_last() {
+        let next = |number: &str| after(number).unwrap_or_default();
+        assert_eq!(next("1080"), "1081");
+        assert_eq!(next("INV-0099"), "INV-0100");
+        assert_eq!(next("2027/999"), "2027/1000");
+        assert_eq!(after("none"), None);
+    }
 }
