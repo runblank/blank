@@ -1,5 +1,5 @@
 //! Blank's copy of the flows at Meta. Somebody can also make or change one there, so they are
-//! read again when somebody opens the flows.
+//! read again when somebody opens the flows, and whenever Meta tells something about one.
 
 use std::{
     collections::HashSet,
@@ -12,7 +12,7 @@ use std::{
 use anyhow::Context;
 use blank_db::{Database, Stored, WhatsAppBy, WhatsAppFlow};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::{Flow, FlowAtMeta, FlowInside, FlowStands};
+use blank_whatsapp::{Flow, FlowAtMeta, FlowInside, FlowNews, FlowSaid, FlowStands};
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -30,11 +30,14 @@ use crate::{
 const AT_ONCE: u32 = 100;
 const MOST_PARTS: usize = 20;
 
-/// How long a copy is good enough, in seconds.
+/// How long a copy is good enough while Meta tells what changes, in seconds.
 const FRESH: i64 = 5 * 60;
 
 /// The most bytes that Meta's JSON of one flow can have.
 const MOST_BYTES: usize = 10 * 1024 * 1024;
+
+/// Meta's number and subcode for something that isn't there.
+const NOT_THERE: (i64, Option<i64>) = (100, Some(33));
 
 /// When the flows were last read.
 #[derive(Default)]
@@ -105,6 +108,16 @@ async fn list(meta: &Meta<'_>, account: &str) -> Result<Vec<FlowAtMeta>, MetaErr
     Err(MetaError::NoAnswer)
 }
 
+/// One flow as Meta has it, or nothing when it has none with this id.
+async fn at_meta(meta: &Meta<'_>, id: &str) -> Result<Option<FlowAtMeta>, MetaError> {
+    let with = json!({ "fields": FlowAtMeta::FIELDS });
+    match meta.ask(Method::GET, id, &with).await {
+        Ok(said) => Ok(FlowAtMeta::read(&said)),
+        Err(MetaError::No(no)) if (no.number, no.sub) == NOT_THERE => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
 /// What is in a flow at Meta.
 async fn inside(shared: &Shared, meta: &Meta<'_>, id: &str) -> anyhow::Result<Option<FlowInside>> {
     let path = format!("{id}/assets");
@@ -122,6 +135,37 @@ async fn inside(shared: &Shared, meta: &Meta<'_>, id: &str) -> anyhow::Result<Op
     Ok(serde_json::from_slice(&bytes)
         .ok()
         .and_then(|json| FlowInside::read(&json)))
+}
+
+/// Takes in what Meta tells about a flow. Meta is asked how it stands now, which is right also
+/// when this comes late or twice.
+pub(in crate::whatsapp) async fn hear(shared: &Arc<Shared>, said: FlowNews) -> anyhow::Result<()> {
+    let db = shared.database().context("the workspace is not open")?;
+    let meta = match Meta::of(shared, &said.account) {
+        Ok(meta) => meta,
+        // Without the key nobody can ask, now or later.
+        Err(MetaError::NoKey) => return Ok(()),
+        Err(error) => return Err(why(error)),
+    };
+    let by = WhatsAppBy::Blank;
+    let known = async || db.whatsapp_row_of_meta::<WhatsAppFlow>(by, &said.id).await;
+    let mut changed = match at_meta(&meta, &said.id).await.map_err(why)? {
+        Some(flow) => take_in(shared, &db, &meta, flow).await?,
+        None => match known().await? {
+            Some(row) => not_at_meta(&db, &row.name).await?,
+            None => false,
+        },
+    };
+    if let (Some(row), FlowSaid::Warns | FlowSaid::FineAgain) = (known().await?, said.said) {
+        let words = said.words.filter(|_| said.said == FlowSaid::Warns);
+        changed |= row.why != words;
+        let change = move |row: &mut WhatsAppFlow| row.why = words;
+        db.change_whatsapp_row(by, &[&row.name], change).await?;
+    }
+    if changed {
+        news::changed(shared, &[Part::Flows, Part::Standing], None);
+    }
+    Ok(())
 }
 
 /// A flow that Meta doesn't have any more, or not for this account, is a draft again.

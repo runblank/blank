@@ -4,12 +4,15 @@
 use std::sync::Arc;
 
 use blank_db::{Database, WhatsAppEvent};
-use blank_whatsapp::{ACCOUNT_FIELDS, AccountNews, TEMPLATE_FIELDS, TemplateNews, events::Change};
+use blank_whatsapp::{
+    ACCOUNT_FIELDS, AccountNews, FLOW_FIELD, FlowNews, TEMPLATE_FIELDS, TemplateNews,
+    events::Change,
+};
 
 use super::{Why, again, keep};
 use crate::{
     shared::Shared,
-    whatsapp::{account_news, templates::told},
+    whatsapp::{account_news, flows, templates::told},
 };
 
 /// How long it may take until it is tried again, in seconds.
@@ -17,7 +20,7 @@ const TAKES: u32 = 10 * 60;
 
 /// Whether what Meta tells under this name goes beside the rest.
 pub(super) fn goes(field: &str) -> bool {
-    ACCOUNT_FIELDS.contains(&field) || TEMPLATE_FIELDS.contains(&field)
+    ACCOUNT_FIELDS.contains(&field) || TEMPLATE_FIELDS.contains(&field) || field == FLOW_FIELD
 }
 
 /// Takes in an event that holds nothing else. The event stays until that is done.
@@ -54,6 +57,9 @@ async fn hear(shared: &Arc<Shared>, change: &Change<'_>) -> Result<(), Why> {
     let heard = if TEMPLATE_FIELDS.contains(&change.field) {
         let news = TemplateNews::read(change.entry, change.whole).ok_or(Why::Unread)?;
         told::hear(shared, news).await
+    } else if change.field == FLOW_FIELD {
+        let news = FlowNews::read(change.entry, change.whole).ok_or(Why::Unread)?;
+        flows::copy::hear(shared, news).await
     } else {
         let news = AccountNews::read(change.entry, change.whole).ok_or(Why::Unread)?;
         account_news::hear(shared, news).await
