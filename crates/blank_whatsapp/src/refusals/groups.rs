@@ -48,6 +48,15 @@ pub fn full() -> Refusal {
         .next("change_members with remove, if the owner says who")
 }
 
+/// The link goes to more people than there is room for.
+pub fn places_left(places: usize) -> Refusal {
+    let places = match places {
+        1 => "1 place is".to_string(),
+        places => format!("{places} places are"),
+    };
+    Refusal::new(format!("Only {places} left, so not everyone can join."))
+}
+
 /// The template that carries the link isn't approved yet.
 pub fn link_in_review(number: &str) -> Refusal {
     Refusal::new(format!(

@@ -7,7 +7,8 @@ use blank_db::{
 use blank_whatsapp::{
     ChangeMembers, MemberAction, Members, Refusal, digits,
     events::Trouble,
-    rules::{self, address::is_phone},
+    refusals::groups::{full, places_left},
+    rules::{self, address::is_phone, groups::MOST_PEOPLE},
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -66,6 +67,14 @@ pub(in crate::whatsapp) async fn change_members(
     }
     if with.people.is_empty() {
         found.push(Refusal::empty("people", rules::EMPTY));
+    }
+    if with.action == MemberAction::Approve {
+        let inside = usize::try_from(group.row.people).unwrap_or_default();
+        match MOST_PEOPLE.saturating_sub(inside) {
+            0 => found.push(full()),
+            places if people.len() > places => found.push(places_left(places).warning()),
+            _ => {}
+        }
     }
     let warned = nothing_stops(found)?;
     if step == Step::Check {
