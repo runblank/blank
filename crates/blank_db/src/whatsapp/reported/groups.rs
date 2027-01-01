@@ -70,6 +70,9 @@ pub enum WhatsAppGroupSaid {
         removed: bool,
         stay: Vec<WhatsAppMember>,
     },
+    /// Everybody who is in it or wants to be, when Meta was asked for them: each with how they
+    /// stand and since when.
+    Everybody(Vec<WhatsAppMember>),
 }
 
 /// A group as it is now that Meta told something about it.
@@ -241,20 +244,14 @@ async fn people_of(
             true => (&who[..], REMOVED, Some("removed")),
             false => (&who[..], LEFT, Some("left")),
         },
+        Said::Everybody(people) => return everybody(conn, group, report.at, people).await,
         _ => return Ok(false),
     };
     let mut changed = false;
     for told in people {
         let before = member(&mut *conn, group, told).await?;
-        let mut now = before.clone();
-        let request = told.request.as_deref();
-        members::stands(&mut now, state, report.at, request);
-        now.phone = now.phone.or_else(|| told.phone.clone());
-        now.meta_id = now.meta_id.or_else(|| told.meta_id.clone());
-        if now.person.is_empty() {
-            now.person = people::called(&mut *conn, &group.number, told).await?;
-        }
-        changed |= keep(&mut *conn, &before, &now).await?;
+        let (now, other) = stands_now(&mut *conn, &before, told, (state, report.at)).await?;
+        changed |= other;
         if let Some(what) = what {
             changed |= line(&mut *conn, group, report.at, (what, Some(&now))).await?;
         }
@@ -271,6 +268,77 @@ async fn people_of(
                 changed |= keep(&mut *conn, &before, &now).await?;
             }
         }
+    }
+    Ok(changed)
+}
+
+/// Takes in that somebody stands like this since then, and gives them as they are now and whether
+/// that is another way than before.
+async fn stands_now(
+    conn: &mut PgConnection,
+    before: &WhatsAppMember,
+    told: &WhatsAppMember,
+    (state, since): (&str, i64),
+) -> anyhow::Result<(WhatsAppMember, bool)> {
+    let mut now = before.clone();
+    members::stands(&mut now, state, since, told.request.as_deref());
+    now.phone = now.phone.or_else(|| told.phone.clone());
+    now.meta_id = now.meta_id.or_else(|| told.meta_id.clone());
+    if now.person.is_empty() {
+        now.person = people::called(&mut *conn, &now.number, told).await?;
+    }
+    let changed = keep(conn, before, &now).await?;
+    Ok((now, changed))
+}
+
+/// Takes in how everybody stands at Meta. That isn't news for the group's chat, because Meta
+/// doesn't say when they came and went.
+async fn everybody(
+    conn: &mut PgConnection,
+    group: &WhatsAppGroup,
+    at: i64,
+    people: &[WhatsAppMember],
+) -> anyhow::Result<bool> {
+    let sql = format!(
+        "SELECT {} FROM whatsapp.group_members t \
+          WHERE t.group_id = $1 AND t.state IN ('in', 'asked to join') FOR UPDATE",
+        select("t", WhatsAppMember::COLUMNS)
+    );
+    let mut rest: Vec<WhatsAppMember> = sqlx::query_as(AssertSqlSafe(sql))
+        .bind(&group.id)
+        .fetch_all(&mut *conn)
+        .await
+        .context("read who is in a group")?;
+    let mut changed = false;
+    for told in people {
+        let before = member(&mut *conn, group, told).await?;
+        rest.retain(|one| one.place != before.place);
+        let as_before =
+            before.state == told.state && (told.state == IN || before.request == told.request);
+        if as_before {
+            // What Meta was asked about them, it didn't do.
+            let now = WhatsAppMember {
+                waits: None,
+                ..before.clone()
+            };
+            changed |= keep(&mut *conn, &before, &now).await?;
+            continue;
+        }
+        // Meta doesn't say since when somebody is in again.
+        let again = told.state == IN && before.place != 0;
+        let since = if again { at } else { told.at };
+        let (_, other) = stands_now(&mut *conn, &before, told, (&told.state, since)).await?;
+        changed |= other;
+    }
+    // Who came after Meta was asked isn't in its answer.
+    for before in rest.iter().filter(|one| one.at < at) {
+        let gone = if before.state == IN {
+            LEFT
+        } else {
+            TOOK_IT_BACK
+        };
+        let (_, other) = stands_now(&mut *conn, before, before, (gone, at)).await?;
+        changed |= other;
     }
     Ok(changed)
 }
