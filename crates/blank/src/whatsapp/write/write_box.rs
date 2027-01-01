@@ -130,10 +130,13 @@ impl WriteBox {
     /// first time. Neither while another chat is on its way.
     pub fn set_chat(&mut self, chat: Option<Chat>, new: Option<Somebody>, cx: &mut Context<Self>) {
         let before = self.key();
-        let found = self.new.as_ref().zip(chat.as_ref());
-        let found = found.is_some_and(|(new, chat)| {
-            chat.phone.as_ref() == Some(&new.phone) && chat.number == new.number
-        });
+        let with = |chat: &Option<Chat>| {
+            let chat = chat.as_ref()?;
+            Some((chat.number.clone(), chat.phone.clone()?))
+        };
+        let new_with = (self.new.as_ref()).map(|new| (new.number.clone(), new.phone.clone()));
+        let was_with = new_with.or_else(|| with(&self.chat));
+        let same_person = was_with.is_some() && was_with == with(&chat);
         self.chat = chat;
         self.new = new;
         let key = self.key();
@@ -141,8 +144,9 @@ impl WriteBox {
             cx.notify();
             return;
         }
-        if let (true, Some(before), Some(key)) = (found, &before, &key) {
-            // There is a chat with them after all, so what was written belongs to it.
+        if let (true, Some(before), Some(key)) = (same_person, &before, &key) {
+            // There is a chat with them after all, or another one took theirs in, so what was
+            // written belongs to it.
             let words = Drafts::of(before, cx);
             Drafts::keep(before, "", cx);
             if Drafts::of(key, cx).is_empty() {

@@ -119,6 +119,8 @@ pub struct OpenChat {
     stale: bool,
     reading_older: Option<Task<()>>,
     reading_newer: Option<Task<()>>,
+    /// Looks whether another chat took in the open one.
+    joining: Option<Task<()>>,
     /// The row is looked for that somebody's answers became.
     pub(super) finding_row: Option<Task<()>>,
     /// The newest message the server was told that somebody here saw.
@@ -200,6 +202,7 @@ impl OpenChat {
             stale: false,
             reading_older: None,
             reading_newer: None,
+            joining: None,
             finding_row: None,
             seen: None,
             closes: None,
@@ -222,15 +225,21 @@ impl OpenChat {
         if self.who.as_ref() == Some(&who) {
             return;
         }
+        self.chat = None;
+        self.group = None;
+        self.turn_to(who, message, cx);
+    }
+
+    /// Shows the messages of another chat. What stands around them stays until that was read.
+    fn turn_to(&mut self, who: Who, message: Option<String>, cx: &mut Context<Self>) {
         self.who = Some(who);
         self.at = message;
         self.at_drawn = false;
-        self.chat = None;
-        self.group = None;
         self.oldest = None;
         self.reading = None;
         self.reading_older = None;
         self.reading_newer = None;
+        self.joining = None;
         self.stale = false;
         self.seen = None;
         self.playing.update(cx, |playing, cx| playing.pause(cx));
@@ -251,7 +260,38 @@ impl OpenChat {
         let parts = [Part::Chats, Part::Messages, Part::Groups, Part::Payments];
         if about_it && news.parts.iter().any(|part| parts.contains(part)) {
             self.read(cx);
+        } else if !about_it && news.parts.contains(&Part::Chats) {
+            // Only the chat that stays is named when two become one.
+            let joined = self.joined(cx);
+            self.joining = Some(cx.spawn(async move |this, cx| {
+                if let Some(chat) = joined.await {
+                    this.update(cx, |this, cx| this.go_on_in(chat, cx)).ok();
+                }
+            }));
         }
+    }
+
+    /// Another chat with the person of the open one. There is one only when Meta said that two
+    /// chats are with the same person: it took in the open one.
+    fn joined(&self, cx: &mut Context<Self>) -> Task<Option<String>> {
+        let (Some(Who::Chat(open)), Some(chat)) = (&self.who, &self.chat) else {
+            return Task::ready(None);
+        };
+        let (open, number) = (open.clone(), chat.number.clone());
+        let store = self.frame.store().map(|store| store.read(cx));
+        let asked = store.zip(chat.phone.clone()).and_then(|(store, phone)| {
+            store.whatsapp_ask::<call::WhatsAppChat>(ChatOf::With { number, phone }, cx)
+        });
+        cx.spawn(async move |_, _| {
+            let chat = asked?.await.ok().flatten()?;
+            (chat.id != open).then_some(chat.id)
+        })
+    }
+
+    /// Goes on in the chat that took in the open one.
+    fn go_on_in(&mut self, chat: String, cx: &mut Context<Self>) {
+        cx.emit(OpenChatEvent::Found(chat.clone().into()));
+        self.turn_to(Who::Chat(chat), None, cx);
     }
 
     /// Whether its newest messages are in sight, where it is a part of something that scrolls.
@@ -332,6 +372,13 @@ impl OpenChat {
                 Some(lines) => lines.await.ok(),
                 None => None,
             };
+            if matches!(chat, Ok(None))
+                && let Ok(joined) = this.update(cx, |this, cx| this.joined(cx))
+                && let Some(chat) = joined.await
+            {
+                this.update(cx, |this, cx| this.go_on_in(chat, cx)).ok();
+                return;
+            }
             let in_group = chat.as_ref().ok().and_then(Option::as_ref);
             let in_group = in_group.filter(|chat| chat.is_group);
             let id = in_group.map(|chat| chat.id.clone());
