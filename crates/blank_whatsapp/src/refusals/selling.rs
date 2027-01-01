@@ -71,6 +71,14 @@ pub fn refund_by_hand() -> Refusal {
         .next("tell the person: this money never went through a payment company")
 }
 
+/// The account it was paid to was removed. `through` is the payment company, or the account.
+pub fn refund_there(through: &str) -> Refusal {
+    Refusal::new(format!(
+        "This was paid through {through}, which isn't connected anymore. Refund it there."
+    ))
+    .next("tell the person")
+}
+
 pub fn refunded() -> Refusal {
     Refusal::new("Done").next("nothing")
 }

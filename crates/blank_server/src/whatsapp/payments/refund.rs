@@ -8,8 +8,8 @@ use std::sync::{
 
 use blank_db::{Database, WhatsAppBy, WhatsAppNumber, WhatsAppPayment, WhatsAppPaymentAccount};
 use blank_whatsapp::{
-    BY_UPI, Money, Refund, RefundAtMeta, RefundSpeed, Refusal, Stands,
-    refusals::selling::{no_account, not_paid, refund_by_hand, refunded},
+    BY_UPI, Money, Refund, RefundAtMeta, RefundSpeed, Refusal, Stands, payment_company,
+    refusals::selling::{no_account, not_paid, refund_by_hand, refund_there, refunded},
     rules::selling::wrong_refund,
 };
 use serde_json::{Value, json};
@@ -24,7 +24,7 @@ use crate::{
     whatsapp::{
         functions::{Answer, Came, Step, Work, broke, not_allowed},
         meta::MetaError,
-        send::{no_order, post_to},
+        send::{accounts, called, no_order, post_to},
     },
 };
 
@@ -40,13 +40,8 @@ pub(in crate::whatsapp) async fn refund(work: &Work, with: Refund, step: Step) -
     let Some(payment) = payment.await.map_err(broke)? else {
         return Err(vec![no_order()]);
     };
-    let account = match &payment.through {
-        Some(name) => work.db.whatsapp_row::<WhatsAppPaymentAccount>(by, &[name]),
-        None => return Err(vec![no_account()]),
-    };
-    let Some(account) = account.await.map_err(broke)? else {
-        return Err(vec![no_account()]);
-    };
+    let all = accounts(work).await?;
+    let account = (all.iter()).find(|account| Some(&account.name) == payment.through.as_ref());
     let paid = Money {
         amount: payment.amount,
         currency: payment.currency.clone(),
@@ -55,12 +50,15 @@ pub(in crate::whatsapp) async fn refund(work: &Work, with: Refund, step: Step) -
         Some(amount) => Money::of(amount, &payment.currency),
         None => Some(paid.clone()),
     };
-    let refused = if account.through == BY_UPI {
+    let refused = if payment.company.as_deref() == Some(BY_UPI) {
         Some(refund_by_hand())
     } else {
-        cant_refund(&payment).or_else(|| wrong_refund(with.amount?, &paid))
+        let gone = || account.is_none().then(|| account_gone(&payment, &all));
+        let refused = cant_refund(&payment).or_else(gone);
+        refused.or_else(|| wrong_refund(with.amount?, &paid))
     };
-    let Some(amount) = amount.filter(|_| refused.is_none()) else {
+    let amount = amount.filter(|_| refused.is_none());
+    let Some((amount, account)) = amount.zip(account) else {
         return Err(refused.into_iter().collect());
     };
     if step == Step::Check {
@@ -124,6 +122,16 @@ fn cant_refund(payment: &WhatsAppPayment) -> Option<Refusal> {
         "paid" => None,
         _ => Some(not_paid(&payment.order_number)),
     }
+}
+
+/// Where the money has to be given back once the account it went to was removed.
+fn account_gone(payment: &WhatsAppPayment, all: &[WhatsAppPaymentAccount]) -> Refusal {
+    let Some(company) = &payment.company else {
+        return no_account();
+    };
+    let name = payment.content.0.get("through").and_then(Value::as_str);
+    let name = name.unwrap_or_else(|| payment_company(company));
+    refund_there(called(all, name, company))
 }
 
 /// Writes down that it was asked for, as the person who asks. Only the first of two who ask at

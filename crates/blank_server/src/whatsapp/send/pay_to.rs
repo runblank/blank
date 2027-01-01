@@ -92,8 +92,25 @@ pub(super) async fn pay_to(
     Ok((found.name.clone(), refused))
 }
 
-async fn accounts(work: &Work) -> Result<Vec<WhatsAppPaymentAccount>, Vec<Refusal>> {
+/// Every account that the person who asks sees.
+pub(in crate::whatsapp) async fn accounts(
+    work: &Work,
+) -> Result<Vec<WhatsAppPaymentAccount>, Vec<Refusal>> {
     let all = work.db.whatsapp_payment_accounts(WhatsAppBy::Person).await;
     let all = all.map_err(broke)?.into_iter();
     Ok(all.map(|(account, _)| account).collect())
+}
+
+/// What a sentence calls an account: like its payment company, or by its own name when there is
+/// another one of that company.
+pub(in crate::whatsapp) fn called<'a>(
+    all: &[WhatsAppPaymentAccount],
+    name: &'a str,
+    company: &'a str,
+) -> &'a str {
+    let mut others = all.iter().filter(|one| one.name != name);
+    match others.any(|one| one.through == company) {
+        true => name,
+        false => payment_company(company),
+    }
 }
