@@ -79,6 +79,11 @@ pub enum CallStep {
     /// Takes a call that rings. Only the first one to do it gets it, and the answer holds
     /// Meta's offer.
     Take { call: String },
+    /// Gives the answer of this computer to Meta's offer, after taking a call.
+    Answer { call: String, sound: String },
+    /// This computer is connected with Meta, so the customer stops hearing it ring. Nobody is
+    /// heard before this is answered.
+    Connected { call: String },
     /// Ends a call, or declines one that rings.
     End { call: String },
 }

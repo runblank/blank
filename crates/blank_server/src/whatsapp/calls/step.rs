@@ -12,9 +12,9 @@ use blank_protocol::{
     whatsapp::{CallStep, CallStepped},
 };
 use blank_whatsapp::Refusal;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::{ENDED, RINGING, ask, moment, now, over, told};
+use super::{ENDED, RINGING, TALKING, ask, moment, now, over, told};
 use crate::whatsapp::functions::{Work, broke};
 
 type Done = Result<(), Vec<Refusal>>;
@@ -27,6 +27,14 @@ pub(in crate::whatsapp) async fn step(
     let (call, done) = match asked {
         CallStep::Take { call } => {
             let done = take(work, &call).await;
+            (call, done)
+        }
+        CallStep::Answer { call, sound } => {
+            let done = answer(work, &call, sound).await;
+            (call, done)
+        }
+        CallStep::Connected { call } => {
+            let done = connected(work, &call).await;
             (call, done)
         }
         CallStep::End { call } => {
@@ -60,6 +68,53 @@ async fn take(work: &Work, call: &str) -> Done {
     Ok(())
 }
 
+/// Hands on how this computer is reached. A call that Meta doesn't connect rings again for
+/// everybody.
+async fn answer(work: &Work, call: &str, sound: String) -> Done {
+    let Some(row) = mine(work, call).await?.filter(waits) else {
+        return Ok(());
+    };
+    let with = json!({ "session": session(&sound) });
+    if let Err(no) = ask(&work.shared, &row, "pre_accept", with).await {
+        let free = change_if(work, call, waits, |row| {
+            row.login = None;
+            row.taken_by = None;
+        });
+        if let Some(row) = free.await? {
+            told(&work.shared, &row);
+        }
+        return Err(vec![no.refusal()]);
+    }
+    let calls = &work.shared.whatsapp.calls;
+    calls.sounds().entry(row.id).or_default().ours = Some(sound);
+    Ok(())
+}
+
+/// Both sides are connected, so Meta lets the customer hear who answers. Meta wants the same
+/// words about the sound once more.
+async fn connected(work: &Work, call: &str) -> Done {
+    let ours = work.shared.whatsapp.calls.sound(call).ours;
+    let row = mine(work, call).await?.filter(waits);
+    let (Some(row), Some(ours)) = (row, ours) else {
+        return Ok(());
+    };
+    let with = json!({ "session": session(&ours) });
+    if let Err(no) = ask(&work.shared, &row, "accept", with).await {
+        // Nobody else can take it once one computer is connected.
+        end(work, call).await?;
+        return Err(vec![no.refusal()]);
+    }
+    let talks = change_if(work, call, waits, |row| {
+        row.state = TALKING.to_string();
+        row.answered = true;
+        row.answered_at = Some(moment());
+    });
+    if let Some(row) = talks.await? {
+        told(&work.shared, &row);
+    }
+    Ok(())
+}
+
 /// Ends a call of the person, or declines one that rings.
 async fn end(work: &Work, call: &str) -> Done {
     let login = work.person.login().to_string();
@@ -78,6 +133,18 @@ async fn end(work: &Work, call: &str) -> Done {
     // The customer hears that nobody is there a little later when Meta isn't reached.
     let _ = ask(&work.shared, &row, action, json!({})).await;
     Ok(())
+}
+
+/// A customer's call that somebody has taken and that isn't connected yet.
+fn waits(row: &WhatsAppCall) -> bool {
+    row.from_customer && row.state == RINGING && row.login.is_some()
+}
+
+/// The call when the person who asks is on it.
+async fn mine(work: &Work, call: &str) -> Result<Option<WhatsAppCall>, Vec<Refusal>> {
+    let row = work.db.whatsapp_row(WhatsAppBy::Person, &[call]);
+    let row: Option<WhatsAppCall> = row.await.map_err(broke)?;
+    Ok(row.filter(|row| row.login.as_deref() == Some(work.person.login())))
 }
 
 async fn not_on_a_call(work: &Work) -> Done {
@@ -109,4 +176,9 @@ async fn change_if(
         });
     let row = changed.await.map_err(broke)?;
     Ok(row.filter(|_| was.load(Ordering::Relaxed)))
+}
+
+/// What a computer says of its sound, as Meta wants it for a customer's call.
+fn session(answer: &str) -> Value {
+    json!({ "sdp_type": "answer", "sdp": answer })
 }

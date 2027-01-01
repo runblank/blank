@@ -41,6 +41,8 @@ pub(super) struct Calls {
 struct Sound {
     /// Meta's offer, or its answer to the offer of a computer.
     theirs: Option<String>,
+    /// The answer of the computer of whoever took the call.
+    ours: Option<String>,
 }
 
 impl Calls {
