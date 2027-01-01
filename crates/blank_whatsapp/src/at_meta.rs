@@ -134,6 +134,32 @@ pub struct AccountAtMeta {
     pub offer_terms: bool,
     /// Meta says that it can send.
     pub can_send: bool,
+    /// Meta couldn't charge what it has to charge.
+    pub not_paid: bool,
+    /// What Meta says is wrong with the account or the business.
+    pub problem: Option<String>,
+}
+
+/// Meta's number for a payment method that doesn't work.
+const NOT_PAID: i64 = 141_006;
+
+/// What Meta says about the health of one thing, such as `PHONE_NUMBER`.
+fn health<'a>(said: &'a Value, of: &str) -> Option<&'a Value> {
+    let all = said["health_status"]["entities"].as_array()?;
+    all.iter().find(|entity| entity["entity_type"] == of)
+}
+
+/// What Meta says is wrong with this, in its own words, and what it says to do about it.
+fn wrong(entity: &Value) -> Option<String> {
+    if entity["can_send_message"] == "AVAILABLE" {
+        return None;
+    }
+    let errors = entity["errors"].as_array().into_iter().flatten();
+    let errors =
+        errors.flat_map(|error| [&error["error_description"], &error["possible_solution"]]);
+    let limits = entity["additional_info"].as_array().into_iter().flatten();
+    let words: Vec<&str> = errors.chain(limits).filter_map(Value::as_str).collect();
+    (!words.is_empty()).then(|| words.join(" "))
 }
 
 impl AccountAtMeta {
@@ -147,11 +173,10 @@ impl AccountAtMeta {
             (!text.is_empty()).then(|| text.to_string())
         };
         let owner = &said["owner_business_info"];
-        let health = said["health_status"]["entities"].as_array();
-        let of_account = health
-            .into_iter()
-            .flatten()
-            .find(|entity| entity["entity_type"] == "WABA");
+        let of_account = health(said, "WABA");
+        let errors = of_account.and_then(|account| account["errors"].as_array());
+        let problems = [of_account, health(said, "BUSINESS")];
+        let problems: Vec<String> = problems.into_iter().flatten().filter_map(wrong).collect();
         Some(AccountAtMeta {
             id: text(&said["id"])?,
             business_id: text(&owner["id"]),
@@ -163,6 +188,8 @@ impl AccountAtMeta {
             country: text(&said["country"]),
             offer_terms: said["marketing_messages_onboarding_status"] == "ONBOARDED",
             can_send: of_account.is_some_and(|entity| entity["can_send_message"] == "AVAILABLE"),
+            not_paid: (errors.into_iter().flatten()).any(|error| error["error_code"] == NOT_PAID),
+            problem: (!problems.is_empty()).then(|| problems.join(" ")),
         })
     }
 }
@@ -230,6 +257,32 @@ mod tests {
         });
         assert!(NumberAtMeta::read(&left).is_some_and(|number| !number.works));
         assert!(NumberAtMeta::read(&json!({ "id": "1" })).is_none());
+    }
+
+    #[test]
+    fn what_meta_says_is_wrong() {
+        let health = json!({ "entities": [
+            {
+                "entity_type": "PHONE_NUMBER",
+                "can_send_message": "LIMITED",
+                "additional_info": ["The name has not been approved yet."],
+            },
+            {
+                "entity_type": "WABA",
+                "can_send_message": "BLOCKED",
+                "errors": [{
+                    "error_code": 141_006,
+                    "error_description": "There is an error with your payment method.",
+                    "possible_solution": "Add another one.",
+                }],
+            },
+            { "entity_type": "BUSINESS", "can_send_message": "AVAILABLE" },
+        ] });
+        let account = AccountAtMeta::read(&json!({ "id": "1", "health_status": health }));
+        let account = account.expect("an account");
+        assert!(account.not_paid && !account.can_send);
+        let words = "There is an error with your payment method. Add another one.";
+        assert_eq!(account.problem.as_deref(), Some(words));
     }
 
     #[test]

@@ -113,6 +113,7 @@ pub(super) async fn keep_account(db: &Database, at_meta: &AccountAtMeta) -> anyh
         row.business = found.business;
         row.currency = found.currency.or(row.currency.take());
         row.country = found.country.or(row.country.take());
+        row.problem = found.problem;
         row.verified_at = found.verified.then(|| row.verified_at.unwrap_or(now));
         row.offer_terms_at = match found.offer_terms {
             true => row.offer_terms_at.or(Some(now)),
