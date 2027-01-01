@@ -1,8 +1,18 @@
 use blank_whatsapp::{FileRef, Flow, FlowPart, FlowPartKind, FlowScreen};
-use gpui::{AnyElement, App, Div, FontWeight, HighlightStyle, StyledText, div, prelude::*};
+use gpui::{AnyElement, App, Div, FontWeight, HighlightStyle, StyledText, Svg, div, prelude::*};
 
-use super::{brush::Brush, bubble::button, colors, phone::icon, sheet::green_button};
+use super::{
+    brush::Brush,
+    bubble::button,
+    colors,
+    phone::icon,
+    sheet::{green_button, ring},
+    touched::{Answer, Place},
+};
 use crate::icons;
+
+/// A question that can be left out, in WhatsApp's words.
+const OPTIONAL: &str = " (optional)";
 
 impl Brush {
     /// Goes to a screen of the flow, or back to the chat.
@@ -26,13 +36,23 @@ impl Brush {
         })
         .into_any_element()
     }
+
+    fn give(&self, place: Place, answer: Answer, cx: &mut App) {
+        self.touched
+            .update(cx, |touched, cx| touched.give(place, answer, cx));
+    }
 }
 
 /// A screen of a flow, over the chat.
-pub(super) fn flow_screen(flow: &Flow, at: usize, brush: &Brush) -> Option<AnyElement> {
+pub(super) fn flow_screen(flow: &Flow, at: usize, brush: &Brush, cx: &App) -> Option<AnyElement> {
     let zoom = brush.zoom;
     let screen = flow.screens.get(at)?;
-    let parts: Vec<AnyElement> = screen.parts.iter().map(|one| part(one, brush)).collect();
+    let parts: Vec<AnyElement> = screen
+        .parts
+        .iter()
+        .enumerate()
+        .map(|(place, one)| part(one, (at, place), brush, cx))
+        .collect();
     let panel = div()
         .absolute()
         .top(zoom.px(46.0))
@@ -59,7 +79,7 @@ pub(super) fn flow_screen(flow: &Flow, at: usize, brush: &Brush) -> Option<AnyEl
                 .pb(zoom.px(10.0))
                 .children(parts),
         )
-        .child(foot(flow, at, brush));
+        .child(foot(flow, at, brush, cx));
     Some(
         div()
             .absolute()
@@ -105,7 +125,7 @@ fn head(screen: &FlowScreen, brush: &Brush) -> Div {
 }
 
 /// The button of a screen, which waits for the answers the screen needs, and who asks.
-fn foot(flow: &Flow, at: usize, brush: &Brush) -> Div {
+fn foot(flow: &Flow, at: usize, brush: &Brush, cx: &App) -> Div {
     let zoom = brush.zoom;
     let Some(screen) = flow.screens.get(at) else {
         return div();
@@ -115,12 +135,24 @@ fn foot(flow: &Flow, at: usize, brush: &Brush) -> Div {
     } else {
         &screen.button
     };
+    let ready = screen.parts.iter().enumerate().all(|(place, part)| {
+        !part.must || !is_question(part.kind) || answered((at, place), brush, cx)
+    });
     let last = at + 1 >= flow.screens.len();
     let goes = brush.clone();
     let button = green_button(words.to_owned(), zoom);
-    let button = brush.taps("flow-button", button, move |_, cx| {
-        goes.go_to((!last).then_some(at + 1), cx);
-    });
+    let button = if ready {
+        brush
+            .taps("flow-button", button, move |_, cx| {
+                goes.go_to((!last).then_some(at + 1), cx);
+            })
+            .into_any_element()
+    } else {
+        button
+            .bg(colors::line())
+            .text_color(colors::hint())
+            .into_any_element()
+    };
     let by = format!("Managed by {}. ", brush.business);
     let more = by.len()..by.len() + "Learn more".len();
     div()
@@ -149,8 +181,28 @@ fn foot(flow: &Flow, at: usize, brush: &Brush) -> Div {
         )
 }
 
+fn is_question(kind: FlowPartKind) -> bool {
+    !matches!(
+        kind,
+        FlowPartKind::LargeHeading
+            | FlowPartKind::SmallHeading
+            | FlowPartKind::Body
+            | FlowPartKind::Caption
+            | FlowPartKind::Image
+    )
+}
+
+fn answered(place: Place, brush: &Brush, cx: &App) -> bool {
+    let touched = brush.touched.read(cx);
+    match touched.answer(place) {
+        None => false,
+        Some(Answer::Options(chosen)) => !chosen.is_empty(),
+        Some(Answer::Yes(yes)) => *yes,
+    }
+}
+
 /// One part of a screen.
-fn part(part: &FlowPart, brush: &Brush) -> AnyElement {
+fn part(part: &FlowPart, place: Place, brush: &Brush, cx: &App) -> AnyElement {
     let zoom = brush.zoom;
     let or = |instead: &'static str| {
         if part.ask.is_empty() {
@@ -175,9 +227,44 @@ fn part(part: &FlowPart, brush: &Brush) -> AnyElement {
         FlowPartKind::Body => text(or("Body"), 13.0, 18.0),
         FlowPartKind::Caption => text(or("Caption"), 11.5, 15.0).text_color(colors::soft()),
         FlowPartKind::Image => picture(&part.ask, brush),
+        FlowPartKind::SingleChoice | FlowPartKind::MultipleChoice => {
+            choices(part, place, brush, cx)
+        }
+        FlowPartKind::OptIn => opt_in(or("Label"), place, brush, cx),
         _ => return div().into_any_element(),
     };
     div().flex_none().child(drawn).into_any_element()
+}
+
+/// The words of a question, and that it can be left out.
+fn question(part: &FlowPart) -> String {
+    let ask = if part.ask.is_empty() {
+        "Label"
+    } else {
+        &part.ask
+    };
+    format!("{ask}{}", if part.must { "" } else { OPTIONAL })
+}
+
+/// A question above its answers.
+fn question_above(part: &FlowPart, brush: &Brush) -> Div {
+    let zoom = brush.zoom;
+    let words = question(part);
+    let quiet = if part.must { 0 } else { OPTIONAL.len() };
+    let quiet = words.len() - quiet..words.len();
+    div()
+        .mb(zoom.px(2.0))
+        .text_size(zoom.px(13.5))
+        .line_height(zoom.px(18.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(StyledText::new(words).with_highlights([(
+            quiet,
+            HighlightStyle {
+                color: Some(colors::soft()),
+                font_weight: Some(FontWeight::NORMAL),
+                ..HighlightStyle::default()
+            },
+        )]))
 }
 
 fn picture(path: &str, brush: &Brush) -> Div {
@@ -193,4 +280,88 @@ fn picture(path: &str, brush: &Brush) -> Div {
     brush
         .picture(Some(&file), (8.0, 8.0), 16.0)
         .h(zoom.px(high))
+}
+
+/// A row with words and the mark that chooses it.
+fn choice(words: String, mark: impl IntoElement, brush: &Brush) -> Div {
+    let zoom = brush.zoom;
+    div()
+        .flex()
+        .items_center()
+        .gap(zoom.px(10.0))
+        .min_h(zoom.px(36.0))
+        .py(zoom.px(7.0))
+        .border_b(zoom.px(1.0))
+        .border_color(colors::row_line())
+        .text_size(zoom.px(13.5))
+        .child(div().flex_1().min_w_0().child(words))
+        .child(mark)
+}
+
+/// The mark of one among several that can be chosen together.
+fn square(on: bool, brush: &Brush) -> Div {
+    let zoom = brush.zoom;
+    let check: Option<Svg> = on.then(|| icon(icons::CHECK, 12.0, colors::paper(), zoom));
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(zoom.px(18.0))
+        .rounded(zoom.px(4.0))
+        .border(zoom.px(1.5))
+        .border_color(if on { colors::go() } else { colors::ring() })
+        .when(on, |square| square.bg(colors::go()))
+        .children(check)
+}
+
+fn choices(part: &FlowPart, place: Place, brush: &Brush, cx: &App) -> Div {
+    let zoom = brush.zoom;
+    let several = part.kind == FlowPartKind::MultipleChoice;
+    let chosen = match brush.touched.read(cx).answer(place) {
+        Some(Answer::Options(chosen)) => chosen.clone(),
+        _ => Vec::new(),
+    };
+    let rows = part.options.iter().enumerate().map(|(row, words)| {
+        let on = chosen.contains(&row);
+        let mark = match (several, on) {
+            (true, on) => square(on, brush),
+            (false, true) => ring(zoom)
+                .size(zoom.px(18.0))
+                .border(zoom.px(5.5))
+                .border_color(colors::go()),
+            (false, false) => ring(zoom).size(zoom.px(18.0)),
+        };
+        let words = if words.is_empty() {
+            format!("Option {}", row + 1)
+        } else {
+            words.clone()
+        };
+        let mut next = if several { chosen.clone() } else { Vec::new() };
+        if several && on {
+            next.retain(|one| *one != row);
+        } else {
+            next.push(row);
+        }
+        let gives = brush.clone();
+        brush.taps(
+            format!("flow-option-{}-{row}", place.1),
+            choice(words, mark, brush),
+            move |_, cx| gives.give(place, Answer::Options(next.clone()), cx),
+        )
+    });
+    div().child(question_above(part, brush)).children(rows)
+}
+
+fn opt_in(words: String, place: Place, brush: &Brush, cx: &App) -> Div {
+    let on = matches!(
+        brush.touched.read(cx).answer(place),
+        Some(Answer::Yes(true))
+    );
+    let gives = brush.clone();
+    div().child(brush.taps(
+        format!("flow-part-{}", place.1),
+        choice(words, square(on, brush), brush),
+        move |_, cx| gives.give(place, Answer::Yes(!on), cx),
+    ))
 }

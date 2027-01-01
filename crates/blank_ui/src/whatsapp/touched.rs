@@ -4,6 +4,17 @@ use gpui::{Context, ScrollHandle};
 
 use super::Said;
 
+/// A question of a flow: its screen and its place on it.
+pub(super) type Place = (usize, usize);
+
+/// An answer to a question of a flow that is tapped and not written.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Answer {
+    /// The options that are chosen, by their places.
+    Options(Vec<usize>),
+    Yes(bool),
+}
+
 /// What a person opened and chose on the phone. It is forgotten once the chat says something
 /// else.
 #[derive(Default)]
@@ -17,6 +28,7 @@ pub(super) struct Touched {
     cards: HashMap<usize, ScrollHandle>,
     /// The screen of the flow that is open.
     pub(super) screen: Option<usize>,
+    answers: HashMap<Place, Answer>,
 }
 
 impl Touched {
@@ -27,6 +39,7 @@ impl Touched {
             self.open = None;
             self.chosen.clear();
             self.screen = None;
+            self.answers.clear();
         }
     }
 
@@ -58,5 +71,14 @@ impl Touched {
 
     pub(super) fn cards(&mut self, message: usize) -> ScrollHandle {
         self.cards.entry(message).or_default().clone()
+    }
+
+    pub(super) fn answer(&self, place: Place) -> Option<&Answer> {
+        self.answers.get(&place)
+    }
+
+    pub(super) fn give(&mut self, place: Place, answer: Answer, cx: &mut Context<Self>) {
+        self.answers.insert(place, answer);
+        cx.notify();
     }
 }

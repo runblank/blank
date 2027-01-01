@@ -99,7 +99,7 @@ impl Phone {
     /// The open screen of the flow.
     fn open_screen(&self, brush: &Brush, cx: &App) -> Option<AnyElement> {
         let at = brush.touched.read(cx).screen;
-        flow_screen(self.flow.as_ref()?, at?, brush)
+        flow_screen(self.flow.as_ref()?, at?, brush, cx)
     }
 
     /// The phone at one size.
