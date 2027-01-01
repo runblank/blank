@@ -1,19 +1,20 @@
-//! How one template did: why some of its messages did not arrive.
+//! How one template did: what became of its messages on each day, and why some did not arrive.
 
 use std::rc::Rc;
 
 use blank_protocol::{
     call,
     whatsapp::{
-        Part, Reason, TemplateFound, TemplateOf, TemplateResults as Results, TemplateResultsOf,
-        WhatsAppNews,
+        Part, Reason, TemplateDay, TemplateFound, TemplateOf, TemplateResults as Results,
+        TemplateResultsOf, WhatsAppNews,
     },
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{PickChoice, Segmented, SegmentedEvent, icons, sizes::CORNER_CONTROL};
+use blank_ui::{PickChoice, Segmented, SegmentedEvent, TextStyles, icons, sizes::CORNER_CONTROL};
+use blank_whatsapp::Template;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, IntoElement, Render, Subscription, Task, Window,
-    div, prelude::*, px, svg,
+    AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, Render, Subscription, Task,
+    Window, div, prelude::*, px, svg,
 };
 
 use crate::whatsapp::{
@@ -21,9 +22,13 @@ use crate::whatsapp::{
     chats::Files,
     links::one::read_shown_name,
     parts::{
-        FormCell, Pictures, amount::count, ask, form_page, form_section, phone_side,
+        FormCell, Pictures,
+        amount::{count, money, price, rough_cost},
+        ask, form_page, form_section, phone_side,
+        taps::tap_words,
         template_phone, why_words,
     },
+    templates::rows::percent,
 };
 
 /// The times that can be looked at, in days, and the first one.
@@ -33,6 +38,41 @@ const TIMES: [(u32, &str); 3] = [
     (90, "Last 90 days"),
 ];
 const MONTH: u32 = 30;
+
+/// One of the figures of a template.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Figure {
+    Sent,
+    Delivered,
+    Read,
+    Taps,
+    Cost,
+}
+
+impl Figure {
+    const ALL: [Self; 5] = [
+        Self::Sent,
+        Self::Delivered,
+        Self::Read,
+        Self::Taps,
+        Self::Cost,
+    ];
+
+    fn of(self, day: &TemplateDay) -> u64 {
+        match self {
+            Self::Sent => day.sent,
+            Self::Delivered => day.delivered,
+            Self::Read => day.read,
+            Self::Taps => day.tapped,
+            Self::Cost => day.cost.try_into().unwrap_or_default(),
+        }
+    }
+
+    /// This figure of all days together.
+    fn sum(self, days: &[TemplateDay]) -> u64 {
+        days.iter().map(|day| self.of(day)).sum()
+    }
+}
 
 /// The results of one template.
 pub struct TemplateResults {
@@ -129,6 +169,39 @@ impl PlaceView for TemplateResults {
 }
 
 impl TemplateResults {
+    /// Every figure of the whole time.
+    fn figures(&self, results: &Results, template: &Template, cx: &App) -> Div {
+        let sum = |figure: Figure| figure.sum(&results.days);
+        let (sent, delivered) = (sum(Figure::Sent), sum(Figure::Delivered));
+        let tiles = Figure::ALL.map(|figure| {
+            let value = sum(figure);
+            let share = value as f64 / delivered.max(1) as f64;
+            let (words, under) = match figure {
+                Figure::Sent => ("Sent", None),
+                Figure::Delivered => ("Delivered", (sent > 0).then(|| percent(delivered, sent))),
+                Figure::Read => ("Read", Some(percent(value, delivered))),
+                Figure::Taps => (tap_words(template), Some(format!("{:.1}%", share * 100.0))),
+                Figure::Cost => {
+                    let each = price(share.round() as i64, &results.currency);
+                    ("Cost", Some(format!("{each} each")))
+                }
+            };
+            let depends = !matches!(figure, Figure::Sent | Figure::Delivered);
+            let under = under.filter(|_| !depends || delivered > 0);
+            let value = match figure {
+                Figure::Cost => cost(value as i64, &results.currency),
+                _ => count(value),
+            };
+            tile(words, value, under, cx)
+        });
+        div()
+            .col_span(4)
+            .grid()
+            .grid_cols(5)
+            .gap(px(8.0))
+            .children(tiles)
+    }
+
     /// Why messages did not arrive.
     fn not_delivered(&self, reasons: &[Reason], cx: &App) -> FormCell {
         let colors = cx.theme().colors;
@@ -165,6 +238,45 @@ impl TemplateResults {
     }
 }
 
+/// One figure, with its share under it.
+fn tile(words: &'static str, value: String, under: Option<String>, cx: &App) -> Div {
+    let colors = cx.theme().colors;
+    let small = || {
+        div()
+            .h(px(16.0))
+            .text_meta()
+            .line_height(px(16.0))
+            .text_color(colors.soft)
+            .truncate()
+    };
+    div()
+        .min_w_0()
+        .pt(px(9.0))
+        .px(px(12.0))
+        .pb(px(8.0))
+        .rounded(px(CORNER_CONTROL))
+        .border_1()
+        .border_color(colors.edge)
+        .bg(colors.field)
+        .child(small().child(words))
+        .child(
+            div()
+                .text_size(px(17.0))
+                .line_height(px(24.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(value),
+        )
+        .child(small().children(under))
+}
+
+/// What messages cost, to the whole unit from ten on.
+fn cost(smallest: i64, currency: &str) -> String {
+    match smallest {
+        0 => money(0, currency).trim().to_string(),
+        smallest => rough_cost(smallest, currency),
+    }
+}
+
 impl Render for TemplateResults {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row = div().flex().flex_1().min_w_0().min_h_0();
@@ -172,7 +284,8 @@ impl Render for TemplateResults {
             return row;
         };
         let template = &found.template;
-        let why = form_section(true, cx).child(self.not_delivered(&results.not_delivered, cx));
+        let figures = form_section(true, cx).child(self.figures(results, template, cx));
+        let why = form_section(false, cx).child(self.not_delivered(&results.not_delivered, cx));
         let business = self.business.clone();
         let phone = template_phone(
             "results-phone",
@@ -181,7 +294,7 @@ impl Render for TemplateResults {
             Some(&self.pictures),
             cx,
         );
-        row.child(form_page().child(why))
+        row.child(form_page().child(figures).child(why))
             .child(phone_side(phone, cx))
     }
 }
