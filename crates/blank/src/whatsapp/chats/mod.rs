@@ -2,6 +2,7 @@
 
 mod bubble;
 mod chat_view;
+pub mod files;
 mod filled;
 mod floats;
 mod head;
@@ -21,6 +22,7 @@ mod pieces;
 mod row;
 mod said;
 pub mod shown;
+mod small_picture;
 mod voice;
 
 use blank_ui::icons;
