@@ -16,16 +16,22 @@ use blank_whatsapp::{
     rules::message::{LONGEST_TEXT, check},
     stops,
 };
-use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Window, px};
+use gpui::{App, AppContext, Context, Entity, Focusable, SharedString, Subscription, Window, px};
 
 use super::drafts::Drafts;
 use crate::{
     cloud_file::now_secs,
-    whatsapp::{Frame, Somebody, chats::Quoted},
+    whatsapp::{Frame, Somebody, chats::Quoted, parts::EmojiMenu},
 };
 
 /// WhatsApp shows that somebody types for about this long after it was told.
 const TYPING_SHOWS: Duration = Duration::from_secs(20);
+/// The emoji of the box.
+const EMOJI: [[&str; 6]; 2] = [
+    ["😊", "🙏", "👍", "🎉", "❤️", "😂"],
+    ["😮", "😢", "👋", "✅", "📍", "📅"],
+];
+
 /// What goes out with the words.
 #[derive(Clone, Default)]
 pub(super) struct Beside {
@@ -45,6 +51,7 @@ pub struct WriteBox {
     pub(super) beside: Beside,
     /// The same for the other chats.
     others: HashMap<String, Beside>,
+    pub(super) emoji: Entity<EmojiMenu>,
     /// Why the last message didn't go out.
     pub(super) refused: Vec<Refusal>,
     /// The field gets the keys with the next picture of the box.
@@ -54,7 +61,8 @@ pub struct WriteBox {
 }
 
 impl WriteBox {
-    pub fn new(frame: Frame, _cx: &mut Context<Self>) -> Self {
+    pub fn new(frame: Frame, cx: &mut Context<Self>) -> Self {
+        let emoji = cx.new(|cx| EmojiMenu::new(28.0, cx).with(EMOJI));
         Self {
             frame,
             chat: None,
@@ -62,6 +70,7 @@ impl WriteBox {
             words: None,
             beside: Beside::default(),
             others: HashMap::new(),
+            emoji,
             refused: Vec::new(),
             hold: false,
             typing_told: None,
@@ -159,6 +168,13 @@ impl WriteBox {
             LongTextInputEvent::Changed => this.typed(cx),
             LongTextInputEvent::Submitted(_) => this.send(cx),
             LongTextInputEvent::Cancelled => {}
+        });
+        self._heard.push(heard);
+        let heard = cx.subscribe_in(&self.emoji, window, |this, _, emoji, window, cx| {
+            if let Some(words) = this.words.clone() {
+                words.update(cx, |words, cx| words.insert(emoji.0, window, cx));
+                window.focus(&words.focus_handle(cx), cx);
+            }
         });
         self._heard.push(heard);
         self.words = Some(words.clone());

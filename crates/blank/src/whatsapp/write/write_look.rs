@@ -101,6 +101,23 @@ impl WriteBox {
         self.frame(cx).child(over(notice)).child(bottom)
     }
 
+    /// A button with only an icon at the bottom of the box.
+    fn tool(id: &'static str, icon: &'static [u8]) -> Button {
+        Button::new(id, "").quiet().soft().icon_only(icon)
+    }
+
+    fn tools(&self) -> Div {
+        let emoji = self.emoji.clone();
+        let smile = Self::tool("emoji", icons::SMILE).on_click(move |click, window, cx| {
+            emoji.update(cx, |emoji, cx| emoji.toggle(click, window, cx));
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(div().relative().child(smile).child(self.emoji.clone()))
+    }
+
     /// The box while anything can be written.
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let field = self.field(window, cx);
@@ -139,7 +156,7 @@ impl WriteBox {
                     window.focus(&focus, cx);
                 }
             }));
-        let bottom = self.bottom(cx);
+        let bottom = self.bottom(cx).child(self.tools());
         self.frame(cx)
             .children(answers)
             .children(refused)
