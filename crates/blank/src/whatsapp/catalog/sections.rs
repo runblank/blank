@@ -1,21 +1,26 @@
 //! The window in which products are put into sections, over the window that asks for them.
 
-use blank_ui::{Button, icons};
+use blank_ui::{Button, icons, sizes::CONTROL_HEIGHT};
 use blank_whatsapp::{
     Product, ProductSection, Refusal,
     rules::message::{LONGEST_OPTION, MOST_PRODUCTS},
 };
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, ScrollHandle,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Render,
+    ScrollHandle, Subscription, Window, div, prelude::*, px,
 };
 
-use super::chosen::{MOST_SECTIONS, chosen_row, section_box, under_sections};
+use super::{
+    chosen::{MOST_SECTIONS, chosen_row, section_box, under_sections},
+    picker::{Many, ProductPicker, ProductsChosen},
+};
 use crate::{
     actions::Dismiss,
     whatsapp::{
+        Frame,
         chats::Files,
         parts::{Dialog, FormCell, FormText},
+        write::rows::more_button,
     },
 };
 
@@ -38,9 +43,12 @@ struct Section {
 
 /// The window "Products". Draw it anywhere, it lies over everything.
 pub struct SectionsWindow {
+    frame: Frame,
     files: Entity<Files>,
     focus: FocusHandle,
     sections: Vec<Section>,
+    /// What opens under the section that was clicked last, with the place of the section.
+    picker: Option<(usize, Entity<ProductPicker>, Subscription)>,
     scroll: ScrollHandle,
     _drawn: Subscription,
 }
@@ -56,6 +64,7 @@ impl Focusable for SectionsWindow {
 impl SectionsWindow {
     /// With these sections, or an empty one. `files` hands out the small pictures.
     pub fn new(
+        frame: Frame,
         files: Entity<Files>,
         sections: Vec<ProductSection>,
         window: &mut Window,
@@ -63,9 +72,11 @@ impl SectionsWindow {
     ) -> Self {
         let drawn = cx.observe(&files, |_, _, cx| cx.notify());
         let mut this = Self {
+            frame,
             files,
             focus: cx.focus_handle(),
             sections: Vec::new(),
+            picker: None,
             scroll: ScrollHandle::new(),
             _drawn: drawn,
         };
@@ -96,6 +107,7 @@ impl SectionsWindow {
 
     fn remove(&mut self, place: usize, cx: &mut Context<Self>) {
         self.sections.remove(place);
+        self.picker = None;
         cx.notify();
     }
 
@@ -117,6 +129,37 @@ impl SectionsWindow {
         let mut sections = self.sections.iter().enumerate();
         sections
             .all(|(place, it)| !it.products.is_empty() && (!several || self.has_title(place, cx)))
+    }
+
+    /// Opens the products under the button of a section, or closes them.
+    fn choose(
+        &mut self,
+        place: usize,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.picker.as_ref().is_none_or(|(of, ..)| *of != place) {
+            let (frame, files) = (self.frame.clone(), self.files.clone());
+            let picker = cx.new(|cx| ProductPicker::new(frame, files, CONTROL_HEIGHT, window, cx));
+            let heard = cx.subscribe(&picker, move |this, _, event: &ProductsChosen, cx| {
+                this.sections[place].products.clone_from(&event.0);
+                cx.notify();
+            });
+            self.picker = Some((place, picker, heard));
+        }
+        let chosen = self.sections[place].products.clone();
+        let others = self.count() - chosen.len();
+        let many = Many {
+            least: 1,
+            most: MOST_PRODUCTS.saturating_sub(others),
+        };
+        if let Some((_, picker, _)) = &self.picker {
+            picker.update(cx, |picker, cx| {
+                picker.toggle(chosen, Some(many), click, window, cx);
+            });
+        }
+        cx.notify();
     }
 
     fn done(&mut self, cx: &mut Context<Self>) {
@@ -158,7 +201,22 @@ impl SectionsWindow {
             chosen_row(&format!("{place}.{row}"), &self.files, product, remove, cx)
         });
         let rows: Vec<_> = rows.collect();
-        let lines = div().flex().flex_col().gap(px(6.0)).children(rows);
+        let full = self.count() >= MOST_PRODUCTS && section.products.is_empty();
+        let more = more_button(&format!("products-{place}"), "Add products", full, cx);
+        let more = more.when(!full, |this| {
+            this.on_click(cx.listener(move |this, click, window, cx| {
+                this.choose(place, click, window, cx);
+            }))
+        });
+        let picker = self.picker.as_ref().filter(|(of, ..)| *of == place);
+        let picker = picker.map(|(_, picker, _)| picker.clone());
+        let more = div().relative().child(more).children(picker);
+        let lines = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .children(rows)
+            .child(div().flex().ml(px(-8.0)).child(more));
         let title = title.child(section.title.clone());
         let section = section_box(title, cross, lines, cx);
         section.flex_none().into_any_element()
