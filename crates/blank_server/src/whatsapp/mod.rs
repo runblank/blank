@@ -3,10 +3,13 @@
 
 use std::sync::Arc;
 
-use blank_protocol::{Failure, Method, Nothing, call, code};
+use blank_protocol::{Failure, Method, Nothing, Notice, call, code};
 use serde_json::Value;
 
-use crate::shared::{Caller, Shared};
+use crate::{
+    person::Person,
+    shared::{Caller, Shared},
+};
 
 #[allow(dead_code)]
 mod key;
@@ -60,6 +63,11 @@ pub(crate) async fn answer(
             format!("There is no call named {method}."),
         )),
     }
+}
+
+/// What a window is told when it missed some notices.
+pub(crate) async fn missed(person: Option<&Person>) -> Option<Notice> {
+    news::everything(person?).await
 }
 
 /// Reads what a call was asked with, runs it and writes down what it answers.

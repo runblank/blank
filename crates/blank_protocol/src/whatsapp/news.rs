@@ -38,3 +38,23 @@ pub enum Part {
     Number,
     Offers,
 }
+
+impl Part {
+    /// Every part, for a window that missed what changed.
+    pub const ALL: [Part; 14] = [
+        Part::Standing,
+        Part::Chats,
+        Part::Messages,
+        Part::Calls,
+        Part::Templates,
+        Part::Flows,
+        Part::Campaigns,
+        Part::Links,
+        Part::Catalog,
+        Part::Payments,
+        Part::Insights,
+        Part::Groups,
+        Part::Number,
+        Part::Offers,
+    ];
+}

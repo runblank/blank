@@ -6,12 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use blank_db::Database;
 use blank_protocol::{
     Notice,
     whatsapp::{Part, WhatsAppNews},
 };
 
-use crate::shared::Shared;
+use crate::{person::Person, shared::Shared};
 
 /// How long a change waits for others that come with it.
 const GATHER: Duration = Duration::from_millis(40);
@@ -100,16 +101,27 @@ async fn tell(shared: &Shared, news: WhatsAppNews) {
         let Some(db) = person.database() else {
             continue;
         };
-        // The admin sees everything, also that the last number has gone.
-        let told = person.admin()
-            || db
-                .whatsapp_allows("whatsapp.numbers", "SELECT")
-                .await
-                .unwrap_or(false);
-        if told {
+        if may_see(&person, &db).await {
             person.tell(Notice::WhatsApp(news.clone()));
         }
     }
+}
+
+/// Whether somebody is told. The admin sees everything, also that the last number has gone.
+async fn may_see(person: &Person, db: &Database) -> bool {
+    let sees = db.whatsapp_allows("whatsapp.numbers", "SELECT");
+    person.admin() || sees.await.unwrap_or(false)
+}
+
+/// What a window is told that missed some notices: everything may have changed.
+pub(super) async fn everything(person: &Person) -> Option<Notice> {
+    let db = person.database()?;
+    may_see(person, &db).await.then(|| {
+        Notice::WhatsApp(WhatsAppNews {
+            parts: Part::ALL.to_vec(),
+            chat: None,
+        })
+    })
 }
 
 #[cfg(test)]

@@ -158,10 +158,16 @@ async fn talk(
             Some(frame) = answered.recv() => vec![frame],
             notice = async { notices.as_mut().unwrap().recv().await }, if notices.is_some() => match notice {
                 Ok(notice) => vec![Frame::notice(&notice)],
-                Err(RecvError::Lagged(_)) => vec![
-                    status_frame(&shared, line.person.as_deref(), line.claims.as_ref()),
-                    Frame::notice(&Notice::Changed),
-                ],
+                Err(RecvError::Lagged(_)) => {
+                    let person = line.person.as_deref();
+                    let mut frames = vec![
+                        status_frame(&shared, person, line.claims.as_ref()),
+                        Frame::notice(&Notice::Changed),
+                    ];
+                    let whatsapp = crate::whatsapp::missed(person).await;
+                    frames.extend(whatsapp.as_ref().map(Frame::notice));
+                    frames
+                }
                 Err(RecvError::Closed) => break None,
             },
             _ = async {
