@@ -68,13 +68,17 @@ pub struct WhatsAppList {
     pub(crate) row: &'static str,
     pub(crate) besides: &'static str,
     /// What can be sorted and filtered by: its name and how it is read. `@` stands before
-    /// a moment, which is filtered by its day, and `#` before a number.
+    /// a moment, which is filtered by its day, `#` before a number, and `!` before what
+    /// leaves out the rows with the values to filter by.
     pub(crate) columns: &'static [(&'static str, &'static str)],
     /// The texts a search looks in.
     pub(crate) words: &'static str,
     /// The order without a sort, which also settles what a sort leaves equal.
     pub(crate) order: &'static str,
 }
+
+/// In the place of what the values of a column are compared as: a filter leaves them out.
+const NOT: &str = "not";
 
 /// How a column is read, and as what its values are compared.
 fn column(list: &WhatsAppList, name: &str) -> anyhow::Result<(&'static str, Option<&'static str>)> {
@@ -83,6 +87,7 @@ fn column(list: &WhatsAppList, name: &str) -> anyhow::Result<(&'static str, Opti
         .find_map(|(known, read)| match known.split_at(1) {
             ("@", known) if known == name => Some((*read, Some("date"))),
             ("#", known) if known == name => Some((*read, Some("numeric"))),
+            ("!", known) if known == name => Some((*read, Some(NOT))),
             _ if *known == name => Some((*read, None)),
             _ => None,
         })
@@ -142,13 +147,14 @@ fn narrow(
 }
 
 fn push_filter(sql: &mut QueryBuilder<Postgres>, column: (&str, Option<&str>), filter: &Filter) {
+    let (read, kind) = column;
+    let not = if kind == Some(NOT) { "NOT " } else { "" };
     if !filter.keep.is_empty() {
-        sql.push(format!(" AND {} = ANY(", shown(column)))
+        sql.push(format!(" AND {not}{} = ANY(", shown(column)))
             .push_bind(filter.keep.clone())
             .push(")");
     }
-    let (read, kind) = column;
-    let kind = kind.unwrap_or("text");
+    let kind = kind.filter(|kind| *kind != NOT).unwrap_or("text");
     for (end, sign) in [(&filter.from, ">="), (&filter.to, "<=")] {
         if let Some(end) = end {
             sql.push(format!(" AND ({read})::{kind} {sign} "))

@@ -69,6 +69,7 @@ impl WhatsAppListed for WhatsAppTemplate {
         besides: "",
         columns: &[
             ("name", "t.name"),
+            ("!other_than", "t.name"),
             ("language", "t.language"),
             ("category", "t.category"),
             ("state", "t.state"),
