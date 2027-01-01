@@ -28,7 +28,9 @@ pub enum Opens {
 pub struct AdGreeting {
     pub id: String,
     pub name: String,
-    pub number: String,
+    /// Missing when it is for every number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
     pub text: String,
     /// Questions to tap.
     pub questions: Vec<String>,

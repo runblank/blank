@@ -15,9 +15,15 @@ pub struct GroupLine {
     pub asked: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum GroupState {
+    /// Meta hasn't said yet that it is made.
+    Making,
+    /// Meta didn't make it, for a reason in words.
+    Failed {
+        why: String,
+    },
     Open,
     /// The business deleted it.
     Deleted {

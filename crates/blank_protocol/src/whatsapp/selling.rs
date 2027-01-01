@@ -106,6 +106,8 @@ pub enum PaymentState {
     Paid,
     Failed,
     NotPaidInTime,
+    /// The business canceled the order.
+    Canceled,
     Refunded,
 }
 
