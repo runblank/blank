@@ -1018,6 +1018,7 @@ mod macos {
             blocks: Vec::new(),
             actions: Vec::new(),
             emails: Vec::new(),
+            whatsapp: Vec::new(),
             layout: None,
             memory: vec![
                 Memory {
@@ -1092,6 +1093,7 @@ mod macos {
             blocks: Vec::new(),
             actions: Vec::new(),
             emails: Vec::new(),
+            whatsapp: Vec::new(),
             layout: None,
             memory: vec![Memory {
                 day: "Dec 8".to_string(),
@@ -9427,6 +9429,7 @@ mod macos {
             blocks: Vec::new(),
             actions: Vec::new(),
             emails: Vec::new(),
+            whatsapp: Vec::new(),
             layout: None,
             memory: Vec::new(),
         }
@@ -9463,6 +9466,7 @@ mod macos {
             blocks: Vec::new(),
             actions: Vec::new(),
             emails: Vec::new(),
+            whatsapp: Vec::new(),
             layout: None,
             memory: Vec::new(),
         }
@@ -10915,6 +10919,7 @@ mod macos {
             blocks: Vec::new(),
             actions,
             emails: Vec::new(),
+            whatsapp: Vec::new(),
             layout: None,
             memory: Vec::new(),
         }
@@ -11043,6 +11048,7 @@ mod macos {
             blocks: Vec::new(),
             actions: Vec::new(),
             emails: Vec::new(),
+            whatsapp: Vec::new(),
             layout: None,
             memory: Vec::new(),
         }
@@ -11066,6 +11072,7 @@ mod macos {
             blocks: Vec::new(),
             actions: Vec::new(),
             emails: Vec::new(),
+            whatsapp: Vec::new(),
             layout: None,
             memory: Vec::new(),
         }

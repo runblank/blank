@@ -51,6 +51,9 @@ pub struct Sheet {
     /// The addresses whose emails this record shows.
     #[serde(default)]
     pub emails: Vec<String>,
+    /// The phone numbers whose WhatsApp chats this record shows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub whatsapp: Vec<String>,
     /// How the record's parts are arranged, when the workspace says.
     #[serde(default)]
     pub layout: Option<SheetLayout>,
@@ -97,6 +100,9 @@ pub enum SheetPartKind {
     Actions,
     /// The person's emails with the record's addresses.
     Emails,
+    /// The WhatsApp chats with the record's phone numbers.
+    #[serde(rename = "whatsapp")]
+    WhatsApp,
     /// What happened to the thing.
     History,
     /// The words captured about it.
@@ -118,6 +124,9 @@ pub struct SheetPart {
     /// Share of what fixed widths leave over. One when neither is said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grow: Option<SheetSpan>,
+    /// How high each chat is in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<SheetSpan>,
     /// Rows of fields inside a block of fields.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<Vec<SheetFieldPlace>>,
@@ -139,6 +148,21 @@ pub struct SheetFieldPlace {
 fn span(value: Option<&serde_json::Value>) -> Option<SheetSpan> {
     let number = value?.as_f64()?;
     (number.is_finite() && number > 0.0).then_some(SheetSpan(number as f32))
+}
+
+/// The phone numbers in a list, each once as it is written. What holds no digit is none.
+fn phones(value: Option<&serde_json::Value>) -> Vec<String> {
+    let mut phones: Vec<String> = Vec::new();
+    let written = value
+        .and_then(|value| value.as_array())
+        .into_iter()
+        .flatten();
+    for phone in written.filter_map(|phone| phone.as_str()).map(str::trim) {
+        if crate::block::has_digits(phone) && !phones.iter().any(|known| known == phone) {
+            phones.push(phone.to_string());
+        }
+    }
+    phones
 }
 
 impl SheetLayout {
@@ -166,6 +190,7 @@ impl SheetPart {
             SheetPartKind::Group => "group",
             SheetPartKind::Actions => "actions",
             SheetPartKind::Emails => "emails",
+            SheetPartKind::WhatsApp => "whatsapp",
             SheetPartKind::History => "history",
             SheetPartKind::Memory => "memory",
         }
@@ -183,6 +208,7 @@ impl SheetPart {
             "group" => SheetPartKind::Group,
             "actions" => SheetPartKind::Actions,
             "emails" => SheetPartKind::Emails,
+            "whatsapp" => SheetPartKind::WhatsApp,
             "history" => SheetPartKind::History,
             "memory" => SheetPartKind::Memory,
             _ => return None,
@@ -227,6 +253,7 @@ impl SheetPart {
             name,
             width: span(object.get("width")),
             grow: span(object.get("grow")),
+            height: span(object.get("height")),
             rows,
         })
     }
@@ -458,6 +485,7 @@ impl Sheet {
             }
             _ => Vec::new(),
         };
+        let whatsapp = phones(built.get("whatsapp"));
         let layout = built.get("layout").and_then(SheetLayout::from_value);
         Some(Sheet {
             title,
@@ -468,6 +496,7 @@ impl Sheet {
             blocks,
             actions,
             emails,
+            whatsapp,
             layout,
             memory: Vec::new(),
         })
@@ -583,6 +612,7 @@ mod tests {
                 blocks: Vec::new(),
                 actions: Vec::new(),
                 emails: Vec::new(),
+                whatsapp: Vec::new(),
                 layout: None,
                 memory: Vec::new(),
             })
@@ -643,9 +673,11 @@ mod tests {
     }
 
     #[test]
-    fn a_sheet_reads_whatsapp_actions_leniently() {
+    fn a_sheet_reads_whatsapp_chats_and_actions_leniently() {
         let built = r#"{
             "title": "One customer",
+            "whatsapp": [" +91 90000 12345 ", "", 7, null, "none", "+91 90000 12345", "90000 54321"],
+            "layout": [[{"part": "fields"}, {"part": "whatsapp", "height": 360}]],
             "actions": [
                 {"label": "Chat", "whatsapp": {"to": " +91 90000 12345 "}},
                 {"label": "Remind", "whatsapp": {"to": "90000 12345", "template": "visit", "language": "en"}},
@@ -654,7 +686,12 @@ mod tests {
                 {"label": "No words", "whatsapp": {"to": "ask at the desk"}}
             ]
         }"#;
-        let actions = Sheet::from_json(built).unwrap().actions.into_iter();
+        let sheet = Sheet::from_json(built).unwrap();
+        assert_eq!(sheet.whatsapp, ["+91 90000 12345", "90000 54321"]);
+        let chats = &sheet.layout.unwrap().rows[0][1];
+        assert_eq!(chats.kind, SheetPartKind::WhatsApp);
+        assert_eq!(chats.height, Some(SheetSpan(360.0)));
+        let actions = sheet.actions.into_iter();
         let read: Vec<(String, String, Option<String>)> = actions
             .filter_map(|action| {
                 let whom = action.whatsapp?;
