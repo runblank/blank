@@ -143,20 +143,10 @@ fn places(content: &Content) -> Vec<(String, Goes)> {
 /// Finds every file of a message, and puts what is known of it in its place. Somebody who
 /// presses a button handed it over before; an agent names one in its own folders.
 fn find_files(work: &Work, content: &mut Content, wrong: &mut Vec<Refusal>) -> Vec<(Found, Goes)> {
-    let workspace = work.shared.folder().map(PathBuf::from).unwrap_or_default();
-    let turn = match work.by {
-        By::Hand => None,
-        By::Agent { turn } => work.shared.file_turn(turn),
-    };
-    let folders = turn.map(|turn| turn.folders()).unwrap_or_default();
-    let find = |file: &FileRef| match work.by {
-        By::Hand => files::handed_over(&workspace, file),
-        By::Agent { .. } => files::named(&workspace, &folders, file.path.as_deref()?),
-    };
     let mut all = Vec::new();
     let places = places(content);
     for (file, (at, goes)) in content.files_mut().into_iter().zip(places) {
-        let Some(found) = find(file) else {
+        let Some(found) = files::given(work, file) else {
             wrong.push(no_file(work, &at, file));
             continue;
         };

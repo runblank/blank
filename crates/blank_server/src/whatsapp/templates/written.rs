@@ -104,16 +104,8 @@ impl Written {
 
     /// Looks for the sample files: where a form handed them over, or in the folders of an agent.
     fn find_files(&mut self, work: &Work) {
-        let workspace = workspace(work);
         for SampleFile { at, goes, file } in self.template.files_mut() {
-            let found = match work.by {
-                By::Hand => files::handed_over(&workspace, file),
-                By::Agent { turn } => file.path.as_deref().and_then(|path| {
-                    let turn = work.shared.file_turn(turn)?;
-                    files::named(&workspace, &turn.folders(), path)
-                }),
-            };
-            if let Some(found) = found {
+            if let Some(found) = files::given(work, file) {
                 *file = found.file.clone();
                 let file = found;
                 self.files.push(SampleFile { at, goes, file });

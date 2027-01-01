@@ -10,7 +10,10 @@ use blank_core::file_field::path_in;
 use blank_whatsapp::{FileRef, Refusal, rules::files::Attached};
 use rand::{RngExt, distr::Alphanumeric};
 
-use super::{photo, voice};
+use super::{
+    functions::{By, Work},
+    photo, voice,
+};
 
 /// The folder for them, inside the workspace's files folder.
 const FOLDER: &str = "whatsapp";
@@ -32,6 +35,19 @@ pub(super) enum Goes {
 pub(super) struct Found {
     pub(super) at: PathBuf,
     pub(super) file: FileRef,
+}
+
+/// Finds a file that a function names. Somebody who presses a button handed it over before; an
+/// agent names one in its own folders.
+pub(super) fn given(work: &Work, file: &FileRef) -> Option<Found> {
+    let workspace = work.shared.folder()?;
+    match work.by {
+        By::Hand => handed_over(workspace, file),
+        By::Agent { turn } => {
+            let folders = work.shared.file_turn(turn)?;
+            named(workspace, &folders.folders(), file.path.as_deref()?)
+        }
+    }
 }
 
 /// Looks at a file that a form handed over before.
@@ -61,7 +77,7 @@ pub(super) fn in_place(workspace: &Path, random: &str, name: &str) -> Option<Fil
 
 /// Looks at a file that an agent names: by its full path, or as a file field holds it. It has
 /// to lie in one of the folders that the agent may use.
-pub(super) fn named(workspace: &Path, folders: &[PathBuf], path: &str) -> Option<Found> {
+fn named(workspace: &Path, folders: &[PathBuf], path: &str) -> Option<Found> {
     let at = match Path::new(path).is_absolute() {
         true => PathBuf::from(path),
         false => path_in(workspace, path)?,
