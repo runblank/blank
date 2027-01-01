@@ -284,6 +284,14 @@ impl Form for CatalogSetup {
     fn saved(&mut self, cx: &mut Context<Self>) {
         self.frame.open(Place::Catalog, cx);
     }
+
+    fn not_saved(&mut self, refused: &[Refusal], cx: &mut Context<Self>) {
+        // All that is missing is what the business says about itself.
+        let mut at = refused.iter().map(|one| one.at.as_deref());
+        if at.all(|at| at == Some(DETAILS)) {
+            self.frame.open(Place::BusinessDetails, cx);
+        }
+    }
 }
 
 impl PlaceView for CatalogSetup {

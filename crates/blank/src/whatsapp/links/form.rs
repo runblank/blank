@@ -69,6 +69,9 @@ pub trait Form: PlaceView {
     /// It was saved.
     fn saved(&mut self, cx: &mut Context<Self>);
 
+    /// It was refused, which the form shows by itself.
+    fn not_saved(&mut self, _refused: &[Refusal], _cx: &mut Context<Self>) {}
+
     /// Somebody types in a field, paused or left it.
     fn touched(&mut self, name: &str, filled: bool, event: FormFieldEvent, cx: &mut Context<Self>) {
         let progress = self.progress();
@@ -179,6 +182,7 @@ pub trait Form: PlaceView {
                 if refused.is_empty() {
                     return done(this, cx);
                 }
+                this.not_saved(&refused, cx);
                 this.progress().refused = refused;
                 this.check(cx);
             })
