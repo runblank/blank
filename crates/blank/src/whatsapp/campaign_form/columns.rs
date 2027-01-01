@@ -101,6 +101,13 @@ impl Columns {
         self.all.get(self.name)
     }
 
+    /// What the columns are called that hold a name of the person.
+    pub fn names(&self) -> Vec<String> {
+        let names = [Some(self.name), self.first, self.owner].into_iter();
+        let names = names.flatten().filter_map(|at| self.all.get(at));
+        names.map(|column| column.name.clone()).collect()
+    }
+
     pub fn phone(&self) -> Option<&Column> {
         self.all.get(self.phone?)
     }

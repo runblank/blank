@@ -258,14 +258,14 @@ fn amount_field(text: &str, currency: &str, window: &mut Window, cx: &mut App) -
 }
 
 /// An amount as somebody types it, such as `0.95` for 95 paise.
-fn written(smallest: i64, currency: &str) -> String {
+pub fn written(smallest: i64, currency: &str) -> String {
     let unit = Money::of(1.0, currency).map_or(100, |unit| unit.amount.max(1));
     let decimals = unit.ilog10() as usize;
     format!("{:.decimals$}", smallest as f64 / unit as f64)
 }
 
 /// Reads what somebody typed, in the whole unit of the currency.
-fn read(text: &str, currency: &str) -> f64 {
+pub fn read(text: &str, currency: &str) -> f64 {
     let amount = Money::read(text, currency).filter(|read| read.amount > 0);
     let unit = Money::of(1.0, currency).map_or(100, |unit| unit.amount.max(1));
     amount.map_or(UNREADABLE, |read| read.amount as f64 / unit as f64)
