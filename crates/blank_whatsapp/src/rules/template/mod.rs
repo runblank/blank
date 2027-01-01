@@ -38,6 +38,20 @@ pub struct Known<'a> {
     pub name_free_on: Option<&'a str>,
     /// Another template in this language with the same message and footer.
     pub same_message: Option<&'a str>,
+    /// The names of all published flows. Missing when nobody looked them up.
+    pub flows: Option<&'a [String]>,
+    /// The calling code for phone numbers written without one, such as 91.
+    pub country: &'a str,
+}
+
+impl<'a> Known<'a> {
+    /// The country a phone number is checked by: the one chosen beside it, or else its own.
+    fn country_of(&self, phone: &str, chosen: &'a str) -> &'a str {
+        match chosen.is_empty() && !phone.trim().starts_with('+') {
+            true => self.country,
+            false => chosen,
+        }
+    }
 }
 
 /// Everything wrong with a template, in the order of the form.
@@ -47,6 +61,8 @@ pub fn check(template: &Template, known: &Known) -> Vec<Refusal> {
     check_header(template, &mut wrong);
     check_body(template, known, &mut wrong);
     check_footer(template, &mut wrong);
+    buttons::check(template, known, &mut wrong);
+    buttons::check_computer(template, &mut wrong);
     wrong
 }
 
