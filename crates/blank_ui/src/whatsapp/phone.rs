@@ -80,7 +80,7 @@ impl Phone {
             )
             .text_color(colors::ink())
             .text_size(zoom.px(13.0))
-            .line_height(zoom.px(18.0))
+            .line_height(zoom.px(20.0))
             .child(
                 div()
                     .absolute()

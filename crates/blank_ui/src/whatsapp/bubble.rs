@@ -8,6 +8,9 @@ const WIDE: f32 = 232.0;
 /// The weight of bold words in a message.
 const BOLD: FontWeight = FontWeight(650.0);
 
+/// The width of a space in a message.
+const SPACE: f32 = 3.8;
+
 /// The small corner that points from a message to who wrote it.
 const TAIL: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="10" viewBox="0 0 8 10"><path d="M0 0H8V10Z"/></svg>"#;
 
@@ -58,6 +61,7 @@ impl Bubble {
         self.part(
             div()
                 .pt(zoom.px(above))
+                .px(zoom.px(9.0))
                 .child(words(text, zoom))
                 .child(unbroken(text, zoom)),
         )
@@ -106,9 +110,13 @@ impl Bubble {
             .flex()
             .flex_col()
             .ml(zoom.px(6.0))
-            .min_w(zoom.px(120.0))
-            .max_w(zoom.px(WIDE))
-            .when(self.wide, |bubble| bubble.w(zoom.px(WIDE)))
+            .map(|bubble| {
+                if self.wide {
+                    bubble.w(zoom.px(WIDE))
+                } else {
+                    bubble.min_w(zoom.px(120.0)).max_w(zoom.px(WIDE))
+                }
+            })
             .rounded_tr(zoom.px(9.0))
             .rounded_b(zoom.px(9.0))
             .bg(colors::paper())
@@ -134,9 +142,10 @@ impl Bubble {
     }
 }
 
-/// The words of a message.
+/// The words of a message. The space after the last word of a line may stand outside, so it
+/// doesn't push the word to the next line.
 pub(super) fn words(text: &Formatted, zoom: Zoom) -> Div {
-    let words = div().px(zoom.px(9.0));
+    let words = div().mr(zoom.px(-SPACE));
     if text.text().is_empty() {
         words.child("\u{a0}")
     } else {
@@ -151,11 +160,18 @@ fn unbroken(text: &Formatted, zoom: Zoom) -> Div {
         .h_0()
         .overflow_hidden()
         .whitespace_nowrap()
-        .child(words(text, zoom))
+        .child(words(text, zoom).mr_0())
 }
 
 /// A button under a message: an icon, when it has one, and its words.
 pub(super) fn button(drawing: Option<&[u8]>, words: &str, zoom: Zoom) -> Div {
+    button_row(zoom)
+        .children(drawing.map(|drawing| icon(drawing, 15.0, colors::button(), zoom)))
+        .child(button_words(words))
+}
+
+/// The row of a button under a message, with the line above it.
+pub(super) fn button_row(zoom: Zoom) -> Div {
     div()
         .flex()
         .items_center()
@@ -165,14 +181,13 @@ pub(super) fn button(drawing: Option<&[u8]>, words: &str, zoom: Zoom) -> Div {
         .border_t(zoom.px(1.0))
         .border_color(colors::line())
         .text_color(colors::button())
-        .font_weight(FontWeight(550.0))
-        .children(drawing.map(|drawing| icon(drawing, 15.0, colors::button(), zoom)))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(if words.is_empty() { "Button" } else { words }.to_owned()),
-        )
+        .font_weight(FontWeight::MEDIUM)
+}
+
+/// The words of a button, on one line.
+pub(super) fn button_words(words: &str) -> Div {
+    let words = if words.is_empty() { "Button" } else { words };
+    div().min_w_0().truncate().child(words.to_owned())
 }
 
 /// When the message came.
