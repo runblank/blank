@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use blank_whatsapp::{
-    ButtonKind, Clock, Header, Location, Refusal, Template, TemplateKind,
+    ButtonKind, Clock, Found, Header, Location, Refusal, SentSpecial, Template, TemplateKind,
     rules::{
         text::variables,
         values::{Sending, Slot, Takes, check, slots},
@@ -104,14 +104,38 @@ pub fn template_with(template: &Template, values: &BTreeMap<String, String>) -> 
     filled
 }
 
+/// The part of an offer or a booking that only these `values` say, such as the day it is on.
+pub(super) fn special_with(
+    template: &Template,
+    values: &BTreeMap<String, String>,
+) -> Option<SentSpecial> {
+    let has_days = matches!(
+        template.kind,
+        TemplateKind::LimitedOffer(_) | TemplateKind::Booking(_)
+    );
+    let clock = Clock::of(None);
+    let found = Found {
+        sending: sending(&clock),
+        products: &BTreeMap::new(),
+    };
+    let sent = has_days.then(|| template.filled(values, &found));
+    sent.and_then(|sent| sent.special)
+}
+
+/// It goes out now.
+fn sending(clock: &Clock) -> Sending<'_> {
+    Sending {
+        at: now_secs() as i64,
+        clock,
+        currency: "",
+    }
+}
+
 /// What is missing among `values`, and what Meta doesn't take. What has no field here is left
 /// out.
 pub fn wrong_values(template: &Template, values: &BTreeMap<String, String>) -> Vec<Refusal> {
-    let sending = Sending {
-        at: now_secs() as i64,
-        clock: &Clock::of(None),
-        currency: "",
-    };
+    let clock = Clock::of(None);
+    let sending = sending(&clock);
     let slots = template_slots(template);
     let wrong = check(template, values, &sending).into_iter();
     let wrong = wrong.map(|refusal| at_its_field(refusal, &slots));

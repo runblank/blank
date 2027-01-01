@@ -1,7 +1,8 @@
 //! How a chooser looks.
 
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles};
+use blank_ui::{Button, TextStyles, whatsapp::with_samples};
+use blank_whatsapp::SentTemplate;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, KeyDownEvent, Render, Stateful, Window,
     div, prelude::*, px,
@@ -11,9 +12,12 @@ use super::{
     ChooserEvent, TemplateChooser,
     keys::{is, named},
     row::template_row,
+    slots::special_with,
     template_with,
 };
-use crate::whatsapp::parts::{Dialog, FindKey, Notice, amount::count, list_count, template_phone};
+use crate::whatsapp::parts::{
+    Dialog, FindKey, Notice, amount::count, list_count, sent_phone, template_phone,
+};
 
 impl TemplateChooser {
     /// The search field and the filters, and at the right how many there are.
@@ -143,9 +147,20 @@ impl TemplateChooser {
     fn phone(&self, cx: &App) -> Div {
         let colors = cx.theme().colors;
         let phone = self.open.as_ref().map(|template| {
-            let template = template_with(template, &self.values.read(cx).values(cx));
+            let values = self.values.read(cx).values(cx);
+            let special = special_with(template, &values).filter(|_| self.why.sending.is_some());
+            let template = template_with(template, &values);
             let (business, pictures) = (self.why.business.clone(), self.why.pictures.as_ref());
-            template_phone("chosen-template", business, &template, pictures, cx)
+            match special {
+                None => template_phone("chosen-template", business, &template, pictures, cx),
+                special => {
+                    let sent = SentTemplate {
+                        special,
+                        ..with_samples(&template)
+                    };
+                    sent_phone("chosen-template", business, sent, pictures, cx)
+                }
+            }
         });
         div()
             .flex_none()
