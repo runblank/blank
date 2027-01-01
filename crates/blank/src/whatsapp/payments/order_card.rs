@@ -34,12 +34,11 @@ pub fn order_card(payment: &Payment, around: &Around, cx: &App) -> AnyElement {
     let now = around.order.as_ref().map(|order| &order.now);
     let state = now.map(|now| {
         let step = now.step.filter(|_| now.was_paid());
-        let step = step.map(|step| (StateTone::Still, step.name()));
-        let marks = [now.mark()].into_iter().chain(step);
-        state_line(marks, now.since(payment.pay_before), cx)
+        let step = step.map(|step| StateMark::new(StateTone::Still, step.name()));
+        state_line(now.mark(), now.since(payment.pay_before), cx).children(step)
     });
     let refund = now.and_then(|now| now.refund.as_ref());
-    let refund = refund.map(|refund| state_line([refund_mark(refund)], refund_words(refund), cx));
+    let refund = refund.map(|refund| state_line(refund_mark(refund), refund_words(refund), cx));
     div()
         .mb(px(6.0))
         .pb(px(3.0))
@@ -52,25 +51,26 @@ pub fn order_card(payment: &Payment, around: &Around, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Some marks with quiet words behind them.
-fn state_line(
-    marks: impl IntoIterator<Item = (StateTone, &'static str)>,
-    words: Option<String>,
-    cx: &App,
-) -> Div {
+/// A mark with quiet words behind it. What comes after them goes on a line of its own when there
+/// is no more room.
+fn state_line((tone, word): (StateTone, &'static str), words: Option<String>, cx: &App) -> Div {
     let words = words.map(|words| {
         let words = div().min_w_0().text_size(px(12.0)).child(words);
         words.text_color(cx.theme().colors.soft)
     });
-    div()
+    let said = div()
         .flex()
         .items_center()
+        .min_w_0()
         .gap(px(8.0))
+        .child(StateMark::new(tone, word))
+        .children(words);
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(8.0))
+        .gap_y(px(2.0))
         .mb(px(5.0))
-        .children(
-            marks
-                .into_iter()
-                .map(|(tone, word)| StateMark::new(tone, word)),
-        )
-        .children(words)
+        .child(said)
 }
