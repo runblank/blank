@@ -4,6 +4,8 @@ pub mod audience;
 pub mod chosen;
 pub mod columns;
 pub mod people_words;
+pub mod values;
+pub mod written;
 
 use blank_protocol::whatsapp::Number;
 use gpui::{App, Context, Empty, IntoElement, Render, Window};
