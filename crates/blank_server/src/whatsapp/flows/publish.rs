@@ -1,9 +1,11 @@
 //! Publishing a flow. There is no review: Meta says at once what is wrong with it.
 
-use blank_db::{Stored, WhatsAppBy, WhatsAppFlow};
+use blank_core::FieldKind;
+use blank_db::{Stored, WhatsAppAnswerList, WhatsAppBy, WhatsAppFlow, WhatsAppNewColumn};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
-    Flow, FlowAtMeta, FlowStands, PublishFlow, Refusal, Stands, flow_mistakes,
+    AnswerKind, Flow, FlowAtMeta, FlowPart, FlowPartKind, FlowStands, PublishFlow, Refusal, Stands,
+    flow_mistakes,
     refusals::{business::flows_need_verifying, to_fix},
     rules,
 };
@@ -41,12 +43,11 @@ pub(in crate::whatsapp) async fn publish_flow(
         return Err(vec![wont_work("name", &before.name)]);
     }
     let mut made = flow(&before);
-    let mut wrong = Vec::new();
+    let (mut wrong, mut lists, mut new) = (Vec::new(), None, Vec::new());
     match list(work, &made, before.list.as_deref()).await? {
         Some(Ok(list)) => {
-            let (new, not_here) = new_columns(&mut made, &list);
-            wrong = not_here;
-            wrong.extend(new.iter().map(|new| wont_work("answers_go_to", new)));
+            (new, wrong) = new_columns(&mut made, &list);
+            lists = Some(list);
         }
         Some(Err(why)) => wrong.push(why),
         None => {}
@@ -67,7 +68,17 @@ pub(in crate::whatsapp) async fn publish_flow(
     allowed(work, &before.name).await?;
     let meta = Meta::of(&work.shared, &account).map_err(no)?;
     let id = at_meta(work, &meta, &account, &before, &inside, &made).await?;
-    go_live(&meta, &id).await.map_err(no)?;
+    let change = match &lists {
+        Some(list) if !new.is_empty() => Some(add_columns(work, &made, list, new).await?),
+        _ => None,
+    };
+    if let Err(why) = go_live(&meta, &id).await {
+        if let Some(change) = change {
+            let undone = work.db.undo_migration(change, work.db.person()).await;
+            undone.map_err(broke)?;
+        }
+        return Err(no(why));
+    }
     is_out(work, &before, Some(made)).await?;
     Ok((published, warned))
 }
@@ -262,6 +273,47 @@ async fn go_live(meta: &Meta<'_>, id: &str) -> Result<(), MetaError> {
             _ => Err(MetaError::NoAnswer),
         },
         Err(why) => Err(why),
+    }
+}
+
+/// Gives the list the columns that the answers need, as the person. Gives the number of that
+/// change.
+async fn add_columns(
+    work: &Work,
+    flow: &Flow,
+    list: &WhatsAppAnswerList,
+    new: Vec<String>,
+) -> Result<i64, Vec<Refusal>> {
+    let title = match new.as_slice() {
+        [one] => format!("New column: {one}"),
+        [first @ .., last] => format!("New columns for {} and {last}", first.join(", ")),
+        [] => String::new(),
+    };
+    let columns = new.into_iter().map(|name| {
+        let mut parts = flow.questions();
+        let part = parts.find(|part| part.column.as_ref() == Some(&name));
+        let kind = part.map_or(FieldKind::Text, kind_of);
+        WhatsAppNewColumn { name, kind }
+    });
+    let added = work
+        .db
+        .whatsapp_add_columns(&list.id, columns.collect(), title);
+    let wont = || vec![wont_work("answers_go_to", &list.name)];
+    added.await.map_err(broke)?.ok_or_else(wont)
+}
+
+/// What a column holds that is made for the answers to a question.
+fn kind_of(part: &FlowPart) -> FieldKind {
+    match part.kind {
+        FlowPartKind::DatePicker | FlowPartKind::Calendar => FieldKind::Date,
+        FlowPartKind::OptIn => FieldKind::Flag,
+        FlowPartKind::Photos | FlowPartKind::Documents => FieldKind::File,
+        FlowPartKind::Paragraph => FieldKind::LongText,
+        _ => match part.takes {
+            AnswerKind::Number => FieldKind::Number,
+            AnswerKind::Email => FieldKind::Email,
+            _ => FieldKind::Text,
+        },
     }
 }
 
