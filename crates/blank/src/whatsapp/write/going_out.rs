@@ -8,7 +8,7 @@ use gpui::{AppContext, Context, Entity, EventEmitter, Task};
 
 use super::{
     attached::{Attachment, Kind},
-    drafts::Drafts,
+    drafts::{Drafts, Key},
     plus_menu::{Add, PlusMenu},
     say::{SayDialog, Sent},
     send::{did_not_work, run},
@@ -21,7 +21,7 @@ use crate::whatsapp::{Place, PlaceView, Say, flows::send_flow::SendFlow};
 #[derive(Clone)]
 pub(super) struct GoingOut {
     /// The chat it was written in, as its words are kept.
-    key: String,
+    key: Key,
     to: String,
     from: String,
     text: String,
@@ -100,7 +100,7 @@ impl WriteBox {
     }
 
     /// Ends the recording and leaves it in the box of its chat, to be sent from there later.
-    pub(super) fn keep_recording(&mut self, key: String, cx: &mut Context<Self>) {
+    pub(super) fn keep_recording(&mut self, key: Key, cx: &mut Context<Self>) {
         let Some(recorded) = self.recorded(cx) else {
             return;
         };

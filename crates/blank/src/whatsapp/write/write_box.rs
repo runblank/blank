@@ -22,7 +22,7 @@ use gpui::{
 
 use super::{
     attached::Attachment,
-    drafts::Drafts,
+    drafts::{Drafts, Key},
     plus_menu::{Offers, PlusMenu},
     recording::Recording,
     upload::Uploads,
@@ -51,6 +51,8 @@ pub(super) struct Beside {
 /// The box under the open chat. Chats holds one and tells it which chat is open.
 pub struct WriteBox {
     pub(super) frame: Frame,
+    /// Whose drafts stand in the box.
+    whose: String,
     /// The open chat, once it was read.
     pub(super) chat: Option<Chat>,
     /// The group, when it is the chat of one.
@@ -61,7 +63,7 @@ pub struct WriteBox {
     pub(super) words: Option<Entity<LongTextInput>>,
     pub(super) beside: Beside,
     /// The same for the other chats.
-    others: HashMap<String, Beside>,
+    others: HashMap<Key, Beside>,
     pub(super) recording: Option<Entity<Recording>>,
     pub(super) uploads: Entity<Uploads>,
     pub(super) emoji: Entity<EmojiMenu>,
@@ -84,14 +86,26 @@ impl WriteBox {
         let uploads = cx.new(|_| Uploads::new(frame.store().cloned()));
         let emoji = cx.new(|cx| EmojiMenu::new(28.0, cx).with(EMOJI));
         let menu = cx.new(PlusMenu::new);
-        let heard = vec![
+        let whose = frame.store().map(|store| store.read(cx).whose());
+        let mut heard = vec![
             cx.subscribe(&uploads, Self::uploaded),
             cx.observe(&uploads, |_, _, cx| cx.notify()),
             cx.subscribe(&menu, Self::add),
             cx.observe_global::<Drafts>(Self::draft_changed),
         ];
+        heard.extend(frame.store().map(|store| {
+            cx.observe(store, |this, store, cx| {
+                let whose = store.read(cx).whose();
+                if whose != this.whose {
+                    let before = this.key();
+                    this.whose = whose;
+                    this.turn(before, cx);
+                }
+            })
+        }));
         Self {
             frame,
+            whose: whose.unwrap_or_default(),
             chat: None,
             group: None,
             new: None,
@@ -134,20 +148,28 @@ impl WriteBox {
             if Drafts::of(key, cx).is_empty() {
                 Drafts::keep(key, &words, cx);
             }
+            self.show_draft(cx);
+            cx.notify();
         } else {
-            let beside = std::mem::take(&mut self.beside);
-            if let Some(before) = before {
-                self.others.insert(before.clone(), beside);
-                self.keep_recording(before, cx);
-            }
-            let kept = key.as_ref().and_then(|key| self.others.remove(key));
-            self.beside = kept.unwrap_or_default();
-            self.recording = None;
-            self.no_microphone = false;
-            self.refused.clear();
-            self.choosing = None;
-            self.typing_told = None;
+            self.turn(before, cx);
         }
+    }
+
+    /// Puts away what stood in the box for `before`, and takes out what is kept for the chat
+    /// and the person it is for now.
+    fn turn(&mut self, before: Option<Key>, cx: &mut Context<Self>) {
+        let beside = std::mem::take(&mut self.beside);
+        if let Some(before) = before {
+            self.others.insert(before.clone(), beside);
+            self.keep_recording(before, cx);
+        }
+        let kept = self.key().and_then(|key| self.others.remove(&key));
+        self.beside = kept.unwrap_or_default();
+        self.recording = None;
+        self.no_microphone = false;
+        self.refused.clear();
+        self.choosing = None;
+        self.typing_told = None;
         self.show_draft(cx);
         cx.notify();
     }
@@ -166,10 +188,12 @@ impl WriteBox {
     }
 
     /// What the words of the open chat are kept under.
-    pub(super) fn key(&self) -> Option<String> {
+    pub(super) fn key(&self) -> Option<Key> {
         let new = self.new.as_ref();
         let chat = self.chat.as_ref().map(|chat| chat.id.clone());
-        chat.or_else(|| new.map(|new| format!("{} {}", new.number, new.phone)))
+        let chat = chat.or_else(|| new.map(|new| format!("{} {}", new.number, new.phone)))?;
+        let whose = self.whose.clone();
+        Some(Key { whose, chat })
     }
 
     /// What a function takes as the one it writes to.
@@ -344,10 +368,10 @@ impl WriteBox {
     }
 
     /// The state of a chat by its key, whether it is the open one or not.
-    pub(super) fn beside_of(&mut self, key: &str) -> &mut Beside {
-        if self.key().as_deref() == Some(key) {
+    pub(super) fn beside_of(&mut self, key: &Key) -> &mut Beside {
+        if self.key().as_ref() == Some(key) {
             return &mut self.beside;
         }
-        self.others.entry(key.to_string()).or_default()
+        self.others.entry(key.clone()).or_default()
     }
 }

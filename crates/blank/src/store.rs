@@ -44,6 +44,7 @@ use crate::cloud::{
 };
 use crate::restore::CopyProblem;
 use crate::sign_in::{SignInProblem, SignInScreen};
+use crate::whatsapp::write::drafts::Drafts;
 
 /// How many rows of a list a window reads at once.
 pub const LIST_ROWS: u32 = 500;
@@ -331,6 +332,9 @@ pub struct Store {
     /// Takes what the server says unasked. Stops when the store closes.
     _hearing: Option<Task<()>>,
 }
+
+/// What [`Store::whose`] begins with for the workspace on this computer.
+pub(crate) const HERE: &str = "here";
 
 /// The one store every window of the app shares.
 struct SharedStore(Entity<Store>);
@@ -948,6 +952,7 @@ impl Store {
             self.cloud.workspace = None;
             self.cloud.kept = None;
             self.fresh = false;
+            Drafts::forget_here(cx);
             if let Some(folder) = &self.folder
                 && let Err(error) = cloud::forget(folder)
             {
@@ -998,6 +1003,21 @@ impl Store {
     /// Counts changes of the business the windows show.
     pub fn world(&self) -> u64 {
         self.world
+    }
+
+    /// Whose things this computer keeps: one person in one workspace. What is kept for them is
+    /// shown to nobody else, and not to them in another workspace.
+    pub fn whose(&self) -> String {
+        let account = self.cloud.kept.as_ref().and_then(KeptAccount::account);
+        let email = match &self.account {
+            AccountStanding::SignedIn { email, .. } => email.clone(),
+            _ => None,
+        };
+        let person = account.map(|account| account.id).or(email);
+        match &self.cloud.workspace {
+            Some(workspace) => format!("{} {}", workspace.id, person.unwrap_or_default()),
+            None => format!("{HERE} {}", person.unwrap_or_default()),
+        }
     }
 
     /// Asks Blank's Cloud service for the prices of Cloud, in silence. Does nothing while a
