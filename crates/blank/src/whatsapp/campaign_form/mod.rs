@@ -3,6 +3,7 @@
 pub mod audience;
 pub mod chosen;
 pub mod columns;
+pub mod people_words;
 
 use gpui::{Context, Empty, IntoElement, Render, Window};
 
