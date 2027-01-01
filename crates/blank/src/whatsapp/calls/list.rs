@@ -1,6 +1,7 @@
 //! The list of calls: what it holds, and what a click does in it.
 
 use blank_protocol::whatsapp::{Call, Listed};
+use blank_ui::{PickChoice, Segmented, SegmentedEvent};
 use gpui::{
     App, Context, Div, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription, Task,
     Window, div, prelude::*, px,
@@ -15,13 +16,20 @@ use crate::whatsapp::{
     },
 };
 
+/// The names of the two tabs: every call, and the ones nobody took.
+const ALL: &str = "All";
+const MISSED: &str = "Missed";
+
 /// How wide the search field is.
 const FIND_WIDTH: f32 = 252.0;
 
-/// The list with its search field, filters and pages.
+/// The list with its search field, tabs, filters and pages.
 pub(super) struct CallList {
     pub(super) frame: Frame,
+    /// It shows only the calls that nobody took.
+    pub(super) missed: bool,
     pub(super) find: Entity<FindField>,
+    tabs: Entity<Segmented>,
     pub(super) filters: Entity<FilterRow>,
     pub(super) pages: Entity<Pages>,
     pub(super) table: Entity<Table>,
@@ -33,16 +41,25 @@ pub(super) struct CallList {
     pub(super) from_top: bool,
     pub(super) reading: Option<Task<()>>,
     pub(super) values_read: Option<Task<()>>,
+    /// How many calls wait for somebody to call back, as the tab says.
+    counted: Option<u64>,
     _heard: Vec<Subscription>,
 }
 
-/// The filters over the list.
-fn filters_offered() -> Vec<Filter> {
+/// The filters over a tab. Nobody took a missed call, so there is less to narrow it by.
+fn filters_offered(missed: bool) -> Vec<Filter> {
+    let (number, date) = (
+        Filter::values("number", "Number"),
+        Filter::days(TIME, "Date"),
+    );
+    if missed {
+        return vec![number, date];
+    }
     vec![
         Filter::values("kind", "Call"),
-        Filter::values("number", "Number"),
+        number,
         Filter::values("taken_by", "Taken by"),
-        Filter::days(TIME, "Date"),
+        date,
     ]
 }
 
@@ -52,7 +69,14 @@ impl CallList {
             let find = FindField::new("Search name or number", window, cx);
             find.width(FIND_WIDTH)
         });
-        let filters = cx.new(|cx| FilterRow::new(filters_offered(), cx).wraps());
+        let tabs = cx.new(|cx| {
+            let choices = [ALL, MISSED].map(|name| PickChoice::new(name, name));
+            Segmented::new(cx)
+                .like_field()
+                .with_choices(choices.to_vec())
+                .with_chosen(ALL)
+        });
+        let filters = cx.new(|cx| FilterRow::new(filters_offered(false), cx).wraps());
         let pages = cx.new(|cx| Pages::new(window, cx));
         let list = cx.weak_entity();
         let table = cx.new(|cx| {
@@ -67,11 +91,15 @@ impl CallList {
                 .ordered_by(TIME, true)
                 .keys_reach(|_, _| false)
         });
-        let heard = vec![
+        let mut heard = vec![
             cx.subscribe(&find, |this, _, event, cx| {
                 if *event == FindEvent::Changed {
                     this.search(cx);
                 }
+            }),
+            cx.subscribe(&tabs, |this, _, event, cx| {
+                let SegmentedEvent::Picked(name) = event;
+                this.show_tab(name.as_ref() == MISSED, cx);
             }),
             cx.subscribe(&filters, |this, _, event, cx| match event {
                 FilterEvent::Opened(key) => this.read_values(key, cx),
@@ -84,9 +112,13 @@ impl CallList {
                 _ => {}
             }),
         ];
+        let store = frame.store();
+        heard.extend(store.map(|store| cx.observe(store, |this, _, cx| this.count_missed(cx))));
         let mut this = Self {
             frame,
+            missed: false,
             find,
+            tabs,
             filters,
             pages,
             table,
@@ -95,19 +127,25 @@ impl CallList {
             from_top: false,
             reading: None,
             values_read: None,
+            counted: None,
             _heard: heard,
         };
+        this.count_missed(cx);
         this.read(true, cx);
         this
     }
 
-    /// Shows every call, with nothing searched or filtered.
-    pub(super) fn show_all(&mut self, cx: &mut Context<Self>) {
+    /// Shows every call or only the missed ones, with nothing searched or filtered.
+    pub(super) fn show_tab(&mut self, missed: bool, cx: &mut Context<Self>) {
+        self.missed = missed;
+        let name = if missed { MISSED } else { ALL };
+        self.tabs
+            .update(cx, |tabs, cx| tabs.set_chosen(Some(name.into()), cx));
         self.find.update(cx, |find, cx| find.set_words("", cx));
         self.filters.update(cx, |filters, cx| {
             // Nothing stays picked for a filter that was gone.
             filters.set_filters(Vec::new(), cx);
-            filters.set_filters(filters_offered(), cx);
+            filters.set_filters(filters_offered(missed), cx);
         });
         let newest = TableOrder {
             key: TIME.into(),
@@ -128,6 +166,21 @@ impl CallList {
         }
     }
 
+    /// Writes beside "Missed" how many wait for somebody to call back.
+    fn count_missed(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.frame.store() else {
+            return;
+        };
+        let missed = store.read(cx).whatsapp_counts().missed;
+        if self.counted == Some(missed) {
+            return;
+        }
+        self.counted = Some(missed);
+        let words = (missed > 0).then(|| count(missed).into());
+        self.tabs
+            .update(cx, |tabs, cx| tabs.set_count(MISSED, words, cx));
+    }
+
     /// Takes the page that was read.
     pub(super) fn came(&mut self, page: Listed<Call>, cx: &mut Context<Self>) {
         let pages = &self.pages;
@@ -142,7 +195,7 @@ impl CallList {
         cx.notify();
     }
 
-    /// The line over the list: the search field, the filters and how many there are.
+    /// The line over the list: the search field, the tabs, the filters and how many there are.
     fn bar(&self, cx: &Context<Self>) -> Div {
         // The line with the pages says it too.
         let shown = self.pages.read(cx).is_shown();
@@ -152,6 +205,7 @@ impl CallList {
         });
         list_bar()
             .child(self.find.clone())
+            .child(self.tabs.clone())
             .child(self.filters.clone())
             .children(words.map(|words| list_count(words, cx)))
     }

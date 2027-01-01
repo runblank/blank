@@ -22,6 +22,9 @@ const KINDS: [(&str, CallKind); 5] = [
     ("no_answer", CallKind::NoAnswer),
 ];
 
+/// The kinds that nobody took, as the filter knows them.
+pub(super) const NOT_TAKEN: [&str; 2] = ["missed", "voicemail"];
+
 pub(super) fn columns() -> Vec<TableColumn> {
     use ColumnWidth::{Fixed, Share};
     vec![
