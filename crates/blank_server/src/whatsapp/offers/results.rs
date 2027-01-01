@@ -1,13 +1,14 @@
 //! What Meta counts of offers beside the messages: what people did on the website afterwards, and
-//! how many messages of similar businesses are read and tapped.
+//! how many messages of similar businesses are read and tapped. And what a campaign brought of
+//! all that.
 
 use std::collections::HashMap;
 
 use blank_db::{
-    Database, Stored, StoredObject, WhatsAppAccount, WhatsAppBy, WhatsAppTemplate,
-    WhatsAppTemplateAtMeta, WhatsAppTemplateDay,
+    Database, Stored, StoredObject, WhatsAppAccount, WhatsAppBy, WhatsAppCampaign,
+    WhatsAppTemplate, WhatsAppTemplateAtMeta, WhatsAppTemplateDay,
 };
-use blank_protocol::whatsapp::Compared;
+use blank_protocol::whatsapp::{Compared, OnWebsite};
 use blank_whatsapp::{OthersReach, WebsiteDay};
 use jiff::Timestamp;
 use reqwest::Method;
@@ -17,7 +18,10 @@ use serde_json::{Value, json};
 use super::{WEBSITE, kept};
 use crate::{
     shared::Shared,
-    whatsapp::meta::{Meta, MetaError},
+    whatsapp::{
+        meta::{Meta, MetaError},
+        reading::cost,
+    },
 };
 
 const DAY: i64 = 24 * 60 * 60;
@@ -31,6 +35,9 @@ const MOST: usize = 50;
 /// How many templates are read at once to learn where Meta counts them, and how many parts.
 const AT_ONCE: usize = 500;
 const MOST_PARTS: usize = 20;
+
+/// How many days back a campaign can still bring something.
+const CAMPAIGN_DAYS: i64 = 90;
 
 /// Asks Meta and keeps what it says. Gives whether anything is new. A business that doesn't let
 /// Blank read this has none of it, and that is no error.
@@ -187,4 +194,52 @@ async fn keep_compared(
     }
     let keep = move |row: &mut WhatsAppTemplate| row.compared = compared;
     Ok(db.change_whatsapp_row(by, &key, keep).await?.is_some())
+}
+
+/// Brings each campaign of the last time up to what Meta counted for its template. Gives whether
+/// anything is new.
+pub(in crate::whatsapp) async fn count_campaigns(
+    db: &Database,
+    account: &WhatsAppAccount,
+    now: i64,
+) -> anyhow::Result<bool> {
+    let website = kept::<String>(account, WEBSITE).is_some();
+    let mut new = false;
+    for counted in db
+        .whatsapp_campaigns_counted(now - CAMPAIGN_DAYS * DAY)
+        .await?
+    {
+        let (by, key) = (WhatsAppBy::Blank, [counted.campaign.as_str()]);
+        let Some(found) = db.whatsapp_row::<WhatsAppCampaign>(by, &key).await? else {
+            continue;
+        };
+        let tapped = counted.tapped.max(found.tapped);
+        let currency = counted
+            .currency
+            .or(found.currency)
+            .or(account.currency.clone());
+        let currency = currency.unwrap_or_default();
+        let did = OnWebsite {
+            added_to_cart: counted.added_to_cart.unsigned_abs().into(),
+            purchases: counted.purchases.unsigned_abs().into(),
+            sales: cost(counted.sales, &currency),
+        };
+        let brought = (
+            tapped,
+            counted.cost.filter(|cost| *cost > 0).unwrap_or(found.cost),
+            match website && tapped > 0 {
+                true => object(did),
+                false => found.website.clone(),
+            },
+        );
+        if brought == (found.tapped, found.cost, found.website) {
+            continue;
+        }
+        let keep = move |row: &mut WhatsAppCampaign| {
+            (row.tapped, row.cost, row.website) = brought;
+            row.currency = Some(currency).filter(|currency| !currency.is_empty());
+        };
+        new |= db.change_whatsapp_row(by, &key, keep).await?.is_some();
+    }
+    Ok(new)
 }

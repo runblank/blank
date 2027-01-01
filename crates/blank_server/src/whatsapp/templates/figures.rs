@@ -98,6 +98,9 @@ async fn count(shared: &Arc<Shared>, now: i64, ask: bool) -> anyhow::Result<bool
             news::changed(shared, &[Part::Templates], None);
         }
     }
+    if offers::count_campaigns(&db, &account, now).await? {
+        news::changed(shared, &[Part::Campaigns], None);
+    }
     Ok(true)
 }
 

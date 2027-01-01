@@ -14,6 +14,7 @@ use crate::Database;
 mod audience;
 mod calls;
 mod came;
+mod campaign_results;
 mod campaigns;
 pub(crate) mod chat_readings;
 mod chats;
@@ -45,6 +46,7 @@ pub use audience::{
 };
 pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
 pub use came::WhatsAppMoved;
+pub use campaign_results::WhatsAppCampaignCounted;
 pub use campaigns::{WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns};
 pub use chats::{WhatsAppChat, WhatsAppChatLine, WhatsAppChats};
 pub use events::WhatsAppEvent;

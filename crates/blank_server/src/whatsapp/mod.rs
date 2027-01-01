@@ -251,6 +251,7 @@ pub(crate) async fn answer(
             reply::<call::WhatsAppFlowAnswers, _>(params, |asked| flows::answers(db, asked)).await
         }
         call::WhatsAppCampaigns::NAME => {
+            templates::figures::opened(shared);
             reply::<call::WhatsAppCampaigns, _>(params, |asked| reading::campaigns::list(db, asked))
                 .await
         }
