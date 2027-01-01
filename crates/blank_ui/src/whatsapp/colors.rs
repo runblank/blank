@@ -121,3 +121,18 @@ pub(super) fn media() -> Hsla {
 pub(super) fn media_icon() -> Hsla {
     rgb(0x7d8990).into()
 }
+
+/// The ground, the roads and the park of a small map, in a light or a dark chat.
+pub(super) fn map(dark: bool) -> [Hsla; 3] {
+    let colors = if dark {
+        [0x27313a, 0x3a4650, 0x2f4636]
+    } else {
+        [0xeef0ec, 0xffffff, 0xcfe3c6]
+    };
+    colors.map(|color| rgb(color).into())
+}
+
+/// The pin on a small map.
+pub(super) fn pin() -> Hsla {
+    rgb(0xd33b2c).into()
+}
