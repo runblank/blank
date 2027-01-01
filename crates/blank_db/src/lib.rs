@@ -80,7 +80,7 @@ pub use whatsapp::{
     WhatsAppList, WhatsAppListed, WhatsAppMember, WhatsAppMessage, WhatsAppMoved,
     WhatsAppNotAllowed, WhatsAppNumber, WhatsAppPart, WhatsAppPayment, WhatsAppPaymentAccount,
     WhatsAppPerson, WhatsAppPlace, WhatsAppProduct, WhatsAppRow, WhatsAppTemplate,
-    WhatsAppTemplateDay, WhatsAppTemplateGroup, WhatsAppWith,
+    WhatsAppTemplateAtMeta, WhatsAppTemplateDay, WhatsAppTemplateGroup, WhatsAppWith,
 };
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 
