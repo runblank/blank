@@ -3,7 +3,8 @@
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, FontWeight, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px, svg,
+    App, FontWeight, HighlightStyle, IntoElement, RenderOnce, SharedString, StyledText, Window,
+    div, prelude::*, px, svg,
 };
 
 /// Where a day begins: `Today, on` and the number the chat is on, between two thin lines.
@@ -27,6 +28,14 @@ impl RenderOnce for DayLine {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
         let line = || div().flex_1().h(px(1.0)).bg(colors.line);
+        let words = format!("{}, on {}", self.day, self.number);
+        let number = words.len() - self.number.len()..words.len();
+        let strong = HighlightStyle {
+            font_weight: Some(FontWeight(550.0)),
+            color: Some(colors.ink),
+            ..HighlightStyle::default()
+        };
+        let words = StyledText::new(words).with_highlights([(number, strong)]);
         div()
             .flex()
             .items_center()
@@ -38,19 +47,7 @@ impl RenderOnce for DayLine {
             .line_height(px(20.0))
             .text_color(colors.soft)
             .child(line())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .gap(px(3.5))
-                    .child(format!("{}, on", self.day))
-                    .child(
-                        div()
-                            .font_weight(FontWeight(550.0))
-                            .text_color(colors.ink)
-                            .child(self.number),
-                    ),
-            )
+            .child(div().flex_none().child(words))
             .child(line())
     }
 }
