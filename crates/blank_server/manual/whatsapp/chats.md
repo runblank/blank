@@ -18,6 +18,20 @@ Plain text is the default. Use buttons when they pick between 2 or 3 answers, a 
 - `failed` has a reason in `why`. "May not be on WhatsApp" won't get better by sending again. "Held back by Meta" can go again with `send_again` after 24 hours. Any other needs a new message or a template.
 - A changed security code needs a person's word. Don't confirm it yourself.
 
+## When customers write
+
+Blank does nothing by itself about a message that comes in. When the person says what should happen ("when somebody asks for the price list, send it", "on weekends say that we are back on Monday"), keep it in one function that an AI is given each time a customer writes:
+
+```sql
+CREATE OR REPLACE FUNCTION org.whatsapp_rules() RETURNS text
+LANGUAGE sql STABLE AS $f$
+    SELECT 'When somebody asks when we are open, say Monday to Saturday, 9 to 6.' || chr(10) ||
+           'On Sundays say that we answer on Monday.'
+$f$;
+```
+
+One plain sentence for each rule, in the workspace's own words. Read the function before you change it and keep the rules that are there. Say on the card that answers go out without anybody looking at them first. The AI that reads the message can look things up and do what reaches that one customer, such as answer, react or send a template. It changes no records and writes to nobody else, so a rule that asks for more won't work. To stop it, drop the function.
+
 ## Example
 
 "Tell Ella the handles arrive on Tuesday." Ella wrote two hours ago:
