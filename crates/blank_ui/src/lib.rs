@@ -35,6 +35,7 @@ pub mod toast;
 
 pub mod bar_chart;
 mod charts;
+mod day_chart;
 pub mod line_chart;
 pub mod number_tile;
 pub mod progress_bar;
@@ -76,6 +77,7 @@ pub use toast::{ShownToast, Toast, ToastEvent, ToastHolder, ToastQueue, ToastTon
 
 pub use bar_chart::BarChart;
 pub use charts::{ChartColor, ChartSeries, ChartTarget, FigureFormat};
+pub use day_chart::DayChart;
 pub use line_chart::LineChart;
 pub use number_tile::{NumberTile, TileTone};
 pub use progress_bar::{ProgressBar, ProgressLine};
