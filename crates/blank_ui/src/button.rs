@@ -55,6 +55,7 @@ pub struct Button {
     small: bool,
     full: bool,
     soft: bool,
+    red: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -75,6 +76,7 @@ impl Button {
             small: false,
             full: false,
             soft: false,
+            red: false,
             on_click: None,
         }
     }
@@ -108,6 +110,12 @@ impl Button {
     /// Draws it in the softer color, for a button that stands beside more important ones.
     pub fn soft(mut self) -> Self {
         self.soft = true;
+        self
+    }
+
+    /// Writes the words in red, for something that takes away.
+    pub fn red(mut self) -> Self {
+        self.red = true;
         self
     }
 
@@ -195,6 +203,7 @@ impl RenderOnce for Button {
             small,
             full,
             soft,
+            red,
             on_click,
         } = self;
 
@@ -297,9 +306,10 @@ impl RenderOnce for Button {
                 }
             };
 
-        let text_color = match soft && !disabled {
-            true => colors.soft,
-            false => text_color,
+        let text_color = match (disabled, red, soft) {
+            (false, true, _) => colors.bad,
+            (false, false, true) => colors.soft,
+            _ => text_color,
         };
 
         let press_id = ElementId::from((id.clone(), "button-press"));
