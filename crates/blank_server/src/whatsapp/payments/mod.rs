@@ -11,10 +11,12 @@ use crate::shared::Shared;
 
 mod goes_on;
 pub(crate) mod look;
+mod refund;
 mod refunds;
 mod stands;
 
 pub(super) use goes_on::{order_in, steps_told};
+pub(super) use refund::refund;
 pub(super) use refunds::{RefundStands, Refunds};
 
 /// A payment or the step of an order is different now.

@@ -44,6 +44,7 @@ use ask::Going;
 pub(super) use group_link::send_group_link;
 pub(super) use message::send_message;
 pub(super) use order::change_order;
+pub(super) use pay_to::no_order;
 pub(super) use payment::ask_for_payment;
 pub(super) use people::{count_again, people_left};
 pub(super) use person::change_person;
