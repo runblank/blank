@@ -8,8 +8,11 @@ use blank_protocol::{
 };
 use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
 use blank_whatsapp::{
-    LANGUAGES, Template,
-    rules::template::{Known, LONGEST_NAME, check},
+    ButtonKind, LANGUAGES, Template,
+    rules::{
+        address::LONGEST_ADDRESS,
+        template::{Known, LONGEST_NAME, check},
+    },
 };
 use gpui::{
     App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Window, div,
@@ -19,10 +22,11 @@ use gpui::{
 use super::{
     about::name_letter,
     asking::ask,
-    beside::business_name,
+    beside::{business_name, country_code},
+    button_row::LONGEST_PHONE,
     draft::{key_of, named, own_name},
     phone_band,
-    words::{read, write},
+    words::{of_button, read, write},
 };
 use crate::whatsapp::{
     Frame, PlaceView, TemplateKey,
@@ -31,14 +35,16 @@ use crate::whatsapp::{
     },
 };
 
-/// The short form that makes a ready template the owner's own: its name and its
-/// language. Its words stay, so Meta approves it at once.
+/// The short form that makes a ready template the owner's own: its name, its language, and
+/// where its buttons lead. Its words stay, so Meta approves it at once.
 pub struct UseReady {
     frame: Frame,
     /// Missing until the ready one was read.
     template: Option<Template>,
     /// The name customers see over the phone's chat.
     business: String,
+    /// The calling code of the business.
+    country: &'static str,
     /// A name and a language that another template has.
     taken: Option<TemplateKey>,
     mistakes: Mistakes,
@@ -66,6 +72,7 @@ impl UseReady {
             frame,
             template: None,
             business: String::new(),
+            country: "",
             taken: None,
             mistakes: Mistakes::default(),
             fields: HashMap::new(),
@@ -79,6 +86,8 @@ impl UseReady {
         ask::<call::WhatsAppAccount, _>(&self.frame, Nothing {}, cx, |this, account, cx| {
             if let Some(account) = account {
                 this.business = business_name(&account);
+                this.country = country_code(&account).unwrap_or_default();
+                this.check();
                 cx.notify();
             }
         });
@@ -104,20 +113,27 @@ impl UseReady {
         });
     }
 
-    /// Looks at what is wrong with the name. The rest is Meta's own.
+    /// Looks at what is wrong with the name and with where the buttons lead. The rest is
+    /// Meta's own.
     fn check(&mut self) {
         let Some(template) = &self.template else {
             return;
         };
         let known = Known {
             name_taken: self.taken.as_ref() == Some(&key_of(template)),
+            country: self.country,
             ..Known::default()
         };
         let mut wrong = check(template, &known);
-        wrong.retain(|refusal| refusal.at.as_deref() == Some("name"));
+        wrong.retain(|refusal| {
+            refusal
+                .at
+                .as_deref()
+                .is_some_and(|at| is_asked(template, at))
+        });
         for refusal in &mut wrong {
             // A name has to be there from the start.
-            refusal.empty = false;
+            refusal.empty &= refusal.at.as_deref() != Some("name");
         }
         self.mistakes.set(wrong);
     }
@@ -133,7 +149,28 @@ impl UseReady {
         }
         write(template, at, words);
         self.mistakes.reached(at);
-        self.look_for_name(cx);
+        match at {
+            "name" => self.look_for_name(cx),
+            _ => self.check(),
+        }
+        cx.notify();
+    }
+}
+
+/// Whether the field `at` is one of those that are asked for.
+fn is_asked(template: &Template, at: &str) -> bool {
+    let mut buttons = (0..).zip(&template.buttons);
+    at == "name"
+        || buttons
+            .any(|(place, button)| behind(button.kind).is_some() && at == of_button(place, "value"))
+}
+
+/// What the owner has to say about a button of this kind, and how long that may be.
+fn behind(kind: ButtonKind) -> Option<(&'static str, usize)> {
+    match kind {
+        ButtonKind::Website => Some(("website URL", LONGEST_ADDRESS)),
+        ButtonKind::PhoneNumber => Some(("phone number", LONGEST_PHONE)),
+        _ => None,
     }
 }
 
@@ -199,9 +236,15 @@ impl UseReady {
     }
 
     fn sections(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
-        if self.template.is_none() {
+        let Some(template) = &self.template else {
             return Vec::new();
-        }
+        };
+        let buttons = (0..).zip(&template.buttons);
+        let asked = buttons.filter_map(|(place, button)| {
+            let (what, most) = behind(button.kind)?;
+            Some((place, format!("{}, {what}", button.text), most))
+        });
+        let asked: Vec<(usize, String, usize)> = asked.collect();
         let make = |window: &mut Window, cx: &mut Context<FormText>| {
             FormText::with_input(window, cx, |input| {
                 let input = input.with_max_length(LONGEST_NAME);
@@ -214,7 +257,16 @@ impl UseReady {
         let first = form_section(true, cx)
             .child(name)
             .child(FormCell::new("Language").child(language));
-        vec![first]
+        let fields = asked.into_iter().map(|(place, label, most)| {
+            let make = |window: &mut Window, cx: &mut Context<FormText>| {
+                FormText::with_input(window, cx, |input| input.with_max_length(most))
+            };
+            let at = of_button(place, "value");
+            self.field(label, &at, make, window, cx).columns(4)
+        });
+        let fields: Vec<FormCell> = fields.collect();
+        let second = (!fields.is_empty()).then(|| form_section(false, cx).children(fields));
+        [first].into_iter().chain(second).collect()
     }
 
     fn phone(&self, cx: &App) -> Div {
