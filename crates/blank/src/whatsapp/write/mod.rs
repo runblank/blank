@@ -3,5 +3,6 @@
 pub mod choose_template;
 pub mod say;
 pub mod send;
+pub mod to_whom;
 pub mod write_box;
 pub mod written;
