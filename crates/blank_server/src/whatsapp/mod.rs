@@ -79,6 +79,7 @@ pub(crate) struct WhatsApp {
     outbox: outbox::Outbox,
     uploads: uploads::Uploads,
     sent: send::Sent,
+    syncing: send::Syncing,
     typing: send::Typing,
 }
 
@@ -102,6 +103,7 @@ impl WhatsApp {
             outbox: outbox::Outbox::default(),
             uploads: uploads::Uploads::default(),
             sent: send::Sent::default(),
+            syncing: send::Syncing::default(),
             typing: send::Typing::default(),
         }
     }

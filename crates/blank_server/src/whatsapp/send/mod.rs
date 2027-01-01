@@ -25,6 +25,7 @@ mod person;
 mod products;
 mod put;
 mod stands;
+mod syncing;
 mod template;
 mod typing;
 mod values;
@@ -36,12 +37,13 @@ use ask::Going;
 pub(super) use message::send_message;
 pub(super) use person::change_person;
 pub(super) use put::Sent;
+pub(super) use syncing::Syncing;
 pub(super) use template::send_template;
 pub(super) use typing::{Typing, typing};
 pub(super) use why::{Why, learn, why};
 
-/// How long Meta may take to get a new template ready for offers, in seconds.
-const TEMPLATE_READY: i64 = 15 * 60;
+/// Meta's number for an offer whose template it is still making ready.
+const NOT_READY: i64 = 134_101;
 
 /// Meta's numbers for a message it didn't even look at: it is out of service for a moment, or
 /// the key doesn't work any more. The same message can go again.
@@ -92,8 +94,17 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
         Err(MetaError::No(no)) if NOT_LOOKED_AT.contains(&no.number) => Err(MetaError::NotReached),
         said => said,
     };
+    let template = (going.message.template.as_ref()).zip(going.message.language.as_ref());
+    let syncing = &shared.whatsapp.syncing;
+    if let (Ok(_), Some(template)) = (&said, template) {
+        syncing.is_ready(template);
+    }
+    let is_awaited = || {
+        let now = unix_secs() as i64;
+        template.is_some_and(|template| syncing.is_awaited(template, now))
+    };
     if let Err(MetaError::No(no)) = &said
-        && let Some(later) = later(no, going.message.at)
+        && let Some(later) = later(no, is_awaited)
     {
         return Ok(later);
     }
@@ -165,9 +176,8 @@ pub(super) fn to(chat: &WhatsAppChat) -> Option<Map<String, Value>> {
     Some(body)
 }
 
-/// How long to wait when Meta only wants fewer messages, or isn't ready yet. `at` is when
-/// somebody sent it.
-fn later(no: &MetaNo, at: i64) -> Option<Went> {
+/// How long to wait when Meta only wants fewer messages, or isn't ready yet.
+fn later(no: &MetaNo, is_awaited: impl FnOnce() -> bool) -> Option<Went> {
     let (seconds, whole_number) = match no.number {
         // Too many from this number in a second.
         130429 => (1, true),
@@ -175,8 +185,7 @@ fn later(no: &MetaNo, at: i64) -> Option<Went> {
         131056 => (6, false),
         // Too many of everything from the account.
         4 | 80007 => (60, true),
-        // Offers go out a few minutes after Meta approved their template.
-        134_101 if unix_secs() as i64 - at < TEMPLATE_READY => (60, false),
+        NOT_READY if is_awaited() => (60, false),
         _ => return None,
     };
     Some(Went::Later {
