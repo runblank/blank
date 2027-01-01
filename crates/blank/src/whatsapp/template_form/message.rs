@@ -50,7 +50,10 @@ impl TemplateForm {
         let has_header = keeps.headers.len() > 1 || keeps.headers != [HeaderKind::None];
         let header = has_header.then(|| self.header_field(window, cx));
         let variables = self.variables_field(window, cx);
-        let top = self.header_words(window, cx);
+        let top = match &self.template.header {
+            Header::Text { .. } => self.header_words(window, cx),
+            _ => self.header_file(cx),
+        };
         let most = most_body(&self.template.kind);
         let body = self.area(
             "body",
@@ -111,6 +114,7 @@ impl TemplateForm {
             Some(HeaderKind::Location) => Header::Location { place: None },
             Some(HeaderKind::None) | None => Header::None,
         };
+        self.stop_upload(cx);
         self.mistakes.forget("header.file");
         self.changed(cx);
     }

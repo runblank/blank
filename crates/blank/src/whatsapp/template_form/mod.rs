@@ -10,6 +10,7 @@ mod by_meta;
 mod choice_box;
 mod draft;
 mod fields;
+mod header_file;
 pub mod library;
 mod login;
 mod merge;
@@ -47,7 +48,9 @@ use self::{
 };
 use crate::whatsapp::{
     Frame, PlaceView, TemplateStart,
+    chats::files::Files,
     parts::{Menu, Mistakes, Notice, ValueFields, form_page, template_phone},
+    write::upload::Uploads,
 };
 
 /// The width of the band with the phone.
@@ -78,6 +81,15 @@ pub struct TemplateForm {
     /// What stood in the way of submitting it, when that belongs to no field.
     refused: Vec<Refusal>,
     submitting: Option<Task<()>>,
+    /// It is submitted as soon as its file is in the workspace.
+    submit_due: bool,
+    /// The person is choosing a file.
+    choosing: Option<Task<()>>,
+    /// Where the file lies on this computer that the workspace doesn't have yet.
+    on_its_way: Option<String>,
+    uploads: Option<(Entity<Uploads>, Subscription)>,
+    /// The pictures of the files the workspace has.
+    files: Entity<Files>,
     /// The fields drawn so far, by what the rules call them.
     fields: HashMap<String, (Field, Subscription)>,
     picks: HashMap<String, Pick>,
@@ -90,7 +102,7 @@ pub struct TemplateForm {
     scroll: ScrollHandle,
     /// How far down in the window the fields stand, by what the rules call them.
     places: Rc<RefCell<HashMap<String, Pixels>>>,
-    _left: Subscription,
+    _heard: [Subscription; 2],
 }
 
 impl TemplateForm {
@@ -99,6 +111,9 @@ impl TemplateForm {
             language: "English".to_string(),
             ..Template::default()
         };
+        let store = frame.store().cloned();
+        let files = cx.new(|_| Files::new(store));
+        let drawn = cx.observe(&files, |_, _, cx| cx.notify());
         let mut this = Self {
             frame,
             start: start.clone(),
@@ -112,6 +127,11 @@ impl TemplateForm {
             mistakes: Mistakes::default(),
             refused: Vec::new(),
             submitting: None,
+            submit_due: false,
+            choosing: None,
+            on_its_way: None,
+            uploads: None,
+            files,
             fields: HashMap::new(),
             picks: HashMap::new(),
             menus: HashMap::new(),
@@ -121,7 +141,7 @@ impl TemplateForm {
             changes_closed: None,
             scroll: ScrollHandle::new(),
             places: Rc::default(),
-            _left: cx.on_release(Self::left),
+            _heard: [drawn, cx.on_release(Self::left)],
         };
         this.check();
         this.read_business(cx);
@@ -186,7 +206,9 @@ impl TemplateForm {
 
     /// The template as the workspace can keep it.
     fn to_send(&self) -> Template {
-        self.finished()
+        let mut template = self.finished();
+        template.header = self.header_to_send(template.header);
+        template
     }
 
     fn phone(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -195,7 +217,7 @@ impl TemplateForm {
                 "template-phone",
                 self.beside.business.clone(),
                 &self.finished(),
-                None,
+                Some(&self.pictures()),
                 cx,
             ),
             cx,
@@ -235,7 +257,7 @@ impl PlaceView for TemplateForm {
             .quiet()
             .on_click(cx.listener(|this, _, _, cx| this.discard(cx)));
         let submit = Button::new("submit-template", "Submit for review")
-            .working(self.submitting.is_some())
+            .working(self.submitting.is_some() || self.submit_due)
             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
         let rest = [discard.into_any_element(), submit.into_any_element()];
         to_fix.into_iter().chain(rest).collect()

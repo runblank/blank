@@ -25,7 +25,7 @@ const ROOM_UNDER_NEEDED: f32 = 70.0;
 const ROOM_UNDER: f32 = 90.0;
 
 /// What is said when nothing came back, or something nobody has words for.
-fn did_not_work() -> Vec<Refusal> {
+pub fn did_not_work() -> Vec<Refusal> {
     vec![Refusal::new("That didn't work. Try again.")]
 }
 
@@ -97,6 +97,11 @@ impl TemplateForm {
         self.refused.clear();
         if self.mistakes.submit().is_some() {
             self.show_first(window, cx);
+            return;
+        }
+        if self.on_its_way.is_some() {
+            self.submit_due = true;
+            cx.notify();
             return;
         }
         let Some(store) = self.frame.store().cloned() else {
