@@ -22,6 +22,7 @@ use crate::{
 
 mod account_news;
 mod ask_person;
+mod calls;
 mod campaigns;
 mod connect;
 mod current;
@@ -53,7 +54,7 @@ mod uploads;
 mod voice;
 
 use functions::{By, Step, Work};
-use reading::{calls, chats, flows, groups, numbers, selling, standing};
+use reading::{chats, flows, groups, numbers, selling, standing};
 
 /// What the server keeps for WhatsApp while it runs.
 pub(crate) struct WhatsApp {
@@ -82,6 +83,7 @@ pub(crate) struct WhatsApp {
     sent: send::Sent,
     syncing: send::Syncing,
     typing: send::Typing,
+    calls: calls::Calls,
 }
 
 impl WhatsApp {
@@ -107,6 +109,7 @@ impl WhatsApp {
             sent: send::Sent::default(),
             syncing: send::Syncing::default(),
             typing: send::Typing::default(),
+            calls: calls::Calls::default(),
         }
     }
 }
@@ -209,7 +212,13 @@ pub(crate) async fn answer(
             reply::<call::WhatsAppMessages, _>(params, |asked| chats::messages(db, asked)).await
         }
         call::WhatsAppCalls::NAME => {
-            reply::<call::WhatsAppCalls, _>(params, |asked| calls::list(db, asked)).await
+            reply::<call::WhatsAppCalls, _>(params, |asked| reading::calls::list(db, asked)).await
+        }
+        call::WhatsAppCallNow::NAME => {
+            reply::<call::WhatsAppCallNow, _>(params, async |asked| {
+                calls::now(shared, person, db, &asked.call).await
+            })
+            .await
         }
         call::WhatsAppTemplates::NAME => {
             templates::copy::opened(shared);
