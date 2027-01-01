@@ -8,7 +8,9 @@ use blank_protocol::{
     call,
     whatsapp::{ByName, FlowFound, FlowState, ListOf},
 };
-use blank_whatsapp::{Flow, FlowPartKind, FlowScreen, Refusal, SaveFlow, SavedFlow};
+use blank_whatsapp::{
+    Flow, FlowPartKind, FlowScreen, Refusal, SaveFlow, SavedFlow, rules::flow::LONGEST_LABEL,
+};
 use gpui::{App, Context, Entity, Task};
 
 use super::{
@@ -66,6 +68,16 @@ fn content(flow: &Flow, at: &str) -> String {
         Some(part) => format!("{part:?}"),
         None => read(flow, at).unwrap_or_else(|| format!("{:?}", flow.screens)),
     }
+}
+
+/// A flow as somebody wrote it. The workspace calls the button of its message like the flow when
+/// nobody named it, and so it has to change with the name.
+fn as_written(mut flow: Flow) -> Flow {
+    let name: String = flow.name.chars().take(LONGEST_LABEL).collect();
+    if flow.label.trim() == name.trim() {
+        flow.label.clear();
+    }
+    flow
 }
 
 /// What kinds of parts stand on the screens.
@@ -196,7 +208,7 @@ impl FlowForm {
         }
         self.draft.is_out = found.state != FlowState::Draft;
         self.draft.name = Some(found.flow.name.clone());
-        self.take_over(found.flow, cx);
+        self.take_over(as_written(found.flow), cx);
     }
 
     /// The workspace says this now. What was changed here since then stays.
@@ -294,7 +306,7 @@ impl FlowForm {
                 self.draft.is_out = false;
                 self.draft.take_wrong(&sent, saved.mistakes.clone());
                 self.draft.kept = sent;
-                self.take_over(saved.draft.clone(), cx);
+                self.take_over(as_written(saved.draft.clone()), cx);
             }
             Kept::Taken => self.draft.taken = Some(sent.name),
             Kept::Refused(_) => {}
