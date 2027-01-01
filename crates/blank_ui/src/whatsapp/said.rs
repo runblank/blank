@@ -6,6 +6,7 @@ use super::{
     brush::Brush,
     bubble::{Bubble, button},
     cards::{card, cards},
+    group::group_link,
     list::{address_sheet, list_sheet},
     order::{order_sheet, order_status, payment},
     permission::{permission, permission_sheet},
@@ -192,6 +193,13 @@ fn message(content: &Content, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
         Content::OrderStatus(status) => {
             return vec![order_status(status, &status.text, &status.footer, brush)];
         }
+        Content::GroupLink {
+            text,
+            group,
+            photo,
+            approved,
+            ..
+        } => return vec![group_link(group, photo.as_ref(), text, *approved, brush)],
         Content::Template(sent) => return template(sent, brush, cx),
         _ => return Vec::new(),
     };

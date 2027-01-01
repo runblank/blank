@@ -8,6 +8,7 @@ mod bubble;
 mod cards;
 mod colors;
 mod formatted;
+mod group;
 mod list;
 mod order;
 mod permission;
