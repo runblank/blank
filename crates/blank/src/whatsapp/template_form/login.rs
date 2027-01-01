@@ -61,7 +61,12 @@ impl TemplateForm {
     }
 
     /// A line with a box to tick.
-    fn tick(&self, words: &'static str, ticked: bool, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn tick(
+        &self,
+        words: &'static str,
+        ticked: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         div()
             .id(words)
             .flex()

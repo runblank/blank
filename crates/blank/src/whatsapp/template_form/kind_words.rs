@@ -13,6 +13,14 @@ pub fn words_of<'a>(kind: &'a mut TemplateKind, at: &str) -> Option<&'a mut Stri
         (TemplateKind::Booking(booking), "join") => &mut booking.join,
         (TemplateKind::Booking(booking), "change") => &mut booking.change,
         (TemplateKind::Booking(booking), "notes") => &mut booking.notes,
+        (TemplateKind::LimitedOffer(offer), field) => match field {
+            "offer" => &mut offer.offer,
+            "code" => &mut offer.code,
+            "label" => &mut offer.label,
+            "address" => &mut offer.address,
+            "sample" => &mut offer.sample,
+            _ => return None,
+        },
         _ => return None,
     })
 }

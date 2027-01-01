@@ -13,7 +13,10 @@ use crate::whatsapp::parts::{FormCell, FormText};
 fn is_ready(kind: &TemplateKind) -> bool {
     matches!(
         kind,
-        TemplateKind::Default | TemplateKind::Booking(_) | TemplateKind::CopyCode
+        TemplateKind::Default
+            | TemplateKind::LimitedOffer(_)
+            | TemplateKind::Booking(_)
+            | TemplateKind::CopyCode
     )
 }
 
@@ -28,6 +31,7 @@ impl TemplateForm {
     /// The sections that only this kind has.
     pub(super) fn special(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
         match &self.template.kind {
+            TemplateKind::LimitedOffer(_) => self.limited_offer(window, cx),
             TemplateKind::Booking(_) => vec![self.booking(window, cx)],
             _ => Vec::new(),
         }
