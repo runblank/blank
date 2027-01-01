@@ -218,7 +218,7 @@ pub fn answers(lines: Vec<(SharedString, AnyElement)>, window: &Window, cx: &App
         .flex_col()
         .gap(px(4.0))
         .mt(px(5.0))
-        .mb(px(4.0))
+        .mb(px(2.0))
         .children(lines.into_iter().map(|(asked, answer)| {
             div()
                 .flex()
