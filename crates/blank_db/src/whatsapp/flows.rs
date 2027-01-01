@@ -81,7 +81,7 @@ impl WhatsAppListed for WhatsAppFlow {
 kept! {
     "whatsapp.flow_answers",
     "place = {}::text::bigint",
-    "=place flow chat !at answers row number message",
+    "=place flow chat !at answers row number message list",
     /// What one person filled in. It has no `Debug`, so that it is never printed by accident.
     pub struct WhatsAppFlowAnswer {
         pub place: i64,
@@ -95,6 +95,8 @@ kept! {
         pub number: String,
         /// The message that brought it. The same one never counts twice.
         pub message: Option<String>,
+        /// The id of the list that the row is in.
+        pub list: Option<String>,
     }
 }
 
@@ -120,6 +122,31 @@ impl WhatsAppListed for WhatsAppWith<WhatsAppFlowAnswer> {
 }
 
 impl Database {
+    /// The flow that asks for all of these, by the names the answers come back under. The one
+    /// changed last, when several do.
+    pub fn whatsapp_flow_asking(
+        &self,
+        names: Vec<String>,
+    ) -> impl Future<Output = anyhow::Result<Option<WhatsAppFlow>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, WhatsAppBy::Blank, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.flows t \
+                      WHERE $1 <> '{{}}'::text[] AND t.asked ?& $1 \
+                      ORDER BY t.edited_at DESC, t.name LIMIT 1",
+                    select("t", WhatsAppFlow::COLUMNS)
+                );
+                sqlx::query_as(AssertSqlSafe(sql))
+                    .bind(names)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .context("look for the flow that asks for something")
+            })
+            .await
+        })
+    }
+
     /// The flow with this name, whatever the size of its letters, because nobody tells two
     /// such names apart.
     pub fn whatsapp_flow_named(
