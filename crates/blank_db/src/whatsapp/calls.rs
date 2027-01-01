@@ -1,11 +1,13 @@
 //! Calls, in their list and in a chat.
 
+use anyhow::Context;
 use sqlx::postgres::{PgRow, Postgres};
-use sqlx::{FromRow, QueryBuilder, Row};
+use sqlx::{AssertSqlSafe, FromRow, QueryBuilder, Row};
 
 use super::find::{WhatsAppList, WhatsAppListed};
-use super::kept::kept;
-use super::{Stored, WhatsAppRow};
+use super::kept::{kept, select};
+use super::{Stored, WhatsAppBy, WhatsAppRow, read};
+use crate::Database;
 
 kept! {
     "whatsapp.calls",
@@ -33,6 +35,7 @@ kept! {
         pub meta_id: Option<String>,
         /// `ringing`, `talking` or `ended`. A new one has to say which.
         pub state: String,
+        /// Who is on it, once somebody took it or made it.
         pub login: Option<String>,
         pub answered_at: Option<i64>,
         pub ended_at: Option<i64>,
@@ -108,7 +111,30 @@ impl WhatsAppListed for WhatsAppWith<WhatsAppCall> {
         sql.push(match of {
             WhatsAppCalls::All => "true",
             WhatsAppCalls::Missed => "t.from_customer AND NOT t.answered AND t.state = 'ended'",
-            WhatsAppCalls::Ringing => "t.from_customer AND t.state = 'ringing'",
+            WhatsAppCalls::Ringing => "t.from_customer AND t.state = 'ringing' AND t.login IS NULL",
         });
+    }
+}
+
+impl Database {
+    /// The calls that ring or go on, the oldest first.
+    pub fn whatsapp_calls_open(
+        &self,
+        by: WhatsAppBy,
+    ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppCall>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, by, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.calls t WHERE t.state <> 'ended' ORDER BY t.place",
+                    select("t", WhatsAppCall::COLUMNS)
+                );
+                sqlx::query_as(AssertSqlSafe(sql))
+                    .fetch_all(conn)
+                    .await
+                    .context("read the calls that go on")
+            })
+            .await
+        })
     }
 }
