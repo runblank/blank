@@ -91,6 +91,7 @@ pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
 pub use first::WhatsAppFirst;
 pub use flows::{WhatsAppFlow, WhatsAppFlowAnswer};
 pub use groups::{WhatsAppGroup, WhatsAppMember};
+pub use handing::WhatsAppLost;
 pub use kept::{WhatsAppBy, WhatsAppRow};
 pub use link_people::WhatsAppLinkPerson;
 pub use links::{WhatsAppLink, WhatsAppLinks};

@@ -13,7 +13,6 @@ use blank_db::{
     WhatsAppTemplate,
 };
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::refusals::ONE_DAY;
 use tokio::sync::Notify;
 
 use super::{
@@ -117,7 +116,6 @@ async fn round(
         *counted = Some(Instant::now());
         count_again(shared, db).await?;
     }
-    db.whatsapp_messages_lost(ONE_DAY).await?;
     let (now, next) = db.whatsapp_campaigns_now().await?;
     let until = next.map(|at| at.saturating_sub(unix_secs() as i64).max(0));
     let until = until.map(|seconds| Duration::from_secs(seconds.unsigned_abs()));

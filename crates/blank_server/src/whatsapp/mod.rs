@@ -54,7 +54,7 @@ mod prices;
 mod profile;
 mod reading;
 mod save_number;
-mod send;
+pub(crate) mod send;
 mod service;
 mod set_up;
 #[allow(dead_code)]

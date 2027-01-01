@@ -21,6 +21,7 @@ mod again;
 mod ask;
 mod draft;
 mod group_link;
+pub(crate) mod lost;
 mod maps;
 mod message;
 mod order;
