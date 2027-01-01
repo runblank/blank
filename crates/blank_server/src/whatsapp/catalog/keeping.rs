@@ -57,7 +57,7 @@ pub(crate) struct Keeping {
     /// When Meta last said how they stand.
     asked: Mutex<Option<Instant>>,
     /// Only one at a time changes the catalog.
-    alone: tokio::sync::Mutex<()>,
+    pub(super) alone: tokio::sync::Mutex<()>,
 }
 
 impl Keeping {

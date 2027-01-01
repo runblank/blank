@@ -15,6 +15,11 @@ use serde_json::Value;
 use super::pictures;
 use crate::shared::Shared;
 
+/// Why a row can't be a product, where the product itself doesn't say it.
+const NO_CODE: &str = "no code";
+const LONG_CODE: &str = "a code that is too long";
+const SAME_CODE: &str = "the same code as another product";
+
 /// A row of the list as a product. Its picture is as the list has it written.
 pub(super) struct Row {
     key: Option<Value>,
@@ -24,6 +29,8 @@ pub(super) struct Row {
 /// What a list holds.
 pub(super) struct Products {
     pub(super) rows: Vec<Row>,
+    /// The rows that can't be told apart from others, by their names, and why.
+    pub(super) left_out: Vec<(String, String)>,
 }
 
 /// Reads the products of a list. Nothing when the list or one of its columns isn't there.
@@ -37,10 +44,19 @@ pub(super) async fn products(
         return Ok(None);
     };
     let text = |written: Option<String>| written.unwrap_or_default().trim().to_string();
-    let (mut rows, mut codes) = (Vec::new(), HashSet::new());
+    let (mut rows, mut left_out) = (Vec::new(), Vec::new());
+    let mut codes = HashSet::new();
     for row in found {
-        let fits = |code: &String| code.chars().count() <= LONGEST_CODE && !codes.contains(code);
-        let Some(code) = row.code().filter(fits) else {
+        let code = row.code();
+        let name = text(row.name);
+        let why = match &code {
+            None => NO_CODE,
+            Some(code) if code.chars().count() > LONGEST_CODE => LONG_CODE,
+            Some(code) if codes.contains(code) => SAME_CODE,
+            Some(_) => "",
+        };
+        let Some(code) = code.filter(|_| why.is_empty()) else {
+            left_out.push((name, why.to_string()));
             continue;
         };
         codes.insert(code.clone());
@@ -48,7 +64,7 @@ pub(super) async fn products(
             key: row.key,
             product: ListedProduct {
                 code,
-                name: text(row.name),
+                name,
                 price: price_in(&text(row.price), currency),
                 left: left_in(&text(row.stock)),
                 about: text(row.about),
@@ -56,7 +72,7 @@ pub(super) async fn products(
             },
         });
     }
-    Ok(Some(Products { rows }))
+    Ok(Some(Products { rows, left_out }))
 }
 
 /// What is different in the list from what is kept: the products as they are now, and the codes
@@ -128,4 +144,17 @@ fn now(
         asked_again: before.is_some_and(|before| before.asked_again),
         picture,
     }
+}
+
+/// How many of the products go to Meta, and which can't, each with what it lacks.
+pub(super) fn going(products: &Products) -> (u64, Vec<(String, String)>) {
+    let mut not_going = products.left_out.clone();
+    let mut going = 0;
+    for Row { product, .. } in &products.rows {
+        match product.lacks() {
+            Some(lacks) => not_going.push((product.code.clone(), lacks.to_string())),
+            None => going += 1,
+        }
+    }
+    (going, not_going)
 }

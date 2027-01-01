@@ -135,6 +135,7 @@ functions! {
     blank_whatsapp::SendTemplate => super::send::send_template,
     blank_whatsapp::SetBusinessDetails => super::catalog::set_business_details,
     blank_whatsapp::SetCalls => super::calls::set_calls,
+    blank_whatsapp::SetCatalog => super::catalog::set_catalog,
     blank_whatsapp::SetNewChat => super::links::set_new_chat,
     blank_whatsapp::SetOffers => super::offers::set_offers,
     blank_whatsapp::SetPhoneSystem => super::calls::set_phone_system,

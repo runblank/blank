@@ -3,7 +3,10 @@
 use std::collections::HashSet;
 
 use blank_db::{Database, WhatsAppAccount};
-use blank_whatsapp::catalog::{ProductAtMeta, change_at_meta};
+use blank_whatsapp::{
+    Refusal,
+    catalog::{ProductAtMeta, change_at_meta},
+};
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -12,6 +15,7 @@ use super::{
     setup::{Setup, change},
 };
 use crate::whatsapp::{
+    functions::broke,
     meta::{Meta, MetaError, MetaNo},
     templates::copy::why,
 };
@@ -47,6 +51,14 @@ impl NotReady {
         match self {
             NotReady::Meta(error) => why(error),
             NotReady::Here(error) => error,
+        }
+    }
+
+    /// For whoever set the catalog up.
+    pub(super) fn refusals(self) -> Vec<Refusal> {
+        match self {
+            NotReady::Meta(error) => vec![error.refusal()],
+            NotReady::Here(error) => broke(error),
         }
     }
 }
