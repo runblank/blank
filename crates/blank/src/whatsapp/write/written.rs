@@ -1,8 +1,8 @@
 //! What somebody is writing in the window of one kind of message.
 
 use blank_whatsapp::{
-    Add, AddLocation, AskedFor, Card, Contact, Content, Header, ListOption, ListSection, Location,
-    Refusal, SendMessage,
+    Add, AddLocation, AskedFor, Card, Contact, Content, FileRef, Header, ListOption, ListSection,
+    Location, Refusal, SendMessage,
     rules::{
         message::check,
         place::{NOT_A_PLACE, Place, read_place},
@@ -138,6 +138,98 @@ impl Written {
                 }
             }
             _ => None,
+        }
+    }
+
+    /// The place of a file: `header`, or a card such as `cards.0`.
+    pub fn file(&mut self, at: &str) -> Option<&mut Option<FileRef>> {
+        let place = next(&mut at.split('.').skip(1)).unwrap_or(0);
+        self.files().into_iter().nth(place)
+    }
+
+    /// Every place of a file, empty or not.
+    pub fn files(&mut self) -> Vec<&mut Option<FileRef>> {
+        match &mut self.content {
+            Content::Cards { cards, .. } => cards.iter_mut().map(|card| &mut card.file).collect(),
+            Content::Buttons { header, .. } | Content::Link { header, .. } => match header {
+                Header::Image { file } | Header::Video { file } | Header::Document { file } => {
+                    vec![file]
+                }
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
+    /// How many options a list has.
+    pub fn options(&self) -> usize {
+        match &self.content {
+            Content::List { sections, .. } => {
+                sections.iter().map(|section| section.options.len()).sum()
+            }
+            _ => 0,
+        }
+    }
+
+    /// Adds an empty button, option, section or card. `at` names what gets one more, such as
+    /// `sections.0.options`. Gives the name of the first field of the new one.
+    pub fn add(&mut self, at: &str) -> Option<String> {
+        let mut path = at.split('.').skip(1);
+        let (place, field) = match &mut self.content {
+            Content::Buttons { buttons, .. } => {
+                buttons.push(String::new());
+                (buttons.len() - 1, "")
+            }
+            Content::List { sections, .. } => match next(&mut path) {
+                Some(section) => {
+                    let options = &mut sections.get_mut(section)?.options;
+                    options.push(ListOption::default());
+                    (options.len() - 1, ".name")
+                }
+                None => {
+                    sections.push(empty_section());
+                    (sections.len() - 1, ".title")
+                }
+            },
+            Content::Cards { cards, .. } => {
+                let answers = cards.first().map_or(0, |card| card.answers.len());
+                cards.push(Card {
+                    answers: vec![String::new(); answers],
+                    ..Card::default()
+                });
+                (cards.len() - 1, ".text")
+            }
+            _ => return None,
+        };
+        Some(format!("{at}.{place}{field}"))
+    }
+
+    /// Takes away the button, option, section or card with this name. A section whose last
+    /// option goes is taken away with it, unless it is the only one.
+    pub fn remove(&mut self, at: &str) {
+        let mut path = at.split('.').skip(1);
+        let Some(place) = next(&mut path) else {
+            return;
+        };
+        match &mut self.content {
+            Content::Buttons { buttons, .. } if place < buttons.len() => {
+                buttons.remove(place);
+            }
+            Content::Cards { cards, .. } if place < cards.len() => {
+                cards.remove(place);
+            }
+            Content::List { sections, .. } if place < sections.len() => {
+                let option = next(&mut path.skip(1));
+                let section = &mut sections[place];
+                if let Some(option) = option.filter(|option| *option < section.options.len()) {
+                    section.options.remove(option);
+                }
+                let empty = section.options.is_empty() && sections.len() > 1;
+                if option.is_none() || empty {
+                    sections.remove(place);
+                }
+            }
+            _ => {}
         }
     }
 
