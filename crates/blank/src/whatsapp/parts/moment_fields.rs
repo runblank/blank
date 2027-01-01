@@ -1,33 +1,90 @@
-//! The field for a day.
+//! The fields for a day and for a time on it.
 
 use blank_theme::ActiveTheme;
+use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
 use gpui::{
-    App, ClickEvent, Context, Div, ElementId, Entity, Subscription, div, prelude::*, px, svg,
+    App, ClickEvent, Context, Div, ElementId, Entity, Subscription, Window, div, prelude::*, px,
+    svg,
 };
 
 use super::{DayChosen, DayMenu, FieldLook, day_read, day_written, form_frame};
-use crate::cloud_time::LocalDay;
+use crate::cloud_time::{LocalDay, clock_text};
 
-/// How high the field is.
+/// How high the fields are.
 const FIELD: f32 = 30.0;
+
+/// The times of day that something can begin or end at.
+pub const TIMES: [&str; 9] = [
+    "09:00", "10:00", "11:00", "12:00", "14:00", "16:00", "18:00", "21:00", "23:59",
+];
+
+/// What was chosen in [`MomentFields`].
+pub enum MomentPart {
+    Day(LocalDay),
+    /// Written like `20:00`.
+    Time(String),
+}
 
 /// The fields of one moment. The form holds the moment itself.
 pub struct MomentFields {
-    day: Entity<DayMenu>,
-    _heard: Subscription,
+    pub day: Entity<DayMenu>,
+    time: Entity<PickList>,
+    times: &'static [&'static str],
+    _heard: [Subscription; 2],
 }
 
 impl MomentFields {
-    /// `then` hears what was chosen.
+    /// Offers `times`, each written like `20:00`. `then` hears what was chosen.
     pub fn new<V: 'static>(
-        then: impl Fn(&mut V, LocalDay, &mut Context<V>) + 'static,
+        times: &'static [&'static str],
+        then: impl Fn(&mut V, MomentPart, &mut Context<V>) + Clone + 'static,
+        window: &mut Window,
         cx: &mut Context<V>,
     ) -> Self {
         let day = cx.new(|cx| DayMenu::new(FIELD, cx));
-        let heard = cx.subscribe(&day, move |this, _, DayChosen(day), cx| {
-            then(this, *day, cx)
+        let time = cx.new(|cx| {
+            PickList::new(window, cx)
+                .with_no_none()
+                .with_size(PickListSize::Tall)
         });
-        Self { day, _heard: heard }
+        let by_day = then.clone();
+        let heard = [
+            cx.subscribe(&day, move |this, _, DayChosen(day), cx| {
+                by_day(this, MomentPart::Day(*day), cx);
+            }),
+            cx.subscribe(&time, move |this, _, event, cx| {
+                if let PickListEvent::Picked(Some(key)) = event {
+                    then(this, MomentPart::Time(key.to_string()), cx);
+                }
+            }),
+        ];
+        Self {
+            day,
+            time,
+            times,
+            _heard: heard,
+        }
+    }
+
+    /// The field for the time, with `chosen` in it, also when that isn't one of those offered.
+    pub fn time(&self, chosen: &str, cx: &mut App) -> Entity<PickList> {
+        let mut times = self.times.to_vec();
+        if !times.contains(&chosen) {
+            times.push(chosen);
+            times.sort_unstable();
+        }
+        let choices = times.into_iter().map(|time| {
+            let words = in_words(time);
+            PickChoice::new(time.to_string(), words)
+        });
+        let choices = choices.collect();
+        self.time.update(cx, |list, cx| {
+            if list.chosen() != Some(chosen) {
+                list.set_choices(choices, cx);
+                list.set_chosen(Some(chosen.to_string().into()), cx);
+            }
+        });
+        self.time.clone()
     }
 
     /// The field for the day, which says `words`, with an icon at its right.
@@ -77,4 +134,14 @@ pub fn moment_written(day: LocalDay, time: &str) -> String {
 pub fn moment_read(written: &str) -> Option<(LocalDay, &str)> {
     let (day, time) = written.trim().split_once(' ')?;
     Some((day_read(day)?, time))
+}
+
+/// `20:00` as `8:00 pm`.
+pub fn in_words(time: &str) -> String {
+    let parts = time.split_once(':');
+    let parts = parts.and_then(|(hour, minute)| Some((hour.parse().ok()?, minute.parse().ok()?)));
+    parts.map_or_else(
+        || time.to_string(),
+        |(hour, minute)| clock_text(hour, minute),
+    )
 }

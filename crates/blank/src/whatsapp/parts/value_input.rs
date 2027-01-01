@@ -8,12 +8,13 @@ use gpui::{
 use super::{
     form_frame::FormFieldEvent,
     form_text::FormText,
-    moment_fields::{MomentFields, moment_read, moment_written},
+    moment_fields::{MomentFields, MomentPart, TIMES, moment_read, moment_written},
     value_fields::{ValueEvent, ValueFields, ValueSlot},
+    when::When,
 };
-use crate::cloud_time::{LocalDay, full_date_text};
+use crate::cloud_time::full_date_text;
 
-/// The time on a day.
+/// The time beside a day until somebody chooses another.
 const LAST: &str = "23:59";
 
 /// How the value of a slot is given.
@@ -22,8 +23,8 @@ pub enum ValueKind {
     /// It is typed.
     #[default]
     Typed,
-    /// A day, until its last minute.
-    Moment,
+    /// A day, and a time on it in a field of its own with this label.
+    Moment(&'static str),
 }
 
 /// The field for one of them, with what stands in it.
@@ -45,21 +46,25 @@ impl ValueInput {
                 let (input, heard) = typed(slot, value, window, cx);
                 (input, Some(heard))
             }
-            ValueKind::Moment => {
+            ValueKind::Moment(_) => {
                 let key = slot.key.clone();
-                let then = move |this: &mut ValueFields, day, cx: &mut Context<ValueFields>| {
-                    this.choose(&key, |input| input.take(day), cx);
+                let then = move |this: &mut ValueFields, part, cx: &mut Context<ValueFields>| {
+                    this.choose(&key, |input| input.take(part), cx);
                 };
-                let fields = MomentFields::new(then, cx);
+                let fields = MomentFields::new(&TIMES, then, window, cx);
                 (Self::Moment(fields, value.to_string()), None)
             }
         }
     }
 
-    /// The day of a moment was chosen.
-    fn take(&mut self, day: LocalDay) {
+    /// The day or the time of a moment was chosen.
+    fn take(&mut self, part: MomentPart) {
         if let Self::Moment(_, value) = self {
-            *value = moment_written(day, LAST);
+            let (day, time) = moment_read(value).unwrap_or_else(|| (When::now().day(), LAST));
+            *value = match part {
+                MomentPart::Day(day) => moment_written(day, time),
+                MomentPart::Time(time) => moment_written(day, &time),
+            };
         }
     }
 
@@ -91,16 +96,18 @@ impl ValueInput {
         }
     }
 
-    /// What the cells of the field hold: one, or more.
+    /// What the cells of the field hold: one, or two for a moment.
     pub(super) fn draw(&self, key: &str, bad: bool, cx: &mut App) -> Vec<AnyElement> {
         match self {
             Self::Typed(input) => vec![input.clone().into_any_element()],
             Self::Moment(fields, value) => {
-                let day = moment_read(value).map(|(day, _)| day);
+                let known = moment_read(value);
+                let day = known.map(|(day, _)| day);
                 let words = day.map_or_else(|| "None".to_string(), full_date_text);
                 let id = SharedString::from(format!("day-{key}"));
+                let time = fields.time(known.map_or(LAST, |(_, time)| time), cx);
                 let day = fields.day(id, (words, icons::CALENDAR), bad, day, cx);
-                vec![day.into_any_element()]
+                vec![day.into_any_element(), time.into_any_element()]
             }
         }
     }

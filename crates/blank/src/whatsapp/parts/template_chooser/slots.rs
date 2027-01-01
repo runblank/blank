@@ -26,7 +26,7 @@ const OFFER_DAYS: i64 = 31;
 fn kind_of(slot: &Slot) -> Option<ValueKind> {
     match slot.takes {
         Takes::Text | Takes::Phone | Takes::Email | Takes::Place => Some(ValueKind::Typed),
-        Takes::Moment(_) => Some(ValueKind::Moment),
+        Takes::Moment(time) => Some(ValueKind::Moment(time)),
         _ => None,
     }
 }
@@ -99,8 +99,8 @@ pub fn template_with(template: &Template, values: &BTreeMap<String, String>) -> 
     filled
 }
 
-/// What is missing among `values`, and what Meta doesn't take. What is chosen and not typed is
-/// left out, because it has no field here.
+/// What is missing among `values`, and what Meta doesn't take. What has no field here is left
+/// out.
 pub fn wrong_values(template: &Template, values: &BTreeMap<String, String>) -> Vec<Refusal> {
     let sending = Sending {
         at: now_secs() as i64,

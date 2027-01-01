@@ -203,11 +203,12 @@ impl Render for ValueFields {
         for field in &self.fields {
             let slot = &field.slot;
             let inputs = field.input.draw(&slot.key, self.is_bad(&slot.key), cx);
-            for input in inputs {
-                let cell = FormCell::new(slot.label.clone())
-                    .columns(1)
-                    .mistakes(self.at(&slot.key))
-                    .child(input);
+            for (place, input) in inputs.into_iter().enumerate() {
+                let cell = match (place, slot.kind) {
+                    (1, ValueKind::Moment(time)) => FormCell::new(time),
+                    _ => FormCell::new(slot.label.clone()).mistakes(self.at(&slot.key)),
+                };
+                let cell = cell.columns(1).child(input);
                 let cell = match self.one_column {
                     true => cell.quiet(),
                     false => cell.small(),
