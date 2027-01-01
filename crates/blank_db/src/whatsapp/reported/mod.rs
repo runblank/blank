@@ -176,7 +176,14 @@ async fn chat(
     report: &WhatsAppReport,
 ) -> anyhow::Result<Option<WhatsAppChat>> {
     let who = &report.who;
-    let Some(before) = chat_with(&mut *conn, who).await? else {
+    // A chat that is made here begins without the ad, so that the ad is news for it too.
+    let without_ad = WhatsAppChat {
+        from_ad: None,
+        ad: None,
+        from_ad_at: None,
+        ..who.clone()
+    };
+    let Some(before) = chat_with(&mut *conn, &without_ad).await? else {
         return Ok(None);
     };
     if who.is_group || who.from_ad_at <= before.from_ad_at {
