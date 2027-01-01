@@ -229,3 +229,26 @@ impl Database {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_view_gets_the_columns_after_its_own() {
+        let reads = " SELECT j.item AS \"Item\",\n    ( SELECT max(v.day) AS max\n           \
+                     FROM org.visits v) AS \"Last\"\n   FROM org.jobs j\n  ORDER BY j.id";
+        let whole = with_columns(reads, &["size AS \"Size\"".to_string()]).unwrap();
+        assert!(whole.contains("AS \"Last\",\n    size AS \"Size\"\n   FROM org.jobs j\n"));
+        assert_eq!(with_columns(" SELECT 1 AS one", &[]), None);
+    }
+
+    #[test]
+    fn a_column_gets_a_name_that_is_free() {
+        let mut taken = vec!["which_day".to_string()];
+        assert_eq!(free_name("Which day?", &mut taken), "which_day_2");
+        assert_eq!(free_name("Which day?", &mut taken), "which_day_3");
+        assert_eq!(free_name("Größe", &mut taken), "größe");
+        assert_eq!(free_name("?!", &mut taken), "answer");
+    }
+}
