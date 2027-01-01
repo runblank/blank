@@ -15,8 +15,8 @@ use blank_whatsapp::Refusal;
 use serde_json::{Value, json};
 
 use super::{
-    ENDED, RINGING, TALKING, ask, at_meta::recorded, make::make, moment, now, over, settings_of,
-    told,
+    ENDED, RINGING, TALKING, ask, at_meta::recorded, hung_up, make::make, moment, now, over,
+    settings_of, told,
 };
 use crate::whatsapp::functions::{Work, broke};
 
@@ -76,6 +76,7 @@ async fn take(work: &Work, call: &str) -> Done {
     );
     if let Some(row) = taken.await? {
         told(&work.shared, &row);
+        work.shared.whatsapp.calls.began.notify_one();
     }
     Ok(())
 }
@@ -138,14 +139,7 @@ async fn end(work: &Work, call: &str) -> Done {
     let Some(row) = change_if(work, call, may, |row| over(row, moment())).await? else {
         return Ok(());
     };
-    work.shared.whatsapp.calls.sounds().remove(&row.id);
-    told(&work.shared, &row);
-    let action = match row.from_customer && !row.answered {
-        true => "reject",
-        false => "terminate",
-    };
-    // The customer hears that nobody is there a little later when Meta isn't reached.
-    let _ = ask(&work.shared, &row, action, json!({})).await;
+    hung_up(&work.shared, &row).await;
     Ok(())
 }
 

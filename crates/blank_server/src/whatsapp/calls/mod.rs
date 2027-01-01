@@ -60,7 +60,8 @@ pub(super) struct Calls {
     making: tokio::sync::Mutex<()>,
     /// Held while the settings of a number are changed here and at Meta.
     setting: tokio::sync::Mutex<()>,
-    /// Meta told something about a call, and one began that has to end sometime.
+    /// Meta told something about a call, and one began or was taken, so that it has to end
+    /// sometime.
     pub(super) came: Notify,
     began: Notify,
 }
@@ -146,6 +147,18 @@ fn over(row: &mut WhatsAppCall, at: i64) {
         }
         None => {}
     }
+}
+
+/// Tells every window and Meta that a call has ended here.
+async fn hung_up(shared: &Arc<Shared>, row: &WhatsAppCall) {
+    shared.whatsapp.calls.sounds().remove(&row.id);
+    told(shared, row);
+    let action = match row.from_customer && !row.answered {
+        true => "reject",
+        false => "terminate",
+    };
+    // The customer hears that nobody is there a little later when Meta isn't reached.
+    let _ = ask(shared, row, action, json!({})).await;
 }
 
 /// Tells every window that a call changed: whether it rings, the list and its chat.

@@ -127,11 +127,12 @@ async fn talk(
     let close = loop {
         let exp = line.claims.as_ref().map(|claims| claims.exp);
         let person = line.person.clone();
+        let here = line.person.clone();
         let waiting = line.person.is_none() && line.claims.is_some();
         let ready_now = waiting && shared.database().is_some();
         let room = in_flight.available_permits() > 0;
         let frames = tokio::select! {
-            heard = socket.recv(), if room => match heard {
+            heard = heard_from(&mut socket, here.as_deref()), if room => match heard {
                 Some(Ok(WsMessage::Text(text))) => {
                     if let Some(frame) = renew(text.as_str(), &shared, &mut line) {
                         vec![frame]
@@ -155,6 +156,13 @@ async fn talk(
                 Some(Ok(_)) => continue,
             },
             _ = freed.notified(), if !room => vec![],
+            _ = async { here.as_ref().unwrap().asked_for_sign().await }, if here.is_some() => {
+                // The app answers this by itself.
+                if socket.send(WsMessage::Ping(Vec::new().into())).await.is_err() {
+                    return;
+                }
+                continue;
+            }
             Some(frame) = answered.recv() => vec![frame],
             notice = async { notices.as_mut().unwrap().recv().await }, if notices.is_some() => match notice {
                 Ok(notice) => vec![Frame::notice(&notice)],
@@ -220,6 +228,17 @@ async fn talk(
         }));
         let _ = socket.send(frame).await;
     }
+}
+/// The next thing the app says, which also shows that the person is there.
+async fn heard_from(
+    socket: &mut WebSocket,
+    person: Option<&Person>,
+) -> Option<Result<WsMessage, axum::Error>> {
+    let heard = socket.recv().await;
+    if let (Some(Ok(_)), Some(person)) = (&heard, person) {
+        person.note_heard();
+    }
+    heard
 }
 async fn line_ends(exp: Option<i64>, person: Option<Arc<Person>>) -> u16 {
     let Some(exp) = exp else {

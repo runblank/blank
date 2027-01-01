@@ -54,6 +54,10 @@ pub(crate) struct Person {
     pub(crate) signs: Mutex<HashMap<i64, Signs>>,
     /// The changes that passed their trial, kept for a short time.
     tried: TriedChanges,
+    /// When one of their windows last said anything.
+    heard: Mutex<Option<Instant>>,
+    /// Asks their windows for a sign that they are there.
+    asked: Notify,
 }
 impl Person {
     /// An empty part with its own notices.
@@ -73,7 +77,25 @@ impl Person {
             turns: Mutex::new(Vec::new()),
             signs: Mutex::new(HashMap::new()),
             tried: TriedChanges::new(),
+            heard: Mutex::new(None),
+            asked: Notify::new(),
         }
+    }
+    /// Notes that one of their windows said something.
+    pub(crate) fn note_heard(&self) {
+        *self.heard.lock().unwrap() = Some(Instant::now());
+    }
+    /// When one of their windows last said anything, if ever.
+    pub(crate) fn heard(&self) -> Option<Instant> {
+        *self.heard.lock().unwrap()
+    }
+    /// Asks all their windows for a sign that they are there. Their answers are heard.
+    pub(crate) fn ask_for_sign(&self) {
+        self.asked.notify_waiters();
+    }
+    /// Waits until their windows are asked for a sign.
+    pub(crate) async fn asked_for_sign(&self) {
+        self.asked.notified().await;
     }
     /// The login this person works as in Postgres.
     pub(crate) fn login(&self) -> &str {
