@@ -51,7 +51,7 @@ pub(in crate::whatsapp) async fn save_flow(
     }
     made.settle();
     let old = before.as_ref().map(flow).unwrap_or_default();
-    let pictures = pictures::find(work, &mut made, &old);
+    let pictures = pictures::find(work, &mut made, &old).await;
     let there = named(work, WhatsAppBy::Blank, &made.name).await?;
     let same = |there: &WhatsAppFlow| before.as_ref().is_some_and(|row| row.name == there.name);
     let taken = there.is_some_and(|there| !same(&there));

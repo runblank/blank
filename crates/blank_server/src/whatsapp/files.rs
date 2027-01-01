@@ -7,6 +7,7 @@ use std::{
 };
 
 use blank_core::file_field::path_in;
+use blank_db::Database;
 use blank_whatsapp::{FileRef, Refusal, rules::files::Attached};
 use rand::{RngExt, distr::Alphanumeric};
 
@@ -39,17 +40,45 @@ pub(super) struct Found {
     pub(super) file: FileRef,
 }
 
-/// Finds a file that a function names. Somebody who presses a button handed it over before; an
-/// agent names one in its own folders.
-pub(super) fn given(work: &Work, file: &FileRef) -> Option<Found> {
+/// Finds a file that a function names. Somebody who presses a button handed it over before, or
+/// takes it from what they see; an agent names one in its own folders. Nothing when the person
+/// may not open it, as if it weren't there.
+pub(super) async fn given(work: &Work, file: &FileRef) -> Option<Found> {
     let workspace = work.shared.folder()?;
+    let path = file.path.as_deref()?;
     match work.by {
-        By::Hand => handed_over(workspace, file),
+        By::Hand => {
+            let found = handed_over(workspace, file)?;
+            opens(&work.db, path).await.then_some(found)
+        }
         By::Agent { turn } => {
-            let folders = work.shared.file_turn(turn)?;
-            named(workspace, &folders.folders(), file.path.as_deref()?)
+            let turn = work.shared.file_turn(turn)?;
+            // All files are the owner's, and so their agent's too.
+            let free = work.person.admin();
+            turn.prepare(&work.db, free).await;
+            let found = named(workspace, &turn.folders(), path)?;
+            match of_messages(workspace, &found.at).filter(|_| !free) {
+                Some(path) => opens(&work.db, &path).await.then_some(found),
+                None => Some(found),
+            }
         }
     }
+}
+
+/// Whether the person may open this file of messages.
+async fn opens(db: &Database, path: &str) -> bool {
+    let opens = db.whatsapp_opens(path).await;
+    opens.unwrap_or_else(|error| {
+        tracing::warn!(reason = %error.root_cause(), "nobody knows who may open a file");
+        false
+    })
+}
+
+/// The path of a file as messages name it, when it is one of theirs.
+fn of_messages(workspace: &Path, at: &Path) -> Option<String> {
+    let all = path_in(workspace, FOLDER)?.canonicalize().ok()?;
+    let inside = at.strip_prefix(all).ok()?.to_str()?;
+    Some(format!("{FOLDER}/{inside}"))
 }
 
 /// Whether a file lies in the folder for the files of messages.

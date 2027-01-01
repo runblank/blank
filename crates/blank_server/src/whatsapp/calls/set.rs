@@ -171,7 +171,7 @@ async fn heard(work: &Work, path: &str) -> Result<Heard, Refusal> {
         path: Some(path.to_string()),
         ..FileRef::default()
     };
-    let found = files::given(work, &file);
+    let found = files::given(work, &file).await;
     let Some(found) = found.filter(|found| found.file.size <= files::MOST_READ) else {
         return Err(files::wont_work(at, &file.name));
     };

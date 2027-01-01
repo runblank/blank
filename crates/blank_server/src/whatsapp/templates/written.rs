@@ -55,7 +55,7 @@ impl Written {
             made.wrong.push(why);
         }
         settle(template);
-        made.find_files(work);
+        made.find_files(work).await;
         made.still_ready(work).await;
         // A login code has Meta's own words, and the code goes out in them.
         let template = &mut made.template;
@@ -104,9 +104,9 @@ impl Written {
     }
 
     /// Looks for the sample files: where a form handed them over, or in the folders of an agent.
-    fn find_files(&mut self, work: &Work) {
+    async fn find_files(&mut self, work: &Work) {
         for SampleFile { at, goes, file } in self.template.files_mut() {
-            if let Some(found) = files::given(work, file) {
+            if let Some(found) = files::given(work, file).await {
                 *file = found.file.clone();
                 let file = found;
                 self.files.push(SampleFile { at, goes, file });

@@ -129,7 +129,7 @@ async fn a_photo(work: &Work, path: &str) -> Result<Found, Refusal> {
         path: Some(path.to_string()),
         ..FileRef::default()
     };
-    let mut found = files::given(work, &file).ok_or_else(missing)?;
+    let mut found = files::given(work, &file).await.ok_or_else(missing)?;
     let at = found.at.clone();
     let small = found.file.size <= files::MOST_READ;
     // Its size is looked up apart, because that takes a while.

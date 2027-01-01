@@ -35,7 +35,7 @@ impl Draft {
             return Err(vec![Refusal::at("content", why)]);
         }
         let mut wrong = Vec::new();
-        let files = find_files(work, &mut content, &mut wrong);
+        let files = find_files(work, &mut content, &mut wrong).await;
         if let Content::Flow { flow, text, label } = &mut content {
             wrong.extend(find_flow(work, flow, text, label).await?);
         }
@@ -143,11 +143,15 @@ fn places(content: &Content) -> Vec<(String, Goes)> {
 
 /// Finds every file of a message, and puts what is known of it in its place. Somebody who
 /// presses a button handed it over before; an agent names one in its own folders.
-fn find_files(work: &Work, content: &mut Content, wrong: &mut Vec<Refusal>) -> Vec<(Found, Goes)> {
+async fn find_files(
+    work: &Work,
+    content: &mut Content,
+    wrong: &mut Vec<Refusal>,
+) -> Vec<(Found, Goes)> {
     let mut all = Vec::new();
     let places = places(content);
     for (file, (at, goes)) in content.files_mut().into_iter().zip(places) {
-        let Some(found) = files::given(work, file) else {
+        let Some(found) = files::given(work, file).await else {
             wrong.push(no_file(work, &at, file));
             continue;
         };

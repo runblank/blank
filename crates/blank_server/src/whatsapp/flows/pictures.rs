@@ -24,7 +24,7 @@ pub(super) struct Picture {
 
 /// Looks for the pictures that the flow didn't have before. One that isn't there is taken out,
 /// so that the rules ask for it.
-pub(super) fn find(work: &Work, flow: &mut Flow, before: &Flow) -> Vec<Picture> {
+pub(super) async fn find(work: &Work, flow: &mut Flow, before: &Flow) -> Vec<Picture> {
     let kept: Vec<&String> = before
         .screens
         .iter()
@@ -41,7 +41,7 @@ pub(super) fn find(work: &Work, flow: &mut Flow, before: &Flow) -> Vec<Picture> 
             path: Some(part.ask.clone()),
             ..FileRef::default()
         };
-        match files::given(work, &file) {
+        match files::given(work, &file).await {
             Some(found) => new.push(Picture { at, found }),
             None => part.ask.clear(),
         }
