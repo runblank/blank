@@ -65,6 +65,8 @@ pub struct TemplateForm {
     start: TemplateStart,
     template: Template,
     draft: Draft,
+    /// A draft as it was before the form was opened to change it.
+    opened: Option<Template>,
     /// Meta has approved the template, so its category stays.
     active: bool,
     /// The text at the top, for when somebody chooses a text there again.
@@ -102,6 +104,7 @@ impl TemplateForm {
             start: start.clone(),
             draft: Draft::new(template.clone()),
             template,
+            opened: None,
             active: false,
             header_text: String::new(),
             own_footer: None,
@@ -228,13 +231,14 @@ impl PlaceView for TemplateForm {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let show = cx.listener(|this, _, window, cx| this.show_first(window, cx));
         let to_fix = to_fix(self.mistakes.to_fix(), show, cx);
+        let discard = Button::new("discard-template", "Discard")
+            .quiet()
+            .on_click(cx.listener(|this, _, _, cx| this.discard(cx)));
         let submit = Button::new("submit-template", "Submit for review")
             .working(self.submitting.is_some())
             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
-        to_fix
-            .into_iter()
-            .chain([submit.into_any_element()])
-            .collect()
+        let rest = [discard.into_any_element(), submit.into_any_element()];
+        to_fix.into_iter().chain(rest).collect()
     }
 
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {

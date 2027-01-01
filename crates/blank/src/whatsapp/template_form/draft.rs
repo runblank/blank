@@ -196,6 +196,9 @@ impl TemplateForm {
             // Somebody began to write something of their own.
             return;
         }
+        if self.draft.key.is_none() && matches!(self.start, TemplateStart::Edit(_)) {
+            self.opened = Some(found.template.clone());
+        }
         self.draft.key = Some(key);
         self.take_over(found.template, cx);
     }

@@ -1,12 +1,20 @@
 //! Submitting a template to Meta's review, and throwing it away.
 
+use blank_protocol::{call, whatsapp::TemplateState};
 use blank_whatsapp::{
-    Function, Refusal, SaveTemplate, SavedTemplate, SubmitTemplate, Template, stops,
+    DeleteTemplate, Function, Refusal, SaveTemplate, SavedTemplate, SubmitTemplate, Template, stops,
 };
 use gpui::{App, AsyncApp, Context, Entity, Pixels, Task, Window, point, prelude::*, px};
 
-use super::{TemplateForm, draft::key_of, words::of_button};
-use crate::{store::Store, whatsapp::Place};
+use super::{
+    TemplateForm,
+    draft::{key_of, named},
+    words::of_button,
+};
+use crate::{
+    store::Store,
+    whatsapp::{Place, TemplateKey},
+};
 
 /// How far under the top of the form a field stands that was brought into sight.
 const ROOM_ABOVE: f32 = 24.0;
@@ -207,4 +215,70 @@ impl TemplateForm {
         let top = (now.y - way).clamp(most, px(0.0));
         self.scroll.set_offset(point(now.x, top));
     }
+
+    /// Throws away what was written here.
+    pub(super) fn discard(&mut self, cx: &mut Context<Self>) {
+        self.frame.open(Place::Templates, cx);
+        let keeping = self.draft.hold();
+        let Some(store) = self.frame.store().cloned() else {
+            return;
+        };
+        let opened = self.opened.take();
+        let now = self.draft.key.clone();
+        if keeping.is_none() && opened.as_ref() == Some(&self.draft.kept) {
+            return;
+        }
+        cx.spawn(async move |_, cx| {
+            let kept = match keeping {
+                Some(keeping) => keeping.await,
+                None => None,
+            };
+            let Some(now) = kept.or(now) else {
+                return;
+            };
+            match opened {
+                Some(opened) => put_back(&store, now, opened, cx).await,
+                None => throw_away(&store, now, cx).await,
+            }
+        })
+        .detach();
+    }
+}
+
+/// Saves a draft as it was before the form was opened.
+async fn put_back(store: &Entity<Store>, now: TemplateKey, before: Template, cx: &mut AsyncApp) {
+    let save = SaveTemplate {
+        was: Some((now.name, now.language)),
+        ..SaveTemplate::from_form(before)
+    };
+    let saved = store.update(cx, |store, cx| run::<SaveTemplate>(store, &save, cx));
+    saved.await.ok();
+}
+
+/// Deletes a draft. Templates are deleted by their name alone, in all their languages, so it
+/// stays when there is another one of its name.
+async fn throw_away(store: &Entity<Store>, draft: TemplateKey, cx: &mut AsyncApp) {
+    let same = named(&draft.name);
+    let found = store.update(cx, |store, cx| {
+        store.whatsapp_ask::<call::WhatsAppTemplates>(same, cx)
+    });
+    let found = match found {
+        Some(found) => found.await.ok(),
+        None => None,
+    };
+    let Some(found) = found.map(|page| page.list) else {
+        return;
+    };
+    let mut same = found.rows.iter().filter(|row| row.name == draft.name);
+    let all_read = found.total <= found.rows.len() as u64;
+    let only = same.all(|row| row.language == draft.language && row.state == TemplateState::Draft);
+    if !all_read || !only {
+        return;
+    }
+    let delete = DeleteTemplate {
+        names: vec![draft.name],
+        language: Some(draft.language),
+    };
+    let deleted = store.update(cx, |store, cx| run::<DeleteTemplate>(store, &delete, cx));
+    deleted.await.ok();
 }
