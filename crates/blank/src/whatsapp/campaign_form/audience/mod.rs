@@ -1,5 +1,7 @@
 //! Choosing who gets a campaign.
 
+pub mod filters;
+
 use gpui::{App, Context, FocusHandle, IntoElement, Render, Window};
 
 use crate::whatsapp::{Frame, Place, PlaceView, parts::Dialog};
