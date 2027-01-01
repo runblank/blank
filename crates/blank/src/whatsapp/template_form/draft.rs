@@ -1,28 +1,97 @@
-//! The draft of a template. It is read again when somebody else changed it, such as an AI that
-//! fills it in.
+//! The draft of a template. It is kept by itself while somebody writes, and read again when
+//! somebody else changed it, such as an AI that fills it in.
+
+use std::time::Duration;
 
 use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     call,
     whatsapp::{ListOf, TemplateFound, TemplateOf, TemplateState},
 };
-use blank_whatsapp::Template;
-use gpui::Context;
+use blank_whatsapp::{Refusal, SaveTemplate, SavedTemplate, Template};
+use gpui::{App, Context, Task};
 
 use super::{TemplateForm, asking::ask, merge::merge};
 use crate::whatsapp::{TemplateKey, TemplateStart};
+
+/// How long after the last change a draft is kept.
+const PAUSE: Duration = Duration::from_millis(700);
 
 /// The template as the workspace has it.
 pub struct Draft {
     /// Its name and language there. `None` while it isn't there.
     pub key: Option<TemplateKey>,
     pub kept: Template,
+    /// It is kept after every change. What Meta has already is changed only when somebody
+    /// submits it, because Meta counts that.
+    by_itself: bool,
+    /// The wait before it is kept.
+    pause: Option<Task<()>>,
+    /// Being kept. Gives the name it was kept under.
+    keeping: Option<Task<Option<TemplateKey>>>,
+    /// It was changed while it was being kept.
+    again: bool,
+    /// What was found wrong there the last time it was kept.
+    found_wrong: Vec<Refusal>,
+    /// A name that another template has.
+    taken: Option<TemplateKey>,
 }
 
 impl Draft {
     /// A draft that is nowhere yet.
     pub fn new(kept: Template) -> Self {
-        Self { key: None, kept }
+        Self {
+            key: None,
+            kept,
+            by_itself: true,
+            pause: None,
+            keeping: None,
+            again: false,
+            found_wrong: Vec::new(),
+            taken: None,
+        }
+    }
+
+    /// The workspace has `kept` now, and found `wrong` in it.
+    pub fn saved(&mut self, key: TemplateKey, kept: Template, wrong: Vec<Refusal>) {
+        self.key = Some(key);
+        self.kept = kept;
+        self.found_wrong = wrong;
+    }
+
+    /// Whether another template has the name and the language of this one.
+    pub fn is_taken(&self, template: &Template) -> bool {
+        self.taken.as_ref() == Some(&key_of(template))
+    }
+
+    /// What only the workspace could know about `template`: that its name isn't free, or that
+    /// another one says the same.
+    pub fn found_wrong(&self, template: &Template) -> impl Iterator<Item = &Refusal> {
+        let kept = &self.kept;
+        let same_name = key_of(kept) == key_of(template);
+        let same_words = (&kept.body, &kept.footer) == (&template.body, &template.footer);
+        let found = self.found_wrong.iter();
+        found.filter(move |refusal| match refusal.at.as_deref() {
+            Some("name") => same_name,
+            Some("body") => same_name && same_words,
+            _ => false,
+        })
+    }
+}
+
+/// What came of keeping a draft.
+enum Kept {
+    Saved(Box<SavedTemplate>),
+    /// Another template is called that.
+    Taken,
+    Failed,
+}
+
+/// What a template is known by.
+pub fn key_of(template: &Template) -> TemplateKey {
+    TemplateKey {
+        name: template.name.clone(),
+        language: template.language.clone(),
     }
 }
 
@@ -80,13 +149,15 @@ impl TemplateForm {
     fn read_draft(&mut self, key: TemplateKey, cx: &mut Context<Self>) {
         let asked = template_of(&key);
         ask::<call::WhatsAppTemplate, _>(&self.frame, asked, cx, |this, found, cx| {
-            if let Some(found) = found {
+            let busy = this.draft.keeping.is_some();
+            if let Some(found) = found.filter(|_| !busy) {
                 this.take(key, found, cx);
             }
         });
     }
 
     fn take(&mut self, key: TemplateKey, found: TemplateFound, cx: &mut Context<Self>) {
+        self.draft.by_itself = found.state == TemplateState::Draft;
         self.active = found.state == TemplateState::Active;
         let begun = self.draft.key.is_none() && self.draft.kept != self.finished();
         if begun && self.start == TemplateStart::New {
@@ -115,6 +186,119 @@ impl TemplateForm {
             Some(key) => self.read_draft(key, cx),
             None if self.start == TemplateStart::New => self.find_left(cx),
             None => {}
+        }
+    }
+
+    /// Keeps the draft once nothing was changed for a moment.
+    pub(super) fn keep_soon(&mut self, cx: &mut Context<Self>) {
+        if !self.draft.by_itself {
+            return;
+        }
+        self.draft.pause = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            this.update(cx, |this, cx| this.keep(cx)).ok();
+        }));
+    }
+
+    /// Keeps the draft now, when it has a name that is free.
+    fn keep(&mut self, cx: &mut Context<Self>) {
+        if self.draft.keeping.is_some() {
+            self.draft.again = true;
+            return;
+        }
+        let Some((template, save)) = self.to_keep() else {
+            return;
+        };
+        let key = key_of(&template);
+        let Some(kept) = self.keep_as(&key, save, cx) else {
+            return;
+        };
+        self.draft.keeping = Some(cx.spawn(async move |this, cx| {
+            let kept = kept.await;
+            let saved = matches!(kept, Kept::Saved(_)).then(|| key.clone());
+            this.update(cx, |this, cx| this.kept(key, template, kept, cx))
+                .ok();
+            saved
+        }));
+    }
+
+    /// Saves the draft under `key`, unless another template is called that.
+    fn keep_as(&self, key: &TemplateKey, save: SaveTemplate, cx: &App) -> Option<Task<Kept>> {
+        let store = self.frame.store()?.clone();
+        let other = self.draft.key.as_ref() != Some(key);
+        let asked = template_of(key);
+        Some(cx.spawn(async move |cx| {
+            if other {
+                let found = cx.update(|cx| {
+                    let store = store.read(cx);
+                    store.whatsapp_ask::<call::WhatsAppTemplate>(asked, cx)
+                });
+                match found {
+                    Some(found) => match found.await {
+                        Ok(None) => {}
+                        Ok(Some(_)) => return Kept::Taken,
+                        Err(_) => return Kept::Failed,
+                    },
+                    None => return Kept::Failed,
+                }
+            }
+            let done = cx.update(|cx| store.read(cx).whatsapp_do::<SaveTemplate>(&save, cx));
+            let Some(done) = done else {
+                return Kept::Failed;
+            };
+            match done.await.ok().and_then(|done| done.gave) {
+                Some(saved) => Kept::Saved(Box::new(saved)),
+                None => Kept::Failed,
+            }
+        }))
+    }
+
+    /// What has to be kept, when something has to be and can be.
+    fn to_keep(&self) -> Option<(Template, SaveTemplate)> {
+        let template = self.to_send();
+        if !self.draft.by_itself || template.name.is_empty() || template == self.draft.kept {
+            return None;
+        }
+        Some((template.clone(), self.save_as(template)))
+    }
+
+    /// The function that saves `template` in place of the draft that is there.
+    fn save_as(&self, template: Template) -> SaveTemplate {
+        let was = self.draft.key.clone();
+        SaveTemplate {
+            was: was.map(|was| (was.name, was.language)),
+            ..SaveTemplate::from_form(template)
+        }
+    }
+
+    fn kept(&mut self, key: TemplateKey, sent: Template, kept: Kept, cx: &mut Context<Self>) {
+        self.draft.keeping = None;
+        self.draft.taken = None;
+        match kept {
+            Kept::Saved(saved) => {
+                self.draft.saved(key, sent, saved.mistakes);
+                self.take_over(saved.draft, cx);
+            }
+            Kept::Taken => self.draft.taken = Some(key),
+            Kept::Failed => {}
+        }
+        self.check();
+        cx.notify();
+        if std::mem::take(&mut self.draft.again) {
+            self.keep(cx);
+        }
+    }
+
+    /// Nobody looks at the form any more: what was changed last is kept too.
+    pub(super) fn left(&mut self, cx: &mut App) {
+        if self.draft.pause.is_none() {
+            return;
+        }
+        let Some((template, save)) = self.to_keep() else {
+            return;
+        };
+        if let Some(kept) = self.keep_as(&key_of(&template), save, cx) {
+            kept.detach();
         }
     }
 }

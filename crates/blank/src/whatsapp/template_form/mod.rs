@@ -25,7 +25,7 @@ use blank_protocol::whatsapp::{Part, WhatsAppNews};
 use blank_theme::ActiveTheme;
 use blank_ui::Segmented;
 use blank_whatsapp::{
-    Category, Fix, Header, Template,
+    Category, Fix, Header, Refusal, Template,
     rules::template::{Known, check, fix, settle},
 };
 use gpui::{
@@ -72,6 +72,7 @@ pub struct TemplateForm {
     changes_open: bool,
     /// Where the press was that closed the list of changes.
     changes_closed: Option<Point<Pixels>>,
+    _left: Subscription,
 }
 
 impl TemplateForm {
@@ -97,6 +98,7 @@ impl TemplateForm {
             samples: None,
             changes_open: false,
             changes_closed: None,
+            _left: cx.on_release(Self::left),
         };
         this.check();
         this.read_business(cx);
@@ -106,20 +108,40 @@ impl TemplateForm {
         this
     }
 
-    /// Somebody changed the template: looks again at what is wrong.
+    /// Somebody changed the template: looks again at what is wrong, and keeps the draft.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.check();
+        self.keep_soon(cx);
         cx.notify();
     }
 
-    /// Looks at what is wrong.
+    /// Looks at what is wrong: by the rules, and by what the workspace said.
     fn check(&mut self) {
         let known = Known {
+            name_taken: self.draft.is_taken(&self.template),
             flows: self.beside.flows.as_deref(),
             country: &self.beside.country,
             ..Known::default()
         };
-        self.mistakes.set(check(&self.template, &known));
+        let mut wrong = check(&self.template, &known);
+        for found in self.draft.found_wrong(&self.template) {
+            if wrong.iter().any(|known| known.why == found.why) {
+                continue;
+            }
+            let after = wrong.iter().rposition(|known| known.at == found.at);
+            let start = if found.at.as_deref() == Some("name") {
+                0
+            } else {
+                let above = ["name", "header"];
+                let is_above = |known: &Refusal| {
+                    let at = known.at.as_deref().unwrap_or_default();
+                    above.iter().any(|start| at.starts_with(start))
+                };
+                wrong.iter().take_while(|known| is_above(known)).count()
+            };
+            wrong.insert(after.map_or(start, |after| after + 1), found.clone());
+        }
+        self.mistakes.set(wrong);
     }
 
     /// Puts one mistake right for the person.
@@ -136,6 +158,11 @@ impl TemplateForm {
         }
         settle(&mut template);
         template
+    }
+
+    /// The template as the workspace can keep it.
+    fn to_send(&self) -> Template {
+        self.finished()
     }
 
     fn phone(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
