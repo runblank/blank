@@ -70,7 +70,8 @@ impl TemplateChooser {
             }
         }
         if self.total == Some(0) {
-            let words = div().p(px(26.0)).text_color(colors.soft);
+            let words = div().p(px(26.0)).line_height(px(20.0));
+            let words = words.text_color(colors.soft);
             lines.push(words.child("Nothing found.").into_any_element());
         }
         div()

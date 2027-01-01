@@ -297,6 +297,7 @@ impl Render for Table {
                     div()
                         .p(px(26.0))
                         .text_body()
+                        .line_height(px(20.0))
                         .text_color(colors.soft)
                         .child(words),
                 )
