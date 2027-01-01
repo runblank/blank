@@ -61,6 +61,12 @@ impl TemplateForm {
             window,
             cx,
         );
+        let offers = self.beside.offers.as_ref();
+        let accepted = offers.is_some_and(|offers| offers.terms_accepted_at.is_some());
+        let by_meta = match self.template.category {
+            Category::Marketing if accepted => self.by_meta(cx),
+            _ => Vec::new(),
+        };
         let kind = self.kind_field(window, cx);
         for list in [&language, &kind] {
             list.update(cx, |list, cx| list.set_disabled(old, cx));
@@ -74,6 +80,7 @@ impl TemplateForm {
                 FormCell::new("Stop trying to deliver after")
                     .child(self.delivery_field(window, cx)),
             )
+            .children(by_meta)
     }
 
     fn category_field(&mut self, cx: &mut Context<Self>) -> Entity<Segmented> {

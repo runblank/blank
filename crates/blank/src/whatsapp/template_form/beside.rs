@@ -1,10 +1,10 @@
-//! What the form has to know beside the template: whose phone shows it, and which flows
-//! there are.
+//! What the form has to know beside the template: whose phone shows it, which flows there are,
+//! and what Meta may do with offers.
 
 use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Account, ByName, ListOf, MOST_ROWS},
+    whatsapp::{Account, ByName, ListOf, MOST_ROWS, Offers},
 };
 use blank_whatsapp::rules::address::COUNTRIES;
 use gpui::Context;
@@ -19,6 +19,7 @@ pub struct Beside {
     pub country: String,
     /// The names of all published flows. Missing until they were read.
     pub flows: Option<Vec<String>>,
+    pub offers: Option<Offers>,
 }
 
 impl TemplateForm {
@@ -30,6 +31,13 @@ impl TemplateForm {
                 this.check();
                 cx.notify();
             }
+        });
+    }
+
+    pub(super) fn read_offers(&mut self, cx: &mut Context<Self>) {
+        ask::<call::WhatsAppOffers, _>(&self.frame, Nothing {}, cx, |this, offers, cx| {
+            this.beside.offers = Some(offers);
+            cx.notify();
         });
     }
 

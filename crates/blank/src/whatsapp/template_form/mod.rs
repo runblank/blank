@@ -6,6 +6,7 @@ mod beside;
 mod button_kinds;
 mod button_row;
 mod buttons;
+mod by_meta;
 mod choice_box;
 mod fields;
 pub mod library;
@@ -26,7 +27,8 @@ use blank_whatsapp::{
     rules::template::{Known, check, fix, settle},
 };
 use gpui::{
-    App, Context, Div, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px,
+    App, Context, Div, Entity, IntoElement, Pixels, Point, Render, Subscription, Window, div,
+    prelude::*, px,
 };
 
 use self::{
@@ -61,6 +63,9 @@ pub struct TemplateForm {
     menus: HashMap<String, (Entity<Menu>, Subscription)>,
     category: Option<(Entity<Segmented>, Subscription)>,
     samples: Option<(Entity<ValueFields>, Subscription)>,
+    changes_open: bool,
+    /// Where the press was that closed the list of changes.
+    changes_closed: Option<Point<Pixels>>,
 }
 
 impl TemplateForm {
@@ -82,9 +87,12 @@ impl TemplateForm {
             menus: HashMap::new(),
             category: None,
             samples: None,
+            changes_open: false,
+            changes_closed: None,
         };
         this.check();
         this.read_business(cx);
+        this.read_offers(cx);
         this.read_flows(cx);
         this
     }
@@ -154,6 +162,7 @@ impl PlaceView for TemplateForm {
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
         for part in &news.parts {
             match part {
+                Part::Offers => self.read_offers(cx),
                 Part::Flows => self.read_flows(cx),
                 Part::Number => self.read_business(cx),
                 _ => {}
@@ -170,7 +179,7 @@ impl PlaceView for TemplateForm {
             menu.update(cx, |menu, cx| menu.close(cx));
             return true;
         }
-        false
+        std::mem::take(&mut self.changes_open)
     }
 }
 
