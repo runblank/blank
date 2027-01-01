@@ -58,13 +58,20 @@ where
     })
 }
 
-/// Saves a template and sends it to Meta. Gives it back with what is wrong when the workspace
-/// found something that Meta would refuse.
+/// What became of a template that was to go to Meta.
+pub enum Submitted {
+    Sent,
+    /// It is only a draft in the workspace so far, because of its own mistakes or because of
+    /// what stood in the way.
+    Kept(Box<SavedTemplate>, Vec<Refusal>),
+}
+
+/// Saves a template and sends it to Meta.
 pub async fn save_and_submit(
     store: &Entity<Store>,
     save: SaveTemplate,
     cx: &mut AsyncApp,
-) -> Result<Option<SavedTemplate>, Vec<Refusal>> {
+) -> Result<Submitted, Vec<Refusal>> {
     let submit = SubmitTemplate {
         name: save.name.clone(),
         language: save.language.clone(),
@@ -72,10 +79,13 @@ pub async fn save_and_submit(
     let saved = store.update(cx, |store, cx| run::<SaveTemplate>(store, &save, cx));
     let saved = saved.await?;
     if stops(&saved.mistakes) {
-        return Ok(Some(saved));
+        return Ok(Submitted::Kept(Box::new(saved), Vec::new()));
     }
     let sent = store.update(cx, |store, cx| run::<SubmitTemplate>(store, &submit, cx));
-    sent.await.map(|_| None)
+    Ok(match sent.await {
+        Ok(_) => Submitted::Sent,
+        Err(refused) => Submitted::Kept(Box::new(saved), refused),
+    })
 }
 
 impl TemplateForm {
@@ -109,15 +119,26 @@ impl TemplateForm {
             this.update_in(cx, |this, window, cx| {
                 this.submitting = None;
                 match submitted {
-                    Ok(None) => this.frame.open(Place::Template { template: key }, cx),
-                    Ok(Some(saved)) => this.sent_back(template, saved, window, cx),
-                    Err(refused) => this.refused = refused,
+                    Ok(Submitted::Sent) => this.frame.open(Place::Template { template: key }, cx),
+                    Ok(Submitted::Kept(saved, refused)) => {
+                        this.say(refused);
+                        this.sent_back(template, *saved, window, cx);
+                    }
+                    Err(refused) => this.say(refused),
                 }
                 cx.notify();
             })
             .ok();
         }));
         cx.notify();
+    }
+
+    /// Says over the fields what stood in the way, and brings that into sight.
+    fn say(&mut self, refused: Vec<Refusal>) {
+        if !refused.is_empty() {
+            self.scroll.set_offset(point(px(0.0), px(0.0)));
+        }
+        self.refused = refused;
     }
 
     /// The workspace found something the form could not know.
