@@ -23,6 +23,7 @@ mod money;
 mod news;
 mod offers;
 mod parts;
+mod payments;
 mod prices;
 mod profile;
 mod qr;
@@ -69,6 +70,7 @@ pub use offers::{
     price_country,
 };
 pub use parts::{AskedFor, CallAnswer, Card, Contact, ListOption, ListSection, Location, Reaction};
+pub use payments::{PaymentAtMeta, PaymentTold, RefundAtMeta, TriedToPay, Went};
 pub use prices::{Charge, list_price};
 pub use profile::{ProfileAtMeta, business_categories};
 pub use qr::QrCode;
