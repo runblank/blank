@@ -6,6 +6,7 @@ pub mod greeting_form;
 pub mod link;
 pub mod link_form;
 pub mod new_chats;
+pub mod rows;
 
 use blank_ui::icons;
 use gpui::{AnyElement, Context, Empty, IntoElement, Render, Window};
