@@ -18,7 +18,7 @@ pub use bubble::{Bubble, Tick};
 pub use lines::{DayLine, NewsLine};
 pub use news::news_line;
 pub use row::{ChatRow, LastLine, ROW_HEIGHT};
-pub use said::{Around, Quoted, said};
+pub use said::{Around, OnPressed, Pressed, Quoted, said};
 
 /// All chats and the open one.
 pub struct ChatsView;
