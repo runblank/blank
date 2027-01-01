@@ -57,6 +57,16 @@ pub struct Group {
     pub approved: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_write_until: Option<i64>,
+    /// Meta hasn't answered yet what it was asked last, such as another name.
+    #[serde(default)]
+    pub waits: bool,
+    /// Why Meta didn't do it, in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// Meta still checks the template that carries the link. Until it is done, only who wrote
+    /// in the last 24 hours can get the link.
+    #[serde(default)]
+    pub link_in_review: bool,
     pub members: Vec<Member>,
     /// Who wants to join, the longest waiting first.
     pub asked: Vec<Member>,
@@ -72,6 +82,12 @@ pub struct Member {
     pub phone: Option<String>,
     /// When they joined or asked to.
     pub at: i64,
+    /// Meta hasn't answered yet what it was asked about them.
+    #[serde(default)]
+    pub waits: bool,
+    /// Why Meta didn't do it, in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// Asks for a part of the people who can get the link to a group.

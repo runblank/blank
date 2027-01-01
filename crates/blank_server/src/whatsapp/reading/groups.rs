@@ -8,6 +8,7 @@ use blank_protocol::{
         Group, GroupLine, GroupState, LinkPeopleOf, LinkPerson, ListOf, Listed, MOST_ROWS, Member,
     },
 };
+use blank_whatsapp::TAKES_GROUP;
 
 use super::{failed, file_at, find, listed};
 
@@ -75,6 +76,8 @@ async fn people(
         person: member.person,
         phone: member.phone,
         at: member.at,
+        waits: member.waits.is_some(),
+        why: member.why,
     }))
 }
 
@@ -86,6 +89,8 @@ pub(in crate::whatsapp) async fn one(db: &Database, id: String) -> Result<Option
     };
     let members = people(db, &id, "in", MOST_ROWS).await?;
     let asked = people(db, &id, "asked to join", MOST_ROWS).await?;
+    let link = db.whatsapp_template_taking(WhatsAppBy::Person, TAKES_GROUP);
+    let link = link.await.map_err(failed)?;
     Ok(Some(Group {
         line: line(&group, asked.total),
         about: group.about,
@@ -93,6 +98,10 @@ pub(in crate::whatsapp) async fn one(db: &Database, id: String) -> Result<Option
         link: group.link.filter(|_| group.state == "open"),
         approved: group.approves,
         can_write_until: group.can_write_until,
+        waits: group.request.is_some(),
+        why: group.why,
+        // One that Meta paused or rejected is not being checked any more.
+        link_in_review: link.is_none_or(|link| link.state == "in review"),
         members: members.rows,
         asked: asked.rows,
     }))
