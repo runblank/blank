@@ -11,7 +11,7 @@ use super::attempt::{Attempt, AttemptEvent, waiting_line};
 use super::number_name::NumberName;
 use super::steps::{steps_card, steps_failure, steps_list, steps_page, steps_words};
 use super::where_used::where_used;
-use crate::whatsapp::{Frame, PlaceView};
+use crate::whatsapp::{Frame, PlaceView, parts::written_phone};
 
 /// What happens when the number stays on the phone.
 const ON_PHONE: [&str; 4] = [
@@ -191,7 +191,7 @@ impl ConnectView {
                 let name = name.clone();
                 move |_, _, cx| name.update(cx, |name, cx| name.save(cx))
             });
-        let card = steps_card(connected.phone.clone(), cx)
+        let card = steps_card(written_phone(&connected.phone), cx)
             .child(label)
             .child(name)
             .child(div().flex().mt(px(16.0)).child(done));

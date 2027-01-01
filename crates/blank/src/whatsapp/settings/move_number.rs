@@ -9,7 +9,7 @@ use gpui::{
 
 use super::attempt::{Attempt, AttemptEvent, waiting_line};
 use super::steps::{steps_card, steps_failure, steps_list, steps_page};
-use crate::whatsapp::{Frame, PlaceView};
+use crate::whatsapp::{Frame, PlaceView, parts::written_phone};
 
 /// What to do on the phone before.
 const ON_THE_PHONE: [&str; 4] = [
@@ -74,7 +74,7 @@ impl MoveNumber {
             .and_then(|store| store.read(cx).whatsapp());
         standing
             .and_then(|now| now.numbers.iter().find(|one| one.name == self.number))
-            .map(|one| one.phone.clone().into())
+            .map(|one| written_phone(&one.phone).into())
             .unwrap_or_default()
     }
 }
