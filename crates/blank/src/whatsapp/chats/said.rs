@@ -163,7 +163,10 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
             pieces.extend(heading(header));
             pieces.push(words(text, cx));
             pieces.extend(small_words(small, cx));
-            let label = format!("{button}, {} options", options(sections));
+            let label = match options(sections) {
+                1 => format!("{button}, 1 option"),
+                options => format!("{button}, {options} options"),
+            };
             pieces.push(one_button(icons::LIST, label, cx));
         }
         Content::Link {
