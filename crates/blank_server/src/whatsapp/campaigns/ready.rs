@@ -1,0 +1,103 @@
+//! A campaign that is about to go out: everything it is sent with, who gets it, and what
+//! stands in its way.
+
+use std::collections::BTreeMap;
+
+use blank_db::{
+    WhatsAppAudiencePage, WhatsAppBegins, WhatsAppCampaign, WhatsAppNumber, WhatsAppTemplate,
+};
+use blank_whatsapp::{Refusal, refusals::campaigns::template_paused};
+
+use super::{
+    audience::{Asked, Reach},
+    kept::Gone,
+    values,
+};
+use crate::whatsapp::{
+    functions::{Work, broke},
+    reading,
+    send::{Stands, Stops},
+    templates::file,
+};
+
+/// What stops a campaign as a whole at the moment `stands` is about.
+pub(super) fn troubles(
+    stands: &Stands,
+    number: &WhatsAppNumber,
+    template: &WhatsAppTemplate,
+) -> Vec<(Stops, Refusal)> {
+    let mut found = stands.of_number(number);
+    let of_template = stands.of_template(template).into_iter();
+    found.extend(of_template.map(|(stops, why)| match stops {
+        Stops::TemplatePaused => (stops, template_paused(template.state_at, &stands.clock)),
+        _ => (stops, why),
+    }));
+    found
+}
+
+/// Meta's own name for what stops it, which the campaign keeps while it stands still.
+pub(super) fn called(stops: Stops) -> Option<&'static str> {
+    Some(match stops {
+        Stops::Locked => "WABA_DISABLED",
+        Stops::Stopped => "WABA_RESTRICTED",
+        Stops::NoMoney => "ACCOUNT_PREPAY_LIMIT_REACHED",
+        Stops::TemplatePaused => "TEMPLATE_PAUSED",
+        Stops::TemplateDisabled => "TEMPLATE_DISABLED",
+        Stops::Disconnected | Stops::TemplateNotActive | Stops::NoTerms => return None,
+    })
+}
+
+pub(super) struct Ready {
+    pub(super) asked: Asked,
+    pub(super) reach: Reach,
+    /// What stops it as a whole, and what is wrong with its values.
+    pub(super) troubles: Vec<(Stops, Refusal)>,
+    pub(super) wrong: Vec<Refusal>,
+    texts: BTreeMap<String, String>,
+    template: WhatsAppTemplate,
+}
+
+impl Ready {
+    /// Looks at a campaign that goes out at the moment `stands` is about.
+    pub(super) async fn look(
+        work: &Work,
+        stands: &Stands,
+        row: &WhatsAppCampaign,
+    ) -> Result<Result<Ready, Gone>, Vec<Refusal>> {
+        let (asked, template) = match Asked::of_row(&work.db, row).await.map_err(broke)? {
+            Ok(found) => found,
+            Err(gone) => return Ok(Err(gone)),
+        };
+        let page = WhatsAppAudiencePage::default();
+        let reach = asked.reach(&work.shared, &work.db, page).await;
+        let Some(reach) = reach.map_err(broke)? else {
+            return Ok(Err(Gone::List));
+        };
+        let last = reach.last_day(stands.now);
+        let (texts, wrong) = values::check(work, stands, &asked, last).await?;
+        Ok(Ok(Ready {
+            troubles: troubles(stands, &asked.number, &template),
+            asked,
+            reach,
+            wrong,
+            texts,
+            template,
+        }))
+    }
+
+    /// Lets it begin: whoever gets it is fixed from here on. It has to be scheduled. Gives
+    /// whether it began now and not before.
+    pub(super) async fn begin(self, work: &Work, campaign: &str) -> anyhow::Result<bool> {
+        // A template that was made somewhere else may not have its files here yet.
+        file::here(&work.shared, &work.db, &self.template).await?;
+        let begins = WhatsAppBegins {
+            campaign: campaign.to_string(),
+            audience: self.asked.of(),
+            columns: self.asked.columns(),
+            texts: self.texts,
+            days: self.reach.days,
+            cost: self.reach.cost.as_ref().map_or(0, reading::ten_thousandths),
+        };
+        Ok(work.db.begin_whatsapp_campaign(begins).await?.is_some())
+    }
+}
