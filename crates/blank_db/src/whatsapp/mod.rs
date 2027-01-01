@@ -28,6 +28,7 @@ mod people;
 mod selling;
 mod standing;
 mod template_copy;
+mod template_known;
 mod templates;
 mod uploads;
 
@@ -47,6 +48,7 @@ pub use numbers::{WhatsAppAccount, WhatsAppNumber};
 pub use people::WhatsAppPerson;
 pub use selling::{WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppProduct};
 pub use standing::WhatsAppCounts;
+pub use template_known::WhatsAppBeside;
 pub use templates::{WhatsAppTemplate, WhatsAppTemplateDay, WhatsAppTemplateGroup};
 
 /// Any JSON object, such as the settings of a number.

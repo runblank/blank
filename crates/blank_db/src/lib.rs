@@ -73,7 +73,7 @@ pub use views::{
     ListNarrow,
 };
 pub use whatsapp::{
-    Stored, StoredObject, WhatsAppAccount, WhatsAppBy, WhatsAppCall, WhatsAppCalls,
+    Stored, StoredObject, WhatsAppAccount, WhatsAppBeside, WhatsAppBy, WhatsAppCall, WhatsAppCalls,
     WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns, WhatsAppChat, WhatsAppChatLine,
     WhatsAppChats, WhatsAppCounts, WhatsAppEvent, WhatsAppFind, WhatsAppFirst, WhatsAppFlow,
     WhatsAppFlowAnswer, WhatsAppGroup, WhatsAppLine, WhatsAppLines, WhatsAppLink, WhatsAppLinks,
