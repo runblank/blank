@@ -250,3 +250,45 @@ fn selling(text: String, codes: &[String], business: &str) -> Content {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn kinds(text: &str, add: serde_json::Value) -> Vec<&'static str> {
+        let add = serde_json::from_value(add).unwrap();
+        let made = messages(text.to_string(), add, "Hillside");
+        let made = made.unwrap_or_default();
+        made.iter().map(|added| added.content.kind()).collect()
+    }
+
+    #[test]
+    fn what_an_agent_adds_becomes_messages() {
+        assert_eq!(kinds("Hi", json!(null)), ["text"]);
+        assert_eq!(
+            kinds("Hi", json!({ "files": ["/a/b.JPG", "/a/c.pdf"] })),
+            ["photo", "document"]
+        );
+        assert_eq!(
+            kinds("Hi", json!({ "sticker": "a.webp" })),
+            ["text", "sticker"]
+        );
+        assert_eq!(kinds("", json!({ "voice": "a.wav" })), ["voice"]);
+        assert_eq!(kinds("Hi", json!({ "products": ["all"] })), ["catalog"]);
+        assert_eq!(kinds("Hi", json!({ "products": ["A", "B"] })), ["products"]);
+        let two = json!({ "buttons": ["Yes"], "flow": "Visit" });
+        assert!(kinds("Hi", two).is_empty());
+    }
+
+    #[test]
+    fn a_mistake_is_named_where_the_agent_made_it() {
+        let add = json!({ "files": ["/a.jpg", "/b.mp4"] });
+        let add = serde_json::from_value(add).unwrap();
+        let made = messages(String::new(), Some(add), "").unwrap_or_default();
+        let at = |at: &str| made[1].at(Refusal::at(at, "no")).at;
+        assert_eq!(at("file").as_deref(), Some("add.files.1"));
+        assert_eq!(at("text").as_deref(), Some("text"));
+    }
+}
