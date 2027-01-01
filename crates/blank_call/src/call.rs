@@ -26,6 +26,9 @@ use crate::{
 /// for 30 seconds WhatsApp hangs up.
 const QUIET: Duration = Duration::from_millis(100);
 
+/// How long to wait before a microphone that went away is looked for again.
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
+
 /// What a call tells. It comes from other threads, so hand it over and return.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -45,7 +48,8 @@ pub enum Event {
 pub enum Problem {
     /// The person or the computer doesn't let Blank use the microphone.
     Refused,
-    /// There is no microphone.
+    /// There is no microphone. In a call the others are still heard, and a microphone that is
+    /// plugged in is used.
     NoMicrophone,
     /// There is no loudspeaker. One that is plugged in is used.
     NoLoudspeaker,
@@ -164,19 +168,42 @@ impl Shared {
         self.cleaner.plays(block);
     }
 
-    /// Listens to this person until the call is over.
+    /// Listens to this person until the call is over. A microphone that goes away is looked for
+    /// again.
     fn keep_listening(&self) {
         let Some(mut outgoing) = Outgoing::new() else {
             (self.tell)(Event::Problem(Some(Problem::NoMicrophone)));
             return;
         };
-        let (tell, told) = mpsc::channel();
-        let _mic = Mic::start_at(RATE, BLOCK, move |event| {
-            tell.send(event).ok();
-        });
-        let ready = || (self.tell)(Event::Ready);
-        if let Some(why) = self.listen(&told, &mut outgoing, ready) {
-            (self.tell)(Event::Problem(Some(why)));
+        let (mut ready, mut lost) = (false, false);
+        while !self.over.load(Ordering::Relaxed) {
+            let (tell, told) = mpsc::channel();
+            let mic = Mic::start_at(RATE, BLOCK, move |event| {
+                tell.send(event).ok();
+            });
+            let why = self.listen(&told, &mut outgoing, || {
+                if !ready {
+                    (self.tell)(Event::Ready);
+                } else if lost {
+                    self.no_microphone.store(false, Ordering::Relaxed);
+                    self.tell_what_is_missing();
+                }
+                (ready, lost) = (true, false);
+            });
+            drop(mic);
+            let Some(why) = why else {
+                return;
+            };
+            if !ready {
+                (self.tell)(Event::Problem(Some(why)));
+                return;
+            }
+            if !lost {
+                self.no_microphone.store(true, Ordering::Relaxed);
+                self.tell_what_is_missing();
+            }
+            lost = true;
+            self.wait(&mut outgoing);
         }
     }
 
@@ -232,6 +259,15 @@ impl Shared {
     fn send_silence(&self, outgoing: &mut Outgoing) {
         for _ in 0..2 {
             self.say(&[0.0; BLOCK], outgoing);
+        }
+    }
+
+    /// Waits until the microphone is looked for again.
+    fn wait(&self, outgoing: &mut Outgoing) {
+        let until = Instant::now() + LOOK_AGAIN;
+        while Instant::now() < until && !self.over.load(Ordering::Relaxed) {
+            self.send_silence(outgoing);
+            thread::sleep(QUIET);
         }
     }
 }
