@@ -19,6 +19,9 @@ use crate::whatsapp::functions::{Answer, Came, Step, Work, broke, nothing_stops}
 /// The longest text at the top of a message, which the name of the business stands in.
 const LONGEST_HEADER: usize = 60;
 
+/// Meta takes nothing else there.
+pub(super) const IN_A_GROUP: &str = "In a group you can only send text, files and templates.";
+
 pub(in crate::whatsapp) async fn send_message(
     work: &Work,
     with: SendMessage,
@@ -138,8 +141,7 @@ fn doesnt_fit(whom: &Whom, content: &Content) -> Option<Refusal> {
             | Content::Voice { .. }
     );
     if whom.chat.is_group && !everywhere {
-        let why = "In a group you can only send text, files and templates.";
-        return Some(Refusal::at("add", why));
+        return Some(Refusal::at("add", IN_A_GROUP));
     }
     let calls = matches!(content, Content::CallButton { .. });
     (calls && whom.number.on_phone).then(calls_on_the_phone)

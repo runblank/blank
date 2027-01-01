@@ -23,6 +23,7 @@ mod draft;
 mod group_link;
 mod maps;
 mod message;
+mod pay_to;
 mod people;
 mod person;
 mod products;

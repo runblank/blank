@@ -1,0 +1,76 @@
+//! Whether an order can be paid in a chat, and which payment account its money goes to.
+
+use blank_db::{WhatsAppBy, WhatsAppPayment, WhatsAppPaymentAccount};
+use blank_whatsapp::{
+    BY_UPI, Money, Refusal, payment_company,
+    refusals::selling,
+    rules::selling::{MOST_BY_UPI, above_upi, used_order},
+};
+
+use super::{message::IN_A_GROUP, whom::Whom};
+use crate::whatsapp::functions::{Work, broke};
+
+/// Meta takes payments only between Indian numbers, and only in the chat of one person.
+pub(super) fn cant_pay(whom: &Whom) -> Option<Refusal> {
+    if whom.chat.is_group {
+        return Some(Refusal::at("to", IN_A_GROUP));
+    }
+    let indian = |phone: &str| phone.starts_with("+91");
+    let both = indian(&whom.number.phone) && whom.chat.phone.as_deref().is_some_and(indian);
+    (!both).then(selling::only_indian_numbers)
+}
+
+/// Every order needs a number of its own. Others may have used this one where the person who
+/// asks can't see it.
+pub(super) async fn used(work: &Work, order: &str) -> Result<Option<Refusal>, Vec<Refusal>> {
+    let Some(db) = work.shared.database() else {
+        return Ok(None);
+    };
+    let known = db.whatsapp_row::<WhatsAppPayment>(WhatsAppBy::Blank, &[order]);
+    let known = known.await.map_err(broke)?;
+    Ok(known.map(|known| match known.state.as_str() {
+        "paid" => selling::paid(order),
+        _ => used_order(order),
+    }))
+}
+
+/// The name of the account the money goes to, which is the one that is named or the only one
+/// there is, and why it can't go there.
+pub(super) async fn pay_to(
+    work: &Work,
+    named: Option<&str>,
+    total: &Money,
+) -> Result<(String, Option<Refusal>), Vec<Refusal>> {
+    let all = work.db.whatsapp_payment_accounts().await.map_err(broke)?;
+    let all: Vec<WhatsAppPaymentAccount> = all.into_iter().map(|(account, _)| account).collect();
+    let works = |account: &&WhatsAppPaymentAccount| account.state == "active";
+    let found = match named {
+        Some(named) => all.iter().find(|one| one.name == named),
+        None => {
+            let active: Vec<_> = all.iter().filter(works).collect();
+            match active[..] {
+                [only] => Some(only),
+                [] => all.first(),
+                _ => None,
+            }
+        }
+    };
+    let Some(found) = found else {
+        let names: Vec<&str> = all.iter().map(|one| one.name.as_str()).collect();
+        let refused = match names.is_empty() {
+            true => selling::no_account(),
+            false => Refusal::at(
+                "through",
+                format!("through is one of {}.", names.join(", ")),
+            ),
+        };
+        return Ok((String::new(), Some(refused)));
+    };
+    let refused = if !works(&found) {
+        let company = payment_company(&found.through);
+        Some(selling::not_connected(&found.name, company))
+    } else {
+        (found.through == BY_UPI && total.amount > MOST_BY_UPI).then(above_upi)
+    };
+    Ok((found.name.clone(), refused))
+}

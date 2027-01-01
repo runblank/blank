@@ -2,18 +2,22 @@
 
 use std::collections::BTreeMap;
 
-use blank_db::{WhatsAppBy, WhatsAppPayment, WhatsAppPaymentAccount};
 use blank_whatsapp::{
     Found, Product, Refusal, SentSpecial, SentTemplate, Template,
     refusals::selling,
     rules::{
         place::{NOT_A_PLACE, Place, read_place},
-        selling::used_order,
         values::{self, Sending},
     },
 };
 
-use super::{maps, products, stands::Stands, whom::Whom};
+use super::{
+    maps,
+    pay_to::{cant_pay, pay_to, used},
+    products,
+    stands::Stands,
+    whom::Whom,
+};
 use crate::whatsapp::functions::{Work, broke};
 
 /// Puts the values in, once nothing is wrong with them.
@@ -90,29 +94,12 @@ async fn wrong_payment(
     let Some(SentSpecial::Payment(payment)) = &sent.special else {
         return Ok(Vec::new());
     };
-    let (by, mut wrong) = (WhatsAppBy::Person, Vec::new());
-    let account = work
-        .db
-        .whatsapp_row::<WhatsAppPaymentAccount>(by, &[&payment.through]);
-    match account.await.map_err(broke)? {
-        None => wrong.push(selling::no_account()),
-        Some(account) if account.state != "active" => {
-            wrong.push(selling::not_connected(&account.name, &account.through));
-        }
-        Some(_) => {}
-    }
-    let order = work
-        .db
-        .whatsapp_row::<WhatsAppPayment>(by, &[&payment.order]);
-    if order.await.map_err(broke)?.is_some() {
-        wrong.push(used_order(&payment.order));
-    }
-    let indian = |phone: &str| phone.starts_with("+91");
-    if !whom.chat.phone.as_deref().is_some_and(indian) {
-        wrong.push(selling::only_indian_numbers());
-    }
+    let (_, no_account) = pay_to(work, Some(&payment.through), &payment.total).await?;
+    let used = used(work, &payment.order).await?;
+    let wrong = [no_account, used, cant_pay(whom)];
     Ok(wrong
         .into_iter()
+        .flatten()
         .map(|wrong| Refusal {
             at: wrong.at.map(|at| format!("values.{at}")),
             ..wrong

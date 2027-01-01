@@ -8,7 +8,7 @@ use blank_whatsapp::{
 };
 use serde_json::json;
 
-use super::{put, stands::Stands, template::send_template, whom::Whom};
+use super::{message::IN_A_GROUP, put, stands::Stands, template::send_template, whom::Whom};
 use crate::whatsapp::{
     calls,
     files::wont_work,
@@ -27,8 +27,7 @@ pub(in crate::whatsapp) async fn ask_to_call(
     let (chat, clock) = (&whom.chat, &stands.clock);
     let mut found = stands.in_the_way(&whom);
     if chat.is_group {
-        let why = "In a group you can only send text, files and templates.";
-        found.push(Refusal::at("to", why));
+        found.push(Refusal::at("to", IN_A_GROUP));
     }
     let of_number = calls::in_the_way(&whom.number, clock);
     found.extend(of_number.filter(|why| !found.contains(why)));
