@@ -44,7 +44,7 @@ pub use insights::{Charged, Figures, FiguresOf, FreeReplies, Insights, InsightsO
 pub use links::{AdGreeting, LinkLine, Opens, SignupLink};
 pub use messages::{
     Line, Message, MessagePage, MessageState, MessagesOf, PaidAgain, PaymentNow, Place, Quoted,
-    Reason, RefundNow, RefundState, WhyNot,
+    Reason, RefundNow, RefundState, WebPage, WhyNot,
 };
 pub use news::{Part, WhatsAppNews};
 pub use numbers::{

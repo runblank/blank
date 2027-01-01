@@ -4,17 +4,18 @@ use std::collections::HashMap;
 
 use blank_db::{
     Database, WhatsAppBy, WhatsAppCall, WhatsAppChat, WhatsAppChatLine, WhatsAppLine,
-    WhatsAppMessage, WhatsAppNumber, WhatsAppPlace, WhatsAppRecord, WhatsAppRecordValue,
+    WhatsAppMessage, WhatsAppNumber, WhatsAppPage, WhatsAppPlace, WhatsAppRecord,
+    WhatsAppRecordValue,
 };
 use blank_protocol::{
     Failure,
     whatsapp::{
         Call, Chat, ChatLine, ChatOf, FromAd, LastLine, Line, ListOf, Listed, MayCall, Message,
         MessagePage, MessageState, MessagesOf, PaymentNow, PersonFound, Pinned, Place, Quoted,
-        Record, RecordValue,
+        Record, RecordValue, WebPage,
     },
 };
-use blank_whatsapp::{Charge, Content, Money, digits, rules::address::full_phone};
+use blank_whatsapp::{Charge, Content, FileRef, Money, digits, rules::address::full_phone};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -237,12 +238,18 @@ pub(in crate::whatsapp) async fn messages(
         true => Vec::new(),
         false => selling::payments_of(db, &asked.chat, asks).await?,
     };
+    let pages = pages(db, &part.lines).await?;
     let lines = part.lines.into_iter().map(|line| match line {
         WhatsAppLine::Message(message) => {
+            let page = message.page.as_ref().and_then(|address| {
+                let page = pages.iter().find(|page| page.address == *address);
+                page.cloned().filter(|_| message.deleted_at.is_none())
+            });
             let asks = |(of, _): &&(String, PaymentNow)| *of == message.id;
             let payment = payments.iter().find(asks).map(|(_, now)| now.clone());
             Line::Message(Box::new(Message {
                 payment,
+                page,
                 ..written(*message, &part.answered)
             }))
         }
@@ -253,6 +260,29 @@ pub(in crate::whatsapp) async fn messages(
         more_before: part.more_before,
         more_after: part.more_after,
     })
+}
+
+/// The web pages whose cards stand under these lines.
+async fn pages(db: &Database, lines: &[WhatsAppLine]) -> Result<Vec<WebPage>, Failure> {
+    let of = |line: &WhatsAppLine| match line {
+        WhatsAppLine::Message(message) => message.page.clone(),
+        WhatsAppLine::Call(_) => None,
+    };
+    let addresses: Vec<String> = lines.iter().filter_map(of).collect();
+    if addresses.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pages = db.whatsapp_pages(addresses).await.map_err(failed)?;
+    let page = |page: WhatsAppPage| WebPage {
+        address: page.address,
+        title: page.title,
+        text: page.text,
+        picture: page.picture.map(|path| FileRef {
+            path: Some(path),
+            ..FileRef::default()
+        }),
+    };
+    Ok(pages.into_iter().map(page).collect())
 }
 
 fn in_chat(call: WhatsAppCall, chat: Option<&WhatsAppChat>) -> Call {
@@ -298,6 +328,7 @@ fn written(message: WhatsAppMessage, answered: &HashMap<String, WhatsAppMessage>
         read_by,
         delivered_to,
         payment: None,
+        page: None,
         id: message.id,
         from_customer: message.from_customer,
         by: message.sent_by,

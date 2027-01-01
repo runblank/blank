@@ -1,6 +1,6 @@
 //! What was written in a chat, with the calls in between.
 
-use blank_whatsapp::{Content, Money, OrderState, Reaction};
+use blank_whatsapp::{Content, FileRef, Money, OrderState, Reaction};
 use serde::{Deserialize, Serialize};
 
 use super::{Call, PaymentState};
@@ -100,6 +100,21 @@ pub struct Message {
     /// How the payment it asks for stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payment: Option<PaymentNow>,
+    /// The web page behind its first link, as the customer's phone shows it. Only under what the
+    /// business sent from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<WebPage>,
+}
+
+/// What a web page says of itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebPage {
+    pub address: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<FileRef>,
 }
 
 /// How far a message to a customer got.
