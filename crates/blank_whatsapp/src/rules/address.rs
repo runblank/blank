@@ -86,6 +86,8 @@ fn leads_to_whatsapp(address: &str) -> bool {
 /// A country whose phone numbers Blank can tell apart from a mistyped one.
 pub struct Country {
     pub name: &'static str,
+    /// As Meta writes it in an account.
+    short: &'static str,
     /// The calling code, without the plus.
     pub code: &'static str,
     wrong: &'static str,
@@ -95,30 +97,41 @@ pub struct Country {
 pub const COUNTRIES: [Country; 5] = [
     Country {
         name: "India",
+        short: "IN",
         code: "91",
         wrong: "An Indian number has 10 digits.",
     },
     Country {
         name: "UAE",
+        short: "AE",
         code: "971",
         wrong: "A UAE number has 8 or 9 digits.",
     },
     Country {
         name: "UK",
+        short: "GB",
         code: "44",
         wrong: "A UK number has 10 digits after +44.",
     },
     Country {
         name: "US",
+        short: "US",
         code: "1",
         wrong: "A US number has 10 digits.",
     },
     Country {
         name: "Singapore",
+        short: "SG",
         code: "65",
         wrong: "A Singapore number has 8 digits.",
     },
 ];
+
+/// The calling code of the country that Meta writes in an account, such as 91 for `IN`.
+pub fn calling_code(short: &str) -> Option<&'static str> {
+    let country = COUNTRIES.iter().find(|country| country.short == short)?;
+    Some(country.code)
+}
 
 impl Country {
     fn takes(&self, digits: &str) -> bool {

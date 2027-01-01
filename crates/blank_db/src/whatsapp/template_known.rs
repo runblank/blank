@@ -78,6 +78,24 @@ impl Database {
         })
     }
 
+    /// The names of the flows that a button can open.
+    pub fn whatsapp_published_flows(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<Vec<String>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                sqlx::query_scalar(
+                    "SELECT name FROM whatsapp.flows WHERE state = 'published' ORDER BY name",
+                )
+                .fetch_all(&mut *conn)
+                .await
+                .context("read the published flows")
+            })
+            .await
+        })
+    }
+
     /// The campaigns that are still to go out with a template, in one language or in any.
     pub fn whatsapp_campaigns_to_come(
         &self,

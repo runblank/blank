@@ -59,4 +59,15 @@ impl Header {
             Header::None | Header::Text { .. } | Header::Location { .. } => None,
         }
     }
+
+    /// The same file, to put another in its place.
+    pub fn file_mut(&mut self) -> Option<&mut FileRef> {
+        match self {
+            Header::Image { file }
+            | Header::Video { file }
+            | Header::Gif { file }
+            | Header::Document { file } => file.as_mut(),
+            Header::None | Header::Text { .. } | Header::Location { .. } => None,
+        }
+    }
 }
