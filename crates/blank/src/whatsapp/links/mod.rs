@@ -203,7 +203,7 @@ impl PlaceView for LinksView {
         match self.part {
             LinksPart::Links => Some(lists.links.focus_handle(cx)),
             LinksPart::Greetings => Some(lists.greetings.focus_handle(cx)),
-            LinksPart::SignUps => None,
+            LinksPart::SignUps => Some(lists.sign_ups.focus_handle(cx)),
         }
     }
 }
