@@ -5,14 +5,12 @@ use blank_protocol::whatsapp::{
 };
 use blank_whatsapp::{
     CALL_LANGUAGES, Clock, FileRef, GREETINGS, RecordedAs, Refusal, SetCalls, SetRecording,
-    SetVoicemail, Weekday, call_language, country_code, greeting, rules::numbers::RINGS_FOR,
+    SetVoicemail, Weekday, call_language, country_code, greeting, refusals::one_of,
+    rules::numbers::RINGS_FOR,
 };
 
 use super::moment;
-use crate::whatsapp::{
-    files,
-    functions::{By, Work},
-};
+use crate::whatsapp::functions::{By, Work};
 
 /// The settings as they will be. What is missing in the change stays as it is.
 pub(super) fn merged(
@@ -42,8 +40,7 @@ pub(super) fn merged(
             let at = format!("special_days.{place}.day");
             let day = clock.read(&special.day).map(|at| clock.day(at));
             let Some(day) = day.filter(|day| *day == special.day.trim()) else {
-                let why = format!("There is no day {}.", special.day);
-                wrong.push(Refusal::at(at, why).next("a day like 2027-01-14"));
+                wrong.push(Refusal::at(at, "Choose a date.").next("a day like 2027-01-14"));
                 continue;
             };
             if day < today {
@@ -86,10 +83,9 @@ fn button_for(who: &str) -> Result<ButtonFor, Refusal> {
         "nobody" => ButtonFor::Nobody,
         _ => {
             let code = |named: &str| {
-                let why = format!("There is no country {}.", named.trim());
-                let why = Refusal::at("button_for", why);
                 let code = country_code(named).map(str::to_string);
-                code.ok_or_else(|| why.next("everyone, nobody, or countries by name"))
+                let offered = ["everyone", "nobody", "countries by name"];
+                code.ok_or_else(|| one_of("button_for", offered))
             };
             let named = who.split(',').filter(|named| !named.trim().is_empty());
             let mut codes = named.map(code).collect::<Result<Vec<_>, _>>()?;
@@ -140,9 +136,7 @@ fn voicemail(known: Option<Voicemail>, set: &SetVoicemail, wrong: &mut Vec<Refus
     }
     if let Some(after) = set.after_seconds {
         if !RINGS_FOR.contains(&after) {
-            let all = RINGS_FOR.map(|seconds| seconds.to_string()).join(", ");
-            let why = files::wont_work("voicemail.after_seconds", &format!("{after} seconds"));
-            wrong.push(why.next(format!("one of: {all}")));
+            wrong.push(one_of("voicemail.after_seconds", RINGS_FOR));
         }
         now.after_seconds = after;
     }
@@ -173,9 +167,7 @@ fn language(named: &Option<String>, at: &str, wrong: &mut Vec<Refusal>) -> Optio
     let named = named.as_deref()?;
     let known = call_language(named);
     if known.is_none() {
-        let all = CALL_LANGUAGES.map(|(name, _)| name).join(", ");
-        let why = format!("There is no language {named}.");
-        wrong.push(Refusal::at(at, why).next(format!("one of: {all}")));
+        wrong.push(one_of(at, CALL_LANGUAGES.map(|(name, _)| name)));
     }
     known.map(|(name, _)| name.to_string())
 }

@@ -8,7 +8,7 @@ use super::{
     RINGING, ask,
     at_meta::recorded,
     moment,
-    settings::{TRUSTED_FROM, known},
+    settings::{TRUSTED_FROM, field, known},
     step::not_on_a_call,
     told,
 };
@@ -21,6 +21,9 @@ use crate::whatsapp::{
 
 /// Meta doesn't know of a permission to call them.
 const NOT_ALLOWED_TO_CALL: i64 = 138_006;
+
+/// The number takes and makes no calls.
+const TURNED_OFF: i64 = 138_000;
 
 /// Calls the person of a chat with the offer of this computer, and gives the call's id. Meta
 /// decides whether they may be called.
@@ -63,10 +66,17 @@ pub(super) async fn make(work: &Work, chat: &str, sound: String) -> Result<Strin
     let meta_id = match connect(work, &number, with.into()).await {
         Ok(meta_id) => meta_id,
         Err(no) => {
-            if matches!(&no, MetaError::No(no) if no.number == NOT_ALLOWED_TO_CALL) {
-                may_not_call(work, &chat).await?;
-            }
-            return Err(vec![no.refusal()]);
+            let why = match &no {
+                MetaError::No(no) if no.number == NOT_ALLOWED_TO_CALL => {
+                    may_not_call(work, &chat).await?;
+                    chats::calls_not_allowed()
+                }
+                MetaError::No(no) if no.number == TURNED_OFF => {
+                    chats::calls_turned_off(&number.name)
+                }
+                _ => no.refusal(),
+            };
+            return Err(vec![why]);
         }
     };
     let row = WhatsAppCall {
@@ -103,6 +113,9 @@ pub(in crate::whatsapp) fn in_the_way(number: &WhatsAppNumber, clock: &Clock) ->
     }
     if let Some(most) = number.people_a_day.filter(|most| *most < TRUSTED_FROM) {
         return Some(chats::no_calls_yet(most.try_into().unwrap_or_default()));
+    }
+    if field(&number.calls, "on") == Some(false) {
+        return Some(chats::calls_turned_off(name));
     }
     let until = number.calls_stopped_until.filter(|until| *until > moment());
     until.map(|until| chats::calls_stopped(name, until, clock))

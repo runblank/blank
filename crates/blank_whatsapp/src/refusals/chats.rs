@@ -95,15 +95,39 @@ pub fn calls_on_the_phone() -> Refusal {
     Refusal::new("Calls ring on the phone.").next("tell the person to call from the phone")
 }
 
-/// They were asked a short time ago whether the business may call, and can have said no.
-pub fn asked_to_call(at: i64, again_at: i64, answered: bool, clock: &Clock) -> Refusal {
+/// What they said when they were asked whether the business may call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaidToCalls {
+    Nothing,
+    Yes,
+    /// At this moment.
+    No(i64),
+}
+
+/// They were asked a short time ago whether the business may call.
+pub fn asked_to_call(at: i64, again_at: i64, said: SaidToCalls, clock: &Clock) -> Refusal {
     let again = format!("You can ask again on {}.", clock.date(again_at));
-    let at = clock.date_and_time(at);
-    Refusal::new(match answered {
-        true => again,
-        false => format!("You asked on {at} and they haven't answered yet. {again}"),
+    Refusal::new(match said {
+        SaidToCalls::Nothing => {
+            let at = clock.date_and_time(at);
+            format!("You asked on {at} and they haven't answered yet. {again}")
+        }
+        SaidToCalls::Yes => again,
+        SaidToCalls::No(at) => format!("They said no to calls on {}. {again}", clock.date(at)),
     })
     .next("send_message")
+}
+
+/// Meta lets a business call only who said that it may.
+pub fn calls_not_allowed() -> Refusal {
+    Refusal::new("They haven't allowed calls yet. Ask to call them first.").next("ask_to_call")
+}
+
+pub fn calls_turned_off(number: &str) -> Refusal {
+    Refusal::new(format!(
+        "Calls are turned off for {number}. Turn them on in Settings."
+    ))
+    .next("set_calls, if the owner wants calls")
 }
 
 /// The company's own phone system has the calls of this number.

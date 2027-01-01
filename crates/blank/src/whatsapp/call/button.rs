@@ -5,7 +5,10 @@ use blank_protocol::{
     whatsapp::{Chat, ChatOf, MayCall},
 };
 use blank_ui::{Button, icons};
-use blank_whatsapp::{Clock, refusals::chats::asked_to_call};
+use blank_whatsapp::{
+    Clock,
+    refusals::chats::{SaidToCalls, asked_to_call},
+};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, HighlightStyle, IntoElement,
     MouseDownEvent, Pixels, Point, Render, StyledText, Window, div, prelude::*, px,
@@ -201,7 +204,9 @@ fn next(frame: &Frame, whom: &Whom, cx: &App) -> Next {
         MayCall::Always => return Next::Call(chat.clone()),
         MayCall::Until { until } if until > now => return Next::Call(chat.clone()),
         MayCall::Asked { at, again_at } if again_at > now => {
-            return Next::Wait(asked_to_call(at, again_at, false, &Clock::of(None)).why);
+            return Next::Wait(
+                asked_to_call(at, again_at, SaidToCalls::Nothing, &Clock::of(None)).why,
+            );
         }
         MayCall::Until { .. } | MayCall::Asked { .. } | MayCall::No => {}
     }

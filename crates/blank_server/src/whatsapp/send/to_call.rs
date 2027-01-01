@@ -3,7 +3,7 @@
 use blank_db::WhatsAppBy;
 use blank_whatsapp::{
     AskToCall, CallAnswer, Content, Refusal, SendTemplate, Sent,
-    refusals::chats::{asked_to_call, only_a_template},
+    refusals::chats::{SaidToCalls, asked_to_call, only_a_template},
     rules::message::check,
 };
 use serde_json::json;
@@ -11,7 +11,6 @@ use serde_json::json;
 use super::{message::IN_A_GROUP, put, stands::Stands, template::send_template, whom::Whom};
 use crate::whatsapp::{
     calls,
-    files::wont_work,
     functions::{Answer, Came, Step, Work, broke, nothing_stops},
 };
 
@@ -33,8 +32,12 @@ pub(in crate::whatsapp) async fn ask_to_call(
     found.extend(of_number.filter(|why| !found.contains(why)));
     let asked = chat.asked_to_call_at.zip(calls::ask_again_at(chat));
     if let Some((at, again_at)) = asked.filter(|(_, again_at)| *again_at > stands.now) {
-        let answered = chat.call_answer_at.is_some_and(|said| said >= at);
-        found.push(asked_to_call(at, again_at, answered, clock));
+        let said = match chat.call_answer_at.filter(|said| *said >= at) {
+            None => SaidToCalls::Nothing,
+            Some(said) if chat.may_call_until.is_none() => SaidToCalls::No(said),
+            Some(_) => SaidToCalls::Yes,
+        };
+        found.push(asked_to_call(at, again_at, said, clock));
     }
     if let Some(template) = with.template {
         found.extend(wrong_template(work, &template).await?);
@@ -92,7 +95,7 @@ async fn wrong_template(work: &Work, name: &str) -> Result<Option<Refusal>, Vec<
     let found = found.await.map_err(broke)?;
     let wrong = !found.is_empty() && !found.iter().any(calls::carries_question);
     Ok(wrong.then(|| {
-        wont_work("template", name)
-            .next("an active template with the button Calling permissions request")
+        let why = "Choose a template with the button Calling permissions request.";
+        Refusal::at("template", why).next("an active one with that button")
     }))
 }
