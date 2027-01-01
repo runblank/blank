@@ -9,6 +9,7 @@ use crate::{Contact, Content, FileRef, Location};
 
 mod interactive;
 mod selling;
+mod template;
 
 /// What Meta knows by ids of its own. Whoever sends a message looks up those it needs.
 #[derive(Clone, Default)]
