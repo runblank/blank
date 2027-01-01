@@ -1,8 +1,8 @@
 //! Asks Meta what it counted, day by day.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use blank_db::{WhatsAppCallDay, WhatsAppCostDay, WhatsAppDays};
+use blank_db::{WhatsAppCallDay, WhatsAppCostDay, WhatsAppDays, WhatsAppMessageDay};
 use jiff::Timestamp;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -11,6 +11,18 @@ use super::{DAY, Meta, MetaError};
 
 /// How many days of prices are asked for at once. Each has a row for every country and kind.
 const AT_ONCE: i64 = 60 * DAY;
+
+/// For how many countries the messages of one number are asked for at most.
+const MOST_COUNTRIES: usize = 40;
+
+/// What Meta calls the messages of each kind, in chats and in groups. It doesn't count both kinds
+/// of received ones at once.
+const KINDS: [(&str, &str); 4] = [
+    ("template", "0,101"),
+    ("reply", "2,102"),
+    ("received", "100"),
+    ("received", "103"),
+];
 
 /// Who is asked about.
 pub(super) struct Asking<'a> {
@@ -158,6 +170,93 @@ impl Asking<'_> {
         }
         Ok(all)
     }
+
+    /// How many messages each number sent and received. Meta gives a country only when it is
+    /// asked for that one alone, so the likely ones are asked for until nothing is left over.
+    pub(super) async fn messages(
+        &self,
+        span: (i64, i64),
+        likely: &[String],
+    ) -> Result<Vec<WhatsAppMessageDay>, MetaError> {
+        let mut all: HashMap<_, (i64, i64)> = HashMap::new();
+        for (phone, number) in self.numbers {
+            for (kind, types) in KINDS {
+                let with = format!(
+                    ".granularity(DAY).phone_numbers([\"{phone}\"]).product_types([{types}])"
+                );
+                let (found, days) = self.days("analytics", span, &with).await?;
+                let mut left = counts(days);
+                let said = found["country_codes"].as_array().into_iter().flatten();
+                let mut countries: Vec<&str> = said.filter_map(Value::as_str).collect();
+                let likely = likely.iter().map(String::as_str);
+                let more: Vec<&str> = likely.filter(|one| !countries.contains(one)).collect();
+                countries.extend(more);
+                let mut add = |day: &str, country: &str, (sent, delivered): (i64, i64)| {
+                    let key = (day.to_string(), number, kind, country.to_string());
+                    let sum = all.entry(key).or_default();
+                    *sum = (sum.0 + sent, sum.1 + delivered);
+                };
+                for country in countries.into_iter().take(MOST_COUNTRIES) {
+                    if left.is_empty() {
+                        break;
+                    }
+                    let with = format!("{with}.country_codes([\"{country}\"])");
+                    let (_, days) = self.days("analytics", span, &with).await?;
+                    for (day, count) in counts(days) {
+                        add(&day, country, count);
+                        take(&mut left, &day, count);
+                    }
+                }
+                for (day, count) in &left {
+                    add(day, "", *count);
+                }
+            }
+        }
+        let days = all.into_iter().map(|(of, (sent, delivered))| {
+            let (day, number, kind, country) = of;
+            WhatsAppMessageDay {
+                day,
+                number: number.clone(),
+                kind: kind.to_string(),
+                country,
+                sent,
+                delivered,
+            }
+        });
+        Ok(days.collect())
+    }
+}
+
+/// How many were sent and delivered on each day that had any.
+fn counts(days: Vec<(String, Value)>) -> BTreeMap<String, (i64, i64)> {
+    let count = |said: &Value, name: &str| said[name].as_i64().unwrap_or_default();
+    let days = days.into_iter().map(|(day, said)| {
+        let counts = (count(&said, "sent"), count(&said, "delivered"));
+        (day, counts)
+    });
+    days.filter(|(_, counts)| *counts != (0, 0)).collect()
+}
+
+/// Takes the messages of one country off what is left of a day.
+fn take(left: &mut BTreeMap<String, (i64, i64)>, day: &str, (sent, delivered): (i64, i64)) {
+    if let Some(rest) = left.get_mut(day) {
+        *rest = ((rest.0 - sent).max(0), (rest.1 - delivered).max(0));
+        if *rest == (0, 0) {
+            left.remove(day);
+        }
+    }
+}
+
+/// The countries of these messages, the one with the most first.
+pub(super) fn by_volume(costs: &[WhatsAppCostDay]) -> Vec<String> {
+    let mut volume: HashMap<&str, i64> = HashMap::new();
+    for cost in costs.iter().filter(|cost| !cost.country.is_empty()) {
+        *volume.entry(&cost.country).or_default() += cost.messages;
+    }
+    let mut countries: Vec<_> = volume.into_iter().collect();
+    countries.sort_by_key(|(country, messages)| (-messages, *country));
+    let names = countries.into_iter().map(|(name, _)| name.to_string());
+    names.collect()
 }
 
 fn text(said: &Value, name: &str) -> Option<String> {

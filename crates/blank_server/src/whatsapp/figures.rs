@@ -130,11 +130,18 @@ async fn of_account(
         ((last - AGAIN).max(first), now)
     };
     let costs = asking.costs(since(|one| one.costs.as_ref())).await;
+    let countries = costs.as_deref().map(ask::by_volume).unwrap_or_default();
     let calls = asking.calls(since(|one| one.calls.as_ref())).await;
+    let span = since(|one| one.messages.as_ref());
+    let messages = asking.messages(span, &countries).await;
     let none = WhatsAppDays::default;
     let came = [
         ("costs", costs.map(|costs| WhatsAppDays { costs, ..none() })),
         ("calls", calls),
+        (
+            "messages",
+            messages.map(|messages| WhatsAppDays { messages, ..none() }),
+        ),
     ];
     let mut went_well = Ok(());
     for (what, came) in came {
