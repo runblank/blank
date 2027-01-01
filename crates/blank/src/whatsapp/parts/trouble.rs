@@ -15,6 +15,9 @@ use crate::{
 const REVIEW_PAGE: &str = "https://business.facebook.com/business-support-home/";
 const BILLING_PAGE: &str = "https://business.facebook.com/billing_hub/payment_settings/";
 
+/// Where Meta verifies a business.
+const SECURITY_PAGE: &str = "https://business.facebook.com/settings/security";
+
 /// What a person can do about it.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Help {
@@ -23,6 +26,7 @@ pub enum Help {
     ConnectAgain(String),
     AddCard,
     AddMoney,
+    Verify,
 }
 
 impl Help {
@@ -33,7 +37,15 @@ impl Help {
             Self::ConnectAgain(_) => "Connect again",
             Self::AddCard => "Add a card at Meta",
             Self::AddMoney => "Add money at Meta",
+            Self::Verify => "Verify with Meta",
         }
+    }
+
+    /// The button that opens it.
+    pub fn button(self, frame: &Frame) -> Button {
+        let frame = frame.clone();
+        let button = Button::new("trouble-help", self.name());
+        button.on_click(move |_, _, cx| self.open(&frame, cx))
     }
 
     /// Opens what helps: a page of Meta's in the browser, or the way to connect.
@@ -41,6 +53,7 @@ impl Help {
         match self {
             Self::Review => cx.open_url(REVIEW_PAGE),
             Self::AddCard | Self::AddMoney => cx.open_url(BILLING_PAGE),
+            Self::Verify => cx.open_url(SECURITY_PAGE),
             Self::ConnectAgain(number) => {
                 // Connecting belongs to Settings, and leads back there.
                 frame.open(Place::Numbers, cx);
@@ -155,9 +168,6 @@ impl Trouble {
 
     /// The notice that says it, with the button that helps.
     pub fn notice(self, frame: &Frame) -> Notice {
-        let frame = frame.clone();
-        let button = Button::new("trouble-help", self.help.name());
-        let help = self.help;
-        Notice::new(self.words).button(button.on_click(move |_, _, cx| help.open(&frame, cx)))
+        Notice::new(self.words).button(self.help.button(frame))
     }
 }
