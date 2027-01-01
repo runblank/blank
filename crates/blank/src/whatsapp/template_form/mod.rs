@@ -68,7 +68,8 @@ pub struct TemplateForm {
     start: TemplateStart,
     template: Template,
     draft: Draft,
-    /// A draft as it was before the form was opened to change it.
+    /// What it is again when the changes are thrown away: what Meta has, or the draft that the
+    /// form was opened with to change it.
     opened: Option<Template>,
     /// Meta has approved the template, so its category stays.
     active: bool,

@@ -266,7 +266,7 @@ impl TemplateForm {
     }
 }
 
-/// Saves a draft as it was before the form was opened.
+/// Saves a template as it was before it was changed here.
 async fn put_back(store: &Entity<Store>, now: TemplateKey, before: Template, cx: &mut AsyncApp) {
     let save = SaveTemplate {
         was: Some((now.name, now.language)),

@@ -22,9 +22,6 @@ pub struct Draft {
     /// Its name and language there. `None` while it isn't there.
     pub key: Option<TemplateKey>,
     pub kept: Template,
-    /// It is kept after every change. What Meta has already is changed only when somebody
-    /// submits it, because Meta counts that.
-    by_itself: bool,
     /// The wait before it is kept.
     pause: Option<Task<()>>,
     /// Being kept. Gives the name it was kept under.
@@ -43,7 +40,6 @@ impl Draft {
         Self {
             key: None,
             kept,
-            by_itself: true,
             pause: None,
             keeping: None,
             again: false,
@@ -189,18 +185,19 @@ impl TemplateForm {
     }
 
     fn take(&mut self, key: TemplateKey, found: TemplateFound, cx: &mut Context<Self>) {
-        self.draft.by_itself = found.state == TemplateState::Draft;
         self.active = found.state == TemplateState::Active;
         let begun = self.draft.key.is_none() && self.draft.kept != self.finished();
         if begun && self.start == TemplateStart::New {
             // Somebody began to write something of their own.
             return;
         }
-        if self.draft.key.is_none() && matches!(self.start, TemplateStart::Edit(_)) {
+        let at_meta = found.state != TemplateState::Draft;
+        let edits = matches!(self.start, TemplateStart::Edit(_));
+        if at_meta || (edits && self.draft.key.is_none()) {
             self.opened = Some(found.template.clone());
         }
         self.draft.key = Some(key);
-        self.take_over(found.template, cx);
+        self.take_over(found.draft.unwrap_or(found.template), cx);
     }
 
     /// The workspace says this now. What was changed here since then stays.
@@ -282,9 +279,6 @@ impl TemplateForm {
 
     /// Keeps the draft once nothing was changed for a moment.
     pub(super) fn keep_soon(&mut self, cx: &mut Context<Self>) {
-        if !self.draft.by_itself {
-            return;
-        }
         self.draft.pause = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
             this.update(cx, |this, cx| this.keep(cx)).ok();
@@ -356,7 +350,7 @@ impl TemplateForm {
     /// What has to be kept, when something has to be and can be.
     fn to_keep(&self) -> Option<(Template, SaveTemplate)> {
         let template = self.to_send();
-        if !self.draft.by_itself || template.name.is_empty() || template == self.draft.kept {
+        if template.name.is_empty() || template == self.draft.kept {
             return None;
         }
         Some((template.clone(), self.save_as(template)))
