@@ -23,7 +23,7 @@ use crate::{
     cloud_time::month_name,
     whatsapp::{
         Frame, InsightsPart, Place, PlaceView,
-        parts::{ask, day_read, figure_tile, when::written_day},
+        parts::{Notice, NoticeSign, ask, day_read, figure_tile, when::written_day},
     },
 };
 
@@ -206,6 +206,27 @@ impl InsightsView {
         let chart = chart.height(164.0);
         Some(div().flex_none().mt(px(10.0)).mb(px(18.0)).child(chart))
     }
+
+    /// What has to be known before the figures.
+    fn notices(&self, insights: &Insights, cx: &Context<Self>) -> Vec<Notice> {
+        let first_day = day_read(&insights.first_day);
+        let forgotten = first_day.is_some_and(|first_day| {
+            let choices = self.choices.as_ref();
+            choices.is_some_and(|(choices, _)| choices.read(cx).begins_before(first_day, cx))
+        });
+        let forgotten = forgotten.then(|| {
+            let day = written_day(&insights.first_day).replacen(' ', "\u{a0}", 1);
+            let words = format!("Meta keeps these numbers for 12 months, so they start on {day}.");
+            Notice::new(words).sign(NoticeSign::Clock)
+        });
+        let others_pay = insights.others_pay && self.part == InsightsPart::Cost;
+        let others_pay = others_pay.then(|| {
+            let words = "Somebody else pays Meta for this account, so the cost isn't known here.";
+            Notice::new(words).calm()
+        });
+        let all = forgotten.into_iter().chain(others_pay);
+        all.collect()
+    }
 }
 
 /// A month by its first day, such as `December 2026`.
@@ -223,6 +244,9 @@ impl Render for InsightsView {
             return page;
         };
         let is_cost = self.part == InsightsPart::Cost;
+        let notices = self.notices(insights, cx).into_iter();
+        let notices = notices.map(|notice| div().flex_none().mb(px(12.0)).child(notice));
+        let notices: Vec<Div> = notices.collect();
         let money = is_cost.then(|| money::left(insights.balance.as_ref(), &self.frame, cx));
         let rounds = (is_cost && !insights.others_pay).then(|| {
             div()
@@ -245,6 +269,7 @@ impl Render for InsightsView {
                 .px(px(26.0))
                 .pb(px(22.0))
                 .text_color(cx.theme().colors.ink)
+                .children(notices)
                 .children(money.flatten())
                 .children(tiles)
                 .children(self.chart(of, insights))

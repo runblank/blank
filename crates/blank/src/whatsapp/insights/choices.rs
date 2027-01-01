@@ -177,6 +177,14 @@ impl Choices {
             each: false,
         }
     }
+
+    /// Whether the days that are picked begin before the figures do, because Meta had forgotten
+    /// what was before.
+    pub(super) fn begins_before(&self, first_day: LocalDay, cx: &App) -> bool {
+        let kept = days_after(When::now().day(), 1 - KEPT);
+        let from = self.picked(cx).map(|days| days.from);
+        from.is_some_and(|from| from < first_day && from < kept)
+    }
 }
 
 fn last_30_days() -> SpanChoice {
