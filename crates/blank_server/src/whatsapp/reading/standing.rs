@@ -11,7 +11,7 @@ use blank_protocol::{
 };
 
 use super::{ahead, failed, numbers, whole};
-use crate::shared::Shared;
+use crate::{shared::Shared, whatsapp::account_news::PHONE_UNUSED};
 
 pub(in crate::whatsapp) async fn standing(
     shared: &Shared,
@@ -111,7 +111,7 @@ fn of_number(number: &WhatsAppNumber, problems: &mut Vec<Problem>) {
         problems.push(Problem::Disconnected {
             number: name(),
             at: number.state_at,
-            phone_unused: number.on_phone,
+            phone_unused: number.stopped_why.as_deref() == Some(PHONE_UNUSED),
         });
     }
     if let Some(until) = ahead(number.calls_stopped_until) {
