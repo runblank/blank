@@ -106,6 +106,7 @@ functions! {
     blank_whatsapp::AskToCall => super::send::ask_to_call,
     blank_whatsapp::AskPerson => super::ask_person::ask_person,
     blank_whatsapp::ChangeCampaign => super::campaigns::change_campaign,
+    blank_whatsapp::ChangeMembers => super::groups::change_members,
     blank_whatsapp::ChangePerson => super::send::change_person,
     blank_whatsapp::ChangeTemplate => super::templates::change::change_template,
     blank_whatsapp::CompareTemplates => super::templates::compare::compare_templates,

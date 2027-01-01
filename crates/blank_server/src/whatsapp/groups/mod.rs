@@ -23,9 +23,12 @@ use crate::shared::Shared;
 
 mod came;
 mod delete;
+mod members;
 
 pub(super) use came::came;
+use came::words;
 pub(super) use delete::delete_group;
+pub(super) use members::change_members;
 
 /// Meta's number for a group it doesn't know, or doesn't have any more.
 const UNKNOWN: i64 = 131_041;

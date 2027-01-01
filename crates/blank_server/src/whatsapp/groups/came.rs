@@ -98,7 +98,7 @@ async fn said(db: &Database, said: GroupSaid) -> anyhow::Result<Said> {
 }
 
 /// Why Meta didn't do something, in Blank's words when it has some for this.
-fn words(trouble: Trouble) -> String {
+pub(super) fn words(trouble: Trouble) -> String {
     of_meta(trouble.number).map_or(trouble.words, |no| no.why)
 }
 
