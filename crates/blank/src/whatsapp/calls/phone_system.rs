@@ -311,6 +311,18 @@ impl PlaceView for PhoneSystem {
             self.read(cx);
         }
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        (self.checking || self.leaving).then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.refused.clone()
+    }
+
+    fn has_words(&self) -> bool {
+        true
+    }
 }
 
 impl PhoneSystem {

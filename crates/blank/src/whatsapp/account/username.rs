@@ -12,14 +12,15 @@ use blank_whatsapp::{
     rules::numbers::{LONGEST_USERNAME, check_username},
 };
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, Render, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, Render, SharedString,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::{refused_words, seen::seen};
 use crate::whatsapp::{
     Frame, PlaceView,
     chats::Files,
+    frame::first_why,
     parts::{
         FormCell, FormFieldEvent, FormText, Help, Notice, NoticeSign, When, ask, form_page,
         form_section,
@@ -350,6 +351,18 @@ impl PlaceView for UsernameView {
         if (mine(Part::Number) || mine(Part::Standing)) && self.doing.is_none() {
             self.read(cx);
         }
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.doing.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        first_why(&self.refused)
+    }
+
+    fn has_words(&self) -> bool {
+        true
     }
 }
 

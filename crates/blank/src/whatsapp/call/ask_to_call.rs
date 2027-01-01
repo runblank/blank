@@ -7,12 +7,13 @@ use blank_whatsapp::{
 };
 use gpui::{
     App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement, Render,
-    Subscription, Task, Window, div, prelude::*, px,
+    SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::name;
 use crate::whatsapp::{
     Frame, PlaceView,
+    frame::first_why,
     parts::{Dialog, FormArea, FormCell, FormFieldEvent, Notice, phone},
     write::{
         send::run,
@@ -146,6 +147,18 @@ impl PlaceView for AskToCall {
     fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
         let words = self.words.as_ref();
         Some(words.map_or_else(|| self.focus.clone(), |(words, _)| words.focus_handle(cx)))
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.sending.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        first_why(&self.refused)
+    }
+
+    fn has_words(&self) -> bool {
+        true
     }
 }
 

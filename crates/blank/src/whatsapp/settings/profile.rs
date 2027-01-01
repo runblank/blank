@@ -18,8 +18,8 @@ use blank_whatsapp::{
     },
 };
 use gpui::{
-    AnyElement, Context, Div, Entity, Focusable, IntoElement, Render, SharedString, Subscription,
-    Task, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, Focusable, IntoElement, Render, SharedString,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::attempt::DID_NOT_WORK;
@@ -27,6 +27,7 @@ use super::doing::run;
 use crate::whatsapp::{
     Frame, PlaceView,
     chats::Files,
+    frame::first_why,
     parts::{
         FileField, FormArea, FormCell, FormFieldEvent, FormText, Mistakes, Notice, NoticeSign,
         form_page, form_section, phone, phone_side, written_phone,
@@ -451,6 +452,18 @@ impl PlaceView for ProfileView {
             .working(self.saving)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         words.into_iter().chain([save.into_any_element()]).collect()
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.saving.then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        first_why(&self.refused)
+    }
+
+    fn has_words(&self) -> bool {
+        true
     }
 }
 

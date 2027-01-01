@@ -10,12 +10,14 @@ use blank_whatsapp::{
     storage_country,
 };
 use gpui::{
-    App, Context, Div, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px,
+    App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 
 use super::{ROOM, named_words, new_pin::NewPinWindow};
 use crate::whatsapp::{
     Frame, PlaceView,
+    frame::first_why,
     parts::{Notice, NoticeSign, When, ask},
     settings::setting_row,
     write::send::run,
@@ -205,6 +207,14 @@ impl PlaceView for PinAndStorage {
     fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
         let pin = self.pin.as_ref();
         pin.is_some_and(|pin| pin.update(cx, |pin, cx| pin.close(cx)))
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.changing.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        first_why(&self.refused)
     }
 }
 

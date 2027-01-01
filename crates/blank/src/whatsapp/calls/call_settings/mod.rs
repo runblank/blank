@@ -185,6 +185,14 @@ impl PlaceView for CallSettings {
         self.calendar.update(cx, |calendar, cx| calendar.close(cx));
         self.countries.update(cx, |menu, cx| menu.close(cx)) || calendar
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.saving.then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        Some(self.refused.first()?.1.why.clone().into())
+    }
 }
 
 impl CallSettings {

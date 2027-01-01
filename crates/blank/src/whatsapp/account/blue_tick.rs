@@ -20,6 +20,7 @@ use crate::{
     whatsapp::{
         Frame, PlaceView,
         chats::Files,
+        frame::first_why,
         parts::{FormCell, Help, Notice, NoticeSign, When, ask, form_page, form_section},
         write::send::run,
     },
@@ -234,6 +235,14 @@ impl PlaceView for BlueTick {
         if news.parts.contains(&Part::Number) || news.parts.contains(&Part::Standing) {
             self.read(cx);
         }
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.asking.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        first_why(&self.refused)
     }
 }
 
