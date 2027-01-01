@@ -7,6 +7,7 @@ mod cards;
 pub mod chosen;
 pub mod columns;
 mod keep;
+mod meta_chooses;
 mod moment;
 pub mod people_words;
 mod reach;
@@ -237,6 +238,7 @@ impl Render for CampaignForm {
         }
         let about = self.about(window, cx);
         let middle = self.what_and_who(window, cx);
+        let who = self.who_gets_it(cx);
         let when = self.when(window, cx);
         div()
             .flex()
@@ -247,6 +249,7 @@ impl Render for CampaignForm {
                     .children(self.notices())
                     .child(about)
                     .child(middle)
+                    .children(who)
                     .child(when),
             )
             .child(self.phone(cx))
