@@ -11,29 +11,47 @@ use blank_whatsapp::{
     },
 };
 
-use crate::{cloud_file::now_secs, whatsapp::parts::ValueSlot};
+use crate::{
+    cloud_file::now_secs,
+    whatsapp::parts::{ValueKind, ValueSlot, When, moment_written, month::days_after},
+};
 
 /// What the rules put before the name of a value when they say what is wrong with it.
 const IN_RULES: &str = "values.";
 
-/// Whether the value is simply typed. A day, a product or an account is chosen instead.
-fn is_typed(slot: &Slot) -> bool {
-    matches!(
-        slot.takes,
-        Takes::Text | Takes::Phone | Takes::Email | Takes::Place
-    )
+/// So many days after today an offer ends until somebody chooses a day.
+const OFFER_DAYS: i64 = 31;
+
+/// How the value is given. A product or an account has no field yet.
+fn kind_of(slot: &Slot) -> Option<ValueKind> {
+    match slot.takes {
+        Takes::Text | Takes::Phone | Takes::Email | Takes::Place => Some(ValueKind::Typed),
+        Takes::Moment(_) => Some(ValueKind::Moment),
+        _ => None,
+    }
 }
 
-/// A field for each value of `template` that is typed, with its sample in it.
+/// What stands in the field of `slot` at first: its sample, or a moment that is still to come.
+fn first_value(slot: &Slot) -> String {
+    match slot.takes {
+        Takes::Moment(_) => moment_written(days_after(When::now().day(), OFFER_DAYS), "23:59"),
+        _ => slot.sample.clone(),
+    }
+}
+
+/// A field for each value of `template`, with what stands in it at first.
 pub fn template_slots(template: &Template) -> Vec<ValueSlot> {
-    let slots = slots(template).into_iter().filter(is_typed);
+    let slots = slots(template).into_iter();
     slots
-        .map(|slot| ValueSlot {
-            key: slot.key,
-            label: slot.label.into(),
-            sample: slot.sample,
-            optional: slot.optional,
-            max: slot.most,
+        .filter_map(|slot| {
+            Some(ValueSlot {
+                kind: kind_of(&slot)?,
+                sample: first_value(&slot),
+                key: slot.key,
+                label: slot.label.into(),
+                optional: slot.optional,
+                max: slot.most,
+            })
         })
         .collect()
 }

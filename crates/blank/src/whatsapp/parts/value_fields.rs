@@ -8,7 +8,11 @@ use gpui::{
     App, Context, EventEmitter, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
-use super::{form_cell::FormCell, form_frame::FormFieldEvent, value_input::ValueInput};
+use super::{
+    form_cell::FormCell,
+    form_frame::FormFieldEvent,
+    value_input::{ValueInput, ValueKind},
+};
 
 /// A place that takes a value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -23,6 +27,7 @@ pub struct ValueSlot {
     pub optional: bool,
     /// The most characters it takes.
     pub max: Option<usize>,
+    pub kind: ValueKind,
 }
 
 /// Something happened in the field of the value with this key.
@@ -117,6 +122,24 @@ impl ValueFields {
         }
     }
 
+    /// Something was chosen in the field of `key`.
+    pub(super) fn choose(
+        &mut self,
+        key: &str,
+        take: impl FnOnce(&mut ValueInput),
+        cx: &mut Context<Self>,
+    ) {
+        let mut fields = self.fields.iter_mut();
+        if let Some(field) = fields.find(|field| field.slot.key == key) {
+            take(&mut field.input);
+            cx.emit(ValueEvent {
+                key: key.to_string(),
+                what: FormFieldEvent::Changed,
+            });
+            cx.notify();
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.fields.is_empty()
     }
@@ -175,11 +198,12 @@ impl Default for ValueFields {
 impl EventEmitter<ValueEvent> for ValueFields {}
 
 impl Render for ValueFields {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut cells = Vec::new();
         for field in &self.fields {
             let slot = &field.slot;
-            for input in field.input.draw() {
+            let inputs = field.input.draw(&slot.key, self.is_bad(&slot.key), cx);
+            for input in inputs {
                 let cell = FormCell::new(slot.label.clone())
                     .columns(1)
                     .mistakes(self.at(&slot.key))
