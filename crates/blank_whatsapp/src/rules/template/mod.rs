@@ -2,6 +2,7 @@
 //! 2027; a few rules come from the refusals that large providers report.
 
 mod buttons;
+mod codes;
 mod kinds;
 mod shapes;
 mod tidy;
@@ -66,6 +67,7 @@ pub fn check(template: &Template, known: &Known) -> Vec<Refusal> {
     let mut wrong = Vec::new();
     check_name(template, known, &mut wrong);
     if template.category == Category::Authentication {
+        codes::check(template, &mut wrong);
         return wrong;
     }
     check_header(template, &mut wrong);
