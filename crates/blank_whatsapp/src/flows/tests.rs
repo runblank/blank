@@ -1,6 +1,8 @@
-use serde_json::json;
+use std::collections::HashMap;
 
-use super::{flow_mistakes, in_words};
+use serde_json::{Value, json};
+
+use super::{FlowInside, flow_mistakes, in_words};
 use crate::{Answered, Flow, FlowAnswer};
 
 /// Two screens that ask one question twice and for more files than Meta takes.
@@ -27,6 +29,49 @@ fn visit() -> Flow {
         ],
     }))
     .unwrap()
+}
+
+fn at_meta(flow: &Flow) -> Value {
+    let picture = ("whatsapp/a/door.png".to_string(), "iVBO".to_string());
+    flow.for_meta(&HashMap::from([picture])).unwrap()
+}
+
+#[test]
+fn a_flow_comes_back_from_meta_as_it_went() {
+    let flow = visit();
+    let sent = at_meta(&flow);
+    let mut back = FlowInside::read(&sent).unwrap();
+    back.keep_columns(&flow.screens);
+    assert!(!back.more);
+    assert_eq!(back.asked, flow.asked());
+
+    let mut expected = flow.screens;
+    expected[0].parts[0].ask = "iVBO".to_string();
+    // Meta takes ten files in all.
+    expected[1].parts[3].up_to = Some(2);
+    assert_eq!(back.screens, expected);
+
+    // Every question is sent at the end, also the one that is asked twice.
+    let children = &sent["screens"][1]["layout"]["children"];
+    let all = &children[4]["on-click-action"]["payload"];
+    assert_eq!(all.as_object().unwrap().len(), 6);
+    let photos = sent["screens"][0]["layout"]["children"][3]["name"].as_str();
+    let photos = photos.unwrap();
+    assert_eq!(all[photos], format!("${{screen.SCREEN_A.form.{photos}}}"));
+}
+
+#[test]
+fn what_blank_does_not_know_is_noticed() {
+    let mut sent = at_meta(&visit());
+    sent["screens"][1]["layout"]["children"][0]["min-date"] = "2027-01-01".into();
+    assert!(FlowInside::read(&sent).unwrap().more);
+
+    let mut sent = at_meta(&visit());
+    let link = json!({ "type": "EmbeddedLink", "text": "Prices" });
+    sent["screens"][0]["layout"]["children"][1] = link;
+    let inside = FlowInside::read(&sent).unwrap();
+    assert!(inside.more);
+    assert_eq!(inside.screens[0].parts.len(), 3);
 }
 
 #[test]
