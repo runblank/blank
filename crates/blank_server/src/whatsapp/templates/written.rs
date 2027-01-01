@@ -9,8 +9,9 @@ use blank_whatsapp::{
 };
 
 use super::{
-    given::{button, special_kind, take},
+    given::{button, take},
     library,
+    special::special_kind,
 };
 use crate::whatsapp::{
     files::{self, Found, wont_work},
@@ -86,8 +87,9 @@ impl Written {
         if let Some(name) = with.ready_template {
             self.begin_with(work, name).await;
         }
-        if self.template.category == Category::Authentication {
-            self.template.kind = TemplateKind::CopyCode;
+        let template = &mut self.template;
+        if template.category == Category::Authentication && template.kind == TemplateKind::Default {
+            template.kind = TemplateKind::CopyCode;
         }
     }
 

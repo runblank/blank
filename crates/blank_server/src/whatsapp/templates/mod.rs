@@ -17,6 +17,7 @@ pub(super) mod library;
 mod now;
 mod row;
 pub(super) mod save;
+mod special;
 pub(super) mod submit;
 pub(super) mod told;
 mod written;

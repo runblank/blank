@@ -3,12 +3,9 @@
 use std::collections::BTreeMap;
 
 use blank_whatsapp::{
-    ButtonKind, Category, PartButton, Refusal, Template, TemplateButton,
+    ButtonKind, PartButton, Refusal, TemplateButton,
     rules::text::{variables, written},
 };
-use serde_json::{Map, Value, json};
-
-use crate::whatsapp::files::wont_work;
 
 /// Takes the values out whose names begin like this, without that beginning.
 pub(super) fn take(
@@ -40,27 +37,6 @@ pub(super) fn button(given: PartButton, sample: Option<&String>) -> TemplateButt
         button.value = address.to_string();
     }
     button
-}
-
-/// The fields of a special kind. Only what can be chosen for a login code is taken.
-pub(super) fn special_kind(template: &mut Template, given: Map<String, Value>) -> Option<Refusal> {
-    if template.category != Category::Authentication {
-        let kind = given.get("kind").and_then(Value::as_str);
-        return Some(wont_work("special", kind.unwrap_or("special")));
-    }
-    let mut code = json!(template.code);
-    for (name, value) in given {
-        if let Some(chosen) = code.get_mut(&name) {
-            *chosen = value;
-        }
-    }
-    match serde_json::from_value(code) {
-        Ok(code) => {
-            template.code = code;
-            None
-        }
-        Err(error) => Some(Refusal::at("special", format!("special: {error}"))),
-    }
 }
 
 /// Names the place of a mistake as an agent writes it.
