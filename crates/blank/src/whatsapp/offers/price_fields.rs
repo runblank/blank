@@ -217,6 +217,7 @@ impl PriceFields {
             let (country, remove) = (one.country.clone(), remove.clone());
             let cross = Button::new(("price-remove", country.entity_id()), "")
                 .quiet()
+                .soft()
                 .icon_only(icons::X)
                 .on_click(cx.listener(move |this, _, _, cx| remove(this, &country, cx)));
             let row = div()
@@ -225,7 +226,7 @@ impl PriceFields {
                 .gap(px(6.0))
                 .child(div().flex_1().min_w_0().child(one.country.clone()))
                 .child(div().flex_none().w(px(104.0)).child(one.amount.clone()))
-                .child(div().flex_none().w(px(28.0)).child(cross));
+                .child(div().flex_none().ml(px(-8.0)).mr(px(8.0)).child(cross));
             FormCell::new("")
                 .mistakes(mistakes.at(&one.name(cx)))
                 .child(row)
