@@ -26,7 +26,7 @@ mod account_news;
 mod ask_person;
 pub(crate) mod calls;
 pub(crate) mod campaigns;
-mod catalog;
+pub(crate) mod catalog;
 mod connect;
 mod current;
 mod door;
@@ -100,6 +100,7 @@ pub(crate) struct WhatsApp {
     syncing: send::Syncing,
     typing: send::Typing,
     calls: calls::Calls,
+    pub(crate) catalog: catalog::keeping::Keeping,
 }
 
 impl WhatsApp {
@@ -133,6 +134,7 @@ impl WhatsApp {
             syncing: send::Syncing::default(),
             typing: send::Typing::default(),
             calls: calls::Calls::default(),
+            catalog: catalog::keeping::Keeping::default(),
         }
     }
 }

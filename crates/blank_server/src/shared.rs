@@ -1978,6 +1978,9 @@ impl Shared {
 
     /// Says something to every connection. With none, nobody hears it.
     pub(crate) fn tell(&self, notice: Notice) {
+        if notice == Notice::Changed {
+            self.whatsapp.catalog.wake();
+        }
         for person in self.live_people() {
             person.tell(notice.clone());
         }

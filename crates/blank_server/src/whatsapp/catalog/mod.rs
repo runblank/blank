@@ -2,7 +2,9 @@
 
 pub(super) mod came;
 mod details;
+pub(crate) mod keeping;
 pub(super) mod parts;
 pub(super) mod pictures;
+mod setup;
 
 pub(super) use details::set_business_details;
