@@ -114,46 +114,6 @@ impl Trouble {
         Some(Self::new(words, Help::Review))
     }
 
-    /// What Meta has stopped of the calls of `number`.
-    pub fn of_calls(standing: &Standing, number: &str) -> Option<Self> {
-        let (mut from, mut to) = (None, None);
-        for problem in &standing.problems {
-            match problem {
-                Problem::CallsStopped {
-                    number: name,
-                    until,
-                } if name == number => {
-                    from = Some(*until);
-                }
-                Problem::CallsInStopped {
-                    number: name,
-                    until,
-                } if name == number => {
-                    to = Some(*until);
-                }
-                _ => {}
-            }
-        }
-        let day = |at: i64| When::at(at).full_date();
-        let words = match (from, to) {
-            (Some(from), Some(to)) => format!(
-                "Meta has stopped all calls to and from {number} until {}.",
-                day(from.min(to))
-            ),
-            (Some(from), None) => format!(
-                "Meta has stopped calls from {number} until {} because people blocked or \
-                 reported them. People can still call you.",
-                day(from)
-            ),
-            (None, Some(to)) => format!(
-                "Meta has stopped calls to {number} until {}. You can still call people.",
-                day(to)
-            ),
-            (None, None) => return None,
-        };
-        Some(Self::new(words, Help::Review))
-    }
-
     /// What keeps a chat of `number` from being written in. `open` says that the person wrote
     /// in the last 24 hours, so that they can be answered without a template.
     pub fn of_chat(standing: &Standing, number: &str, open: bool) -> Option<Self> {
