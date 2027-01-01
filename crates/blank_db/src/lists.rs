@@ -54,7 +54,7 @@ async fn tiles_of(
     }
 }
 
-fn column_kind(text: &str) -> anyhow::Result<ColumnKind> {
+pub(crate) fn column_kind(text: &str) -> anyhow::Result<ColumnKind> {
     match text {
         "text" => Ok(ColumnKind::Text),
         "number" => Ok(ColumnKind::Number),

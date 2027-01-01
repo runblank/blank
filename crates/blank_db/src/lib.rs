@@ -74,6 +74,7 @@ pub use views::{
     ListNarrow,
 };
 pub use whatsapp::chat_readings::WhatsAppReadingEnd;
+pub use whatsapp::records::{WhatsAppRecord, WhatsAppRecordValue};
 pub use whatsapp::today::{WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting};
 pub use whatsapp::{
     Stored, StoredObject, WhatsAppAccount, WhatsAppAudience, WhatsAppAudienceOf,
