@@ -64,6 +64,7 @@ pub mod voice;
 pub mod voice_language;
 pub mod voice_pill;
 pub mod week_view;
+pub mod whatsapp;
 
 use std::path::PathBuf;
 
