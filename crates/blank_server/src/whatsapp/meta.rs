@@ -205,9 +205,10 @@ impl<'a> Meta<'a> {
     ) -> Result<Value, MetaError> {
         let mut url = self.url(path)?;
         // What is taken away by a list, such as blocked people, stands in the body.
-        let lists = with
-            .as_object()
-            .is_some_and(|with| with.values().any(Value::is_array));
+        let lists = with.as_object().is_some_and(|with| {
+            let mut with = with.values();
+            with.any(|value| value.is_array() || value.is_object())
+        });
         let in_address = method == Method::GET || method == Method::DELETE && !lists;
         if in_address && let Some(with) = with.as_object().filter(|with| !with.is_empty()) {
             url.query_pairs_mut()
