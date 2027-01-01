@@ -12,6 +12,7 @@ use gpui::{
 
 use super::{
     filled::{address, filled_in},
+    in_short::CANT_SHOW,
     map::place,
     pieces::{PICTURE_WIDTH, button_line, contact, file, footer, link_line, picture, quote, video},
     voice::{Voice, what_was_said},
@@ -181,10 +182,7 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
             }
         }
         Content::Deleted => pieces.push(instead("They deleted this message.", cx)),
-        Content::Unsupported => pieces.push(instead(
-            "Blank can't show this kind of message. Open it on your phone.",
-            cx,
-        )),
+        Content::Unsupported => pieces.push(instead(CANT_SHOW, cx)),
         _ => {}
     }
     pieces

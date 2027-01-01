@@ -6,6 +6,9 @@ use gpui::SharedString;
 
 use crate::whatsapp::parts::written_phone;
 
+/// What stands in place of a message Blank has no way to show.
+pub const CANT_SHOW: &str = "Blank can't show this kind of message. Open it on your phone.";
+
 /// The words of a message on one line, or what it is when it has none.
 pub fn in_short(content: &Content) -> SharedString {
     let (text, or) = match content {
@@ -48,7 +51,8 @@ pub fn in_short(content: &Content) -> SharedString {
         Content::Sticker { .. } => ("", "Sticker"),
         Content::Voice { .. } => ("", "Voice message"),
         Content::Deleted => ("They deleted this message.", ""),
-        Content::GroupNews(_) | Content::System(_) | Content::Unsupported => ("", ""),
+        Content::Unsupported => (CANT_SHOW, ""),
+        Content::GroupNews(_) | Content::System(_) => ("", ""),
     };
     let plain = Formatted::new(text);
     let words: Vec<&str> = plain.text().split_whitespace().collect();
