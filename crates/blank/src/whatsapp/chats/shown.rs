@@ -6,7 +6,7 @@ use blank_whatsapp::{Content, failures::NOT_DELIVERED};
 use gpui::SharedString;
 
 use super::{ChatLine, ChatMessage, Head, LastLine, Lock, Quoted, Way, Wrong, in_short::in_short};
-use crate::whatsapp::parts::{NoticeSign, When, when::length, written_phone};
+use crate::whatsapp::parts::{NoticeSign, Trouble, When, when::length, written_phone};
 
 /// How long after somebody wrote they can be written to.
 const DAY: i64 = 24 * 60 * 60;
@@ -184,6 +184,15 @@ pub fn head(chat: &server::Chat, can_call: bool, now: i64) -> Head {
         blocked: chat.blocked_at.is_some(),
         wrote_lately: chat.customer_wrote_at.is_some_and(|at| now - at < DAY),
         wrote_ever: chat.customer_wrote_at.is_some(),
+    }
+}
+
+/// What is wrong at Meta or with the number, in the place of the box for writing.
+pub fn trouble_lock(trouble: &Trouble) -> Lock {
+    Lock {
+        words: trouble.words.clone().into(),
+        sign: NoticeSign::Alert,
+        button: trouble.help.name().into(),
     }
 }
 

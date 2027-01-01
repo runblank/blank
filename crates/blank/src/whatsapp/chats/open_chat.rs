@@ -26,7 +26,7 @@ use crate::{
     cloud_file::now_secs,
     whatsapp::{
         self, Frame, Somebody,
-        parts::written_phone,
+        parts::{Trouble, written_phone},
         write::{send, write_box::WriteBox},
     },
 };
@@ -77,6 +77,8 @@ pub struct OpenChat {
     seen: Option<SharedString>,
     /// Waits until they can no longer be written to.
     closes: Option<Task<()>>,
+    /// What is wrong at Meta or with the number, and keeps the chat from being written in.
+    trouble: Option<Trouble>,
     _heard: Vec<Subscription>,
 }
 
@@ -125,6 +127,7 @@ impl OpenChat {
             reading_older: None,
             seen: None,
             closes: None,
+            trouble: None,
             _heard: heard,
         }
     }
@@ -370,6 +373,19 @@ impl OpenChat {
         self.show(cx);
     }
 
+    /// What keeps the chat from being written in, beside what stands in the chat itself.
+    fn find_trouble(&self, cx: &App) -> Option<Trouble> {
+        let (number, until) = match (&self.chat, &self.who) {
+            (Some(chat), _) if shown::lock(chat).is_some() => return None,
+            (Some(chat), _) => (&chat.number, chat.can_write_until),
+            (None, Some(Who::With(new))) => (&new.number, None),
+            _ => return None,
+        };
+        let open = until.is_some_and(|until| until > now_secs() as i64);
+        let standing = self.frame.store()?.read(cx).whatsapp()?;
+        Trouble::of_chat(standing, number, open)
+    }
+
     /// Shows who the chat is with and what can be done in it now.
     fn show(&mut self, cx: &mut Context<Self>) {
         let now = now_secs() as i64;
@@ -385,6 +401,8 @@ impl OpenChat {
             (None, Some(Who::With(new))) => (self.new_head(new, cx), None, None),
             _ => (Head::default(), None, None),
         };
+        self.trouble = self.find_trouble(cx);
+        let lock = lock.or_else(|| self.trouble.as_ref().map(shown::trouble_lock));
         let open = until.filter(|until| *until > now && !self.only_looks);
         let is_group = self.chat.as_ref().is_some_and(|chat| chat.is_group);
         let bottom = match lock {
@@ -457,6 +475,10 @@ impl OpenChat {
             ChatEvent::Block => self.change_person(PersonAction::Block, cx),
             ChatEvent::Unblock => self.change_person(PersonAction::Unblock, cx),
             ChatEvent::Unlock => {
+                if let Some(trouble) = &self.trouble {
+                    trouble.help.open(&self.frame, cx);
+                    return;
+                }
                 let blocked = self
                     .chat
                     .as_ref()
