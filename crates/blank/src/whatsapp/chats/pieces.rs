@@ -4,8 +4,8 @@
 use blank_theme::ActiveTheme;
 use blank_ui::icons;
 use gpui::{
-    App, Div, FontWeight, ImageSource, ObjectFit, SharedString, Stateful, div, img, prelude::*, px,
-    rgb, svg,
+    AnyElement, App, Div, FontWeight, ImageSource, ObjectFit, Pixels, SharedString, Stateful,
+    Window, div, img, prelude::*, px, rgb, svg,
 };
 
 /// How wide a picture, a video or a place stands in a bubble.
@@ -98,6 +98,24 @@ pub fn file(name: SharedString, size: SharedString, mine: bool, cx: &App) -> Div
     two_lines(sign, name, size, cx)
 }
 
+/// Somebody's contact: the first letters of their name, the name and the phone number.
+pub fn contact(name: SharedString, phone: SharedString, mine: bool, cx: &App) -> Div {
+    let sign = sign(mine, cx)
+        .rounded_full()
+        .text_size(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(first_letters(&name));
+    two_lines(sign, name, phone, cx)
+}
+
+/// The first letters of the first two words of a name.
+pub fn first_letters(name: &str) -> String {
+    name.split_whitespace()
+        .take(2)
+        .filter_map(|word| word.chars().next())
+        .collect()
+}
+
 /// The message this one answers: who wrote it and its words, each on one line.
 pub fn quote(who: SharedString, words: SharedString, cx: &App) -> Div {
     let colors = cx.theme().colors;
@@ -163,24 +181,6 @@ pub fn footer(words: SharedString, cx: &App) -> Div {
         .child(words)
 }
 
-/// Somebody's contact: the first letters of their name, the name and the phone number.
-pub fn contact(name: SharedString, phone: SharedString, mine: bool, cx: &App) -> Div {
-    let sign = sign(mine, cx)
-        .rounded_full()
-        .text_size(px(12.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(first_letters(&name));
-    two_lines(sign, name, phone, cx)
-}
-
-/// The first letters of the first two words of a name.
-pub fn first_letters(name: &str) -> String {
-    name.split_whitespace()
-        .take(2)
-        .filter_map(|word| word.chars().next())
-        .collect()
-}
-
 /// Blue words that do something, under a line.
 pub fn link_line(id: &'static str, words: &'static str, cx: &App) -> Stateful<Div> {
     let colors = cx.theme().colors;
@@ -194,4 +194,41 @@ pub fn link_line(id: &'static str, words: &'static str, cx: &App) -> Stateful<Di
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .child(words)
+}
+
+/// How wide what was asked gets at most, beside the answer.
+const WIDEST_ASKED: f32 = 220.0;
+
+/// Lines of what somebody filled in: what was asked at the left, their answer at the right.
+pub fn answers(lines: Vec<(SharedString, AnyElement)>, window: &Window, cx: &App) -> Div {
+    let soft = cx.theme().colors.soft;
+    let widest = lines
+        .iter()
+        .map(|(asked, _)| words_width(asked, window))
+        .fold(px(0.0), Pixels::max)
+        .ceil()
+        .min(px(WIDEST_ASKED));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .mt(px(5.0))
+        .mb(px(4.0))
+        .children(lines.into_iter().map(|(asked, answer)| {
+            div()
+                .flex()
+                .gap(px(18.0))
+                .child(div().flex_none().w(widest).text_color(soft).child(asked))
+                .child(div().flex_1().min_w_0().child(answer))
+        }))
+}
+
+/// How wide words stand on one line in the size of a message.
+fn words_width(words: &SharedString, window: &Window) -> Pixels {
+    let run = window.text_style().to_run(words.len());
+    let one_line = SharedString::from(words.replace('\n', " "));
+    window
+        .text_system()
+        .shape_line(one_line, px(13.0), &[run], None)
+        .width()
 }

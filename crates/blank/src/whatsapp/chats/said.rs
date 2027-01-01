@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::{
+    filled::{address, filled_in},
     map::place,
     pieces::{PICTURE_WIDTH, button_line, contact, file, footer, link_line, picture, quote, video},
     voice::Voice,
@@ -54,7 +55,7 @@ pub struct Around<'a> {
 
 /// Draws what `content` holds, one piece below the other. Lines that nobody wrote, such as a
 /// block, are not in a bubble and give nothing here.
-pub fn said(content: &Content, around: &Around, cx: &App) -> Vec<AnyElement> {
+pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Vec<AnyElement> {
     let mut pieces: Vec<AnyElement> = Vec::new();
     if let Some(quoted) = &around.quoted {
         pieces.push(quote(quoted.who.clone(), quoted.words.clone(), cx).into_any_element());
@@ -131,6 +132,11 @@ pub fn said(content: &Content, around: &Around, cx: &App) -> Vec<AnyElement> {
             pieces.push(words(text, cx));
             pieces.push(one_button(icons::PHONE, label.clone(), cx));
         }
+        Content::Cards { text, cards } => {
+            pieces.push(words(text, cx));
+            pieces.push(slides(cards, around, cx));
+        }
+        Content::Contact(person) => pieces.extend(somebody(person, around, cx)),
         Content::AskFor { text, what } => {
             pieces.push(words(text, cx));
             let (icon, label) = match what {
@@ -140,10 +146,12 @@ pub fn said(content: &Content, around: &Around, cx: &App) -> Vec<AnyElement> {
             };
             pieces.push(one_button(icon, label.to_string(), cx));
         }
+        Content::Address { lines } => pieces.push(address(lines, window, cx)),
         Content::Flow { text, label, .. } => {
             pieces.push(words(text, cx));
             pieces.push(one_button(icons::FILE_TEXT, label.clone(), cx));
         }
+        Content::FlowAnswer(filled) => pieces.extend(filled_in(filled, around, window, cx)),
         Content::Template(sent) => {
             pieces.push(words(&sent.body, cx));
             pieces.extend(small_words(&sent.footer, cx));
@@ -157,11 +165,6 @@ pub fn said(content: &Content, around: &Around, cx: &App) -> Vec<AnyElement> {
                 pieces.push(words(text, cx));
             }
         }
-        Content::Cards { text, cards } => {
-            pieces.push(words(text, cx));
-            pieces.push(slides(cards, around, cx));
-        }
-        Content::Contact(person) => pieces.extend(somebody(person, around, cx)),
         Content::Deleted => pieces.push(instead("They deleted this message.", cx)),
         Content::Unsupported => pieces.push(instead(
             "Blank can't show this kind of message. Open it on your phone.",
@@ -209,33 +212,12 @@ fn instead(text: &'static str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A piece that opens its file when it is pressed.
-fn opens(piece: gpui::Div, id: &'static str, file: &FileRef, around: &Around) -> AnyElement {
-    let (file, pressed) = (file.clone(), around.pressed.clone());
-    piece
-        .id(id)
-        .cursor_pointer()
-        .on_click(move |_, window, cx| pressed(Pressed::Open(file.clone()), window, cx))
-        .into_any_element()
-}
-
-fn photo(file: &FileRef, around: &Around, cx: &App) -> AnyElement {
-    let drawn = picture((around.picture)(file), PICTURE_WIDTH, 148.0, cx);
-    opens(drawn, "photo", file, around)
-}
-
-fn document(given: &FileRef, around: &Around, cx: &App) -> AnyElement {
-    let size = file_size(given.size).into();
-    let drawn = file(given.name.clone().into(), size, around.mine, cx);
-    opens(drawn, "document", given, around)
-}
-
 fn small_words(text: &str, cx: &App) -> Option<AnyElement> {
     (!text.trim().is_empty()).then(|| footer(text.to_string().into(), cx).into_any_element())
 }
 
 /// A line that is a little bolder than the text under it.
-fn heading(text: &str) -> Option<AnyElement> {
+pub(super) fn heading(text: &str) -> Option<AnyElement> {
     (!text.trim().is_empty()).then(|| {
         div()
             .font_weight(FontWeight(550.0))
@@ -263,6 +245,27 @@ fn top(pieces: &mut Vec<AnyElement>, header: &Header, around: &Around, cx: &App)
         Header::Document { file: Some(file) } => pieces.push(document(file, around, cx)),
         _ => {}
     }
+}
+
+/// A piece that opens its file when it is pressed.
+fn opens(piece: gpui::Div, id: &'static str, file: &FileRef, around: &Around) -> AnyElement {
+    let (file, pressed) = (file.clone(), around.pressed.clone());
+    piece
+        .id(id)
+        .cursor_pointer()
+        .on_click(move |_, window, cx| pressed(Pressed::Open(file.clone()), window, cx))
+        .into_any_element()
+}
+
+fn photo(file: &FileRef, around: &Around, cx: &App) -> AnyElement {
+    let drawn = picture((around.picture)(file), PICTURE_WIDTH, 148.0, cx);
+    opens(drawn, "photo", file, around)
+}
+
+fn document(given: &FileRef, around: &Around, cx: &App) -> AnyElement {
+    let size = file_size(given.size).into();
+    let drawn = file(given.name.clone().into(), size, around.mine, cx);
+    opens(drawn, "document", given, around)
 }
 
 /// A contact. Somebody the customer sent can be written to.

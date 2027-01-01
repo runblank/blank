@@ -1,6 +1,7 @@
 //! The chats: the list at the left, the open chat at the right and everything in it.
 
 mod bubble;
+mod filled;
 mod lines;
 pub mod long_list;
 mod map;
