@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
 use blank_ui::{icons, whatsapp::Formatted};
-use blank_whatsapp::{AskedFor, Card, Contact, Content, FileRef, Header, ListSection};
+use blank_whatsapp::{AskedFor, Contact, Content, FileRef, Header, ListSection};
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, ImageSource, InteractiveText, SharedString, Window,
     div, prelude::*, px,
@@ -15,9 +15,13 @@ use super::{
     in_short::CANT_SHOW,
     map::place,
     pieces::{PICTURE_WIDTH, button_line, contact, file, footer, link_line, picture, quote, video},
+    sold,
     voice::{Voice, what_was_said},
 };
 use crate::whatsapp::parts::{amount::file_size, written_phone};
+
+/// How many of the cards with products stand in a message.
+const SLIDES: usize = 3;
 
 /// What somebody asked for with a press inside a message.
 #[derive(Clone, Debug, PartialEq)]
@@ -150,6 +154,8 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
         }
         Content::Cards { text, cards } => {
             pieces.push(words(text, cx));
+            let cards = cards.iter();
+            let cards = cards.map(|card| (card.file.as_ref(), card.text.as_str()));
             pieces.push(slides(cards, around, cx));
         }
         Content::Contact(person) => pieces.extend(somebody(person, around, cx)),
@@ -180,6 +186,49 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
             } else {
                 pieces.push(words(text, cx));
             }
+        }
+        Content::Product {
+            product,
+            text,
+            footer: small,
+        } => {
+            if around.mine {
+                pieces.push(sold::product(product, around, cx).into_any_element());
+            } else {
+                pieces.push(sold::asked_about(product, around, cx));
+            }
+            pieces.extend(written(text, cx));
+            pieces.extend(small_words(small, cx));
+            if around.mine {
+                pieces.push(one_button(icons::PACKAGE, "View".to_string(), cx));
+            }
+        }
+        Content::Products {
+            header,
+            text,
+            footer: small,
+            sections,
+        } => {
+            let products = || sections.iter().flat_map(|section| &section.products);
+            let file = products().next().and_then(|first| first.picture.as_ref());
+            let many = sold::products(products().count()).into();
+            let top = sold::box_with(file, header.clone().into(), many, around, cx);
+            pieces.push(top.into_any_element());
+            pieces.push(words(text, cx));
+            pieces.extend(small_words(small, cx));
+            pieces.push(one_button(
+                icons::LAYOUT_LIST,
+                "Start Shopping".to_string(),
+                cx,
+            ));
+        }
+        Content::ProductCards { text, products } => {
+            pieces.push(words(text, cx));
+            let first = products.iter().take(SLIDES);
+            let first = first.map(|it| (it.picture.as_ref(), it.name.as_str()));
+            pieces.push(slides(first, around, cx));
+            let more = products.len().saturating_sub(SLIDES);
+            pieces.extend((more > 0).then(|| words(&format!("and {more} more"), cx)));
         }
         Content::Deleted => pieces.push(instead("They deleted this message.", cx)),
         Content::Unsupported => pieces.push(instead(CANT_SHOW, cx)),
@@ -302,26 +351,30 @@ fn somebody(person: &Contact, around: &Around, cx: &App) -> Vec<AnyElement> {
 }
 
 /// Cards side by side, each a small picture with its text.
-fn slides(cards: &[Card], around: &Around, cx: &App) -> AnyElement {
+fn slides<'a>(
+    cards: impl Iterator<Item = (Option<&'a FileRef>, &'a str)>,
+    around: &Around,
+    cx: &App,
+) -> AnyElement {
     let soft = cx.theme().colors.soft;
     div()
         .flex()
         .gap(px(8.0))
         .mt(px(7.0))
         .mb(px(3.0))
-        .children(cards.iter().map(|card| {
-            let source = card.file.as_ref().and_then(|file| (around.picture)(file));
+        .children(cards.map(|(file, text)| {
+            let source = file.and_then(|file| (around.picture)(file));
             div()
                 .flex_none()
                 .w(px(124.0))
                 .child(picture(source, 124.0, 84.0, cx).mb(px(3.0)))
-                .when(!card.text.is_empty(), |this| {
+                .when(!text.is_empty(), |this| {
                     this.child(
                         div()
                             .text_size(px(12.0))
                             .line_height(px(16.0))
                             .text_color(soft)
-                            .child(SharedString::from(card.text.clone())),
+                            .child(SharedString::from(text.to_string())),
                     )
                 })
         }))
