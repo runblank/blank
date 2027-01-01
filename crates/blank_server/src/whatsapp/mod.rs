@@ -11,6 +11,8 @@ use crate::{
     shared::{Caller, Shared},
 };
 
+#[allow(dead_code)]
+mod account_news;
 mod connect;
 #[allow(dead_code)]
 mod key;
