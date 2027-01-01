@@ -3,17 +3,28 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    ButtonKind, Header, Location, SentButton, SentTemplate, Template, TemplateKind,
+    Booking, ButtonKind, Carousel, Header, Location, Money, OrderItem, OrderState, OrderStatus,
+    PayButton, Payment, Product, ProductCarousel, ProductSection, SentBooking, SentButton,
+    SentCard, SentSpecial, SentTemplate, Template, TemplateKind,
     rules::{
         place::{Place, read_place},
         text::replace_brackets,
+        values::{Sending, read_sections},
     },
 };
+
+/// What has to be known to fill in a template, beside the values themselves.
+#[derive(Clone)]
+pub struct Found<'a> {
+    pub sending: Sending<'a>,
+    /// The products that `rules::values::codes` names, by their codes.
+    pub products: &'a BTreeMap<String, Product>,
+}
 
 impl Template {
     /// The message with these values in it. They are checked before, by `rules::values`; what
     /// is missing all the same stays as it stands in the template.
-    pub fn filled(&self, values: &BTreeMap<String, String>) -> SentTemplate {
+    pub fn filled(&self, values: &BTreeMap<String, String>, found: &Found) -> SentTemplate {
         let values: BTreeMap<String, String> = values
             .iter()
             .map(|(key, value)| (key.clone(), on_one_line(value)))
@@ -27,7 +38,7 @@ impl Template {
             body: values.put_into(&self.body, ""),
             footer: self.footer.clone(),
             buttons: self.filled_buttons(&values),
-            special: None,
+            special: special(&self.kind, &values, found),
             values: values.0.clone(),
         }
     }
@@ -124,6 +135,10 @@ impl Values<'_> {
             longitude,
         })
     }
+
+    fn amount(&self, key: &str, currency: &str) -> i64 {
+        Money::read(self.of(key), currency).map_or(0, |money| money.amount)
+    }
 }
 
 /// Meta takes no line breaks, no tabs and no more than four spaces in a row inside a value.
@@ -135,4 +150,147 @@ fn on_one_line(value: &str) -> String {
         value = value.replace("     ", " ");
     }
     value
+}
+
+/// What only a special kind shows.
+fn special(kind: &TemplateKind, values: &Values, found: &Found) -> Option<SentSpecial> {
+    let clock = found.sending.clock;
+    let product = |code: &str| found.products.get(code.trim()).cloned();
+    Some(match kind {
+        TemplateKind::Carousel(carousel) => SentSpecial::Carousel {
+            cards: cards(carousel),
+        },
+        TemplateKind::LimitedOffer(offer) => SentSpecial::LimitedOffer {
+            offer: offer.offer.clone(),
+            code: values.owned("code"),
+            ends: clock.read(values.of("ends")).filter(|_| offer.shows_end),
+        },
+        TemplateKind::Booking(booking) => SentSpecial::Booking(SentBooking {
+            starts: clock.read(values.of("starts"))?,
+            ends: clock.read(values.of("ends")),
+            place: values.owned("place"),
+            phone: values.owned("phone"),
+            email: values.owned("email"),
+            ..of_booking(booking)
+        }),
+        TemplateKind::Catalog => SentSpecial::Catalog {
+            product: product(values.of("product")),
+        },
+        TemplateKind::OneProduct => SentSpecial::Product {
+            product: product(values.of("product"))?,
+        },
+        TemplateKind::SeveralProducts => {
+            let sections = read_sections(values.of("products")).into_iter();
+            let sections = sections.map(|(title, codes)| ProductSection {
+                title,
+                products: codes.iter().filter_map(|code| product(code)).collect(),
+            });
+            SentSpecial::Products {
+                sections: sections.collect(),
+            }
+        }
+        TemplateKind::ProductCarousel(ProductCarousel { website, label, .. }) => {
+            let codes = values.of("products").split(',');
+            SentSpecial::ProductCards {
+                products: codes.filter_map(product).collect(),
+                label: website.then(|| label.clone()),
+            }
+        }
+        TemplateKind::CheckoutButton { .. } => {
+            let product = product(values.of("product"))?;
+            let item = OrderItem {
+                code: Some(product.code),
+                name: product.name,
+                quantity: values.of("quantity").parse().unwrap_or(1),
+                price: product.price?,
+                picture: product.picture,
+            };
+            SentSpecial::Payment(Box::new(payment(item, values)))
+        }
+        TemplateKind::OrderDetails => {
+            let item = OrderItem {
+                code: None,
+                name: values.owned("item"),
+                quantity: 1,
+                price: Money::read(values.of("amount"), found.sending.currency)?,
+                picture: None,
+            };
+            SentSpecial::Payment(Box::new(payment(item, values)))
+        }
+        TemplateKind::OrderStatus => {
+            let states = OrderState::ALL.into_iter();
+            let mut named = states.filter(|state| state.name() == values.of("status"));
+            SentSpecial::OrderStatus(OrderStatus {
+                order: values.owned("order"),
+                state: named.next()?,
+                text: String::new(),
+                footer: String::new(),
+                reason: String::new(),
+            })
+        }
+        TemplateKind::Default
+        | TemplateKind::CopyCode
+        | TemplateKind::OneTap(_)
+        | TemplateKind::ZeroTap(_) => return None,
+    })
+}
+
+fn cards(carousel: &Carousel) -> Vec<SentCard> {
+    let cards = carousel.cards.iter();
+    let cards = cards.map(|card| {
+        let sides = carousel.buttons.iter().enumerate();
+        let buttons = sides.filter_map(|(side, kind)| {
+            Some(SentButton {
+                kind: (*kind)?,
+                text: card.labels[side].clone(),
+                value: card.values[side].clone(),
+            })
+        });
+        SentCard {
+            file: card.file.clone(),
+            text: if carousel.has_text {
+                card.text.clone()
+            } else {
+                String::new()
+            },
+            buttons: buttons.collect(),
+        }
+    });
+    cards.collect()
+}
+
+fn of_booking(booking: &Booking) -> SentBooking {
+    SentBooking {
+        join: booking.join.clone(),
+        change: booking.change.clone(),
+        notes: booking.notes.clone(),
+        ..SentBooking::default()
+    }
+}
+
+/// An order of one thing, with the other costs as the values have them.
+fn payment(item: OrderItem, values: &Values) -> Payment {
+    let currency = item.price.currency.clone();
+    let (tax, delivery) = (
+        values.amount("tax", &currency),
+        values.amount("delivery", &currency),
+    );
+    let items = item.price.amount.saturating_mul(item.quantity.into());
+    Payment {
+        order: values.owned("order"),
+        text: String::new(),
+        footer: String::new(),
+        items: vec![item],
+        tax,
+        delivery,
+        discount: 0,
+        total: Money {
+            amount: items.saturating_add(tax).saturating_add(delivery),
+            currency,
+        },
+        pay_before: None,
+        through: values.owned("through"),
+        button: PayButton::ReviewAndPay,
+        deliver_to: None,
+    }
 }
