@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::{
     person::Person,
     shared::Shared,
-    tools::{self, Said},
+    tools::{self, OpenFor, Said},
     whatsapp::library,
 };
 
@@ -87,9 +87,13 @@ pub(crate) async fn answer(
         "initialize" => Ok(hello(&params)),
         "ping" => Ok(json!({})),
         "tools/list" => {
-            let reading = shared.reading_of_tools(shown).is_some();
-            let whatsapp = !reading && has_whatsapp(&shared, shown).await;
-            Ok(json!({ "tools": tools::list(reading, whatsapp) }))
+            let open_for = match shared.opened_for(shown) {
+                OpenFor::Requests { .. } => OpenFor::Requests {
+                    whatsapp: has_whatsapp(&shared, shown).await,
+                },
+                reading => reading,
+            };
+            Ok(json!({ "tools": tools::list(open_for) }))
         }
         "tools/call" => call(&shared, shown, &params).await,
         _ => Err((
@@ -162,12 +166,11 @@ async fn call(shared: &Arc<Shared>, shown: &str, params: &Value) -> Result<Value
         .and_then(Value::as_str)
         .unwrap_or_default();
     let reading = shared.reading_of_tools(shown);
-    let is_reading = reading.is_some();
-    if !tools::has_for(is_reading, name) {
-        let why = if is_reading {
-            format!("Blank has no tool named {name} for this reading.")
-        } else {
-            format!("Blank has no tool named {name}.")
+    let open_for = shared.opened_for(shown);
+    if !tools::has_for(open_for, name) {
+        let why = match open_for {
+            OpenFor::Requests { .. } => format!("Blank has no tool named {name}."),
+            _ => format!("Blank has no tool named {name} for this reading."),
         };
         return Err((INVALID_PARAMS, why));
     }
@@ -236,8 +239,8 @@ async fn has_whatsapp(shared: &Shared, shown: &str) -> bool {
     }
 }
 
-/// The database a reading's tools work on: the workspace, opened as the person whose
-/// mailbox is read.
+/// The database a reading's tools work on: the workspace, opened as the person it
+/// reads for.
 async fn reading_db(shared: &Shared, login: &str) -> Result<Database, &'static str> {
     let root = shared.database().ok_or("The workspace is not open.")?;
     if root.person() == login {

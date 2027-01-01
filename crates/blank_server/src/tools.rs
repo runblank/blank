@@ -313,17 +313,38 @@ const READING_TOOLS: &[Tool] = &[
     },
 ];
 
-/// The tools, as an AI's program is told of them. A reading sees only its own four, and the
-/// library of WhatsApp is there for those who have it.
-pub(crate) fn list(reading: bool, whatsapp: bool) -> Value {
-    let request = TOOLS
-        .iter()
-        .filter(move |tool| !reading || matches!(tool.name, "workspace" | "read"));
-    let extra: &[Tool] = if reading { READING_TOOLS } else { &[] };
-    let whatsapp: &[Tool] = if whatsapp { library::TOOLS } else { &[] };
-    request
-        .chain(extra)
-        .chain(whatsapp)
+/// What a session with an AI was opened for, which decides the tools it has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpenFor {
+    /// What a person asks for, with the library of WhatsApp for those who have it.
+    Requests { whatsapp: bool },
+    /// Reading one email thread.
+    Thread,
+}
+
+impl OpenFor {
+    fn tools(self) -> impl Iterator<Item = &'static Tool> {
+        let all = matches!(self, OpenFor::Requests { .. });
+        let thread: &[Tool] = match self {
+            OpenFor::Thread => READING_TOOLS,
+            _ => &[],
+        };
+        let whatsapp: &[Tool] = match self {
+            OpenFor::Requests { whatsapp: true } => library::TOOLS,
+            _ => &[],
+        };
+        TOOLS
+            .iter()
+            .filter(move |tool| all || matches!(tool.name, "workspace" | "read"))
+            .chain(thread)
+            .chain(whatsapp)
+    }
+}
+
+/// The tools, as an AI's program is told of them.
+pub(crate) fn list(open_for: OpenFor) -> Value {
+    open_for
+        .tools()
         .map(|tool| {
             json!({
                 "name": tool.name,
@@ -335,12 +356,8 @@ pub(crate) fn list(reading: bool, whatsapp: bool) -> Value {
 }
 
 /// Whether a tool with this name is open in this kind of session.
-pub(crate) fn has_for(reading: bool, name: &str) -> bool {
-    if reading {
-        matches!(name, "workspace" | "read" | "suggest" | "nothing")
-    } else {
-        TOOLS.iter().any(|tool| tool.name == name) || library::has(name)
-    }
+pub(crate) fn has_for(open_for: OpenFor, name: &str) -> bool {
+    open_for.tools().any(|tool| tool.name == name)
 }
 
 /// Runs the tool named `name` with what it was called with. `actor` is the name the audit

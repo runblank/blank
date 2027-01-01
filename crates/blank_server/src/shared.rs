@@ -24,7 +24,10 @@ use blank_protocol::{
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::sync::{Notify, mpsc, watch};
 
-use crate::{files::FileTurn, machine::Machine, pass::Claims, person::Person, sign_in::SignIn};
+use crate::{
+    files::FileTurn, machine::Machine, pass::Claims, person::Person, sign_in::SignIn,
+    tools::OpenFor,
+};
 
 /// Who asked one call of the server: their part, and the pass they came in with on a
 /// machine before their part is made.
@@ -1814,6 +1817,15 @@ impl Shared {
             reading: None,
         });
         secret
+    }
+
+    /// What the session that shows this pass was opened for.
+    pub(crate) fn opened_for(&self, shown: &str) -> OpenFor {
+        if self.reading_of_tools(shown).is_some() {
+            OpenFor::Thread
+        } else {
+            OpenFor::Requests { whatsapp: true }
+        }
     }
 
     /// Makes a pass to Blank's tools for one reading of `thread` in `login`'s mailbox.
