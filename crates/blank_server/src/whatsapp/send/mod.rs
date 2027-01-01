@@ -48,7 +48,7 @@ pub(super) use template::{find as find_template, send_template};
 pub(super) use to_call::ask_to_call;
 pub(super) use typing::{Typing, typing};
 pub(super) use values::look_up;
-pub(super) use whom::which_number;
+pub(super) use whom::{name_in_lists, which_number};
 pub(super) use why::{Why, learn, why};
 
 /// Meta's number for an offer whose template it is still making ready.

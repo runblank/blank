@@ -2,7 +2,7 @@
 
 use blank_core::Filter;
 use blank_db::{
-    WhatsAppBy, WhatsAppChat, WhatsAppChats, WhatsAppFind, WhatsAppGroup, WhatsAppNumber,
+    Database, WhatsAppBy, WhatsAppChat, WhatsAppChats, WhatsAppFind, WhatsAppGroup, WhatsAppNumber,
 };
 use blank_whatsapp::{Refusal, digits, rules::address::is_phone};
 
@@ -115,13 +115,22 @@ async fn on(
     })
 }
 
+/// What one of the owner's lists calls whoever has this phone number.
+pub(in crate::whatsapp) async fn name_in_lists(
+    db: &Database,
+    phone: &str,
+) -> anyhow::Result<Option<String>> {
+    let known = db.whatsapp_people(Some(phone), 0, 1).await?;
+    let known = known.rows.into_iter().next();
+    let known = known.filter(|known| digits(&known.phone) == digits(phone));
+    Ok(known.map(|known| known.person))
+}
+
 /// Somebody who has no chat yet, with their name when one of the owner's lists has it.
 async fn new(work: &Work, phone: String, number: &str) -> Result<WhatsAppChat, Vec<Refusal>> {
-    let known = work.db.whatsapp_people(Some(&phone), 0, 1).await;
-    let known = known.map_err(broke)?.rows.into_iter().next();
-    let person = known.filter(|known| digits(&known.phone) == digits(&phone));
+    let person = name_in_lists(&work.db, &phone).await.map_err(broke)?;
     Ok(WhatsAppChat {
-        person: person.map(|known| known.person).unwrap_or_default(),
+        person: person.unwrap_or_default(),
         phone: Some(phone),
         number: number.to_string(),
         ..WhatsAppChat::default()

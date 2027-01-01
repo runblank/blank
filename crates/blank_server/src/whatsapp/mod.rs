@@ -34,6 +34,7 @@ pub(crate) mod fetch;
 mod files;
 mod flows;
 mod functions;
+mod groups;
 mod key;
 pub(crate) mod library;
 mod links;
@@ -57,7 +58,7 @@ mod uploads;
 mod voice;
 
 use functions::{By, Step, Work};
-use reading::{chats, groups, numbers, selling, standing};
+use reading::{chats, numbers, selling, standing};
 
 /// What the server keeps for WhatsApp while it runs.
 pub(crate) struct WhatsApp {
@@ -351,14 +352,17 @@ pub(crate) async fn answer(
             reply::<call::WhatsAppBusinessDetails, _>(params, |_| selling::details(db)).await
         }
         call::WhatsAppGroups::NAME => {
-            reply::<call::WhatsAppGroups, _>(params, |asked| groups::list(db, asked)).await
+            reply::<call::WhatsAppGroups, _>(params, |asked| reading::groups::list(db, asked)).await
         }
         call::WhatsAppGroup::NAME => {
-            reply::<call::WhatsAppGroup, _>(params, |asked| groups::one(db, asked.id)).await
+            reply::<call::WhatsAppGroup, _>(params, |asked| reading::groups::one(db, asked.id))
+                .await
         }
         call::WhatsAppLinkPeople::NAME => {
-            reply::<call::WhatsAppLinkPeople, _>(params, |asked| groups::link_people(db, asked))
-                .await
+            reply::<call::WhatsAppLinkPeople, _>(params, |asked| {
+                reading::groups::link_people(db, asked)
+            })
+            .await
         }
         call::WhatsAppNumber::NAME => {
             reply::<call::WhatsAppNumber, _>(params, |asked| numbers::one(db, asked.name)).await
