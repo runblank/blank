@@ -14,7 +14,7 @@ use blank_protocol::{
 use blank_whatsapp::Refusal;
 use serde_json::{Value, json};
 
-use super::{ENDED, RINGING, TALKING, ask, moment, now, over, told};
+use super::{ENDED, RINGING, TALKING, ask, make::make, moment, now, over, told};
 use crate::whatsapp::functions::{Work, broke};
 
 type Done = Result<(), Vec<Refusal>>;
@@ -41,6 +41,15 @@ pub(in crate::whatsapp) async fn step(
             let done = end(work, &call).await;
             (call, done)
         }
+        CallStep::Make { chat, sound } => match make(work, &chat, sound).await {
+            Ok(call) => (call, Ok(())),
+            Err(refused) => {
+                return Ok(CallStepped {
+                    call: None,
+                    refused,
+                });
+            }
+        },
     };
     Ok(CallStepped {
         call: now(&work.shared, &work.person, &work.db, &call).await?,
@@ -147,7 +156,7 @@ async fn mine(work: &Work, call: &str) -> Result<Option<WhatsAppCall>, Vec<Refus
     Ok(row.filter(|row| row.login.as_deref() == Some(work.person.login())))
 }
 
-async fn not_on_a_call(work: &Work) -> Done {
+pub(super) async fn not_on_a_call(work: &Work) -> Done {
     let open = work.db.whatsapp_calls_open(WhatsAppBy::Person);
     let mut open = open.await.map_err(broke)?.into_iter();
     match open.any(|row| row.login.as_deref() == Some(work.person.login())) {

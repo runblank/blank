@@ -84,6 +84,9 @@ pub enum CallStep {
     /// This computer is connected with Meta, so the customer stops hearing it ring. Nobody is
     /// heard before this is answered.
     Connected { call: String },
+    /// Calls the person of a chat, with the offer of this computer. Meta's answer to it comes
+    /// a little later and stands in [`CallNow`].
+    Make { chat: String, sound: String },
     /// Ends a call, or declines one that rings.
     End { call: String },
 }
@@ -118,8 +121,8 @@ pub struct CallNow {
     pub number: String,
     pub from_customer: bool,
     pub state: CallState,
-    /// What Meta said of its sound: its offer, once a call is taken. Only whoever is on the
-    /// call gets it.
+    /// What Meta said of its sound: its offer once a call is taken, or its answer once it has
+    /// one to a call that was made. Only whoever is on the call gets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound: Option<String>,
 }

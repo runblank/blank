@@ -45,7 +45,7 @@ impl Method for WhatsAppCalls {
     type Answer = Listed<Call>;
 }
 
-/// Does one thing with a call: takes it, passes on what this computer says of its
+/// Does one thing with a call: takes it, makes it, passes on what this computer says of its
 /// sound, or ends it.
 pub struct WhatsAppCallStep;
 

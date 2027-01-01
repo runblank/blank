@@ -21,6 +21,7 @@ use crate::{
     shared::{Shared, unix_secs},
 };
 
+mod make;
 mod step;
 
 pub(super) use step::step;
@@ -35,6 +36,9 @@ const ENDED: &str = "ended";
 #[derive(Default)]
 pub(super) struct Calls {
     sounds: Mutex<HashMap<String, Sound>>,
+    /// Held from asking Meta to call somebody until the call is in the list, so that what Meta
+    /// tells about it can wait for that.
+    making: tokio::sync::Mutex<()>,
 }
 
 #[derive(Clone, Default)]
