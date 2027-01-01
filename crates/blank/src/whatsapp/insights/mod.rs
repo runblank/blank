@@ -1,18 +1,23 @@
 //! The Insights tab: messages, cost and calls in figures.
 
 mod choices;
+mod figure;
 
 use blank_protocol::{
     call,
     whatsapp::{Insights, InsightsOf, Part, WhatsAppNews},
 };
-use gpui::{Context, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*};
+use blank_theme::ActiveTheme;
+use gpui::{
+    Context, Div, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px,
+};
 
 use choices::{Choices, ChoicesEvent};
+use figure::Figure;
 
 use crate::whatsapp::{
     Frame, InsightsPart, Place, PlaceView,
-    parts::{ask, day_read},
+    parts::{ask, day_read, figure_tile},
 };
 
 /// The figures of all numbers.
@@ -23,9 +28,14 @@ pub struct InsightsView {
     choices: Option<(Entity<Choices>, Subscription)>,
     /// What was asked for, and the figures that came.
     found: Option<(InsightsOf, Insights)>,
+    /// The figure of each part that is shown over time.
+    shown: [Figure; 3],
     reading: Option<Task<()>>,
     _standing: Option<Subscription>,
 }
+
+/// What each part shows over time at first.
+const FIRST: [Figure; 3] = [Figure::Sent, Figure::Total, Figure::Calls];
 
 impl InsightsView {
     pub fn new(part: InsightsPart, frame: Frame, cx: &mut Context<Self>) -> Self {
@@ -36,6 +46,7 @@ impl InsightsView {
             part,
             choices: None,
             found: None,
+            shown: FIRST,
             reading: None,
             _standing: standing,
         }
@@ -115,6 +126,7 @@ impl PlaceView for InsightsView {
             return;
         };
         self.part = *part;
+        self.shown = FIRST;
         if let Some((choices, _)) = &self.choices {
             choices.update(cx, |choices, cx| choices.reset(*part, cx));
         }
@@ -129,9 +141,69 @@ impl PlaceView for InsightsView {
     }
 }
 
+impl InsightsView {
+    /// The figures of the part that are known. What something cost isn't when somebody else
+    /// pays.
+    fn figures(&self, insights: &Insights) -> Vec<Figure> {
+        let figures = Figure::of_part(self.part).iter().copied();
+        figures
+            .filter(|figure| !(insights.others_pay && figure.is_cost()))
+            .collect()
+    }
+
+    /// The figure that is shown over time.
+    fn shown(&self, insights: &Insights) -> Option<Figure> {
+        let figures = self.figures(insights);
+        let shown = self.shown[self.part as usize];
+        let shown = Some(shown).filter(|shown| figures.contains(shown));
+        shown.or_else(|| figures.first().copied())
+    }
+
+    /// Every figure of the whole time. A click shows it over time.
+    fn tiles(&self, insights: &Insights, cx: &mut Context<Self>) -> Div {
+        let (part, shown) = (self.part as usize, self.shown(insights));
+        let tiles = self.figures(insights).into_iter().map(|figure| {
+            let value = figure.whole(&insights.total, &insights.currency);
+            let under = figure.under(&insights.total);
+            let is_shown = shown == Some(figure);
+            let tile = figure_tile(figure.words(), value, under, is_shown, cx);
+            tile.on_click(cx.listener(move |this, _, _, cx| {
+                this.shown[part] = figure;
+                cx.notify();
+            }))
+        });
+        let tiles: Vec<_> = tiles.collect();
+        div()
+            .flex_none()
+            .grid()
+            .grid_cols(Figure::of_part(self.part).len() as u16)
+            .gap(px(8.0))
+            .children(tiles)
+    }
+}
+
 impl Render for InsightsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let choices = self.choices(window, cx);
-        div().flex().flex_col().size_full().child(choices)
+        let page = div().flex().flex_col().size_full().child(choices);
+        let Some((_, insights)) = &self.found else {
+            return page;
+        };
+        let knows_any = self.shown(insights).is_some();
+        let tiles = knows_any.then(|| self.tiles(insights, cx));
+        page.child(
+            div()
+                .id("insights")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .pt(px(4.0))
+                .px(px(26.0))
+                .pb(px(22.0))
+                .text_color(cx.theme().colors.ink)
+                .children(tiles),
+        )
     }
 }
