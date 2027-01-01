@@ -63,7 +63,7 @@ async fn named(
 }
 
 /// The number with this name, as the person sees it.
-async fn number(work: &Work, name: &str) -> Result<WhatsAppNumber, Vec<Refusal>> {
+pub(super) async fn number(work: &Work, name: &str) -> Result<WhatsAppNumber, Vec<Refusal>> {
     let found = work.db.whatsapp_row(WhatsAppBy::Person, &[name]);
     found.await.map_err(broke)?.ok_or_else(|| {
         let why = format!("There is no number {name}.");

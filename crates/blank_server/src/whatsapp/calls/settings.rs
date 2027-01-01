@@ -1,8 +1,9 @@
-//! How a number takes calls as Blank keeps it, and when the business is open.
+//! How a number takes calls: as Blank keeps it, as the function takes and gives it, and when
+//! the business is open.
 
 use blank_db::WhatsAppNumber;
 use blank_protocol::whatsapp::{CallSettings, PhoneSystem};
-use blank_whatsapp::{Clock, rules::numbers::minutes};
+use blank_whatsapp::{Clock, SetCalls, rules::numbers::minutes};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
@@ -67,6 +68,16 @@ pub(super) fn open_at(settings: &CallSettings, clock: &Clock, at: i64) -> bool {
         times.is_some_and(|(from, to)| (from..to).contains(&minute))
     };
     hours.is_none_or(|hours| hours.iter().any(is_in))
+}
+
+/// The settings as the function takes and gives them.
+pub(super) fn as_given(name: &str, settings: &CallSettings) -> SetCalls {
+    SetCalls {
+        number: name.to_string(),
+        on: Some(settings.on),
+        offer_call_back: Some(settings.offer_call_back),
+        ..SetCalls::default()
+    }
 }
 
 #[cfg(test)]

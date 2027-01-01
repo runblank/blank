@@ -28,6 +28,8 @@ mod came;
 mod ends;
 mod look;
 mod make;
+mod merge;
+mod set;
 mod settings;
 mod step;
 
@@ -36,6 +38,7 @@ use came::RINGS_AT_MOST;
 pub(super) use came::came;
 pub(crate) use ends::work;
 pub(super) use look::look;
+pub(super) use set::set_calls;
 pub(super) use step::step;
 
 /// The states of a call, as its table has them.

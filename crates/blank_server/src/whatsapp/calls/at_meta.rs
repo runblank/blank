@@ -14,6 +14,20 @@ use super::settings::{field, put};
 const GREETING_ID: &str = "greeting_id";
 const HOURS_AT_META: &str = "hours_at_meta";
 
+/// The settings as Meta takes them, each under Meta's name.
+pub(super) fn for_meta(settings: &CallSettings) -> Map<String, Value> {
+    let all = [
+        ("status", json!(on_or_off(settings.on))),
+        (
+            "callback_permission_status",
+            json!(on_or_off(settings.offer_call_back)),
+        ),
+    ];
+    all.map(|(name, value)| (name.to_string(), value))
+        .into_iter()
+        .collect()
+}
+
 fn on_or_off(on: bool) -> &'static str {
     match on {
         true => "ENABLED",
