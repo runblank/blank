@@ -16,6 +16,8 @@ use crate::shared::{Shared, unix_secs};
 
 mod ask;
 #[allow(dead_code)]
+mod draft;
+#[allow(dead_code)]
 mod maps;
 #[allow(dead_code)]
 mod products;
