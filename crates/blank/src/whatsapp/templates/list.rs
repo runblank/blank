@@ -21,6 +21,8 @@ pub(super) struct Known {
     /// How many the search and the filters leave, and how many there are.
     pub total: u64,
     pub all: u64,
+    /// How many Meta allows, or 0 until Meta has said.
+    pub most: u64,
 }
 
 /// The list with its search field, filters and pages.

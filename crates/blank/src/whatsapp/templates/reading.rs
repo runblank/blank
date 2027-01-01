@@ -9,7 +9,7 @@ use super::{
     list::{Known, TemplateList},
 };
 use crate::whatsapp::parts::{
-    TemplateSource, list_asked, query_asked, values_asked, values_offered,
+    TemplateSource, amount::count, list_asked, query_asked, values_asked, values_offered,
 };
 
 impl TemplateList {
@@ -57,11 +57,23 @@ impl TemplateList {
         self.known = Some(Known {
             total,
             all: page.list.all,
+            most: page.most,
         });
+        self.note_used(cx);
         let (rows, from_top) = (self.rows.len(), std::mem::take(&mut self.from_top));
         self.table
             .update(cx, |table, cx| table.set_rows(rows, None, from_top, cx));
         cx.notify();
+    }
+
+    /// Says under the list how much of Meta's limit is used.
+    fn note_used(&mut self, cx: &mut Context<Self>) {
+        let known = self.known.filter(|known| known.most > 0);
+        let words = known.map(|known| {
+            let (all, most) = (count(known.all), count(known.most));
+            format!("{all} of {most} templates used").into()
+        });
+        self.pages.update(cx, |pages, cx| pages.set_note(words, cx));
     }
 
     /// Reads the values the filter `key` offers.
