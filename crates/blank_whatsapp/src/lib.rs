@@ -50,7 +50,10 @@ pub use language::{LANGUAGES, language_called, language_code};
 pub use message::Content;
 pub use money::Money;
 pub use news::{GroupNews, SystemNews};
-pub use offers::{Chooses, ChosenStands, ChosenTemplate, PRICE_COUNTRIES, Turns, price_country};
+pub use offers::{
+    Chooses, ChosenStands, ChosenTemplate, OthersReach, PRICE_COUNTRIES, Turns, WebsiteDay,
+    price_country,
+};
 pub use parts::{AskedFor, CallAnswer, Card, Contact, ListOption, ListSection, Location, Reaction};
 pub use profile::{ProfileAtMeta, business_categories};
 pub use qr::QrCode;
