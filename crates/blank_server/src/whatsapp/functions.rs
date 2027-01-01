@@ -64,6 +64,33 @@ pub(super) struct Outcome {
 /// its way.
 pub(super) type Answer<F> = Result<(Came<<F as Function>::Gives>, Vec<Refusal>), Vec<Refusal>>;
 
+/// Every function with the code that runs it. That code checks everything first, and with
+/// [`Step::Check`] it stops there.
+macro_rules! functions {
+    ($($function:ty => $run:path,)*) => {
+        /// Runs one function for a person: looks whether they may, checks it, and does it.
+        pub(super) async fn run(
+            work: &Work,
+            name: &str,
+            with: Value,
+            step: Step,
+        ) -> Result<Outcome, Vec<Refusal>> {
+            match name {
+                $(<$function as Function>::NAME => {
+                    may::<$function>(work).await?;
+                    let with = read::<$function>(with)?;
+                    finish::<$function>($run(work, with, step).await)
+                })*
+                _ => Err(refused(format!("There is no function named {name}."))),
+            }
+        }
+    };
+}
+
+functions! {
+    blank_whatsapp::MarkMessage => super::mark::mark_message,
+}
+
 fn refused(why: String) -> Vec<Refusal> {
     vec![Refusal::new(why)]
 }

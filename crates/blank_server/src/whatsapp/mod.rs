@@ -4,7 +4,10 @@
 use std::sync::{Arc, OnceLock};
 
 use blank_db::Database;
-use blank_protocol::{Failure, Method, Nothing, Notice, call, code, whatsapp::Part};
+use blank_protocol::{
+    Failure, Method, Nothing, Notice, call, code,
+    whatsapp::{DoOf, DoneOr, Part},
+};
 use serde_json::Value;
 
 use crate::{
@@ -16,11 +19,9 @@ use crate::{
 mod account_news;
 mod connect;
 mod current;
-#[allow(dead_code)]
 mod functions;
 mod key;
 mod look;
-#[allow(dead_code)]
 mod mark;
 mod meta;
 mod news;
@@ -30,6 +31,7 @@ mod send;
 mod service;
 mod set_up;
 
+use functions::{By, Step, Work};
 use reading::{
     calls, campaigns, chats, flows, groups, links, numbers, selling, standing, templates,
 };
@@ -99,6 +101,18 @@ pub(crate) async fn answer(
     };
     let db = &db;
     match method {
+        call::WhatsAppDo::NAME => {
+            reply::<call::WhatsAppDo, _>(params, |asked| {
+                run(shared, person.clone(), db, asked, Step::Do)
+            })
+            .await
+        }
+        call::WhatsAppCheck::NAME => {
+            reply::<call::WhatsAppCheck, _>(params, |asked| {
+                run(shared, person.clone(), db, asked, Step::Check)
+            })
+            .await
+        }
         call::WhatsAppSeen::NAME => {
             reply::<call::WhatsAppSeen, _>(params, |asked| seen(shared, db, asked.chat)).await
         }
@@ -233,6 +247,35 @@ pub(crate) async fn answer(
 /// What a window is told when it missed some notices.
 pub(crate) async fn missed(person: Option<&Person>) -> Option<Notice> {
     news::everything(person?).await
+}
+
+/// Runs a function for somebody who pressed a button.
+async fn run(
+    shared: &Arc<Shared>,
+    person: Arc<Person>,
+    db: &Database,
+    asked: DoOf,
+    step: Step,
+) -> Result<DoneOr, Failure> {
+    let work = Work {
+        shared: shared.clone(),
+        person,
+        db: db.clone(),
+        by: By::Hand,
+    };
+    Ok(
+        match functions::run(&work, &asked.name, asked.with, step).await {
+            Ok(came) => DoneOr {
+                done: came.done,
+                would: came.would,
+                refused: came.warned,
+            },
+            Err(refused) => DoneOr {
+                refused,
+                ..DoneOr::default()
+            },
+        },
+    )
 }
 
 /// Somebody looked at a chat. The customer sees that, as on a phone.
