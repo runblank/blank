@@ -47,6 +47,7 @@
       "language": "Its language.",
       "do": "What to do."
     },
+    "form": ["others"],
     "example": {"name": "visit_reminder", "do": "duplicate"},
     "gives": "How the template stands now.",
     "later": "Meta's answer, in whatsapp.templates"

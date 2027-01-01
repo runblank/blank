@@ -5,12 +5,14 @@ use blank_db::{WhatsAppBy, WhatsAppTemplate};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
     AskPerson, Category, ChangeTemplate, PersonStep, Refusal, Stands, TemplateAction,
-    TemplateState, refusals::templates::in_use, rules::template::LONGEST_NAME,
+    TemplatePicked, TemplateState,
+    refusals::templates::{MOST_AT_ONCE, in_use, too_many_at_once},
+    rules::template::LONGEST_NAME,
 };
 use reqwest::Method;
 use serde_json::json;
 
-use super::{find, named, now::Now, row, stands};
+use super::{find, named, now::Now, picked, row, stands};
 use crate::whatsapp::{
     ask_person::ask_person,
     files::wont_work,
@@ -29,11 +31,26 @@ pub(in crate::whatsapp) async fn change_template(
 ) -> Answer<ChangeTemplate> {
     let row = one_of(work, &with.name, with.language.as_deref()).await?;
     let now = Now::of(work).await?;
-    let named = |row| vec![("name".to_string(), row)];
     match with.action {
         TemplateAction::Duplicate => duplicate(work, now, &row, step).await,
-        TemplateAction::Archive => archive(work, &now, named(row), step).await,
-        TemplateAction::Unarchive => unarchive(work, &now, named(row), step).await,
+        TemplateAction::Archive => {
+            archive(
+                work,
+                &now,
+                with_others(work, row, &with.others).await?,
+                step,
+            )
+            .await
+        }
+        TemplateAction::Unarchive => {
+            unarchive(
+                work,
+                &now,
+                with_others(work, row, &with.others).await?,
+                step,
+            )
+            .await
+        }
         TemplateAction::AskForReview => ask_for_review(work, &now, &row, step).await,
     }
 }
@@ -112,6 +129,21 @@ async fn free_name(work: &Work, now: &Now, of: &WhatsAppTemplate) -> Result<Stri
 
 /// A template with the place in the call that names it.
 type Named = (String, WhatsAppTemplate);
+
+/// The template that is named, and the others that were picked with it.
+async fn with_others(
+    work: &Work,
+    row: WhatsAppTemplate,
+    others: &[TemplatePicked],
+) -> Result<Vec<Named>, Vec<Refusal>> {
+    if others.len() >= MOST_AT_ONCE {
+        return Err(vec![too_many_at_once()]);
+    }
+    let mut rows = picked(work, "others", others).await?;
+    rows.retain(|(_, other)| (&other.name, &other.language) != (&row.name, &row.language));
+    rows.insert(0, ("name".to_string(), row));
+    Ok(rows)
+}
 
 async fn archive(work: &Work, now: &Now, rows: Vec<Named>, step: Step) -> Answer<ChangeTemplate> {
     let mut wrong = Vec::new();

@@ -121,6 +121,17 @@ pub struct ChangeTemplate {
     pub language: Option<String>,
     #[serde(rename = "do")]
     pub action: TemplateAction,
+    /// From a form: others that are put away or taken back at the same time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<TemplatePicked>,
+}
+
+/// One template in one language, picked in a list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TemplatePicked {
+    pub name: String,
+    pub language: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

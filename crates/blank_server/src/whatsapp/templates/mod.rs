@@ -2,7 +2,7 @@
 //! does with them.
 
 use blank_db::{WhatsAppBy, WhatsAppTemplate};
-use blank_whatsapp::{Refusal, Stands};
+use blank_whatsapp::{Refusal, Stands, TemplatePicked};
 
 use super::functions::{Work, broke};
 
@@ -46,6 +46,35 @@ fn stands(row: &WhatsAppTemplate) -> Stands {
     }
 }
 
+/// The templates picked in a list, each with its place in the call. One that is picked twice
+/// is there once.
+async fn picked(
+    work: &Work,
+    at: &str,
+    picks: &[TemplatePicked],
+) -> Result<Vec<(String, WhatsAppTemplate)>, Vec<Refusal>> {
+    let (mut rows, mut wrong) = (Vec::new(), Vec::new());
+    for (place, TemplatePicked { name, language }) in picks.iter().enumerate() {
+        if picks[..place].contains(&picks[place]) {
+            continue;
+        }
+        let at = format!("{at}.{place}");
+        match find(work, name, language).await? {
+            Some(row) => rows.push((at, row)),
+            None => wrong.push(Refusal::at(at, no_template(name))),
+        }
+    }
+    if wrong.is_empty() {
+        Ok(rows)
+    } else {
+        Err(wrong)
+    }
+}
+
+fn no_template(name: &str) -> String {
+    format!("There is no template named {name}.")
+}
+
 /// The template with this name in every language it is in, or only in this one.
 async fn named(
     work: &Work,
@@ -55,8 +84,7 @@ async fn named(
     let named = work.db.whatsapp_templates_named(WhatsAppBy::Person, name);
     let mut rows = named.await.map_err(broke)?;
     if rows.is_empty() {
-        let why = format!("There is no template named {name}.");
-        return Err(vec![Refusal::at("name", why)]);
+        return Err(vec![Refusal::at("name", no_template(name))]);
     }
     let languages: Vec<String> = rows.iter().map(|row| row.language.clone()).collect();
     rows.retain(|row| language.is_none_or(|language| row.language == language));

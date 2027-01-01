@@ -4,6 +4,9 @@ use crate::{Clock, FEWEST_COMPARED, Refusal, rules::text::thousands};
 
 const BECAUSE: &str = "because people reported it or didn't read it";
 
+/// How many templates Meta archives, takes back or deletes at once.
+pub const MOST_AT_ONCE: usize = 100;
+
 /// How many templates Meta allows a business that it has verified.
 const MOST_TEMPLATES: u64 = 6_000;
 
@@ -67,6 +70,11 @@ pub fn all_used(most: u64) -> Refusal {
         why += &format!(" Meta raises it to {more} once it has verified your business.");
     }
     Refusal::new(why).next("delete_template for one nobody uses")
+}
+
+/// More templates are picked than Meta takes.
+pub fn too_many_at_once() -> Refusal {
+    Refusal::new(format!("Meta takes {MOST_AT_ONCE} at a time."))
 }
 
 /// A campaign that hasn't gone out yet sends this template.

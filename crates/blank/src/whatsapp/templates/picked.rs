@@ -95,6 +95,7 @@ impl TemplateList {
                     name: key.name.clone(),
                     language: Some(key.language.clone()),
                     action: TemplateAction::Archive,
+                    others: Vec::new(),
                 };
                 let asked: Vec<_> = cx.update(|cx| {
                     let asked = some.iter().map(archive);

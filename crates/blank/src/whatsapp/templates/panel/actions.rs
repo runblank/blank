@@ -150,6 +150,7 @@ impl TemplatePanel {
             name: found.template.name.clone(),
             language: Some(found.template.language.clone()),
             action,
+            others: Vec::new(),
         };
         self.run::<ChangeTemplate>(with, cx, |_, _| {});
     }
