@@ -2,7 +2,7 @@
 
 use blank_protocol::{
     call,
-    whatsapp::{Listed, PaymentLine},
+    whatsapp::{Listed, Part, PaymentLine, WhatsAppNews},
 };
 use blank_ui::whatsapp::Said;
 use blank_whatsapp::{
@@ -63,9 +63,8 @@ impl EventEmitter<Sent> for UpdateOrder {}
 impl UpdateOrder {
     /// The window for an order of which only the number is known.
     pub fn new(order: String, frame: Frame, cx: &mut Context<Self>) -> Self {
-        let reading = ask::<call::WhatsAppPayments, _>(&frame, of_order(&order), cx, Self::found);
         let mut this = Self::empty(order, OrderState::Processing, frame, cx);
-        this.reading = reading;
+        this.read(cx);
         this
     }
 
@@ -96,11 +95,21 @@ impl UpdateOrder {
         }
     }
 
-    /// Takes the order as the workspace has it.
+    fn read(&mut self, cx: &mut Context<Self>) {
+        let asked = of_order(&self.order);
+        self.reading = ask::<call::WhatsAppPayments, _>(&self.out.frame, asked, cx, Self::found);
+    }
+
+    /// Takes the order as the workspace has it. Somebody may have paid it meanwhile.
     fn found(&mut self, found: Listed<PaymentLine>, cx: &mut Context<Self>) {
         let Some(line) = found.rows.into_iter().next() else {
             return;
         };
+        if let Some(now) = &mut self.now {
+            now.state = line.state;
+            cx.notify();
+            return;
+        }
         let now = OrderNow::from(&line);
         if let Some(next) = now.next().first() {
             self.choose(*next, cx);
@@ -256,6 +265,12 @@ impl AboutOrder for UpdateOrder {
 impl PlaceView for UpdateOrder {
     fn keyboard(&self, _cx: &App) -> Option<FocusHandle> {
         Some(self.out.focus.clone())
+    }
+
+    fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        if news.parts.contains(&Part::Payments) {
+            self.read(cx);
+        }
     }
 }
 
