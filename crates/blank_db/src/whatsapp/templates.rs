@@ -76,6 +76,12 @@ impl WhatsAppListed for WhatsAppTemplate {
             ("quality", "t.quality"),
             ("text", "t.text"),
             ("kind", "t.kind"),
+            // WhatsApp takes no buttons, special kinds and login codes in a group.
+            (
+                "for_groups",
+                "(t.kind = 'Default' AND t.category <> 'Authentication' \
+                 AND coalesce(t.parts->'buttons', '[]') = '[]')",
+            ),
             ("group_name", "t.group_name"),
             (
                 "asks_to_call",
