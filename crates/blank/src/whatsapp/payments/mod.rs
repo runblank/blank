@@ -38,6 +38,9 @@ use crate::whatsapp::{
 /// Meta takes payments in a chat only in rupees.
 pub const CURRENCY: &str = "INR";
 
+/// The payment companies to choose from, by Meta's words for them.
+const COMPANIES: [&str; 4] = ["razorpay", "payu", "billdesk", "zaakpay"];
+
 /// How often the accounts are read again while somebody is at Meta or a payment company to get
 /// one going, and how many times at most, which is a quarter of an hour.
 const LOOKS_EVERY: Duration = Duration::from_secs(5);
