@@ -64,6 +64,10 @@ pub enum Kept {
 
 /// What stands in the place that a mistake is about.
 fn content(flow: &Flow, at: &str) -> String {
+    if at == "answers_go_to" || at.ends_with(".column") {
+        let column = part_at(flow, at).and_then(|part| part.column.as_ref());
+        return format!("{:?} {column:?}", flow.answers_go_to);
+    }
     match part_at(flow, at) {
         Some(part) => format!("{part:?}"),
         None => read(flow, at).unwrap_or_else(|| format!("{:?}", flow.screens)),
