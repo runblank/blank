@@ -27,6 +27,7 @@ mod campaigns;
 pub(crate) mod chat_readings;
 mod chats;
 pub(crate) mod choices;
+mod days;
 mod events;
 mod files;
 mod find;
@@ -68,6 +69,9 @@ pub use came::WhatsAppMoved;
 pub use campaign_results::WhatsAppCampaignCounted;
 pub use campaigns::{WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns};
 pub use chats::{WhatsAppChat, WhatsAppChatLine, WhatsAppChats};
+pub use days::{
+    WhatsAppCallDay, WhatsAppCostDay, WhatsAppCounted, WhatsAppDays, WhatsAppMessageDay,
+};
 pub use events::WhatsAppEvent;
 pub use files::{WhatsAppFile, WhatsAppFileOf};
 pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
