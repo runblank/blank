@@ -1,8 +1,8 @@
 //! What an agent gives for a message: its text, and the one thing that goes with it.
 
 use blank_whatsapp::{
-    Add, AddCard, Card, Contact, Content, FileRef, Header, Location, Refusal,
-    rules::files::Attached,
+    Add, AddCard, Card, Contact, Content, FileRef, Header, Location, Product, ProductSection,
+    Refusal, rules::files::Attached,
 };
 
 use crate::whatsapp::files::wont_work;
@@ -32,8 +32,13 @@ impl Added {
     }
 }
 
-/// The messages it becomes: one, or one for each file.
-pub(super) fn messages(text: String, add: Option<Add>) -> Result<Vec<Added>, Vec<Refusal>> {
+/// The messages it becomes: one, or one for each file. `business` stands above a list of
+/// products, where Meta wants something.
+pub(super) fn messages(
+    text: String,
+    add: Option<Add>,
+    business: &str,
+) -> Result<Vec<Added>, Vec<Refusal>> {
     let Add {
         files,
         sticker,
@@ -47,7 +52,7 @@ pub(super) fn messages(text: String, add: Option<Add>) -> Result<Vec<Added>, Vec
         contact,
         ask_for,
         flow,
-        ..
+        products,
     } = add.unwrap_or_default();
     let mut all = Vec::new();
     // Only what can't have words of its own leaves the text over.
@@ -146,6 +151,11 @@ pub(super) fn messages(text: String, add: Option<Add>) -> Result<Vec<Added>, Vec
         };
         all.push(vec![Added::new(content, [("flow", "flow")])]);
     }
+    if !products.is_empty() {
+        let content = selling(words(), &products, business);
+        let places = [("product", "products"), ("sections", "products")];
+        all.push(vec![Added::new(content, places)]);
+    }
     if all.len() + alone.len() > 1 {
         return Err(vec![Refusal::at("add", "add holds exactly one of these.")]);
     }
@@ -204,5 +214,39 @@ fn card(card: AddCard) -> Card {
         label: card.label,
         address: card.address,
         answers: card.answers,
+    }
+}
+
+/// One code is one product, several are a list, and `all` is the whole catalog.
+fn selling(text: String, codes: &[String], business: &str) -> Content {
+    let product = |code: &String| Product {
+        code: code.trim().to_string(),
+        name: String::new(),
+        price: None,
+        description: String::new(),
+        picture: None,
+    };
+    let footer = String::new();
+    match codes {
+        [all] if all.trim() == "all" => Content::Catalog {
+            text,
+            footer,
+            product: None,
+            products: 0,
+        },
+        [code] => Content::Product {
+            product: product(code),
+            text,
+            footer,
+        },
+        _ => Content::Products {
+            header: business.to_string(),
+            text,
+            footer,
+            sections: vec![ProductSection {
+                title: String::new(),
+                products: codes.iter().map(product).collect(),
+            }],
+        },
     }
 }
