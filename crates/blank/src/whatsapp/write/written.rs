@@ -300,3 +300,27 @@ pub fn empty_section() -> ListSection {
 fn next<'a>(path: &mut impl Iterator<Item = &'a str>) -> Option<usize> {
     path.next()?.parse().ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_section_goes_with_its_last_option() {
+        let mut list = Written::new(Say::List);
+        assert_eq!(list.add("sections").as_deref(), Some("sections.1.title"));
+        let first = list.add("sections.1.options");
+        assert_eq!(first.as_deref(), Some("sections.1.options.1.name"));
+        *list.words("sections.1.options.1.name").unwrap() = "Repairs".to_string();
+
+        list.remove("sections.1.options.0");
+        assert_eq!(list.words("sections.1.options.0.name").unwrap(), "Repairs");
+        list.remove("sections.0.options.0");
+        assert_eq!(list.words("sections.0.options.0.name").unwrap(), "Repairs");
+        assert!(list.words("sections.1.title").is_none());
+
+        list.remove("sections.0.options.0");
+        assert!(list.words("sections.0.title").is_some());
+        assert_eq!(list.options(), 0);
+    }
+}
