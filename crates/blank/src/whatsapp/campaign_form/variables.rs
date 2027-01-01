@@ -17,7 +17,10 @@ use super::{
 };
 use crate::{
     cloud_time::full_date_text,
-    whatsapp::parts::{FormCell, When},
+    whatsapp::{
+        catalog::value::{ProductsChanged, ProductsField, ProductsOf},
+        parts::{FormCell, When},
+    },
 };
 
 /// The times of day that something can end or begin at.
@@ -31,6 +34,8 @@ enum Fields {
     Moment(MomentFields),
     /// A time on the day of another value.
     Time(Entity<PickList>),
+    /// Products of the catalog, and the value that was put in last.
+    Products(Entity<ProductsField>, String),
     /// Products that Meta picks for each person.
     Picked(Entity<PickList>),
 }
@@ -59,7 +64,7 @@ impl VariableFields {
                         return true;
                     }
                 }
-                Fields::Time(_) | Fields::Picked(_) => {}
+                Fields::Time(_) | Fields::Products(..) | Fields::Picked(_) => {}
             }
         }
         false
@@ -129,7 +134,7 @@ impl CampaignForm {
             ValueFrom::Text(text) => text.as_str(),
             ValueFrom::Column(_) => "",
         };
-        let Some((_, fields, _)) = self.variables.fields.get(&key) else {
+        let Some((_, fields, _)) = self.variables.fields.get_mut(&key) else {
             return Vec::new();
         };
         match fields {
@@ -171,6 +176,21 @@ impl CampaignForm {
                     list.set_bad(!wrong.is_empty(), cx);
                 });
                 let cell = cell(label).mistakes(wrong).child(list.clone());
+                vec![cell.into_any_element()]
+            }
+            Fields::Products(field, last) => {
+                let other = last != text;
+                if other {
+                    *last = text.to_string();
+                }
+                field.update(cx, |field, cx| {
+                    // What was chosen in the field itself stands there already.
+                    if other && field.value() != text {
+                        field.set(text, cx);
+                    }
+                    field.set_bad(!wrong.is_empty(), cx);
+                });
+                let cell = cell(label).mistakes(wrong).child(field.clone());
                 vec![cell.into_any_element()]
             }
             Fields::Picked(list) => {
@@ -267,6 +287,9 @@ fn make_fields(
             });
             (Fields::Time(list), Some(heard))
         }
+        Takes::Product => products_field(key, ProductsOf::One, window, cx),
+        Takes::Products => products_field(key, ProductsOf::Cards, window, cx),
+        Takes::Sections => products_field(key, ProductsOf::Sections, window, cx),
         _ => {
             let (most, sample) = (slot.most, slot.sample.clone());
             let field = cx.new(|cx| ValueField::new(most, sample, window, cx));
@@ -276,4 +299,19 @@ fn make_fields(
             (Fields::Value(field), Some(heard))
         }
     }
+}
+
+/// The field for products of the catalog in the value `key`.
+fn products_field(
+    key: String,
+    of: ProductsOf,
+    window: &mut Window,
+    cx: &mut Context<CampaignForm>,
+) -> (Fields, Option<Subscription>) {
+    let field = cx.new(|cx| ProductsField::new(of, "", window, cx));
+    let heard = cx.subscribe(&field, move |this, field, _: &ProductsChanged, cx| {
+        let codes = field.read(cx).value();
+        this.set_value(&key, ValueFrom::Text(codes), cx);
+    });
+    (Fields::Products(field, String::new()), Some(heard))
 }
