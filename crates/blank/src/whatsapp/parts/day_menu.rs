@@ -10,7 +10,10 @@ use super::{
     popup::{popup_frame, popup_under, pressed_at},
     when::When,
 };
-use crate::{actions::Dismiss, cloud_time::LocalDay};
+use crate::{
+    actions::Dismiss,
+    cloud_time::{LocalDay, day_number},
+};
 
 /// What a [`DayMenu`] tells its owner: the day that was chosen. The calendar is closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +26,9 @@ pub struct DayMenu {
     shown: Option<LocalDay>,
     chosen: Option<LocalDay>,
     under: f32,
+    /// The days that can't be chosen: those before the first one, and some others.
+    first: Option<LocalDay>,
+    taken: Vec<LocalDay>,
     focus: FocusHandle,
     /// Where the press was that closed it, so that the same press doesn't open it again.
     closed_by: Option<Point<Pixels>>,
@@ -35,9 +41,24 @@ impl DayMenu {
             shown: None,
             chosen: None,
             under,
+            first: None,
+            taken: Vec::new(),
             focus: cx.focus_handle(),
             closed_by: None,
         }
+    }
+
+    /// Lets only days from `first` on be chosen, and none of `taken`.
+    pub fn allow(&mut self, first: LocalDay, taken: Vec<LocalDay>) {
+        self.first = Some(first);
+        self.taken = taken;
+    }
+
+    fn allows(&self, day: LocalDay) -> bool {
+        let early = self
+            .first
+            .is_some_and(|first| day_number(day) < day_number(first));
+        !early && !self.taken.contains(&day)
     }
 
     pub fn is_open(&self) -> bool {
@@ -78,6 +99,7 @@ impl DayMenu {
             MonthClick::Turn(forward) => {
                 self.shown = self.shown.map(|shown| turned(shown, forward));
             }
+            MonthClick::Day(day) if !self.allows(day) => {}
             MonthClick::Day(day) => {
                 self.shown = None;
                 cx.emit(DayChosen(day));
