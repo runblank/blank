@@ -2,11 +2,12 @@
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    ClickEvent, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseDownEvent, Pixels, Point,
-    Render, Window, div, prelude::*, px,
+    ClickEvent, Context, EventEmitter, FocusHandle, MouseDownEvent, Pixels, Point, Render, Window,
+    div, prelude::*, px,
 };
 
 use super::popup::{popup_frame, popup_under, pressed_at};
+use crate::actions::Dismiss;
 
 const EMOJI: [[&str; 6]; 2] = [
     ["😊", "🙏", "👍", "🎉", "✨", "🏠"],
@@ -94,12 +95,7 @@ impl Render for EmojiMenu {
             .id("emoji")
             .p(px(6.0))
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    this.close(cx);
-                    cx.stop_propagation();
-                }
-            }))
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.close(cx)))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 this.closed_by = Some(event.position);
                 this.close(cx);
