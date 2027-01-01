@@ -4,10 +4,11 @@ use blank_protocol::{
     call,
     whatsapp::{ByName, NumberFound, Part, WhatsAppNews},
 };
-use blank_ui::Button;
+use blank_theme::ActiveTheme;
+use blank_ui::{Button, TextStyles};
 use blank_whatsapp::{
     Refusal, SetUsername,
-    refusals::numbers::no_username_yet,
+    refusals::numbers::{no_username_yet, username_on_instagram, username_on_number},
     rules::numbers::{LONGEST_USERNAME, check_username},
 };
 use gpui::{
@@ -25,6 +26,8 @@ use crate::whatsapp::{
     },
     write::send::run,
 };
+
+const INSTAGRAM: &str = "https://www.instagram.com/";
 
 /// How many letters are typed before the page says what is wrong with them.
 const SPEAKS_AFTER: usize = 2;
@@ -53,6 +56,8 @@ pub struct UsernameView {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Doing {
     Saves,
+    /// Takes the name from another number of the business.
+    Moves,
     Removes,
 }
 
@@ -160,22 +165,39 @@ impl UsernameView {
         cx.notify();
     }
 
+    /// Another number of the business that has this name.
+    fn other_with(&self, name: &str, cx: &App) -> Option<String> {
+        let standing = self.frame.store()?.read(cx).whatsapp()?;
+        let name = name.to_ascii_lowercase();
+        let mut others = standing.numbers.iter();
+        let has = others.find(|other| {
+            other.name != self.number && other.username.as_deref() == Some(name.as_str())
+        });
+        has.map(|other| other.name.clone())
+    }
+
     /// Whether the name can be asked for, and everything that is said about it.
     fn stands(&self, cx: &App) -> Name {
         let typed = self.typed(cx);
         let wrong = check_username(&typed);
         let is_right = wrong.is_empty();
+        let other = is_right.then(|| self.other_with(&typed, cx)).flatten();
+        let on_instagram = username_on_instagram(&self.number).why;
         let of_name = self.refused.iter().filter(|one| one.at.is_some());
-        let refused: Vec<Refusal> = of_name.cloned().collect();
-        let is_free = is_right && refused.is_empty();
+        let (on_instagram, refused): (Vec<&Refusal>, Vec<&Refusal>) =
+            of_name.partition(|one| one.why == on_instagram);
+        let on_instagram = !on_instagram.is_empty();
+        let is_free = is_right && other.is_none() && !on_instagram && refused.is_empty();
         let is_now = self.now() == Some(typed.to_ascii_lowercase().as_str());
         let wrong = wrong
             .into_iter()
             .filter(|_| self.tried && !typed.is_empty());
         Name {
-            wrong: wrong.chain(refused).collect(),
+            wrong: wrong.chain(refused.into_iter().cloned()).collect(),
             shown: is_free.then(|| typed.clone()),
             can_save: is_free && !is_now && self.is_open(),
+            other,
+            on_instagram,
         }
     }
 
@@ -188,7 +210,7 @@ impl UsernameView {
         let with = SetUsername {
             number: self.number.clone(),
             username: (doing != Doing::Removes).then_some(typed),
-            move_here: false,
+            move_here: doing == Doing::Moves,
         };
         let asked = run::<SetUsername>(store, &with, cx);
         self.refused.clear();
@@ -222,6 +244,9 @@ struct Name {
     /// The name as customers would see it, when nothing is known against it.
     shown: Option<String>,
     can_save: bool,
+    /// The number of the business that has it.
+    other: Option<String>,
+    on_instagram: bool,
 }
 
 impl UsernameView {
@@ -237,6 +262,36 @@ impl UsernameView {
              {again}."
         );
         Some(Notice::new(words).sign(NoticeSign::Clock))
+    }
+
+    /// The name belongs to the business already, with the button that helps.
+    fn elsewhere(&self, name: &Name, cx: &mut Context<Self>) -> Option<Div> {
+        let colors = cx.theme().colors;
+        let (why, ink, button) = if let Some(other) = &name.other {
+            let words = format!("Move it to {}", self.number);
+            let take = Button::new("move-username", words)
+                .working(self.does(Doing::Moves))
+                .disabled(!self.is_open())
+                .on_click(cx.listener(|this, _, _, cx| this.act(Doing::Moves, cx)));
+            (username_on_number(other).why, colors.note_ink, take)
+        } else if name.on_instagram {
+            let open = Button::new("open-instagram", "Open Instagram");
+            let open = open.on_click(|_, _, cx| cx.open_url(INSTAGRAM));
+            (username_on_instagram(&self.number).why, colors.bad, open)
+        } else {
+            return None;
+        };
+        let words = div().mt(px(5.0)).text_meta().text_color(ink).child(why);
+        let button = div().flex().child(button.plain());
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .mt(px(7.0))
+                .child(words)
+                .child(button),
+        )
     }
 
     fn remove_button(&self, cx: &mut Context<Self>) -> Div {
@@ -283,7 +338,7 @@ impl Render for UsernameView {
             let bad = !name.wrong.is_empty();
             field.update(cx, |field, cx| field.set_bad(bad, cx));
         }
-        let field = div().children(field);
+        let field = div().children(field).children(self.elsewhere(&name, cx));
         let notice = self.notice(&found);
         let now = found.username.now.as_deref();
         let section = form_section(true, cx)
