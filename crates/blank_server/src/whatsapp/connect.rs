@@ -91,8 +91,12 @@ pub(super) async fn begin(
         }
         None => None,
     };
-    let may = match number {
-        Some(_) => db.whatsapp_allows("whatsapp.numbers", "UPDATE").await,
+    let may = match &number {
+        Some(number) => {
+            let works = |row: &mut WhatsAppNumber| row.state = "working".to_string();
+            let key = vec![vec![number.name.clone()]];
+            db.whatsapp_may_change(key, works).await
+        }
         None => db.whatsapp_may_connect().await,
     };
     if !may.map_err(failed)? {
