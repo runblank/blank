@@ -13,6 +13,7 @@ mod link_actions;
 pub mod link_fields;
 pub mod link_form;
 pub mod list;
+pub mod new_chat_fields;
 pub mod new_chats;
 pub mod one;
 pub mod question;
