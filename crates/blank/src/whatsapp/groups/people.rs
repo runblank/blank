@@ -49,7 +49,7 @@ impl GroupInfo {
         self.change(member, MemberAction::Remove, cx);
     }
 
-    /// Who wants to join, the longest waiting first. Missing while nobody does.
+    /// Who wants to join, who asked last first. Missing while nobody does.
     pub(super) fn requests(&self, group: &Group, cx: &mut Context<Self>) -> Option<Div> {
         if group.asked.is_empty() {
             return None;
