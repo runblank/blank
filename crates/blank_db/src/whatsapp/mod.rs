@@ -27,6 +27,7 @@ mod numbers;
 mod people;
 mod selling;
 mod standing;
+mod template_copy;
 mod templates;
 mod uploads;
 
