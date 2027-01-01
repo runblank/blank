@@ -3,9 +3,12 @@
 
 use std::{rc::Rc, time::Duration};
 
+use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     call,
-    whatsapp::{Chat, ChatOf, InChat, Line, MessagePage, MessagesOf, Part, Place, WhatsAppNews},
+    whatsapp::{
+        Chat, ChatOf, InChat, Line, ListOf, MessagePage, MessagesOf, Part, Place, WhatsAppNews,
+    },
 };
 use blank_ui::{Toast, ToastHolder, ToastTone};
 use blank_whatsapp::{
@@ -44,6 +47,24 @@ pub enum Who {
     With(Somebody),
     /// The chat with whoever has this phone number, on whichever number of the business.
     Phone(String),
+}
+
+/// Asks for the chats with any of these phone numbers, the newest first.
+pub(crate) fn chats_with(phones: Vec<String>, count: u64) -> ListOf {
+    let with = Filter {
+        column: "phone".to_string(),
+        keep: phones,
+        from: None,
+        to: None,
+    };
+    ListOf {
+        find: ListQuery {
+            filters: vec![with],
+            ..ListQuery::default()
+        },
+        from: 0,
+        count,
+    }
 }
 
 /// What the open chat tells its owner.
@@ -236,8 +257,9 @@ impl OpenChat {
         }));
     }
 
-    /// Looks on which number of the business the chat with a phone number is. Somebody new
-    /// gets one on the first. Does nothing until the numbers of the business are known.
+    /// Looks for the newest chat with a phone number, on whichever number of the business. One
+    /// that the list leaves out is asked for by number, and somebody new gets one on the
+    /// first. Does nothing until the numbers of the business are known.
     fn look_for(&mut self, phone: String, cx: &mut Context<Self>) {
         let Some(store) = self.frame.store().map(|store| store.read(cx)) else {
             return;
@@ -248,25 +270,30 @@ impl OpenChat {
         let Some(number) = numbers.first().cloned() else {
             return;
         };
+        let newest = chats_with(vec![phone.clone()], 1);
+        let Some(newest) = store.whatsapp_ask::<call::WhatsAppChats>(newest, cx) else {
+            return;
+        };
         let asked = numbers.into_iter().filter_map(|number| {
             let phone = phone.clone();
             store.whatsapp_ask::<call::WhatsAppChat>(ChatOf::With { number, phone }, cx)
         });
         let asked: Vec<_> = asked.collect();
         self.reading = Some(cx.spawn(async move |this, cx| {
-            let mut found = Ok(None);
+            let newest = newest.await;
+            let mut found = newest.map(|found| found.rows.into_iter().next().map(|chat| chat.id));
             for chat in asked {
-                found = chat.await;
                 if !matches!(found, Ok(None)) {
                     break;
                 }
+                found = chat.await.map(|chat| chat.map(|chat| chat.id));
             }
             this.update(cx, |this, cx| {
                 this.reading = None;
                 this.who = match found {
                     Ok(Some(chat)) => {
-                        cx.emit(OpenChatEvent::Found(chat.id.clone().into()));
-                        Some(Who::Chat(chat.id))
+                        cx.emit(OpenChatEvent::Found(chat.clone().into()));
+                        Some(Who::Chat(chat))
                     }
                     Ok(None) => Some(Who::With(Somebody {
                         name: String::new(),

@@ -1,9 +1,9 @@
 //! The WhatsApp chats with the person a record is about.
 
-use blank_core::{ActionTemplate, ActionWhatsApp, Filter, ListQuery, Sheet};
+use blank_core::{ActionTemplate, ActionWhatsApp, Sheet};
 use blank_protocol::{
     call,
-    whatsapp::{ChatLine, ListOf, Part, Standing, TemplateOf, WhatsAppNews},
+    whatsapp::{ChatLine, Part, Standing, TemplateOf, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
 use blank_ui::Button;
@@ -17,7 +17,7 @@ use crate::{
     store::StoreEvent,
     whatsapp::{
         Frame, Place, Somebody,
-        chats::{OpenChat, OpenChatEvent, Who},
+        chats::{OpenChat, OpenChatEvent, Who, chats_with},
         write::choose_template::ChooseTemplate,
     },
 };
@@ -199,20 +199,7 @@ impl SheetWhatsApp {
         if self.phones.is_empty() {
             return;
         }
-        let with = Filter {
-            column: "phone".to_string(),
-            keep: self.phones.clone(),
-            from: None,
-            to: None,
-        };
-        let asked = ListOf {
-            find: ListQuery {
-                filters: vec![with],
-                ..ListQuery::default()
-            },
-            from: 0,
-            count: MOST,
-        };
+        let asked = chats_with(self.phones.clone(), MOST);
         let store = self.frame.store().map(|store| store.read(cx));
         let asked = store.and_then(|store| store.whatsapp_ask::<call::WhatsAppChats>(asked, cx));
         self.reading = asked.map(|asked| {
