@@ -17,7 +17,7 @@ use blank_whatsapp::TemplateAtMeta;
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::row;
+use super::{row, told};
 use crate::{
     shared::{Shared, unix_secs},
     whatsapp::{
@@ -41,6 +41,9 @@ const AGAIN: i64 = 5;
 /// lies between.
 const TRIES: u32 = 10;
 const BETWEEN: Duration = Duration::from_secs(30);
+
+/// Meta's subcode for something that isn't there.
+const NOT_THERE: i64 = 33;
 
 /// How the copying goes.
 #[derive(Default)]
@@ -223,6 +226,39 @@ async fn take_in(
 /// The names of the flows by Meta's ids.
 async fn flows(db: &Database) -> anyhow::Result<HashMap<String, String>> {
     Ok(db.whatsapp_flow_names().await?.into_iter().collect())
+}
+
+/// Asks Meta for one template and takes it in, or takes it out when Meta no longer has it.
+pub(super) async fn one(
+    shared: &Arc<Shared>,
+    db: &Database,
+    account: &str,
+    id: &str,
+) -> anyhow::Result<()> {
+    let meta = match Meta::of(shared, account) {
+        Ok(meta) => meta,
+        // Without the key nobody can ask, now or later.
+        Err(MetaError::NoKey) => return Ok(()),
+        Err(error) => return Err(why(error)),
+    };
+    let asked_at = now();
+    let with = json!({ "fields": TemplateAtMeta::FIELDS });
+    match meta.ask(Method::GET, id, &with).await {
+        Ok(said) => {
+            take_in(db, &[said], &flows(db).await?, asked_at).await?;
+        }
+        Err(MetaError::No(no)) if no.number == 100 && no.sub == Some(NOT_THERE) => {
+            let by = WhatsAppBy::Blank;
+            let found = db.whatsapp_row_of_meta::<WhatsAppTemplate>(by, id);
+            if let Some(found) = found.await? {
+                let since = told::was_approved(&found).then_some(asked_at);
+                db.whatsapp_template_deleted(&found.name, &found.language, since)
+                    .await?;
+            }
+        }
+        Err(error) => return Err(why(error)),
+    }
+    Ok(())
 }
 
 /// Why Meta gave nothing, for the log: only its numbers.
