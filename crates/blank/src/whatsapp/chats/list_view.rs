@@ -1,24 +1,29 @@
-//! The list of chats at the left: the search and a row for each.
+//! The list of chats at the left: the search, which chats are shown, and a row for each.
 
 use std::ops::Range;
 
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{TextStyles, icons};
 use gpui::{
-    Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, SharedString, Stateful,
+    Subscription, UniformListScrollHandle, Window, div, prelude::*, px, svg, uniform_list,
 };
 
 use super::row::{ChatRow, LastLine};
 use crate::{
     cloud_file::now_secs,
-    whatsapp::parts::{FindEvent, FindField, FindKey, When},
+    whatsapp::parts::{
+        FindEvent, FindField, FindKey, Menu, MenuChoice, MenuEvent, MenuLine, When, amount::count,
+    },
 };
 
 /// How wide the list is.
 pub const LIST_WIDTH: f32 = 288.0;
 /// More chats are asked for when fewer rows than this are left below.
 const ROWS_AHEAD: usize = 12;
+/// The keys of the menu that are not a number. A number's key is its name after a `#`.
+const ALL_NUMBERS: &str = "all";
+const GROUPS: &str = "groups";
 
 /// One chat as the list shows it.
 #[derive(Clone, PartialEq)]
@@ -39,6 +44,9 @@ pub struct ChatLine {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Wanted {
     pub words: String,
+    pub not_answered: bool,
+    pub number: Option<SharedString>,
+    pub only_groups: bool,
 }
 
 /// What the list tells its owner.
@@ -55,15 +63,19 @@ pub enum ListEvent {
 /// The list of chats.
 pub struct ChatList {
     find: Entity<FindField>,
+    menu: Entity<Menu>,
     wanted: Wanted,
     rows: Vec<ChatLine>,
     /// How many chats there are in all with what is wanted, once it has been read.
     total: Option<u64>,
+    not_answered: u64,
+    numbers: Vec<SharedString>,
+    has_groups: bool,
     open: Option<SharedString>,
     /// How many rows were here when more were asked for, so that it is asked once.
     asked_at: Option<usize>,
     scroll: UniformListScrollHandle,
-    _heard: Subscription,
+    _heard: [Subscription; 2],
 }
 
 impl EventEmitter<ListEvent> for ChatList {}
@@ -72,12 +84,20 @@ impl ChatList {
     /// All chats.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let find = cx.new(|cx| FindField::new("Search chats and messages", window, cx));
-        let heard = cx.subscribe(&find, Self::searched);
+        let menu = cx.new(|cx| Menu::new(20.0, window, cx));
+        let heard = [
+            cx.subscribe(&find, Self::searched),
+            cx.subscribe(&menu, Self::chose),
+        ];
         Self {
             find,
+            menu,
             wanted: Wanted::default(),
             rows: Vec::new(),
             total: None,
+            not_answered: 0,
+            numbers: Vec::new(),
+            has_groups: false,
             open: None,
             asked_at: None,
             scroll: UniformListScrollHandle::new(),
@@ -108,12 +128,35 @@ impl ChatList {
         cx.notify();
     }
 
+    /// How many chats nobody has answered, the numbers, and whether there are groups.
+    pub fn set_standing(
+        &mut self,
+        not_answered: u64,
+        numbers: Vec<SharedString>,
+        has_groups: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.not_answered = not_answered;
+        self.numbers = numbers;
+        self.has_groups = has_groups;
+        cx.notify();
+    }
+
     /// Marks the chat at the right.
     pub fn set_open(&mut self, chat: Option<SharedString>, cx: &mut Context<Self>) {
         if self.open != chat {
             self.open = chat;
             cx.notify();
         }
+    }
+
+    /// Closes what the list has open itself. Returns whether there was anything.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.menu.read(cx).is_open();
+        if open {
+            self.menu.update(cx, |menu, cx| menu.close(cx));
+        }
+        open
     }
 
     fn want(&mut self, wanted: Wanted, cx: &mut Context<Self>) {
@@ -129,7 +172,13 @@ impl ChatList {
         match event {
             FindEvent::Changed => {
                 let words = find.read(cx).words(cx).to_string();
-                self.want(Wanted { words }, cx);
+                self.want(
+                    Wanted {
+                        words,
+                        ..self.wanted.clone()
+                    },
+                    cx,
+                );
             }
             FindEvent::Key(FindKey::Enter) => {
                 if let Some(first) = self.rows.first() {
@@ -153,6 +202,127 @@ impl ChatList {
                 .scroll_to_item(at, gpui::ScrollStrategy::Nearest);
             cx.emit(ListEvent::Open(row.id.clone()));
         }
+    }
+
+    fn chose(&mut self, _: Entity<Menu>, event: &MenuEvent, cx: &mut Context<Self>) {
+        let MenuEvent::Taken(key) = event;
+        let number = key
+            .strip_prefix('#')
+            .map(|name| SharedString::from(name.to_string()));
+        let wanted = Wanted {
+            number,
+            only_groups: key == GROUPS,
+            ..self.wanted.clone()
+        };
+        self.want(wanted, cx);
+    }
+
+    fn choices(&self) -> Vec<MenuLine> {
+        let all = self.wanted.number.is_none() && !self.wanted.only_groups;
+        let mut lines = vec![MenuLine::Choice(
+            MenuChoice::new(ALL_NUMBERS, "All numbers").chosen(all),
+        )];
+        lines.extend(self.numbers.iter().map(|name| {
+            let chosen = self.wanted.number.as_ref() == Some(name);
+            MenuLine::Choice(MenuChoice::new(format!("#{name}"), name.clone()).chosen(chosen))
+        }));
+        if self.has_groups {
+            lines.push(MenuLine::Separator);
+            let groups = MenuChoice::new(GROUPS, "Only groups").chosen(self.wanted.only_groups);
+            lines.push(MenuLine::Choice(groups));
+        }
+        lines
+    }
+
+    /// All or only what nobody has answered, and the number at the right.
+    fn tabs(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let not_answered = self.wanted.not_answered;
+        let shown = if self.wanted.only_groups {
+            "Only groups".into()
+        } else {
+            self.wanted.number.clone().unwrap_or("All numbers".into())
+        };
+        let tab = |id: &'static str, on: bool| {
+            div()
+                .id(id)
+                .flex()
+                .h_full()
+                .text_color(if on { colors.ink } else { colors.soft })
+                .border_b_2()
+                .border_color(if on {
+                    colors.ink
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(|style| style.text_color(colors.ink))
+                .cursor_pointer()
+        };
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(18.0))
+            .h(px(29.0))
+            .px(px(18.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .text_size(px(13.0))
+            .line_height(px(20.0))
+            .font_weight(FontWeight::MEDIUM)
+            .child(self.show_tab(tab("all", !not_answered).child("All"), false, cx))
+            .child(
+                self.show_tab(tab("not-answered", not_answered), true, cx)
+                    .child("Not answered")
+                    .when(self.not_answered > 0, |this| {
+                        this.child(
+                            div()
+                                .ml(px(5.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(colors.wait)
+                                .child(count(self.not_answered)),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .relative()
+                    .ml_auto()
+                    .child(
+                        tab("number", false)
+                            .items_center()
+                            .gap(px(4.0))
+                            .h(px(20.0))
+                            .border_b_0()
+                            .child(shown)
+                            .child(
+                                svg()
+                                    .data(icons::CHEVRON_DOWN)
+                                    .size(px(13.0))
+                                    .text_color(colors.soft),
+                            )
+                            .on_click(cx.listener(|this, click, window, cx| {
+                                let lines = this.choices();
+                                this.menu
+                                    .update(cx, |menu, cx| menu.toggle(lines, click, window, cx));
+                            })),
+                    )
+                    .child(self.menu.clone()),
+            )
+    }
+
+    fn show_tab(
+        &self,
+        tab: Stateful<Div>,
+        not_answered: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        tab.on_click(cx.listener(move |this, _, _, cx| {
+            let wanted = Wanted {
+                not_answered,
+                ..this.wanted.clone()
+            };
+            this.want(wanted, cx);
+        }))
     }
 
     fn draw_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<ChatRow> {
@@ -213,6 +383,7 @@ impl Render for ChatList {
                     .pr(px(12.0))
                     .child(self.find.clone()),
             )
+            .child(self.tabs(cx))
             .map(|this| {
                 if nothing {
                     this.child(
