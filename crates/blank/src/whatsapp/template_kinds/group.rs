@@ -150,11 +150,22 @@ impl TemplateGroup {
             }))
     }
 
-    /// The templates of the group, each with how many of it were delivered.
+    /// The templates of the group, each with how many of it were delivered. One that is there
+    /// in several languages says which one it is.
     fn templates(&self, group: &Group, cx: &App) -> Stateful<Div> {
         let colors = cx.theme().colors;
         let row = |(at, (of, delivered)): (usize, &(TemplateOf, u64))| {
             let frame = self.frame.clone();
+            let mut same = group
+                .templates
+                .iter()
+                .filter(|(one, _)| one.name == of.name);
+            let language = same.nth(1).map(|_| {
+                div()
+                    .flex_none()
+                    .text_color(colors.soft)
+                    .child(of.language.clone())
+            });
             let template = TemplateKey {
                 name: of.name.clone(),
                 language: of.language.clone(),
@@ -173,10 +184,13 @@ impl TemplateGroup {
                     let template = template.clone();
                     frame.open(Place::Template { template }, cx);
                 })
-                .child(div().flex_1().min_w_0().truncate().child(of.name.clone()))
+                .gap(px(10.0))
+                .child(div().min_w_0().truncate().child(of.name.clone()))
+                .children(language)
                 .child(
                     div()
-                        .ml(px(10.0))
+                        .flex_1()
+                        .text_right()
                         .text_color(colors.soft)
                         .child(count(*delivered)),
                 )

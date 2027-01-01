@@ -2,7 +2,7 @@
 
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Part, TemplateGroup, TemplateOf, WhatsAppNews},
+    whatsapp::{Part, TemplateGroup, WhatsAppNews},
 };
 use blank_ui::{Button, icons};
 use blank_whatsapp::{
@@ -101,11 +101,17 @@ impl TemplateGroupForm {
         let Some(old) = self.old() else {
             return self.frame.back(cx);
         };
-        let key = |(of, _): &(TemplateOf, u64)| TemplateKey {
-            name: of.name.clone(),
-            language: of.language.clone(),
-        };
-        self.templates = old.templates.iter().map(key).collect();
+        let mut templates: Vec<TemplateKey> = Vec::new();
+        // A template is in a group with all its languages.
+        for (of, _) in &old.templates {
+            if !templates.iter().any(|known| known.name == of.name) {
+                templates.push(TemplateKey {
+                    name: of.name.clone(),
+                    language: of.language.clone(),
+                });
+            }
+        }
+        self.templates = templates;
         self.show(self.templates.first().cloned(), cx);
     }
 
