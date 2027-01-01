@@ -5,6 +5,7 @@ use blank_protocol::{
     whatsapp::{ByName, NumberFound},
 };
 use blank_theme::ActiveTheme;
+use blank_ui::whatsapp::{Page, Profile as Seen};
 use blank_ui::{Button, PickChoice, PickList, PickListEvent, PickListSize, TextStyles};
 use blank_whatsapp::{
     FileRef, Fix, Refusal, SaveNumber, SetProfile, business_categories,
@@ -25,9 +26,10 @@ use super::attempt::DID_NOT_WORK;
 use super::doing::run;
 use crate::whatsapp::{
     Frame, PlaceView,
+    chats::files::Files,
     parts::{
         FileField, FormArea, FormCell, FormFieldEvent, FormText, Mistakes, Notice, NoticeSign,
-        form_page, form_section,
+        form_page, form_section, phone, phone_side, written_phone,
     },
     write::upload::{UploadEvent, Uploads, choose_file, local_file},
 };
@@ -57,7 +59,9 @@ pub struct ProfileView {
     /// lies on this computer.
     photo: Option<FileRef>,
     uploads: Entity<Uploads>,
-    _uploaded: Subscription,
+    /// Where the photo customers see now comes from.
+    files: Entity<Files>,
+    _heard: [Subscription; 2],
     _reading: Option<Task<()>>,
 }
 
@@ -77,6 +81,8 @@ impl ProfileView {
     pub fn new(number: String, frame: Frame, cx: &mut Context<Self>) -> Self {
         let uploads = cx.new(|_| Uploads::new(frame.store().cloned()));
         let uploaded = cx.subscribe(&uploads, |this, _, event, cx| this.photo_came(event, cx));
+        let files = cx.new(|_| Files::new(frame.store().cloned()));
+        let fetched = cx.observe(&files, |_, _, cx| cx.notify());
         let mut this = Self {
             frame,
             number,
@@ -88,7 +94,8 @@ impl ProfileView {
             refused: Vec::new(),
             photo: None,
             uploads,
-            _uploaded: uploaded,
+            files,
+            _heard: [uploaded, fetched],
             _reading: None,
         };
         this.read(cx);
@@ -501,6 +508,33 @@ impl ProfileView {
     }
 }
 
+impl ProfileView {
+    /// What a customer sees who opens the business in their phone, as it is filled in now.
+    fn phone(&self, cx: &Context<Self>) -> Option<Div> {
+        let (profile, number) = (self.filled(cx)?, &self.was.as_ref()?.number);
+        let text = |field: Option<String>| field.unwrap_or_default();
+        let uploads = self.uploads.read(cx);
+        let new_photo = self.photo.as_ref().filter(|photo| uploads.has(photo));
+        let photo = new_photo.or(self.old_photo());
+        let picture = photo.and_then(|photo| Files::picture(&self.files, photo, cx));
+        let seen = Seen {
+            photo: photo.cloned(),
+            tick: number.blue_tick,
+            username: number.username.clone().unwrap_or_default(),
+            number: written_phone(&number.phone),
+            description: text(profile.description),
+            category: text(profile.category),
+            address: text(profile.address),
+            email: text(profile.email),
+            websites: profile.websites.unwrap_or_default(),
+            about: text(profile.about),
+        };
+        let phone = phone("profile-phone", text(profile.name));
+        let phone = phone.pictures(move |_| picture.clone());
+        Some(phone_side(phone.page(Page::Profile(seen)), cx))
+    }
+}
+
 impl Render for ProfileView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.form.is_none() {
@@ -511,5 +545,6 @@ impl Render for ProfileView {
             return page;
         };
         page.child(form_page().children(self.sections(form, cx)))
+            .children(self.phone(cx))
     }
 }
