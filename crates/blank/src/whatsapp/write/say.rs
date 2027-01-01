@@ -10,7 +10,13 @@ use gpui::{
     Subscription, Task, Window, div, prelude::*, px,
 };
 
-use super::{fields::Field, send::run, to_whom::ToWhom, written::Written};
+use super::{
+    fields::Field,
+    send::{did_not_work, run},
+    to_whom::ToWhom,
+    upload::Uploads,
+    written::Written,
+};
 use crate::whatsapp::{
     Frame, PlaceView, Say,
     parts::{Dialog, FormFieldEvent, Mistakes, Notice, phone},
@@ -31,6 +37,8 @@ pub struct SayDialog {
     /// The fields that were shown so far, by the name of what stands in them.
     pub(super) fields: BTreeMap<String, Field>,
     pub(super) picks: BTreeMap<&'static str, (Entity<PickList>, Subscription)>,
+    pub(super) uploads: Entity<Uploads>,
+    pub(super) choosing: Option<Task<()>>,
     /// The field that gets the keys as soon as it is there.
     pub(super) hold: Option<String>,
     /// The id of the message this one answers.
@@ -45,6 +53,9 @@ impl EventEmitter<Sent> for SayDialog {}
 
 impl SayDialog {
     pub fn new(chat: String, what: Say, frame: Frame, cx: &mut Context<Self>) -> Self {
+        let uploads = cx.new(|_| Uploads::new(frame.store().cloned()));
+        cx.subscribe(&uploads, Self::uploaded).detach();
+        cx.observe(&uploads, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             what,
             chat,
@@ -55,6 +66,8 @@ impl SayDialog {
             mistakes: Mistakes::default(),
             fields: BTreeMap::new(),
             picks: BTreeMap::new(),
+            uploads,
+            choosing: None,
             hold: None,
             answers: None,
             refused: Vec::new(),
@@ -155,14 +168,24 @@ impl SayDialog {
         self.changed(cx);
     }
 
-    /// Whether nothing is missing.
-    fn can_send(&self) -> bool {
+    /// Says that something didn't work.
+    pub(super) fn failed(&mut self, cx: &mut Context<Self>) {
+        self.refused = vec![did_not_work()];
+        cx.notify();
+    }
+
+    /// Whether nothing is missing, and the workspace has all the files.
+    fn can_send(&mut self, cx: &App) -> bool {
+        let uploads = self.uploads.read(cx);
+        let files = self.written.files();
+        let mut files = files.iter().filter_map(|file| file.as_ref());
+        let here = files.all(|file| uploads.has(file));
         let free = self.sending.is_none() && self.to.is_some();
-        free && !stops(&self.written.mistakes())
+        free && here && !stops(&self.written.mistakes())
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
-        if !self.can_send() {
+        if !self.can_send(cx) {
             return;
         }
         let (Some(store), Some(to)) = (self.frame.store(), &self.to) else {
@@ -246,6 +269,7 @@ impl Render for SayDialog {
                 .child("From")
                 .child(number.child(to.chat.number.clone()))
         });
+        let can_send = self.can_send(cx);
         let frame = self.frame.clone();
         let cancel = self.frame.clone();
         Dialog::new(self.what.name(), &self.focus, move |_, cx| {
@@ -269,7 +293,7 @@ impl Render for SayDialog {
         .footer(
             Button::new("say-send", "Send")
                 .working(self.sending.is_some())
-                .disabled(!self.can_send())
+                .disabled(!can_send)
                 .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
         )
     }

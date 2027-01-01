@@ -83,6 +83,7 @@ impl SayDialog {
                 vec![self.message(LONGEST_BODY, window, cx).into_any_element()]
             }
             Say::List => self.list(window, cx),
+            Say::Link => self.link(window, cx),
             Say::CallButton => self.call_button(window, cx),
             Say::Location => self.location(window, cx),
             _ => Vec::new(),
@@ -91,6 +92,18 @@ impl SayDialog {
         cells
             .map(|cell| div().flex_none().child(cell).into_any_element())
             .collect()
+    }
+
+    /// The fields of a message with a button that opens a page.
+    fn link(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            self.header(window, cx).into_any_element(),
+            self.message(LONGEST_BODY, window, cx).into_any_element(),
+            self.button_text("label", window, cx).into_any_element(),
+            self.cell("Link", "address", LineLook::default(), window, cx)
+                .into_any_element(),
+            self.footer(window, cx).into_any_element(),
+        ]
     }
 
     /// A field of one line for the words known as `at`, without its label.
