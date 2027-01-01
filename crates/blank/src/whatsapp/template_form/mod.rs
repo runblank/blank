@@ -6,6 +6,7 @@ mod beside;
 mod button_kinds;
 mod button_row;
 mod buttons;
+mod choice_box;
 mod fields;
 pub mod library;
 mod message;

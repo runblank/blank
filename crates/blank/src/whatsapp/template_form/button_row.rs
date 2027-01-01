@@ -5,7 +5,12 @@ use blank_ui::{Button, TextInput, icons};
 use blank_whatsapp::{ButtonKind, rules::template::most_button_text};
 use gpui::{Context, Div, Window, div, prelude::*, px};
 
-use super::{TemplateForm, button_kinds::button_name, words::of_button};
+use super::{
+    TemplateForm,
+    button_kinds::{button_called, button_name, kind_choices},
+    choice_box::choice_box,
+    words::of_button,
+};
 use crate::whatsapp::parts::{FormCell, FormText};
 
 impl TemplateForm {
@@ -20,10 +25,6 @@ impl TemplateForm {
             .icon_only(icons::X)
             .quiet()
             .on_click(cx.listener(move |this, _, _, cx| this.remove_button(place, cx)));
-        let label = match kind.is_reply() {
-            true => "Type",
-            false => "Type of action",
-        };
         let text = self.value(
             "Button text",
             place,
@@ -38,12 +39,7 @@ impl TemplateForm {
             .gap_x(px(16.0))
             .gap_y(px(10.0))
             .pb(px(16.0))
-            .child(
-                FormCell::new(label)
-                    .small()
-                    .columns(1)
-                    .child(button_name(kind)),
-            )
+            .child(self.button_kind(place, kind, window, cx))
             .child(text)
             .child(
                 div()
@@ -59,6 +55,53 @@ impl TemplateForm {
             self.mistakes.forget("buttons.");
             self.buttons_changed(cx);
         }
+    }
+
+    /// The field that says which kind it is, with the kinds of its group in a menu.
+    fn button_kind(
+        &mut self,
+        place: usize,
+        kind: ButtonKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FormCell {
+        let at = of_button(place, "kind");
+        let take = move |this: &mut Self, name: &str, cx: &mut Context<Self>| {
+            this.change_kind(place, name, cx);
+        };
+        let menu = self.menu(&at, 30.0, take, window, cx);
+        let (toggle, up) = (menu.clone(), menu.read(cx).is_open());
+        let bad = self.mistakes.is_bad(&at);
+        let field = choice_box(at.clone(), button_name(kind), bad, up, cx).on_click(cx.listener(
+            move |this, click, window, cx| {
+                let lines = kind_choices(&this.template, Some(place), kind.is_reply());
+                toggle.update(cx, |menu, cx| menu.toggle(lines, click, window, cx));
+            },
+        ));
+        let label = match kind.is_reply() {
+            true => "Type",
+            false => "Type of action",
+        };
+        self.cell(label, &at, cx)
+            .small()
+            .columns(1)
+            .child(div().relative().child(field).child(menu))
+    }
+
+    fn change_kind(&mut self, place: usize, name: &str, cx: &mut Context<Self>) {
+        let Some((kind, now)) = button_called(name).zip(self.template.buttons.get(place)) else {
+            return;
+        };
+        // Words that Meta gave the button before don't belong to the next one.
+        let text = match now.kind.own_text() {
+            None if kind.is_reply() || now.text.chars().count() <= most_button_text(kind) => {
+                now.text.clone()
+            }
+            _ => String::new(),
+        };
+        self.template.buttons[place] = self.new_button(kind, text);
+        self.mistakes.reached(&of_button(place, "kind"));
+        self.buttons_changed(cx);
     }
 
     /// A field for one value of a button. Words that are Meta's own can't be changed.
