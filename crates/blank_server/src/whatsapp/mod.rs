@@ -89,6 +89,8 @@ pub(crate) struct WhatsApp {
     offers: offers::Looked,
     /// Only one account is set up, looked at or changed at a time.
     alone: tokio::sync::Mutex<()>,
+    /// While a row on Today is written or carried out, nobody changes what it is about.
+    decided: tokio::sync::RwLock<()>,
     /// Only one group of templates is changed at a time.
     grouping: tokio::sync::Mutex<()>,
     outbox: outbox::Outbox,
@@ -127,6 +129,7 @@ impl WhatsApp {
             flows: flows::copy::Looked::default(),
             offers: offers::Looked::default(),
             alone: tokio::sync::Mutex::default(),
+            decided: tokio::sync::RwLock::default(),
             grouping: tokio::sync::Mutex::default(),
             outbox: outbox::Outbox::default(),
             campaigns: campaigns::going::Going::default(),
@@ -520,7 +523,7 @@ async fn run(
         by: By::Hand,
     };
     Ok(
-        match functions::run(&work, &asked.name, asked.with, step).await {
+        match library::today::run(&work, &asked.name, asked.with, step).await {
             Ok(came) => DoneOr {
                 done: came.done,
                 would: came.would,

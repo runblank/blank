@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use blank_db::{Database, DecisionOutcome, WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting};
+use blank_db::{
+    Database, DecisionOutcome, WHATSAPP_ABOUT, WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting,
+};
 use blank_whatsapp::{Listed, Money, Reach, Refusal, function};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -12,7 +14,7 @@ use serde_json::{Map, Value, json};
 use super::words;
 use crate::{
     shared::{Caller, Shared},
-    whatsapp::functions::{self, By, RUNS, Step, Work, broke},
+    whatsapp::functions::{self, By, Outcome, RUNS, Step, Work, broke},
 };
 
 /// A function that waits on Today, as its row keeps it.
@@ -42,6 +44,25 @@ pub(super) fn waits(function: &Listed) -> bool {
         Reach::Looks | Reach::Inside | Reach::Person => false,
         Reach::Many | Reach::Money | Reach::Final => true,
     }
+}
+
+/// Runs a function at once. What a row on Today could be about isn't changed while such a row
+/// is written or carried out.
+pub(in crate::whatsapp) async fn run(
+    work: &Work,
+    name: &str,
+    with: Value,
+    step: Step,
+) -> Result<Outcome, Vec<Refusal>> {
+    let changes = function(name).is_some_and(|function| {
+        let (table, _) = function.needs;
+        WHATSAPP_ABOUT.iter().any(|(of, _)| *of == table)
+    });
+    let _waits = match changes && step == Step::Do {
+        true => Some(work.shared.whatsapp.decided.read().await),
+        false => None,
+    };
+    functions::run(work, name, with, step).await
 }
 
 /// What takes a function back once it is done: a campaign that goes out later can still be
@@ -212,6 +233,7 @@ async fn carry_out(
     waiting: Waiting,
     decision: WhatsAppDecision,
 ) -> Result<(), WhatsAppRefused> {
+    let _stays = work.shared.whatsapp.decided.write().await;
     let (name, with) = match (decision, waiting.undo) {
         (WhatsAppDecision::Approve, _) => {
             let now = functions::run(work, &waiting.name, waiting.with.clone(), Step::Check);
@@ -261,7 +283,6 @@ fn said(refusals: Vec<Refusal>) -> WhatsAppRefused {
 
 #[cfg(test)]
 mod tests {
-    use blank_db::WHATSAPP_ABOUT;
     use blank_whatsapp::FUNCTIONS;
 
     use super::*;

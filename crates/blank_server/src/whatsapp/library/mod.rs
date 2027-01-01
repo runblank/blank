@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 
 use self::call::Call;
 pub(crate) use self::one_chat::OneChat;
-use super::functions::{self, By, Step, Work};
+use super::functions::{By, Step, Work};
 use crate::{
     mail_reader::boundaries,
     person::Person,
@@ -227,7 +227,12 @@ async fn run(
     }
     let waits = today::waits(function);
     let now = if waits { Step::Check } else { step };
-    let outcome = functions::run(work, function.name, call.with.clone(), now).await;
+    // What the row will be about stays as it was checked until the row is written.
+    let _stays = match waits && step == Step::Do {
+        true => Some(work.shared.whatsapp.decided.write().await),
+        false => None,
+    };
+    let outcome = today::run(work, function.name, call.with.clone(), now).await;
     let outcome = outcome.map_err(|no| call::refused(&no))?;
     let would = outcome.would.clone().unwrap_or_default();
     let mut said = call::came(outcome);
