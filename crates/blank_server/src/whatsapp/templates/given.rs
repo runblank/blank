@@ -62,3 +62,19 @@ pub(super) fn special_kind(template: &mut Template, given: Map<String, Value>) -
         Err(error) => Some(Refusal::at("special", format!("special: {error}"))),
     }
 }
+
+/// Names the place of a mistake as an agent writes it.
+pub(super) fn as_given(wrong: &mut Refusal) {
+    let Some(at) = wrong.at.take() else { return };
+    let (first, rest) = at.split_once('.').unwrap_or((&at, ""));
+    let sample_of_button = rest.strip_suffix(".sample").filter(|_| first == "buttons");
+    wrong.at = Some(match (first, sample_of_button) {
+        (_, Some(place)) => format!("samples.button.{place}"),
+        ("body", _) => "text".to_string(),
+        ("header", _) => "parts.header".to_string(),
+        ("header_samples", _) => format!("samples.header.{rest}"),
+        ("footer" | "buttons", _) => format!("parts.{at}"),
+        ("kind" | "code", _) => format!("special.{rest}"),
+        _ => at,
+    });
+}

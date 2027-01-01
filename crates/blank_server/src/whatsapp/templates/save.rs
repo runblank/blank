@@ -8,6 +8,7 @@ use serde_json::json;
 
 use super::{
     find,
+    given::as_given,
     now::Now,
     row,
     written::{Written, goes, workspace},
@@ -51,9 +52,13 @@ pub(in crate::whatsapp) async fn save_template(
         Some(row) => not_here(&now, row, &made.template),
         None => now.no_room().into_iter().collect(),
     };
-    // Without a name and a language there is nothing it could be found by.
-    let nameless = |no: &Refusal| matches!(no.at.as_deref(), Some("name" | "language"));
-    if !stops.is_empty() || mistakes.iter().any(nameless) {
+    // Without a name and a language there is nothing it could be found by, and without what it
+    // is made from it would be another template.
+    let hopeless = |no: &Refusal| {
+        let at = no.at.as_deref();
+        matches!(at, Some("name" | "language" | "special" | "ready_template"))
+    };
+    if !stops.is_empty() || mistakes.iter().any(hopeless) {
         stops.extend(mistakes);
         return Err(stops);
     }
@@ -77,7 +82,7 @@ pub(in crate::whatsapp) async fn save_template(
             }
         }
     } else if let (By::Agent { .. }, Some(file)) = (work.by, made.template.header.file_mut()) {
-        // It isn't with the workspace's files, and where an agent found it is nobody's business.
+        // It doesn't lie with the files of WhatsApp.
         file.path = None;
     }
     put(work, before, &made.template, now.at).await?;
@@ -119,15 +124,7 @@ async fn put(
 ) -> Result<(), Vec<Refusal>> {
     let (by, template) = (WhatsAppBy::Person, template.clone());
     let Some(before) = before else {
-        let mut row = WhatsAppTemplate {
-            name: template.name.clone(),
-            language: template.language.clone(),
-            state: TemplateState::Draft.name().to_string(),
-            state_at: now,
-            edited_at: now,
-            ..WhatsAppTemplate::default()
-        };
-        row::write(&mut row, &template);
+        let row = row::draft(&template, now);
         return work
             .db
             .add_whatsapp_row(by, row)
@@ -151,20 +148,4 @@ async fn put(
         });
     changed.await.map_err(broke)?.ok_or_else(not_allowed)?;
     Ok(())
-}
-
-/// Names the place of a mistake as an agent writes it.
-fn as_given(wrong: &mut Refusal) {
-    let Some(at) = wrong.at.take() else { return };
-    let (first, rest) = at.split_once('.').unwrap_or((&at, ""));
-    let sample_of_button = rest.strip_suffix(".sample").filter(|_| first == "buttons");
-    wrong.at = Some(match (first, sample_of_button) {
-        (_, Some(place)) => format!("samples.button.{place}"),
-        ("body", _) => "text".to_string(),
-        ("header", _) => "parts.header".to_string(),
-        ("header_samples", _) => format!("samples.header.{rest}"),
-        ("footer" | "buttons", _) => format!("parts.{at}"),
-        ("kind" | "code", _) => format!("special.{rest}"),
-        _ => at,
-    });
 }

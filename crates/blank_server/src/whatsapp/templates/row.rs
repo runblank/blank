@@ -33,6 +33,20 @@ pub(super) fn write(row: &mut WhatsAppTemplate, template: &Template) {
     row.content = object(template);
 }
 
+/// A template that Meta hasn't seen.
+pub(super) fn draft(template: &Template, now: i64) -> WhatsAppTemplate {
+    let mut row = WhatsAppTemplate {
+        name: template.name.clone(),
+        language: template.language.clone(),
+        state: TemplateState::Draft.name().to_string(),
+        state_at: now,
+        edited_at: now,
+        ..WhatsAppTemplate::default()
+    };
+    write(&mut row, template);
+    row
+}
+
 /// The whole template as the form holds it.
 pub(super) fn template(row: &WhatsAppTemplate) -> Template {
     let mut template = read(&row.content);

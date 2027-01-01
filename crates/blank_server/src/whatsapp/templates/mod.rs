@@ -2,7 +2,7 @@
 //! does with them.
 
 use blank_db::{WhatsAppBy, WhatsAppTemplate};
-use blank_whatsapp::Refusal;
+use blank_whatsapp::{Refusal, Stands};
 
 use super::functions::{Work, broke};
 
@@ -24,4 +24,32 @@ async fn find(
     let by = WhatsAppBy::Person;
     let found = work.db.whatsapp_row(by, &[name, language]);
     found.await.map_err(broke)
+}
+
+fn stands(row: &WhatsAppTemplate) -> Stands {
+    Stands {
+        name: row.name.clone(),
+        state: row.state.clone(),
+    }
+}
+
+/// The template with this name in every language it is in, or only in this one.
+async fn named(
+    work: &Work,
+    name: &str,
+    language: Option<&str>,
+) -> Result<Vec<WhatsAppTemplate>, Vec<Refusal>> {
+    let named = work.db.whatsapp_templates_named(WhatsAppBy::Person, name);
+    let mut rows = named.await.map_err(broke)?;
+    if rows.is_empty() {
+        let why = format!("There is no template named {name}.");
+        return Err(vec![Refusal::at("name", why)]);
+    }
+    let languages: Vec<String> = rows.iter().map(|row| row.language.clone()).collect();
+    rows.retain(|row| language.is_none_or(|language| row.language == language));
+    if rows.is_empty() {
+        let why = format!("language is one of {}.", languages.join(", "));
+        return Err(vec![Refusal::at("language", why)]);
+    }
+    Ok(rows)
 }

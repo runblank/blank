@@ -3,7 +3,7 @@
 use blank_db::{WhatsAppAccount, WhatsAppBy, WhatsAppTemplate};
 use blank_whatsapp::{
     ARCHIVED_FOR, Clock, NAME_TAKEN_FOR, Refusal, Template, TemplateState, editable_again,
-    refusals::templates,
+    refusals::{business, templates},
     rules::{
         address::calling_code,
         template::{Known, check, plain_body},
@@ -65,9 +65,8 @@ impl Now {
             .alike
             .iter()
             .find(|(_, text)| plain_body(text) == plain);
-        let deleted = work.db.whatsapp_template_deleted_at(name, language);
-        let free_at = deleted.await.map_err(broke)?.map(|at| at + NAME_TAKEN_FOR);
-        let free_at = free_at.filter(|free| *free > self.at && !known);
+        let free_at = self.name_free_at(work, name, language).await?;
+        let free_at = free_at.filter(|_| !known);
         let free_on = free_at.map(|free| self.clock.date(free));
         let flows = work.db.whatsapp_published_flows().await.map_err(broke)?;
         let known = Known {
@@ -78,6 +77,35 @@ impl Now {
             country: self.country(),
         };
         Ok(check(template, &known))
+    }
+
+    /// When Meta gives this name again, while it doesn't because a template was deleted.
+    pub(super) async fn name_free_at(
+        &self,
+        work: &Work,
+        name: &str,
+        language: &str,
+    ) -> Result<Option<i64>, Vec<Refusal>> {
+        let deleted = work.db.whatsapp_template_deleted_at(name, language);
+        let free_at = deleted.await.map_err(broke)?.map(|at| at + NAME_TAKEN_FOR);
+        Ok(free_at.filter(|free| *free > self.at))
+    }
+
+    /// What stops everything that needs Meta, or every template.
+    pub(super) fn stopped(&self) -> Vec<Refusal> {
+        let Some(account) = &self.account else {
+            return Vec::new();
+        };
+        let ahead = |until: Option<i64>| until.filter(|until| *until > self.at);
+        if let Some(at) = account.locked_at {
+            vec![business::locked(at, &self.clock)]
+        } else if let Some(until) = ahead(account.stopped_until) {
+            vec![business::stopped(until, &self.clock)]
+        } else if let Some(until) = ahead(account.templates_stopped_until) {
+            vec![business::templates_stopped(until, &self.clock)]
+        } else {
+            Vec::new()
+        }
     }
 
     /// Why there is no room for one more template.
@@ -91,10 +119,7 @@ impl Now {
     pub(super) fn not_editable(&self, row: &WhatsAppTemplate) -> Option<Refusal> {
         match row::state(row) {
             TemplateState::Draft | TemplateState::Rejected | TemplateState::Paused => None,
-            TemplateState::InReview => {
-                let why = format!("{} already exists in {}.", row.name, row.language);
-                Some(Refusal::at("name", why).next("another name"))
-            }
+            TemplateState::InReview => Some(name_in_use(row)),
             TemplateState::Active => {
                 let until = editable_again(&row.edits, self.at)?;
                 let last = row.edits.iter().max().copied().unwrap_or_default();
@@ -119,4 +144,9 @@ impl Now {
             _ => None,
         }
     }
+}
+
+pub(super) fn name_in_use(row: &WhatsAppTemplate) -> Refusal {
+    let why = format!("{} already exists in {}.", row.name, row.language);
+    Refusal::at("name", why).next("another name")
 }
