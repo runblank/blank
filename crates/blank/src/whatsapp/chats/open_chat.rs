@@ -7,13 +7,18 @@ use blank_protocol::{
     call,
     whatsapp::{Chat, ChatOf, Line, MessagePage, MessagesOf, Part, Place, WhatsAppNews},
 };
+use blank_ui::{Toast, ToastHolder, ToastTone};
 use blank_whatsapp::FileRef;
 use gpui::{
     App, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription, Task,
-    Window, div, prelude::*,
+    Window, div, prelude::*, px,
 };
 
-use super::{Bottom, ChatEvent, ChatMessage, ChatView, Head, files::Files, shown};
+use super::{
+    Bottom, ChatEvent, ChatMessage, ChatView, Head,
+    files::{FileEvent, Files},
+    shown,
+};
 use crate::{
     cloud_file::now_secs,
     whatsapp::{Frame, Somebody, write::write_box::WriteBox},
@@ -45,7 +50,10 @@ pub struct OpenChat {
     who: Option<Who>,
     chat: Option<Chat>,
     view: Entity<ChatView>,
+    files: Entity<Files>,
     write: Entity<WriteBox>,
+    toasts: Entity<ToastHolder>,
+    next_toast: u64,
     /// The people a campaign did not reach are only looked at, not written to.
     only_looks: bool,
     /// The id of the oldest line that was read.
@@ -80,6 +88,12 @@ impl OpenChat {
             cx.observe(&files, |this, _, cx| {
                 this.view.update(cx, |_, cx| cx.notify())
             }),
+            cx.subscribe(&files, |this, _, event, cx| match event {
+                FileEvent::Saved => this.say("Saved.", ToastTone::Good, cx),
+                FileEvent::Failed => {
+                    this.say("Couldn't get this file. Try again.", ToastTone::Bad, cx);
+                }
+            }),
         ];
         Self {
             write: cx.new(|cx| WriteBox::new(frame.clone(), cx)),
@@ -87,6 +101,9 @@ impl OpenChat {
             who: None,
             chat: None,
             view,
+            files,
+            toasts: cx.new(ToastHolder::new),
+            next_toast: 0,
             only_looks,
             oldest: None,
             reading: None,
@@ -342,10 +359,23 @@ impl OpenChat {
         })
     }
 
+    /// Shows one short line over the chat.
+    fn say(&mut self, words: impl Into<SharedString>, tone: ToastTone, cx: &mut Context<Self>) {
+        let id = self.next_toast;
+        self.next_toast = id.wrapping_add(1);
+        self.toasts.update(cx, |holder, cx| {
+            holder.push(Toast::new(id, words).tone(tone), cx);
+        });
+    }
+
     /// Does what somebody asked for in the chat.
     fn asked(&mut self, _: Entity<ChatView>, event: &ChatEvent, cx: &mut Context<Self>) {
-        if let ChatEvent::Older = event {
-            self.read_older(cx);
+        match event.clone() {
+            ChatEvent::Older => self.read_older(cx),
+            ChatEvent::Open(file) | ChatEvent::Play(_, file) => {
+                self.files.update(cx, |files, cx| files.open(file, cx));
+            }
+            _ => {}
         }
     }
 }
@@ -353,11 +383,20 @@ impl OpenChat {
 impl Render for OpenChat {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .relative()
             .flex()
             .flex_1()
             .h_full()
             .min_w_0()
             .min_h_0()
             .child(self.view.clone())
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(16.0))
+                    .left(px(16.0))
+                    .right(px(16.0))
+                    .child(self.toasts.clone()),
+            )
     }
 }
