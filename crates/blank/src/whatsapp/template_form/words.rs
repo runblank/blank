@@ -23,6 +23,8 @@ pub fn read(template: &Template, at: &str) -> Option<String> {
             let button = template.buttons.get(place)?;
             match field {
                 "text" => &button.text,
+                "value" => &button.value,
+                "sample" => &button.sample,
                 _ => return None,
             }
         }
@@ -45,6 +47,8 @@ pub fn write(template: &mut Template, at: &str, words: String) {
                 .and_then(|(place, field)| Some((template.buttons.get_mut(place)?, field)));
             match found {
                 Some((TemplateButton { text, .. }, "text")) => text,
+                Some((TemplateButton { value, .. }, "value")) => value,
+                Some((TemplateButton { sample, .. }, "sample")) => sample,
                 _ => return,
             }
         }

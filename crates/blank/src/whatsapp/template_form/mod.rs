@@ -92,7 +92,11 @@ impl TemplateForm {
 
     /// Looks at what is wrong.
     fn check(&mut self) {
-        self.mistakes.set(check(&self.template, &Known::default()));
+        let known = Known {
+            country: &self.beside.country,
+            ..Known::default()
+        };
+        self.mistakes.set(check(&self.template, &known));
     }
 
     /// Puts one mistake right for the person.

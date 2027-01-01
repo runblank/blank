@@ -89,7 +89,11 @@ impl TemplateForm {
     /// A button of this kind, as the form starts it.
     pub(super) fn new_button(&self, kind: ButtonKind, text: String) -> TemplateButton {
         let text = kind.own_text().map_or(text, ToString::to_string);
-        TemplateButton::new(kind, text)
+        let mut button = TemplateButton::new(kind, text);
+        if kind == ButtonKind::PhoneNumber {
+            button.country.clone_from(&self.beside.country);
+        }
+        button
     }
 
     /// The buttons are other ones, or stand in another order.

@@ -1,17 +1,28 @@
 //! One button of a template in its form.
 
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextInput, icons};
-use blank_whatsapp::{ButtonKind, rules::template::most_button_text};
-use gpui::{Context, Div, Window, div, prelude::*, px};
+use blank_ui::{Button, PickChoice, TextInput, icons};
+use blank_whatsapp::{
+    ButtonKind,
+    rules::{
+        address::{COUNTRIES, LONGEST_ADDRESS},
+        template::most_button_text,
+        text::written,
+    },
+};
+use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px};
 
 use super::{
     TemplateForm,
     button_kinds::{button_called, button_name, kind_choices},
     choice_box::choice_box,
+    fields::{Field, Offer},
     words::of_button,
 };
 use crate::whatsapp::parts::{FormCell, FormText};
+
+/// The most characters a phone number is written with.
+const LONGEST_PHONE: usize = 20;
 
 impl TemplateForm {
     pub(super) fn button_row(
@@ -21,6 +32,11 @@ impl TemplateForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let behind = match kind {
+            ButtonKind::Website => self.website(place, window, cx),
+            ButtonKind::PhoneNumber => self.phone_number(place, window, cx),
+            _ => Vec::new(),
+        };
         let remove = Button::new(("remove-button", place), "Remove button")
             .icon_only(icons::X)
             .quiet()
@@ -47,6 +63,7 @@ impl TemplateForm {
                     .text_color(cx.theme().colors.soft)
                     .child(div().flex().ml(px(-8.0)).child(remove)),
             )
+            .children(behind)
     }
 
     fn remove_button(&mut self, place: usize, cx: &mut Context<Self>) {
@@ -130,5 +147,73 @@ impl TemplateForm {
             input.update(cx, |input, cx| input.set_disabled(true, cx));
         }
         self.cell(label, &at, cx).small().child(input)
+    }
+
+    fn website(
+        &mut self,
+        place: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let dynamic = self.template.buttons[place].dynamic;
+        let choices = ["Static", "Dynamic"].map(|name| PickChoice::new(name, name));
+        let list = self.pick(
+            &of_button(place, "dynamic"),
+            Offer::new(choices, if dynamic { "Dynamic" } else { "Static" }),
+            move |this, key, cx| {
+                if let Some(button) = this.template.buttons.get_mut(place) {
+                    button.dynamic = key == "Dynamic";
+                    this.changed(cx);
+                }
+            },
+            window,
+            cx,
+        );
+        let address = of_button(place, "value");
+        let url = self.value("Website URL", place, "value", LONGEST_ADDRESS, window, cx);
+        if let Some((Field::Line(line), _)) = self.fields.get(&address) {
+            let tag = dynamic.then(|| written("1").into());
+            line.update(cx, |line, cx| line.set_before(tag, cx));
+        }
+        let url_type = FormCell::new("URL type").small().columns(1).child(list);
+        let mut cells = vec![
+            url_type.into_any_element(),
+            url.columns(3).into_any_element(),
+        ];
+        if dynamic {
+            let sample = self.value("Sample URL", place, "sample", LONGEST_ADDRESS, window, cx);
+            cells.extend([
+                div().into_any_element(),
+                sample.columns(3).into_any_element(),
+            ]);
+        }
+        cells
+    }
+
+    fn phone_number(
+        &mut self,
+        place: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let choices = COUNTRIES.iter().map(|country| {
+            PickChoice::new(country.code, format!("{} +{}", country.name, country.code))
+        });
+        let chosen = self.template.buttons[place].country.clone();
+        let list = self.pick(
+            &of_button(place, "country"),
+            Offer::new(choices, chosen),
+            move |this, key, cx| {
+                if let Some(button) = this.template.buttons.get_mut(place) {
+                    button.country = key.to_string();
+                    this.changed(cx);
+                }
+            },
+            window,
+            cx,
+        );
+        let country = FormCell::new("Country").small().columns(1).child(list);
+        let number = self.value("Phone number", place, "value", LONGEST_PHONE, window, cx);
+        vec![country.into_any_element(), number.into_any_element()]
     }
 }
