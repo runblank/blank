@@ -114,7 +114,8 @@ kept! {
         pub step_at: i64,
         pub refunded: i64,
         pub refunds: Stored<Vec<serde_json::Value>>,
-        /// What Meta knows the order by. Postgres fills it in.
+        /// What Meta knows the order by, with only the signs that Meta takes. Postgres fills it
+        /// in.
         pub reference: String,
         /// When Meta is asked next how it stands. Missing when nothing more is expected.
         pub ask_at: Option<i64>,
