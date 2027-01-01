@@ -7,7 +7,9 @@ use gpui::{
     ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
-use crate::whatsapp::parts::{FindEvent, FindField, FindKey, found};
+use crate::whatsapp::parts::{
+    FindEvent, FindField, FindKey, Pages, PagesEvent, amount::count, found,
+};
 
 /// Somebody with a phone number.
 #[derive(Clone, PartialEq, Eq)]
@@ -34,11 +36,13 @@ pub enum PeopleEvent {
 /// The window that starts a chat.
 pub struct People {
     find: Entity<FindField>,
+    pages: Entity<Pages>,
     rows: Vec<Person>,
     /// How many people there are with the words searched for, once they have been read.
     total: Option<u64>,
+    everyone: u64,
     scroll: ScrollHandle,
-    _heard: Subscription,
+    _heard: [Subscription; 2],
 }
 
 impl EventEmitter<PeopleEvent> for People {}
@@ -47,11 +51,21 @@ impl People {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let find =
             cx.new(|cx| FindField::new("Search a name or type a number", window, cx).width(292.0));
-        let heard = cx.subscribe(&find, Self::searched);
+        let pages = cx.new(|_| Pages::narrow());
+        let heard = [
+            cx.subscribe(&find, Self::searched),
+            cx.subscribe(&pages, |this, _, event, cx| {
+                let PagesEvent::Changed = event;
+                this.to_top();
+                cx.emit(PeopleEvent::Changed);
+            }),
+        ];
         Self {
             find,
+            pages,
             rows: Vec::new(),
             total: None,
+            everyone: 0,
             scroll: ScrollHandle::new(),
             _heard: heard,
         }
@@ -61,11 +75,27 @@ impl People {
         self.find.read(cx).words(cx).to_string()
     }
 
-    /// Takes the people to show, and how many there are with the words searched for.
-    pub fn set_people(&mut self, rows: Vec<Person>, total: u64, cx: &mut Context<Self>) {
+    /// Which people are shown: how many come before them, and how many at most.
+    pub fn shown(&self, cx: &App) -> (u64, u64) {
+        let pages = self.pages.read(cx);
+        (pages.offset(), pages.limit())
+    }
+
+    /// Takes the people of the page shown, how many there are with the words searched for and
+    /// how many in all. Says whether the page is gone and has to be read again.
+    pub fn set_people(
+        &mut self,
+        rows: Vec<Person>,
+        total: u64,
+        everyone: u64,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.rows = rows;
         self.total = Some(total);
+        self.everyone = everyone;
         cx.notify();
+        self.pages
+            .update(cx, |pages, cx| pages.set_total(total, cx))
     }
 
     fn to_top(&self) {
@@ -75,6 +105,7 @@ impl People {
     fn searched(&mut self, _: Entity<FindField>, event: &FindEvent, cx: &mut Context<Self>) {
         match event {
             FindEvent::Changed => {
+                self.pages.update(cx, |pages, cx| pages.restart(cx));
                 self.to_top();
                 cx.emit(PeopleEvent::Changed);
             }
@@ -175,6 +206,14 @@ impl People {
 impl Render for People {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let searched = !self.words(cx).is_empty();
+        let all = self.total.unwrap_or_default();
+        let count = match self.total {
+            Some(total) if searched => format!("{} of {}", count(total), count(self.everyone)),
+            Some(total) => format!("{} people", count(total)),
+            None => String::new(),
+        };
+        let pages = self.pages.read(cx).is_shown();
         div()
             .flex()
             .flex_col()
@@ -231,7 +270,15 @@ impl Render for People {
                     .px(px(20.0))
                     .border_b_1()
                     .border_color(colors.line)
-                    .child(self.find.clone()),
+                    .child(self.find.clone())
+                    .when(!pages && all > 0, |this| {
+                        this.child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(colors.soft)
+                                .child(count),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -242,5 +289,6 @@ impl Render for People {
                     .track_scroll(&self.scroll)
                     .child(self.rows(cx)),
             )
+            .child(self.pages.clone())
     }
 }
