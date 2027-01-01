@@ -142,7 +142,7 @@ pub(super) async fn payments_of(
 fn payment_now(payment: &WhatsAppPayment) -> PaymentNow {
     PaymentNow {
         state: state(&payment.state),
-        at: payment.state_at,
+        at: payment.paid_at.unwrap_or(payment.state_at),
         with: payment.paid_with.clone(),
         why: payment.why.clone(),
         step: OrderState::of(&payment.step),

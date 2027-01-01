@@ -133,6 +133,7 @@ pub struct Quoted {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PaymentNow {
     pub state: PaymentState,
+    /// Since when it stands so. Once it was paid, when that was, also after it went back.
     pub at: i64,
     /// How it was paid, such as UPI.
     #[serde(default, skip_serializing_if = "Option::is_none")]

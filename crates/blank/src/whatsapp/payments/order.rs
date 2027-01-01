@@ -116,7 +116,9 @@ impl OrderNow {
         let on = |at: i64| When::at(at).full_date_and_time();
         Some(match self.state {
             PaymentState::Waiting => format!("until {}", on(until?)),
-            PaymentState::Paid => match &self.with {
+            PaymentState::Canceled => return None,
+            PaymentState::Refunded if self.refunds.is_empty() => return None,
+            PaymentState::Paid | PaymentState::Refunded => match &self.with {
                 Some(with) => format!("with {with}, {}", on(self.at)),
                 None => on(self.at),
             },
@@ -127,7 +129,6 @@ impl OrderNow {
             PaymentState::NotPaidInTime => {
                 format!("It ended on {}.", on(until.unwrap_or(self.at)))
             }
-            PaymentState::Canceled | PaymentState::Refunded => return None,
         })
     }
 
