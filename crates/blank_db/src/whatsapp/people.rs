@@ -22,50 +22,59 @@ pub struct WhatsAppPerson {
 }
 
 /// One of the owner's lists that has a column for phone numbers.
-struct PhoneList {
+pub(super) struct PhoneList {
     /// The view it is read from, and what it is called.
-    view: String,
-    name: String,
+    pub(super) view: String,
+    pub(super) name: String,
     /// The column that names a row, which is the first one shown.
-    person: String,
-    phone: String,
+    pub(super) person: String,
+    pub(super) phone: String,
 }
 
 /// The lists whose settings say that a column holds phone numbers. One that can't be read
 /// is left out.
-async fn phone_lists(conn: &mut PgConnection) -> anyhow::Result<Vec<PhoneList>> {
+pub(super) async fn phone_lists(conn: &mut PgConnection) -> anyhow::Result<Vec<PhoneList>> {
     let lists: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM blank.lists()")
         .fetch_all(&mut *conn)
         .await
         .context("read the lists to look for phone numbers")?;
     let mut with_phone = Vec::new();
     for (view, name) in lists {
-        let Some(declared) = crate::edits::list_declaration(&mut *conn, &view).await? else {
-            continue;
-        };
-        let phone = declared
-            .columns
-            .into_iter()
-            .find(|column| column.spec.kind == FieldKind::Phone)
-            .and_then(|column| column.view_column);
-        let Some(phone) = phone else { continue };
-        let shown: Vec<String> = sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
-            .bind(&view)
-            .fetch_all(&mut *conn)
-            .await
-            .context("read the columns of a list with phone numbers")?;
-        let person = shown.into_iter().find(|column| *column != phone);
-        let list = PhoneList {
-            person: person.unwrap_or_else(|| phone.clone()),
-            view,
-            name,
-            phone,
-        };
-        if readable(&mut *conn, &list).await? {
-            with_phone.push(list);
-        }
+        with_phone.extend(phone_list(&mut *conn, view, name).await?);
     }
     Ok(with_phone)
+}
+
+/// One list, when it has a column with phone numbers and can be read.
+pub(super) async fn phone_list(
+    conn: &mut PgConnection,
+    view: String,
+    name: String,
+) -> anyhow::Result<Option<PhoneList>> {
+    let Some(declared) = crate::edits::list_declaration(&mut *conn, &view).await? else {
+        return Ok(None);
+    };
+    let phone = declared
+        .columns
+        .into_iter()
+        .find(|column| column.spec.kind == FieldKind::Phone)
+        .and_then(|column| column.view_column);
+    let Some(phone) = phone else {
+        return Ok(None);
+    };
+    let shown: Vec<String> = sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
+        .bind(&view)
+        .fetch_all(&mut *conn)
+        .await
+        .context("read the columns of a list with phone numbers")?;
+    let person = shown.into_iter().find(|column| *column != phone);
+    let list = PhoneList {
+        person: person.unwrap_or_else(|| phone.clone()),
+        view,
+        name,
+        phone,
+    };
+    Ok(readable(&mut *conn, &list).await?.then_some(list))
 }
 
 /// Whether a list can be read at all, so that one broken list doesn't hide the others.
