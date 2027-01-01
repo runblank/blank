@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 
 use super::WhatsAppFlowAnswer;
+use super::answer_person::{WhatsAppAnswering, fill_in};
 use super::answer_value::{WhatsAppAnswerValues, value};
 use super::answers::of_message;
 use crate::Database;
@@ -18,6 +19,7 @@ impl Database {
         &self,
         message: &str,
         list: &str,
+        who: WhatsAppAnswering,
         values: impl FnOnce(&WhatsAppFlowAnswer) -> WhatsAppAnswerValues + Send + 'static,
     ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
         let (db, message, list) = (self.clone(), message.to_string(), list.to_string());
@@ -30,7 +32,8 @@ impl Database {
                 return Ok(true);
             }
             let values = values(&kept);
-            let plan = crate::lists::read_only(&db, async |conn| plan(conn, &list, values).await);
+            let plan =
+                crate::lists::read_only(&db, async |conn| plan(conn, &list, &who, values).await);
             let Some(changes) = plan.await? else {
                 return Ok(false);
             };
@@ -67,6 +70,7 @@ async fn answers(db: &Database, message: &str) -> anyhow::Result<Option<WhatsApp
 async fn plan(
     conn: &mut PgConnection,
     list: &str,
+    who: &WhatsAppAnswering,
     values: WhatsAppAnswerValues,
 ) -> anyhow::Result<Option<Vec<Value>>> {
     let Some(declared) = list_declaration(&mut *conn, list).await? else {
@@ -75,15 +79,18 @@ async fn plan(
     let mut row = Map::new();
     for (label, answer) in &values {
         // A column that the list doesn't have any more is left out.
-        if let Some(column) = declared
-            .columns
-            .iter()
-            .find(|column| column.view_column.as_ref() == Some(label))
+        if let Some(column) = declared.columns.iter().find(|column| column.is(label))
             && let Some(value) = value(&mut *conn, &declared.table, column, answer).await?
         {
             row.insert(column.table_column.clone(), value);
         }
     }
+    let shown: Vec<String> = sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
+        .bind(list)
+        .fetch_all(&mut *conn)
+        .await
+        .context("read the columns of the list for answers")?;
+    fill_in(&declared, &shown, who, &mut row);
     if !declared.can_add || row.is_empty() {
         return Ok(None);
     }

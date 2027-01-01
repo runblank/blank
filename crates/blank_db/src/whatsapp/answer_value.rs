@@ -118,3 +118,18 @@ async fn linked(
         .context("look for what an answer names")?;
     Ok((found.len() == 1).then(|| found.remove(0)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_number_goes_into_a_column_of_numbers() {
+        let read = |text: &str| number(text).and_then(|value| value.as_str().map(str::to_string));
+        assert_eq!(read("1,250.50").as_deref(), Some("1250.50"));
+        assert_eq!(read("-3").as_deref(), Some("-3"));
+        for no in ["", "ten", "10 by 12", "1.2.3", "-", "."] {
+            assert_eq!(read(no), None, "{no}");
+        }
+    }
+}

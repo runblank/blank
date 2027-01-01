@@ -84,18 +84,18 @@ pub use whatsapp::standing_still::WhatsAppGoing;
 pub use whatsapp::today::{WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting};
 pub use whatsapp::{
     Stored, StoredObject, WhatsAppAccount, WhatsAppAnswerList, WhatsAppAnswerValue,
-    WhatsAppAnswerValues, WhatsAppAudience, WhatsAppAudienceOf, WhatsAppAudiencePage,
-    WhatsAppAudiencePerson, WhatsAppBeside, WhatsAppBy, WhatsAppCall, WhatsAppCalled,
-    WhatsAppCalls, WhatsAppCampaign, WhatsAppCampaignCounted, WhatsAppCampaignPerson,
-    WhatsAppCampaigns, WhatsAppChat, WhatsAppChatLine, WhatsAppChats, WhatsAppContact,
-    WhatsAppCounts, WhatsAppEvent, WhatsAppFile, WhatsAppFileOf, WhatsAppFind, WhatsAppFirst,
-    WhatsAppFlow, WhatsAppFlowAnswer, WhatsAppGroup, WhatsAppHome, WhatsAppInGroup, WhatsAppLine,
-    WhatsAppLines, WhatsAppLink, WhatsAppLinks, WhatsAppList, WhatsAppListed, WhatsAppMember,
-    WhatsAppMessage, WhatsAppMoved, WhatsAppNewColumn, WhatsAppNotAllowed, WhatsAppNumber,
-    WhatsAppPart, WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppPerson, WhatsAppPhoneList,
-    WhatsAppPlace, WhatsAppProduct, WhatsAppReport, WhatsAppReported, WhatsAppRow, WhatsAppStatus,
-    WhatsAppTaken, WhatsAppTemplate, WhatsAppTemplateAtMeta, WhatsAppTemplateDay,
-    WhatsAppTemplateGroup, WhatsAppWith,
+    WhatsAppAnswerValues, WhatsAppAnswering, WhatsAppAudience, WhatsAppAudienceOf,
+    WhatsAppAudiencePage, WhatsAppAudiencePerson, WhatsAppBeside, WhatsAppBy, WhatsAppCall,
+    WhatsAppCalled, WhatsAppCalls, WhatsAppCampaign, WhatsAppCampaignCounted,
+    WhatsAppCampaignPerson, WhatsAppCampaigns, WhatsAppChat, WhatsAppChatLine, WhatsAppChats,
+    WhatsAppContact, WhatsAppCounts, WhatsAppEvent, WhatsAppFile, WhatsAppFileOf, WhatsAppFind,
+    WhatsAppFirst, WhatsAppFlow, WhatsAppFlowAnswer, WhatsAppGroup, WhatsAppHome, WhatsAppInGroup,
+    WhatsAppLine, WhatsAppLines, WhatsAppLink, WhatsAppLinks, WhatsAppList, WhatsAppListed,
+    WhatsAppMember, WhatsAppMessage, WhatsAppMoved, WhatsAppNewColumn, WhatsAppNotAllowed,
+    WhatsAppNumber, WhatsAppPart, WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppPerson,
+    WhatsAppPhoneList, WhatsAppPlace, WhatsAppProduct, WhatsAppReport, WhatsAppReported,
+    WhatsAppRow, WhatsAppStatus, WhatsAppTaken, WhatsAppTemplate, WhatsAppTemplateAtMeta,
+    WhatsAppTemplateDay, WhatsAppTemplateGroup, WhatsAppWith,
 };
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 
