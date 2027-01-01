@@ -8,6 +8,7 @@ pub mod greeting;
 pub mod greeting_form;
 pub mod link;
 mod link_actions;
+pub mod link_fields;
 pub mod link_form;
 pub mod list;
 pub mod new_chats;
