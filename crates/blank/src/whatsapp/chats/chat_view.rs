@@ -24,13 +24,15 @@ use super::{
     lock::{Lock, lock_box},
     long_list::{Change, Loaded},
     message::ChatMessage,
-    news_line, said,
+    news_line,
+    pins::{PIN_FOR, Pin, pin_popup, pin_row},
+    said,
 };
 use crate::{
     cloud_file::now_secs,
     whatsapp::{
         call::button::CallButton,
-        parts::{Pictures, When, popup_frame, pressed_at},
+        parts::{MenuChoice, MenuLine, Pictures, When, popup_frame, pressed_at},
     },
 };
 
@@ -58,6 +60,9 @@ pub enum ChatEvent {
     React(SharedString, String),
     /// Answer this message.
     Reply(SharedString),
+    /// Keep this message over the chat for so many days.
+    Pin(SharedString, u32),
+    Unpin(SharedString),
     Open(FileRef),
     WriteTo(Contact),
     Play(SharedString, FileRef),
@@ -77,6 +82,8 @@ enum Floating {
     /// How far it came.
     Way(SharedString),
     Reactions(SharedString),
+    /// For how long it is pinned.
+    Pin(SharedString),
 }
 
 /// What stands at the bottom of a chat.
@@ -104,6 +111,8 @@ pub struct ChatView {
     asked_older: bool,
     /// Messages can be answered and reacted to now.
     free: bool,
+    /// The pinned messages, the newest first, where messages can be pinned.
+    pins: Option<Vec<Pin>>,
     bottom: Bottom,
     /// The ad the person came from.
     ad: Option<FromAd>,
@@ -144,6 +153,7 @@ impl ChatView {
             told: HashSet::new(),
             asked_older: false,
             free: false,
+            pins: None,
             bottom: Bottom::Nothing,
             ad: None,
             pictures,
@@ -178,6 +188,12 @@ impl ChatView {
         self.head.update(cx, |this, cx| this.set_head(head, cx));
         self.free = free;
         self.bottom = bottom;
+        cx.notify();
+    }
+
+    /// The pinned messages, the newest first. `None` where no message can be pinned.
+    pub fn set_pins(&mut self, pins: Option<Vec<Pin>>, cx: &mut Context<Self>) {
+        self.pins = pins;
         cx.notify();
     }
 
@@ -300,6 +316,50 @@ impl ChatView {
                     },
                 ))
             }))
+            .on_mouse_down_out(cx.listener(Self::close_floating))
+            .into_any_element()
+    }
+
+    /// The pinned messages under the top of the chat.
+    fn band(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let pins = self.pins.as_ref().filter(|pins| !pins.is_empty())?;
+        let colors = cx.theme().colors;
+        let band = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .border_b_1()
+            .border_color(colors.line)
+            .bg(colors.band)
+            .text_size(px(13.0))
+            .line_height(px(20.0));
+        Some(band.children(pins.iter().enumerate().map(|(index, pin)| {
+            let id = pin.message.clone();
+            let unpin = Button::new(format!("unpin-{id}"), "Unpin");
+            let unpin = unpin.on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(ChatEvent::Unpin(id.clone()));
+            }));
+            pin_row(pin, index == 0, unpin, cx)
+        })))
+    }
+
+    /// For how long to pin a message.
+    fn pin_choices(&self, id: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+        let pinned = self.pins.as_ref().map_or(0, Vec::len);
+        let choices = PIN_FOR.map(|(days, words)| {
+            let id = id.clone();
+            MenuLine::Choice(MenuChoice::new(words, words))
+                .draw(false, cx)
+                .id(words)
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.floating = None;
+                    cx.emit(ChatEvent::Pin(id.clone(), days));
+                    cx.notify();
+                }))
+        });
+        pin_popup(pinned, cx)
+            .children(choices)
             .on_mouse_down_out(cx.listener(Self::close_floating))
             .into_any_element()
     }
@@ -465,6 +525,11 @@ impl ChatView {
         let reactions_open =
             (self.floating.as_ref() == Some(&reactions)).then(|| self.reactions(message, cx));
         let free = self.free && message.is_here();
+        let pin = Floating::Pin(id.clone());
+        let pin_open = (self.floating.as_ref() == Some(&pin)).then(|| self.pin_choices(&id, cx));
+        let can_pin = self.pins.as_ref().is_some_and(|pins| {
+            message.is_here() && pins.iter().all(|pinned| pinned.message != message.id)
+        });
         Bubble::new(id.clone(), message.mine, message.time())
             .bare(matches!(message.content, Content::Sticker { .. }))
             .tick(message.tick())
@@ -472,6 +537,7 @@ impl ChatView {
             .beside_time(beside_time)
             .under_time(way_open)
             .under_react(reactions_open)
+            .under_pin(pin_open)
             .when(message.tick().is_some(), |this| {
                 this.on_ticks(
                     cx.listener(move |this, click, _, cx| this.float(way.clone(), click, cx)),
@@ -499,6 +565,11 @@ impl ChatView {
             })
             .when(free, |this| {
                 this.on_reply(cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::Reply(id.clone()))))
+            })
+            .when(can_pin, |this| {
+                this.on_pin(
+                    cx.listener(move |this, click, _, cx| this.float(pin.clone(), click, cx)),
+                )
             })
             .children((!message.who.is_empty()).then(|| wrote(message.who.clone(), cx)))
             .children(inside)
@@ -538,6 +609,7 @@ impl Render for ChatView {
             .min_w_0()
             .min_h_0()
             .child(self.head.clone())
+            .children(self.band(cx))
             .child(if self.read && self.items().is_empty() {
                 // Nobody has written yet. The day line says which number it is on.
                 let today = When::at(now_secs() as i64);

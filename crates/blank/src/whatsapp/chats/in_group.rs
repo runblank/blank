@@ -1,10 +1,10 @@
 //! What a group's chat has and does that no other chat does.
 
-use blank_protocol::whatsapp::{Group, GroupState};
-use blank_whatsapp::{Clock, refusals::groups};
+use blank_protocol::whatsapp::{Chat, Group, GroupState};
+use blank_whatsapp::{Clock, MarkAction, MarkMessage, refusals::groups};
 use gpui::{Context, SharedString};
 
-use super::{GroupHead, Head, Lock, OpenChat};
+use super::{GroupHead, Head, Lock, OpenChat, Pin, in_short::in_short};
 use crate::whatsapp::{Place, groups::over_since, parts::NoticeSign};
 
 /// Adds to the top of a chat what belongs to its group.
@@ -46,7 +46,40 @@ pub fn group_lock(group: &Group) -> Option<Lock> {
     })
 }
 
+/// The pinned messages of a group's chat, while messages can still be pinned in it.
+pub fn group_pins(group: &Group, chat: &Chat) -> Option<Vec<Pin>> {
+    if group_lock(group).is_some() {
+        return None;
+    }
+    let pins = chat.pinned.iter().map(|pinned| Pin {
+        message: pinned.message.clone().into(),
+        words: in_short(&pinned.content),
+        until: pinned.until,
+    });
+    Some(pins.collect())
+}
+
 impl OpenChat {
+    /// Pins a message over the chat for so many days, or takes it off without any.
+    pub(super) fn pin(
+        &mut self,
+        message: &SharedString,
+        days: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        let action = match days {
+            Some(_) => MarkAction::Pin,
+            None => MarkAction::Unpin,
+        };
+        let mark = MarkMessage {
+            message: message.to_string(),
+            action,
+            emoji: None,
+            days,
+        };
+        self.run::<MarkMessage>(&mark, cx);
+    }
+
     /// Shows the group's people beside the chat.
     pub(super) fn show_info(&self, cx: &mut Context<Self>) {
         if let Some(group) = &self.group {

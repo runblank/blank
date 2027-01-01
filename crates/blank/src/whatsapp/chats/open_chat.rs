@@ -23,7 +23,7 @@ use gpui::{
 use super::{
     Bottom, ChatEvent, ChatItem, ChatView, Head, Quoted,
     files::{FileEvent, Files},
-    in_group::{group_head, group_lock},
+    in_group::{group_head, group_lock, group_pins},
     in_short::in_short,
     permission::answer_template,
     shop::ShopHere,
@@ -551,9 +551,12 @@ impl OpenChat {
         };
         let free = open.is_some() && !is_group && matches!(bottom, Bottom::Write(_));
         let ad = self.chat.as_ref().and_then(|chat| chat.ad.clone());
+        let pins = self.group.as_ref().zip(self.chat.as_ref());
+        let pins = pins.and_then(|(group, chat)| group_pins(group, chat));
         self.view.update(cx, |view, cx| {
             view.set_chat(head, free, bottom, cx);
             view.set_ad(ad, cx);
+            view.set_pins(pins, cx);
         });
         self.closes = open.map(|until| {
             cx.spawn(async move |this, cx| {
@@ -647,6 +650,8 @@ impl OpenChat {
                 self.run::<MarkMessage>(&mark, cx);
             }
             ChatEvent::Reply(message) => self.reply_to(&message, cx),
+            ChatEvent::Pin(message, days) => self.pin(&message, Some(days), cx),
+            ChatEvent::Unpin(message) => self.pin(&message, None, cx),
             ChatEvent::Open(file) => {
                 self.files.update(cx, |files, cx| files.open(file, cx));
             }
@@ -702,7 +707,7 @@ impl OpenChat {
     }
 
     /// Runs one function of WhatsApp and says what stood in its way.
-    fn run<F: Function>(&mut self, with: &F::With, cx: &mut Context<Self>)
+    pub(super) fn run<F: Function>(&mut self, with: &F::With, cx: &mut Context<Self>)
     where
         F::Gives: Send + 'static,
     {

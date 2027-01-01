@@ -47,8 +47,10 @@ pub struct Bubble {
     beside_time: Option<AnyElement>,
     under_time: Option<AnyElement>,
     under_react: Option<AnyElement>,
+    under_pin: Option<AnyElement>,
     on_react: Option<Press>,
     on_reply: Option<Press>,
+    on_pin: Option<Press>,
     children: Vec<AnyElement>,
 }
 
@@ -68,8 +70,10 @@ impl Bubble {
             beside_time: None,
             under_time: None,
             under_react: None,
+            under_pin: None,
             on_react: None,
             on_reply: None,
+            on_pin: None,
             children: Vec::new(),
         }
     }
@@ -146,6 +150,12 @@ impl Bubble {
         self
     }
 
+    /// What floats under the tool that pins. It keeps the tools in sight.
+    pub fn under_pin(mut self, popup: Option<AnyElement>) -> Self {
+        self.under_pin = popup;
+        self
+    }
+
     /// The tool that reacts to it.
     pub fn on_react(
         mut self,
@@ -161,6 +171,12 @@ impl Bubble {
         press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_reply = Some(Box::new(press));
+        self
+    }
+
+    /// The tool that pins it over the chat.
+    pub fn on_pin(mut self, press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_pin = Some(Box::new(press));
         self
     }
 }
@@ -218,7 +234,8 @@ impl RenderOnce for Bubble {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
         let group = SharedString::from(format!("bubble-{:?}", self.id));
-        let (mine, held) = (self.mine, self.under_react.is_some());
+        let (mine, pinning) = (self.mine, self.under_pin.is_some());
+        let held = self.under_react.is_some() || pinning;
         let (fill, line) = if self.bare {
             (gpui::transparent_black(), gpui::transparent_black())
         } else if mine {
@@ -279,7 +296,8 @@ impl RenderOnce for Bubble {
                 })
         });
 
-        let tools = (self.on_react.is_some() || self.on_reply.is_some()).then(|| {
+        let has_tools = self.on_react.is_some() || self.on_reply.is_some() || self.on_pin.is_some();
+        let tools = has_tools.then(|| {
             div()
                 .absolute()
                 .top_0()
@@ -308,6 +326,15 @@ impl RenderOnce for Bubble {
                 })
                 .when_some(self.on_reply, |this, press| {
                     this.child(tool("reply", icons::REPLY, false, press, cx))
+                })
+                .when_some(self.on_pin, |this, press| {
+                    let popup = self.under_pin.map(|popup| popup_under(TOOL_SIZE, popup));
+                    this.child(
+                        div()
+                            .relative()
+                            .child(tool("pin", icons::PIN, pinning, press, cx))
+                            .children(popup),
+                    )
                 })
         });
 
