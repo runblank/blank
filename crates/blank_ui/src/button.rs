@@ -52,6 +52,7 @@ pub struct Button {
     large: bool,
     round: bool,
     low: Option<f32>,
+    full: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -69,6 +70,7 @@ impl Button {
             large: false,
             round: false,
             low: None,
+            full: false,
             on_click: None,
         }
     }
@@ -144,6 +146,12 @@ impl Button {
         self
     }
 
+    /// Makes the button as wide as what it stands in.
+    pub fn full(mut self) -> Self {
+        self.full = true;
+        self
+    }
+
     /// Registers a click handler for the button.
     pub fn on_click(
         mut self,
@@ -168,6 +176,7 @@ impl RenderOnce for Button {
             large,
             round,
             low,
+            full,
             on_click,
         } = self;
 
@@ -282,6 +291,7 @@ impl RenderOnce for Button {
             .when(icon_only, |this| this.w(px(icon_width)).px(px(0.0)))
             .when(!icon_only, |this| this.px(px(side_padding)))
             .when(wide, |this| this.min_w(px(LARGE_MIN_WIDTH)))
+            .when(full, |this| this.w_full())
             .rounded(px(corner))
             .border_1()
             .border_color(rest_border)
