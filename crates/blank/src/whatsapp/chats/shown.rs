@@ -5,8 +5,11 @@ use blank_ui::icons;
 use blank_whatsapp::Content;
 use gpui::SharedString;
 
-use super::{ChatLine, ChatMessage, LastLine, Quoted, Way, Wrong, in_short::in_short};
-use crate::whatsapp::parts::{When, when::length};
+use super::{ChatLine, ChatMessage, Head, LastLine, Lock, Quoted, Way, Wrong, in_short::in_short};
+use crate::whatsapp::parts::{NoticeSign, When, when::length};
+
+/// How long after somebody wrote they can be written to.
+const DAY: i64 = 24 * 60 * 60;
 
 /// How somebody can be reached: their phone number, or their username when they show that
 /// instead.
@@ -151,4 +154,51 @@ fn wrong(found: &server::Message, now: i64) -> Option<Wrong> {
 pub fn try_again(from: i64) -> SharedString {
     let from = When::at(from).full_date_and_time();
     format!("Meta asks for 24 hours between tries. You can send again on {from}.").into()
+}
+
+/// The top of a chat. `can_call` says whether Blank can call from its number.
+pub fn head(chat: &server::Chat, can_call: bool, now: i64) -> Head {
+    let reached = reached(chat.phone.as_deref(), chat.username.as_deref());
+    let (name, phone) = if chat.person.is_empty() {
+        (reached, SharedString::default())
+    } else {
+        (chat.person.clone().into(), reached)
+    };
+    Head {
+        name,
+        phone,
+        number: chat.number.clone().into(),
+        can_call: can_call && !chat.is_group,
+        has_menu: !chat.is_group,
+        blocked: chat.blocked_at.is_some(),
+        wrote_lately: chat.customer_wrote_at.is_some_and(|at| now - at < DAY),
+        wrote_ever: chat.customer_wrote_at.is_some(),
+    }
+}
+
+/// What keeps a chat from being written in until somebody here does something about it.
+pub fn lock(chat: &server::Chat) -> Option<Lock> {
+    let on = |at: i64| When::at(at).full_date_and_time();
+    if let Some(at) = chat.blocked_at {
+        return Some(Lock {
+            words: format!(
+                "You blocked them on {}. They can't message or call {}.",
+                on(at),
+                chat.number
+            )
+            .into(),
+            sign: NoticeSign::Ban,
+            button: "Unblock".into(),
+        });
+    }
+    chat.code_changed_at.map(|at| Lock {
+        words: format!(
+            "The security code for this chat changed on {}. Someone else may be using this \
+             number now. Meta holds your messages until you confirm who it is.",
+            on(at)
+        )
+        .into(),
+        sign: NoticeSign::Alert,
+        button: "It's the same person".into(),
+    })
 }
