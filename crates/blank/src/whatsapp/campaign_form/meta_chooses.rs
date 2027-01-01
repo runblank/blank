@@ -9,7 +9,6 @@ use super::{
     CampaignForm,
     by_meta::{BUDGET, LOOKS_FOR, OF_AUDIENCE, STARTS, STOPS, first_begin},
     meta_fields::{MetaFields, Shown},
-    moment::MomentFields,
     people_words::people,
     value_field::FIELD,
     values::day_and_time,
@@ -21,7 +20,9 @@ use crate::{
         parts::{
             FieldLook, FormCell, Notice, NoticeSign,
             amount::{count, money, rough_cost, sign},
-            form_frame, form_section, short_date,
+            form_frame, form_section,
+            moment_fields::MomentFields,
+            short_date,
         },
     },
 };
@@ -248,7 +249,7 @@ fn run_field(
 ) -> Div {
     let words = (short_date(day), icons::CALENDAR);
     let field = fields.day(id, words, bad, Some(day), cx);
-    let time = fields.time(time, cx).into_any_element();
+    let time = fields.time(Some(time), cx).into_any_element();
     side_by_side(field, Some(time))
 }
 

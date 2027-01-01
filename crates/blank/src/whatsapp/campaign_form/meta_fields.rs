@@ -11,14 +11,16 @@ use gpui::{App, Context, Entity, SharedString, Subscription, Window, prelude::*}
 
 use super::{
     CampaignForm,
-    moment::{MomentFields, MomentPart},
     values::{day_and_time, moment},
     when::from_today,
 };
 use crate::whatsapp::{
     campaigns::panel::chosen::goal,
     offers::price_fields::read,
-    parts::{FormFieldEvent, FormText},
+    parts::{
+        FormFieldEvent, FormText,
+        moment_fields::{MomentFields, MomentPart},
+    },
 };
 
 /// The two answers to who gets it.
@@ -178,8 +180,8 @@ impl MetaFields {
             offered: Vec::new(),
             budget_is,
             budget,
-            starts: MomentFields::new(&TIMES, starts, window, cx),
-            ends: MomentFields::new(&TIMES, CampaignForm::choose_end, window, cx),
+            starts: MomentFields::new(&TIMES, "", starts, window, cx),
+            ends: MomentFields::new(&TIMES, "", CampaignForm::choose_end, window, cx),
             open_end,
             _heard: heard,
         }

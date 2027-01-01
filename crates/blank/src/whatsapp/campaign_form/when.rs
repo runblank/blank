@@ -4,15 +4,16 @@ use blank_ui::{PickChoice, Segmented, SegmentedEvent, icons};
 use blank_whatsapp::{Clock, Refusal, rules::campaigns::in_the_past};
 use gpui::{Context, Div, Entity, Subscription, Window, prelude::*};
 
-use super::{
-    CampaignForm,
-    moment::{MomentFields, MomentPart},
-    values::moment,
-};
+use super::{CampaignForm, values::moment};
 use crate::{
     cloud_file::now_secs,
     cloud_time::{LocalDay, day_number},
-    whatsapp::parts::{FormCell, When, form_section, month::days_after, short_date},
+    whatsapp::parts::{
+        FormCell, When, form_section,
+        moment_fields::{MomentFields, MomentPart},
+        month::days_after,
+        short_date,
+    },
 };
 
 const NOW: &str = "Send now";
@@ -116,7 +117,7 @@ impl WhenFields {
         };
         Self {
             choice,
-            moment: MomentFields::new(&TIMES, chosen, window, cx),
+            moment: MomentFields::new(&TIMES, "", chosen, window, cx),
             _heard: heard,
         }
     }
@@ -146,7 +147,7 @@ impl CampaignForm {
             Some(goes_out.day),
             cx,
         );
-        let time = fields.moment.time(&goes_out.time, cx);
+        let time = fields.moment.time(Some(&goes_out.time), cx);
         section
             .child(FormCell::new("Date").columns(1).mistakes(&wrong).child(day))
             .child(FormCell::new("Time").columns(1).child(time))

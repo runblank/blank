@@ -13,7 +13,6 @@ use gpui::{
 
 use super::{
     CampaignForm,
-    moment::{MomentFields, MomentPart, in_words},
     value_field::{ValueChanged, ValueField},
     values::{day_and_time, moment},
 };
@@ -21,14 +20,12 @@ use crate::{
     cloud_time::full_date_text,
     whatsapp::{
         catalog::value::{ProductsChanged, ProductsField, ProductsOf},
-        parts::{FormCell, When},
+        parts::{
+            FormCell, When,
+            moment_fields::{MomentFields, MomentPart, TIMES, in_words},
+        },
     },
 };
-
-/// The times of day that something can end or begin at.
-const TIMES: [&str; 9] = [
-    "09:00", "10:00", "11:00", "12:00", "14:00", "16:00", "18:00", "21:00", "23:59",
-];
 
 /// The fields of one variable.
 enum Fields {
@@ -172,7 +169,7 @@ impl CampaignForm {
                 let bad = !wrong.is_empty();
                 let day = moment.day(id, (words, icons::CHEVRON_DOWN), bad, day, cx);
                 let time = known.map_or(LAST, |(_, time)| time);
-                let time = moment.time(time, cx);
+                let time = moment.time(Some(time), cx);
                 let name = match takes {
                     Takes::Moment(name) => name,
                     _ => "",
@@ -282,7 +279,7 @@ fn make_fields(
                 this.choose_moment(&key, part, cx);
             };
             (
-                Fields::Moment(MomentFields::new(&TIMES, then, window, cx)),
+                Fields::Moment(MomentFields::new(&TIMES, "", then, window, cx)),
                 None,
             )
         }
