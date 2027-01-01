@@ -17,7 +17,7 @@ use super::{
 };
 use crate::whatsapp::{
     functions::{Answer, Came, Step, Work, broke, nothing_stops},
-    prices::PriceList,
+    prices::{PriceList, country},
     templates::file,
 };
 
@@ -172,9 +172,10 @@ async fn cost(
     };
     let mut cost = prices.sum(Charge::Template(template.category), &who);
     // An offer with a highest price never costs more.
-    let highest = template.highest_price.as_ref().map(|highest| highest.price);
-    if let (Some(cost), Some(highest)) = (&mut cost, highest.filter(|_| whom.group.is_none())) {
-        cost.amount = cost.amount.min(highest);
+    let highest = template.highest_price.as_ref();
+    if let (Some(cost), Some(highest), [(who, _)]) = (&mut cost, highest, &who[..]) {
+        let there = highest.in_country(country(who).unwrap_or_default());
+        cost.amount = cost.amount.min(there);
     }
     Ok(cost)
 }

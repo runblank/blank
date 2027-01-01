@@ -23,7 +23,10 @@ use serde_json::Value;
 
 use crate::{
     shared::Shared,
-    whatsapp::{prices::PriceList, reading::failed},
+    whatsapp::{
+        prices::{PriceList, country},
+        reading::failed,
+    },
 };
 
 /// What decides who gets a campaign and what it costs.
@@ -144,14 +147,24 @@ impl Asked {
         let own = self
             .highest_price
             .and_then(|price| Money::of(price, currency));
-        let own = own.map(|price| price.amount);
-        let highest = template.highest_price.as_ref().map(|highest| highest.price);
-        let highest = own.or(highest).filter(|_| self.is_offer());
-        if let Some(price) = highest.filter(|price| *price > 0) {
-            let messages = people.iter().map(|(_, count)| count).sum::<u64>();
-            let messages = i64::try_from(messages).unwrap_or(i64::MAX);
+        let set = template.highest_price.as_ref().filter(|set| set.price > 0);
+        let highest = own.map(|price| price.amount).or(set.map(|set| set.price));
+        let highest = highest.filter(|price| self.is_offer() && *price > 0);
+        if let Some(price) = highest {
+            // The prices of single countries move with the one of the campaign.
+            let each = |who: &str| match set {
+                Some(set) => {
+                    let there = set.in_country(country(who).unwrap_or_default());
+                    price.saturating_mul(there) / set.price
+                }
+                None => price,
+            };
+            let most = people.iter().map(|(who, count)| {
+                let count = i64::try_from(*count).unwrap_or(i64::MAX);
+                each(who).saturating_mul(count)
+            });
             let most = Money {
-                amount: price.saturating_mul(messages),
+                amount: most.fold(0, i64::saturating_add),
                 currency: currency.to_string(),
             };
             return Some((most, true));

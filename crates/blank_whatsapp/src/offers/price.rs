@@ -97,6 +97,13 @@ impl HighestPrice {
         })
     }
 
+    /// The price in a country, by its code of two letters.
+    pub fn in_country(&self, code: &str) -> i64 {
+        let mut others = self.countries.iter();
+        let other = others.find(|(name, _)| price_country(name) == Some(code));
+        other.map_or(self.price, |(_, price)| *price)
+    }
+
     /// Whether both say the same, in whatever order.
     pub fn is_same(&self, other: &HighestPrice) -> bool {
         let sorted = |price: &HighestPrice| {
@@ -123,6 +130,7 @@ mod tests {
         let others = &sent["bid_country_multiplier_overrides"];
         assert_eq!(others["NP"], 2.873563);
         assert!(HighestPrice::read(&sent).is_some_and(|read| read.is_same(&set)));
+        assert_eq!([set.in_country("NP"), set.in_country("IN")], [250, 87]);
         // As Meta lists it.
         let listed = json!({
             "bid_amount": 87_000,
