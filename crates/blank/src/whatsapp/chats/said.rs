@@ -10,7 +10,10 @@ use gpui::{
     prelude::*, px,
 };
 
-use super::pieces::{PICTURE_WIDTH, file, picture, quote, video};
+use super::{
+    pieces::{PICTURE_WIDTH, file, picture, quote, video},
+    voice::Voice,
+};
 use crate::whatsapp::parts::amount::file_size;
 
 /// What somebody asked for with a press inside a message.
@@ -18,6 +21,8 @@ use crate::whatsapp::parts::amount::file_size;
 pub enum Pressed {
     /// Open this file.
     Open(FileRef),
+    /// Play this voice message, or stop it while it plays.
+    Play(FileRef),
 }
 
 /// What happens then.
@@ -35,6 +40,8 @@ pub struct Around<'a> {
     /// The business sent it.
     pub mine: bool,
     pub quoted: Option<Quoted>,
+    /// The share of a voice message that has been heard, while it plays.
+    pub played: Option<f32>,
     /// The picture of a file, once it is here.
     pub picture: &'a dyn Fn(&FileRef) -> Option<ImageSource>,
     pub pressed: OnPressed,
@@ -67,6 +74,13 @@ pub fn said(content: &Content, around: &Around, cx: &App) -> Vec<AnyElement> {
                 .object_fit(gpui::ObjectFit::Contain)
                 .into_any_element()
         })),
+        Content::Voice { file, seconds } => {
+            let (file, pressed) = (file.clone(), around.pressed.clone());
+            let play = Voice::new(u64::from(*seconds), move |_, window, cx| {
+                pressed(Pressed::Play(file.clone()), window, cx);
+            });
+            pieces.push(play.played(around.played).into_any_element());
+        }
         Content::Deleted => pieces.push(instead("They deleted this message.", cx)),
         Content::Unsupported => pieces.push(instead(
             "Blank can't show this kind of message. Open it on your phone.",

@@ -9,6 +9,7 @@ mod news;
 mod pieces;
 mod row;
 mod said;
+mod voice;
 
 use gpui::{Context, Empty, IntoElement, Render, Window};
 
