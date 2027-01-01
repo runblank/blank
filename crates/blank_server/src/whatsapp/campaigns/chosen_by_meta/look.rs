@@ -14,10 +14,15 @@ use reqwest::Method;
 use serde_json::json;
 use tokio::sync::Notify;
 
-use super::{AtMeta, asked_of, lists, write};
+use super::{
+    AtMeta, asked_of,
+    hand_over::{forget, hand_over},
+    lists, write,
+};
 use crate::{
     shared::{Shared, unix_secs},
     whatsapp::{
+        campaigns::save::to_drafts,
         meta::{Meta, MetaError},
         news,
     },
@@ -107,7 +112,7 @@ async fn look_at(
     row: WhatsAppCampaign,
 ) -> anyhow::Result<()> {
     let Some(id) = row.meta_id.clone() else {
-        return Ok(());
+        return again(shared, db, &row).await;
     };
     let meta = Meta::of(shared, &account.id).map_err(why)?;
     let with = json!({ "fields": format!("status,{}", Chooses::AT_META) });
@@ -161,6 +166,40 @@ async fn look_at(
     if let Some(list) = list.filter(|_| over) {
         lists::forget(&meta, &list).await;
     }
+    Ok(())
+}
+
+/// Hands one over again whose answer from Meta didn't arrive, or that was on its way when the
+/// server stopped. When Meta doesn't want it, it is a draft again.
+async fn again(shared: &Arc<Shared>, db: &Database, row: &WhatsAppCampaign) -> anyhow::Result<()> {
+    let Some(_alone) = shared.whatsapp.handing.begin(&row.name) else {
+        return Ok(());
+    };
+    let by = WhatsAppBy::Blank;
+    let Some(row) = db
+        .whatsapp_row::<WhatsAppCampaign>(by, &[&row.name])
+        .await?
+    else {
+        return Ok(());
+    };
+    if row.meta_id.is_some() || !matches!(row.state.as_str(), "in review" | "sending") {
+        return Ok(());
+    }
+    let waits = |row: &mut WhatsAppCampaign| {
+        (row.state, row.started_at) = ("in review".to_string(), None);
+    };
+    db.change_whatsapp_row(by, &[&row.name], waits).await?;
+    let said = hand_over(shared, db, &row).await;
+    if let Err(no) = said {
+        let no = no.into_iter().next().map(|no| no.why).unwrap_or_default();
+        tracing::info!(reason = no, "a campaign could not be handed over to Meta");
+        // While Meta can't be reached, it is tried again.
+        let lost = |_| anyhow::anyhow!("Meta did not take a campaign back");
+        forget(shared, db, &row).await.map_err(lost)?;
+        db.change_whatsapp_row(by, &[&row.name], to_drafts).await?;
+        db.whatsapp_forget_choices(&row.name).await?;
+    }
+    news::changed(shared, &[Part::Campaigns], None);
     Ok(())
 }
 

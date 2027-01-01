@@ -206,3 +206,41 @@ async fn find(
         .find_map(|one| one["id"].as_str());
     Ok(found.map(str::to_string))
 }
+
+/// Takes everything of a campaign away from Meta again.
+pub(super) async fn forget(
+    shared: &Shared,
+    db: &Database,
+    row: &WhatsAppCampaign,
+) -> Result<(), Vec<Refusal>> {
+    let no = |no: MetaError| vec![no.refusal()];
+    let account = db
+        .whatsapp_account(WhatsAppBy::Blank)
+        .await
+        .map_err(broke)?;
+    let account = account.ok_or_else(|| no(MetaError::NoKey))?;
+    let meta = Meta::of(shared, &account.id).map_err(no)?;
+    let at_meta = AtMeta::of(row);
+    let id = match (&row.meta_id, &at_meta.template) {
+        (Some(id), _) => Some(id.clone()),
+        (None, Some(name)) => find(&meta, &account, name).await.map_err(no)?,
+        (None, None) => None,
+    };
+    if let Some(id) = id {
+        let ends = json!({ Chooses::AT_META: blank_whatsapp::Turns::ToItsEnd.for_meta() });
+        match meta.ask(Method::POST, &id, &ends).await {
+            Ok(_) => {}
+            // It is gone already.
+            Err(MetaError::No(gone)) if gone.number == 100 => {}
+            Err(other) => return Err(no(other)),
+        }
+    }
+    if let Some(list) = &at_meta.list {
+        lists::forget(&meta, list).await;
+    }
+    keep(db, &row.name, |row, at_meta| {
+        row.meta_id = None;
+        (at_meta.template, at_meta.list) = (None, None);
+    })
+    .await
+}

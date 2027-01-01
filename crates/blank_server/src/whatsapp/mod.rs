@@ -86,6 +86,7 @@ pub(crate) struct WhatsApp {
     campaigns: campaigns::going::Going,
     /// The campaigns where Meta chooses.
     at_meta: campaigns::chosen_by_meta::look::Looking,
+    handing: campaigns::chosen_by_meta::Handing,
     uploads: uploads::Uploads,
     sent: send::Sent,
     syncing: send::Syncing,
@@ -115,6 +116,7 @@ impl WhatsApp {
             outbox: outbox::Outbox::default(),
             campaigns: campaigns::going::Going::default(),
             at_meta: campaigns::chosen_by_meta::look::Looking::default(),
+            handing: campaigns::chosen_by_meta::Handing::default(),
             uploads: uploads::Uploads::default(),
             sent: send::Sent::default(),
             syncing: send::Syncing::default(),
