@@ -18,6 +18,8 @@ pub const ARROW_DOWN: &[u8] = include_bytes!("../assets/icons/arrow-down.svg");
 pub const ARROW_LEFT: &[u8] = include_bytes!("../assets/icons/arrow-left.svg");
 /// An arrow pointing up.
 pub const ARROW_UP: &[u8] = include_bytes!("../assets/icons/arrow-up.svg");
+/// A circle with a line across.
+pub const BAN: &[u8] = include_bytes!("../assets/icons/ban.svg");
 /// A calendar page.
 pub const CALENDAR: &[u8] = include_bytes!("../assets/icons/calendar.svg");
 /// A camera.
@@ -32,6 +34,8 @@ pub const CHEVRON_DOWN: &[u8] = include_bytes!("../assets/icons/chevron-down.svg
 pub const CHEVRON_LEFT: &[u8] = include_bytes!("../assets/icons/chevron-left.svg");
 /// A chevron pointing right.
 pub const CHEVRON_RIGHT: &[u8] = include_bytes!("../assets/icons/chevron-right.svg");
+/// An exclamation mark in a circle.
+pub const CIRCLE_ALERT: &[u8] = include_bytes!("../assets/icons/circle-alert.svg");
 /// A dashed ring.
 pub const CIRCLE_DASHED: &[u8] = include_bytes!("../assets/icons/circle-dashed.svg");
 /// A ring with a cross in it.
@@ -120,6 +124,10 @@ pub const ALL: &[Icon] = &[
         svg: ARROW_UP,
     },
     Icon {
+        name: "ban",
+        svg: BAN,
+    },
+    Icon {
         name: "calendar",
         svg: CALENDAR,
     },
@@ -146,6 +154,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "chevron-right",
         svg: CHEVRON_RIGHT,
+    },
+    Icon {
+        name: "circle-alert",
+        svg: CIRCLE_ALERT,
     },
     Icon {
         name: "circle-dashed",
