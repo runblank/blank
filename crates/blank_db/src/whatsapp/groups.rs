@@ -10,7 +10,7 @@ use super::kept::kept;
 kept! {
     "whatsapp.groups",
     "id = {}",
-    "id name about number state link =people =can_write_until meta_id !state_at why approves photo",
+    "id name about number state link =people =@can_write_until meta_id !state_at why approves photo",
     /// One group. Moments are seconds since 1970 (UTC).
     #[derive(Debug)]
     pub struct WhatsAppGroup {

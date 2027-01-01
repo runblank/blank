@@ -24,7 +24,7 @@ pub trait WhatsAppRow:
     const TABLE: &'static str;
     /// Its columns, apart by spaces. `@` stands before a moment, `!` before one that is now
     /// when it isn't given, `*` before many moments, `~` before a day, `$` before a cost and
-    /// `=` before what Postgres fills in.
+    /// `=` before all of these when Postgres fills it in.
     const COLUMNS: &'static str;
     /// Which row is meant, with `{}` where each part of the key goes.
     const KEY: &'static str;
@@ -76,23 +76,24 @@ pub(crate) use kept;
 
 /// The columns of a table as they are read, each under its own name.
 pub(crate) fn select(alias: &str, columns: &str) -> String {
-    let read: Vec<String> = columns
-        .split_whitespace()
-        .map(|column| match column.split_at(1) {
-            ("@" | "!", name) => {
-                format!("{} AS {name}", super::seconds(&format!("{alias}.{name}")))
-            }
-            ("*", name) => format!(
-                "ARRAY(SELECT {} FROM unnest({alias}.{name}) m) AS {name}",
-                super::seconds("m")
-            ),
-            ("~", name) => format!("{alias}.{name}::text AS {name}"),
-            ("$", name) => format!("({alias}.{name} * 10000)::bigint AS {name}"),
-            ("=", name) => format!("{alias}.{name}"),
-            _ => format!("{alias}.{column}"),
-        })
-        .collect();
-    read.join(", ")
+    let read = columns.split_whitespace().map(|column| one(alias, column));
+    read.collect::<Vec<_>>().join(", ")
+}
+
+fn one(alias: &str, column: &str) -> String {
+    match column.split_at(1) {
+        ("@" | "!", name) => {
+            format!("{} AS {name}", super::seconds(&format!("{alias}.{name}")))
+        }
+        ("*", name) => format!(
+            "ARRAY(SELECT {} FROM unnest({alias}.{name}) m) AS {name}",
+            super::seconds("m")
+        ),
+        ("~", name) => format!("{alias}.{name}::text AS {name}"),
+        ("$", name) => format!("({alias}.{name} * 10000)::bigint AS {name}"),
+        ("=", column) => one(alias, column),
+        _ => format!("{alias}.{column}"),
+    }
 }
 
 /// Binds what a row holds for one column.
