@@ -304,6 +304,10 @@ pub enum Place {
     GreetingForm {
         greeting: Option<String>,
     },
+    /// The form of a new greeting that starts as this one.
+    CopyGreeting {
+        greeting: String,
+    },
     FlowForm {
         flow: Option<String>,
     },
@@ -417,6 +421,7 @@ impl Place {
             | Self::SignUpForm { .. }
             | Self::LinkForm { .. }
             | Self::GreetingForm { .. }
+            | Self::CopyGreeting { .. }
             | Self::FlowForm { .. }
             | Self::CatalogSetup
             | Self::BusinessDetails
@@ -536,6 +541,7 @@ impl Place {
             Self::GreetingForm { greeting } => {
                 form(greeting.is_some(), "Edit ad greeting", "Create ad greeting")
             }
+            Self::CopyGreeting { .. } => "Create ad greeting".into(),
             Self::FlowForm { flow } => form(flow.is_some(), "Edit flow", "Create flow"),
             Self::CatalogSetup => "Catalog".into(),
             Self::BusinessDetails => "Business details".into(),

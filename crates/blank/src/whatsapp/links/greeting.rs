@@ -107,10 +107,15 @@ impl GreetingPanel {
             greeting: Some(self.name.clone()),
         };
         let edit = self.frame.opens("greeting-edit", "Edit", form);
+        let copy = Place::CopyGreeting {
+            greeting: self.name.clone(),
+        };
+        let copy = self.frame.opens("greeting-copy", "Duplicate", copy);
         let delete = Button::new("greeting-delete", "Delete").plain();
         let delete = delete.on_click(cx.listener(|this, _, _, cx| this.delete(cx)));
         panel
             .action(edit.plain().disabled(running || busy))
+            .action(copy.plain())
             .action(delete.disabled(running || busy))
     }
 }

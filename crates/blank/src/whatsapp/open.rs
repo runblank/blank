@@ -4,10 +4,13 @@ use std::rc::Rc;
 
 use gpui::{App, prelude::*};
 
-use super::frame::AnyPlace;
 use super::{
     Frame, Place, account, call, calls, campaign_form, campaigns, catalog, chats, flows, groups,
     insights, links, offers, payments, settings, template_form, template_kinds, templates, write,
+};
+use super::{
+    frame::AnyPlace,
+    links::greeting_form::{GreetingForm, GreetingStart},
 };
 
 /// Makes the view of a place.
@@ -88,9 +91,15 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
         Place::Greeting { name } => {
             Rc::new(cx.new(|cx| links::greeting::GreetingPanel::new(name.clone(), frame, cx)))
         }
-        Place::GreetingForm { greeting } => Rc::new(
-            cx.new(|cx| links::greeting_form::GreetingForm::new(greeting.clone(), frame, cx)),
-        ),
+        Place::GreetingForm { greeting } => {
+            let start = greeting.clone();
+            let start = start.map_or(GreetingStart::New, GreetingStart::Edit);
+            Rc::new(cx.new(|cx| GreetingForm::new(start, frame, cx)))
+        }
+        Place::CopyGreeting { greeting } => {
+            let start = GreetingStart::Copy(greeting.clone());
+            Rc::new(cx.new(|cx| GreetingForm::new(start, frame, cx)))
+        }
         Place::NewChats { number } => {
             Rc::new(cx.new(|cx| links::new_chats::NewChats::new(number.clone(), frame, cx)))
         }
