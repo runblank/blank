@@ -78,14 +78,20 @@ pub(in crate::whatsapp) async fn one(
 ) -> Result<Option<TemplateFound>, Failure> {
     let key = [asked.name.as_str(), asked.language.as_str()];
     let found = db.whatsapp_row::<WhatsAppTemplate>(WhatsAppBy::Person, &key);
-    let mut found = found.await.map_err(failed)?.map(found_one);
+    let found = found.await.map_err(failed)?;
+    let moved_from = found.as_ref().and_then(|found| found.moved_from.clone());
+    let mut found = found.map(found_one);
     if let Some(found) = &mut found
         && let Some(moves) = &mut found.moves
-        && moves.to != found.template.category
         && let Some(prices) = PriceList::now(shared, db).await.map_err(failed)?
     {
         let each = |category| prices.at_home(Charge::Template(category));
-        moves.price = each(found.template.category).zip(each(moves.to));
+        // Once it has moved, its category is the new one already.
+        let before = match found.template.category {
+            now if now == moves.to => moved_from.as_deref().and_then(Category::named),
+            now => Some(now),
+        };
+        moves.price = before.and_then(each).zip(each(moves.to));
     }
     Ok(found)
 }
