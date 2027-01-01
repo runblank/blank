@@ -32,6 +32,9 @@ const MAY_BE_DONE: [i64; 4] = [1, 2, 131_000, 131_016];
 /// When Meta is asked what became of it, in seconds.
 const LOOKS_AFTER: i64 = 60;
 
+/// How long the same amount once more is the same refund, in seconds.
+const SAME_FOR: i64 = 10;
+
 pub(in crate::whatsapp) async fn refund(work: &Work, with: Refund, step: Step) -> Answer<Refund> {
     let by = WhatsAppBy::Person;
     let payment = work.db.whatsapp_row::<WhatsAppPayment>(by, &[&with.order]);
@@ -80,7 +83,7 @@ pub(in crate::whatsapp) async fn refund(work: &Work, with: Refund, step: Step) -
         instant: speed == RefundSpeed::Instant,
         asked_at: unix_secs() as i64,
     };
-    begin(work, &payment, asked.clone()).await?;
+    begin(work, &payment.order_number, asked.clone()).await?;
     let body = json!({
         "reference_id": payment.reference,
         "speed": speed,
@@ -163,20 +166,19 @@ fn account_gone(payment: &WhatsAppPayment, all: &[WhatsAppPaymentAccount]) -> Re
 
 /// Writes down that it was asked for, as the person who asks. When two ask at the same time,
 /// the second gets what the first left.
-async fn begin(work: &Work, before: &WhatsAppPayment, asked: Refunded) -> Result<(), Vec<Refusal>> {
+async fn begin(work: &Work, order: &str, asked: Refunded) -> Result<(), Vec<Refusal>> {
     let refused = Arc::new(OnceLock::new());
     let change = {
         let refused = refused.clone();
-        let seen = Refunds::of(before);
         move |payment: &mut WhatsAppPayment| {
-            if let Err(why) = note(payment, asked, &seen) {
+            if let Err(why) = note(payment, asked) {
                 refused.get_or_init(|| why);
             }
         }
     };
     let changed = work
         .db
-        .change_whatsapp_row(WhatsAppBy::Person, &[&before.order_number], change);
+        .change_whatsapp_row(WhatsAppBy::Person, &[order], change);
     let payment = changed.await.map_err(broke)?.ok_or_else(not_allowed)?;
     if let Some(why) = refused.get() {
         return Err(vec![why.clone()]);
@@ -185,19 +187,19 @@ async fn begin(work: &Work, before: &WhatsAppPayment, asked: Refunded) -> Result
     Ok(())
 }
 
-/// Notes a refund on its payment, or says why it can't go back. `seen` are the refunds that were
-/// there when somebody asked for it.
-fn note(payment: &mut WhatsAppPayment, asked: Refunded, seen: &[Refunded]) -> Result<(), Refusal> {
+/// Notes a refund on its payment, or says why it can't go back.
+fn note(payment: &mut WhatsAppPayment, asked: Refunded) -> Result<(), Refusal> {
     if let Some(why) = cant_refund(payment) {
         return Err(why);
     }
     let mut refunds = Refunds::of(payment);
-    // Somebody who asks for the same once more, before Meta said whether it took it, means the
-    // same one, also when Meta said it before this is written down.
-    let taken =
-        |known: &Refunded| known.id.is_some() && seen.iter().any(|seen| seen.id == known.id);
-    let same =
-        |known: &Refunded| known.amount == asked.amount && !known.has_failed() && !taken(known);
+    // Somebody who asks for the same once more, at the same time or before Meta said whether it
+    // took it, means the same one.
+    let same = |known: &Refunded| {
+        let unsure = known.is_on_its_way() && known.id.is_none();
+        let just_now = !known.has_failed() && asked.asked_at - known.asked_at < SAME_FOR;
+        known.amount == asked.amount && (unsure || just_now)
+    };
     if refunds.iter().any(same) {
         return Err(refunded());
     }
@@ -263,12 +265,13 @@ mod tests {
             asked_at: at,
         };
         let why = |said: Result<(), Refusal>| said.map_err(|refusal| refusal.why);
-        let note = |payment: &mut WhatsAppPayment, asked: Refunded| {
-            let seen = Refunds::of(payment);
-            note(payment, asked, &seen)
-        };
         assert_eq!(why(note(&mut payment, asked(6_800, 100))), Ok(()));
-        // Pressed twice.
+        // Pressed twice, also when Meta was faster than the second press.
+        let twice = why(note(&mut payment, asked(6_800, 150)));
+        assert_eq!(twice, Err("Done".to_string()));
+        let mut refunds = Refunds::of(&payment);
+        refunds[0].id = Some("R1".to_string());
+        Refunds::keep(&mut payment, &refunds);
         let twice = why(note(&mut payment, asked(6_800, 105)));
         assert_eq!(twice, Err("Done".to_string()));
         // Somebody else wanted to give everything back at the same time.
@@ -287,30 +290,6 @@ mod tests {
         assert_eq!(why(note(&mut payment, asked(6_800, 900))), Ok(()));
         payment.state = "waiting".to_string();
         assert!(cant_refund(&payment).is_some());
-    }
-
-    #[test]
-    fn pressed_at_once_it_goes_once_however_fast_meta_is() {
-        let mut payment = WhatsAppPayment {
-            state: "paid".to_string(),
-            amount: 16_800,
-            ..WhatsAppPayment::default()
-        };
-        let asked = Refunded {
-            amount: 6_800,
-            state: RefundStands::OnItsWay,
-            at: 100,
-            id: None,
-            instant: false,
-            asked_at: 100,
-        };
-        assert!(note(&mut payment, asked.clone(), &[]).is_ok());
-        let mut refunds = Refunds::of(&payment);
-        refunds[0].id = Some("R1".to_string());
-        Refunds::keep(&mut payment, &refunds);
-        assert!(note(&mut payment, asked.clone(), &[]).is_err());
-        // Somebody who saw it gives the same back once more.
-        assert!(note(&mut payment, asked, &refunds).is_ok());
     }
 
     #[test]
