@@ -1,10 +1,10 @@
 //! Sends one approved template to one person or one group.
 
 use blank_core::Filter;
-use blank_db::{WhatsAppFind, WhatsAppTemplate};
+use blank_db::{WhatsAppFind, WhatsAppMember, WhatsAppTemplate};
 use blank_whatsapp::{
-    Content, Money, Refusal, SendTemplate, SentTemplateTo, Template, TemplateKind, refusals::chats,
-    rules::address::is_us_phone,
+    Charge, Content, Money, Refusal, SendTemplate, SentTemplateTo, Template, TemplateKind,
+    refusals::chats, rules::address::is_us_phone,
 };
 use serde_json::{Value, json};
 
@@ -17,6 +17,7 @@ use super::{
 };
 use crate::whatsapp::{
     functions::{Answer, Came, Step, Work, broke, nothing_stops},
+    prices::PriceList,
     templates::file,
 };
 
@@ -46,7 +47,7 @@ pub(in crate::whatsapp) async fn send_template(
         }
     };
     let warned = nothing_stops(found)?;
-    let cost = free(&stands, &whom, &row);
+    let cost = cost(work, &stands, &whom, &template).await?;
     if step == Step::Check {
         let would = json!({
             "to": whom.name(),
@@ -152,16 +153,46 @@ fn wrong_template(
     wrong
 }
 
-/// Meta charges nothing after an ad, and nothing for an update while they can be answered.
-/// What it charges otherwise isn't known before.
-fn free(stands: &Stands, whom: &Whom, row: &WhatsAppTemplate) -> Option<Money> {
-    let after_an_ad = stands.ahead(whom.chat.free_until).is_some();
-    let update = row.category == "Utility" && stands.open(&whom.chat);
-    let account = stands.account.as_ref()?;
-    (after_an_ad || update).then(|| {
-        Some(Money {
-            amount: 0,
-            currency: account.currency.clone()?,
-        })
-    })?
+/// What it costs about: nothing after an ad, and in a group as much as for each of its people.
+/// Nothing when Blank doesn't know Meta's price.
+async fn cost(
+    work: &Work,
+    stands: &Stands,
+    whom: &Whom,
+    template: &Template,
+) -> Result<Option<Money>, Vec<Refusal>> {
+    let prices = PriceList::now(&work.shared, &work.db).await;
+    let Some(prices) = prices.map_err(broke)? else {
+        return Ok(None);
+    };
+    let who = match &whom.group {
+        _ if stands.ahead(whom.chat.free_until).is_some() => Vec::new(),
+        Some(group) => members(work, group.id.clone()).await?,
+        None => vec![(whom.who(), 1)],
+    };
+    let mut cost = prices.sum(Charge::Template(template.category), &who);
+    // An offer with a highest price never costs more.
+    let highest = template.highest_price.as_ref().map(|highest| highest.price);
+    if let (Some(cost), Some(highest)) = (&mut cost, highest.filter(|_| whom.group.is_none())) {
+        cost.amount = cost.amount.min(highest);
+    }
+    Ok(cost)
+}
+
+/// Everybody in a group, each once, by their phone number or Meta's id.
+async fn members(work: &Work, group: String) -> Result<Vec<(String, u64)>, Vec<Refusal>> {
+    let mut find = WhatsAppFind {
+        count: 200,
+        ..WhatsAppFind::default()
+    };
+    find.find.filters.push(Filter {
+        column: "state".to_string(),
+        keep: vec!["in".to_string()],
+        from: None,
+        to: None,
+    });
+    let found = work.db.whatsapp_list::<WhatsAppMember>(group, find).await;
+    let who = |member: WhatsAppMember| member.phone.or(member.meta_id).unwrap_or_default();
+    let rows = found.map_err(broke)?.rows.into_iter();
+    Ok(rows.map(|member| (who(member), 1)).collect())
 }
