@@ -5,7 +5,7 @@ use blank_protocol::whatsapp::{Problem, Standing};
 use blank_ui::Button;
 use gpui::App;
 
-use super::{Notice, When};
+use super::{Notice, When, amount::cost};
 use crate::{
     cloud_time::month_name,
     whatsapp::{Frame, Place},
@@ -187,6 +187,20 @@ impl Trouble {
             format!("{name} was disconnected on {day}.")
         };
         (name == number).then(|| Self::new(words, Help::ConnectAgain(name.clone())))
+    }
+
+    /// That the money added at Meta is used up, or soon will be.
+    pub fn of_money(standing: &Standing) -> Option<Self> {
+        standing.problems.iter().find_map(|problem| match problem {
+            Problem::MoneyUsedUp => Self::unpaid(problem),
+            Problem::MoneyLow { left } => {
+                let left = cost(left.amount, &left.currency);
+                let words =
+                    format!("You have {left} left at Meta. When it runs out, your messages stop.");
+                Some(Self::new(words, Help::AddMoney))
+            }
+            _ => None,
+        })
     }
 
     fn unpaid(problem: &Problem) -> Option<Self> {

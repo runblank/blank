@@ -2,6 +2,7 @@
 
 mod choices;
 mod figure;
+mod money;
 mod tables;
 
 use blank_protocol::{
@@ -222,6 +223,7 @@ impl Render for InsightsView {
             return page;
         };
         let is_cost = self.part == InsightsPart::Cost;
+        let money = is_cost.then(|| money::left(insights.balance.as_ref(), &self.frame, cx));
         let rounds = (is_cost && !insights.others_pay).then(|| {
             div()
                 .mt(px(14.0))
@@ -243,6 +245,7 @@ impl Render for InsightsView {
                 .px(px(26.0))
                 .pb(px(22.0))
                 .text_color(cx.theme().colors.ink)
+                .children(money.flatten())
                 .children(tiles)
                 .children(self.chart(of, insights))
                 .child(tables::tables(self.part, insights, cx))
