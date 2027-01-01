@@ -1,5 +1,6 @@
 //! Looks after the campaigns that Meta has, as long as the server runs: how each stands and
-//! why, and who doesn't want it any more. Meta tells only some of that by itself.
+//! why, what it cost and brought, and who doesn't want it any more. Meta tells only some of
+//! that by itself.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -24,7 +25,9 @@ use crate::{
     whatsapp::{
         campaigns::save::to_drafts,
         meta::{Meta, MetaError},
-        news,
+        news, offers,
+        reading::cost,
+        templates::figures,
     },
 };
 
@@ -117,16 +120,19 @@ async fn look_at(
         return again(shared, db, &row).await;
     };
     let meta = Meta::of(shared, &account.id).map_err(why)?;
-    let with = json!({ "fields": format!("status,{}", Chooses::AT_META) });
-    let stands = match meta.ask(Method::GET, &id, &with).await {
-        Ok(said) => ChosenStands::read(&said),
+    let with = json!({ "fields": format!("status,ad_adset_id,{}", Chooses::AT_META) });
+    let (stands, place) = match meta.ask(Method::GET, &id, &with).await {
+        Ok(said) => {
+            let stands = ChosenStands::read(&said);
+            (stands, said["ad_adset_id"].as_str().map(str::to_string))
+        }
         // Somebody deleted it at Meta.
         Err(MetaError::No(no)) if no.number == 100 => {
             let gone = ChosenStands {
                 state: "stopped",
                 why: Some("TEMPLATE_DELETED".to_string()),
             };
-            Some(gone)
+            (Some(gone), None)
         }
         Err(no) => return Err(why(no)),
     };
@@ -135,6 +141,19 @@ async fn look_at(
     let over = stands
         .as_ref()
         .is_some_and(|stands| stands.state == "finished");
+    let begun = row.started_at.is_some()
+        || stands
+            .as_ref()
+            .is_some_and(|stands| stands.state == "sending");
+    let brought = match begun {
+        true => brought(&meta, account, (&row, &id), place.as_deref(), now)
+            .await
+            .inspect_err(|error| {
+                tracing::info!(reason = %format!("{error:#}"), "a campaign's figures were not read");
+            })
+            .ok(),
+        false => None,
+    };
     let list = AtMeta::of(&row).list;
     let change = move |row: &mut WhatsAppCampaign| {
         if let Some(stands) = stands.filter(|_| row.state != "finished" && row.meta_id == Some(id))
@@ -149,6 +168,9 @@ async fn look_at(
         }
         if row.state == "finished" {
             row.ended_at = row.ended_at.or(Some(now));
+        }
+        if let Some(brought) = brought {
+            brought.keep(row);
         }
         if let Some(asked) = asked_of(row).filter(|_| over) {
             let at_meta = AtMeta {
@@ -198,6 +220,62 @@ async fn who_stopped(
     db.whatsapp_leave_out_choices(campaign, gone).await?;
     news::changed(shared, &[Part::Campaigns], None);
     Ok(())
+}
+
+/// What Meta charged and counted for the template of a campaign.
+struct Brought {
+    /// In ten-thousandths of the currency: everything, and only today.
+    cost: i64,
+    today: i64,
+    tapped: i32,
+    website: Option<blank_db::StoredObject>,
+    currency: String,
+}
+
+impl Brought {
+    fn keep(self, row: &mut WhatsAppCampaign) {
+        row.tapped = row.tapped.max(self.tapped);
+        row.cost = row.cost.max(self.cost);
+        row.website = self.website.or(row.website.take());
+        if let Some(mut asked) = asked_of(row) {
+            let spent = if asked.each_day { self.today } else { row.cost };
+            asked.spent = cost(spent, &self.currency);
+            let at_meta = AtMeta::of(row);
+            write(row, &asked, &at_meta);
+        }
+        row.currency = Some(self.currency).filter(|currency| !currency.is_empty());
+    }
+}
+
+async fn brought(
+    meta: &Meta<'_>,
+    account: &WhatsAppAccount,
+    (row, id): (&WhatsAppCampaign, &str),
+    place: Option<&str>,
+    now: i64,
+) -> anyhow::Result<Brought> {
+    const DAY: i64 = 86_400;
+    let since = row.started_at.unwrap_or(now).div_euclid(DAY) * DAY;
+    let days = figures::of_chosen(meta, &account.id, id, (since, now))
+        .await
+        .map_err(why)?;
+    let currency = account.currency.clone().unwrap_or_default();
+    let today = now.div_euclid(DAY) * DAY;
+    let website = match place {
+        Some(place) => offers::on_website(meta, account, place, (since, now)).await,
+        None => None,
+    };
+    Ok(Brought {
+        cost: days.iter().map(|day| day.cost).sum(),
+        today: days
+            .iter()
+            .filter(|day| day.day >= today)
+            .map(|day| day.cost)
+            .sum(),
+        tapped: days.iter().map(|day| day.tapped).sum(),
+        website: website.as_ref().map(super::super::kept::object),
+        currency,
+    })
 }
 
 /// Hands one over again whose answer from Meta didn't arrive, or that was on its way when the

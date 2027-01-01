@@ -29,6 +29,9 @@ const DAY: i64 = 24 * 60 * 60;
 /// How many days back Meta is asked, because somebody can buy long after the message.
 const BACK: i64 = 30;
 
+/// More days than a campaign runs, or than Meta is asked for.
+const MOST_DAYS: u32 = 400;
+
 /// Of how many offers, the last used first.
 const MOST: usize = 50;
 
@@ -106,10 +109,6 @@ impl Counted<'_> {
                 _ => break,
             }
         }
-        let day = |at: i64| {
-            let at = Timestamp::from_second(at).unwrap_or_default();
-            at.strftime("%F").to_string()
-        };
         Ok(Counted {
             meta,
             account,
@@ -151,13 +150,7 @@ impl Counted<'_> {
         if kept::<String>(self.account, WEBSITE).is_none() {
             return Ok(Vec::new());
         }
-        let with = json!({
-            "fields": WebsiteDay::ASKED,
-            "time_range": { "since": self.days.0, "until": self.days.1 },
-            "time_increment": 1,
-            "limit": BACK + 1,
-        });
-        let said = self.ask(offer, with).await?;
+        let said = self.ask(offer, by_day(&self.days)).await?;
         let days = said.iter().flat_map(WebsiteDay::read_all);
         Ok(days
             .map(|day| WhatsAppTemplateDay {
@@ -172,6 +165,43 @@ impl Counted<'_> {
             })
             .collect())
     }
+}
+
+/// What Meta is asked with to say what people did on the website by day.
+fn by_day((since, until): &(String, String)) -> Value {
+    json!({
+        "fields": WebsiteDay::ASKED,
+        "time_range": { "since": since, "until": until },
+        "time_increment": 1,
+        "limit": MOST_DAYS,
+    })
+}
+
+/// A moment as Meta writes its day.
+fn day(at: i64) -> String {
+    let at = Timestamp::from_second(at).unwrap_or_default();
+    at.strftime("%F").to_string()
+}
+
+/// What people did on the website after the messages of one campaign where Meta chooses, which
+/// Meta counts at `place`. Nothing when the website isn't connected.
+pub(in crate::whatsapp) async fn on_website(
+    meta: &Meta<'_>,
+    account: &WhatsAppAccount,
+    place: &str,
+    (since, until): (i64, i64),
+) -> Option<OnWebsite> {
+    kept::<String>(account, WEBSITE)?;
+    let with = by_day(&(day(since), day(until)));
+    let path = format!("{place}/insights");
+    let said = meta.ask(Method::GET, &path, &with).await.ok()?;
+    let days = WebsiteDay::read_all(&said);
+    let sum = |of: fn(&WebsiteDay) -> i64| days.iter().map(of).sum::<i64>();
+    Some(OnWebsite {
+        added_to_cart: sum(|day| day.added_to_cart.into()).unsigned_abs(),
+        purchases: sum(|day| day.purchases.into()).unsigned_abs(),
+        sales: cost(sum(|day| day.sales), account.currency.as_deref()?),
+    })
 }
 
 fn object(value: impl Serialize) -> Option<StoredObject> {
