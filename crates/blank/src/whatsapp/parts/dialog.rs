@@ -5,9 +5,9 @@ use std::rc::Rc;
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles, icons};
 use gpui::{
-    AnyElement, App, BoxShadow, Div, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, RenderOnce, SharedString, Window, anchored, deferred, div, point,
-    prelude::*, px,
+    AnyElement, App, BoxShadow, Deferred, Div, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, RenderOnce, SharedString, Stateful, Window, anchored, deferred,
+    div, point, prelude::*, px,
 };
 
 /// Closes what is open.
@@ -125,6 +125,26 @@ impl ParentElement for Dialog {
     }
 }
 
+/// Lays what has the frame of a dialog over the dimmed window. A press beside it closes it.
+pub fn over_window(frame: Stateful<Div>, close: Close, window: &Window, cx: &App) -> Deferred {
+    let whole = window.viewport_size();
+    let dimmed = div()
+        .id("dialog-dimmed")
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size_full()
+        .w(whole.width)
+        .h(whole.height)
+        .bg(cx.theme().colors.dimmed)
+        .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
+            close(window, cx);
+        })
+        .child(frame.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()));
+    deferred(anchored().position(point(px(0.0), px(0.0))).child(dimmed)).with_priority(1)
+}
+
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
@@ -183,20 +203,6 @@ impl RenderOnce for Dialog {
             .children(self.bar)
             .child(body)
             .child(footer);
-        let dimmed = div()
-            .id("dialog-dimmed")
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size_full()
-            .w(whole.width)
-            .h(whole.height)
-            .bg(colors.dimmed)
-            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
-                by_press(window, cx);
-            })
-            .child(frame.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()));
-        deferred(anchored().position(point(px(0.0), px(0.0))).child(dimmed)).with_priority(1)
+        over_window(frame, by_press, window, cx)
     }
 }
