@@ -3,6 +3,7 @@
 
 mod buttons;
 mod codes;
+mod groups;
 mod kinds;
 mod shapes;
 mod tidy;
@@ -21,6 +22,7 @@ use crate::{
 };
 
 pub use buttons::most_button_text;
+pub use groups::{LONGEST_GROUP_NAME, LONGEST_GROUP_NOTE, check_group};
 pub use kinds::{
     FEWEST_CARDS, LONGEST_CARD, LONGEST_CARD_BUTTON, LONGEST_NOTES, LONGEST_OFFER,
     LONGEST_OFFER_CODE, MOST_APPS, MOST_CARDS, MOST_NOTE_LINKS, MOST_QUICK_REPLIES,
