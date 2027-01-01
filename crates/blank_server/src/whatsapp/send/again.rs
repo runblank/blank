@@ -6,7 +6,7 @@ use blank_whatsapp::{
     failures::NOT_DELIVERED,
     refusals::chats::{held_back, sent_already},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{message::no_message, people::count_people, put, stands::Stands, template, whom::Whom};
 use crate::whatsapp::functions::{Answer, By, Came, Step, Work, broke, not_allowed, nothing_stops};
@@ -94,8 +94,14 @@ fn not_now(row: &WhatsAppMessage, stands: &Stands) -> Option<Refusal> {
         .map(|at| held_back(at, &stands.clock))
 }
 
-/// Makes a message as it was before Meta knew it.
+/// Makes a message as it was before Meta knew it. An order that could be paid for a day can be
+/// paid for a whole day again.
 fn to_the_queue(row: &mut WhatsAppMessage, now: i64) {
+    let until = row.content.0.get("pay_before").and_then(Value::as_i64);
+    if let Some(until) = until.filter(|_| row.kind == "payment") {
+        let until = until + (now - row.at).max(0);
+        row.content.0.insert("pay_before".into(), until.into());
+    }
     row.state = Some("sending".to_string());
     row.at = now;
     (row.meta_id, row.error, row.why) = (None, None, None);
