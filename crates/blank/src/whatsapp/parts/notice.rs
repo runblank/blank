@@ -31,7 +31,7 @@ pub struct Notice {
     icon: Option<&'static [u8]>,
     calm: bool,
     narrow: bool,
-    small: bool,
+    large: bool,
     button: Option<Button>,
 }
 
@@ -44,7 +44,7 @@ impl Notice {
             icon: None,
             calm: false,
             narrow: false,
-            small: false,
+            large: false,
             button: None,
         }
     }
@@ -79,15 +79,16 @@ impl Notice {
         self
     }
 
-    /// Writes it in the small letters that notices have in the box for writing.
-    pub fn small(mut self) -> Self {
-        self.small = true;
+    /// Writes it in the letters of a message, for the one that stands instead of the field for
+    /// writing.
+    pub fn large(mut self) -> Self {
+        self.large = true;
         self
     }
 
     /// The one button it may have, at the right.
     pub fn button(mut self, button: Button) -> Self {
-        self.button = Some(button.plain());
+        self.button = Some(button.plain().small());
         self
     }
 }
@@ -145,9 +146,7 @@ impl RenderOnce for Notice {
             .border_color(line)
             .bg(fill)
             .text_body()
-            .when(self.small, |this| {
-                this.text_size(px(12.0)).line_height(px(18.0))
-            })
+            .when(!self.large, |this| this.text_size(px(12.0)))
             .text_color(colors.ink)
             .child(sign)
             .child(div().flex_1().min_w_0().child(words))
