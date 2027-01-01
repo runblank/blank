@@ -122,6 +122,9 @@ impl TemplateForm {
         if category != Category::Authentication {
             settle(&mut self.template);
         }
+        for place in 0..self.template.buttons.len() {
+            self.mistakes.reached(&format!("buttons.{place}.kind"));
+        }
         self.changed(cx);
     }
 

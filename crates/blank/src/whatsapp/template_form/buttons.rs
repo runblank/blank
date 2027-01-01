@@ -1,0 +1,128 @@
+//! The buttons under the message: quick replies together and calls to action together, as Meta
+//! wants them.
+
+use blank_theme::ActiveTheme;
+use blank_ui::{Button, icons};
+use blank_whatsapp::{ButtonKind, TemplateButton, rules::template::MOST_BUTTONS};
+use gpui::{
+    AnyElement, Context, Div, Entity, FontWeight, IntoElement, Window, div, prelude::*, px,
+};
+
+use super::{
+    TemplateForm,
+    button_kinds::{button_called, button_name, kind_choices},
+};
+use crate::whatsapp::parts::{Menu, MenuEvent, MenuLine, form_section};
+
+impl TemplateForm {
+    /// The section with the buttons.
+    pub(super) fn buttons_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let kinds: Vec<ButtonKind> = self.template.buttons.iter().map(|it| it.kind).collect();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (place, kind) in kinds.iter().enumerate() {
+            let before = place.checked_sub(1).map(|before| kinds[before].is_reply());
+            if before != Some(kind.is_reply()) {
+                let first = place == 0;
+                let words = if kind.is_reply() {
+                    "Quick reply"
+                } else {
+                    "Call to action"
+                };
+                let head = div()
+                    .flex()
+                    .items_center()
+                    .h(px(if first { 28.0 } else { 40.0 }))
+                    .mb(px(6.0))
+                    .gap(px(4.0))
+                    .when(!first, |head| {
+                        head.pt(px(12.0)).border_t_1().border_color(colors.line)
+                    })
+                    .child(div().font_weight(FontWeight::MEDIUM).child(words));
+                rows.push(head.into_any_element());
+            }
+            rows.push(
+                div()
+                    .pb(px(16.0))
+                    .child(button_name(*kind))
+                    .into_any_element(),
+            );
+        }
+        let list = self.cell("Buttons", "buttons", cx).columns(4).optional();
+        let add = self.add_button(window, cx);
+        form_section(false, cx).child(
+            list.child(div().flex().flex_col().children(rows))
+                .child(div().flex().child(add)),
+        )
+    }
+
+    /// "Add button" with its menu.
+    fn add_button(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let buttons = &self.template.buttons;
+        let full = buttons.len() >= MOST_BUTTONS;
+        let alone = buttons.iter().any(|button| button.kind.stands_alone());
+        let menu = self.menu("buttons.new", 28.0, Self::take_new_button, window, cx);
+        let toggle = menu.clone();
+        let button = Button::new("add-button", "Add button")
+            .plain()
+            .icon(icons::PLUS)
+            .disabled(full || alone)
+            .on_click(cx.listener(move |this, click, window, cx| {
+                let mut lines = vec![MenuLine::Heading("Quick reply buttons".into())];
+                lines.extend(kind_choices(&this.template, None, true));
+                lines.push(MenuLine::Separator);
+                lines.push(MenuLine::Heading("Call-to-action buttons".into()));
+                lines.extend(kind_choices(&this.template, None, false));
+                toggle.update(cx, |menu, cx| menu.toggle(lines, click, window, cx));
+            }));
+        div().relative().child(button).child(menu)
+    }
+
+    fn take_new_button(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(kind) = button_called(name) else {
+            return;
+        };
+        let new = self.new_button(kind, String::new());
+        self.template.buttons.push(new);
+        self.buttons_changed(cx);
+    }
+
+    /// A button of this kind, as the form starts it.
+    pub(super) fn new_button(&self, kind: ButtonKind, text: String) -> TemplateButton {
+        let text = kind.own_text().map_or(text, ToString::to_string);
+        TemplateButton::new(kind, text)
+    }
+
+    /// The buttons are other ones, or stand in another order.
+    pub(super) fn buttons_changed(&mut self, cx: &mut Context<Self>) {
+        let buttons = &mut self.template.buttons;
+        if let Some(first) = buttons.first().map(|button| button.kind.is_reply()) {
+            buttons.sort_by_key(|button| button.kind.is_reply() != first);
+        }
+        self.changed(cx);
+    }
+
+    /// The open part of a menu. `taken` takes the key of what was chosen in it.
+    pub(super) fn menu(
+        &mut self,
+        at: &str,
+        under: f32,
+        taken: impl Fn(&mut Self, &str, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Menu> {
+        let (menu, _) = self.menus.entry(at.to_string()).or_insert_with(|| {
+            let menu = cx.new(|cx| Menu::new(under, window, cx));
+            let heard = cx.subscribe(&menu, move |this, _, event, cx| {
+                let MenuEvent::Taken(key) = event;
+                taken(this, key, cx);
+            });
+            (menu, heard)
+        });
+        menu.clone()
+    }
+}

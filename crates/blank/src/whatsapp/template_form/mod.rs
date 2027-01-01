@@ -3,6 +3,8 @@
 mod about;
 mod asking;
 mod beside;
+mod button_kinds;
+mod buttons;
 mod fields;
 pub mod library;
 mod message;
@@ -30,7 +32,7 @@ use self::{
 };
 use crate::whatsapp::{
     Frame, PlaceView, TemplateStart,
-    parts::{Mistakes, ValueFields, form_page, template_phone},
+    parts::{Menu, Mistakes, ValueFields, form_page, template_phone},
 };
 
 /// The width of the band with the phone.
@@ -51,6 +53,7 @@ pub struct TemplateForm {
     /// The fields drawn so far, by what the rules call them.
     fields: HashMap<String, (Field, Subscription)>,
     picks: HashMap<String, Pick>,
+    menus: HashMap<String, (Entity<Menu>, Subscription)>,
     category: Option<(Entity<Segmented>, Subscription)>,
     samples: Option<(Entity<ValueFields>, Subscription)>,
 }
@@ -70,6 +73,7 @@ impl TemplateForm {
             mistakes: Mistakes::default(),
             fields: HashMap::new(),
             picks: HashMap::new(),
+            menus: HashMap::new(),
             category: None,
             samples: None,
         };
@@ -140,6 +144,18 @@ impl PlaceView for TemplateForm {
             self.read_business(cx);
         }
     }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self
+            .menus
+            .values()
+            .find(|(menu, _)| menu.read(cx).is_open());
+        if let Some((menu, _)) = open {
+            menu.update(cx, |menu, cx| menu.close(cx));
+            return true;
+        }
+        false
+    }
 }
 
 impl Render for TemplateForm {
@@ -147,7 +163,7 @@ impl Render for TemplateForm {
         let about = self.about(window, cx);
         let rest = match self.template.category {
             Category::Authentication => Vec::new(),
-            _ => vec![self.message(window, cx)],
+            _ => vec![self.message(window, cx), self.buttons_section(window, cx)],
         };
         div()
             .flex()
