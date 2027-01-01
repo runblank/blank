@@ -425,6 +425,11 @@ impl WhatsAppView {
         shown.or(self.tab.as_ref())
     }
 
+    /// The id of the chat that is open in the WhatsApp view.
+    pub fn open_chat(&self, cx: &App) -> Option<String> {
+        self.in_window()?.view.open_chat(cx)
+    }
+
     /// What the WhatsApp part of Settings draws, and whether it lies over the numbers.
     pub(super) fn in_settings(&self) -> Option<(&Opened, bool)> {
         let open = self.trail.iter().rev().find(|open| open.is_settings())?;

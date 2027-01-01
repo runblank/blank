@@ -8,8 +8,8 @@ use blank_protocol::{
     whatsapp::{ListOf, Part, Standing, WhatsAppNews},
 };
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, Pixels, Render, SharedString, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, IntoElement, Pixels, Render, SharedString, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -295,6 +295,13 @@ impl PlaceView for ChatsView {
             parts.list.update(cx, |list, cx| list.dismiss(cx))
                 || parts.open.update(cx, |open, cx| open.dismiss(cx))
         })
+    }
+
+    fn open_chat(&self, cx: &App) -> Option<String> {
+        match self.parts.as_ref()?.open.read(cx).who()? {
+            Who::Chat(id) => Some(id.clone()),
+            Who::With(_) | Who::Phone(_) => None,
+        }
     }
 }
 

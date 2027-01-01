@@ -55,6 +55,11 @@ pub trait PlaceView: Render + Sized {
     fn keyboard(&self, _cx: &App) -> Option<FocusHandle> {
         None
     }
+
+    /// The id of the chat that is open in it.
+    fn open_chat(&self, _cx: &App) -> Option<String> {
+        None
+    }
 }
 
 /// Any place's view, so that the frame can hold one of each.
@@ -69,6 +74,7 @@ pub(super) trait AnyPlace {
     fn dismiss(&self, cx: &mut App) -> bool;
     fn keeps_bar(&self, cx: &App) -> bool;
     fn keyboard(&self, cx: &App) -> Option<FocusHandle>;
+    fn open_chat(&self, cx: &App) -> Option<String>;
 }
 
 impl<V: PlaceView> AnyPlace for Entity<V> {
@@ -110,6 +116,10 @@ impl<V: PlaceView> AnyPlace for Entity<V> {
 
     fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
         self.read(cx).keyboard(cx)
+    }
+
+    fn open_chat(&self, cx: &App) -> Option<String> {
+        self.read(cx).open_chat(cx)
     }
 }
 
