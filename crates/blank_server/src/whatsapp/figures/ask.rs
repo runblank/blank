@@ -1,6 +1,6 @@
 //! Asks Meta what it counted, day by day.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use blank_db::{WhatsAppCallDay, WhatsAppCostDay, WhatsAppDays, WhatsAppMessageDay};
 use jiff::Timestamp;
@@ -76,18 +76,22 @@ impl Asking<'_> {
             .dimensions([\"PHONE\",\"COUNTRY\",\"PRICING_CATEGORY\",\"PRICING_TYPE\"])\
             .metric_types([\"COST\",\"VOLUME\"])";
         let mut all = BTreeMap::new();
+        let mut had = BTreeSet::new();
         let mut from = since;
         loop {
             let to = (from + AT_ONCE).min(until);
-            let (_, days) = self.days("pricing_analytics", (from, to), with).await?;
+            let (_, mut days) = self.days("pricing_analytics", (from, to), with).await?;
+            days.retain(|(day, _)| !had.contains(day));
             for (day, said) in days {
-                self.add_cost(&mut all, day, &said);
+                self.add_cost(&mut all, day.clone(), &said);
+                had.insert(day);
             }
             if to == until {
                 return Ok(all.into_values().collect());
             }
-            // The day on which this part ended is whole in the next one.
-            from = to - DAY;
+            // The day on which this part ended is whole in the next one, also when it has 25
+            // hours.
+            from = to - 2 * DAY;
         }
     }
 
