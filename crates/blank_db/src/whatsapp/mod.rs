@@ -71,8 +71,8 @@ pub use came::WhatsAppMoved;
 pub use campaign_results::WhatsAppCampaignCounted;
 pub use campaigns::{WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns};
 pub use catalog::{
-    WhatsAppInCatalog, WhatsAppProductColumns, WhatsAppProductList, WhatsAppProductPicture,
-    WhatsAppProductRow,
+    WhatsAppInCatalog, WhatsAppProductAtMeta, WhatsAppProductColumns, WhatsAppProductList,
+    WhatsAppProductPicture, WhatsAppProductRow,
 };
 pub use chats::{WhatsAppChat, WhatsAppChatLine, WhatsAppChats};
 pub use days::{
