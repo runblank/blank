@@ -83,7 +83,7 @@ pub fn tenths(number: u64) -> String {
 }
 
 /// What can be added to an everyday message.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Attached {
     /// Blank makes a photo smaller by itself, so it is never too large.
     Photo,

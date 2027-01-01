@@ -2,6 +2,7 @@
 //! about it by itself.
 
 mod figures;
+mod files;
 mod from_meta;
 mod news;
 mod ready;
@@ -12,6 +13,7 @@ mod tests;
 mod to_meta;
 
 pub use figures::TemplateDayAtMeta;
+pub use files::SampleFile;
 pub use from_meta::TemplateAtMeta;
 pub use news::{Stands as TemplateStands, TEMPLATE_FIELDS, TemplateNews, TemplateSaid};
 pub use ready::{ReadyAtMeta, best_ready};
