@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use blank_core::SheetRef;
-use blank_db::{Database, DecisionOutcome, Outcome};
+use blank_db::{Database, DecisionOutcome, Outcome, WhatsAppDecision};
 use blank_protocol::{
     Ask, BoardOf, CalendarOf, Decided, Decision, Failure, Halt, Lists, Method, Nothing, Notice,
     PictureAnswer, PreviewChange, RowsOf, SetupPreview, SheetFound, SignInCode, SignInRedirect,
@@ -19,6 +19,7 @@ use crate::{
     pass::Role,
     shared::{Caller, Shared},
     turns,
+    whatsapp::library::today,
 };
 use blank_protocol::{Act, Values, ValuesOf};
 use blank_protocol::{PageFound, PageRef, Pages};
@@ -374,8 +375,13 @@ pub(crate) async fn answer(
             reply::<call::Approve, _, _>(params, |decision: Decision| async move {
                 let id = decision.proposal;
                 let db = open(&caller)?;
-                let person = db.person().to_string();
-                let outcome = db.approve_proposal(id, person).await;
+                let login = db.person().to_string();
+                let decision = WhatsAppDecision::Approve;
+                let outcome = match today::decide(shared, &caller, &db, id, decision).await {
+                    Ok(None) => db.approve_proposal(id, login).await,
+                    Ok(Some(outcome)) => Ok(outcome),
+                    Err(error) => Err(error),
+                };
                 decided(shared, "approve", id, outcome).await
             })
             .await
@@ -384,8 +390,13 @@ pub(crate) async fn answer(
             reply::<call::Undo, _, _>(params, |decision: Decision| async move {
                 let id = decision.proposal;
                 let db = open(&caller)?;
-                let person = db.person().to_string();
-                let outcome = db.undo_proposal(id, person).await;
+                let login = db.person().to_string();
+                let decision = WhatsAppDecision::Undo;
+                let outcome = match today::decide(shared, &caller, &db, id, decision).await {
+                    Ok(None) => db.undo_proposal(id, login).await,
+                    Ok(Some(outcome)) => Ok(outcome),
+                    Err(error) => Err(error),
+                };
                 decided(shared, "undo", id, outcome).await
             })
             .await
