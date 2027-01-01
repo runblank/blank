@@ -15,13 +15,15 @@ pub(super) struct Joined {
     pub(super) others: Vec<i64>,
 }
 
-/// Puts neighbours together that only tell how far messages of the same number got.
+/// Puts neighbours together that only tell how far messages of the same number got. What could
+/// not be kept before stays by itself.
 pub(super) fn joined(due: Vec<WhatsAppEvent>) -> Vec<Joined> {
     let mut all: Vec<Joined> = Vec::new();
     for mut event in due {
         let number = of_number(&event.body).map(str::to_string);
         let before = all.last_mut().filter(|before| {
             number.is_some()
+                && (before.event.refused, event.refused) == (0, 0)
                 && of_number(&before.event.body) == number.as_deref()
                 && before.event.age - event.age < APART
         });

@@ -12,6 +12,7 @@ use crate::shared::Shared;
 use joined::{Joined, joined};
 
 mod apart;
+mod aside;
 mod calls;
 mod chats;
 mod contacts;
@@ -42,32 +43,37 @@ const TRIED_AGAIN: (i64, i64) = (2, 6 * 60 * 60);
 type Left = Vec<(Value, Why)>;
 
 /// Why something of an event is left. None of it says who or what it is about.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Why {
     /// What it is about isn't here, or not yet.
     NotHere,
     /// It didn't work, and may the next time.
     Failed,
+    /// Postgres doesn't keep it, for this reason.
+    Refused(String),
     /// Blank can't read it.
     Unread,
 }
 
 impl Why {
-    fn words(self) -> &'static str {
+    fn words(&self) -> &'static str {
         match self {
             Why::NotHere => "what it is about is not here yet",
             Why::Failed => "it could not be taken in",
+            Why::Refused(_) => "it could not be kept",
             Why::Unread => "Blank can't read it",
         }
     }
 
     /// In how many seconds it is tried again when it came in so many seconds ago. What came
     /// just now is tried soon, and what waits long is tried seldom.
-    fn again_after(self, age: i64) -> Option<u32> {
+    fn again_after(&self, age: i64) -> Option<u32> {
         let (soon, late) = TRIED_AGAIN;
         match self {
             Why::NotHere if age > WAITS => None,
-            Why::NotHere | Why::Failed => u32::try_from((age / 2).clamp(soon, late)).ok(),
+            Why::NotHere | Why::Failed | Why::Refused(_) => {
+                u32::try_from((age / 2).clamp(soon, late)).ok()
+            }
             Why::Unread => Some(UNREAD_RESTS),
         }
     }
@@ -81,13 +87,14 @@ pub(crate) async fn work(shared: Arc<Shared>) {
 
 async fn work_off(shared: &Arc<Shared>, calls: bool) {
     let mut watch = shared.workspace_watch();
+    let mut starts = true;
     loop {
         let came = match calls {
             true => shared.whatsapp.calls.came.notified(),
             false => shared.whatsapp.came.notified(),
         };
         let rest = match shared.database().filter(|_| !shared.is_moving()) {
-            Some(db) => match some(shared, &db, calls).await {
+            Some(db) => match round(shared, &db, calls, &mut starts).await {
                 Ok(Some(rest)) => rest,
                 Ok(None) => continue,
                 Err(error) => {
@@ -103,6 +110,20 @@ async fn work_off(shared: &Arc<Shared>, calls: bool) {
             opened = watch.changed() => if opened.is_err() { return },
         }
     }
+}
+
+/// Works off what is due. When the server starts, what was set aside comes again first.
+async fn round(
+    shared: &Arc<Shared>,
+    db: &Database,
+    calls: bool,
+    starts: &mut bool,
+) -> anyhow::Result<Option<Duration>> {
+    if *starts {
+        db.whatsapp_events_from_aside(calls).await?;
+        *starts = false;
+    }
+    some(shared, db, calls).await
 }
 
 /// Works off the events that are due. Gives how long until the next one is, or nothing when
@@ -152,7 +173,7 @@ async fn one(shared: &Arc<Shared>, db: &Database, event: WhatsAppEvent) -> anyho
     }
     let mut left = Vec::new();
     for change in &changes {
-        let rest = take(shared, db, change).await?;
+        let rest = aside::take_all(shared, db, change).await?;
         left.extend(
             rest.into_iter()
                 .map(|(rest, why)| (again(change, rest), why)),
@@ -183,19 +204,24 @@ fn again(change: &Change, rest: Value) -> Value {
 
 /// Keeps what is left of an event for later. Gives whether nothing is.
 async fn keep(db: &Database, event: &WhatsAppEvent, left: Left) -> anyhow::Result<bool> {
-    let again = |why: Why| why.again_after(event.age);
+    let (refused, left) = aside::apart(left);
+    let again = |why: &Why| why.again_after(event.age);
+    let stays = aside::put_off(db, event, refused, left.is_empty()).await?;
     let left: Vec<_> = left
         .into_iter()
-        .filter_map(|(entry, why)| Some((entry, why, again(why)?)))
+        .filter_map(|(entry, why)| {
+            let seconds = again(&why)?;
+            Some((entry, why, seconds))
+        })
         .collect();
     let soonest = left.iter().map(|(.., seconds)| *seconds).min();
-    let why = left.iter().map(|(_, why, _)| *why).max();
+    let why = left.iter().map(|(_, why, _)| why).max().map(Why::words);
     let (Some(soonest), Some(why)) = (soonest, why) else {
-        return Ok(true);
+        return Ok(!stays);
     };
     let entries: Vec<Value> = left.into_iter().map(|(entry, ..)| entry).collect();
     let rest = json!({ "entry": entries });
-    db.whatsapp_event_failed(event.place, rest, why.words(), soonest)
+    db.whatsapp_event_failed(event.place, rest, why, soonest)
         .await?;
     Ok(false)
 }

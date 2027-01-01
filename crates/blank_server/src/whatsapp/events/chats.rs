@@ -153,8 +153,8 @@ async fn together<'a, 'b>(
         }
         Err(error) => {
             let reason = error.root_cause().to_string();
-            tracing::warn!(reason, "something Meta sent could not be taken in");
-            return things.iter().map(|thing| (thing, Why::Failed)).collect();
+            let why = |thing| (thing, Why::Refused(reason.clone()));
+            return things.iter().map(why).collect();
         }
     };
     for thing in things {
