@@ -138,7 +138,8 @@ impl FormCell {
                 line.mb(px(room)).text_button().text_color(colors.ink)
             }
         };
-        line.child(self.label.clone()).when(self.optional, |this| {
+        let words = div().min_w_0().child(self.label.clone());
+        line.child(words).when(self.optional, |this| {
             let optional = div().font_weight(FontWeight::NORMAL);
             this.child(optional.text_color(colors.soft).child("Optional"))
         })
