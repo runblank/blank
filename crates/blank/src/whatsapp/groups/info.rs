@@ -156,11 +156,14 @@ impl GroupInfo {
         };
         self.refused = None;
         let run = run::<F>(store, with, cx);
+        let group = self.id.clone();
         self.doing = Some(cx.spawn(async move |this, cx| {
             let refused = run.await;
             this.update(cx, |this, cx| {
                 this.doing = None;
                 match refused.into_iter().next() {
+                    // Another group may be shown by now.
+                    _ if this.id != group => {}
                     Some(refused) => this.refused = Some((spot, refused.why.into())),
                     None => done(this, cx),
                 }
