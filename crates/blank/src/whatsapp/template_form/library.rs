@@ -25,8 +25,9 @@ use crate::{
     },
 };
 
-/// The width of the search field.
+/// The width of the search field, alone and beside a side panel.
 const FIND_WIDTH: f32 = 252.0;
+const FIND_WIDTH_BESIDE: f32 = 204.0;
 
 /// All ready templates.
 pub struct TemplateLibrary {
@@ -36,6 +37,8 @@ pub struct TemplateLibrary {
     read: Option<Listed<ReadyTemplate>>,
     /// Counts what was asked, so that an older answer doesn't replace a newer one.
     asked: usize,
+    /// The ready template whose side panel is open.
+    beside: Option<String>,
 }
 
 /// What the list consists of.
@@ -54,6 +57,7 @@ impl TemplateLibrary {
             parts: None,
             read: None,
             asked: 0,
+            beside: None,
         }
     }
 
@@ -72,7 +76,7 @@ impl TemplateLibrary {
                 let cells = this.read_with(cx, |this, cx| this.cells(at, cx));
                 cells.unwrap_or_default()
             };
-            Table::new(columns(), cells, cx)
+            Table::new(columns(false), cells, cx)
         });
         let pages = cx.new(|cx| Pages::new(window, cx));
         let heard = [
@@ -95,6 +99,7 @@ impl TemplateLibrary {
             pages,
             _heard: heard,
         });
+        self.fit(cx);
         self.read_page(cx);
     }
 
@@ -148,6 +153,7 @@ impl TemplateLibrary {
     fn came(&mut self, read: Listed<ReadyTemplate>, cx: &mut Context<Self>) {
         let (rows, total) = (read.rows.len(), read.total);
         self.read = Some(read);
+        let marked = self.row_beside();
         let Some(parts) = &self.parts else {
             return;
         };
@@ -158,7 +164,7 @@ impl TemplateLibrary {
             return self.read_page(cx);
         }
         let table = &parts.table;
-        table.update(cx, |table, cx| table.set_rows(rows, None, true, cx));
+        table.update(cx, |table, cx| table.set_rows(rows, marked, true, cx));
         cx.notify();
     }
 
@@ -178,6 +184,33 @@ impl TemplateLibrary {
         });
     }
 
+    /// The row of the template whose side panel is open.
+    fn row_beside(&self) -> Option<usize> {
+        let (name, read) = (self.beside.as_ref()?, self.read.as_ref()?);
+        read.rows
+            .iter()
+            .position(|ready| ready.template.name == *name)
+    }
+
+    /// Leaves room for the side panel while one is open.
+    fn fit(&self, cx: &mut Context<Self>) {
+        let Some(parts) = &self.parts else {
+            return;
+        };
+        let narrow = self.beside.is_some();
+        let width = if narrow {
+            FIND_WIDTH_BESIDE
+        } else {
+            FIND_WIDTH
+        };
+        parts.find.update(cx, |find, cx| find.set_width(width, cx));
+        let marked = self.row_beside();
+        parts.table.update(cx, |table, cx| {
+            table.set_columns(columns(narrow), cx);
+            table.mark(marked, cx);
+        });
+    }
+
     fn cells(&self, at: usize, cx: &App) -> Vec<AnyElement> {
         let row = self.read.as_ref().and_then(|read| read.rows.get(at));
         let Some((ready, parts)) = row.zip(self.parts.as_ref()) else {
@@ -187,13 +220,14 @@ impl TemplateLibrary {
         let cell = |words: String| div().truncate().child(found(words, search, cx));
         let name = cell(ready.template.name.clone()).text_name();
         let use_case = cell(ready.use_case.clone());
-        let message = {
+        let message = self.beside.is_none().then(|| {
             let lines = ready.template.body.lines().map(str::trim);
             let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
             cell(lines.join(" ").replace('*', "")).text_color(cx.theme().colors.soft)
-        };
-        let cells = [name, message, use_case];
-        cells.map(Div::into_any_element).into()
+        });
+        let cells = [Some(name), message, Some(use_case)];
+        let cells = cells.into_iter().flatten();
+        cells.map(Div::into_any_element).collect()
     }
 
     /// How many templates there are, and how many of them the search and the filters leave.
@@ -211,17 +245,33 @@ impl TemplateLibrary {
     }
 }
 
-/// The columns, in the order of Meta's library.
-fn columns() -> Vec<TableColumn> {
-    let columns = [
-        TableColumn::new("name", "Name", Fixed(240.0)),
-        TableColumn::new("body", "Message", Share(1.0)),
-        TableColumn::new("use_case", "Use case", Fixed(190.0)),
-    ];
-    columns.map(TableColumn::without_order).into()
+/// The columns. The message leaves its room to the side panel.
+fn columns(narrow: bool) -> Vec<TableColumn> {
+    let columns = match narrow {
+        true => vec![
+            TableColumn::new("name", "Name", Share(1.3)),
+            TableColumn::new("use_case", "Use case", Share(1.0)),
+        ],
+        false => vec![
+            TableColumn::new("name", "Name", Fixed(240.0)),
+            TableColumn::new("body", "Message", Share(1.0)),
+            TableColumn::new("use_case", "Use case", Fixed(190.0)),
+        ],
+    };
+    let columns = columns.into_iter();
+    columns.map(TableColumn::without_order).collect()
 }
 
-impl PlaceView for TemplateLibrary {}
+impl PlaceView for TemplateLibrary {
+    fn beside(&mut self, side: Option<&Place>, cx: &mut Context<Self>) {
+        self.beside = match side {
+            Some(Place::ReadyTemplate { name }) => Some(name.clone()),
+            _ => None,
+        };
+        self.fit(cx);
+        cx.notify();
+    }
+}
 
 impl Render for TemplateLibrary {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
