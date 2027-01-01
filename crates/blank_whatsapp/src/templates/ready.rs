@@ -11,6 +11,9 @@ use crate::{
 
 use super::from_meta::language;
 
+/// What a ready template takes that carries the link to a group.
+pub const TAKES_GROUP: &str = "GROUP_ID";
+
 /// A template of the library.
 #[derive(Clone, PartialEq)]
 pub struct ReadyAtMeta {

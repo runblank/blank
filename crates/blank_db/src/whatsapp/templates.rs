@@ -135,6 +135,33 @@ kept! {
 }
 
 impl Database {
+    /// A ready template with a variable that takes this, in Meta's own words: the active one,
+    /// or else the one that changed last.
+    pub fn whatsapp_template_taking(
+        &self,
+        by: WhatsAppBy,
+        takes: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<WhatsAppTemplate>>> + Send + 'static {
+        let (db, takes) = (self.clone(), takes.to_string());
+        self.run(async move {
+            read(&db, by, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.templates t \
+                      WHERE EXISTS (SELECT 1 FROM jsonb_each_text(t.content->'ready_types') types \
+                                     WHERE types.value = $1) \
+                      ORDER BY t.state <> 'active', t.state_at DESC, t.name, t.language LIMIT 1",
+                    select("t", WhatsAppTemplate::COLUMNS)
+                );
+                sqlx::query_as(AssertSqlSafe(sql))
+                    .bind(&takes)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .context("look for a template by what it takes")
+            })
+            .await
+        })
+    }
+
     /// The days of one template from one day to another, both included and written as
     /// `YYYY-MM-DD`, the oldest first. A day without messages is left out.
     pub fn whatsapp_template_days(
