@@ -10,6 +10,7 @@ use crate::{
     rules::{
         EMPTY,
         address::is_email,
+        place::{NOT_A_PLACE, read_place},
         selling::{LONGEST_ITEM, wrong_order},
         template::{LONGEST_CODE, LONGEST_OFFER_CODE},
         text::{too_long, variables, written},
@@ -34,6 +35,8 @@ pub enum Takes {
     SameDay,
     Phone,
     Email,
+    /// A link from Google Maps, or a latitude and longitude.
+    Place,
     Amount,
     Quantity,
     OrderNumber,
@@ -99,6 +102,10 @@ pub fn slots(template: &Template) -> Vec<Slot> {
         Header::Text { text } => variables(text),
         _ => Vec::new(),
     };
+    let place = match &template.header {
+        Header::Location { .. } => place_at_the_top().into(),
+        _ => Vec::new(),
+    };
     let before = if in_header.is_empty() { "" } else { "Body " };
     let mut slots: Vec<Slot> = in_header
         .iter()
@@ -107,6 +114,7 @@ pub fn slots(template: &Template) -> Vec<Slot> {
             Slot::new(format!("header.{name}"), label, Takes::Text)
                 .sample(sample(&template.header_samples, name))
         })
+        .chain(place)
         .collect();
     slots.extend(variables(&template.body).iter().map(|name| {
         let label = format!("{before}{}", written(name));
@@ -127,6 +135,16 @@ pub fn slots(template: &Template) -> Vec<Slot> {
     }
     slots.extend(slots_of(&template.kind));
     slots
+}
+
+/// The place at the top of a message, which is given each time it is sent.
+fn place_at_the_top() -> [Slot; 3] {
+    let label = "Google Maps link, or latitude and longitude";
+    [
+        Slot::new("header.place", label, Takes::Place),
+        Slot::new("header.name", "Name of the place", Takes::Text),
+        Slot::new("header.address", "Address", Takes::Text),
+    ]
 }
 
 /// The part of an address that differs for each person.
@@ -268,6 +286,7 @@ fn wrong_value(
             Some(_) => "The offer ends before the message goes out.",
         },
         Takes::Phone if !is_number_to_call(value, 7) => "This isn't a phone number.",
+        Takes::Place if read_place(value).is_none() => NOT_A_PLACE,
         Takes::Email if !is_email(value) => "This isn't an email address.",
         Takes::Amount if Money::read(value, sending.currency).is_none() => {
             "Enter an amount, like ₹18,400."

@@ -6,8 +6,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::{
-    Booking, Clock, Flow, Money, Refusal, SaveAdGreeting, SaveCampaign, SaveLink, SaveSignupLink,
-    SetCalls, SetNewChat, SetOffers, SetProfile, Template, TemplateKind,
+    Booking, Clock, Flow, Header, Money, Refusal, SaveAdGreeting, SaveCampaign, SaveLink,
+    SaveSignupLink, SetCalls, SetNewChat, SetOffers, SetProfile, Template, TemplateKind,
 };
 
 use super::*;
@@ -247,6 +247,17 @@ fn values_of_a_template() {
         ]
     );
     template.body = "See you soon.".to_string();
+    template.header = Header::Location { place: None };
+    let place = json!({"header.place": "the yard", "header.name": "Our workshop"});
+    assert_eq!(
+        check(&template, place),
+        [
+            "values.header.place: Paste a link from Google Maps, or a latitude and longitude \
+             like 12.9716, 77.5946.",
+            "values.header.address: This can't be empty.",
+        ]
+    );
+    template.header = Header::None;
     template.kind = TemplateKind::Booking(Booking::default());
     assert_eq!(
         check(

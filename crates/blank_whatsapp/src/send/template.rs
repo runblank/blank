@@ -26,7 +26,14 @@ impl SentTemplate {
                 _ => Vec::new(),
             },
             (_, Header::Location { place }) => {
-                vec![json!({ "type": "location", "location": place.as_ref()? })]
+                let place = place.as_ref()?;
+                let place = json!({
+                    "latitude": place.latitude.to_string(),
+                    "longitude": place.longitude.to_string(),
+                    "name": place.name,
+                    "address": place.address,
+                });
+                vec![json!({ "type": "location", "location": place })]
             }
             (_, Header::None) => Vec::new(),
             (_, header) => vec![file(header, ids)?],
