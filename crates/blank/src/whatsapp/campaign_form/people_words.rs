@@ -28,6 +28,9 @@ pub fn left_out(left: &[LeftOut]) -> Option<String> {
         (number(LeftOutWhy::AskedToStop), "who asked to stop"),
         (number(LeftOutWhy::NoPhone), "with no phone number"),
         us,
+        (number(LeftOutWhy::Twice), "twice in the list"),
+        (number(LeftOutWhy::Blocked), "blocked"),
+        (number(LeftOutWhy::NoValue), "with an empty column"),
     ];
     let said = said.into_iter().filter(|(number, _)| *number > 0);
     let said: Vec<String> = said
@@ -87,5 +90,10 @@ mod tests {
         let all = [left(stop, 1), left(LeftOutWhy::NoPhone, 2), left(us, 3)];
         let said = left_out(&all).unwrap_or_default();
         assert!(said.starts_with("Left out: 1 who asked to stop, 2 with no phone number and 3 "));
+        let (twice, empty) = (left(LeftOutWhy::Twice, 3), left(LeftOutWhy::NoValue, 1));
+        assert_eq!(
+            left_out(&[empty, twice]).as_deref(),
+            Some("Left out: 3 twice in the list and 1 with an empty column.")
+        );
     }
 }
