@@ -105,6 +105,8 @@ struct OpenSheet {
     _events: Subscription,
 }
 
+mod whatsapp;
+
 /// Settings the window has open.
 struct ShownSettings {
     view: Entity<SettingsView>,
@@ -275,6 +277,8 @@ pub struct BlankWindow {
     settings: Leave<ShownSettings>,
     /// The mailbox, while open as a view of its own or fading away.
     mail: Leave<ShownMail>,
+    /// WhatsApp, open or not.
+    whatsapp: whatsapp::WindowWhatsApp,
     /// The writing window that floats at the bottom right over every view.
     mail_write: Entity<MailWriteView>,
     _mail_write_events: Subscription,
@@ -548,6 +552,7 @@ impl BlankWindow {
             sheets: Vec::new(),
             settings: Leave::new().appearing(Side::Below, 8.0, OPEN),
             mail: Leave::new().appearing(Side::Below, 8.0, OPEN),
+            whatsapp: whatsapp::WindowWhatsApp::new(cx),
             mail_write,
             _mail_write_events: mail_write_events,
             mail_preview: None,
@@ -660,8 +665,10 @@ impl BlankWindow {
         }
     }
 
-    /// Closes what covers the workspace: Settings, the mailbox and the upgrade page.
+    /// Closes what covers the workspace: Settings, the mailbox, WhatsApp and the upgrade
+    /// page.
     fn close_covers(&mut self, cx: &mut Context<Self>) {
+        self.leave_whatsapp(cx);
         if self.settings.is_open() {
             self.settings.close(cx);
         }
@@ -683,6 +690,8 @@ impl BlankWindow {
         if self.copy_origin.is_none() && self.settings.is_open() {
             self.settings.close(cx);
         }
+        self.leave_whatsapp(cx);
+        self.whatsapp.set_store(self.store.clone(), cx);
         if self.mail.is_open() {
             self.mail.close(cx);
         }
@@ -1361,6 +1370,7 @@ impl BlankWindow {
         this.store = Some(store.clone());
         this.mail_write
             .update(cx, |view, cx| view.set_store(store.clone(), cx));
+        this.whatsapp.set_store(Some(store.clone()), cx);
         this.refresh_sign_in(cx);
         this.refresh_first_run(window, cx);
         this.refresh_ended(cx);
@@ -4089,6 +4099,7 @@ impl BlankWindow {
             && self.sheets.is_empty()
             && !self.settings.is_open()
             && !self.mail.is_open()
+            && !self.whatsapp.is_open()
             && self.file.is_none()
     }
 
@@ -4768,6 +4779,7 @@ impl BlankWindow {
         if self.settings.is_open()
             || self.moving.is_some()
             || self.mail.is_open()
+            || self.whatsapp.is_open()
             || self.sheet_takes_whole_view(window)
         {
             return;
@@ -5117,6 +5129,9 @@ impl BlankWindow {
             return;
         }
         // Escape leaves what lies over the work before it stops the work.
+        if self.dismiss_in_whatsapp(cx) {
+            return;
+        }
         if self.mail.is_open() && !self.settings.is_open() && !self.upgrade.is_open() {
             self.close_mail(cx);
             return;
@@ -5136,6 +5151,7 @@ impl BlankWindow {
         // The list takes Escape only while it can be seen, never from under something else.
         let list_shows = matches!(self.current_place(), Place::List(_))
             && !self.settings.is_open()
+            && !self.whatsapp.is_open()
             && !self.sheet_takes_whole_view(window);
         if list_shows && self.list.update(cx, |list, cx| list.dismiss(cx)) {
             return;
@@ -5144,6 +5160,8 @@ impl BlankWindow {
             self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
         } else if self.upgrade.is_open() {
             self.close_upgrade(cx);
+        } else if self.whatsapp.is_open() {
+            self.close_whatsapp(cx);
         } else if self.settings.is_open() {
             self.close_settings(cx);
         } else if !self.sheets.is_empty() {
@@ -5303,6 +5321,7 @@ impl BlankWindow {
             || self.settings.is_open()
             || self.moving.is_some()
             || self.mail.is_open()
+            || self.whatsapp.is_open()
             || self.file.is_some()
         {
             return;
@@ -5321,6 +5340,7 @@ impl BlankWindow {
             || self.settings.is_open()
             || self.moving.is_some()
             || self.mail.is_open()
+            || self.whatsapp.is_open()
             || self.file.is_some()
         {
             return;
@@ -5343,6 +5363,7 @@ impl BlankWindow {
             || self.settings.is_open()
             || self.moving.is_some()
             || self.mail.is_open()
+            || self.whatsapp.is_open()
             || self.file.is_some()
         {
             return;
@@ -5370,6 +5391,7 @@ impl BlankWindow {
             || self.settings.is_open()
             || self.moving.is_some()
             || self.mail.is_open()
+            || self.whatsapp.is_open()
             || self.file.is_some()
         {
             return;
@@ -5874,8 +5896,10 @@ impl Render for BlankWindow {
             if !self.preview {
                 top_bar = top_bar.brand();
             }
-            // Email and Settings cover the place under them, so only their own mark is lit.
-            let place_shows = !self.mail.is_open() && !self.settings.is_open();
+            // Email, WhatsApp and Settings cover the place under them, so only their own mark
+            // is lit.
+            let place_shows =
+                !self.mail.is_open() && !self.whatsapp.is_open() && !self.settings.is_open();
             let today = TopBarMark::new("top-bar-today", "Today")
                 .active(place_shows && matches!(&place, Place::Today))
                 .on_click(cx.listener(|this, _, _, cx| this.go_to_tab(Place::Today, cx)));
@@ -6000,6 +6024,7 @@ impl Render for BlankWindow {
                 && self.sheets.is_empty()
                 && !self.settings.is_open()
                 && !self.mail.is_open()
+                && !self.whatsapp.is_open()
                 && self.file.is_none()
                 && let Some(day) = self.aside()
             {
@@ -6013,6 +6038,17 @@ impl Render for BlankWindow {
                 .as_ref()
                 .map(|store| store.read(cx).mail_unread())
                 .unwrap_or(0);
+            let marks_whatsapp = self.whatsapp.is_open();
+            let chats_waiting = self
+                .store
+                .as_ref()
+                .map(|store| store.read(cx).whatsapp_counts().not_answered)
+                .unwrap_or(0);
+            if first_run_step.is_none() {
+                top_bar = top_bar
+                    .whatsapp(chats_waiting, marks_whatsapp)
+                    .on_whatsapp_click(cx.listener(|this, _, _, cx| this.open_whatsapp(cx)));
+            }
             top_bar = top_bar
                 .record_tabs(self.top_bar_bounds.clone())
                 .email(mail_unread, self.mail.is_open())
@@ -6185,6 +6221,8 @@ impl Render for BlankWindow {
             && !moving_open
             && !mail_open
             && !settings_open;
+        let whatsapp_open = self.whatsapp.is_open();
+        let whatsapp_view = self.whatsapp.draw();
 
         if first_run_showing {
             self.screen_skip = true;
@@ -6413,7 +6451,7 @@ impl Render for BlankWindow {
                                 this.when_some(moving, |this, view| this.child(view))
                             })
                             .when(!moving_open, |this| {
-                                this.when(!settings_open && !mail_open, |this| {
+                                this.when(!settings_open && !mail_open && !whatsapp_open, |this| {
                                     this.when_some(file, |this, view| {
                                         this.child(view.cached(file_style()))
                                     })
@@ -6461,6 +6499,7 @@ impl Render for BlankWindow {
                                             .child(view),
                                     )
                                 })
+                                .when_some(whatsapp_view, |this, view| this.child(view))
                                 .when_some(
                                     mail_view,
                                     |this, view| {
