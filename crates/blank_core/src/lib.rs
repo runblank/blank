@@ -47,8 +47,8 @@ pub use block::{
 pub use page::{Page, PageSummary};
 
 pub use today::{
-    Fact, ItemState, Moment, Proof, ProofLine, QuotePiece, TodayEmail, TodayItem, TodayLine,
-    TourStep, keep_places,
+    Fact, ItemState, Moment, PersonsStep, Proof, ProofLine, QuotePiece, TodayEmail, TodayItem,
+    TodayLine, TourStep, keep_places,
 };
 pub use turn::{Turn, TurnFailure, TurnNewest, TurnPreview, TurnState, TurnStep, TurnTab};
 

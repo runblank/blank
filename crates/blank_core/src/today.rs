@@ -64,9 +64,22 @@ pub struct TodayItem {
     /// What each changed record says now and would become, for rows made from email.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<TodayLine>,
+    /// What only a person can do, when the row asks for that and not for a yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<PersonsStep>,
     /// The tour steps the row brings, in order.
     #[serde(default)]
     pub tour: Vec<TourStep>,
+}
+
+/// Something only a person can do, and what its button opens.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonsStep {
+    /// By its name in the functions of WhatsApp, such as `add money`.
+    pub step: String,
+    /// The number, the payment account or the person it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
 }
 
 impl TodayItem {
@@ -178,6 +191,9 @@ impl TodayItem {
             _ => Vec::new(),
         };
         let more = text(card.get("more"));
+        let step = card
+            .get("step")
+            .and_then(|step| PersonsStep::deserialize(step).ok());
         let tour = tour_steps(card.get("tour"));
         let proof = if !source.is_empty()
             || !quote.is_empty()
@@ -210,6 +226,7 @@ impl TodayItem {
             proof,
             email: None,
             lines: Vec::new(),
+            step,
             tour,
         }
     }
@@ -428,6 +445,7 @@ mod tests {
                 }),
                 email: None,
                 lines: Vec::new(),
+                step: None,
                 tour: Vec::new(),
             }
         );
@@ -467,6 +485,7 @@ mod tests {
                 proof: None,
                 email: None,
                 lines: Vec::new(),
+                step: None,
                 tour: Vec::new(),
             }
         );
@@ -726,6 +745,7 @@ mod tests {
             proof: None,
             email: None,
             lines: Vec::new(),
+            step: None,
             tour: Vec::new(),
         };
         let shown = vec![

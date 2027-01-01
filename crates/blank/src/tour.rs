@@ -774,6 +774,7 @@ mod tests {
             approved: None,
             refused: None,
             proof: None,
+            step: None,
             tour,
             email: None,
             lines: Vec::new(),

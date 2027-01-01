@@ -3698,6 +3698,7 @@ mod tests {
             approved: None,
             refused: None,
             proof: None,
+            step: None,
             tour: Vec::new(),
             email: None,
             lines: Vec::new(),
