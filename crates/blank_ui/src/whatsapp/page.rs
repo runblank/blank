@@ -1,5 +1,5 @@
 use blank_whatsapp::FileRef;
-use gpui::{AnyElement, Div, FontWeight, Hsla, ObjectFit, SharedString, div, img, prelude::*};
+use gpui::{AnyElement, Div, FontWeight, Hsla, ObjectFit, SharedString, div, img, prelude::*, svg};
 
 use super::{
     Zoom,
@@ -8,6 +8,12 @@ use super::{
     phone::{icon, letters},
 };
 use crate::icons;
+
+/// The ground of the blue tick, under its check.
+const TICK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76"/></svg>"#;
+
+/// The check in the blue tick.
+const CHECK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16 9-5.5 5.5L8 12"/></svg>"#;
 
 /// What the phone shows in the place of a chat.
 #[derive(Clone, Debug, PartialEq)]
@@ -21,6 +27,8 @@ pub enum Page {
 pub struct Profile {
     /// Its picture. Its letters stand there while it has none.
     pub photo: Option<FileRef>,
+    /// It has the blue tick.
+    pub tick: bool,
     /// Its username without the @. Empty when it has none.
     pub username: String,
     pub number: String,
@@ -154,7 +162,8 @@ fn profile_page(profile: &Profile, name: &str, round: &SharedString, brush: &Bru
                 .mt(zoom.px(8.0))
                 .text_size(zoom.px(16.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(div().min_w_0().child(name.to_owned())),
+                .child(div().min_w_0().child(name.to_owned()))
+                .when(profile.tick, |name| name.child(tick(zoom))),
         )
         .when(!profile.username.is_empty(), |top| {
             top.child(small(format!("@{}", profile.username)))
@@ -185,6 +194,25 @@ fn profile_page(profile: &Profile, name: &str, round: &SharedString, brush: &Bru
         .child(head(None, brush))
         .child(body([top, about].into_iter().chain(more)))
         .child(corners(zoom))
+}
+
+/// A business's blue tick, beside its name.
+fn tick(zoom: Zoom) -> Div {
+    let layer = |drawing: &[u8], color| {
+        svg()
+            .data(drawing)
+            .absolute()
+            .inset_0()
+            .size_full()
+            .text_color(color)
+    };
+    div()
+        .relative()
+        .flex_none()
+        .size(zoom.px(18.0))
+        .ml(zoom.px(5.0))
+        .child(layer(TICK, colors::tick()))
+        .child(layer(CHECK, colors::paper()))
 }
 
 /// One of the two ways on from a profile.

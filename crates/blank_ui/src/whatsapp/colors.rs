@@ -182,6 +182,11 @@ pub(super) fn way() -> Hsla {
     rgb(0x00805f).into()
 }
 
+/// A business's blue tick.
+pub(super) fn tick() -> Hsla {
+    rgb(0x1d9bf0).into()
+}
+
 /// The chat behind the invite of a group.
 pub(super) fn lighter_dim() -> Hsla {
     rgba(0x0b141a6b).into()
