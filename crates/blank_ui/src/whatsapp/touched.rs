@@ -12,6 +12,10 @@ pub(super) type Place = (usize, usize);
 pub(super) enum Answer {
     /// The options that are chosen, by their places.
     Options(Vec<usize>),
+    /// A day, counted from today.
+    Day(i64),
+    /// How many files were added.
+    Files(u32),
     Yes(bool),
 }
 

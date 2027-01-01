@@ -198,6 +198,7 @@ fn answered(place: Place, brush: &Brush, cx: &App) -> bool {
         None => false,
         Some(Answer::Options(chosen)) => !chosen.is_empty(),
         Some(Answer::Yes(yes)) => *yes,
+        Some(Answer::Day(_) | Answer::Files(_)) => true,
     }
 }
 
@@ -227,11 +228,14 @@ fn part(part: &FlowPart, place: Place, brush: &Brush, cx: &App) -> AnyElement {
         FlowPartKind::Body => text(or("Body"), 13.0, 18.0),
         FlowPartKind::Caption => text(or("Caption"), 11.5, 15.0).text_color(colors::soft()),
         FlowPartKind::Image => picture(&part.ask, brush),
+        FlowPartKind::DatePicker | FlowPartKind::Calendar => day(part, place, brush, cx),
+        FlowPartKind::Dropdown => dropdown(part, place, brush, cx),
         FlowPartKind::SingleChoice | FlowPartKind::MultipleChoice => {
             choices(part, place, brush, cx)
         }
         FlowPartKind::OptIn => opt_in(or("Label"), place, brush, cx),
-        _ => return div().into_any_element(),
+        FlowPartKind::Photos | FlowPartKind::Documents => files(part, place, brush, cx),
+        FlowPartKind::ShortAnswer | FlowPartKind::Paragraph => return div().into_any_element(),
     };
     div().flex_none().child(drawn).into_any_element()
 }
@@ -280,6 +284,123 @@ fn picture(path: &str, brush: &Brush) -> Div {
     brush
         .picture(Some(&file), (8.0, 8.0), 16.0)
         .h(zoom.px(high))
+}
+
+/// A box with its question in it, which gets small above the answer once there is one.
+fn answer_box(part: &FlowPart, has: bool, brush: &Brush) -> Div {
+    let zoom = brush.zoom;
+    let label = div()
+        .absolute()
+        .left(zoom.px(11.0))
+        .right(zoom.px(34.0))
+        .truncate()
+        .text_color(colors::soft())
+        .map(|label| {
+            if has {
+                label
+                    .top(zoom.px(4.0))
+                    .text_size(zoom.px(10.5))
+                    .line_height(zoom.px(14.0))
+            } else {
+                label.top(zoom.px(13.0)).line_height(zoom.px(18.0))
+            }
+        })
+        .child(question(part));
+    div()
+        .relative()
+        .flex()
+        .h(zoom.px(46.0))
+        .px(zoom.px(11.0))
+        .border(zoom.px(1.0))
+        .border_color(colors::field_line())
+        .rounded(zoom.px(9.0))
+        .text_size(zoom.px(13.5))
+        .line_height(zoom.px(16.0))
+        .child(label)
+}
+
+/// A box with what helps to answer under it.
+fn with_helper(answer: impl IntoElement, part: &FlowPart, brush: &Brush) -> Div {
+    let zoom = brush.zoom;
+    div().child(answer).when(!part.helper.is_empty(), |answer| {
+        answer.child(
+            div()
+                .mt(zoom.px(4.0))
+                .mx(zoom.px(11.0))
+                .text_size(zoom.px(11.5))
+                .line_height(zoom.px(15.0))
+                .text_color(colors::soft())
+                .child(part.helper.clone()),
+        )
+    })
+}
+
+/// A box that is tapped and shows what was chosen.
+fn chosen_box(
+    part: &FlowPart,
+    chosen: Option<String>,
+    drawing: &[u8],
+    place: Place,
+    brush: &Brush,
+    act: impl Fn(&Brush, &mut App) + 'static,
+) -> Div {
+    let zoom = brush.zoom;
+    let acts = brush.clone();
+    let sign = icon(drawing, 17.0, colors::icon(), zoom);
+    let answer = answer_box(part, chosen.is_some(), brush)
+        .items_center()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .pt(zoom.px(13.0))
+                .children(chosen),
+        )
+        .child(sign);
+    let id = format!("flow-part-{}", place.1);
+    with_helper(
+        brush.taps(id, answer, move |_, cx| act(&acts, cx)),
+        part,
+        brush,
+    )
+}
+
+/// A day. Each tap takes the next one, beginning four days from now.
+fn day(part: &FlowPart, place: Place, brush: &Brush, cx: &App) -> Div {
+    let now = match brush.touched.read(cx).answer(place) {
+        Some(Answer::Day(day)) => Some(*day),
+        _ => None,
+    };
+    let words = now.zip(brush.words).map(|(day, words)| (words.day)(day));
+    chosen_box(
+        part,
+        words,
+        icons::CALENDAR,
+        place,
+        brush,
+        move |brush, cx| {
+            brush.give(place, Answer::Day(now.unwrap_or(3) + 1), cx);
+        },
+    )
+}
+
+/// A list to choose from. Each tap takes the next option.
+fn dropdown(part: &FlowPart, place: Place, brush: &Brush, cx: &App) -> Div {
+    let now = match brush.touched.read(cx).answer(place) {
+        Some(Answer::Options(chosen)) => chosen.first().copied(),
+        _ => None,
+    };
+    let words = now.and_then(|now| part.options.get(now)).cloned();
+    let next = now.map_or(0, |now| now + 1) % part.options.len().max(1);
+    chosen_box(
+        part,
+        words,
+        icons::CHEVRON_DOWN,
+        place,
+        brush,
+        move |brush, cx| brush.give(place, Answer::Options(vec![next]), cx),
+    )
 }
 
 /// A row with words and the mark that chooses it.
@@ -363,5 +484,51 @@ fn opt_in(words: String, place: Place, brush: &Brush, cx: &App) -> Div {
         format!("flow-part-{}", place.1),
         choice(words, square(on, brush), brush),
         move |_, cx| gives.give(place, Answer::Yes(!on), cx),
+    ))
+}
+
+/// The button that adds photos or documents. Each tap adds one, until there are as many as
+/// can be.
+fn files(part: &FlowPart, place: Place, brush: &Brush, cx: &App) -> Div {
+    let zoom = brush.zoom;
+    let photos = part.kind == FlowPartKind::Photos;
+    let count = match brush.touched.read(cx).answer(place) {
+        Some(Answer::Files(count)) => *count,
+        _ => 0,
+    };
+    let words = match (photos, count) {
+        (true, 0) => "Add photos".to_owned(),
+        (true, 1) => "1 photo".to_owned(),
+        (true, count) => format!("{count} photos"),
+        (false, 0) => "Add documents".to_owned(),
+        (false, 1) => "1 document".to_owned(),
+        (false, count) => format!("{count} documents"),
+    };
+    let drawing = if photos {
+        icons::CAMERA
+    } else {
+        icons::FILE_TEXT
+    };
+    let add = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(zoom.px(8.0))
+        .h(zoom.px(38.0))
+        .mt(zoom.px(4.0))
+        .border(zoom.px(1.0))
+        .border_color(colors::field_line())
+        .rounded(zoom.px(19.0))
+        .text_color(colors::go())
+        .text_size(zoom.px(13.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(icon(drawing, 16.0, colors::go(), zoom))
+        .child(words);
+    let next = count % part.up_to.unwrap_or(1).max(1) + 1;
+    let gives = brush.clone();
+    div().child(question_above(part, brush)).child(brush.taps(
+        format!("flow-part-{}", place.1),
+        add,
+        move |_, cx| gives.give(place, Answer::Files(next), cx),
     ))
 }
