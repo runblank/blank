@@ -1,7 +1,7 @@
 //! What Meta allows in an everyday message.
 
 use crate::{
-    Content, Header, ListSection, Refusal,
+    Card, Content, Header, ListSection, ProductSection, Refusal,
     rules::{
         address::{FULL_ADDRESS, WITH_COUNTRY_CODE, is_full_address, is_phone},
         files::{Attached, FileRule},
@@ -21,6 +21,11 @@ pub const MOST_BUTTONS: usize = 3;
 pub const LONGEST_OPTION: usize = 24;
 pub const LONGEST_NOTE: usize = 72;
 pub const MOST_OPTIONS: usize = 10;
+pub const LONGEST_CARD: usize = 160;
+pub const FEWEST_CARDS: usize = 2;
+pub const MOST_CARDS: usize = 10;
+pub const MOST_PRODUCTS: usize = 30;
+pub const MOST_PRODUCT_SECTIONS: usize = 10;
 
 /// Everything wrong with a message before it goes out. What only customers or Blank itself
 /// write is never wrong, and a template has rules of its own.
@@ -87,6 +92,10 @@ pub fn check(content: &Content) -> Vec<Refusal> {
             check_text(text, LONGEST_BODY, &mut wrong);
             check_button("label", label, LONGEST_BUTTON, &mut wrong);
         }
+        Content::Cards { text, cards } => {
+            check_text(text, LONGEST_BODY, &mut wrong);
+            check_cards(cards, &mut wrong);
+        }
         Content::Contact(contact) => {
             if contact.name.trim().is_empty() {
                 wrong.push(Refusal::empty("name", "Enter a name."));
@@ -110,6 +119,30 @@ pub fn check(content: &Content) -> Vec<Refusal> {
         Content::Product { text, footer, .. } => {
             wrong.extend(too_long("text", text, LONGEST_BODY));
             wrong.extend(too_long("footer", footer, LONGEST_FOOTER));
+        }
+        Content::Products {
+            header,
+            text,
+            footer,
+            sections,
+        } => {
+            if header.trim().is_empty() {
+                wrong.push(Refusal::empty("header", "Enter the header text."));
+            }
+            wrong.extend(too_long("header", header, LONGEST_HEADER));
+            check_text(text, LONGEST_BODY, &mut wrong);
+            check_products(sections, &mut wrong);
+            wrong.extend(too_long("footer", footer, LONGEST_FOOTER));
+        }
+        Content::ProductCards { text, products } => {
+            check_text(text, LONGEST_BODY, &mut wrong);
+            if products.len() < FEWEST_CARDS {
+                let why = format!("Choose at least {FEWEST_CARDS} products.");
+                wrong.push(Refusal::at("products", why));
+            } else if products.len() > MOST_CARDS {
+                let why = format!("{} of {MOST_CARDS} products", products.len());
+                wrong.push(Refusal::at("products", why));
+            }
         }
         Content::Catalog { text, footer, .. } => {
             check_text(text, LONGEST_BODY, &mut wrong);
@@ -199,6 +232,63 @@ fn check_options(sections: &[ListSection], wrong: &mut Vec<Refusal>) {
             }
             wrong.extend(too_long(&at("name"), &row.name, LONGEST_OPTION));
             wrong.extend(too_long(&at("note"), &row.note, LONGEST_NOTE));
+        }
+    }
+}
+
+fn check_products(sections: &[ProductSection], wrong: &mut Vec<Refusal>) {
+    for (place, section) in sections.iter().enumerate() {
+        check_title(place, &section.title, sections.len(), wrong);
+    }
+    let products: usize = sections.iter().map(|section| section.products.len()).sum();
+    if !(1..=MOST_PRODUCTS).contains(&products) {
+        wrong.push(Refusal::at(
+            "sections",
+            format!("{products} of {MOST_PRODUCTS} products"),
+        ));
+    }
+}
+
+/// A card that isn't finished is named as a whole, because a form shows one card at a time.
+fn check_cards(cards: &[Card], wrong: &mut Vec<Refusal>) {
+    if !(FEWEST_CARDS..=MOST_CARDS).contains(&cards.len()) {
+        wrong.push(Refusal::at(
+            "cards",
+            format!(
+                "{FEWEST_CARDS} to {MOST_CARDS} cards, each with a picture and the same kind of \
+                 button."
+            ),
+        ));
+    }
+    let answers = cards.first().map_or(0, |card| card.answers.len());
+    for (place, card) in cards.iter().enumerate() {
+        let at = |field: &str| format!("cards.{place}.{field}");
+        wrong.extend(too_long(&at("text"), &card.text, LONGEST_CARD));
+        let finished = if card.answers.is_empty() {
+            wrong.extend(too_long(&at("label"), &card.label, LONGEST_BUTTON));
+            if !card.address.trim().is_empty() {
+                check_address(&at("address"), &card.address, wrong);
+            }
+            !card.label.trim().is_empty() && is_full_address(&card.address)
+        } else {
+            check_answers(&at("answers"), &card.answers, wrong);
+            card.answers.iter().all(|answer| !answer.trim().is_empty())
+        };
+        match &card.file {
+            Some(file) if Attached::of(&file.name) == Some(Attached::Video) => {
+                wrong.extend(Attached::Video.wrong(&at("file"), file));
+            }
+            Some(file) => wrong.extend(Attached::Photo.wrong(&at("file"), file)),
+            None => {}
+        }
+        if !finished || card.file.is_none() || card.answers.len() != answers {
+            wrong.push(Refusal::at(
+                format!("cards.{place}"),
+                format!(
+                    "Card {} isn't finished. Every card needs a picture and the same buttons.",
+                    place + 1
+                ),
+            ));
         }
     }
 }
