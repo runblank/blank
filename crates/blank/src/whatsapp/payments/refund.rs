@@ -1,6 +1,7 @@
 //! Giving money back.
 
-use blank_ui::Button;
+use blank_theme::ActiveTheme;
+use blank_ui::{Button, TextStyles};
 use blank_whatsapp::{Money, Refusal, rules::selling::wrong_refund};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
@@ -8,7 +9,7 @@ use gpui::{
 };
 
 use crate::whatsapp::parts::{
-    FormCell, FormText,
+    FormCell, FormFieldEvent, FormText,
     amount::{in_field, sign, units},
     popup_frame,
 };
@@ -42,7 +43,13 @@ impl RefundAsked {
             field.set_text(&in_field(&paid), cx);
             field
         });
-        let heard = cx.subscribe(&amount, |_, _, _, cx| cx.notify());
+        let heard = cx.subscribe(&amount, |this, _, event, cx| {
+            if *event == FormFieldEvent::Changed {
+                let bad = this.wrong(cx).is_some();
+                this.amount.update(cx, |field, cx| field.set_bad(bad, cx));
+                cx.notify();
+            }
+        });
         Self {
             paid,
             amount,
@@ -82,6 +89,10 @@ impl Render for RefundAsked {
             (None, Some(typed)) => format!("Refund {typed}"),
             _ => "Refund".to_string(),
         };
+        let why = wrong.as_ref().map(|wrong| {
+            let why = div().mb(px(8.0)).text_meta().child(wrong.why.clone());
+            why.text_color(cx.theme().colors.bad)
+        });
         let refund = Button::new("refund", words)
             .full()
             .disabled(wrong.is_some())
@@ -94,6 +105,7 @@ impl Render for RefundAsked {
             .pb(px(14.0))
             .child(FormCell::new("Amount").close().child(self.amount.clone()))
             .child(div().h(px(9.0)))
+            .children(why)
             .child(refund)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "enter" {
