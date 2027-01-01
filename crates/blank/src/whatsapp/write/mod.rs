@@ -2,5 +2,6 @@
 
 pub mod choose_template;
 pub mod say;
+pub mod send;
 pub mod write_box;
 pub mod written;
