@@ -1,9 +1,9 @@
-//! WhatsApp on the server: what its screens ask for and the line to Meta. Every call is
-//! answered as the person who asks.
+//! WhatsApp on the server: what its screens ask for, the functions a button and an agent
+//! run, and the line to Meta. Every call is answered as the person who asks.
 
 use std::sync::Arc;
 
-use blank_protocol::{Failure, Method, Nothing, Notice, call, code};
+use blank_protocol::{Failure, Method, Notice, call, code};
 use serde_json::Value;
 
 use crate::{
@@ -55,10 +55,10 @@ pub(crate) async fn answer(
             "The workspace is not open.".to_string(),
         ));
     };
+    let db = &db;
     match method {
         call::WhatsAppStanding::NAME => {
-            reply::<call::WhatsAppStanding, _>(params, |_: Nothing| standing::standing(shared, &db))
-                .await
+            reply::<call::WhatsAppStanding, _>(params, |_| standing::standing(shared, db)).await
         }
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,

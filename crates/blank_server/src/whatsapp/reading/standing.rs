@@ -1,24 +1,38 @@
-//! How WhatsApp stands for one person: the numbers, and what has to be known or fixed.
+//! How WhatsApp stands for one person: the numbers, the counts, who is calling, and what has
+//! to be known or fixed.
 
-use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppNumber};
+use blank_db::{
+    Database, WhatsAppAccount, WhatsAppBy, WhatsAppCall, WhatsAppCalls, WhatsAppCounts,
+    WhatsAppFind, WhatsAppNumber, WhatsAppWith,
+};
 use blank_protocol::{
     Failure,
-    whatsapp::{Number, NumberState, Problem, Standing},
+    whatsapp::{Counts, MOST_ROWS, Problem, Ringing, Standing},
 };
 
-use super::failed;
-use crate::shared::{Shared, unix_secs};
+use super::{ahead, failed, numbers, whole};
+use crate::shared::Shared;
 
 pub(in crate::whatsapp) async fn standing(
     shared: &Shared,
     db: &Database,
 ) -> Result<Standing, Failure> {
     let by = WhatsAppBy::Person;
-    let numbers = db.whatsapp_numbers(by).await.map_err(failed)?;
-    if numbers.is_empty() {
+    let seen = db.whatsapp_numbers(by).await.map_err(failed)?;
+    if seen.is_empty() {
         return Ok(Standing::default());
     }
     let account = db.whatsapp_account(by).await.map_err(failed)?;
+    let all = WhatsAppFind {
+        count: MOST_ROWS,
+        ..WhatsAppFind::default()
+    };
+    let ringing = db.whatsapp_list::<WhatsAppWith<WhatsAppCall>>(WhatsAppCalls::Ringing, all);
+    let ringing = ringing.await.map_err(failed)?;
+    let counted = db.whatsapp_counts().await.map_err(failed)?;
+    let catalog = account
+        .as_ref()
+        .is_some_and(|account| account.catalog.is_some());
     let mut problems = Vec::new();
     let copied = account
         .as_ref()
@@ -29,7 +43,7 @@ pub(in crate::whatsapp) async fn standing(
     if let Some(account) = &account {
         of_account(account, &mut problems);
     }
-    for number in &numbers {
+    for number in &seen {
         of_number(number, &mut problems);
     }
     Ok(Standing {
@@ -37,36 +51,39 @@ pub(in crate::whatsapp) async fn standing(
         templates_coming: account
             .and_then(|account| account.templates_copying)
             .and_then(|count| count.try_into().ok()),
-        numbers: numbers.into_iter().map(shown).collect(),
-        ..Standing::default()
+        counts: counts(&counted, catalog),
+        ringing: ringing.rows.into_iter().rev().map(rings).collect(),
+        numbers: seen.into_iter().map(numbers::number).collect(),
     })
 }
 
-fn shown(number: WhatsAppNumber) -> Number {
-    Number {
-        state: match number.state.as_str() {
-            "disconnected" => NumberState::Disconnected,
-            "stopped" => NumberState::Stopped,
-            "locked" => NumberState::Locked,
-            _ => NumberState::Working,
-        },
-        name: number.name,
-        phone: number.phone,
-        on_phone: number.on_phone,
-        can_call: number.can_call,
-        blue_tick: number.blue_tick,
-        username: number.username,
-        people_a_day: number.people_a_day.and_then(|most| most.try_into().ok()),
-        people_left_today: number
-            .people_left_today
-            .and_then(|left| left.try_into().ok()),
-        history_percent: number.history_percent.and_then(|part| part.try_into().ok()),
+fn rings(found: WhatsAppWith<WhatsAppCall>) -> Ringing {
+    Ringing {
+        call: found.row.id,
+        chat: found.row.chat,
+        person: found.person,
+        phone: found.phone,
+        number: found.row.number,
+        since: found.row.started_at,
     }
 }
 
-/// A moment that is still to come.
-fn ahead(until: Option<i64>) -> Option<i64> {
-    until.filter(|until| *until > unix_secs() as i64)
+/// The products only count once a catalog is set up.
+fn counts(counted: &WhatsAppCounts, catalog: bool) -> Counts {
+    Counts {
+        not_answered: whole(counted.not_answered),
+        missed: whole(counted.missed),
+        templates: whole(counted.templates),
+        flows: whole(counted.flows),
+        campaigns: whole(counted.campaigns),
+        scheduled: whole(counted.scheduled),
+        drafts: whole(counted.drafts),
+        links: whole(counted.links),
+        ad_greetings: whole(counted.ad_greetings),
+        signup_links: whole(counted.signup_links),
+        signup_links_on: whole(counted.signup_links_on),
+        products: catalog.then(|| whole(counted.products)),
+    }
 }
 
 fn of_account(account: &WhatsAppAccount, problems: &mut Vec<Problem>) {
