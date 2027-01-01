@@ -120,16 +120,17 @@ async fn looked_up(
     let (by, clock) = (WhatsAppBy::Blank, Clock::of(Some(db.time_zone())));
     let refusal = match reason {
         NotDelivered::NoMoney => {
-            let account = db.whatsapp_account(by).await?;
-            let failed_at = account.as_ref().and_then(|account| account.card_failed_at);
-            let pays_by = account.and_then(|account| account.pays_by);
-            match (failed_at, pays_by.as_deref()) {
-                (Some(at), _) => business::card_failed(at, &clock),
-                (None, Some("money added")) => business::money_used_up(),
-                (None, None) if message.template.is_none() => {
+            let account = db.whatsapp_account(by).await?.unwrap_or_default();
+            let pays_by = account.pays_by.as_deref();
+            // How it paid before says nothing once Meta has nothing to charge.
+            let no_card = account.no_card_at.is_some() || pays_by.is_none();
+            match account.card_failed_at {
+                Some(at) => business::card_failed(at, &clock),
+                None if !no_card && pays_by == Some("money added") => business::money_used_up(),
+                None if no_card && message.template.is_none() => {
                     business::card_needed(FREE_REPLIES, at, &clock)
                 }
-                _ => business::no_way_to_pay(),
+                None => business::no_way_to_pay(),
             }
         }
         NotDelivered::Locked => {

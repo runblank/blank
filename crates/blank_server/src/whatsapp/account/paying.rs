@@ -108,7 +108,10 @@ pub(in crate::whatsapp) async fn refused(shared: &Arc<Shared>, free: bool) {
     };
     let change = move |row: &mut WhatsAppAccount| {
         if !stands.has_card {
-            row.no_card_at = free.then_some(now).or(row.no_card_at);
+            if free {
+                row.no_card_at = Some(now);
+                row.card_failed_at = None;
+            }
         } else if !stands.not_paid && pays_ahead(row) {
             row.pays_by = Some("money added".to_string());
             row.money_left = Some(0);
