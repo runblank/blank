@@ -11,6 +11,7 @@ pub mod page_marks;
 pub mod pages;
 pub mod popup;
 pub mod state_mark;
+pub mod tick;
 pub mod when;
 
 pub use filter::{DaySpan, Filter, FilterValue, Picked, SpanChoice};
@@ -21,4 +22,5 @@ pub use notice::{Notice, NoticeSign};
 pub use pages::{Pages, PagesEvent};
 pub use popup::{popup_frame, popup_under, pressed_at};
 pub use state_mark::{StateMark, StateTone};
+pub use tick::{popup_line, tick_mark};
 pub use when::When;
