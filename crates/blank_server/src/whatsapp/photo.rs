@@ -10,9 +10,12 @@ use image::{
 /// The most bytes Meta takes.
 const MOST_BYTES: usize = 5 * 1000 * 1000;
 
+/// The most bytes of a picture in a flow, so that the flow opens at once.
+const MOST_IN_FLOW: usize = 300 * 1000;
+
 /// How long the longer side stays when a photo has to get smaller, the largest first. WhatsApp
 /// shows none larger than the first.
-const SIDES: [u32; 3] = [4096, 2560, 1600];
+const SIDES: [u32; 5] = [4096, 2560, 1600, 1080, 640];
 
 /// How much of a photo stays when it is written again, out of 100.
 const QUALITY: u8 = 85;
@@ -34,10 +37,15 @@ pub(super) struct Photo {
 /// when it is no photo that can be read. It takes a while, so it doesn't belong on a thread
 /// that others wait for.
 pub(super) fn fit(bytes: Vec<u8>) -> Option<Photo> {
-    fit_into(bytes, MOST_BYTES)
+    fit_into(bytes, MOST_BYTES, true)
 }
 
-fn fit_into(bytes: Vec<u8>, most: usize) -> Option<Photo> {
+/// The same for a picture in a flow, which is a JPG or PNG.
+pub(super) fn fit_in_flow(bytes: Vec<u8>) -> Option<Photo> {
+    fit_into(bytes, MOST_IN_FLOW, false)
+}
+
+fn fit_into(bytes: Vec<u8>, most: usize, webp: bool) -> Option<Photo> {
     let format = image::guess_format(&bytes).ok()?;
     let (mime, ending) = match format {
         ImageFormat::Jpeg => ("image/jpeg", "jpg"),
@@ -48,7 +56,7 @@ fn fit_into(bytes: Vec<u8>, most: usize) -> Option<Photo> {
     let mut decoder = reader(&bytes, format).into_decoder().ok()?;
     // A phone writes down how it was held, and that is lost when the photo is written again.
     let held = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    if bytes.len() <= most {
+    if bytes.len() <= most && (webp || format != ImageFormat::WebP) {
         let (mut width, mut height) = decoder.dimensions();
         if let Orientation::Rotate90
         | Orientation::Rotate270
@@ -133,7 +141,7 @@ mod tests {
     #[test]
     fn only_a_photo_that_is_too_large_changes() {
         let bytes = busy(ImageFormat::Png);
-        let same = fit_into(bytes.clone(), bytes.len()).unwrap();
+        let same = fit_into(bytes.clone(), bytes.len(), true).unwrap();
         assert_eq!(
             (same.mime, same.width, same.height),
             ("image/png", 1800, 900)
@@ -141,10 +149,10 @@ mod tests {
         assert!(same.bytes == bytes);
 
         let most = bytes.len() / 2;
-        let smaller = fit_into(bytes, most).unwrap();
+        let smaller = fit_into(bytes, most, true).unwrap();
         assert!(smaller.bytes.len() <= most);
         assert_eq!(smaller.mime, "image/jpeg");
         assert_eq!(smaller.width, 2 * smaller.height);
-        assert!(fit_into(b"%PDF-1.7 no photo".to_vec(), most).is_none());
+        assert!(fit_into(b"%PDF-1.7 no photo".to_vec(), most, true).is_none());
     }
 }

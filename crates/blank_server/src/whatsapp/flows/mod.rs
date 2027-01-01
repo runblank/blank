@@ -1,7 +1,7 @@
 //! Flows, the forms that open inside WhatsApp: making them, publishing them, and what comes
 //! of the answers.
 
-use blank_db::{WhatsAppAnswerList, WhatsAppFlow};
+use blank_db::{WhatsAppAnswerList, WhatsAppBy, WhatsAppFlow};
 use blank_whatsapp::{Flow, FlowScreen, Refusal};
 use serde::Deserialize;
 
@@ -11,6 +11,7 @@ use super::{
 };
 use crate::shared::unix_secs;
 
+mod pictures;
 pub(super) mod save;
 
 /// A flow as the form holds it.
@@ -76,6 +77,25 @@ fn new_columns(flow: &mut Flow, list: &WhatsAppAnswerList) -> (Vec<String>, Vec<
         }
     }
     (new, wrong)
+}
+
+/// Whether a flow can have other screens. Meta doesn't change one that it stopped or that was
+/// taken out of use, and Blank none that has more in it than it knows.
+fn can_change(row: &WhatsAppFlow) -> bool {
+    !row.fixed && !matches!(&*row.state, "stopped" | "deprecated")
+}
+
+async fn named(
+    work: &Work,
+    by: WhatsAppBy,
+    name: &str,
+) -> Result<Option<WhatsAppFlow>, Vec<Refusal>> {
+    let found = work.db.whatsapp_flow_named(by, name);
+    found.await.map_err(broke)
+}
+
+fn no_flow(name: &str) -> Refusal {
+    Refusal::at("name", format!("There is no flow {name}."))
 }
 
 fn now() -> i64 {

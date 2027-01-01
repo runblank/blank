@@ -6,7 +6,7 @@ use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{Flow, NO_NAME, Refusal, SaveFlow, SavedFlow, rules};
 use serde_json::{Value, json};
 
-use super::{flow, list, new_columns, now};
+use super::{can_change, flow, list, named, new_columns, no_flow, now, pictures};
 use crate::whatsapp::{
     files::wont_work,
     functions::{Answer, By, Came, Step, Work, broke, not_allowed},
@@ -35,7 +35,7 @@ pub(in crate::whatsapp) async fn save_flow(
         None => None,
     };
     if let (Some(was), None) = (&was, &before) {
-        return Err(vec![Refusal::new(format!("There is no flow {was}."))]);
+        return Err(vec![no_flow(was)]);
     }
     if let Some(row) = before.as_ref().filter(|row| !can_change(row)) {
         let why = wont_work("name", &row.name).next("another name");
@@ -50,6 +50,8 @@ pub(in crate::whatsapp) async fn save_flow(
         made.name = no_name(work, before.as_ref()).await?;
     }
     made.settle();
+    let old = before.as_ref().map(flow).unwrap_or_default();
+    let pictures = pictures::find(work, &mut made, &old);
     let there = named(work, WhatsAppBy::Blank, &made.name).await?;
     let same = |there: &WhatsAppFlow| before.as_ref().is_some_and(|row| row.name == there.name);
     let taken = there.is_some_and(|there| !same(&there));
@@ -67,6 +69,9 @@ pub(in crate::whatsapp) async fn save_flow(
         }
         Some(Err(why)) => not_there.push(why),
         None => {}
+    }
+    if step == Step::Do && !taken {
+        pictures::keep(work, &mut made, pictures).await?;
     }
     let mut found = rules::flow::check(&made, taken);
     found.extend(not_there);
@@ -94,21 +99,6 @@ pub(in crate::whatsapp) async fn save_flow(
     let counts: &[Part] = if new { &[Part::Standing] } else { &[] };
     news::changed(&work.shared, &[&[Part::Flows], counts].concat(), None);
     Ok((Came::Done(saved), warned))
-}
-
-/// Whether a flow can have other screens. Meta doesn't change one that it stopped or that was
-/// taken out of use, and Blank none that has more in it than it knows.
-fn can_change(row: &WhatsAppFlow) -> bool {
-    !row.fixed && !matches!(&*row.state, "stopped" | "deprecated")
-}
-
-async fn named(
-    work: &Work,
-    by: WhatsAppBy,
-    name: &str,
-) -> Result<Option<WhatsAppFlow>, Vec<Refusal>> {
-    let found = work.db.whatsapp_flow_named(by, name);
-    found.await.map_err(broke)
 }
 
 /// What the message says stays when an agent says nothing of it.
@@ -154,6 +144,7 @@ async fn put(work: &Work, draft: Draft) -> Result<(), Vec<Refusal>> {
             return;
         }
         row.edited_at = at;
+        row.edited_here = true;
         if row.state != "draft" {
             row.state = "draft".to_string();
             row.state_at = at;

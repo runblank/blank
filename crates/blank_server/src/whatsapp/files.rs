@@ -29,6 +29,8 @@ const MOST_VOICE: u64 = 16 * 1024 * 1024;
 pub(super) enum Goes {
     As(Attached),
     Voice,
+    /// A picture on a screen of a flow.
+    InFlow,
 }
 
 /// A file that is there, before anything was done with it.
@@ -134,6 +136,7 @@ pub(super) fn mime(name: &str) -> Option<&'static str> {
 pub(super) fn wrong(goes: Goes, at: &str, file: &FileRef) -> Option<Refusal> {
     match goes {
         Goes::As(attached) => attached.wrong(at, file),
+        Goes::InFlow => None,
         Goes::Voice if !file.mime.starts_with("audio/") => Some(wont_work(at, &file.name)),
         // Blank makes the first two much smaller.
         Goes::Voice => {
@@ -177,8 +180,12 @@ fn put(
 ) -> anyhow::Result<Option<Kept>> {
     let mut seconds = 0;
     let made = match goes {
-        Goes::As(Attached::Photo) => {
-            let Some(photo) = read(&at)?.and_then(photo::fit) else {
+        Goes::As(Attached::Photo) | Goes::InFlow => {
+            let fit = match goes {
+                Goes::InFlow => photo::fit_in_flow,
+                _ => photo::fit,
+            };
+            let Some(photo) = read(&at)?.and_then(fit) else {
                 return Ok(None);
             };
             (file.width, file.height) = (Some(photo.width), Some(photo.height));
