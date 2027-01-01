@@ -2,6 +2,7 @@
 
 pub mod amount;
 pub mod filter;
+pub mod filter_chip;
 pub mod find_field;
 pub mod menu;
 pub mod menu_line;
