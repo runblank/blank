@@ -13,7 +13,7 @@ use gpui::{
     Window, div, prelude::*,
 };
 
-use super::{Bottom, ChatMessage, ChatView, Head, files::Files, shown};
+use super::{Bottom, ChatEvent, ChatMessage, ChatView, Head, files::Files, shown};
 use crate::{
     cloud_file::now_secs,
     whatsapp::{Frame, Somebody, write::write_box::WriteBox},
@@ -48,9 +48,12 @@ pub struct OpenChat {
     write: Entity<WriteBox>,
     /// The people a campaign did not reach are only looked at, not written to.
     only_looks: bool,
+    /// The id of the oldest line that was read.
+    oldest: Option<String>,
     reading: Option<Task<()>>,
     /// Something changed while it was read, so it has to be read once more.
     stale: bool,
+    reading_older: Option<Task<()>>,
     /// Waits until they can no longer be written to.
     closes: Option<Task<()>>,
     _heard: Vec<Subscription>,
@@ -72,9 +75,12 @@ impl OpenChat {
                 Rc::new(move |file: &FileRef, cx: &App| Files::picture(&pictures, file, cx));
             ChatView::new(pictures, window, cx)
         });
-        let heard = vec![cx.observe(&files, |this, _, cx| {
-            this.view.update(cx, |_, cx| cx.notify())
-        })];
+        let heard = vec![
+            cx.subscribe(&view, Self::asked),
+            cx.observe(&files, |this, _, cx| {
+                this.view.update(cx, |_, cx| cx.notify())
+            }),
+        ];
         Self {
             write: cx.new(|cx| WriteBox::new(frame.clone(), cx)),
             frame,
@@ -82,8 +88,10 @@ impl OpenChat {
             chat: None,
             view,
             only_looks,
+            oldest: None,
             reading: None,
             stale: false,
+            reading_older: None,
             closes: None,
             _heard: heard,
         }
@@ -100,7 +108,9 @@ impl OpenChat {
         }
         self.who = Some(who);
         self.chat = None;
+        self.oldest = None;
         self.reading = None;
+        self.reading_older = None;
         self.stale = false;
         self.view.update(cx, |view, cx| view.clear(cx));
         self.tell_box(cx);
@@ -185,10 +195,16 @@ impl OpenChat {
         let Some(page) = lines else {
             return;
         };
+        let first = page.lines.first().map(id_of);
         let (more, messages) = (page.more_before, self.messages(page));
+        let newest = messages.first().map(|message| message.id.clone());
         self.view.update(cx, |view, cx| {
             view.set_newest(messages, u64::from(more), cx);
         });
+        let top = self.view.read(cx).messages().first();
+        if self.oldest.is_none() || top.map(|message| &message.id) == newest.as_ref() {
+            self.oldest = first;
+        }
         cx.notify();
     }
 
@@ -212,6 +228,52 @@ impl OpenChat {
             Line::Call(_) => None,
         });
         messages.collect()
+    }
+
+    /// Reads the part of the chat before what is here.
+    fn read_older(&mut self, cx: &mut Context<Self>) {
+        let asked = match (self.frame.store(), &self.who, &self.oldest) {
+            (Some(store), Some(Who::Chat(chat)), Some(oldest)) => {
+                let older = MessagesOf {
+                    chat: chat.clone(),
+                    place: Place::Before(oldest.clone()),
+                    count: PART,
+                };
+                store
+                    .read(cx)
+                    .whatsapp_ask::<call::WhatsAppMessages>(older, cx)
+            }
+            _ => None,
+        };
+        let Some(asked) = asked else {
+            self.view.update(cx, |view, _| view.older_failed());
+            return;
+        };
+        self.reading_older = Some(cx.spawn(async move |this, cx| {
+            let page = asked.await;
+            this.update(cx, |this, cx| {
+                let Ok(page) = page else {
+                    this.view.update(cx, |view, _| view.older_failed());
+                    return;
+                };
+                if let Some(first) = page.lines.first() {
+                    this.oldest = Some(id_of(first));
+                }
+                let (more, messages) = (page.more_before, this.messages(page));
+                this.view.update(cx, |view, cx| {
+                    view.add_older(messages, u64::from(more), cx);
+                });
+            })
+            .ok();
+        }));
+    }
+}
+
+/// The id a line of a chat is asked for by.
+fn id_of(line: &Line) -> String {
+    match line {
+        Line::Message(message) => message.id.clone(),
+        Line::Call(call) => call.id.clone(),
     }
 }
 
@@ -278,6 +340,13 @@ impl OpenChat {
             let found = standing.numbers.iter().find(|one| one.name == number);
             found.is_some_and(|number| number.can_call)
         })
+    }
+
+    /// Does what somebody asked for in the chat.
+    fn asked(&mut self, _: Entity<ChatView>, event: &ChatEvent, cx: &mut Context<Self>) {
+        if let ChatEvent::Older = event {
+            self.read_older(cx);
+        }
     }
 }
 
