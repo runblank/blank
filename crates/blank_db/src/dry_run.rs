@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgDatabaseError;
 use sqlx::{AssertSqlSafe, PgConnection};
 
+/// What is said to a change that writes into WhatsApp's tables and not through its functions.
+pub const WHATSAPP_BY_HAND: &str = "Nothing is written into WhatsApp's tables by hand: use \
+                                    whatsapp_do, which tells Meta too.";
+
 /// Which screen a look shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -435,10 +439,13 @@ fn is_out_of_date(database: &(dyn sqlx::error::DatabaseError + 'static), technic
         || line.starts_with("there is no table ")
 }
 
+/// Runs a script of a structure change. One that writes into WhatsApp's tables is refused
+/// after it ran, so the caller takes everything back as after any other refusal.
 pub(crate) async fn run_script(
     conn: &mut PgConnection,
     script: &str,
 ) -> anyhow::Result<ScriptOutcome> {
+    let before = whatsapp_stands(conn).await?;
     match sqlx::query("SELECT blank.run($1)")
         .bind(script)
         .execute(&mut *conn)
@@ -446,6 +453,9 @@ pub(crate) async fn run_script(
     {
         Ok(_) => {
             sqlx::query(crate::ENSURE_VIEWS).execute(&mut *conn).await?;
+            if whatsapp_stands(conn).await? != before {
+                return Ok(ScriptOutcome::Refused(WHATSAPP_BY_HAND.to_string()));
+            }
             Ok(ScriptOutcome::Ran)
         }
         Err(sqlx::Error::Database(database)) => {
@@ -453,6 +463,14 @@ pub(crate) async fn run_script(
         }
         Err(error) => Err(error.into()),
     }
+}
+
+/// WhatsApp's tables and what was written there so far, as one text to compare.
+async fn whatsapp_stands(conn: &mut PgConnection) -> anyhow::Result<Option<String>> {
+    sqlx::query_scalar("SELECT blank.whatsapp_stands()")
+        .fetch_one(&mut *conn)
+        .await
+        .context("read how WhatsApp's tables stand")
 }
 
 /// The settings kept for role `org`, in every database and everywhere, as plain lines.

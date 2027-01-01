@@ -48,6 +48,7 @@ pub use backup::backup_minute;
 pub use dry_run::{
     ChangeKind, CheckOutcome, CheckResult, DryRun, DryRunCheck, DryRunFailure, DryRunStep,
     SchemaChange, Screen, ScreenContent, ScreenProblem, ScreenView, ScreenWorkspace,
+    WHATSAPP_BY_HAND,
 };
 pub use edits::{HandChanged, LinkChoice, LinkOptions, NOT_ALLOWED, NOT_SAVED};
 pub use facts::{Fact, FactOutcome, FactStatus, NewFact};

@@ -2312,6 +2312,13 @@ fn changes_text(changes: Vec<Value>) -> Result<String, Said> {
                 CHANGE_KEYS.join(", ")
             )));
         }
+        let table = fields
+            .get("table")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if table.trim_start().starts_with("whatsapp.") {
+            return Err(Said::no(blank_db::WHATSAPP_BY_HAND));
+        }
     }
     let text = Value::Array(changes).to_string();
     written("The row changes", &text, None)?;
