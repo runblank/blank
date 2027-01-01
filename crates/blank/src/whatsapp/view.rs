@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::mem::discriminant;
 use std::rc::Rc;
 
+use blank_core::SheetRef;
 use blank_protocol::whatsapp::{Standing, WhatsAppNews};
 use gpui::{
     AnyView, App, Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription, Window,
@@ -19,6 +20,8 @@ use crate::store::{Store, StoreEvent};
 pub enum WhatsAppEvent {
     /// Another place is to be shown, as [`WhatsAppView::shown_in`] says.
     Opened,
+    /// This sheet is to be shown in place of WhatsApp.
+    OpenSheet(SheetRef),
 }
 
 /// Where the window shows the place that is open.

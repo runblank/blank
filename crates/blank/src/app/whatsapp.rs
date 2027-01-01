@@ -40,6 +40,10 @@ impl WindowWhatsApp {
         let view = cx.new(WhatsAppView::new);
         let events = cx.subscribe(&view, |this, _, event: &WhatsAppEvent, cx| match event {
             WhatsAppEvent::Opened => this.follow_whatsapp(cx),
+            WhatsAppEvent::OpenSheet(at) => {
+                this.close_whatsapp(cx);
+                this.open_sheet(at.clone(), cx);
+            }
         });
         // The window draws its dialog, so it has to hear when one opens or closes.
         let changes = cx.observe(&view, |this, view, cx| {

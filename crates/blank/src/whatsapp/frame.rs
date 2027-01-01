@@ -1,5 +1,6 @@
 //! What a place of WhatsApp tells the frame around it, and what the frame does for a place.
 
+use blank_core::SheetRef;
 use blank_protocol::whatsapp::WhatsAppNews;
 use blank_ui::Button;
 use gpui::{
@@ -7,7 +8,7 @@ use gpui::{
     Window,
 };
 
-use super::{Place, WhatsAppView};
+use super::{Place, WhatsAppEvent, WhatsAppView};
 use crate::store::Store;
 
 /// A place of WhatsApp as its frame sees it. Every method has an answer that suits a place
@@ -150,6 +151,11 @@ impl Frame {
     /// Opens a dialog whose view the caller made, so that the caller hears what it says.
     pub fn open_dialog<V: PlaceView>(&self, place: Place, dialog: Entity<V>, cx: &mut App) {
         self.after(cx, |view, cx| view.open_dialog(place, dialog, cx));
+    }
+
+    /// Leaves WhatsApp for the sheet of something.
+    pub fn open_sheet(&self, at: SheetRef, cx: &mut App) {
+        self.after(cx, |_, cx| cx.emit(WhatsAppEvent::OpenSheet(at)));
     }
 
     /// Goes back from a page to what it lies over.
