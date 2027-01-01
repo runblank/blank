@@ -8,6 +8,8 @@ use blank_whatsapp::{
     BudgetIs, CampaignAction, ChangeCampaign, EndCampaign, LooksFor as Looks, MetaChooses as Asked,
     Money, Refusal, StartCampaign,
 };
+use serde::Deserialize;
+use serde_json::Value;
 
 use crate::whatsapp::{functions::Answer, send::Stands};
 
@@ -41,6 +43,17 @@ pub(super) fn kept(
         leave_out: asked.leave_out_campaign.clone(),
     };
     (kept, ends, wrong)
+}
+
+/// What is asked of Meta, out of the row of a campaign.
+fn asked_of(row: &WhatsAppCampaign) -> Option<MetaChooses> {
+    let kept = Value::Object(row.meta_chooses.as_ref()?.0.clone());
+    MetaChooses::deserialize(kept).ok()
+}
+
+/// The earlier campaign whose people don't get this one.
+pub(super) fn after(row: &WhatsAppCampaign) -> Option<String> {
+    asked_of(row)?.leave_out
 }
 
 /// Meta doesn't get these campaigns from Blank yet, so nothing starts, pauses or ends one.

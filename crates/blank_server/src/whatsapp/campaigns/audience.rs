@@ -34,6 +34,8 @@ pub(super) struct Asked {
     pub(super) template: Option<Template>,
     pub(super) values: BTreeMap<String, ValueFrom>,
     pub(super) highest_price: Option<f64>,
+    /// The campaigns whose people don't get this one.
+    pub(super) after: Vec<String>,
 }
 
 /// What came out, with the rows that were asked for.
@@ -92,7 +94,7 @@ impl Asked {
                 })
                 .collect(),
             priced: reach::PRICED.to_string(),
-            after: Vec::new(),
+            after: self.after.clone(),
         }
     }
 
@@ -218,6 +220,7 @@ pub(in crate::whatsapp) async fn audience(
         template,
         values: asked.values,
         highest_price: asked.highest_price,
+        after: asked.leave_out_campaign.into_iter().collect(),
     };
     let reach = asked.reach(shared, db, page).await.map_err(failed)?;
     let reach = reach.ok_or_else(|| gone("list"))?;

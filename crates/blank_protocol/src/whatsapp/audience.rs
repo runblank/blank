@@ -22,6 +22,9 @@ pub struct AudienceOf {
     /// The keys of rows to leave out.
     #[serde(default)]
     pub leave_out: Vec<Json>,
+    /// An earlier campaign. Whoever got that one doesn't get this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leave_out_campaign: Option<String>,
     /// The number it goes out from, for how many people it can write to in a day.
     pub number: String,
     /// The template, which decides who is left out and what it costs.

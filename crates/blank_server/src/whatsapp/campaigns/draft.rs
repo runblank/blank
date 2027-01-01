@@ -71,6 +71,7 @@ pub(super) async fn look_at(
     if stops_here(found, wrong) {
         return Ok(None);
     }
+    let chooses = with.meta_chooses.as_ref();
     let asked = Asked {
         list: list.id.clone(),
         filters,
@@ -80,6 +81,7 @@ pub(super) async fn look_at(
         template: Some(template),
         values: with.values.clone(),
         highest_price: with.highest_price,
+        after: Vec::from_iter(chooses.and_then(|chooses| chooses.leave_out_campaign.clone())),
     };
     let page = WhatsAppAudiencePage::default();
     let reach = asked.reach(&work.shared, &work.db, page).await;

@@ -12,7 +12,7 @@ use blank_whatsapp::{Refusal, ValueFrom};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use super::audience::Asked;
+use super::{audience::Asked, chosen_by_meta};
 use crate::whatsapp::templates;
 
 /// What narrows the list.
@@ -97,6 +97,7 @@ pub(in crate::whatsapp) async fn saved(
         all_keys: false,
         from: 0,
         count: 0,
+        leave_out_campaign: chosen_by_meta::after(row),
     }))
 }
 
@@ -142,6 +143,7 @@ impl Asked {
             template: Some(templates::template(&template)),
             values: saved.values,
             highest_price: saved.highest_price,
+            after: Vec::from_iter(saved.leave_out_campaign),
         };
         Ok(Ok((asked, template)))
     }

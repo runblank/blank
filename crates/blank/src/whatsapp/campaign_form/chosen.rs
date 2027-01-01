@@ -109,6 +109,7 @@ impl Chosen {
                 .collect(),
             only,
             leave_out,
+            leave_out_campaign: None,
             number: number.to_string(),
             template,
             values: BTreeMap::new(),
