@@ -7,13 +7,15 @@ use blank_ui::{Button, TextStyles, sizes::CONTROL_HEIGHT};
 use blank_whatsapp::{Refusal, rules::numbers::wrong_pin};
 use gpui::{
     App, ClickEvent, Context, Div, Entity, Focusable, IntoElement, MouseDownEvent, Pixels, Point,
-    Render, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::{
     actions::Dismiss,
+    store::StoreEvent,
     whatsapp::{
         Frame,
+        leaving::about,
         parts::{FormFieldEvent, FormText, popup_frame, popup_under, pressed_at},
         write::send::did_not_work,
     },
@@ -35,7 +37,7 @@ pub(super) struct NewPinWindow {
     /// Where the press was that closed it, so that it doesn't open it again.
     closed_by: Option<Point<Pixels>>,
     refused: Option<Refusal>,
-    saving: Option<Task<()>>,
+    saving: bool,
     _typed: [Subscription; 2],
 }
 
@@ -68,7 +70,7 @@ impl NewPinWindow {
             open: false,
             closed_by: None,
             refused: None,
-            saving: None,
+            saving: false,
             _typed: typed,
         }
     }
@@ -112,7 +114,7 @@ impl NewPinWindow {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let (_, ready) = self.stands(cx);
-        if !ready || self.saving.is_some() {
+        if !ready || self.saving {
             return;
         }
         let [pin, _] = self.typed(cx);
@@ -120,27 +122,39 @@ impl NewPinWindow {
             number: self.number.clone(),
             pin,
         };
-        let store = self.frame.store().map(|store| store.read(cx));
-        let told = store.and_then(|store| store.whatsapp_ask::<call::WhatsAppChangePin>(with, cx));
-        let Some(told) = told else {
+        let Some(store) = self.frame.store().cloned() else {
             return;
         };
-        self.saving = Some(cx.spawn(async move |this, cx| {
-            let told = told.await;
-            this.update(cx, |this, cx| {
-                this.saving = None;
-                match told {
-                    // The notice about the number brings the new day.
-                    Ok(told) if told.done.is_some() => {
-                        this.close(cx);
-                    }
-                    Ok(told) => this.refused = told.refused.into_iter().next(),
-                    Err(_) => this.refused = Some(did_not_work()),
-                }
+        let asked = store.read(cx);
+        let Some(told) = asked.whatsapp_ask::<call::WhatsAppChangePin>(with, cx) else {
+            return;
+        };
+        self.saving = true;
+        let number = self.number.clone();
+        cx.spawn(async move |this, cx| {
+            let refused = match told.await {
+                // The notice about the number brings the new day.
+                Ok(told) if told.done.is_some() => None,
+                Ok(told) => told.refused.into_iter().next(),
+                Err(_) => Some(did_not_work()),
+            };
+            let why = refused.as_ref().map(|refused| refused.why.clone());
+            let open = this.update(cx, |this, cx| {
+                this.saving = false;
                 cx.notify();
-            })
-            .ok();
-        }));
+                let open = this.open;
+                match refused {
+                    None => _ = this.close(cx),
+                    Some(refused) => this.refused = open.then_some(refused),
+                }
+                open
+            });
+            if let (false, Some(why)) = (open.unwrap_or_default(), why) {
+                let words = about(&number, &why);
+                store.update(cx, |_, cx| cx.emit(StoreEvent::NotDone(words)));
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -157,7 +171,7 @@ impl NewPinWindow {
         };
         let save = Button::new("save-pin", "Save")
             .full()
-            .working(self.saving.is_some())
+            .working(self.saving)
             .disabled(!ready)
             .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
         let wrong = wrong.map(|wrong| div().text_meta().text_color(colors.bad).child(wrong));

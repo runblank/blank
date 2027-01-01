@@ -31,9 +31,15 @@ use super::{
 };
 use crate::{
     cloud_file::now_secs,
+    store::StoreEvent,
     whatsapp::{
         self, Frame, Somebody,
-        call::button::{CallButton, Whom},
+        call::{
+            button::{CallButton, Whom},
+            name,
+        },
+        frame::first_why,
+        leaving::about,
         parts::{Trouble, written_phone},
         payments::{
             order::{OrderNow, order_in},
@@ -906,7 +912,8 @@ impl OpenChat {
             .update(cx, |write, cx| write.answer(id.clone(), quoted, cx));
     }
 
-    /// Runs one function of WhatsApp and says what stood in its way.
+    /// Runs one function of WhatsApp and says what stood in its way. When another chat is open
+    /// by then, or none, the name of this one stands before it.
     pub(super) fn run<F: Function>(&mut self, with: &F::With, cx: &mut Context<Self>)
     where
         F::Gives: Send + 'static,
@@ -915,17 +922,28 @@ impl OpenChat {
             return;
         };
         let refused = send::run::<F>(store, with, cx);
+        let (store, who) = (store.clone(), self.who.clone());
+        let chat = self.chat.as_ref();
+        let whom = chat.map(|chat| name(&chat.person, chat.phone.as_deref()));
         cx.spawn(async move |this, cx| {
             let refused = refused.await;
-            this.update(cx, |this, cx| {
+            let why = first_why(&refused);
+            let here = this.update(cx, |this, cx| {
+                if this.who != who {
+                    return false;
+                }
                 if refused.is_empty() {
                     this.read(cx);
                 }
                 for refusal in refused {
                     this.say(refusal.why, ToastTone::Bad, cx);
                 }
-            })
-            .ok();
+                true
+            });
+            if let (false, Some(why)) = (here.unwrap_or_default(), why) {
+                let words = about(&whom.unwrap_or_default(), &why);
+                store.update(cx, |_, cx| cx.emit(StoreEvent::NotDone(words)));
+            }
         })
         .detach();
     }
