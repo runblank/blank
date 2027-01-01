@@ -10,7 +10,7 @@ use gpui::{
 
 use super::{
     TemplateForm,
-    button_kinds::{button_called, button_name, kind_choices},
+    button_kinds::{button_called, kind_choices},
 };
 use crate::whatsapp::parts::{Menu, MenuEvent, MenuLine, form_section};
 
@@ -41,12 +41,7 @@ impl TemplateForm {
                     .child(div().font_weight(FontWeight::MEDIUM).child(words));
                 rows.push(head.into_any_element());
             }
-            rows.push(
-                div()
-                    .pb(px(16.0))
-                    .child(button_name(*kind))
-                    .into_any_element(),
-            );
+            rows.push(self.button_row(place, *kind, window, cx).into_any_element());
         }
         let list = self.cell("Buttons", "buttons", cx).columns(4).optional();
         let add = self.add_button(window, cx);
@@ -103,7 +98,14 @@ impl TemplateForm {
         if let Some(first) = buttons.first().map(|button| button.kind.is_reply()) {
             buttons.sort_by_key(|button| button.kind.is_reply() != first);
         }
+        self.forget_button_fields();
         self.changed(cx);
+    }
+
+    /// A field belongs to a place, and another button may stand there now.
+    pub(super) fn forget_button_fields(&mut self) {
+        self.fields.retain(|at, _| !at.starts_with("buttons."));
+        self.picks.retain(|at, _| !at.starts_with("buttons."));
     }
 
     /// The open part of a menu. `taken` takes the key of what was chosen in it.

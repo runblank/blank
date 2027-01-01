@@ -4,6 +4,7 @@ mod about;
 mod asking;
 mod beside;
 mod button_kinds;
+mod button_row;
 mod buttons;
 mod fields;
 pub mod library;
