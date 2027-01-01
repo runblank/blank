@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
 use blank_ui::{icons, whatsapp::Formatted};
-use blank_whatsapp::{AskedFor, Content, FileRef, Header, ListSection};
+use blank_whatsapp::{AskedFor, Card, Contact, Content, FileRef, Header, ListSection};
 use gpui::{
     AnyElement, App, FontWeight, ImageSource, InteractiveText, SharedString, Window, div,
     prelude::*, px,
@@ -12,7 +12,7 @@ use gpui::{
 
 use super::{
     map::place,
-    pieces::{PICTURE_WIDTH, button_line, file, footer, picture, quote, video},
+    pieces::{PICTURE_WIDTH, button_line, contact, file, footer, link_line, picture, quote, video},
     voice::Voice,
 };
 use crate::whatsapp::parts::amount::file_size;
@@ -22,6 +22,8 @@ use crate::whatsapp::parts::amount::file_size;
 pub enum Pressed {
     /// Open this file.
     Open(FileRef),
+    /// Write to this contact.
+    WriteTo(Contact),
     /// Play this voice message, or stop it while it plays.
     Play(FileRef),
 }
@@ -155,6 +157,11 @@ pub fn said(content: &Content, around: &Around, cx: &App) -> Vec<AnyElement> {
                 pieces.push(words(text, cx));
             }
         }
+        Content::Cards { text, cards } => {
+            pieces.push(words(text, cx));
+            pieces.push(slides(cards, around, cx));
+        }
+        Content::Contact(person) => pieces.extend(somebody(person, around, cx)),
         Content::Deleted => pieces.push(instead("They deleted this message.", cx)),
         Content::Unsupported => pieces.push(instead(
             "Blank can't show this kind of message. Open it on your phone.",
@@ -256,4 +263,48 @@ fn top(pieces: &mut Vec<AnyElement>, header: &Header, around: &Around, cx: &App)
         Header::Document { file: Some(file) } => pieces.push(document(file, around, cx)),
         _ => {}
     }
+}
+
+/// A contact. Somebody the customer sent can be written to.
+fn somebody(person: &Contact, around: &Around, cx: &App) -> Vec<AnyElement> {
+    let (name, phone) = (person.name.clone().into(), person.phone.clone().into());
+    let mut pieces = vec![contact(name, phone, around.mine, cx).into_any_element()];
+    if !around.mine {
+        let (person, pressed) = (person.clone(), around.pressed.clone());
+        pieces.push(
+            link_line("write-to-them", "Write to them", cx)
+                .on_click(move |_, window, cx| {
+                    pressed(Pressed::WriteTo(person.clone()), window, cx);
+                })
+                .into_any_element(),
+        );
+    }
+    pieces
+}
+
+/// Cards side by side, each a small picture with its text.
+fn slides(cards: &[Card], around: &Around, cx: &App) -> AnyElement {
+    let soft = cx.theme().colors.soft;
+    div()
+        .flex()
+        .gap(px(8.0))
+        .mt(px(7.0))
+        .mb(px(3.0))
+        .children(cards.iter().map(|card| {
+            let source = card.file.as_ref().and_then(|file| (around.picture)(file));
+            div()
+                .flex_none()
+                .w(px(124.0))
+                .child(picture(source, 124.0, 84.0, cx).mb(px(3.0)))
+                .when(!card.text.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .text_size(px(12.0))
+                            .line_height(px(16.0))
+                            .text_color(soft)
+                            .child(SharedString::from(card.text.clone())),
+                    )
+                })
+        }))
+        .into_any_element()
 }

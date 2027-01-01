@@ -4,7 +4,8 @@
 use blank_theme::ActiveTheme;
 use blank_ui::icons;
 use gpui::{
-    App, Div, FontWeight, ImageSource, ObjectFit, SharedString, div, img, prelude::*, px, rgb, svg,
+    App, Div, FontWeight, ImageSource, ObjectFit, SharedString, Stateful, div, img, prelude::*, px,
+    rgb, svg,
 };
 
 /// How wide a picture, a video or a place stands in a bubble.
@@ -159,5 +160,38 @@ pub fn footer(words: SharedString, cx: &App) -> Div {
         .text_size(px(11.0))
         .line_height(px(14.0))
         .text_color(cx.theme().colors.soft)
+        .child(words)
+}
+
+/// Somebody's contact: the first letters of their name, the name and the phone number.
+pub fn contact(name: SharedString, phone: SharedString, mine: bool, cx: &App) -> Div {
+    let sign = sign(mine, cx)
+        .rounded_full()
+        .text_size(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(first_letters(&name));
+    two_lines(sign, name, phone, cx)
+}
+
+/// The first letters of the first two words of a name.
+pub fn first_letters(name: &str) -> String {
+    name.split_whitespace()
+        .take(2)
+        .filter_map(|word| word.chars().next())
+        .collect()
+}
+
+/// Blue words that do something, under a line.
+pub fn link_line(id: &'static str, words: &'static str, cx: &App) -> Stateful<Div> {
+    let colors = cx.theme().colors;
+    div()
+        .id(id)
+        .mt(px(6.0))
+        .pt(px(6.0))
+        .border_t_1()
+        .border_color(colors.edge)
+        .text_color(colors.wait)
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
         .child(words)
 }
