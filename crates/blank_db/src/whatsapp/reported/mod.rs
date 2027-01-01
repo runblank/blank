@@ -1,6 +1,7 @@
 //! What Meta reports about chats, worked off many at a time. Meta tells it late, twice and in
 //! any order, so all of it can be taken in again and is the same in the end.
 
+mod calls;
 mod join;
 mod messages;
 mod news;
@@ -10,6 +11,7 @@ mod statuses;
 use anyhow::Context;
 use sqlx::{AssertSqlSafe, PgConnection};
 
+pub use calls::WhatsAppCalled;
 pub use people::WhatsAppContact;
 pub use statuses::WhatsAppStatus;
 
@@ -151,13 +153,46 @@ async fn take(conn: &mut PgConnection, report: &WhatsAppReport) -> anyhow::Resul
     }
 }
 
-/// The chat a report is about, with what Meta says of the person in it. Gives nothing for a
-/// group Blank doesn't know.
+/// The chat a report is about, with what Meta says of the person in it and of the ad that
+/// brought them here. Gives nothing for a group Blank doesn't know.
 async fn chat(
     conn: &mut PgConnection,
     report: &WhatsAppReport,
 ) -> anyhow::Result<Option<WhatsAppChat>> {
     let who = &report.who;
+    let Some(before) = chat_with(&mut *conn, who).await? else {
+        return Ok(None);
+    };
+    if who.is_group || who.from_ad_at <= before.from_ad_at {
+        return Ok(Some(before));
+    }
+    let chat = WhatsAppChat {
+        from_ad: who.from_ad.clone(),
+        ad: who.ad.clone(),
+        from_ad_at: who.from_ad_at,
+        ..before.clone()
+    };
+    if let Some(picture) = &report.ad_picture {
+        sqlx::query(
+            "INSERT INTO blank_core.whatsapp_files AS f (chat, at_meta) VALUES ($1, $2) \
+             ON CONFLICT (chat) DO UPDATE SET at_meta = excluded.at_meta, tries = 0",
+        )
+        .bind(&chat.id)
+        .bind(picture)
+        .execute(&mut *conn)
+        .await
+        .context("keep that the picture of an ad has to be fetched")?;
+    }
+    change(&mut *conn, &before, &chat).await?;
+    Ok(Some(chat))
+}
+
+/// The chat with somebody, with what Meta says of them. Gives nothing for a group Blank
+/// doesn't know.
+async fn chat_with(
+    conn: &mut PgConnection,
+    who: &WhatsAppChat,
+) -> anyhow::Result<Option<WhatsAppChat>> {
     if who.is_group {
         let sql = format!(
             "SELECT {} FROM whatsapp.chats t \
@@ -185,22 +220,6 @@ async fn chat(
     let mut chat = before.clone();
     if let Some(name) = people::in_phone_book(&mut *conn, &chat).await? {
         chat.person = name;
-    }
-    if who.from_ad_at > before.from_ad_at {
-        chat.from_ad = who.from_ad.clone();
-        chat.ad = who.ad.clone();
-        chat.from_ad_at = who.from_ad_at;
-        if let Some(picture) = &report.ad_picture {
-            sqlx::query(
-                "INSERT INTO blank_core.whatsapp_files AS f (chat, at_meta) VALUES ($1, $2) \
-                 ON CONFLICT (chat) DO UPDATE SET at_meta = excluded.at_meta, tries = 0",
-            )
-            .bind(&chat.id)
-            .bind(picture)
-            .execute(&mut *conn)
-            .await
-            .context("keep that the picture of an ad has to be fetched")?;
-        }
     }
     change(&mut *conn, &before, &chat).await?;
     Ok(Some(chat))

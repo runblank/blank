@@ -78,15 +78,16 @@ pub use whatsapp::today::{WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting};
 pub use whatsapp::{
     Stored, StoredObject, WhatsAppAccount, WhatsAppAudience, WhatsAppAudienceOf,
     WhatsAppAudiencePage, WhatsAppAudiencePerson, WhatsAppBeside, WhatsAppBy, WhatsAppCall,
-    WhatsAppCalls, WhatsAppCampaign, WhatsAppCampaignCounted, WhatsAppCampaignPerson,
-    WhatsAppCampaigns, WhatsAppChat, WhatsAppChatLine, WhatsAppChats, WhatsAppContact,
-    WhatsAppCounts, WhatsAppEvent, WhatsAppFile, WhatsAppFind, WhatsAppFirst, WhatsAppFlow,
-    WhatsAppFlowAnswer, WhatsAppGroup, WhatsAppHome, WhatsAppInGroup, WhatsAppLine, WhatsAppLines,
-    WhatsAppLink, WhatsAppLinks, WhatsAppList, WhatsAppListed, WhatsAppMember, WhatsAppMessage,
-    WhatsAppMoved, WhatsAppNotAllowed, WhatsAppNumber, WhatsAppPart, WhatsAppPayment,
-    WhatsAppPaymentAccount, WhatsAppPerson, WhatsAppPhoneList, WhatsAppPlace, WhatsAppProduct,
-    WhatsAppReport, WhatsAppReported, WhatsAppRow, WhatsAppStatus, WhatsAppTaken, WhatsAppTemplate,
-    WhatsAppTemplateAtMeta, WhatsAppTemplateDay, WhatsAppTemplateGroup, WhatsAppWith,
+    WhatsAppCalled, WhatsAppCalls, WhatsAppCampaign, WhatsAppCampaignCounted,
+    WhatsAppCampaignPerson, WhatsAppCampaigns, WhatsAppChat, WhatsAppChatLine, WhatsAppChats,
+    WhatsAppContact, WhatsAppCounts, WhatsAppEvent, WhatsAppFile, WhatsAppFind, WhatsAppFirst,
+    WhatsAppFlow, WhatsAppFlowAnswer, WhatsAppGroup, WhatsAppHome, WhatsAppInGroup, WhatsAppLine,
+    WhatsAppLines, WhatsAppLink, WhatsAppLinks, WhatsAppList, WhatsAppListed, WhatsAppMember,
+    WhatsAppMessage, WhatsAppMoved, WhatsAppNotAllowed, WhatsAppNumber, WhatsAppPart,
+    WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppPerson, WhatsAppPhoneList, WhatsAppPlace,
+    WhatsAppProduct, WhatsAppReport, WhatsAppReported, WhatsAppRow, WhatsAppStatus, WhatsAppTaken,
+    WhatsAppTemplate, WhatsAppTemplateAtMeta, WhatsAppTemplateDay, WhatsAppTemplateGroup,
+    WhatsAppWith,
 };
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 
