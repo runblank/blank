@@ -8,6 +8,7 @@
 
 pub mod business;
 pub mod chats;
+pub mod templates;
 
 use crate::{Refusal, rules::text::thousands};
 

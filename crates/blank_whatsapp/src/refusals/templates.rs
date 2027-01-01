@@ -1,0 +1,87 @@
+//! Why a template can't be sent, edited or deleted now.
+
+use crate::{Clock, Refusal, rules::text::thousands};
+
+const BECAUSE: &str = "because people reported it or didn't read it";
+
+pub fn paused(at: i64, again_at: i64, clock: &Clock) -> Refusal {
+    let (at, again) = (clock.date_and_time(at), clock.date_and_time(again_at));
+    Refusal::new(format!(
+        "Meta paused this template on {at} {BECAUSE}. You can send it again on {again}."
+    ))
+    .next("another active template, or wait")
+}
+
+pub fn disabled(at: i64, clock: &Clock) -> Refusal {
+    let at = clock.date(at);
+    Refusal::new(format!(
+        "Meta disabled this template on {at} after pausing it twice. You can't send, edit or \
+         delete it. To use it again, duplicate it and change the message."
+    ))
+    .next("change_template with duplicate")
+}
+
+/// Somebody archived it, or Meta did because nobody used it for a year.
+pub fn archived(at: i64, by_meta: bool, deleted_on: i64, clock: &Clock) -> Refusal {
+    let (at, gone) = (clock.date(at), clock.date(deleted_on));
+    let what = match by_meta {
+        true => {
+            format!("Meta archived this template on {at} because nobody used it for 12 months.")
+        }
+        false => format!("You archived this template on {at}."),
+    };
+    Refusal::new(format!(
+        "{what} It will be deleted on {gone} unless you unarchive it."
+    ))
+    .next("change_template with unarchive")
+}
+
+/// Meta allows one edit in 24 hours.
+pub fn edited(at: i64, again_at: i64, clock: &Clock) -> Refusal {
+    let (at, again) = (clock.date_and_time(at), clock.date_and_time(again_at));
+    Refusal::new(format!(
+        "You edited this template on {at}. Meta allows one edit every 24 hours, so you can edit \
+         it again on {again}."
+    ))
+    .next("change_template with duplicate")
+}
+
+/// All the edits of 30 days are used up.
+pub fn edits_used_up(again_at: i64, clock: &Clock) -> Refusal {
+    let again = clock.date(again_at);
+    Refusal::new(format!(
+        "Meta allows 10 edits in 30 days, and you've used them all. You can edit this template \
+         again on {again}."
+    ))
+    .next("change_template with duplicate")
+}
+
+/// The business has all the templates Meta allows before it is verified.
+pub fn all_used(most: u64) -> Refusal {
+    let most = thousands(most);
+    Refusal::new(format!(
+        "You've reached the limit of {most} templates. Meta raises it to 6,000 once it has \
+         verified your business."
+    ))
+    .next("delete_template for one nobody uses")
+}
+
+/// A campaign that hasn't gone out yet sends this template.
+pub fn in_use(campaign: &str) -> Refusal {
+    Refusal::new(format!("{campaign} is scheduled with this template."))
+        .next("change or stop that campaign first")
+}
+
+/// Meta compares only templates that were sent often enough.
+pub fn too_few_sent(name: &str, sent: u64, from: i64, to: i64, clock: &Clock) -> Refusal {
+    let (from, to) = (clock.date(from), clock.date(to));
+    let times = match sent {
+        1 => "1 time".to_string(),
+        sent => format!("{} times", thousands(sent)),
+    };
+    Refusal::new(format!(
+        "{name} was sent {times} from {from} to {to}. Meta only compares templates sent 1,000 \
+         times or more."
+    ))
+    .next("read both rows in whatsapp.templates")
+}
