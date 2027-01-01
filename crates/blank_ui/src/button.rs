@@ -67,6 +67,7 @@ pub struct Button {
     soft: bool,
     red: bool,
     on: bool,
+    waiting: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -89,6 +90,7 @@ impl Button {
             soft: false,
             red: false,
             on: false,
+            waiting: false,
             on_click: None,
         }
     }
@@ -134,6 +136,12 @@ impl Button {
     /// Marks a plain button whose action is on, until it is pressed again.
     pub fn on(mut self, on: bool) -> Self {
         self.on = on;
+        self
+    }
+
+    /// Writes the words bolder and in blue, for a plain button behind which somebody waits.
+    pub fn waiting(mut self) -> Self {
+        self.waiting = true;
         self
     }
 
@@ -230,6 +238,7 @@ impl RenderOnce for Button {
             soft,
             red,
             on,
+            waiting,
             on_click,
         } = self;
 
@@ -346,6 +355,7 @@ impl RenderOnce for Button {
         let text_color = match (disabled, red, soft) {
             (false, true, _) => colors.bad,
             (false, false, true) => colors.soft,
+            (false, ..) if waiting => colors.main,
             _ => text_color,
         };
 
@@ -373,6 +383,7 @@ impl RenderOnce for Button {
             })
             .when(!large, |this| this.text_button())
             .when(small, |this| this.text_size(px(12.0)))
+            .when(waiting, |this| this.font_weight(FontWeight::SEMIBOLD))
             .text_color(text_color)
             .whitespace_nowrap()
             .when(!disabled && !working, |this| {
