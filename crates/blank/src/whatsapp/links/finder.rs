@@ -15,9 +15,10 @@ use crate::whatsapp::{
     },
 };
 
-/// The width of the search field, alone and beside a side panel.
+/// The width of the search field, alone and beside a side panel, where it leaves the filters
+/// room on its line.
 const FIND_WIDTH: f32 = 252.0;
-const FIND_WIDTH_BESIDE: f32 = 204.0;
+const FIND_WIDTH_BESIDE: f32 = 160.0;
 
 /// What a list can be searched and filtered by.
 pub struct Finding {
