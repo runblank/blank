@@ -1,6 +1,6 @@
 //! What was written in a chat, with the calls in between.
 
-use blank_whatsapp::{Content, Reaction};
+use blank_whatsapp::{Content, Money, OrderState, Reaction};
 use serde::{Deserialize, Serialize};
 
 use super::{Call, PaymentState};
@@ -139,6 +139,35 @@ pub struct PaymentNow {
     pub with: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// How far the order is. Missing as long as the customer was told nothing about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<OrderState>,
+    /// The money that goes back, or went back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refund: Option<RefundNow>,
+    /// It goes to a UPI ID. Meta tells nothing of such a payment, and it is given back in the
+    /// owner's own UPI app.
+    #[serde(default)]
+    pub by_upi: bool,
+}
+
+/// How a refund stands now.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefundNow {
+    pub amount: Money,
+    pub state: RefundState,
+    /// It goes at once, and not within days.
+    pub instant: bool,
+    pub at: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefundState {
+    OnItsWay,
+    Refunded,
+    /// The money didn't go back, so it can be tried again.
+    Failed,
 }
 
 /// Why messages didn't arrive.

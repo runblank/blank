@@ -47,6 +47,7 @@ mod news;
 mod offers;
 pub(crate) mod outbox;
 mod parts;
+mod payments;
 mod photo;
 mod prices;
 mod profile;

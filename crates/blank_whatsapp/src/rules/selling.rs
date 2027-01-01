@@ -230,6 +230,12 @@ impl OrderState {
         }
     }
 
+    /// The state with this name, however its letters are written.
+    pub fn of(name: &str) -> Option<OrderState> {
+        let mut all = OrderState::ALL.into_iter();
+        all.find(|state| state.name().eq_ignore_ascii_case(name))
+    }
+
     /// Nothing comes after it.
     pub fn is_final(self) -> bool {
         matches!(self, OrderState::Completed | OrderState::Canceled)

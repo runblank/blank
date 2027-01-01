@@ -4,8 +4,7 @@ use std::collections::HashMap;
 
 use blank_db::{
     Database, WhatsAppBy, WhatsAppCall, WhatsAppChat, WhatsAppChatLine, WhatsAppLine,
-    WhatsAppMessage, WhatsAppNumber, WhatsAppPayment, WhatsAppPlace, WhatsAppRecord,
-    WhatsAppRecordValue,
+    WhatsAppMessage, WhatsAppNumber, WhatsAppPlace, WhatsAppRecord, WhatsAppRecordValue,
 };
 use blank_protocol::{
     Failure,
@@ -233,15 +232,12 @@ pub(in crate::whatsapp) async fn messages(
     let asks: Vec<String> = asks.collect();
     let payments = match asks.is_empty() {
         true => Vec::new(),
-        false => db
-            .whatsapp_payments_of(&asked.chat, asks)
-            .await
-            .map_err(failed)?,
+        false => selling::payments_of(db, &asked.chat, asks).await?,
     };
     let lines = part.lines.into_iter().map(|line| match line {
         WhatsAppLine::Message(message) => {
-            let asks = |payment: &&WhatsAppPayment| payment.message.as_ref() == Some(&message.id);
-            let payment = payments.iter().find(asks).map(payment_now);
+            let asks = |(of, _): &&(String, PaymentNow)| *of == message.id;
+            let payment = payments.iter().find(asks).map(|(_, now)| now.clone());
             Line::Message(Box::new(Message {
                 payment,
                 ..written(*message, &part.answered)
@@ -254,15 +250,6 @@ pub(in crate::whatsapp) async fn messages(
         more_before: part.more_before,
         more_after: part.more_after,
     })
-}
-
-fn payment_now(payment: &WhatsAppPayment) -> PaymentNow {
-    PaymentNow {
-        state: selling::state(&payment.state),
-        at: payment.state_at,
-        with: payment.paid_with.clone(),
-        why: payment.why.clone(),
-    }
 }
 
 fn in_chat(call: WhatsAppCall, chat: Option<&WhatsAppChat>) -> Call {

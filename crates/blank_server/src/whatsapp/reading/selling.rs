@@ -8,14 +8,16 @@ use blank_protocol::{
     Failure,
     whatsapp::{
         BusinessDetails, CatalogFrom, CatalogNumber, CatalogSetup, ListOf, Listed, PaymentAccount,
-        PaymentAccounts, PaymentLine, PaymentState, ProductColumns, ProductLine, ProductState,
+        PaymentAccounts, PaymentLine, PaymentNow, PaymentState, ProductColumns, ProductLine,
+        ProductState, RefundNow, RefundState,
     },
 };
-use blank_whatsapp::Money;
+use blank_whatsapp::{BY_UPI, Money, OrderState};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::{failed, file_at, filled, find, list_called, listed, whole};
+use crate::whatsapp::payments::{RefundStands, Refunds};
 
 /// A part of the products of the catalog.
 pub(in crate::whatsapp) async fn products(
@@ -119,7 +121,58 @@ pub(in crate::whatsapp) async fn payments(
     }))
 }
 
-pub(super) fn state(state: &str) -> PaymentState {
+/// How the payments stand that these messages ask for, each with its message.
+pub(super) async fn payments_of(
+    db: &Database,
+    chat: &str,
+    messages: Vec<String>,
+) -> Result<Vec<(String, PaymentNow)>, Failure> {
+    let payments = db.whatsapp_payments_of(chat, messages).await;
+    let payments = payments.map_err(failed)?;
+    if payments.is_empty() {
+        return Ok(Vec::new());
+    }
+    let accounts = db.whatsapp_payment_accounts().await.map_err(failed)?;
+    let by_upi = |through: &Option<String>| {
+        let mut accounts = accounts.iter().map(|(account, _)| account);
+        accounts.any(|account| account.through == BY_UPI && Some(&account.name) == through.as_ref())
+    };
+    let now = payments.into_iter().filter_map(|payment| {
+        let now = PaymentNow {
+            by_upi: by_upi(&payment.through),
+            ..payment_now(&payment)
+        };
+        Some((payment.message?, now))
+    });
+    Ok(now.collect())
+}
+
+fn payment_now(payment: &WhatsAppPayment) -> PaymentNow {
+    let refund = Refunds::of(payment).last().map(|refund| RefundNow {
+        amount: Money {
+            amount: refund.amount,
+            currency: payment.currency.clone(),
+        },
+        state: match refund.state {
+            RefundStands::OnItsWay => RefundState::OnItsWay,
+            RefundStands::Refunded => RefundState::Refunded,
+            RefundStands::Failed => RefundState::Failed,
+        },
+        instant: refund.instant,
+        at: refund.at,
+    });
+    PaymentNow {
+        state: state(&payment.state),
+        at: payment.state_at,
+        with: payment.paid_with.clone(),
+        why: payment.why.clone(),
+        step: OrderState::of(&payment.step),
+        refund,
+        by_upi: false,
+    }
+}
+
+fn state(state: &str) -> PaymentState {
     match state {
         "paid" => PaymentState::Paid,
         "failed" => PaymentState::Failed,
