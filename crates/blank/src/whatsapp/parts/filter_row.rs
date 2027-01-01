@@ -116,6 +116,12 @@ impl FilterRow {
         cx.notify();
     }
 
+    /// Sets every filter at once without telling the owner, such as to what was chosen before.
+    pub fn set_all(&mut self, picked: Vec<(SharedString, Picked)>, cx: &mut Context<Self>) {
+        self.picked = picked;
+        cx.notify();
+    }
+
     /// Clears every filter and tells the owner.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.picked.clear();
