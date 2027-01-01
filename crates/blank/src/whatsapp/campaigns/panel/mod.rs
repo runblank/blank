@@ -1,6 +1,7 @@
 //! One campaign beside the list: how it went, whom it did not reach, and its message.
 
 pub mod chosen;
+mod chosen_actions;
 mod figures;
 mod reasons;
 mod stands;
@@ -16,6 +17,7 @@ use gpui::{
     prelude::*, px,
 };
 
+use self::chosen_actions::More;
 use super::rows::state_mark;
 use crate::whatsapp::{
     Frame, Place, PlaceView,
@@ -41,8 +43,10 @@ pub struct CampaignPanel {
     /// Something changed while the campaign was being read, so it has to be read again.
     stale: bool,
     around: Vec<Task<()>>,
-    /// The rest is being sent.
+    /// The rest is being sent, or something else is done with it.
     sending: Option<Task<()>>,
+    /// What is under the dots of a campaign where Meta chooses who gets it.
+    more: Option<More>,
     _pictured: Subscription,
 }
 
@@ -68,6 +72,7 @@ impl CampaignPanel {
             stale: false,
             around: Vec::new(),
             sending: None,
+            more: None,
             _pictured: pictured,
         };
         this.read(cx);
@@ -167,6 +172,10 @@ impl CampaignPanel {
 }
 
 impl PlaceView for CampaignPanel {
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        self.close_more(cx)
+    }
+
     fn turn(&mut self, place: &Place, cx: &mut Context<Self>) -> bool {
         let Place::Campaign { campaign } = place else {
             return false;
@@ -174,6 +183,7 @@ impl PlaceView for CampaignPanel {
         if self.campaign != *campaign {
             self.campaign = campaign.clone();
             (self.refused, self.sending) = (None, None);
+            self.close_more(cx);
             self.read(cx);
         }
         true
@@ -197,9 +207,10 @@ impl PlaceView for CampaignPanel {
 }
 
 impl Render for CampaignPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = self.frame.clone();
         let close = move |_: &mut Window, cx: &mut App| frame.close_side(cx);
+        let actions = self.chosen_actions(window, cx);
         let Some(shown) = &self.shown else {
             return SidePanel::new(self.campaign.clone(), close);
         };
@@ -221,7 +232,9 @@ impl Render for CampaignPanel {
         if let Some(why) = &self.refused {
             panel = panel.notice(Notice::new(why.clone()));
         }
-        panel
+        actions
+            .into_iter()
+            .fold(panel, SidePanel::action)
             .children(figures)
             .children(self.reasons(&shown.campaign, cx))
             .child(self.phone(shown, cx))

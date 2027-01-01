@@ -9,7 +9,6 @@ use super::{CampaignPanel, Shown};
 use crate::whatsapp::{
     CampaignStart, Place, TemplateKey, TemplateStart,
     parts::{Notice, NoticeSign, SidePanel, Trouble, When, amount::count},
-    write::send::run,
 };
 
 /// What Meta answers when it has paused the template of a message.
@@ -95,24 +94,8 @@ impl CampaignPanel {
             .disabled(!can)
             .working(self.sending.is_some())
             .on_click(cx.listener(|this, _, _, cx| {
-                let Some(store) = this.frame.store() else {
-                    return;
-                };
-                let rest = SendRest {
-                    campaign: this.campaign.clone(),
-                };
-                let sent = run::<SendRest>(store, &rest, cx);
-                this.refused = None;
-                this.sending = Some(cx.spawn(async move |this, cx| {
-                    let refused = sent.await.into_iter().next();
-                    this.update(cx, |this, cx| {
-                        this.sending = None;
-                        this.refused = refused.map(|refusal| refusal.why.into());
-                        cx.notify();
-                    })
-                    .ok();
-                }));
-                cx.notify();
+                let campaign = this.campaign.clone();
+                this.ask::<SendRest>(&SendRest { campaign }, cx);
             }))
     }
 }
