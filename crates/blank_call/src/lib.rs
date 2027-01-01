@@ -2,6 +2,7 @@
 //! Meta. They never go through the workspace's server, which only passes on how each side can
 //! be reached.
 
+pub mod incoming;
 mod player;
 mod speaker;
 mod tone;
