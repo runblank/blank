@@ -5,11 +5,14 @@ use std::collections::HashMap;
 use std::mem::discriminant;
 use std::rc::Rc;
 
-use gpui::{AnyView, App, Context, Entity, EventEmitter, FocusHandle, SharedString, Window};
+use blank_protocol::whatsapp::{Standing, WhatsAppNews};
+use gpui::{
+    AnyView, App, Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription, Window,
+};
 
 use super::frame::AnyPlace;
 use super::{Frame, Kind, Place, PlaceView, Tab, open::view_of};
-use crate::store::Store;
+use crate::store::{Store, StoreEvent};
 
 /// What WhatsApp asks of the window around it.
 #[derive(Clone, PartialEq, Eq)]
@@ -46,6 +49,10 @@ impl Opened {
 /// WhatsApp in a window.
 pub struct WhatsAppView {
     store: Option<Entity<Store>>,
+    /// Hears when something in WhatsApp changed, and how it stands.
+    _heard: Vec<Subscription>,
+    /// How WhatsApp stands, as the title row shows it.
+    pub(super) standing: Option<Standing>,
     /// The tab that shows under everything else.
     pub(super) tab: Option<Opened>,
     /// The other tabs opened before. They keep what was looked for and how far it was read.
@@ -65,6 +72,8 @@ impl WhatsAppView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             store: None,
+            _heard: Vec::new(),
+            standing: None,
             tab: None,
             resting: HashMap::new(),
             trail: Vec::new(),
@@ -76,12 +85,70 @@ impl WhatsAppView {
 
     /// Hands the view the workspace's store and forgets what it showed of another one.
     pub fn set_store(&mut self, store: Option<Entity<Store>>, cx: &mut Context<Self>) {
+        self._heard = store
+            .iter()
+            .flat_map(|store| Self::hear(store, cx))
+            .collect();
+        self.standing = store
+            .as_ref()
+            .and_then(|store| store.read(cx).whatsapp().cloned());
         self.store = store;
         self.tab = None;
         self.resting.clear();
         self.trail.clear();
         self.dialog = None;
         cx.notify();
+    }
+
+    /// Hears from the store what changed in WhatsApp.
+    fn hear(store: &Entity<Store>, cx: &mut Context<Self>) -> [Subscription; 2] {
+        [
+            cx.subscribe(store, |this, _, event: &StoreEvent, cx| {
+                if let StoreEvent::WhatsApp(news) = event {
+                    this.heard(news, cx);
+                }
+            }),
+            cx.observe(store, |this, store, cx| {
+                let standing = store.read(cx).whatsapp();
+                if this.standing.as_ref() != standing {
+                    this.standing = standing.cloned();
+                    this.meet_standing(cx);
+                    cx.notify();
+                }
+            }),
+        ]
+    }
+
+    /// Tells every open place what changed, so that it reads that again.
+    fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        let open = self.trail.iter().chain(&self.tab);
+        for open in open.chain(self.resting.values()) {
+            open.view.heard(news, cx);
+            if let Some((_, side)) = &open.side {
+                side.heard(news, cx);
+            }
+        }
+        if let Some((_, dialog)) = &self.dialog {
+            dialog.heard(news, cx);
+        }
+    }
+
+    /// Whether no number is connected, which leaves only connecting one.
+    fn has_no_number(&self) -> bool {
+        self.standing
+            .as_ref()
+            .is_some_and(|standing| standing.numbers.is_empty())
+    }
+
+    /// Shows how to connect a number in place of the tabs when there is none.
+    fn meet_standing(&mut self, cx: &mut Context<Self>) {
+        if self.has_no_number() && self.tab.is_some() {
+            self.tab = None;
+            self.resting.clear();
+            if self.trail.is_empty() {
+                self.open(Place::Connect { again: None }, cx);
+            }
+        }
     }
 
     fn make(&self, place: &Place, cx: &mut Context<Self>) -> Rc<dyn AnyPlace> {
@@ -114,6 +181,10 @@ impl WhatsAppView {
 
     /// Opens a place as its kind asks for.
     pub fn open(&mut self, place: Place, cx: &mut Context<Self>) {
+        let place = match place.kind() {
+            Kind::Tab(_) if self.has_no_number() => Place::Connect { again: None },
+            _ => place,
+        };
         match place.kind() {
             Kind::Tab(tab) => {
                 self.trail.clear();

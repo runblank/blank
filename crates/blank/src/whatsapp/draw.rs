@@ -5,12 +5,16 @@ use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
 use blank_ui::{BackLink, TextStyles, icons, sizes};
-use gpui::{App, Context, Div, IntoElement, Render, RenderOnce, Window, div, prelude::*, px, svg};
+use gpui::{
+    App, Context, Div, FontWeight, IntoElement, Render, RenderOnce, Window, div, prelude::*, px,
+    svg,
+};
 
 use super::frame::AnyPlace;
 use super::logo::logo;
 use super::view::Opened;
 use super::{Kind, Place, Tab, WhatsAppView};
+use crate::list_choices::grouped;
 
 /// The height of the title row, and of the top of a page.
 const TOP_HEIGHT: f32 = 56.0;
@@ -57,6 +61,35 @@ pub(super) fn back_arrow(cx: &mut Context<WhatsAppView>) -> impl IntoElement {
 }
 
 impl WhatsAppView {
+    /// The tabs there are. Calls need a number that is only in Blank, and the catalog has to
+    /// be set up.
+    fn tabs(&self) -> impl Iterator<Item = Tab> + use<> {
+        let standing = self.standing.as_ref();
+        let calls = standing.is_none_or(|now| now.numbers.iter().any(|one| !one.on_phone));
+        let catalog = standing.is_none_or(|now| now.counts.products.is_some());
+        Tab::ALL.into_iter().filter(move |tab| match tab {
+            Tab::Calls => calls,
+            Tab::Catalog => catalog,
+            _ => true,
+        })
+    }
+
+    /// The count after the name of a tab, and whether it waits for somebody.
+    fn tab_count(&self, tab: Tab) -> Option<(u64, bool)> {
+        let counts = &self.standing.as_ref()?.counts;
+        let (count, waits) = match tab {
+            Tab::Chats => (counts.not_answered, true),
+            Tab::Calls => (counts.missed, true),
+            Tab::Templates => (counts.templates, false),
+            Tab::Flows => (counts.flows, false),
+            Tab::Campaigns => (counts.campaigns, false),
+            Tab::Links => (counts.links + counts.signup_links_on, false),
+            Tab::Catalog => (counts.products?, false),
+            Tab::Insights => return None,
+        };
+        (count > 0 || !waits).then_some((count, waits))
+    }
+
     /// One tab of the title row, with a line under the one that shows.
     fn tab_button(&self, tab: Tab, shown: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
@@ -64,6 +97,7 @@ impl WhatsAppView {
             .id(("whatsapp-tab", tab as usize))
             .flex()
             .flex_none()
+            .gap(px(5.5))
             .pb(px(3.0))
             .border_b(px(1.5))
             .border_color(if shown {
@@ -78,14 +112,26 @@ impl WhatsAppView {
             .hover(move |style| style.text_color(colors.ink))
             .on_click(cx.listener(move |this, _, _, cx| this.open(tab.place(), cx)))
             .child(tab.name())
+            .when_some(self.tab_count(tab), |this, (count, waits)| {
+                this.child(
+                    div()
+                        .text_color(if waits { colors.wait } else { colors.soft })
+                        .font_weight(if waits {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .child(grouped(count)),
+                )
+            })
     }
 
     /// The title row: WhatsApp's name, its tabs, and the button of the tab that shows.
     fn title_row(&self, open: &Opened, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let shown = open.place.kind();
-        let tabs: Vec<_> = Tab::ALL
-            .into_iter()
+        let tabs: Vec<_> = self
+            .tabs()
             .map(|tab| {
                 self.tab_button(tab, shown == Kind::Tab(tab), cx)
                     .into_any_element()
