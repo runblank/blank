@@ -112,6 +112,20 @@ kept! {
     }
 }
 
+kept! {
+    "whatsapp.template_groups",
+    "name = {}",
+    "name note !edited_at meta_id",
+    /// A group of templates whose results are read together.
+    #[derive(Debug)]
+    pub struct WhatsAppTemplateGroup {
+        pub name: String,
+        pub note: String,
+        pub edited_at: i64,
+        pub meta_id: Option<String>,
+    }
+}
+
 impl Database {
     /// The days of one template from one day to another, both included and written as
     /// `YYYY-MM-DD`, the oldest first. A day without messages is left out.
@@ -169,6 +183,47 @@ impl Database {
                     .fetch_all(&mut *conn)
                     .await
                     .context("count why messages of a template failed")
+            })
+            .await
+        })
+    }
+
+    /// Every group of templates, the last edited first, with its templates.
+    pub fn whatsapp_template_groups(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<Vec<(WhatsAppTemplateGroup, Vec<WhatsAppTemplate>)>>>
+    + Send
+    + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.template_groups t ORDER BY t.edited_at DESC, t.name",
+                    select("t", WhatsAppTemplateGroup::COLUMNS)
+                );
+                let groups: Vec<WhatsAppTemplateGroup> = sqlx::query_as(AssertSqlSafe(sql))
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("read the groups of templates")?;
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.templates t WHERE t.group_name IS NOT NULL \
+                      ORDER BY t.delivered DESC, t.name, t.language",
+                    select("t", WhatsAppTemplate::COLUMNS)
+                );
+                let mut templates: Vec<WhatsAppTemplate> = sqlx::query_as(AssertSqlSafe(sql))
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("read the templates of the groups")?;
+                Ok(groups
+                    .into_iter()
+                    .map(|group| {
+                        let (own, others) = templates
+                            .drain(..)
+                            .partition(|t| t.group_name.as_deref() == Some(group.name.as_str()));
+                        templates = others;
+                        (group, own)
+                    })
+                    .collect())
             })
             .await
         })

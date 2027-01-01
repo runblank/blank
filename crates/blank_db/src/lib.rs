@@ -76,7 +76,8 @@ pub use whatsapp::{
     Stored, StoredObject, WhatsAppAccount, WhatsAppBy, WhatsAppCall, WhatsAppCalls, WhatsAppChat,
     WhatsAppChatLine, WhatsAppChats, WhatsAppFind, WhatsAppLine, WhatsAppLines, WhatsAppList,
     WhatsAppListed, WhatsAppMessage, WhatsAppNotAllowed, WhatsAppNumber, WhatsAppPart,
-    WhatsAppPlace, WhatsAppRow, WhatsAppTemplate, WhatsAppTemplateDay, WhatsAppWith,
+    WhatsAppPlace, WhatsAppRow, WhatsAppTemplate, WhatsAppTemplateDay, WhatsAppTemplateGroup,
+    WhatsAppWith,
 };
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 
