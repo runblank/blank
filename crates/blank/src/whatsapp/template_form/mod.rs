@@ -55,6 +55,7 @@ use self::{
 use crate::whatsapp::{
     Frame, PlaceView, TemplateStart,
     chats::files::Files,
+    flows::behind_button::FlowBehindButton,
     parts::{Menu, Mistakes, Notice, ValueFields, form_page, template_phone},
     write::upload::Uploads,
 };
@@ -99,6 +100,8 @@ pub struct TemplateForm {
     uploads: Option<(Entity<Uploads>, Subscription)>,
     /// The pictures of the files the workspace has.
     files: Entity<Files>,
+    /// The flow its button opens.
+    flow: Entity<FlowBehindButton>,
     /// The fields drawn so far, by what the rules call them.
     fields: HashMap<String, (Field, Subscription)>,
     picks: HashMap<String, Pick>,
@@ -115,7 +118,7 @@ pub struct TemplateForm {
     scroll: ScrollHandle,
     /// How far down in the window the fields stand, by what the rules call them.
     places: Rc<RefCell<HashMap<String, Pixels>>>,
-    _heard: [Subscription; 2],
+    _heard: [Subscription; 3],
 }
 
 impl TemplateForm {
@@ -127,6 +130,8 @@ impl TemplateForm {
         let store = frame.store().cloned();
         let files = cx.new(|_| Files::new(store));
         let drawn = cx.observe(&files, |_, _, cx| cx.notify());
+        let flow = cx.new(|cx| FlowBehindButton::new(frame.clone(), cx));
+        let played = cx.observe(&flow, |_, _, cx| cx.notify());
         let mut this = Self {
             frame,
             start: start.clone(),
@@ -145,6 +150,7 @@ impl TemplateForm {
             on_its_way: BTreeSet::new(),
             uploads: None,
             files,
+            flow,
             fields: HashMap::new(),
             picks: HashMap::new(),
             menus: HashMap::new(),
@@ -156,7 +162,7 @@ impl TemplateForm {
             price_chosen: None,
             scroll: ScrollHandle::new(),
             places: Rc::default(),
-            _heard: [drawn, cx.on_release(Self::left)],
+            _heard: [drawn, played, cx.on_release(Self::left)],
         };
         this.check();
         this.read_business(cx);
@@ -226,18 +232,13 @@ impl TemplateForm {
         template
     }
 
-    fn phone(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        phone_band(
-            template_phone(
-                "template-phone",
-                self.beside.business.clone(),
-                &self.finished(),
-                Some(&self.pictures()),
-                cx,
-            )
-            .card(self.card),
-            cx,
-        )
+    fn phone(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let template = self.finished();
+        self.flow.update(cx, |flow, cx| flow.follow(&template, cx));
+        let business = self.beside.business.clone();
+        let pictures = Some(&self.pictures());
+        let phone = template_phone("template-phone", business, &template, pictures, cx);
+        phone_band(self.flow.read(cx).play_on(phone.card(self.card), cx), cx)
     }
 }
 
