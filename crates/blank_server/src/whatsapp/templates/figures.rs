@@ -69,32 +69,36 @@ pub(in crate::whatsapp) fn opened(shared: &Arc<Shared>) {
             tracing::info!(reason = %format!("{error:#}"), "the templates were not counted");
         }
         let counting = &shared.whatsapp.counting;
-        let mut last = counting.last.lock().unwrap_or_else(PoisonError::into_inner);
-        last.0 = now;
-        if ask && counted.is_ok() {
-            last.1 = now;
+        // While the first copy runs, most templates are still missing.
+        if !matches!(counted, Ok(false)) {
+            let mut last = counting.last.lock().unwrap_or_else(PoisonError::into_inner);
+            last.0 = now;
+            if ask && counted.is_ok() {
+                last.1 = now;
+            }
         }
-        drop(last);
         counting.runs.store(false, Ordering::Release);
     });
 }
 
-async fn count(shared: &Arc<Shared>, now: i64, ask: bool) -> anyhow::Result<()> {
+/// Counts, and gives false as long as the templates aren't here.
+async fn count(shared: &Arc<Shared>, now: i64, ask: bool) -> anyhow::Result<bool> {
     let db = shared.database().context("the workspace is not open")?;
+    let account = db.whatsapp_account(WhatsAppBy::Blank).await?;
+    let Some(account) = account.filter(|account| account.templates_copied_at.is_some()) else {
+        return Ok(false);
+    };
     if db.whatsapp_count_templates(now - OWN_DAYS * DAY).await? {
         news::changed(shared, &[Part::Templates], None);
     }
-    let Some(account) = db.whatsapp_account(WhatsAppBy::Blank).await? else {
-        return Ok(());
-    };
     if !ask {
-        return Ok(());
+        return Ok(true);
     }
     let days = at_meta(shared, &db, &account.id, account.currency, now).await?;
     if db.whatsapp_template_days_came(days).await? {
         news::changed(shared, &[Part::Templates], None);
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Every day that Meta counted since the last time.
