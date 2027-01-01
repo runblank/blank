@@ -27,8 +27,9 @@ use crate::whatsapp::{
     template_form::{asking::ask, beside::business_name, fields::Field},
 };
 
-/// What the button of the first screen says until somebody writes something else.
+/// What the first screen's button and the last one's say until somebody writes something else.
 const GOES_ON: &str = "Continue";
+const SENDS: &str = "Send";
 
 /// What a form begins with.
 #[derive(Clone, Debug, PartialEq, Eq)]
