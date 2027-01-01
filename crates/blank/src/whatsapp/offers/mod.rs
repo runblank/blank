@@ -2,6 +2,7 @@
 
 pub mod agreement;
 pub mod changed;
+pub mod example;
 pub mod highest_price;
 pub mod results;
 pub mod sign_up;
