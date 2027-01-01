@@ -5,11 +5,11 @@ use super::Method;
 use crate::{
     Named, Nothing,
     whatsapp::{
-        BusinessDetails, Call, CallsOf, CatalogSetup, Chat, ChatLine, ChatOf, FlowAnswerLine,
-        FlowAnswersOf, FlowFound, FlowLine, ListOf, Listed, MessagePage, MessagesOf,
-        PaymentAccounts, PaymentLine, PersonFound, ProductLine, ReadyTemplate, Standing,
-        TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf,
-        ValuesOf,
+        BusinessDetails, Call, CallsOf, Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf,
+        CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf, FlowAnswerLine, FlowAnswersOf,
+        FlowFound, FlowLine, ListOf, Listed, MessagePage, MessagesOf, PaymentAccounts, PaymentLine,
+        PersonFound, ProductLine, ReadyTemplate, Standing, TemplateFound, TemplateGroup,
+        TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -192,4 +192,31 @@ impl Method for WhatsAppFlowAnswers {
     const NAME: &'static str = "whatsapp_flow_answers";
     type Params = FlowAnswersOf;
     type Answer = Listed<FlowAnswerLine>;
+}
+
+/// A part of the list of campaigns.
+pub struct WhatsAppCampaigns;
+
+impl Method for WhatsAppCampaigns {
+    const NAME: &'static str = "whatsapp_campaigns";
+    type Params = CampaignsOf;
+    type Answer = Listed<CampaignLine>;
+}
+
+/// One campaign by its name.
+pub struct WhatsAppCampaign;
+
+impl Method for WhatsAppCampaign {
+    const NAME: &'static str = "whatsapp_campaign";
+    type Params = Named;
+    type Answer = Option<Campaign>;
+}
+
+/// A part of the people a campaign did not reach for one reason.
+pub struct WhatsAppCampaignPeople;
+
+impl Method for WhatsAppCampaignPeople {
+    const NAME: &'static str = "whatsapp_campaign_people";
+    type Params = CampaignPeopleOf;
+    type Answer = CampaignPeople;
 }

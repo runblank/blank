@@ -5,6 +5,7 @@
 //! `Debug`, so that none of them is printed by accident.
 
 mod calls;
+mod campaigns;
 mod chats;
 mod flows;
 mod messages;
@@ -15,6 +16,10 @@ mod standing;
 mod templates;
 
 pub use calls::{Call, CallKind, CallsOf, Said};
+pub use campaigns::{
+    Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf, CampaignPerson, CampaignState,
+    CampaignTab, CampaignsOf, LooksFor, MetaChooses, OnWebsite,
+};
 pub use chats::{Chat, ChatLine, ChatOf, FromAd, LastLine, MayCall, PersonFound, Pinned};
 pub use flows::{FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, FlowState, SavedRow};
 pub use messages::{
