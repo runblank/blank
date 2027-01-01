@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    ButtonKind, Clock, Header, Money, OrderState, Refusal, Template, TemplateKind,
+    ButtonKind, Clock, Header, Money, OrderState, Refusal, Template, TemplateKind, ValueFrom,
     rules::{
         EMPTY,
         address::is_email,
@@ -272,6 +272,26 @@ pub fn check(
         let why = "Enter a place or a phone number. Meta needs at least one.";
         wrong.push(Refusal::empty("values.place", why));
     }
+    wrong
+}
+
+/// The same for a campaign, by the moment it goes out. What comes from a column is another value
+/// for each person, so it is checked when that person's message goes out.
+pub fn check_campaign(
+    template: &Template,
+    values: &BTreeMap<String, ValueFrom>,
+    sending: &Sending,
+) -> Vec<Refusal> {
+    let given = values.iter().map(|(key, value)| match value {
+        ValueFrom::Text(text) => (key.clone(), text.clone()),
+        // Something stands there, and that is all that is known.
+        ValueFrom::Column(_) => (key.clone(), "-".to_string()),
+    });
+    let mut wrong = check(template, &given.collect(), sending);
+    wrong.retain(|no| {
+        let key = no.at.as_deref().and_then(|at| at.strip_prefix("values."));
+        !key.is_some_and(|key| matches!(values.get(key), Some(ValueFrom::Column(_))))
+    });
     wrong
 }
 

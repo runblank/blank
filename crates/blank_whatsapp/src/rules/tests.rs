@@ -6,8 +6,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::{
-    Booking, Clock, Flow, Header, Money, Refusal, SaveAdGreeting, SaveCampaign, SaveLink,
-    SaveSignupLink, SetCalls, SetNewChat, SetOffers, SetProfile, Template, TemplateKind,
+    Booking, Clock, Flow, Header, LimitedOffer, Money, Refusal, SaveAdGreeting, SaveCampaign,
+    SaveLink, SaveSignupLink, SetCalls, SetNewChat, SetOffers, SetProfile, Template, TemplateKind,
 };
 
 use super::*;
@@ -269,6 +269,26 @@ fn values_of_a_template() {
             "values.email: This isn't an email address.",
             "values.place: Enter a place or a phone number. Meta needs at least one.",
         ]
+    );
+    let campaign = |template: &Template, values: Value| {
+        said(values::check_campaign(template, &read(values), &sending))
+    };
+    let booking = json!({"starts": {"column": "visit"}, "place": {"column": "address"}});
+    assert!(campaign(&template, booking).is_empty());
+    template.kind = TemplateKind::LimitedOffer(LimitedOffer {
+        shows_end: true,
+        ..LimitedOffer::default()
+    });
+    assert_eq!(
+        campaign(
+            &template,
+            json!({"ends": {"text": "2027-01-05 09:00"}, "code": {"text": "DOORS15"}})
+        ),
+        ["values.ends: The offer ends before the message goes out."]
+    );
+    assert_eq!(
+        campaign(&template, json!({"code": {"column": "code"}})),
+        ["values.ends: Choose a date."]
     );
     template.kind = TemplateKind::SeveralProducts;
     let values = read(json!({"products": "Shelves:A1,A2;Pots:B7"}));
