@@ -13,6 +13,7 @@ pub mod offers;
 mod open;
 pub mod parts;
 mod place;
+pub mod settings;
 pub mod template_form;
 pub mod template_kinds;
 pub mod templates;

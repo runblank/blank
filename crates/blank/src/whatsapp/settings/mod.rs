@@ -1,0 +1,27 @@
+//! WhatsApp in Settings: the numbers and what belongs to all of them.
+
+pub mod blocked;
+pub mod connect;
+pub mod move_number;
+pub mod profile;
+
+use gpui::{Context, Empty, IntoElement, Render, Window};
+
+use crate::whatsapp::{Frame, PlaceView};
+
+/// The connected numbers.
+pub struct Numbers;
+
+impl Numbers {
+    pub fn new(_frame: Frame, _cx: &mut Context<Self>) -> Self {
+        Self
+    }
+}
+
+impl PlaceView for Numbers {}
+
+impl Render for Numbers {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
