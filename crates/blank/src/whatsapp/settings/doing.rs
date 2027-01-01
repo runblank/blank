@@ -4,7 +4,7 @@ use blank_whatsapp::{Function, Refusal};
 use gpui::Context;
 
 use super::attempt::DID_NOT_WORK;
-use crate::whatsapp::Frame;
+use crate::{store::StoreEvent, whatsapp::Frame};
 
 /// Runs a function of WhatsApp. `then` hears everything that stood in its way, which is
 /// nothing when it was done.
@@ -16,8 +16,10 @@ pub(in crate::whatsapp) fn run<F: Function, V: 'static>(
 ) where
     F::Gives: Send + 'static,
 {
-    let store = frame.store().map(|store| store.read(cx));
-    let done = store.and_then(|store| store.whatsapp_do::<F>(with, cx));
+    let store = frame.store().cloned();
+    let done = store
+        .as_ref()
+        .and_then(|store| store.read(cx).whatsapp_do::<F>(with, cx));
     cx.spawn(async move |this, cx| {
         let done = match done {
             Some(done) => done.await.ok(),
@@ -28,7 +30,12 @@ pub(in crate::whatsapp) fn run<F: Function, V: 'static>(
             None => vec![Refusal::new(DID_NOT_WORK)],
         };
         refused.retain(|refusal| !refusal.warns);
-        this.update(cx, |this, cx| then(this, refused, cx)).ok();
+        let why = refused.first().map(|refusal| refusal.why.clone());
+        let there = this.update(cx, |this, cx| then(this, refused, cx));
+        if let (Err(_), Some(why), Some(store)) = (there, why, store) {
+            // Nobody sees any more where it was done.
+            store.update(cx, |_, cx| cx.emit(StoreEvent::NotDone(why)));
+        }
     })
     .detach();
 }

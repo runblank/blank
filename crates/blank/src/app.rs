@@ -3814,6 +3814,9 @@ impl BlankWindow {
         match event {
             // WhatsApp's own view hears this.
             StoreEvent::Changed | StoreEvent::WhatsApp(_) => {}
+            StoreEvent::NotDone(words) => {
+                self.show_toast(words.clone(), ToastTone::Bad, None, cx);
+            }
             StoreEvent::FilesInDownloads { count } => {
                 let count = *count;
                 let words = if count == 1 {

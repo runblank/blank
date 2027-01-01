@@ -90,6 +90,9 @@ pub enum StoreEvent {
     Changed,
     /// Something in WhatsApp changed. Says which parts to read again.
     WhatsApp(WhatsAppNews),
+    /// Something that was sent before was refused, and nobody looks at where it was written
+    /// any more. The words say why.
+    NotDone(String),
     /// This many Cloud changes were put into Downloads when Cloud was left.
     FilesInDownloads { count: usize },
     /// Opening a copy of a business in place of the workspace ended, or why it did not.
