@@ -82,6 +82,7 @@ impl SayDialog {
             Say::AskLocation | Say::AskAddress | Say::AskNumber => {
                 vec![self.message(LONGEST_BODY, window, cx).into_any_element()]
             }
+            Say::Buttons => self.reply_buttons(window, cx),
             Say::List => self.list(window, cx),
             Say::Link => self.link(window, cx),
             Say::CallButton => self.call_button(window, cx),

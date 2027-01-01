@@ -1,4 +1,4 @@
-//! The windows whose fields grow: a list with its sections and options.
+//! The windows whose fields grow: reply buttons, and a list with its sections and options.
 
 use blank_theme::ActiveTheme;
 use blank_ui::{
@@ -7,12 +7,15 @@ use blank_ui::{
 };
 use blank_whatsapp::{
     Content,
-    rules::message::{LONGEST_HEADER, LONGEST_NOTE, LONGEST_OPTION, LONGEST_TEXT, MOST_OPTIONS},
+    rules::message::{
+        LONGEST_BODY, LONGEST_BUTTON, LONGEST_HEADER, LONGEST_NOTE, LONGEST_OPTION, LONGEST_TEXT,
+        MOST_BUTTONS, MOST_OPTIONS,
+    },
 };
 use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, svg};
 
 use super::{
-    fields::{LineLook, counted, halves},
+    fields::{LineLook, Shape, counted, halves},
     say::SayDialog,
 };
 use crate::whatsapp::parts::FormCell;
@@ -69,6 +72,41 @@ impl SayDialog {
             .icon_only(icons::X)
             .disabled(off)
             .on_click(cx.listener(move |this, _, _, cx| this.remove(&at, cx)))
+    }
+
+    /// The fields of a message with answers to tap.
+    pub(super) fn reply_buttons(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let count = match &self.written.content {
+            Content::Buttons { buttons, .. } => buttons.len(),
+            _ => 0,
+        };
+        let mut rows = div().flex().flex_col().gap(px(6.0));
+        for place in 0..count {
+            let at = format!("buttons.{place}");
+            let line = self.line(&at, counted(LONGEST_BUTTON), window, cx);
+            if let Some(Shape::Line(line)) = self.fields.get(&at).map(|field| &field.shape) {
+                line.update(cx, |line, cx| line.set_cross(count > 1, cx));
+            }
+            let mistakes = self.mistakes.at(&at);
+            rows = rows.child(FormCell::new("").mistakes(mistakes).child(line));
+        }
+        if count < MOST_BUTTONS {
+            let more = self.more("buttons".to_string(), "Add button", false, cx);
+            rows = rows.child(more);
+        }
+        vec![
+            self.header(window, cx).into_any_element(),
+            self.message(LONGEST_BODY, window, cx).into_any_element(),
+            FormCell::new("Buttons")
+                .close()
+                .child(rows)
+                .into_any_element(),
+            self.footer(window, cx).into_any_element(),
+        ]
     }
 
     /// The fields of a list behind one button.
