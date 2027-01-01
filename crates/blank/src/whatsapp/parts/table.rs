@@ -6,7 +6,8 @@ use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use gpui::{
     AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Render,
-    ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    ScrollStrategy, SharedString, UniformListScrollHandle, Window, div, prelude::*, px,
+    uniform_list,
 };
 
 use super::{
@@ -49,6 +50,10 @@ pub struct Table {
     /// How many rows the page has. Nothing is said about them until they were read.
     rows: Option<usize>,
     marked: Option<usize>,
+    /// The rows can't be marked, and only what stands in them can be clicked.
+    still: bool,
+    /// What is said when there are no rows.
+    empty: SharedString,
     row_height: f32,
     sides: (f32, f32),
     focus: FocusHandle,
@@ -69,6 +74,8 @@ impl Table {
             all: Tick::Empty,
             rows: None,
             marked: None,
+            still: false,
+            empty: "Nothing found.".into(),
             row_height: 33.0,
             sides: (26.0, 26.0),
             focus: cx.focus_handle(),
@@ -102,6 +109,18 @@ impl Table {
     pub fn ticked(mut self, tick: impl Fn(usize, &App) -> Tick + 'static) -> Self {
         self.ticks = Some(Rc::new(tick));
         self
+    }
+
+    /// Keeps the rows from being marked, for a list where only a button in each row does
+    /// something.
+    pub fn still(mut self) -> Self {
+        self.still = true;
+        self
+    }
+
+    /// Says these words when there are no rows, such as when there never were any.
+    pub fn say_when_empty(&mut self, words: impl Into<SharedString>) {
+        self.empty = words.into();
     }
 
     /// Says how the tick box over the rows stands.
@@ -181,6 +200,9 @@ impl Table {
 
     fn click(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        if self.still {
+            return;
+        }
         if let Some(tick) = &self.ticks {
             if tick(row, cx) != Tick::Off {
                 cx.emit(TableEvent::Ticked(row));
@@ -193,7 +215,7 @@ impl Table {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.ticks.is_some() {
+        if self.ticks.is_some() || self.still {
             return;
         }
         let rows = self.rows.unwrap_or(0);
@@ -252,9 +274,9 @@ impl Table {
             .border_color(colors.line)
             .text_body()
             .text_color(if off { colors.soft } else { colors.ink })
-            .when(!off, |this| this.cursor_pointer())
+            .when(!off && !self.still, |this| this.cursor_pointer())
             .when(marked, |this| this.bg(colors.pick))
-            .when(!marked, |this| {
+            .when(!marked && !self.still, |this| {
                 this.hover(move |style| style.bg(colors.hover))
             })
             .on_click(cx.listener(move |this, _, window, cx| this.click(at, window, cx)))
@@ -292,14 +314,13 @@ impl Render for Table {
             .on_key_down(cx.listener(Self::key_down))
             .child(self.head(cx))
             .when(self.rows == Some(0), |this| {
-                let words = "Nothing found.";
                 this.child(
                     div()
                         .p(px(26.0))
                         .text_body()
                         .line_height(px(20.0))
                         .text_color(colors.soft)
-                        .child(words),
+                        .child(self.empty.clone()),
                 )
             })
             .when(rows > 0, |this| {
