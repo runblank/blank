@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::{Left, Why, number, reports};
 use crate::{
     shared::Shared,
-    whatsapp::{flows::answers, look, news},
+    whatsapp::{campaigns::chosen_by_meta, flows::answers, look, news},
 };
 
 /// How many things are taken in with one change of the database.
@@ -55,6 +55,7 @@ pub(super) async fn take(
         return Ok(vec![(change.whole.clone(), Why::NotHere)]);
     };
     let value = change.value();
+    chosen_by_meta::were_chosen(shared, db, value).await?;
     let old = OldChats::all(value);
     let mut things = things(&number, value);
     things.extend(old.iter().flat_map(|piece| old_things(&number, piece)));

@@ -16,11 +16,13 @@ use serde_json::{Value, json};
 use super::kept::object;
 use crate::whatsapp::{functions::Answer, send::Stands};
 
+mod came;
 mod hand_over;
 mod lists;
 pub(crate) mod look;
 mod shop;
 
+pub(in crate::whatsapp) use came::were_chosen;
 pub(crate) use hand_over::Handing;
 pub(in crate::whatsapp) use look::heard;
 pub(super) use shop::without_products;
