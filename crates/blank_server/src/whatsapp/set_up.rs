@@ -27,10 +27,16 @@ const OTHER_PIN: i64 = 133005;
 /// Meta's number for contacts or old chats that were asked for before.
 const ASKED_BEFORE: i64 = 2593108;
 
-/// How often the phone is asked for its contacts and chats before that is given up, and how
-/// long lies between.
-const TRIES: u32 = 4;
+/// What Meta calls the contacts and the old chats of a phone.
+const CONTACTS: &str = "smb_app_state_sync";
+const OLD_CHATS: &str = "history";
+
+/// How long after connecting Meta still takes the question for them, in seconds.
+pub(super) const ASKED_WITHIN: i64 = 24 * 60 * 60;
+
+/// How soon Meta is asked for them again when it gave no answer, at first and at the longest.
 const BETWEEN: Duration = Duration::from_secs(15);
+const LONGEST_BETWEEN: Duration = Duration::from_secs(10 * 60);
 
 /// What somebody chose before the browser opened.
 pub(super) struct Chosen {
@@ -261,40 +267,60 @@ fn works_again(row: &mut WhatsAppNumber, account: &str) {
 }
 
 /// Asks a number's phone for its contacts and then for its old chats. Meta takes each of them
-/// once, and only on the first day. `asked` says that Blank may have asked already, so what
-/// Meta was asked for before is still on its way.
+/// once, and only on the first day, so until then it is asked until it answers. `asked` says
+/// that Blank may have asked already, so what Meta was asked for before is still on its way.
 pub(super) async fn from_the_phone(shared: Arc<Shared>, number: WhatsAppNumber, asked: bool) {
     let (Some(account), Some(id)) = (&number.account_id, &number.meta_id) else {
         return;
     };
     let path = format!("{id}/smb_app_data");
-    for what in ["smb_app_state_sync", "history"] {
-        let with = json!({ "messaging_product": "whatsapp", "sync_type": what });
-        let mut answer = Err(MetaError::NotReached);
-        let mut asked = asked;
-        for time in 0..TRIES {
-            if time > 0 {
-                tokio::time::sleep(BETWEEN).await;
-            }
-            answer = match Meta::of(&shared, account) {
+    let mut open = vec![(CONTACTS, asked), (OLD_CHATS, asked)];
+    let mut pause = BETWEEN;
+    loop {
+        let too_late = unix_secs() as i64 >= number.state_at + ASKED_WITHIN;
+        let mut left = Vec::new();
+        for (what, asked) in open {
+            let with = json!({ "messaging_product": "whatsapp", "sync_type": what });
+            let answer = match Meta::of(&shared, account) {
                 Ok(meta) => meta.ask(Method::POST, &path, &with).await,
                 Err(error) => Err(error),
             };
-            if !matches!(answer, Err(MetaError::NotReached | MetaError::NoAnswer)) {
-                break;
+            let coming = match answer {
+                Ok(_) => true,
+                Err(error) if error.is_for_now() && !too_late => {
+                    left.push((what, asked || error == MetaError::NoAnswer));
+                    continue;
+                }
+                Err(MetaError::No(no)) => asked && no.sub == Some(ASKED_BEFORE),
+                Err(_) => false,
+            };
+            if what == OLD_CHATS
+                && !coming
+                && let Err(error) = look::no_old_chats(&shared, id).await
+            {
+                let reason = format!("{error:#}");
+                tracing::warn!(reason, "a WhatsApp number could not be changed");
             }
-            asked |= matches!(answer, Err(MetaError::NoAnswer));
         }
-        let coming = match answer {
-            Ok(_) => true,
-            Err(MetaError::No(no)) => asked && no.sub == Some(ASKED_BEFORE),
-            Err(_) => false,
-        };
-        if what == "history"
-            && !coming
-            && let Err(error) = look::no_old_chats(&shared, id).await
-        {
-            tracing::warn!(reason = %format!("{error:#}"), "a WhatsApp number could not be changed");
+        if left.is_empty() {
+            return;
+        }
+        open = left;
+        tokio::time::sleep(pause).await;
+        pause = (pause * 2).min(LONGEST_BETWEEN);
+        if !connected_as_before(&shared, &number).await {
+            return;
         }
     }
+}
+
+/// Whether nobody connected this number anew or took it out of use since.
+async fn connected_as_before(shared: &Shared, before: &WhatsAppNumber) -> bool {
+    let (Some(db), Some(id)) = (shared.database(), &before.meta_id) else {
+        return false;
+    };
+    let number = db.whatsapp_row_of_meta::<WhatsAppNumber>(WhatsAppBy::Blank, id);
+    let now = |row: WhatsAppNumber| (row.state, row.state_at);
+    let number = number.await.ok().flatten().map(now);
+    number == Some((before.state.clone(), before.state_at))
 }

@@ -32,9 +32,6 @@ const LOOK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const SOON: Duration = Duration::from_secs(60);
 const AT_THE_LATEST: Duration = Duration::from_secs(60 * 60);
 
-/// How long after connecting Meta still takes the question for contacts and old chats.
-const ASKED_WITHIN: i64 = 24 * 60 * 60;
-
 /// Counts what Blank wanted to read at Meta and couldn't.
 pub(super) struct Missed(watch::Sender<u64>);
 
@@ -106,7 +103,7 @@ async fn accounts(db: &Database) -> anyhow::Result<BTreeSet<String>> {
 /// Asks the phones of new numbers again for what they were being asked for when this server
 /// stopped. Meta says so when it was asked before.
 async fn resume(shared: &Arc<Shared>, db: &Database) {
-    let since = unix_secs() as i64 - ASKED_WITHIN;
+    let since = unix_secs() as i64 - set_up::ASKED_WITHIN;
     let numbers = db.whatsapp_numbers(WhatsAppBy::Blank).await;
     for number in numbers.unwrap_or_default() {
         let new = number.state == "working" && number.state_at > since;
