@@ -132,7 +132,7 @@ impl AskToCall {
             .flex_none()
             .w(px(292.0))
             .h_full()
-            .pt(px(12.0))
+            .py(px(12.0))
             .border_l_1()
             .border_color(colors.line)
             .bg(colors.band)
