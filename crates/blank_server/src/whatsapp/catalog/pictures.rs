@@ -12,7 +12,7 @@ use tokio::sync::Semaphore;
 use crate::{
     shared::Shared,
     whatsapp::{
-        photo,
+        key, photo,
         profile::{keep_photo, kind_of},
     },
 };
@@ -26,6 +26,14 @@ const MOST_BYTES: u64 = 30 * 1000 * 1000;
 
 /// How many pictures are made ready for Meta at the same moment.
 static READY_AT_ONCE: Semaphore = Semaphore::const_new(2);
+
+/// Where Meta reaches the pictures of this machine, or nothing when it doesn't reach it.
+pub(super) fn address(shared: &Shared, account: &str) -> Option<String> {
+    let told = key::read(shared.folder()?, account)?.address?;
+    // It was told the address of the door, with two parts behind the machine's own.
+    let (machine, _) = told.rsplit_once('/')?.0.rsplit_once('/')?;
+    Some(format!("{machine}{}", PATH.trim_end_matches('/')))
+}
 
 /// The picture a row of the list names, which is a file of the workspace or an address on the
 /// web. Nothing when it isn't there. What is known of the picture of this product is taken when

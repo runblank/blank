@@ -1,7 +1,8 @@
 //! How the catalog is set up, as it is kept with the account.
 
 use blank_db::{
-    Database, WhatsAppAccount, WhatsAppBy, WhatsAppProductColumns, WhatsAppProductList,
+    Database, StoredObject, WhatsAppAccount, WhatsAppBy, WhatsAppProductColumns,
+    WhatsAppProductList,
 };
 use blank_protocol::whatsapp::ProductColumns;
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,10 @@ impl Setup {
         let kept = Value::Object(account.catalog.as_ref()?.0.clone());
         let setup = Setup::deserialize(kept).ok()?;
         (setup.list.is_some() || setup.name.is_some()).then_some(setup)
+    }
+
+    pub(super) fn kept(&self) -> anyhow::Result<StoredObject> {
+        Ok(serde_json::from_value(serde_json::to_value(self)?)?)
     }
 }
 
@@ -79,4 +84,21 @@ pub(super) async fn read(db: &Database) -> anyhow::Result<Option<(WhatsAppAccoun
         let setup = Setup::of(&account)?;
         Some((account, setup))
     }))
+}
+
+/// Changes how the catalog is set up, as Blank itself.
+pub(super) async fn change(
+    db: &Database,
+    account: &str,
+    change: impl FnOnce(&mut Setup) + Send + 'static,
+) -> anyhow::Result<()> {
+    let by = WhatsAppBy::Blank;
+    let changed = db.change_whatsapp_row::<WhatsAppAccount>(by, &[account], move |account| {
+        if let Some(mut setup) = Setup::of(account) {
+            change(&mut setup);
+            account.catalog = setup.kept().ok().or(account.catalog.take());
+        }
+    });
+    changed.await?;
+    Ok(())
 }

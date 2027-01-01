@@ -1,5 +1,6 @@
 //! The products the business sells on WhatsApp, and what customers ask about them and order.
 
+mod at_meta;
 pub(super) mod came;
 mod details;
 pub(crate) mod keeping;

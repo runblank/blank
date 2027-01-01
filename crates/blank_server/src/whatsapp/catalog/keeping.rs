@@ -2,20 +2,29 @@
 //! What waits stands in the tables, so a restart goes on where it stopped.
 
 use std::{
+    collections::HashSet,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use anyhow::Context;
 use blank_db::{Database, WhatsAppAccount, WhatsAppBy};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{catalog::Shop, digits};
 use tokio::sync::Notify;
 
 use super::{
-    list,
+    at_meta, list, pictures,
     setup::{self, Setup},
 };
-use crate::{shared::Shared, whatsapp::news};
+use crate::{
+    shared::Shared,
+    whatsapp::{
+        meta::{Meta, MetaError},
+        news,
+        templates::copy::why,
+    },
+};
 
 /// How long a change waits for others that come with it, and the longest time between two looks.
 const GATHER: Duration = Duration::from_secs(3);
@@ -24,6 +33,9 @@ const LOOKS_AT_LEAST: Duration = Duration::from_secs(6 * 60 * 60);
 /// When to try again after something went wrong, at first and at the longest.
 const AFTER_TROUBLE: Duration = Duration::from_secs(30);
 const AFTER_MUCH_TROUBLE: Duration = Duration::from_secs(30 * 60);
+
+/// How many products go in one package. Meta asks for fewer than 3,000.
+const PACKAGE: u32 = 1_000;
 
 /// What the server keeps of the catalog while it runs.
 #[derive(Default)]
@@ -89,15 +101,21 @@ pub(crate) async fn work(shared: Arc<Shared>) {
     }
 }
 
-/// Brings the products up to the list once, and gives when to look again.
+/// Brings Meta's catalog up to the list once, and gives when to look again.
 async fn round(shared: &Arc<Shared>, db: &Database, known: &mut Known) -> anyhow::Result<Duration> {
     let keeping = &shared.whatsapp.catalog;
     let _alone = keeping.alone.lock().await;
     let Some((account, setup)) = setup::read(db).await? else {
         return Ok(LOOKS_AT_LEAST);
     };
-    if setup.list.is_some() {
-        take_over(shared, db, known, &account, &setup).await?;
+    let meta = match Meta::of(shared, &account.id) {
+        Ok(meta) => meta,
+        // Nobody can tell Meta anything, so what is here stays as it was.
+        Err(MetaError::NoKey) => return Ok(LOOKS_AT_LEAST),
+        Err(error) => return Err(why(error)),
+    };
+    if setup.list.is_some() && take_over(shared, db, known, &account, &setup).await? {
+        give(shared, db, &meta, &account, &setup).await?;
     }
     known.trouble = None;
     Ok(LOOKS_AT_LEAST)
@@ -157,4 +175,42 @@ async fn shop(db: &Database, account: &WhatsAppAccount) -> anyhow::Result<Option
 /// The address that opens the catalog in a chat with a number.
 fn catalog_link(phone: &str) -> String {
     format!("https://wa.me/c/{}", digits(phone))
+}
+
+/// Hands over everything that is different from what Meta was given.
+async fn give(
+    shared: &Arc<Shared>,
+    db: &Database,
+    meta: &Meta<'_>,
+    account: &WhatsAppAccount,
+    setup: &Setup,
+) -> anyhow::Result<()> {
+    let mut waits = db.whatsapp_catalog_waits(PACKAGE).await?;
+    if waits.is_empty() {
+        return Ok(());
+    }
+    let pictures = pictures::address(shared, &account.id);
+    let pictures = pictures.context("Meta can't fetch pictures from here")?;
+    let kept = db.whatsapp_in_catalog().await?.into_iter();
+    let codes: HashSet<String> = kept.map(|kept| kept.product.code).collect();
+    let catalog = at_meta::catalog(db, meta, account, setup, &codes).await;
+    let catalog = catalog.map_err(at_meta::NotReady::why)?;
+    if setup.id.is_none() {
+        // Another catalog has other products.
+        waits = db.whatsapp_catalog_waits(PACKAGE).await?;
+    }
+    while !waits.is_empty() {
+        let given = at_meta::give(meta, &catalog, &waits, &pictures).await;
+        let (package, refused) = given.map_err(why)?;
+        let waits_for = package.is_some();
+        // Meta gives no package when it took none of it.
+        db.whatsapp_catalog_given(waits, Some(package.unwrap_or_default()))
+            .await?;
+        if !waits_for {
+            db.whatsapp_catalog_checked("", refused).await?;
+        }
+        waits = db.whatsapp_catalog_waits(PACKAGE).await?;
+    }
+    news::changed(shared, &[Part::Catalog], None);
+    Ok(())
 }
