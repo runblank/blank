@@ -1,6 +1,7 @@
 //! The chats: the list at the left, the open chat at the right and everything in it.
 
 mod bubble;
+mod chat_view;
 mod filled;
 mod head;
 mod lines;
@@ -20,6 +21,7 @@ use gpui::{Context, Empty, IntoElement, Render, Window};
 use crate::whatsapp::{Frame, PlaceView};
 
 pub use bubble::{Bubble, Tick};
+pub use chat_view::{ChatEvent, ChatView};
 pub use head::{ChatHead, Head, HeadEvent};
 pub use lines::{DayLine, NewsLine};
 pub use map::map;
