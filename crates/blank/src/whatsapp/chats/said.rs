@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::{
+    map::place,
     pieces::{PICTURE_WIDTH, file, picture, quote, video},
     voice::Voice,
 };
@@ -80,6 +81,9 @@ pub fn said(content: &Content, around: &Around, cx: &App) -> Vec<AnyElement> {
                 pressed(Pressed::Play(file.clone()), window, cx);
             });
             pieces.push(play.played(around.played).into_any_element());
+        }
+        Content::Location(spot) => {
+            pieces.push(place(&spot.name, &spot.address, cx).into_any_element());
         }
         Content::Deleted => pieces.push(instead("They deleted this message.", cx)),
         Content::Unsupported => pieces.push(instead(

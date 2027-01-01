@@ -3,6 +3,7 @@
 mod bubble;
 mod lines;
 pub mod long_list;
+mod map;
 pub mod missed;
 pub mod new_chat;
 mod news;
@@ -17,6 +18,7 @@ use crate::whatsapp::{Frame, PlaceView};
 
 pub use bubble::{Bubble, Tick};
 pub use lines::{DayLine, NewsLine};
+pub use map::map;
 pub use news::news_line;
 pub use row::{ChatRow, LastLine, ROW_HEIGHT};
 pub use said::{Around, OnPressed, Pressed, Quoted, said};
