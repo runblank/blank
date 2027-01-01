@@ -20,6 +20,7 @@ use crate::whatsapp::{
     ask_person::ask_person,
     files::wont_work,
     functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
+    may,
     meta::{Meta, MetaError},
     news,
 };
@@ -209,8 +210,10 @@ impl Move {
         let mut failed = Vec::new();
         if step == Step::Do && !rows.is_empty() {
             let (state, at) = (self.state, now.at);
-            let keys = rows.iter().map(|(_, row)| key(row)).collect();
+            let keys: Vec<_> = rows.iter().map(|(_, row)| key(row)).collect();
             let begin = move |row: &mut WhatsAppTemplate| row::stands(row, state, at);
+            // Meta is told about all of them, so the person has to be allowed each.
+            may::change_all(&work.db, keys.clone(), begin).await?;
             let begun = work
                 .db
                 .change_whatsapp_rows(WhatsAppBy::Person, keys, begin);
@@ -293,7 +296,7 @@ impl Move {
     }
 }
 
-fn key(row: &WhatsAppTemplate) -> Vec<String> {
+pub(super) fn key(row: &WhatsAppTemplate) -> Vec<String> {
     vec![row.name.clone(), row.language.clone()]
 }
 

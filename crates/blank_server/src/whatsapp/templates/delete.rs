@@ -10,9 +10,10 @@ use blank_whatsapp::{
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{ToCome, named, now::Now, picked, row, told::was_approved};
+use super::{ToCome, change::key, named, now::Now, picked, row, told::was_approved};
 use crate::whatsapp::{
-    functions::{Answer, Came, Step, Work, broke, nothing_stops},
+    functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
+    may,
     meta::{Meta, MetaError},
     news,
 };
@@ -64,6 +65,8 @@ pub(in crate::whatsapp) async fn delete_template(
     names.sort();
     names.dedup();
     let deleted = Deleted { deleted: names };
+    let keys = rows.iter().map(key).collect();
+    may::remove::<WhatsAppTemplate>(&work.db, keys).await?;
     if step == Step::Check {
         return Ok((Came::Would(json!(deleted)), warned));
     }
@@ -81,7 +84,9 @@ async fn delete(work: &Work, now: &Now, rows: Vec<WhatsAppTemplate>) -> Result<(
         let key = [draft.name.as_str(), draft.language.as_str()];
         let by = WhatsAppBy::Person;
         let gone = work.db.remove_whatsapp_row::<WhatsAppTemplate>(by, &key);
-        gone.await.map_err(broke)?;
+        if !gone.await.map_err(broke)? {
+            return Err(not_allowed());
+        }
     }
     for some in rows.chunks(MOST_AT_ONCE) {
         let gone = at_meta(work, now, some).await;

@@ -20,6 +20,7 @@ use super::{
 };
 use crate::whatsapp::{
     functions::{Answer, By, Came, Step, Work, broke, not_allowed, nothing_stops},
+    may,
     meta::MetaError,
     news, offers,
 };
@@ -85,19 +86,22 @@ pub(in crate::whatsapp) async fn submit_template(
         return Ok((Came::Would(json!(will_be)), warned));
     }
 
-    let asked = Asked::prepare(work, &now, &before, &template, &setting).await?;
-    // It is written first, so that Postgres says no before Meta hears of it.
+    // It is written first, so that Postgres says no before Meta hears of it, and tried before
+    // its files go there.
     let at = now.at;
     let key = [before.name.as_str(), before.language.as_str()];
+    let new_one = template.clone();
     let begin = move |row: &mut WhatsAppTemplate| {
         if state == TemplateState::Active {
             row::count_edit(row, at);
         }
         row::stands(row, TemplateState::InReview, at);
-        row::write(row, &template);
+        row::write(row, &new_one);
         row.edit = None;
         row.edited_at = at;
     };
+    may::change(&work.db, &key, begin.clone()).await?;
+    let asked = Asked::prepare(work, &now, &before, &template, &setting).await?;
     let begun = work.db.change_whatsapp_row(WhatsAppBy::Person, &key, begin);
     let begun = begun.await.map_err(broke)?.ok_or_else(not_allowed)?;
     news::changed(&work.shared, &[Part::Templates], None);
