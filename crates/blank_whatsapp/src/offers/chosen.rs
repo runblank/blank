@@ -190,3 +190,61 @@ fn written_for(
     }
     new
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TemplateButton;
+
+    #[test]
+    fn meta_puts_in_what_comes_from_a_column() {
+        let website = TemplateButton {
+            value: "https://example.com/".to_string(),
+            dynamic: true,
+            sample: "https://example.com/sale".to_string(),
+            ..TemplateButton::new(ButtonKind::Website, "Look")
+        };
+        let samples = [("1", "Nora"), ("2", "pots"), ("3", "20%"), ("4", "pots")];
+        let template = Template {
+            body: "Hi {{1}}, {{2}} are {{3}} off. Buy {{4}}!".to_string(),
+            samples: samples
+                .map(|(key, value)| (key.into(), value.into()))
+                .into(),
+            buttons: vec![website],
+            ..Template::default()
+        };
+        let column = |name: &str| ValueFrom::Column(name.to_string());
+        let mut values: BTreeMap<String, ValueFrom> = [
+            ("1", column("Name")),
+            ("2", column("Likes")),
+            ("3", ValueFrom::Text("30%".to_string())),
+            ("4", column("Likes")),
+            ("button.0", column("Code")),
+        ]
+        .map(|(key, value)| (key.to_string(), value))
+        .into();
+        let people = ["Name".to_string()];
+        let chosen = ChosenTemplate::new(&template, &values, &people).unwrap();
+        let asked = chosen
+            .for_review("sale_1", &TemplateIds::default())
+            .unwrap();
+        let (body, buttons) = (&asked["components"][0], &asked["components"][1]["buttons"]);
+        assert_eq!(asked["name"], "sale_1");
+        assert_eq!(
+            body["text"],
+            "Hi {{fn_plain}}, {{custom_param_1}} are 30% off. Buy {{custom_param_1}}!"
+        );
+        assert_eq!(buttons[0]["param_name"], "url_suffix_1");
+
+        let of_person = [("1", "Ravi"), ("2", "pans"), ("3", "30%"), ("button.0", "")];
+        let of_person = of_person.map(|(key, value)| (key.to_string(), value.to_string()));
+        let person = chosen.person("+91 98765 43210", &of_person.into());
+        assert_eq!(
+            person,
+            json!(["919876543210", "Ravi", { "custom_param_1": "pans" }])
+        );
+
+        values.remove("3");
+        assert!(ChosenTemplate::new(&template, &values, &people).is_none());
+    }
+}
