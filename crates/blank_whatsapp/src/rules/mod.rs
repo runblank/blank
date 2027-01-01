@@ -5,4 +5,6 @@
 //! `buttons.0.text` or `kind.cards.1.file`.
 
 pub mod address;
+pub mod emoji;
+pub mod files;
 pub mod text;
