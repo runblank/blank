@@ -277,7 +277,12 @@ impl FlowForm {
             self.draft.again = true;
             return;
         }
-        let (Some(flow), Some(store)) = (self.to_keep(), self.frame.store().cloned()) else {
+        let Some(flow) = self.to_keep() else {
+            self.draft.lost = false;
+            cx.notify();
+            return;
+        };
+        let Some(store) = self.frame.store().cloned() else {
             return;
         };
         let kept = keep_as(store, flow.clone(), self.draft.name.clone(), cx);

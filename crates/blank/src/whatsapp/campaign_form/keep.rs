@@ -133,7 +133,12 @@ impl CampaignForm {
             self.draft.again = true;
             return;
         }
-        let Some((written, store)) = self.to_keep().zip(self.frame.store()) else {
+        let Some(written) = self.to_keep() else {
+            self.draft.failed = false;
+            cx.notify();
+            return;
+        };
+        let Some(store) = self.frame.store() else {
             return;
         };
         let save = SaveCampaign {

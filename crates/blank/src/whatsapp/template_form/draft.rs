@@ -315,6 +315,8 @@ impl TemplateForm {
             return;
         }
         let Some((template, save)) = self.to_keep() else {
+            self.draft.failed = false;
+            cx.notify();
             return;
         };
         let key = key_of(&template);
