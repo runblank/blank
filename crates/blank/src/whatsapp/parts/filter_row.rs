@@ -33,6 +33,8 @@ pub struct FilterRow {
     open: Option<OpenFilter>,
     /// The filters that find no room go on in another line.
     wraps: bool,
+    /// "Clear all" shows once a filter is set.
+    clears: bool,
     focus: FocusHandle,
     /// The filter that a press closed, and where the press was, so that the same press doesn't
     /// open it again.
@@ -46,6 +48,7 @@ impl FilterRow {
             picked: Vec::new(),
             open: None,
             wraps: false,
+            clears: true,
             focus: cx.focus_handle(),
             closed_by: None,
         }
@@ -54,6 +57,12 @@ impl FilterRow {
     /// Lets the filters go on in another line when a side panel takes their room.
     pub fn wraps(mut self) -> Self {
         self.wraps = true;
+        self
+    }
+
+    /// Leaves "Clear all" away, where a single filter stands beside other choices.
+    pub fn without_clear(mut self) -> Self {
+        self.clears = false;
         self
     }
 
@@ -255,7 +264,7 @@ impl Render for FilterRow {
             .when(self.wraps, |this| this.flex_wrap().min_w_0())
             .gap(px(8.0))
             .children(filters)
-            .when(!self.is_empty(), |this| {
+            .when(self.clears && !self.is_empty(), |this| {
                 this.child(
                     Button::new("clear-filters", "Clear all")
                         .quiet()
