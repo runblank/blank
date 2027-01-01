@@ -26,6 +26,7 @@ blank_server = { path = "crates/blank_server" }
 blank_theme = { path = "crates/blank_theme" }
 blank_ui = { path = "crates/blank_ui" }
 blank_update = { path = "crates/blank_update" }
+blank_whatsapp = { path = "crates/blank_whatsapp" }
 
 # GPUI
 gpui = "0.3.0"
