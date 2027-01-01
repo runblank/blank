@@ -12,13 +12,16 @@ use super::{
     setup::{Setup, change},
 };
 use crate::whatsapp::{
-    meta::{Meta, MetaError},
+    meta::{Meta, MetaError, MetaNo},
     templates::copy::why,
 };
 
 /// How many products are read at once, and the most times.
 const AT_ONCE: u32 = 250;
 const MOST_TIMES: usize = 400;
+
+/// Meta's number for something that isn't there, or wasn't asked well.
+const NOT_THERE: i64 = 100;
 
 /// Why there is no catalog for the products yet.
 pub(super) enum NotReady {
@@ -97,6 +100,34 @@ pub(super) async fn give(
         said["handles"][0].as_str().map(str::to_string),
         refused.collect(),
     ))
+}
+
+/// What came of a package: the products that Meta didn't take, each with why. Nothing while
+/// Meta works on it.
+pub(super) async fn package(
+    meta: &Meta<'_>,
+    catalog: &str,
+    package: &str,
+) -> Result<Option<Vec<(String, String)>>, MetaError> {
+    let path = format!("{catalog}/check_batch_request_status");
+    let with = json!({ "handle": package, "load_ids_of_invalid_requests": true });
+    let said = match meta.ask(Method::GET, &path, &with).await {
+        // Meta forgets a package after a while.
+        Err(MetaError::No(MetaNo {
+            number: NOT_THERE, ..
+        })) => return Ok(Some(Vec::new())),
+        said => said?,
+    };
+    let said = &said["data"][0];
+    if !matches!(said["status"].as_str(), Some("finished" | "error")) {
+        return Ok(None);
+    }
+    let wrong = said["errors"].as_array().into_iter().flatten();
+    let wrong = wrong.filter_map(|one| {
+        let why = one["message"].as_str()?;
+        Some((one["id"].as_str()?.to_string(), why.to_string()))
+    });
+    Ok(Some(wrong.collect()))
 }
 
 /// Meta's id of the catalog that has the products of the owner's list. The one the account has

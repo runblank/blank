@@ -3,18 +3,21 @@
 
 use std::{
     collections::HashSet,
-    sync::Arc,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use anyhow::Context;
-use blank_db::{Database, WhatsAppAccount, WhatsAppBy};
+use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppProductAtMeta};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{catalog::Shop, digits};
 use tokio::sync::Notify;
 
 use super::{
-    at_meta, list, pictures,
+    at_meta, list, parts, pictures,
     setup::{self, Setup},
 };
 use crate::{
@@ -30,9 +33,17 @@ use crate::{
 const GATHER: Duration = Duration::from_secs(3);
 const LOOKS_AT_LEAST: Duration = Duration::from_secs(6 * 60 * 60);
 
+/// When Meta is asked what it says about the products, after it was given some: soon, and then
+/// less and less often as long as it checks any.
+const FIRST_ASKED: Duration = Duration::from_secs(10);
+const ASKED_AT_LEAST: Duration = Duration::from_secs(60 * 60);
+
 /// When to try again after something went wrong, at first and at the longest.
 const AFTER_TROUBLE: Duration = Duration::from_secs(30);
 const AFTER_MUCH_TROUBLE: Duration = Duration::from_secs(30 * 60);
+
+/// How long what Meta says is good enough for somebody who opens the catalog.
+const FRESH: Duration = Duration::from_secs(60);
 
 /// How many products go in one package. Meta asks for fewer than 3,000.
 const PACKAGE: u32 = 1_000;
@@ -41,6 +52,10 @@ const PACKAGE: u32 = 1_000;
 #[derive(Default)]
 pub(crate) struct Keeping {
     woken: Notify,
+    /// Meta is asked how the products stand, whenever that was done last.
+    ask: AtomicBool,
+    /// When Meta last said how they stand.
+    asked: Mutex<Option<Instant>>,
     /// Only one at a time changes the catalog.
     alone: tokio::sync::Mutex<()>,
 }
@@ -50,12 +65,37 @@ impl Keeping {
     pub(crate) fn wake(&self) {
         self.woken.notify_one();
     }
+
+    /// Asks Meta soon how the products stand.
+    pub(super) fn ask_soon(&self) {
+        self.ask.store(true, Ordering::Relaxed);
+        self.wake();
+    }
+
+    fn was_asked(&self) -> Option<Instant> {
+        *self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn asked_now(&self) {
+        *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+}
+
+/// Somebody looks at the catalog. Meta is asked how the products stand unless it was just now.
+pub(in crate::whatsapp) fn opened(shared: &Shared) {
+    let keeping = &shared.whatsapp.catalog;
+    if keeping.was_asked().is_none_or(|at| at.elapsed() >= FRESH) {
+        keeping.ask_soon();
+    }
 }
 
 /// What is known from one look to the next.
 struct Known {
     /// How the list stood when its products were last taken over, and when that was.
     list: Option<(String, Instant)>,
+    /// When to ask Meta about the products, and how long after that again.
+    ask_at: Instant,
+    ask_after: Duration,
     /// How long Meta is left alone after trouble.
     trouble: Option<Duration>,
 }
@@ -65,6 +105,8 @@ pub(crate) async fn work(shared: Arc<Shared>) {
     let mut watch = shared.workspace_watch();
     let mut known = Known {
         list: None,
+        ask_at: Instant::now(),
+        ask_after: Duration::ZERO,
         trouble: None,
     };
     let keeping = &shared.whatsapp.catalog;
@@ -92,8 +134,9 @@ pub(crate) async fn work(shared: Arc<Shared>) {
                 () = tokio::time::sleep_until(until.into()) => break,
                 () = keeping.woken.notified() => {}
             }
-            // Trouble isn't over sooner because something changed here.
-            if known.trouble.is_none() {
+            // Trouble isn't over sooner because something changed here, but perhaps when
+            // somebody looks.
+            if known.trouble.is_none() || keeping.ask.load(Ordering::Relaxed) {
                 tokio::time::sleep(GATHER).await;
                 break;
             }
@@ -114,11 +157,28 @@ async fn round(shared: &Arc<Shared>, db: &Database, known: &mut Known) -> anyhow
         Err(MetaError::NoKey) => return Ok(LOOKS_AT_LEAST),
         Err(error) => return Err(why(error)),
     };
-    if setup.list.is_some() && take_over(shared, db, known, &account, &setup).await? {
-        give(shared, db, &meta, &account, &setup).await?;
+    let asked = keeping.ask.swap(false, Ordering::Relaxed);
+    if asked {
+        // Somebody looks at the catalog or has set it up, and a picture can have come since.
+        known.list = None;
+    }
+    if setup.list.is_some()
+        && take_over(shared, db, known, &account, &setup).await?
+        && give(shared, db, &meta, &account, &setup).await?
+    {
+        known.ask_after = FIRST_ASKED;
+        known.ask_at = Instant::now() + FIRST_ASKED;
+    }
+    if asked || known.ask_at <= Instant::now() {
+        let checks = ask(shared, db, &meta, &account.id).await?;
+        known.ask_after = match checks {
+            true => (known.ask_after * 2).clamp(FIRST_ASKED, ASKED_AT_LEAST),
+            false => LOOKS_AT_LEAST,
+        };
+        known.ask_at = Instant::now() + known.ask_after;
     }
     known.trouble = None;
-    Ok(LOOKS_AT_LEAST)
+    Ok(known.ask_at.saturating_duration_since(Instant::now()))
 }
 
 /// Takes over what is different in the owner's list since the last time. Gives whether what is
@@ -177,17 +237,18 @@ fn catalog_link(phone: &str) -> String {
     format!("https://wa.me/c/{}", digits(phone))
 }
 
-/// Hands over everything that is different from what Meta was given.
+/// Hands over everything that is different from what Meta was given. Gives whether there was
+/// any.
 async fn give(
     shared: &Arc<Shared>,
     db: &Database,
     meta: &Meta<'_>,
     account: &WhatsAppAccount,
     setup: &Setup,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let mut waits = db.whatsapp_catalog_waits(PACKAGE).await?;
     if waits.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let pictures = pictures::address(shared, &account.id);
     let pictures = pictures.context("Meta can't fetch pictures from here")?;
@@ -212,5 +273,51 @@ async fn give(
         waits = db.whatsapp_catalog_waits(PACKAGE).await?;
     }
     news::changed(shared, &[Part::Catalog], None);
-    Ok(())
+    Ok(true)
+}
+
+/// Asks Meta how all products stand. Gives whether it still checks any.
+async fn ask(
+    shared: &Arc<Shared>,
+    db: &Database,
+    meta: &Meta<'_>,
+    account: &str,
+) -> anyhow::Result<bool> {
+    // It can have got its catalog just now.
+    let setup = setup::read(db).await?.map(|(_, setup)| setup);
+    let setup = setup.unwrap_or_default();
+    let id = match &setup.id {
+        Some(id) => id.clone(),
+        None if setup.list.is_some() => return Ok(false),
+        None => match parts::connected(meta, account).await.map_err(why)? {
+            Some(id) => id,
+            None => return Ok(false),
+        },
+    };
+    let mut works = false;
+    for package in db.whatsapp_catalog_packages().await? {
+        match at_meta::package(meta, &id, &package).await.map_err(why)? {
+            Some(refused) => db.whatsapp_catalog_checked(&package, refused).await?,
+            None => works = true,
+        }
+    }
+    let products = at_meta::products(meta, &id).await.map_err(why)?;
+    let (changed, checks) = match setup.list {
+        Some(_) => {
+            let seen = products.into_iter().map(|product| WhatsAppProductAtMeta {
+                state: product.stands.map(|stands| stands.name().to_string()),
+                code: product.code,
+                meta_id: product.id,
+                why: product.why,
+                no_picture: product.no_picture,
+            });
+            db.whatsapp_catalog_seen(seen.collect()).await?
+        }
+        None => (false, false),
+    };
+    if changed {
+        news::changed(shared, &[Part::Catalog], None);
+    }
+    shared.whatsapp.catalog.asked_now();
+    Ok(works || checks)
 }

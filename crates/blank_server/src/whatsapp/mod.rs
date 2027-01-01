@@ -348,6 +348,7 @@ pub(crate) async fn answer(
             .await
         }
         call::WhatsAppCatalog::NAME => {
+            catalog::keeping::opened(shared);
             reply::<call::WhatsAppCatalog, _>(params, |asked| selling::products(db, asked)).await
         }
         call::WhatsAppCatalogSetup::NAME => {
