@@ -60,6 +60,7 @@
       "name": "Its name."
     },
     "example": {"kind": "link", "name": "Old shop window"},
-    "gives": "Deleted."
+    "gives": "Deleted.",
+    "today": {"name": "{name}", "plan": ["Anyone who opens this link or scans its code will see that it has expired."]}
   }
 }

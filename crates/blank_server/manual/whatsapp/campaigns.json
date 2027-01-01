@@ -30,7 +30,8 @@
     },
     "example": {"campaign": "New year kitchens", "at": "2027-01-02 10:00"},
     "gives": "Sending or scheduled, with the time.",
-    "later": "sent, delivered, read, replied, failed and held, in whatsapp.campaigns and whatsapp.messages"
+    "later": "sent, delivered, read, replied, failed and held, in whatsapp.campaigns and whatsapp.messages",
+    "today": {"name": "{campaign}", "plan": ["Send to {people}.", "Meta charges about {cost}."]}
   },
   "change_campaign": {
     "does": "Duplicates a campaign, or moves a scheduled one back to drafts. A campaign where Meta chooses can also be paused and resumed while it runs. Any other campaign can't be stopped once it goes out. To change a draft or a scheduled one, use save_campaign with the same name.",
@@ -47,7 +48,8 @@
       "campaign": "Its name."
     },
     "example": {"campaign": "Winter reading list"},
-    "gives": "How many got it."
+    "gives": "How many got it.",
+    "today": {"name": "{campaign}", "plan": ["Nobody else will get the message, and you can't start the campaign again."]}
   },
   "send_rest": {
     "does": "Sends a campaign to the people who should have got it and didn't, in two cases: Meta paused the template halfway and it is active again, or Meta held their message back and 24 hours have passed. People who can't get it, such as numbers that aren't on WhatsApp, stay left out.",
@@ -56,7 +58,8 @@
     },
     "example": {"campaign": "New year kitchens"},
     "gives": "How many go out now and how many stay left out.",
-    "later": "as start_campaign"
+    "later": "as start_campaign",
+    "today": {"name": "{campaign}", "plan": ["Send to {people}.", "Meta charges about {cost}."]}
   },
   "set_offers": {
     "does": "Settings for all offers: which changes Meta may make by itself, whether reads and taps are shared with Meta, and the highest price for one delivery. A highest price lowers the cost and also how many get it.",

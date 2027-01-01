@@ -57,6 +57,19 @@ pub(super) struct Words {
     pub(super) example: Value,
     gives: String,
     later: String,
+    pub(super) today: OnToday,
+}
+
+/// What the row on Today says of a function that waits for a yes. `{people}` stands for what
+/// the function found out, or what it was given, under that name; a sentence in which one
+/// isn't known is left out.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct OnToday {
+    pub(super) name: String,
+    pub(super) plan: Vec<String>,
+    /// In place of the plan when it is about several things.
+    pub(super) many: Vec<String>,
 }
 
 /// The words of each part, in the order of [`PARTS`].
@@ -145,6 +158,7 @@ fn fields(said: &mut String, here: &[Field], inside: &str, words: &Words) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::whatsapp::library::today::waits;
 
     #[test]
     fn every_field_has_its_words_and_no_words_are_left_over() {
@@ -162,6 +176,11 @@ mod tests {
             wrong.extend(without.map(|path| format!("{name}: {path} has no words")));
             let left = words.fields.keys().filter(|path| !takes.contains(path));
             wrong.extend(left.map(|path| format!("{name}: there is no {path}")));
+            if words.today.plan.is_empty() == waits(function) {
+                wrong.push(format!(
+                    "{name}: a row on Today needs its words, and no other does"
+                ));
+            }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         let said: usize = WORDS.iter().map(BTreeMap::len).sum();

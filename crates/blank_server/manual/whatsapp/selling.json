@@ -62,7 +62,8 @@
     },
     "example": {"order": "1081", "amount": 400},
     "gives": "Processing.",
-    "later": "refunded or failed, in whatsapp.payments"
+    "later": "refunded or failed, in whatsapp.payments",
+    "today": {"name": "Order {order}", "plan": ["Refund {amount}"]}
   },
   "ask_product_review": {
     "does": "Asks Meta for another review of a product it rejected. Read why it was rejected first, and change its row in the list if something is wrong there.",
@@ -79,7 +80,8 @@
       "account": "Its name."
     },
     "example": {"account": "Shop UPI"},
-    "gives": "Removed, and how many orders were still waiting to be paid there."
+    "gives": "Removed, and how many orders were still waiting to be paid there.",
+    "today": {"name": "{account}", "plan": ["People can't pay new orders this way anymore.", "Paid orders stay as they are."]}
   },
   "set_business_details": {
     "does": "Keeps the details India asks of businesses that sell online: legal name, kind of business, complaints and care contacts. Ask for what the records don't hold: never fill it in from a guess.",

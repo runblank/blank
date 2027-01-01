@@ -57,7 +57,8 @@
       "names": "Names."
     },
     "example": {"names": ["holi_offer_2025"]},
-    "gives": "Which were deleted."
+    "gives": "Which were deleted.",
+    "today": {"name": "{names}", "plan": ["This deletes the template for good.", "You can't use its name again for 30 days."], "many": ["This deletes {count} templates for good.", "You can't use their names again for 30 days."]}
   },
   "compare_templates": {
     "does": "Puts two templates side by side: read, tapped, blocked, and why. Use it before you choose which one to send again.",

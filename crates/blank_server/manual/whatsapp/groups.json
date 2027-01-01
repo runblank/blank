@@ -41,6 +41,7 @@
     },
     "example": {"group": "Old shop fitting"},
     "gives": "Deleted.",
-    "later": "Meta's confirmation, in whatsapp.groups"
+    "later": "Meta's confirmation, in whatsapp.groups",
+    "today": {"name": "{group}", "plan": ["This removes all {people} people and closes the group.", "The messages stay in Blank."]}
   }
 }

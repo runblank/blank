@@ -36,6 +36,7 @@
       "name": "The flow's name."
     },
     "example": {"name": "Old visit form"},
-    "gives": "What was done."
+    "gives": "What was done.",
+    "today": {"name": "{name}", "plan": ["Deprecate"]}
   }
 }

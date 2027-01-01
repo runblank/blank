@@ -6,4 +6,5 @@
 mod call;
 pub(super) mod files;
 mod open;
+pub(crate) mod today;
 mod words;
