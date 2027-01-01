@@ -2,7 +2,7 @@
 //! the person who asks, and only the part that is shown is read.
 
 use anyhow::Context;
-use blank_core::Filter;
+use blank_core::{Filter, Json};
 use sqlx::postgres::{PgArguments, Postgres};
 use sqlx::query::Query;
 use sqlx::{AssertSqlSafe, PgConnection, Row};
@@ -23,12 +23,17 @@ pub struct WhatsAppPhoneList {
     pub people: u64,
 }
 
-/// Which people of a list are meant, and what leaves them out.
+/// Which people of a list are meant, and what leaves them out. It has no `Debug`, because of
+/// the people picked by hand.
 #[derive(Clone, Default)]
 pub struct WhatsAppAudienceOf {
     /// The list's id.
     pub list: String,
     pub filters: Vec<Filter>,
+    /// The only ones to take, by the key of their row, their name or their phone number. Empty
+    /// takes everybody.
+    pub only: Vec<Json>,
+    pub leave_out: Vec<Json>,
     /// The name of the number it goes out from.
     pub number: String,
     /// The country of phone numbers that are written without one.
@@ -71,7 +76,7 @@ struct Ready {
     of: WhatsAppAudienceOf,
     /// The names of the list's columns, in the order of `cells`.
     columns: Vec<String>,
-    /// Everybody the filters leave as the table `people`. It takes the first 11 values.
+    /// Everybody the filters leave as the table `people`. It takes the first 13 values.
     people: String,
 }
 
@@ -137,7 +142,29 @@ impl Ready {
             .bind(home.most)
             .bind(needs.collect::<Vec<i32>>())
             .bind(&of.priced)
+            .bind(Stored(&of.only))
+            .bind(Stored(&of.leave_out))
     }
+}
+
+/// Whether a row is one of these picked by hand, by its key, its name or its phone number.
+fn is_among(picked: &str) -> String {
+    let of = |what: &str, kind: &str| {
+        format!(
+            "(SELECT {what} FROM jsonb_array_elements({picked}::jsonb) e (one) \
+               WHERE jsonb_typeof(one) {kind} 'object')"
+        )
+    };
+    format!(
+        "(coalesce(key IN {}, false) OR coalesce(lower(btrim(person)) IN {}, false) \
+          OR coalesce(digits IN {}, false))",
+        of("one", "="),
+        of("lower(btrim(one #>> '{}'))", "<>"),
+        of(
+            "ltrim(regexp_replace(one #>> '{}', '\\D', '', 'g'), '0')",
+            "<>"
+        ),
+    )
 }
 
 /// Everybody the filters leave, in the order of the list, with why they don't get it. Nobody
@@ -149,6 +176,7 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str) -> Strin
         quote_identifier(&list.person),
         quote_identifier(&list.phone),
     );
+    let (only, left_out) = (is_among("$12"), is_among("$13"));
     format!(
         r"WITH rows AS (
             SELECT row_number() OVER () AS n, {key} AS key, t.{person}::text AS person,
@@ -169,6 +197,9 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str) -> Strin
                    EXISTS (SELECT 1 FROM unnest($10::int[]) needed (place)
                             WHERE coalesce(btrim(p.cells[needed.place]), '') = '') AS empty
               FROM phones p
+        ), picked AS (
+            SELECT w.*, jsonb_array_length($12::jsonb) > 0 AND NOT {only} OR {left_out} AS unticked
+              FROM whole w
         ), chats AS (
             SELECT c.phone, bool_or(c.number = $4 AND c.blocked_at IS NOT NULL) AS blocked,
                    bool_or(c.offers_stopped_at IS NOT NULL) AS stopped,
@@ -176,12 +207,12 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str) -> Strin
                    bool_or(c.number = $4 AND c.free_until > now()) AS free
               FROM whatsapp.chats c WHERE c.phone IS NOT NULL GROUP BY c.phone
         ), people AS MATERIALIZED (
-            SELECT p.n, p.key, p.person, p.written, p.digits, p.cells,
+            SELECT p.n, p.key, p.person, p.written, p.digits, p.cells, p.unticked,
                    coalesce(c.open, false) AS open,
                    coalesce(c.free OR c.open AND NOT $5, false) AS free,
                    starts_with(p.digits, $11) AS priced,
                    CASE WHEN p.digits IS NULL THEN 'no_phone'
-                        WHEN row_number() OVER (PARTITION BY p.digits
+                        WHEN row_number() OVER (PARTITION BY p.digits, p.unticked
                                                 ORDER BY p.empty, p.n) > 1 THEN 'twice'
                         WHEN c.blocked THEN 'blocked'
                         WHEN $5 AND c.stopped THEN 'asked_to_stop'
@@ -189,7 +220,7 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str) -> Strin
                          AND substr(p.digits, 2, 3)::int <> ALL ($6) THEN 'united_states'
                         WHEN p.empty THEN 'no_value'
                    END AS why
-              FROM whole p LEFT JOIN chats c ON c.phone = '+' || p.digits
+              FROM picked p LEFT JOIN chats c ON c.phone = '+' || p.digits
         )"
     )
 }
@@ -197,7 +228,7 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str) -> Strin
 async fn read_audience(conn: &mut PgConnection, ready: &Ready) -> anyhow::Result<WhatsAppAudience> {
     let sql = format!(
         "{}, gets AS (
-            SELECT * FROM people WHERE why IS NULL
+            SELECT * FROM people WHERE why IS NULL AND NOT unticked
         )
         SELECT (SELECT count(*) FROM gets) AS people,
                (SELECT count(*) FROM gets WHERE NOT open) AS first,
@@ -205,7 +236,7 @@ async fn read_audience(conn: &mut PgConnection, ready: &Ready) -> anyhow::Result
                (SELECT count(*) FROM gets WHERE NOT priced) AS elsewhere,
                (SELECT coalesce(jsonb_agg(jsonb_build_array(why, many) ORDER BY many DESC, why), '[]')
                   FROM (SELECT why, count(*) AS many FROM people
-                         WHERE why IS NOT NULL GROUP BY why) w) AS left_out",
+                         WHERE why IS NOT NULL AND NOT unticked GROUP BY why) w) AS left_out",
         ready.people,
     );
     let row = ready
