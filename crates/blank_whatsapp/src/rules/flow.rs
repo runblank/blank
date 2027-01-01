@@ -13,7 +13,8 @@ pub const LONGEST_LABEL: usize = 25;
 pub const LONGEST_OPTION: usize = 30;
 pub const LONGEST_HELPER: usize = 80;
 pub const MOST_PARTS: usize = 50;
-pub const MOST_FILES: u32 = 30;
+/// Of photos or documents in one answer.
+pub const MOST_FILES: u32 = 10;
 
 /// What one kind of part has and how much fits into it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
