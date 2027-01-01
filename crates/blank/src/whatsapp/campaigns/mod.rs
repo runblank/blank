@@ -1,5 +1,6 @@
 //! The Campaigns tab: every campaign, with search and filters.
 
+mod bar;
 mod list;
 pub mod panel;
 mod reading;

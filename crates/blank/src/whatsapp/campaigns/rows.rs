@@ -5,7 +5,9 @@ use blank_theme::ActiveTheme;
 use gpui::{AnyElement, App, Div, FontWeight, div, prelude::*};
 
 use super::list::CampaignList;
-use crate::whatsapp::parts::{ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count};
+use crate::whatsapp::parts::{
+    ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count, found,
+};
 
 /// The columns of the list.
 pub(super) fn columns() -> Vec<TableColumn> {
@@ -57,22 +59,25 @@ impl CampaignList {
 
     fn cell(&self, key: &str, line: &CampaignLine, cx: &App) -> Div {
         let colors = cx.theme().colors;
+        let search = self.find.read(cx).words(cx);
         // Nothing is counted before the first message went out.
         let figure = |number: u64| match line.sent {
             0 => String::new(),
             _ => count(number),
         };
         match key {
-            "name" => div()
-                .truncate()
-                .font_weight(FontWeight(600.0))
-                .child(line.name.clone()),
+            "name" => div().truncate().font_weight(FontWeight(600.0)).child(found(
+                line.name.clone(),
+                search,
+                cx,
+            )),
             "template" => {
                 let template = line.template.as_ref().map(|template| template.name.clone());
-                div()
-                    .truncate()
-                    .text_color(colors.soft)
-                    .child(template.unwrap_or_default())
+                div().truncate().text_color(colors.soft).child(found(
+                    template.unwrap_or_default(),
+                    search,
+                    cx,
+                ))
             }
             "list" => div()
                 .truncate()
