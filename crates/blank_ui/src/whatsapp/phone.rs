@@ -1,13 +1,14 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, BoxShadow, Div, FontWeight, Hsla, IntoElement, RenderOnce, SharedString, Window,
-    container_query, div, prelude::*, px,
+    App, BoxShadow, Div, FontWeight, Hsla, IntoElement, RenderOnce, SharedString, Svg, Window,
+    container_query, div, prelude::*, px, svg,
 };
 
 use super::{
     colors,
     zoom::{PHONE_HEIGHT, Zoom},
 };
+use crate::icons;
 
 /// The width of the phone at its full size.
 const PHONE_WIDTH: f32 = 268.0;
@@ -24,12 +25,16 @@ const CHAT_HEIGHT: f32 = 414.0;
 #[derive(IntoElement)]
 pub struct Phone {
     name: SharedString,
+    letters: SharedString,
 }
 
 impl Phone {
-    /// The chat of the business `name`.
-    pub fn new(name: impl Into<SharedString>) -> Self {
-        Self { name: name.into() }
+    /// The chat of the business `name`, whose picture is its `letters`.
+    pub fn new(name: impl Into<SharedString>, letters: impl Into<SharedString>) -> Self {
+        Self {
+            name: name.into(),
+            letters: letters.into(),
+        }
     }
 
     /// The phone at one size.
@@ -79,7 +84,7 @@ impl Phone {
             )
     }
 
-    /// The head of the chat with the business in it.
+    /// The head of the chat: back, the business, a video call and a call.
     fn head(&self, zoom: Zoom) -> Div {
         div()
             .flex_none()
@@ -92,6 +97,8 @@ impl Phone {
             .bg(colors::paper())
             .border_b(zoom.px(1.0))
             .border_color(colors::line())
+            .child(icon(icons::CHEVRON_LEFT, 18.0, colors::head_icon(), zoom))
+            .child(letters(self.letters.clone(), 30.0, 11.0, zoom))
             .child(
                 div()
                     .flex_1()
@@ -101,6 +108,8 @@ impl Phone {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.name.clone()),
             )
+            .child(icon(icons::VIDEO, 18.0, colors::head_icon(), zoom))
+            .child(icon(icons::PHONE, 16.0, colors::head_icon(), zoom).ml(zoom.px(5.0)))
     }
 }
 
@@ -169,4 +178,29 @@ fn chat(zoom: Zoom) -> Div {
         .h(zoom.px(CHAT_HEIGHT))
         .rounded_b(zoom.px(31.0))
         .bg(colors::wallpaper())
+}
+
+/// A business's letters in their round, `size` across, in letters of `text`.
+fn letters(letters: SharedString, size: f32, text: f32, zoom: Zoom) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(zoom.px(size))
+        .rounded_full()
+        .bg(colors::letters_fill())
+        .text_color(colors::letters())
+        .text_size(zoom.px(text))
+        .font_weight(FontWeight(650.0))
+        .child(letters)
+}
+
+/// An icon of the phone, `size` across.
+fn icon(drawing: &[u8], size: f32, color: Hsla, zoom: Zoom) -> Svg {
+    svg()
+        .data(drawing)
+        .flex_none()
+        .size(zoom.px(size))
+        .text_color(color)
 }

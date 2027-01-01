@@ -32,7 +32,22 @@ pub(super) fn ink() -> Hsla {
     rgb(0x111b21).into()
 }
 
+/// Icons in the head of the chat.
+pub(super) fn head_icon() -> Hsla {
+    rgb(0x3b4a54).into()
+}
+
 /// The line under the head of the chat and above a button.
 pub(super) fn line() -> Hsla {
     rgb(0xe9edef).into()
+}
+
+/// The ground behind a business's letters.
+pub(super) fn letters_fill() -> Hsla {
+    rgb(0xd9e6df).into()
+}
+
+/// A business's letters.
+pub(super) fn letters() -> Hsla {
+    rgb(0x1f6b4c).into()
 }
