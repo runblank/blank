@@ -136,7 +136,7 @@ impl MenuChoice {
             .children(
                 self.more
                     .clone()
-                    .map(|more| div().ml(px(13.0)).text_color(quiet).child(more)),
+                    .map(|more| div().ml(px(22.0)).text_color(quiet).child(more)),
             )
     }
 }
