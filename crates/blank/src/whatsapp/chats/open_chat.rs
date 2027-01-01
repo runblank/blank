@@ -9,7 +9,8 @@ use blank_protocol::{
 };
 use blank_whatsapp::FileRef;
 use gpui::{
-    App, Context, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*,
+    App, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*,
 };
 
 use super::{Bottom, ChatMessage, ChatView, Head, files::Files, shown};
@@ -31,6 +32,13 @@ pub enum Who {
     With(Somebody),
 }
 
+/// What the open chat tells its owner.
+#[derive(Clone, PartialEq, Eq)]
+pub enum OpenChatEvent {
+    /// The chat with somebody is the one with this id.
+    Found(SharedString),
+}
+
 /// The open chat.
 pub struct OpenChat {
     frame: Frame,
@@ -47,6 +55,8 @@ pub struct OpenChat {
     closes: Option<Task<()>>,
     _heard: Vec<Subscription>,
 }
+
+impl EventEmitter<OpenChatEvent> for OpenChat {}
 
 impl OpenChat {
     pub fn new(
@@ -160,6 +170,15 @@ impl OpenChat {
     }
 
     fn take(&mut self, chat: Option<Chat>, lines: Option<MessagePage>, cx: &mut Context<Self>) {
+        if let (Some(Who::With(_)), Some(chat)) = (&self.who, &chat) {
+            self.who = Some(Who::Chat(chat.id.clone()));
+            self.stale = true;
+            cx.emit(OpenChatEvent::Found(chat.id.clone().into()));
+        }
+        if chat.is_none() && matches!(self.who, Some(Who::With(_))) {
+            self.view
+                .update(cx, |view, cx| view.set_newest(Vec::new(), 0, cx));
+        }
         self.chat = chat;
         self.tell_box(cx);
         self.show(cx);
@@ -209,6 +228,7 @@ impl OpenChat {
                 }
                 (head, chat.can_write_until, shown::lock(chat))
             }
+            (None, Some(Who::With(new))) => (self.new_head(new, cx), None, None),
             _ => (Head::default(), None, None),
         };
         let open = until.filter(|until| *until > now && !self.only_looks);
@@ -228,6 +248,24 @@ impl OpenChat {
                 this.update(cx, |this, cx| this.show(cx)).ok();
             })
         });
+    }
+
+    /// The top of a chat with somebody nobody has written to yet.
+    fn new_head(&self, new: &Somebody, cx: &App) -> Head {
+        let named = !new.name.is_empty() && new.name != new.phone;
+        let (name, phone) = if named {
+            (new.name.clone(), new.phone.clone())
+        } else {
+            (new.phone.clone(), String::new())
+        };
+        Head {
+            name: name.into(),
+            phone: phone.into(),
+            number: new.number.clone().into(),
+            can_call: self.can_call(&new.number, cx),
+            has_menu: true,
+            ..Head::default()
+        }
     }
 
     /// Whether Blank can call from the number of the business with this name.
