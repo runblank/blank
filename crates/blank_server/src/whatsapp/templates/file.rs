@@ -1,8 +1,9 @@
 //! The sample file at the top of a template that was made somewhere else. Meta has it, and it
 //! is fetched the first time somebody needs it.
 
-use std::{fs, sync::Arc};
+use std::{fs, path::Path, sync::Arc};
 
+use blank_core::file_field::path_in;
 use blank_db::{Database, WhatsAppBy, WhatsAppTemplate};
 use blank_protocol::whatsapp::{Part, TemplateOf};
 use blank_whatsapp::{FileRef, Header, TemplateAtMeta};
@@ -43,12 +44,19 @@ pub(in crate::whatsapp) async fn of(
 ) -> anyhow::Result<Option<FileRef>> {
     let header = row::template(row).header;
     let (mime, ending) = match &header {
-        Header::Image { file: None } => ("image/jpeg", "jpg"),
-        Header::Video { file: None } | Header::Gif { file: None } => ("video/mp4", "mp4"),
-        Header::Document { file: None } => ("application/pdf", "pdf"),
-        other => return Ok(other.file().cloned()),
+        Header::Image { .. } => ("image/jpeg", "jpg"),
+        Header::Video { .. } | Header::Gif { .. } => ("video/mp4", "mp4"),
+        Header::Document { .. } => ("application/pdf", "pdf"),
+        _ => return Ok(None),
     };
-    let (Some(id), Some(folder)) = (&row.meta_id, shared.folder()) else {
+    let Some(folder) = shared.folder() else {
+        return Ok(None);
+    };
+    let had = header.file().cloned();
+    if had.as_ref().is_some_and(|file| is_here(folder, file)) {
+        return Ok(had);
+    }
+    let Some(id) = &row.meta_id else {
         return Ok(None);
     };
     let Some(account) = db.whatsapp_account(WhatsAppBy::Blank).await? else {
@@ -82,7 +90,7 @@ pub(in crate::whatsapp) async fn of(
         | Header::Video { file }
         | Header::Gif { file }
         | Header::Document { file } = &mut template.header
-            && file.is_none()
+            && *file == had
         {
             *file = Some(kept);
             row::write(row, &template);
@@ -92,6 +100,14 @@ pub(in crate::whatsapp) async fn of(
         .await?;
     news::changed(shared, &[Part::Templates], None);
     Ok(Some(file))
+}
+
+fn is_here(workspace: &Path, file: &FileRef) -> bool {
+    let at = file
+        .path
+        .as_deref()
+        .and_then(|path| path_in(workspace, path));
+    at.is_some_and(|at| at.is_file())
 }
 
 /// What Meta has at the top of the template with this id. The address it gives ends after a
