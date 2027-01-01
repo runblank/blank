@@ -20,6 +20,9 @@ fn is_ready(kind: &TemplateKind) -> bool {
             | TemplateKind::CopyCode
             | TemplateKind::OneTap(_)
             | TemplateKind::ZeroTap(_)
+            | TemplateKind::Catalog
+            | TemplateKind::OneProduct
+            | TemplateKind::SeveralProducts
     )
 }
 
