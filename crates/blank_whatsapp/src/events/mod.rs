@@ -6,6 +6,8 @@ mod content;
 mod messages;
 mod people;
 mod statuses;
+#[cfg(test)]
+mod tests;
 mod who;
 
 use serde_json::Value;
