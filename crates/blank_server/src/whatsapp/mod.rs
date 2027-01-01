@@ -42,6 +42,7 @@ pub(crate) struct WhatsApp {
     /// The port and the secret path on which Meta reaches this machine.
     door: OnceLock<(u16, String)>,
     tries: connect::Tries,
+    heard: account_news::Heard,
     /// Only one account is set up, looked at or changed at a time.
     alone: tokio::sync::Mutex<()>,
 }
@@ -54,6 +55,7 @@ impl WhatsApp {
             service: OnceLock::new(),
             door: OnceLock::new(),
             tries: connect::Tries::default(),
+            heard: account_news::Heard::default(),
             alone: tokio::sync::Mutex::default(),
         }
     }
