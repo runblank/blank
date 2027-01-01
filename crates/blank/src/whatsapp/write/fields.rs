@@ -88,7 +88,7 @@ impl SayDialog {
             Say::CallButton => self.call_button(window, cx),
             Say::Cards => self.carousel(window, cx),
             Say::Location => self.location(window, cx),
-            _ => Vec::new(),
+            Say::Contact => self.contact(window, cx),
         };
         let cells = cells.into_iter();
         cells

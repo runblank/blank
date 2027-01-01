@@ -4,6 +4,7 @@ pub mod carousel;
 pub mod choose_template;
 pub mod fields;
 pub mod files;
+pub mod people;
 pub mod rows;
 pub mod say;
 pub mod send;

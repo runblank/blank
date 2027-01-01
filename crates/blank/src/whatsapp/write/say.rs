@@ -12,14 +12,18 @@ use gpui::{
 
 use super::{
     fields::Field,
+    people::PeopleMenu,
     send::{did_not_work, run},
     to_whom::ToWhom,
     upload::Uploads,
     written::Written,
 };
-use crate::whatsapp::{
-    Frame, PlaceView, Say,
-    parts::{Dialog, FormFieldEvent, Mistakes, Notice, phone},
+use crate::{
+    store::Store,
+    whatsapp::{
+        Frame, PlaceView, Say,
+        parts::{Dialog, FormFieldEvent, Mistakes, Notice, phone},
+    },
 };
 
 /// The message went out.
@@ -37,6 +41,7 @@ pub struct SayDialog {
     /// The fields that were shown so far, by the name of what stands in them.
     pub(super) fields: BTreeMap<String, Field>,
     pub(super) picks: BTreeMap<&'static str, (Entity<PickList>, Subscription)>,
+    pub(super) people: Option<Entity<PeopleMenu>>,
     pub(super) uploads: Entity<Uploads>,
     pub(super) choosing: Option<Task<()>>,
     /// The field that gets the keys as soon as it is there.
@@ -68,6 +73,7 @@ impl SayDialog {
             mistakes: Mistakes::default(),
             fields: BTreeMap::new(),
             picks: BTreeMap::new(),
+            people: None,
             uploads,
             choosing: None,
             hold: None,
@@ -86,6 +92,10 @@ impl SayDialog {
     pub fn answering(mut self, message: Option<String>) -> Self {
         self.answers = message;
         self
+    }
+
+    pub(super) fn store(&self) -> Option<&Entity<Store>> {
+        self.frame.store()
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -107,12 +117,17 @@ impl SayDialog {
     fn fill_in(&mut self, cx: &mut Context<Self>) {
         if let Some(to) = &self.to {
             let about = &to.business;
-            if let Content::Location(place) = &mut self.written.content
-                && place.name.is_empty()
-                && place.address.is_empty()
-            {
-                place.name = about.name.clone();
-                place.address = about.address.clone();
+            match &mut self.written.content {
+                Content::Location(place) if place.name.is_empty() && place.address.is_empty() => {
+                    place.name = about.name.clone();
+                    place.address = about.address.clone();
+                }
+                Content::Contact(contact)
+                    if contact.name.is_empty() && contact.company.is_empty() =>
+                {
+                    contact.company = about.name.clone();
+                }
+                _ => {}
             }
         }
         self.fill_again(cx);
