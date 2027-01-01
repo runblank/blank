@@ -6,6 +6,7 @@ mod copy_link;
 mod list;
 pub mod picture;
 pub mod product;
+pub mod read_products;
 pub mod rows;
 pub mod setup;
 pub mod show;
