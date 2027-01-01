@@ -10,6 +10,10 @@ use gpui::{
 
 use super::form_frame::{FieldLook, FormFieldEvent, TYPING_PAUSE, form_count, form_frame};
 
+/// How high a field is, and one within a line of text.
+const HEIGHT: f32 = 30.0;
+const LOW: f32 = 26.0;
+
 /// A text field of one line, as wide as its cell.
 pub struct FormText {
     input: Entity<TextInput>,
@@ -21,6 +25,7 @@ pub struct FormText {
     /// a currency.
     start: Option<SharedString>,
     in_dialog: bool,
+    height: f32,
     /// The counter shows only while somebody types in the field.
     quiet_count: bool,
     cross: bool,
@@ -64,6 +69,7 @@ impl FormText {
             before: None,
             start: None,
             in_dialog: false,
+            height: HEIGHT,
             quiet_count: false,
             cross: false,
             pause: None,
@@ -80,6 +86,12 @@ impl FormText {
     /// Writes the counter as the dialogs do, a little larger.
     pub fn in_dialog(mut self) -> Self {
         self.in_dialog = true;
+        self
+    }
+
+    /// Stands within a line of text.
+    pub fn within_a_line(mut self) -> Self {
+        self.height = LOW;
         self
     }
 
@@ -250,7 +262,7 @@ impl Render for FormText {
         });
         let frame = form_frame(self.look, held, cx)
             .id("form-text")
-            .h(px(30.0))
+            .h(px(self.height))
             .px(px(9.0))
             .children(tag)
             .children(start);

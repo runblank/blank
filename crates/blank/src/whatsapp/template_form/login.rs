@@ -85,6 +85,7 @@ impl TemplateForm {
             MINUTES,
             |window, cx| {
                 FormText::with_input(window, cx, |input| input.with_max_length(MINUTES_DIGITS))
+                    .within_a_line()
             },
             window,
             cx,
