@@ -1,5 +1,6 @@
-//! Blank's copy of all templates at Meta. It is read in parts when a number connects and again
-//! when somebody opens the templates, and Meta's news keeps it current in between.
+//! Blank's copy of all templates at Meta. It is read in parts when a number connects, until that
+//! worked, and again when somebody opens the templates, and Meta's news keeps it current in
+//! between.
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -38,8 +39,7 @@ const MOST_PARTS: usize = 100;
 const FRESH: i64 = 5 * 60;
 const AGAIN: i64 = 5;
 
-/// How often the first copy is tried until somebody has to open the templates, and how long
-/// lies between.
+/// How often the first copy is tried in a row, and how long lies between.
 const TRIES: u32 = 10;
 const BETWEEN: Duration = Duration::from_secs(30);
 
@@ -89,6 +89,7 @@ fn begin(shared: &Arc<Shared>, tries: u32) {
     }
     let shared = shared.clone();
     tokio::spawn(async move {
+        let mut missed = None;
         for time in 0..tries {
             if time > 0 {
                 tokio::time::sleep(BETWEEN).await;
@@ -102,14 +103,20 @@ fn begin(shared: &Arc<Shared>, tries: u32) {
             if out != out_before {
                 news::changed(&shared, &[Part::Standing], None);
             }
-            match copied {
-                Ok(()) => break,
-                Err(error) => {
+            missed = copied.err();
+            match &missed {
+                None => break,
+                Some(error) => {
                     tracing::info!(reason = %format!("{error:#}"), "the templates were not copied");
                 }
             }
         }
         shared.whatsapp.copying.runs.store(false, Ordering::Release);
+        if let Some(error) = missed {
+            shared
+                .whatsapp
+                .missed("the templates are looked at once more", &error);
+        }
     });
 }
 

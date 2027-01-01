@@ -125,7 +125,9 @@ pub(in crate::whatsapp) async fn look(shared: &Arc<Shared>, number: &WhatsAppNum
         Ok(true) => news::changed(shared, &[Part::Number], None),
         Ok(false) => {}
         Err(error) => {
-            tracing::info!(reason = %format!("{error:#}"), "what a new chat shows was not read");
+            shared
+                .whatsapp
+                .missed("what a new chat shows was not read", &error);
         }
     }
 }

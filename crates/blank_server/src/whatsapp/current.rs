@@ -9,8 +9,10 @@ use blank_protocol::{Failure, Nothing, code, whatsapp::Part};
 use blank_whatsapp::PersonStep;
 use reqwest::Method;
 use serde_json::json;
+use tokio::sync::watch;
 
 use super::{
+    WhatsApp,
     account::storage,
     account_news::look_again,
     ask_person, figures, key,
@@ -25,11 +27,31 @@ use crate::shared::{Shared, unix_secs};
 /// How often Blank looks how the accounts stand when Meta tells nothing.
 const LOOK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
-/// When it tries again after the service or Meta was out of reach.
+/// When it tries again after the service or Meta was out of reach. When only something of it
+/// couldn't be read, it waits longer each time, and at most this long.
 const SOON: Duration = Duration::from_secs(60);
+const AT_THE_LATEST: Duration = Duration::from_secs(60 * 60);
 
 /// How long after connecting Meta still takes the question for contacts and old chats.
 const ASKED_WITHIN: i64 = 24 * 60 * 60;
+
+/// Counts what Blank wanted to read at Meta and couldn't.
+pub(super) struct Missed(watch::Sender<u64>);
+
+impl Missed {
+    pub(super) fn new() -> Missed {
+        Missed(watch::Sender::new(0))
+    }
+}
+
+impl WhatsApp {
+    /// Something at Meta wasn't read: what the log says about it, and why. Meta tells much of it
+    /// only to who asks, so Blank looks once more until it was read.
+    pub(super) fn missed(&self, what: &str, error: &anyhow::Error) {
+        tracing::info!(reason = %format!("{error:#}"), "{what}");
+        self.missed.0.send_modify(|count| *count += 1);
+    }
+}
 
 /// Begins keeping WhatsApp in order on a machine that has a service.
 pub(super) fn start(shared: &Arc<Shared>, service: crate::machine::Service) {
@@ -50,14 +72,25 @@ async fn keep(shared: Arc<Shared>) {
         }
     };
     resume(&shared, &db).await;
+    let mut pause = SOON;
     loop {
+        let mut missed = shared.whatsapp.missed.0.subscribe();
         let went_well = look(&shared, &db).await;
         let wait = if went_well {
             next_look(&db).await
         } else {
             SOON
         };
-        tokio::time::sleep(wait).await;
+        tokio::select! {
+            biased;
+            Ok(()) = missed.changed() => {
+                tokio::time::sleep(wait.min(pause)).await;
+                pause = (pause * 2).min(AT_THE_LATEST);
+            }
+            () = tokio::time::sleep(wait) => if went_well {
+                pause = SOON;
+            }
+        }
     }
 }
 

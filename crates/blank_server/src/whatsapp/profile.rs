@@ -34,7 +34,9 @@ pub(super) async fn look(shared: Arc<Shared>, number: WhatsAppNumber) {
     match read(&shared, &number).await {
         Ok(()) => news::changed(&shared, &[Part::Number], None),
         Err(error) => {
-            tracing::info!(reason = %format!("{error:#}"), "a business profile was not read");
+            shared
+                .whatsapp
+                .missed("a business profile was not read", &error);
         }
     }
 }

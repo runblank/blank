@@ -39,7 +39,9 @@ pub(in crate::whatsapp) async fn look(shared: &Arc<Shared>, number: &WhatsAppNum
         return;
     }
     if let Err(error) = read(shared, number).await {
-        tracing::info!(reason = %format!("{error:#}"), "the groups of a number were not read");
+        shared
+            .whatsapp
+            .missed("the groups of a number were not read", &error);
     }
 }
 
@@ -81,7 +83,7 @@ async fn read(shared: &Arc<Shared>, number: &WhatsAppNumber) -> anyhow::Result<(
     // What is wrong with one of them doesn't keep the others from being looked at.
     let note = |looked: anyhow::Result<()>| {
         if let Err(error) = looked {
-            tracing::info!(reason = %format!("{error:#}"), "a group was not read");
+            shared.whatsapp.missed("a group was not read", &error);
         }
     };
     for id in at_meta.difference(&known) {

@@ -138,7 +138,9 @@ async fn look_at_all(shared: Arc<Shared>, account: String) {
         return;
     };
     if let Err(error) = look_again(&shared, &db, &account, None).await {
-        tracing::info!(reason = %format!("{error:#}"), "an account was not looked at");
+        shared
+            .whatsapp
+            .missed("an account was not looked at", &error);
     }
     news::changed(&shared, &[Part::Standing, Part::Number], None);
 }
