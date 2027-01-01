@@ -10,6 +10,7 @@ use crate::store::Store;
 
 /// A place that is open.
 pub(super) struct Opened {
+    pub(super) place: Place,
     pub(super) view: Rc<dyn AnyPlace>,
 }
 
@@ -48,6 +49,7 @@ impl WhatsAppView {
     fn opened(&self, place: Place, cx: &mut Context<Self>) -> Opened {
         Opened {
             view: self.make(&place, cx),
+            place,
         }
     }
 

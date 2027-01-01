@@ -1,9 +1,83 @@
 //! How the frame of WhatsApp looks.
 
 use blank_theme::ActiveTheme;
-use gpui::{Context, IntoElement, Render, Window, div, prelude::*};
+use blank_ui::TextStyles;
+use gpui::{Context, Div, IntoElement, Render, Window, div, prelude::*, px};
 
-use super::WhatsAppView;
+use super::logo::logo;
+use super::view::Opened;
+use super::{Kind, Tab, WhatsAppView};
+
+/// The height of the title row.
+const TOP_HEIGHT: f32 = 56.0;
+
+impl WhatsAppView {
+    /// One tab of the title row, with a line under the one that shows.
+    fn tab_button(&self, tab: Tab, shown: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        div()
+            .id(("whatsapp-tab", tab as usize))
+            .flex()
+            .flex_none()
+            .pb(px(3.0))
+            .border_b(px(1.5))
+            .border_color(if shown {
+                colors.ink
+            } else {
+                gpui::transparent_black()
+            })
+            .text_button()
+            .text_color(if shown { colors.ink } else { colors.soft })
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(move |style| style.text_color(colors.ink))
+            .on_click(cx.listener(move |this, _, _, cx| this.open(tab.place(), cx)))
+            .child(tab.name())
+    }
+
+    /// The title row: WhatsApp's name, its tabs, and the button of the tab that shows.
+    fn title_row(&self, open: &Opened, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let shown = open.place.kind();
+        let tabs: Vec<_> = Tab::ALL
+            .into_iter()
+            .map(|tab| {
+                self.tab_button(tab, shown == Kind::Tab(tab), cx)
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(20.0))
+            .h(px(TOP_HEIGHT))
+            .pt(px(4.0))
+            .pl(px(26.0))
+            .pr(px(20.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(9.0))
+                    .text_title()
+                    .text_color(colors.ink)
+                    .child(logo(px(22.0)))
+                    .child("WhatsApp"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .gap(px(18.0))
+                    .pt(px(3.0))
+                    .children(tabs),
+            )
+    }
+}
 
 impl Render for WhatsAppView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -18,7 +92,8 @@ impl Render for WhatsAppView {
         let Some(open) = &self.tab else {
             return root;
         };
-        root.child(
+        let top = self.title_row(open, cx);
+        root.child(top).child(
             div().flex().flex_1().min_h_0().child(
                 div()
                     .flex()
