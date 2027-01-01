@@ -43,6 +43,10 @@ pub(super) use why::{Why, learn, why};
 /// How long Meta may take to get a new template ready for offers, in seconds.
 const TEMPLATE_READY: i64 = 15 * 60;
 
+/// Meta's numbers for a message it didn't even look at: it is out of service for a moment, or
+/// the key doesn't work any more. The same message can go again.
+const NOT_LOOKED_AT: [i64; 7] = [0, 1, 2, 190, 131_000, 131_016, 133_004];
+
 /// Sends one message that stands in the table as `sending`.
 pub(super) async fn send(shared: &Arc<Shared>, message: &str) -> Went {
     match take(shared, message).await {
@@ -84,7 +88,10 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
         chat,
         number,
     };
-    let said = going.hand_in(shared, &db).await;
+    let said = match going.hand_in(shared, &db).await {
+        Err(MetaError::No(no)) if NOT_LOOKED_AT.contains(&no.number) => Err(MetaError::NotReached),
+        said => said,
+    };
     if let Err(MetaError::No(no)) = &said
         && let Some(later) = later(no, going.message.at)
     {
