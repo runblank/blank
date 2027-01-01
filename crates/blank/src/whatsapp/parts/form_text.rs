@@ -222,7 +222,7 @@ impl Render for FormText {
         });
         let start = self.start.map(|start| {
             let start = div().flex_none().child(start);
-            start.mr(px(2.0)).text_color(colors.soft)
+            start.mr(px(4.0)).text_color(colors.soft)
         });
         let variable = self.variable.map(|takes| {
             let ink = if takes { colors.ink } else { colors.off };
