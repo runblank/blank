@@ -136,10 +136,13 @@ pub enum TemplateAction {
 library!(ChangeTemplate, "change_template", Inside, Change "templates", Stands);
 
 /// Deletes templates here and at Meta.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteTemplate {
     pub names: Vec<String>,
+    /// Only in this language. Missing: in every language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 /// The names of what was deleted.

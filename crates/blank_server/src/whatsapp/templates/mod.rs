@@ -9,6 +9,7 @@ use super::functions::{Work, broke};
 mod asked;
 pub(super) mod change;
 pub(super) mod copy;
+pub(super) mod delete;
 mod given;
 pub(super) mod library;
 mod now;
