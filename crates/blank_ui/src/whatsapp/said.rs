@@ -8,6 +8,7 @@ use super::{
     cards::{card, cards},
     group::{group_link, join_sheet},
     list::{address_sheet, list_sheet},
+    offer::signed_up,
     order::{order_sheet, order_status, payment},
     permission::{permission, permission_sheet},
     place::{contact, place, place_words},
@@ -22,18 +23,20 @@ use crate::icons;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
     /// A message from the business.
-    Message(Content),
+    Message(Box<Content>),
+    /// The line that tells a person they signed up for offers.
+    SignedUp,
 }
 
 impl From<SentTemplate> for Said {
     fn from(sent: SentTemplate) -> Self {
-        Self::Message(Content::Template(Box::new(sent)))
+        Content::Template(Box::new(sent)).into()
     }
 }
 
 impl From<Content> for Said {
     fn from(content: Content) -> Self {
-        Self::Message(content)
+        Self::Message(Box::new(content))
     }
 }
 
@@ -42,13 +45,16 @@ impl Said {
     pub(super) fn draw(&self, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
         match self {
             Self::Message(content) => message(content, brush, cx),
+            Self::SignedUp => vec![signed_up(brush)],
         }
     }
 
     /// The invite behind the link of a group.
     pub(super) fn group_sheet(&self, about: &str, brush: &Brush) -> Option<AnyElement> {
-        let Self::Message(content) = self;
-        match content {
+        let Self::Message(content) = self else {
+            return None;
+        };
+        match content.as_ref() {
             Content::GroupLink {
                 group,
                 photo,
@@ -61,8 +67,10 @@ impl Said {
 
     /// The sheet that opens from one of its buttons.
     pub(super) fn sheet(&self, card: usize, brush: &Brush) -> Option<AnyElement> {
-        let Self::Message(content) = self;
-        Some(match content {
+        let Self::Message(content) = self else {
+            return None;
+        };
+        Some(match content.as_ref() {
             Content::List {
                 button, sections, ..
             } => list_sheet(button, sections, brush),

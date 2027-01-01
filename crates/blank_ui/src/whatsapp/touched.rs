@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use gpui::{App, Context, Entity, ScrollHandle, Subscription, Window, prelude::*};
 
-use super::{Said, colors};
+use super::{Said, colors, offer::SignUp};
 use crate::{LongTextInput, LongTextInputEvent, TextInput, TextInputEvent};
 
 /// A question of a flow: its screen and its place on it.
@@ -36,6 +36,10 @@ pub(super) struct Touched {
     open: Option<(usize, usize)>,
     /// What was chosen on a sheet, by message.
     chosen: HashMap<usize, usize>,
+    /// The form to sign up for offers was answered or closed.
+    pub(super) signed: bool,
+    /// What that form says.
+    form: Option<SignUp>,
     /// How far the cards of a message are pushed aside.
     cards: HashMap<usize, ScrollHandle>,
     /// The screen of the flow that is open.
@@ -47,10 +51,12 @@ pub(super) struct Touched {
 }
 
 impl Touched {
-    /// Takes over what the chat says now.
-    pub(super) fn show(&mut self, said: &[Said]) {
-        if self.said != said {
+    /// Takes over what the phone shows now.
+    pub(super) fn show(&mut self, said: &[Said], form: Option<&SignUp>) {
+        if self.said != said || self.form.as_ref() != form {
             self.said = said.to_vec();
+            self.form = form.cloned();
+            self.signed = false;
             self.open = None;
             self.chosen.clear();
             self.screen = None;
@@ -70,7 +76,10 @@ impl Touched {
     }
 
     pub(super) fn close(&mut self, cx: &mut Context<Self>) {
-        self.open = None;
+        // Without an open sheet it was the form that closes.
+        if self.open.take().is_none() {
+            self.signed = true;
+        }
         cx.notify();
     }
 

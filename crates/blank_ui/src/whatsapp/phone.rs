@@ -12,6 +12,7 @@ use super::{
     brush::{Brush, OnScreen, Pictures},
     colors,
     flow::{flow_screen, response_sent},
+    offer::{SignUp, sign_up_sheet},
     touched::Touched,
     writing::{commands, questions, writing_box},
     zoom::{PHONE_HEIGHT, Zoom},
@@ -48,6 +49,7 @@ pub struct Phone {
     commands: Vec<(SharedString, SharedString)>,
     /// What the group is for whose invite is open.
     joins: Option<SharedString>,
+    sign_up: Option<SignUp>,
     flow: Option<Rc<Flow>>,
     /// The open screen of the flow and who is told to change it, when the phone doesn't
     /// decide itself.
@@ -73,6 +75,7 @@ impl Phone {
             questions: Vec::new(),
             commands: Vec::new(),
             joins: None,
+            sign_up: None,
             flow: None,
             screen: None,
         }
@@ -140,6 +143,12 @@ impl Phone {
         self
     }
 
+    /// Opens the form in which a person signs up for offers.
+    pub fn signs_up(mut self, form: SignUp) -> Self {
+        self.sign_up = Some(form);
+        self
+    }
+
     /// The flow that opens from a button in the chat.
     pub fn flow(mut self, flow: impl Into<Rc<Flow>>) -> Self {
         self.flow = Some(flow.into());
@@ -167,7 +176,11 @@ impl Phone {
     }
 
     /// The sheet that is open without a tap in the chat.
-    fn own_sheet(&self, brush: &Brush) -> Option<AnyElement> {
+    fn own_sheet(&self, brush: &Brush, cx: &App) -> Option<AnyElement> {
+        if let Some(form) = &self.sign_up {
+            let signed = brush.touched.read(cx).signed;
+            return (!signed).then(|| sign_up_sheet(form, &self.letters, brush));
+        }
         let about = self.joins.as_ref()?;
         let mut said = self.said.iter();
         said.find_map(|said| said.group_sheet(about, brush))
@@ -188,7 +201,7 @@ impl Phone {
             brush.message = message;
             self.said.get(message)?.sheet(card, &brush)
         });
-        let sheet = sheet.or_else(|| self.own_sheet(&brush));
+        let sheet = sheet.or_else(|| self.own_sheet(&brush, cx));
         div()
             .id(self.id.clone())
             .relative()
@@ -318,7 +331,9 @@ impl RenderOnce for Phone {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let shade = cx.theme().colors.shade;
         let touched = window.use_keyed_state(self.id.clone(), cx, |_, _| Touched::default());
-        touched.update(cx, |touched, _| touched.show(&self.said));
+        touched.update(cx, |touched, _| {
+            touched.show(&self.said, self.sign_up.as_ref())
+        });
         container_query(move |room, window, cx| {
             let brush = Brush {
                 zoom: Zoom::to_fit(room.height),
@@ -386,7 +401,7 @@ fn status_bar(zoom: Zoom) -> Div {
 }
 
 /// A business's letters in their round, `size` across, in letters of `text`.
-fn letters(letters: SharedString, size: f32, text: f32, zoom: Zoom) -> Div {
+pub(super) fn letters(letters: SharedString, size: f32, text: f32, zoom: Zoom) -> Div {
     div()
         .flex_none()
         .flex()

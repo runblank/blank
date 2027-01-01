@@ -11,6 +11,7 @@ mod flow;
 mod formatted;
 mod group;
 mod list;
+mod offer;
 mod order;
 mod permission;
 mod phone;
@@ -26,6 +27,7 @@ mod zoom;
 
 pub use brush::Words;
 pub use formatted::{Formatted, Look};
+pub use offer::SignUp;
 pub use phone::Phone;
 pub use place::{first_letters, small_map};
 pub use said::Said;
