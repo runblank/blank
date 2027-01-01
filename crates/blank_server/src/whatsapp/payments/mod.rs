@@ -14,12 +14,14 @@ mod goes_on;
 pub(crate) mod look;
 mod refund;
 mod refunds;
+mod remove;
 pub(super) mod set_up;
 mod stands;
 
 pub(super) use goes_on::{order_in, steps_told};
 pub(super) use refund::refund;
 pub(super) use refunds::{RefundStands, Refunds};
+pub(super) use remove::remove_payment_account;
 
 /// A payment or the step of an order is different now.
 fn changed(shared: &Arc<Shared>, chat: &str) {

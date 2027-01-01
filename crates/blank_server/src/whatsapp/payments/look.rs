@@ -98,7 +98,7 @@ pub(crate) async fn work(shared: Arc<Shared>) {
 }
 
 /// Looks at every payment that is due. Gives how long until the next one is.
-async fn round(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<Duration> {
+pub(super) async fn round(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<Duration> {
     loop {
         let due = db.whatsapp_payments_due(TOGETHER, AGAIN).await?;
         if due.is_empty() {

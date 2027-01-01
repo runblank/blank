@@ -124,6 +124,7 @@ functions! {
     blank_whatsapp::Refund => super::payments::refund,
     blank_whatsapp::RemoveFlow => super::flows::remove::remove_flow,
     blank_whatsapp::RemoveLink => super::links::remove_link,
+    blank_whatsapp::RemovePaymentAccount => super::payments::remove_payment_account,
     blank_whatsapp::SaveAdGreeting => super::links::save_ad_greeting,
     blank_whatsapp::SaveCampaign => super::campaigns::save_campaign,
     blank_whatsapp::SaveFlow => super::flows::save::save_flow,

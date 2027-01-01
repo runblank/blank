@@ -27,8 +27,8 @@ use crate::{
     },
 };
 
-/// Where a payment account is added, and where a new page to sign in on is given.
-const ACCOUNT: &str = "payment_configuration";
+/// Where a payment account is added and removed, and where a new page to sign in on is given.
+pub(super) const ACCOUNT: &str = "payment_configuration";
 const SIGN_IN: &str = "generate_payment_configuration_oauth_link";
 
 type SignIn = Result<PaymentSignIn, Vec<Refusal>>;

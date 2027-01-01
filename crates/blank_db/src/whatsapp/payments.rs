@@ -36,6 +36,28 @@ impl Database {
         })
     }
 
+    /// Meta is asked at once about every order that waits to be paid through this account.
+    pub fn whatsapp_payments_through_due(
+        &self,
+        account: &str,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let (db, account) = (self.clone(), account.to_string());
+        self.run(async move {
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                sqlx::query(
+                    "UPDATE whatsapp.payments SET ask_at = now() \
+                      WHERE through = $1 AND state IN ('waiting', 'failed')",
+                )
+                .bind(&account)
+                .execute(conn)
+                .await
+                .context("note that the payments of an account are due")?;
+                Ok(())
+            })
+            .await
+        })
+    }
+
     /// Takes the payments that Meta is to be asked about now, the longest due first. Unless
     /// something comes of it, they are due again after so many seconds.
     pub fn whatsapp_payments_due(
