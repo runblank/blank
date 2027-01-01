@@ -20,6 +20,7 @@ mod kept;
 mod links;
 mod messages;
 mod numbers;
+mod selling;
 mod templates;
 
 pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
@@ -31,6 +32,7 @@ pub use kept::{WhatsAppBy, WhatsAppRow};
 pub use links::{WhatsAppLink, WhatsAppLinks};
 pub use messages::{WhatsAppLine, WhatsAppLines, WhatsAppMessage, WhatsAppPlace};
 pub use numbers::{WhatsAppAccount, WhatsAppNumber};
+pub use selling::WhatsAppProduct;
 pub use templates::{WhatsAppTemplate, WhatsAppTemplateDay, WhatsAppTemplateGroup};
 
 /// Any JSON object, such as the settings of a number.
