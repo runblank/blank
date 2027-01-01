@@ -17,6 +17,7 @@ mod message;
 pub mod missed;
 pub mod new_chat;
 mod news;
+pub mod open_chat;
 mod people;
 mod pieces;
 mod row;

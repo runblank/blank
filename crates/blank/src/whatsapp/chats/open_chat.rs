@@ -1,0 +1,246 @@
+//! The open chat with its messages as the server has them: read in parts, read again when
+//! something changed, and everything somebody does in it.
+
+use std::rc::Rc;
+
+use blank_protocol::{
+    call,
+    whatsapp::{Chat, ChatOf, Line, MessagePage, MessagesOf, Part, Place, WhatsAppNews},
+};
+use blank_whatsapp::FileRef;
+use gpui::{
+    App, Context, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*,
+};
+
+use super::{Bottom, ChatMessage, ChatView, Head, files::Files, shown};
+use crate::{
+    cloud_file::now_secs,
+    whatsapp::{Frame, Somebody, write::write_box::WriteBox},
+};
+
+/// How many messages are read at once, and the most that are read again after a change.
+const PART: u64 = 50;
+const MOST: u64 = 200;
+
+/// Which chat is open.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Who {
+    /// The chat with this id.
+    Chat(String),
+    /// The chat with somebody, when there is one.
+    With(Somebody),
+}
+
+/// The open chat.
+pub struct OpenChat {
+    frame: Frame,
+    who: Option<Who>,
+    chat: Option<Chat>,
+    view: Entity<ChatView>,
+    write: Entity<WriteBox>,
+    /// The people a campaign did not reach are only looked at, not written to.
+    only_looks: bool,
+    reading: Option<Task<()>>,
+    /// Something changed while it was read, so it has to be read once more.
+    stale: bool,
+    _heard: Vec<Subscription>,
+}
+
+impl OpenChat {
+    pub fn new(
+        frame: Frame,
+        only_looks: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let files = cx.new(|_| Files::new(frame.store().cloned()));
+        let pictures = files.clone();
+        let view = cx.new(|cx| {
+            let pictures =
+                Rc::new(move |file: &FileRef, cx: &App| Files::picture(&pictures, file, cx));
+            ChatView::new(pictures, window, cx)
+        });
+        let heard = vec![cx.observe(&files, |this, _, cx| {
+            this.view.update(cx, |_, cx| cx.notify())
+        })];
+        Self {
+            write: cx.new(|cx| WriteBox::new(frame.clone(), cx)),
+            frame,
+            who: None,
+            chat: None,
+            view,
+            only_looks,
+            reading: None,
+            stale: false,
+            _heard: heard,
+        }
+    }
+
+    pub fn who(&self) -> Option<&Who> {
+        self.who.as_ref()
+    }
+
+    /// Opens another chat.
+    pub fn open(&mut self, who: Who, cx: &mut Context<Self>) {
+        if self.who.as_ref() == Some(&who) {
+            return;
+        }
+        self.who = Some(who);
+        self.chat = None;
+        self.reading = None;
+        self.stale = false;
+        self.view.update(cx, |view, cx| view.clear(cx));
+        self.tell_box(cx);
+        self.read(cx);
+    }
+
+    /// Something in WhatsApp changed.
+    pub fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        let about_it = match (&news.chat, &self.who) {
+            (Some(changed), Some(Who::Chat(open))) => changed == open,
+            _ => true,
+        };
+        let parts = [Part::Chats, Part::Messages];
+        if about_it && news.parts.iter().any(|part| parts.contains(part)) {
+            self.read(cx);
+        }
+    }
+
+    /// Closes the topmost thing that is open in the chat. Returns whether there was one.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        self.view.update(cx, |view, cx| view.dismiss(cx))
+    }
+
+    /// Reads the chat and its newest messages, once at a time.
+    fn read(&mut self, cx: &mut Context<Self>) {
+        if self.reading.is_some() {
+            self.stale = true;
+            return;
+        }
+        let (Some(store), Some(who)) = (self.frame.store(), self.who.clone()) else {
+            return;
+        };
+        let store = store.read(cx);
+        let here = self.view.read(cx).messages().len() as u64;
+        let (of, lines) = match who {
+            Who::Chat(id) => {
+                let newest = MessagesOf {
+                    chat: id.clone(),
+                    place: Place::End,
+                    count: here.clamp(PART, MOST),
+                };
+                let lines = store.whatsapp_ask::<call::WhatsAppMessages>(newest, cx);
+                (ChatOf::Id(id), lines)
+            }
+            Who::With(Somebody { phone, number, .. }) => (ChatOf::With { number, phone }, None),
+        };
+        let Some(chat) = store.whatsapp_ask::<call::WhatsAppChat>(of, cx) else {
+            return;
+        };
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let chat = chat.await;
+            let lines = match lines {
+                Some(lines) => lines.await.ok(),
+                None => None,
+            };
+            this.update(cx, |this, cx| {
+                this.reading = None;
+                if let Ok(chat) = chat {
+                    this.take(chat, lines, cx);
+                }
+                if std::mem::take(&mut this.stale) {
+                    this.read(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn take(&mut self, chat: Option<Chat>, lines: Option<MessagePage>, cx: &mut Context<Self>) {
+        self.chat = chat;
+        self.tell_box(cx);
+        self.show(cx);
+        let Some(page) = lines else {
+            return;
+        };
+        let (more, messages) = (page.more_before, self.messages(page));
+        self.view.update(cx, |view, cx| {
+            view.set_newest(messages, u64::from(more), cx);
+        });
+        cx.notify();
+    }
+
+    /// Tells the box for writing who it writes to.
+    fn tell_box(&self, cx: &mut Context<Self>) {
+        let chat = self.chat.clone();
+        let new = match &self.who {
+            Some(Who::With(new)) => Some(new.clone()),
+            _ => None,
+        };
+        self.write
+            .update(cx, |write, cx| write.set_chat(chat, new, cx));
+    }
+
+    /// The messages among the lines of a page.
+    fn messages(&self, page: MessagePage) -> Vec<ChatMessage> {
+        let person = self.chat.as_ref().map(|chat| chat.person.as_str());
+        let (person, now) = (person.unwrap_or_default(), now_secs() as i64);
+        let messages = page.lines.into_iter().filter_map(|line| match line {
+            Line::Message(message) => Some(shown::message(*message, person, now)),
+            Line::Call(_) => None,
+        });
+        messages.collect()
+    }
+}
+
+impl OpenChat {
+    /// Shows who the chat is with and what can be done in it now.
+    pub fn show(&mut self, cx: &mut Context<Self>) {
+        let now = now_secs() as i64;
+        let (head, until, lock) = match (&self.chat, &self.who) {
+            (Some(chat), _) => {
+                let mut head = shown::head(chat, self.can_call(&chat.number, cx), now);
+                if self.only_looks {
+                    head.can_call = false;
+                    head.has_menu = false;
+                }
+                (head, chat.can_write_until, shown::lock(chat))
+            }
+            _ => (Head::default(), None, None),
+        };
+        let open = until.filter(|until| *until > now && !self.only_looks);
+        let is_group = self.chat.as_ref().is_some_and(|chat| chat.is_group);
+        let bottom = match lock {
+            Some(lock) if !self.only_looks => Bottom::Lock(lock),
+            _ if self.who.is_none() => Bottom::Nothing,
+            _ => Bottom::Write(self.write.clone().into()),
+        };
+        let free = open.is_some() && !is_group && matches!(bottom, Bottom::Write(_));
+        self.view
+            .update(cx, |view, cx| view.set_chat(head, free, bottom, cx));
+    }
+
+    /// Whether Blank can call from the number of the business with this name.
+    fn can_call(&self, number: &str, cx: &App) -> bool {
+        let standing = self
+            .frame
+            .store()
+            .and_then(|store| store.read(cx).whatsapp());
+        standing.is_some_and(|standing| {
+            let found = standing.numbers.iter().find(|one| one.name == number);
+            found.is_some_and(|number| number.can_call)
+        })
+    }
+}
+
+impl Render for OpenChat {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .min_h_0()
+            .child(self.view.clone())
+    }
+}
