@@ -39,7 +39,8 @@ pub struct FlowFound {
     pub state: FlowState,
     /// Since when it stands like this.
     pub state_at: i64,
-    /// Why Meta slowed it down or stopped it, in Meta's words.
+    /// Why Meta slowed it down or stopped it, in Meta's words. Otherwise what the owner's list
+    /// doesn't have any more, so that answers can't go there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
     /// It was made elsewhere with more in it than Blank knows, so it can be sent and not
