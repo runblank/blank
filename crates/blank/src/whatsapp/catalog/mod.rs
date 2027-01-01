@@ -2,6 +2,7 @@
 
 mod bar;
 pub mod business;
+mod copy_link;
 mod list;
 pub mod picture;
 pub mod product;
@@ -15,7 +16,7 @@ use gpui::{
     prelude::*,
 };
 
-use self::list::ProductList;
+use self::{copy_link::CopyLink, list::ProductList};
 use crate::whatsapp::{Frame, Place, PlaceView};
 
 /// All products.
@@ -23,6 +24,7 @@ pub struct CatalogView {
     frame: Frame,
     /// Made when the tab is drawn first, because they belong to a window.
     list: Option<Entity<ProductList>>,
+    link: Option<Entity<CopyLink>>,
     /// The code of the product whose panel is open.
     beside: Option<String>,
 }
@@ -32,6 +34,7 @@ impl CatalogView {
         Self {
             frame,
             list: None,
+            link: None,
             beside: None,
         }
     }
@@ -54,8 +57,13 @@ impl CatalogView {
 }
 
 impl PlaceView for CatalogView {
-    fn buttons(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn buttons(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let frame = self.frame.clone();
+        let link = self
+            .link
+            .get_or_insert_with(|| cx.new(|cx| CopyLink::new(frame, window, cx)));
         vec![
+            link.clone().into_any_element(),
             self.frame
                 .opens("set-up-catalog", "Set up", Place::CatalogSetup)
                 .plain()
@@ -78,6 +86,14 @@ impl PlaceView for CatalogView {
         if let Some(list) = &self.list {
             list.update(cx, |list, cx| list.heard(news, cx));
         }
+        if let Some(link) = &self.link {
+            link.update(cx, |link, cx| link.heard(news, cx));
+        }
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let link = self.link.as_ref();
+        link.is_some_and(|link| link.update(cx, |link, cx| link.close(cx)))
     }
 
     fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
