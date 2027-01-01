@@ -178,6 +178,11 @@ pub enum CampaignStart {
     Copy(String),
     /// The template of this name and language.
     Template(TemplateKey),
+    /// The campaign of this name once more, to those it did not reach for this reason.
+    Again {
+        campaign: String,
+        why: String,
+    },
 }
 
 /// Somebody to write to, perhaps for the first time.
