@@ -3,6 +3,7 @@
 //! be reached.
 
 pub mod incoming;
+pub mod line;
 mod player;
 mod speaker;
 mod stretch;
