@@ -1,19 +1,26 @@
 //! The list of chats, what stands around one of them, and what was written in it.
 
+use std::collections::HashMap;
+
 use blank_db::{
-    Database, WhatsAppBy, WhatsAppChat, WhatsAppChatLine, WhatsAppLine, WhatsAppMessage,
+    Database, WhatsAppBy, WhatsAppCall, WhatsAppChat, WhatsAppChatLine, WhatsAppLine,
+    WhatsAppMessage, WhatsAppPayment, WhatsAppPlace,
 };
 use blank_protocol::{
     Failure,
     whatsapp::{
-        Chat, ChatLine, ChatOf, FromAd, LastLine, ListOf, Listed, MayCall, MessageState, Pinned,
+        Call, Chat, ChatLine, ChatOf, FromAd, LastLine, Line, ListOf, Listed, MayCall, Message,
+        MessagePage, MessageState, MessagesOf, PaymentNow, Pinned, Place, Quoted,
     },
 };
 use blank_whatsapp::{Content, digits};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{calls, failed, find, listed, whole};
+use super::{calls, failed, find, listed, selling, whole};
+
+/// The kinds of message that can ask for a payment.
+const PAYABLE: [&str; 2] = ["payment", "template"];
 
 /// A part of the list of chats.
 pub(in crate::whatsapp) async fn list(
@@ -116,6 +123,126 @@ fn from_ad(chat: &WhatsAppChat) -> Option<FromAd> {
     let mut ad = Value::Object(chat.ad.as_ref()?.0.clone());
     ad["at"] = chat.from_ad_at.unwrap_or_default().into();
     FromAd::deserialize(ad).ok()
+}
+
+/// A part of what was written in one chat.
+pub(in crate::whatsapp) async fn messages(
+    db: &Database,
+    asked: MessagesOf,
+) -> Result<MessagePage, Failure> {
+    let place = match asked.place {
+        Place::End => WhatsAppPlace::End,
+        Place::Before(id) => WhatsAppPlace::Before(id),
+        Place::After(id) => WhatsAppPlace::After(id),
+        Place::Around(id) => WhatsAppPlace::Around(id),
+    };
+    let chat = db
+        .whatsapp_row::<WhatsAppChat>(WhatsAppBy::Person, &[&asked.chat])
+        .await
+        .map_err(failed)?;
+    let part = db
+        .whatsapp_lines(&asked.chat, place, asked.count)
+        .await
+        .map_err(failed)?;
+    let asks = part.lines.iter().filter_map(|line| match line {
+        WhatsAppLine::Message(message) if PAYABLE.contains(&message.kind.as_str()) => {
+            Some(message.id.clone())
+        }
+        _ => None,
+    });
+    let asks: Vec<String> = asks.collect();
+    let payments = match asks.is_empty() {
+        true => Vec::new(),
+        false => db
+            .whatsapp_payments_of(&asked.chat, asks)
+            .await
+            .map_err(failed)?,
+    };
+    let lines = part.lines.into_iter().map(|line| match line {
+        WhatsAppLine::Message(message) => {
+            let asks = |payment: &&WhatsAppPayment| payment.message.as_ref() == Some(&message.id);
+            let payment = payments.iter().find(asks).map(payment_now);
+            Line::Message(Box::new(Message {
+                payment,
+                ..written(*message, &part.answered)
+            }))
+        }
+        WhatsAppLine::Call(call) => Line::Call(Box::new(in_chat(*call, chat.as_ref()))),
+    });
+    Ok(MessagePage {
+        lines: lines.collect(),
+        more_before: part.more_before,
+        more_after: part.more_after,
+    })
+}
+
+fn payment_now(payment: &WhatsAppPayment) -> PaymentNow {
+    PaymentNow {
+        state: selling::state(&payment.state),
+        at: payment.state_at,
+        with: payment.paid_with.clone(),
+        why: payment.why.clone(),
+    }
+}
+
+fn in_chat(call: WhatsAppCall, chat: Option<&WhatsAppChat>) -> Call {
+    let person = chat.map(|chat| chat.person.clone()).unwrap_or_default();
+    calls::call(call, person, chat.and_then(|chat| chat.phone.clone()))
+}
+
+fn written(message: WhatsAppMessage, answered: &HashMap<String, WhatsAppMessage>) -> Message {
+    let mut read_by = Vec::new();
+    let mut delivered_to = Vec::new();
+    for member in message.members.iter() {
+        let Some(person) = member["person"].as_str() else {
+            continue;
+        };
+        if member["read_at"].is_i64() {
+            read_by.push(person.to_string());
+        } else if member["delivered_at"].is_i64() {
+            delivered_to.push(person.to_string());
+        }
+    }
+    let answers = message.answers.as_ref().map(|id| match answered.get(id) {
+        Some(quoted) => Quoted {
+            id: Some(quoted.id.clone()),
+            from_customer: quoted.from_customer,
+            by: quoted.sent_by.clone(),
+            content: Some(Box::new(content(quoted))),
+        },
+        None => Quoted {
+            id: None,
+            from_customer: !message.from_customer,
+            by: None,
+            content: None,
+        },
+    });
+    let reactions = message.reactions.iter();
+    Message {
+        content: content(&message),
+        state: state(&message),
+        reactions: reactions
+            .filter_map(|kept| Deserialize::deserialize(kept).ok())
+            .collect(),
+        answers,
+        read_by,
+        delivered_to,
+        payment: None,
+        id: message.id,
+        from_customer: message.from_customer,
+        by: message.sent_by,
+        at: message.at,
+        delivered_at: message.delivered_at,
+        read_at: message.read_at,
+        played_at: message.played_at,
+        why: message.why,
+        error: message.error,
+        try_again_at: message.try_again_at,
+        campaign: message.campaign,
+        edited_at: message.edited_at,
+        pinned_until: message.pinned_at.and(message.pinned_until),
+        transcript: message.transcript,
+    }
 }
 
 /// What a message holds. What was taken back is no longer shown, and what Blank can't read
