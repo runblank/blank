@@ -47,7 +47,7 @@ mod news;
 mod offers;
 pub(crate) mod outbox;
 mod parts;
-mod payments;
+pub(crate) mod payments;
 mod photo;
 mod prices;
 mod profile;
@@ -101,6 +101,7 @@ pub(crate) struct WhatsApp {
     syncing: send::Syncing,
     typing: send::Typing,
     calls: calls::Calls,
+    payments: payments::look::Looking,
     pub(crate) catalog: catalog::keeping::Keeping,
 }
 
@@ -135,6 +136,7 @@ impl WhatsApp {
             syncing: send::Syncing::default(),
             typing: send::Typing::default(),
             calls: calls::Calls::default(),
+            payments: payments::look::Looking::default(),
             catalog: catalog::keeping::Keeping::default(),
         }
     }

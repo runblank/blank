@@ -182,6 +182,7 @@ fn run() -> anyhow::Result<()> {
         ));
         runtime.spawn(crate::whatsapp::outbox::start_on_open(shared.clone()));
         runtime.spawn(crate::whatsapp::campaigns::going::work(shared.clone()));
+        runtime.spawn(crate::whatsapp::payments::look::work(shared.clone()));
         runtime.spawn(crate::whatsapp::catalog::keeping::work(shared.clone()));
         runtime.spawn(crate::whatsapp::campaigns::chosen_by_meta::look::work(
             shared.clone(),
@@ -325,6 +326,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
     ));
     runtime.spawn(crate::whatsapp::outbox::start_on_open(shared.clone()));
     runtime.spawn(crate::whatsapp::campaigns::going::work(shared.clone()));
+    runtime.spawn(crate::whatsapp::payments::look::work(shared.clone()));
     runtime.spawn(crate::whatsapp::catalog::keeping::work(shared.clone()));
     runtime.spawn(crate::whatsapp::campaigns::chosen_by_meta::look::work(
         shared.clone(),
