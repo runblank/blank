@@ -4,16 +4,17 @@ use blank_protocol::{
     Nothing, call,
     whatsapp::{Part, TemplateGroup, TemplateOf, WhatsAppNews},
 };
+use blank_ui::{Button, icons};
 use blank_whatsapp::{
     Refusal, SaveTemplateGroup,
     rules::template::{LONGEST_GROUP_NAME, LONGEST_GROUP_NOTE, check_group},
 };
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString,
-    Subscription, Task, Window, div, prelude::*,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 
-use super::shown::ShownTemplate;
+use super::{pick::pick_template, shown::ShownTemplate};
 use crate::whatsapp::{
     Frame, Place, PlaceView, TemplateKey,
     links::{
@@ -46,6 +47,7 @@ pub struct TemplateGroupForm {
     progress: Progress,
     reading: Option<Task<()>>,
     naming: Option<Task<()>>,
+    choosing: Option<Subscription>,
 }
 
 impl TemplateGroupForm {
@@ -61,6 +63,7 @@ impl TemplateGroupForm {
             progress: Progress::default(),
             reading: None,
             naming: None,
+            choosing: None,
             business: SharedString::default(),
         };
         this.naming = read_shown_name(&this.frame, None, cx, |this, name, cx| {
@@ -134,6 +137,24 @@ impl TemplateGroupForm {
     pub(super) fn templates_changed(&mut self, cx: &mut Context<Self>) {
         self.progress.mistakes.reached(TEMPLATES);
         self.check(cx);
+    }
+
+    /// Lets the person choose another template for the group.
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let inside = self.templates.iter().map(|template| template.name.clone());
+        let phone = (self.business.clone(), self.shown.pictures.clone());
+        self.choosing = pick_template(
+            &self.frame,
+            phone,
+            inside.collect(),
+            |this: &mut Self, template, cx| {
+                this.templates.push(template.clone());
+                this.show(Some(template), cx);
+                this.templates_changed(cx);
+            },
+            window,
+            cx,
+        );
     }
 
     fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -260,8 +281,15 @@ impl Render for TemplateGroupForm {
         let about = form_section(true, cx)
             .child(cell("Name", NAME).child(name.clone()))
             .child(cell("Description", NOTE).optional().child(note.clone()));
-        let templates =
-            form_section(false, cx).child(cell("Templates", TEMPLATES).child(self.rows(cx)));
+        let add = Button::new("add-template", "Add template")
+            .plain()
+            .icon(icons::PLUS)
+            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
+        let templates = form_section(false, cx).child(
+            cell("Templates", TEMPLATES)
+                .child(self.rows(cx))
+                .child(div().flex().mt(px(10.0)).child(add)),
+        );
         row.child(form_page().child(about).child(templates))
             .child(phone_side(phone, cx))
     }
