@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use blank_protocol::whatsapp::{FlowLine, Part, WhatsAppNews};
 use blank_ui::TextInput;
-use blank_whatsapp::{Flow, rules::flow::LONGEST_LABEL};
+use blank_whatsapp::{Content, Flow, Refusal, SendMessage, rules::flow::LONGEST_LABEL};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, ScrollHandle, Subscription, Task, Window,
     prelude::*,
@@ -21,7 +21,10 @@ use crate::whatsapp::{
         FindEvent, FindField, FindKey, FormArea, FormFieldEvent, FormText, Pages, PagesEvent,
         Pictures,
     },
-    write::to_whom::{ToWhom, once_known},
+    write::{
+        send::run,
+        to_whom::{ToWhom, once_known},
+    },
 };
 
 /// How high the field of the message is, and how much Meta takes in it.
@@ -59,10 +62,12 @@ pub struct SendFlow {
     /// The page that is being read is shown from its top.
     from_top: bool,
     scroll: ScrollHandle,
+    refused: Vec<Refusal>,
     known: Option<Subscription>,
     reading: Option<Task<()>>,
     list_read: Option<Task<()>>,
     flow_read: Option<Task<()>>,
+    sending: Option<Task<()>>,
 }
 
 impl SendFlow {
@@ -89,10 +94,12 @@ impl SendFlow {
             toward: None,
             from_top: false,
             scroll: ScrollHandle::new(),
+            refused: Vec::new(),
             known: None,
             reading: None,
             list_read: None,
             flow_read: None,
+            sending: None,
         };
         this.known = once_known(this.frame.store().cloned(), &mut this, cx, Self::read_chat);
         this.read_page(cx);
@@ -144,6 +151,7 @@ impl SendFlow {
             && *written != words
         {
             *written = words;
+            self.refused.clear();
             cx.notify();
         }
     }
@@ -162,6 +170,7 @@ impl SendFlow {
     fn choose(&mut self, name: String, cx: &mut Context<Self>) {
         if self.chosen.as_ref() != Some(&name) {
             self.chosen = Some(name.clone());
+            self.refused.clear();
             self.read_flow(name, cx);
             cx.notify();
         }
@@ -170,7 +179,9 @@ impl SendFlow {
     /// Takes a key pressed in the search field or in the list.
     fn key(&mut self, key: FindKey, cx: &mut Context<Self>) {
         let down = match key {
-            FindKey::Enter => return,
+            // While the list is read, another flow may be about to be chosen.
+            FindKey::Enter if self.list_read.is_some() => return,
+            FindKey::Enter => return self.send(cx),
             FindKey::Down => true,
             FindKey::Up => false,
         };
@@ -191,6 +202,48 @@ impl SendFlow {
         if self.pages.read(cx).offset() != before {
             self.toward = Some(down);
         }
+    }
+
+    /// The flow as it goes out, when nothing is missing.
+    fn ready(&self) -> Option<&Flow> {
+        let flow = self.open.as_ref()?;
+        let whole = self.chosen.as_ref() == Some(&flow.name)
+            && !flow.text.trim().is_empty()
+            && !flow.label.trim().is_empty();
+        (whole && self.to.is_some() && self.sending.is_none()).then_some(flow)
+    }
+
+    fn send(&mut self, cx: &mut Context<Self>) {
+        let (Some(flow), Some(to)) = (self.ready(), &self.to) else {
+            return;
+        };
+        let Some(store) = self.frame.store() else {
+            return;
+        };
+        let message = SendMessage {
+            to: to.chat.id.clone(),
+            from: Some(to.chat.number.clone()),
+            content: Some(Box::new(Content::Flow {
+                text: flow.text.clone(),
+                label: flow.label.clone(),
+                flow: flow.name.clone(),
+            })),
+            ..SendMessage::default()
+        };
+        let sent = run::<SendMessage>(store, &message, cx);
+        self.sending = Some(cx.spawn(async move |this, cx| {
+            let refused = sent.await;
+            this.update(cx, |this, cx| {
+                this.sending = None;
+                if refused.is_empty() {
+                    this.frame.close_dialog(cx);
+                }
+                this.refused = refused;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 }
 

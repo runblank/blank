@@ -13,7 +13,9 @@ use super::{Fields, SendFlow};
 use crate::whatsapp::{
     flows::rows::ONLY_IN_CHAT,
     links::rows::in_one_line,
-    parts::{Dialog, FindKey, FormCell, amount::count, found, list_count, phone, pictures_of},
+    parts::{
+        Dialog, FindKey, FormCell, Notice, amount::count, found, list_count, phone, pictures_of,
+    },
     write::to_whom::ToWhom,
 };
 
@@ -84,7 +86,7 @@ impl SendFlow {
             .children(lines)
     }
 
-    /// The name of the chosen flow, and the words it goes out with.
+    /// The name of the chosen flow, what stands in the way, and the words it goes out with.
     fn middle(&self, cx: &App) -> Stateful<Div> {
         let fields = |fields: &Fields| {
             let cell = |label| FormCell::new(label).quiet().columns(1);
@@ -93,6 +95,11 @@ impl SendFlow {
                 cell("Button text").child(fields.label.clone()),
             ]
         };
+        let refused = self.refused.iter().map(|refusal| {
+            let notice = Notice::new(refusal.why.clone()).narrow();
+            div().mb(px(2.0)).child(notice)
+        });
+        let refused: Vec<Div> = refused.collect();
         let open = self.open.as_ref();
         div()
             .id("flow-words")
@@ -113,6 +120,7 @@ impl SendFlow {
                     .font_weight(FontWeight(550.0))
                     .child(flow.name.clone())
             }))
+            .children(refused)
             .children(open.and(self.fields.as_ref()).into_iter().flat_map(fields))
     }
 
@@ -225,6 +233,12 @@ impl Render for SendFlow {
             Button::new("flow-cancel", "Cancel")
                 .plain()
                 .on_click(move |_, _, cx| cancel.close_dialog(cx)),
+        )
+        .footer(
+            Button::new("flow-send", "Send")
+                .working(self.sending.is_some())
+                .disabled(self.ready().is_none() && self.sending.is_none())
+                .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
         )
     }
 }

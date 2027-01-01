@@ -70,6 +70,7 @@ impl SendFlow {
         };
         let frame = self.frame.clone();
         self.list_read = ask::<call::WhatsAppFlows, _>(&frame, asked, cx, move |this, page, cx| {
+            this.list_read = None;
             if plain {
                 this.published = Some(page.total);
             }
