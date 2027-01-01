@@ -5,8 +5,9 @@
 use std::{sync::Arc, time::Duration};
 
 use blank_db::{Database, WhatsAppBy, WhatsAppNumber, WhatsAppPayment, WhatsAppPaymentAccount};
-use blank_whatsapp::{BY_UPI, PaymentAtMeta};
+use blank_whatsapp::{BY_UPI, PaymentAtMeta, PaymentTold};
 use futures_util::{StreamExt, stream};
+use serde_json::Value;
 use tokio::sync::Notify;
 
 use super::{
@@ -37,6 +38,36 @@ const NOT_KNOWN: i64 = 100;
 /// Wakes the one that looks.
 #[derive(Default)]
 pub(in crate::whatsapp) struct Looking(Notify);
+
+impl Looking {
+    /// A payment is due, perhaps at once.
+    pub(super) fn wake(&self) {
+        self.0.notify_one();
+    }
+}
+
+/// Whether this status of a message is about a payment.
+pub(in crate::whatsapp) fn is_about_one(status: &Value) -> bool {
+    PaymentTold::read(status).is_some()
+}
+
+/// Meta told something about payments. What it told can be old or come twice, so Meta is asked
+/// how they stand now. One that Blank didn't ask for is somebody else's.
+pub(in crate::whatsapp) async fn told(
+    shared: &Shared,
+    db: &Database,
+    statuses: &Value,
+) -> anyhow::Result<()> {
+    let statuses = statuses.as_array().into_iter().flatten();
+    let mut known = false;
+    for told in statuses.filter_map(PaymentTold::read) {
+        known |= db.whatsapp_payment_told(&told.reference).await?;
+    }
+    if known {
+        shared.whatsapp.payments.wake();
+    }
+    Ok(())
+}
 
 /// Looks after the payments as long as the server runs.
 pub(crate) async fn work(shared: Arc<Shared>) {

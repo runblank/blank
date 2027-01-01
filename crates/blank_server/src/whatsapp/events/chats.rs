@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::{Left, Why, number, reports};
 use crate::{
     shared::Shared,
-    whatsapp::{campaigns::chosen_by_meta, catalog, flows::answers, look, news, send},
+    whatsapp::{campaigns::chosen_by_meta, catalog, flows::answers, look, news, payments, send},
 };
 
 /// How many things are taken in with one change of the database.
@@ -56,6 +56,7 @@ pub(super) async fn take(
     };
     let value = change.value();
     chosen_by_meta::were_chosen(shared, db, value).await?;
+    payments::look::told(shared, db, &value[STATUSES]).await?;
     let old = OldChats::all(value);
     let mut things = things(&number, value);
     things.extend(old.iter().flat_map(|piece| old_things(&number, piece)));
@@ -78,6 +79,7 @@ fn things<'a>(number: &str, value: &'a Value) -> Vec<Thing<'a>> {
     for list in [MESSAGES, ECHOES, STATUSES, PREFERENCES] {
         for whole in value[list].as_array().into_iter().flatten() {
             let read = match list {
+                STATUSES if payments::look::is_about_one(whole) => Some((Vec::new(), true)),
                 STATUSES => {
                     let status = Status::read(value, whole);
                     status.map(|status| (reports::of_status(number, status), true))
