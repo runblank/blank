@@ -101,7 +101,7 @@ async fn wrong_answer(
         .whatsapp_row::<WhatsAppMessage>(WhatsAppBy::Person, &[id]);
     let row = row.await.map_err(broke)?;
     let known = row.is_some_and(|row| row.chat == whom.chat.id && row.meta_id.is_some());
-    Ok((!known).then(|| Refusal::at("reply_to", format!("There is no message {id}."))))
+    Ok((!known).then(|| Refusal::at("reply_to", "There is no message with this id.")))
 }
 
 /// What can't go to a group, or from a number whose calls ring on a phone.

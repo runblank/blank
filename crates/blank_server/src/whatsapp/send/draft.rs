@@ -38,7 +38,11 @@ impl Draft {
         if let Content::Flow { flow, text, label } = &mut content {
             wrong.extend(find_flow(work, flow, text, label).await?);
         }
-        wrong.extend(check(&content));
+        for more in check(&content) {
+            if !wrong.contains(&more) {
+                wrong.push(more);
+            }
+        }
         if let Content::Location(place) = &mut content {
             wrong.extend(find_place(place).await);
         }
@@ -169,11 +173,8 @@ fn find_files(work: &Work, content: &mut Content, wrong: &mut Vec<Refusal>) -> V
 fn no_file(work: &Work, at: &str, file: &FileRef) -> Refusal {
     match work.by {
         By::Hand => wont_work(at, &file.name),
-        By::Agent { .. } => {
-            let path = file.path.as_deref().unwrap_or(&file.name);
-            let why = format!("There is no file {path} in the folders you may use.");
-            Refusal::at(at, why).next("the full path of a file you may use")
-        }
+        By::Agent { .. } => Refusal::at(at, "There is no file with this name.")
+            .next("the full path of a file you may use"),
     }
 }
 

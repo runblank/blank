@@ -59,8 +59,9 @@ impl Whom {
             .and_then(|chat| Some((number(&chat)?, chat)))
             .map(|(number, chat)| (chat, number))
         else {
-            let why = format!("There is no chat with {to}.");
-            return Err(vec![Refusal::at("to", why).next(NAMES)]);
+            return Err(vec![
+                Refusal::at("to", "There is no chat with this id.").next(NAMES),
+            ]);
         };
         let group = match chat.is_group {
             true => {

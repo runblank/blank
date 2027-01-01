@@ -18,6 +18,9 @@ const FOLDER: &str = "whatsapp";
 /// The most bytes of a file that is read whole, such as a photo before it is made smaller.
 const MOST_READ: u64 = 100 * 1024 * 1024;
 
+/// The most bytes of a sound that Meta takes.
+const MOST_VOICE: u64 = 16 * 1024 * 1024;
+
 /// What a file is sent as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Goes {
@@ -100,8 +103,18 @@ pub(super) fn mime(name: &str) -> Option<&'static str> {
 pub(super) fn wrong(goes: Goes, at: &str, file: &FileRef) -> Option<Refusal> {
     match goes {
         Goes::As(attached) => attached.wrong(at, file),
-        Goes::Voice => (!file.mime.starts_with("audio/")).then(|| wont_work(at, &file.name)),
+        Goes::Voice if !file.mime.starts_with("audio/") => Some(wont_work(at, &file.name)),
+        // Blank makes the first two much smaller.
+        Goes::Voice => {
+            let small = matches!(&*file.mime, "audio/wav" | "audio/ogg");
+            let most = if small { MOST_READ } else { MOST_VOICE };
+            (file.size > most).then(|| voice_too_long(at))
+        }
     }
+}
+
+fn voice_too_long(at: &str) -> Refusal {
+    Refusal::at(at, "Voice messages can be up to 16 MB.").next("a shorter one")
 }
 
 pub(super) fn wont_work(at: &str, name: &str) -> Refusal {
