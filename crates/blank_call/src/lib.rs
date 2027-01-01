@@ -4,8 +4,8 @@
 
 mod call;
 mod clean;
-pub mod connection;
-pub mod incoming;
+mod connection;
+mod incoming;
 mod line;
 mod link;
 mod outgoing;

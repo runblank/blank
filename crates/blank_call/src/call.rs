@@ -20,6 +20,7 @@ use crate::{
     lock,
     outgoing::Outgoing,
     speaker::Speaker,
+    tone::{Playing, Tone},
 };
 
 /// How long to wait for the microphone before silence is sent in its place. Without anything
@@ -32,10 +33,11 @@ const LOOK_AGAIN: Duration = Duration::from_secs(1);
 /// What a call tells. It comes from other threads, so hand it over and return.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// The microphone is open. Now the call can be taken with [`Call::take`].
+    /// The microphone is open. Now the call can be taken with [`Call::take`] or made with
+    /// [`Call::make`].
     Ready,
     /// What this computer says of its sound, for Meta: its answer to the offer of a call that
-    /// was taken.
+    /// was taken, or its own offer for one that is made.
     Ours(String),
     /// This computer and Meta are connected. Nobody hears this person before [`Call::speak`].
     Connected,
@@ -70,6 +72,8 @@ struct Shared {
     connection: Mutex<Option<Connection>>,
     over: AtomicBool,
     speaks: AtomicBool,
+    /// It rings at the other person, and this one hears it.
+    rings: AtomicBool,
     /// The microphone or the loudspeaker went away.
     no_microphone: AtomicBool,
     no_loudspeaker: AtomicBool,
@@ -87,6 +91,7 @@ impl Call {
             connection: Mutex::new(None),
             over: AtomicBool::new(false),
             speaks: AtomicBool::new(false),
+            rings: AtomicBool::new(false),
             no_microphone: AtomicBool::new(false),
             no_loudspeaker: AtomicBool::new(false),
         });
@@ -96,7 +101,8 @@ impl Call {
             tracing::warn!(%error, "the microphone could not be started");
         }
         let (plays, told) = (shared.clone(), shared.clone());
-        let fill = move |block: &mut Block| plays.play(block);
+        let mut ringing = Playing::new(Tone::Calling);
+        let fill = move |block: &mut Block| plays.play(block, &mut ringing);
         let speaker = Speaker::start(fill, move |works| {
             told.no_loudspeaker.store(!works, Ordering::Relaxed);
             told.tell_what_is_missing();
@@ -109,14 +115,34 @@ impl Call {
 
     /// Takes a call with Meta's offer. Its answer comes as [`Event::Ours`].
     pub fn take(&self, offer: String) {
+        self.connect(Some(offer));
+    }
+
+    /// Makes a call. Its offer comes as [`Event::Ours`]; give Meta's answer to
+    /// [`Call::answered`].
+    pub fn make(&self) {
+        self.connect(None);
+    }
+
+    fn connect(&self, offer: Option<String>) {
         let shared = self.shared.clone();
         let told = move |told| shared.told(told);
-        *lock(&self.shared.connection) = Some(Connection::open(Some(offer), told));
+        *lock(&self.shared.connection) = Some(Connection::open(offer, told));
+    }
+
+    /// Connects with Meta after its answer to a call that was made. From now on this person
+    /// hears it ring, until the other one speaks or [`Call::speak`].
+    pub fn answered(&self, answer: String) {
+        self.shared.rings.store(true, Ordering::Relaxed);
+        if let Some(connection) = &*lock(&self.shared.connection) {
+            connection.answered(answer);
+        }
     }
 
     /// Lets the other person hear this one. Not before the call is taken on both sides, because
     /// WhatsApp counts a call as taken with the first sound.
     pub fn speak(&self) {
+        self.shared.rings.store(false, Ordering::Relaxed);
         self.shared.speaks.store(true, Ordering::Relaxed);
     }
 }
@@ -159,12 +185,16 @@ impl Shared {
         (self.tell)(Event::Problem(missing.map(|(_, problem)| *problem)));
     }
 
-    /// What the loudspeaker plays next.
-    fn play(&self, block: &mut Block) {
+    /// What the loudspeaker plays next: the other person, or that it rings there.
+    fn play(&self, block: &mut Block, ringing: &mut Playing) {
         block.fill(0.0);
-        if let Some(incoming) = &mut *lock(&self.incoming) {
-            incoming.fill(block, Instant::now());
+        let mut incoming = lock(&self.incoming);
+        match &mut *incoming {
+            Some(incoming) if incoming.began() => incoming.fill(block, Instant::now()),
+            _ if self.rings.load(Ordering::Relaxed) => ringing.fill(block),
+            _ => {}
         }
+        drop(incoming);
         self.cleaner.plays(block);
     }
 

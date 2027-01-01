@@ -1,4 +1,4 @@
-//! The sound of a call that rings, made here note by note.
+//! The tones of a call that rings, made here note by note.
 
 use std::f32::consts::TAU;
 
@@ -41,8 +41,14 @@ const CALLED: [Note; 6] = [
 /// How long it takes until the notes begin again.
 const CALLED_EVERY: f32 = 3.0;
 
-/// How loud the notes are, from 0 to 1.
+/// It rings at somebody else: one even tone of a second, then four seconds of silence.
+const CALLING: f32 = 425.0;
+const CALLING_FOR: f32 = 1.0;
+const CALLING_EVERY: f32 = 5.0;
+
+/// How loud the tones are, from 0 to 1.
 const LOUD: f32 = 0.22;
+const SOFT: f32 = 0.08;
 
 /// How long a tone takes to begin and to end, so that it doesn't click.
 const EDGE: f32 = 0.01;
@@ -55,7 +61,7 @@ pub struct Ringing {
 impl Ringing {
     /// Rings until it is dropped.
     pub fn start() -> Self {
-        let mut playing = Playing::default();
+        let mut playing = Playing::new(Tone::Called);
         let fill = move |block: &mut Block| playing.fill(block);
         Self {
             _speaker: Speaker::start(fill, |_| {}),
@@ -63,19 +69,35 @@ impl Ringing {
     }
 }
 
-/// The sound as it goes on.
-#[derive(Default)]
+/// Which tone it is.
+#[derive(Clone, Copy)]
+pub enum Tone {
+    /// Somebody calls this person.
+    Called,
+    /// This person calls somebody, and it rings there.
+    Calling,
+}
+
+/// A tone as it goes on.
 pub struct Playing {
+    tone: Tone,
     /// How many samples were played.
     at: u64,
 }
 
 impl Playing {
+    pub fn new(tone: Tone) -> Self {
+        Self { tone, at: 0 }
+    }
+
     /// Gives the next piece of the tone.
     pub fn fill(&mut self, block: &mut Block) {
         for place in block {
             let seconds = self.at as f64 / f64::from(RATE);
-            *place = called((seconds % f64::from(CALLED_EVERY)) as f32);
+            *place = match self.tone {
+                Tone::Called => called((seconds % f64::from(CALLED_EVERY)) as f32),
+                Tone::Calling => calling((seconds % f64::from(CALLING_EVERY)) as f32),
+            };
             self.at += 1;
         }
     }
@@ -92,4 +114,9 @@ fn called(at: f32) -> f32 {
         (body + strike) * (at / EDGE).min(1.0)
     });
     sounds.sum::<f32>() * LOUD
+}
+
+fn calling(at: f32) -> f32 {
+    let edge = (at / EDGE).min((CALLING_FOR - at) / EDGE).clamp(0.0, 1.0);
+    (TAU * CALLING * at).sin() * edge * SOFT
 }
