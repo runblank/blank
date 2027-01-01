@@ -388,8 +388,10 @@ impl ChatView {
     fn draw_call(&self, call: &Call, cx: &mut Context<Self>) -> AnyElement {
         let id = SharedString::from(&call.id);
         let pressed = self.pressed(id.clone(), call.at, cx);
+        let head = self.head.read(cx).head();
         call_bubble(
             call,
+            head.can_call && !head.blocked,
             self.played(&id),
             self.told.contains(&id),
             &pressed,

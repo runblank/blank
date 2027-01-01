@@ -569,12 +569,7 @@ impl OpenChat {
     fn asked(&mut self, _: Entity<ChatView>, event: &ChatEvent, cx: &mut Context<Self>) {
         match event.clone() {
             ChatEvent::Older => self.read_older(cx),
-            ChatEvent::CallBack => {
-                if let Some(chat) = &self.chat {
-                    let chat = chat.id.clone();
-                    self.frame.open(whatsapp::Place::AskToCall { chat }, cx);
-                }
-            }
+            ChatEvent::CallBack => self.call.update(cx, CallButton::call_back),
             ChatEvent::Block => self.change_person(PersonAction::Block, cx),
             ChatEvent::Unblock => self.change_person(PersonAction::Unblock, cx),
             ChatEvent::Unlock => {

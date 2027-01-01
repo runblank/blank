@@ -20,9 +20,11 @@ pub fn is_ours(kind: CallKind) -> bool {
 }
 
 /// The bubble of a call: what it was, its recording or voicemail, and what was said. `played`
-/// is the share of the sound that was heard, while it plays.
+/// is the share of the sound that was heard, while it plays. Somebody can only be called back
+/// where Blank can call.
 pub fn call_bubble(
     call: &Call,
+    can_call: bool,
     played: Option<f32>,
     shows_words: bool,
     pressed: &OnPressed,
@@ -42,7 +44,7 @@ pub fn call_bubble(
         what_was_said(lines.collect(), press(pressed, Pressed::Tell), cx)
     });
     Bubble::new(call.id.clone(), is_ours(call.kind), time)
-        .child(what_it_was(call, pressed, cx))
+        .child(what_it_was(call, can_call, pressed, cx))
         .children(sound)
         .children(words.map(|words| words.mt(px(6.0)).mb(px(3.0))))
 }
@@ -56,7 +58,7 @@ fn press(
 }
 
 /// The first line: what the call was and how long, or the way to call back.
-fn what_it_was(call: &Call, pressed: &OnPressed, cx: &App) -> AnyElement {
+fn what_it_was(call: &Call, can_call: bool, pressed: &OnPressed, cx: &App) -> AnyElement {
     let colors = cx.theme().colors;
     let (icon, color, name) = match call.kind {
         CallKind::Missed | CallKind::Voicemail => (icons::PHONE_MISSED, colors.bad, "Missed call"),
@@ -79,7 +81,7 @@ fn what_it_was(call: &Call, pressed: &OnPressed, cx: &App) -> AnyElement {
         )
         .child(div().font_weight(FontWeight::MEDIUM).child(name))
         .children(lasted.map(|lasted| div().text_color(colors.soft).child(lasted)))
-        .when(call.call_back, |this| {
+        .when(call.call_back && can_call, |this| {
             this.child(
                 div()
                     .id("call-back")

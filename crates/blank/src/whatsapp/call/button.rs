@@ -80,6 +80,16 @@ impl CallButton {
         std::mem::take(&mut self.open)
     }
 
+    /// Calls back. What keeps somebody from it stands under the button.
+    pub fn call_back(&mut self, cx: &mut Context<Self>) {
+        let whom = self.whom.as_ref();
+        match whom.map(|whom| next(&self.frame, whom, cx)) {
+            Some(Next::Call(chat)) => self.call(&chat, cx),
+            Some(next) => self.go_on(next, cx),
+            None => {}
+        }
+    }
+
     fn press(&mut self, click: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let closed = self.closed_by.take();
         if closed.is_some_and(|place| pressed_at(click) == Some(place)) {
