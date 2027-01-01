@@ -3017,7 +3017,8 @@ impl SettingsView {
     }
 
     /// Handles keys while the Settings view itself holds the keyboard. Tab moves to the first
-    /// choice on the screen, and Space and Enter change nothing.
+    /// choice on the screen, and Space and Enter change nothing. A field on the page keeps its
+    /// spaces.
     fn key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -3033,8 +3034,8 @@ impl SettingsView {
                 window.focus_next(cx);
             }
         } else if key == "enter"
-            || key == "space"
-            || event.keystroke.key_char.as_deref() == Some(" ")
+            || (self.focus_handle.is_focused(window)
+                && (key == "space" || event.keystroke.key_char.as_deref() == Some(" ")))
         {
             cx.stop_propagation();
         }
