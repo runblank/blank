@@ -114,18 +114,12 @@ impl RenderOnce for ChatRow {
             LastLine::Wrong(icon, words) => (Some(icon), words, Some(colors.bad)),
         };
         let ink = ink.unwrap_or(if waiting { colors.ink } else { colors.soft });
-        let side = || {
-            div()
-                .flex_none()
-                .text_size(px(12.0))
-                .text_color(colors.soft)
-        };
-        let line = || div().flex().gap(px(10.0)).h(px(20.0)).w_full();
+        let column = || div().flex().flex_col().min_w_0();
         div()
             .id(self.id)
             .relative()
             .flex()
-            .flex_col()
+            .gap(px(10.0))
             .h(px(ROW_HEIGHT))
             .w_full()
             .pt(px(9.0))
@@ -154,14 +148,14 @@ impl RenderOnce for ChatRow {
                 )
             })
             .child(
-                line()
+                column()
+                    .flex_1()
                     .child(
                         div()
                             .flex()
-                            .flex_1()
                             .items_center()
                             .gap(px(5.0))
-                            .min_w_0()
+                            .h(px(20.0))
                             .font_weight(FontWeight(if waiting { 650.0 } else { 500.0 }))
                             .text_color(colors.ink)
                             .when(self.group, |this| {
@@ -179,17 +173,12 @@ impl RenderOnce for ChatRow {
                                 cx,
                             ))),
                     )
-                    .child(side().child(self.time)),
-            )
-            .child(
-                line()
                     .child(
                         div()
                             .flex()
-                            .flex_1()
                             .items_center()
                             .gap(px(if ink == colors.bad { 5.0 } else { 4.0 }))
-                            .min_w_0()
+                            .h(px(20.0))
                             .text_color(ink)
                             .when_some(icon, |this, icon| {
                                 this.child(
@@ -201,8 +190,17 @@ impl RenderOnce for ChatRow {
                                 &self.searched,
                                 cx,
                             ))),
-                    )
-                    .child(side().child(self.number)),
+                    ),
+            )
+            .child(
+                // Both lines are cut at the same place, whichever is the wider one here.
+                column()
+                    .flex_none()
+                    .items_end()
+                    .text_size(px(12.0))
+                    .text_color(colors.soft)
+                    .child(div().h(px(20.0)).child(self.time))
+                    .child(div().h(px(20.0)).child(self.number)),
             )
     }
 }
