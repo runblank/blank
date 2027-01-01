@@ -168,6 +168,7 @@ impl CampaignForm {
                     if list.chosen() != time.as_deref() {
                         list.set_chosen(time, cx);
                     }
+                    list.set_bad(!wrong.is_empty(), cx);
                 });
                 let cell = cell(label).mistakes(wrong).child(list.clone());
                 vec![cell.into_any_element()]
