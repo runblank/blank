@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use blank_db::WhatsAppBy;
+use blank_db::{WhatsAppBy, WhatsAppNumber};
 use tokio::sync::Notify;
 
 use crate::shared::Shared;
@@ -19,6 +19,13 @@ const ON_PHONE_APART: Duration = Duration::from_millis(50);
 
 /// The time between two messages of a number that is only in Blank: 80 a second.
 const ONLY_HERE_APART: Duration = Duration::from_micros(12_500);
+
+/// The time between two messages of a number that Meta made fast: 1,000 a second.
+const FAST_APART: Duration = Duration::from_millis(1);
+
+/// How many messages of one number are on their way to Meta before the next one of many goes.
+/// So there is always room for what somebody writes in a chat.
+const MOST_ON_THEIR_WAY: usize = 64;
 
 /// The time between two messages to the same person, in the long run.
 const PERSON_APART: Duration = Duration::from_secs(6);
@@ -123,7 +130,9 @@ impl Queue {
             return Next::Wait(Some(self.from));
         }
         self.chats.retain(|_, until| *until > now);
-        for lane in [&mut self.first, &mut self.many] {
+        let room = self.on_its_way.len() < MOST_ON_THEIR_WAY;
+        let many = room.then_some(&mut self.many);
+        for lane in std::iter::once(&mut self.first).chain(many) {
             let free = lane.iter().position(|waiting| {
                 let until = self.chats.get(&waiting.chat);
                 !self.on_its_way.contains(&waiting.chat)
@@ -138,7 +147,8 @@ impl Queue {
             }
         }
         // A chat with a message on its way is looked at again when that one is over.
-        let soonest = self.first.iter().chain(&self.many).filter_map(|waiting| {
+        let many = self.many.iter().filter(|_| room);
+        let soonest = self.first.iter().chain(many).filter_map(|waiting| {
             let until = self.chats.get(&waiting.chat)?;
             let free = !self.on_its_way.contains(&waiting.chat);
             free.then(|| until.checked_sub(AHEAD)).flatten()
@@ -176,12 +186,11 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 /// each as soon as Meta allows it.
 pub(super) fn hand_over(
     shared: &Arc<Shared>,
-    number: &str,
-    on_phone: bool,
+    number: &WhatsAppNumber,
     messages: impl IntoIterator<Item = Waiting>,
 ) {
     let of_number = lock(&shared.whatsapp.outbox.numbers)
-        .entry(number.to_string())
+        .entry(number.name.clone())
         .or_insert_with(|| {
             Arc::new(OfNumber {
                 queue: Mutex::new(Queue::new(Instant::now())),
@@ -191,10 +200,10 @@ pub(super) fn hand_over(
         .clone();
     let begin = {
         let mut queue = lock(&of_number.queue);
-        queue.apart = if on_phone {
-            ON_PHONE_APART
-        } else {
-            ONLY_HERE_APART
+        queue.apart = match (number.on_phone, number.fast) {
+            (true, _) => ON_PHONE_APART,
+            (false, false) => ONLY_HERE_APART,
+            (false, true) => FAST_APART,
         };
         for waiting in messages {
             queue.add(waiting);
@@ -253,7 +262,7 @@ pub(crate) async fn refill(shared: &Arc<Shared>) {
             chat: message.chat.clone(),
             one_of_many: message.campaign.is_some(),
         });
-        hand_over(shared, &number.name, number.on_phone, own);
+        hand_over(shared, &number, own);
     }
 }
 

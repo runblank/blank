@@ -24,6 +24,8 @@ pub struct NumberAtMeta {
     pub blue_tick: bool,
     /// Missing when Meta doesn't say.
     pub people_a_day: Option<PeopleADay>,
+    /// It may send 1,000 messages a second, and not only 80.
+    pub fast: bool,
     /// When it last joined, as Meta writes it: the year first, so a later one sorts later.
     pub joined: String,
 }
@@ -76,7 +78,7 @@ impl NumberAtMeta {
     /// What Meta has to be asked for, so that a number can be read.
     pub const FIELDS: &'static str = "id,display_phone_number,verified_name,status,\
          platform_type,is_on_biz_app,quality_rating,is_official_business_account,\
-         whatsapp_business_manager_messaging_limit,last_onboarded_time,\
+         whatsapp_business_manager_messaging_limit,throughput,last_onboarded_time,\
          new_display_name,new_name_status";
 
     pub fn read(said: &Value) -> Option<NumberAtMeta> {
@@ -105,6 +107,7 @@ impl NumberAtMeta {
                 _ => None,
             },
             blue_tick: said["is_official_business_account"] == true,
+            fast: said["throughput"]["level"] == "HIGH",
             people_a_day: PeopleADay::read(text("whatsapp_business_manager_messaging_limit")),
             joined: text("last_onboarded_time").to_string(),
         })

@@ -40,9 +40,10 @@ const LOOKS_AT_LEAST: Duration = Duration::from_secs(300);
 const WAITS: Duration = Duration::from_secs(60);
 const AFTER_TROUBLE: Duration = Duration::from_secs(30);
 
-/// How many people are taken at once, and when more are.
+/// How many people are taken at once, and by a number that Meta made fast. More are taken when
+/// fewer than half of them are left.
 const AT_ONCE: u32 = 300;
-const FEW_LEFT: i64 = 150;
+const AT_ONCE_FAST: u32 = 2_100;
 
 /// How many of them are taken in one step.
 const STEP: u32 = 150;
@@ -161,7 +162,7 @@ async fn look_after(
     }
     let state = if going.held > 0 { "held" } else { "sending" };
     stands_now(shared, db, campaign, state).await?;
-    if going.queued >= FEW_LEFT {
+    if going.queued > i64::from(at_once(&number) / 2) {
         return Ok(LOOKS_EVERY);
     }
     match shared.whatsapp.campaigns.rests(&number.name) {
@@ -186,6 +187,11 @@ async fn over(
     Ok(wait)
 }
 
+fn at_once(number: &WhatsAppNumber) -> u32 {
+    let fast = number.fast && !number.on_phone;
+    if fast { AT_ONCE_FAST } else { AT_ONCE }
+}
+
 /// Takes the next people, as many as can be written to now, and hands their messages over.
 async fn take(
     shared: &Arc<Shared>,
@@ -200,7 +206,7 @@ async fn take(
     let writes = Arc::new(Writes::new(db, campaign, template, stands).await?);
     let (mut some, mut full) = (false, false);
     // In small steps, so that nothing else waits long for the tables.
-    for _ in 0..AT_ONCE.div_ceil(STEP) {
+    for _ in 0..at_once(number).div_ceil(STEP) {
         let room = WhatsAppRoom {
             people: STEP,
             first: left(db, most).await?,
@@ -219,7 +225,7 @@ async fn take(
             chat,
             one_of_many: true,
         });
-        outbox::hand_over(shared, &number.name, number.on_phone, waiting);
+        outbox::hand_over(shared, number, waiting);
     }
     if some {
         if let Some(left) = left(db, most).await? {

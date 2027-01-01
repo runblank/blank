@@ -84,6 +84,7 @@ pub(super) fn fill(row: &mut WhatsAppNumber, at_meta: &NumberAtMeta) {
     row.phone = at_meta.phone.clone();
     row.on_phone = at_meta.on_phone;
     row.blue_tick = at_meta.blue_tick;
+    row.fast = at_meta.fast;
     if !at_meta.name.is_empty() {
         row.shown_name = Some(at_meta.name.clone());
     }

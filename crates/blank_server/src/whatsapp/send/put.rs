@@ -117,12 +117,7 @@ pub(super) fn hand_over(work: &Work, whom: &Whom, rows: &[WhatsAppMessage]) {
         chat: row.chat.clone(),
         one_of_many: false,
     });
-    outbox::hand_over(
-        &work.shared,
-        &whom.number.name,
-        whom.number.on_phone,
-        waiting,
-    );
+    outbox::hand_over(&work.shared, &whom.number, waiting);
     let chat = rows.first().map(|row| row.chat.as_str());
     work.shared.whatsapp.typing.over(chat);
     news::changed(&work.shared, &[Part::Messages, Part::Chats], chat);

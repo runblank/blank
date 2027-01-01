@@ -14,7 +14,7 @@ kept! {
      username people_a_day people_left_today catalog_link problem meta_id account_id \
      shown_name quality !connected_at history_percent @calls_stopped_until \
      calls_stopped_why @calls_in_stopped_until @voicemail_forced_at show_catalog show_cart profile calls new_chat \
-     phone_system hold_on_new_code @blue_tick_asked_at @pin_set_at storage",
+     phone_system hold_on_new_code @blue_tick_asked_at @pin_set_at storage fast",
     /// One connected number. It has no `Debug`, so that its phone number is never printed
     /// by accident. Moments are seconds since 1970 (UTC).
     pub struct WhatsAppNumber {
@@ -63,6 +63,8 @@ kept! {
         pub blue_tick_asked_at: Option<i64>,
         pub pin_set_at: Option<i64>,
         pub storage: Option<String>,
+        /// Meta lets it send 1,000 messages a second.
+        pub fast: bool,
     }
 }
 
