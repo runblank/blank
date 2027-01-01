@@ -166,22 +166,41 @@ pub(crate) async fn get<T: WhatsAppRow>(
         .with_context(|| format!("read a row of {}", T::TABLE))
 }
 
-pub(crate) async fn add<T: WhatsAppRow>(conn: &mut PgConnection, row: &T) -> anyhow::Result<T> {
+/// Adds rows and gives them as they were kept. With `once`, a row that is there already is
+/// left out.
+pub(crate) async fn add_many<T: WhatsAppRow>(
+    conn: &mut PgConnection,
+    rows: &[T],
+    once: bool,
+) -> anyhow::Result<Vec<T>> {
     let names: Vec<&str> = written::<T>().map(|(_, name)| name).collect();
-    let mut sql = QueryBuilder::new(format!(
-        "INSERT INTO {} AS t ({}) VALUES (",
-        T::TABLE,
-        names.join(", ")
-    ));
-    for (at, (column, _)) in written::<T>().enumerate() {
-        sql.push(if at == 0 { "" } else { ", " });
-        push(&mut sql, row, column);
+    let mut kept = Vec::with_capacity(rows.len());
+    // Postgres takes only so many values at once.
+    for some in rows.chunks(500) {
+        let mut sql = QueryBuilder::new(format!(
+            "INSERT INTO {} AS t ({}) VALUES ",
+            T::TABLE,
+            names.join(", ")
+        ));
+        for (at, row) in some.iter().enumerate() {
+            for (at, (column, _)) in written::<T>().enumerate() {
+                sql.push(if at == 0 { "(" } else { ", " });
+                push(&mut sql, row, column);
+            }
+            sql.push(if at + 1 == some.len() { ")" } else { "), " });
+        }
+        if once {
+            sql.push(" ON CONFLICT DO NOTHING");
+        }
+        sql.push(" RETURNING ").push(select("t", T::COLUMNS));
+        let mut added = sql
+            .build_query_as()
+            .fetch_all(&mut *conn)
+            .await
+            .with_context(|| format!("add rows to {}", T::TABLE))?;
+        kept.append(&mut added);
     }
-    sql.push(") RETURNING ").push(select("t", T::COLUMNS));
-    sql.build_query_as()
-        .fetch_one(conn)
-        .await
-        .with_context(|| format!("add a row to {}", T::TABLE))
+    Ok(kept)
 }
 
 /// Writes the columns in which a row is no longer what it was.
@@ -233,8 +252,20 @@ impl Database {
         by: WhatsAppBy,
         row: T,
     ) -> impl Future<Output = anyhow::Result<T>> + Send + 'static {
+        let added = self.add_whatsapp_rows(by, vec![row]);
+        async move { added.await?.pop().context("a row that was added") }
+    }
+
+    /// Adds many rows, all of them or none, such as the people of a campaign.
+    pub fn add_whatsapp_rows<T: WhatsAppRow>(
+        &self,
+        by: WhatsAppBy,
+        rows: Vec<T>,
+    ) -> impl Future<Output = anyhow::Result<Vec<T>>> + Send + 'static {
         let db = self.clone();
-        self.run(async move { write(&db, by, async |conn| add(conn, &row).await).await })
+        self.run(
+            async move { write(&db, by, async |conn| add_many(conn, &rows, false).await).await },
+        )
     }
 
     /// Changes a row and gives it as it is now. Nobody else changes it meanwhile. `None`
