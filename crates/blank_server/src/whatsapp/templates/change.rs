@@ -29,10 +29,11 @@ pub(in crate::whatsapp) async fn change_template(
 ) -> Answer<ChangeTemplate> {
     let row = one_of(work, &with.name, with.language.as_deref()).await?;
     let now = Now::of(work).await?;
+    let named = |row| vec![("name".to_string(), row)];
     match with.action {
         TemplateAction::Duplicate => duplicate(work, now, &row, step).await,
-        TemplateAction::Archive => archive(work, &now, &row, step).await,
-        TemplateAction::Unarchive => unarchive(work, &now, &row, step).await,
+        TemplateAction::Archive => archive(work, &now, named(row), step).await,
+        TemplateAction::Unarchive => unarchive(work, &now, named(row), step).await,
         TemplateAction::AskForReview => ask_for_review(work, &now, &row, step).await,
     }
 }
@@ -109,50 +110,52 @@ async fn free_name(work: &Work, now: &Now, of: &WhatsAppTemplate) -> Result<Stri
     Err(vec![blank_whatsapp::refusals::name_taken("a template")])
 }
 
-async fn archive(
-    work: &Work,
-    now: &Now,
-    row: &WhatsAppTemplate,
-    step: Step,
-) -> Answer<ChangeTemplate> {
+/// A template with the place in the call that names it.
+type Named = (String, WhatsAppTemplate);
+
+async fn archive(work: &Work, now: &Now, rows: Vec<Named>, step: Step) -> Answer<ChangeTemplate> {
     let mut wrong = Vec::new();
-    match row::state(row) {
-        TemplateState::Active | TemplateState::Rejected => {}
-        TemplateState::Archived => return Ok((came(stands(row), step), Vec::new())),
-        TemplateState::Disabled => wrong.extend(now.put_away(row)),
-        // Meta keeps only what it has finished with.
-        TemplateState::Draft | TemplateState::InReview | TemplateState::Paused => {
-            wrong.push(wont_work("do", "archive"));
+    for (at, row) in &rows {
+        let mut no = Vec::new();
+        match row::state(row) {
+            TemplateState::Active | TemplateState::Rejected => {}
+            TemplateState::Archived => continue,
+            TemplateState::Disabled => no.extend(now.put_away(row)),
+            // Meta keeps only what it has finished with.
+            TemplateState::Draft | TemplateState::InReview | TemplateState::Paused => {
+                no.push(match rows.len() {
+                    1 => wont_work("do", "archive"),
+                    _ => wont_work(at, &row.name),
+                });
+            }
         }
+        let campaigns = work
+            .db
+            .whatsapp_campaigns_to_come(&row.name, Some(&row.language));
+        let campaigns = campaigns.await.map_err(broke)?;
+        no.extend(campaigns.first().map(|campaign| in_use(campaign)));
+        if rows.len() > 1 {
+            no.iter_mut().for_each(|no| no.at = Some(at.clone()));
+        }
+        wrong.append(&mut no);
     }
-    let campaigns = work
-        .db
-        .whatsapp_campaigns_to_come(&row.name, Some(&row.language));
-    let campaigns = campaigns.await.map_err(broke)?;
-    wrong.extend(campaigns.first().map(|campaign| in_use(campaign)));
-    let warned = nothing_stops(wrong)?;
+    nothing_stops(wrong)?;
     let to = Move {
         path: "archive",
         state: TemplateState::Archived,
     };
-    Ok((to.make(work, now, row, step).await?, warned))
+    let goes = |row: &WhatsAppTemplate| row::state(row) != TemplateState::Archived;
+    to.make(work, now, rows, goes, step).await
 }
 
-async fn unarchive(
-    work: &Work,
-    now: &Now,
-    row: &WhatsAppTemplate,
-    step: Step,
-) -> Answer<ChangeTemplate> {
-    if row::state(row) != TemplateState::Archived {
-        return Ok((came(stands(row), step), Vec::new()));
-    }
+async fn unarchive(work: &Work, now: &Now, rows: Vec<Named>, step: Step) -> Answer<ChangeTemplate> {
     // Meta tells when it was something else before, such as rejected.
     let to = Move {
         path: "unarchive",
         state: TemplateState::Active,
     };
-    Ok((to.make(work, now, row, step).await?, Vec::new()))
+    let goes = |row: &WhatsAppTemplate| row::state(row) == TemplateState::Archived;
+    to.make(work, now, rows, goes, step).await
 }
 
 /// Into the archive, or out of it.
@@ -162,60 +165,107 @@ struct Move {
 }
 
 impl Move {
+    /// Moves the ones that aren't there yet, and gives how the first one stands then. What Meta
+    /// doesn't move stays, and so does everything when it moves none.
     async fn make(
         &self,
         work: &Work,
         now: &Now,
-        row: &WhatsAppTemplate,
+        mut rows: Vec<Named>,
+        goes: impl Fn(&WhatsAppTemplate) -> bool,
         step: Step,
-    ) -> Result<Came<Stands>, Vec<Refusal>> {
-        if step == Step::Check {
-            return Ok(Came::Would(json!(will_be(row, self.state))));
-        }
-        let key = [row.name.as_str(), row.language.as_str()];
-        let (state, at) = (self.state, now.at);
-        let begin = move |row: &mut WhatsAppTemplate| row::stands(row, state, at);
-        let begun = work.db.change_whatsapp_row(WhatsAppBy::Person, &key, begin);
-        let begun = begun.await.map_err(broke)?.ok_or_else(not_allowed)?;
-        let told = self.tell_meta(work, now, row).await;
-        if told.is_err() {
-            let before = row.clone();
-            let back = move |row: &mut WhatsAppTemplate| {
-                if (row::state(row), row.state_at) == (state, at) {
-                    row.state = before.state;
-                    row.state_at = before.state_at;
-                    row.why = before.why;
-                }
+    ) -> Answer<ChangeTemplate> {
+        let (first, many) = (rows[0].1.clone(), rows.len() > 1);
+        rows.retain(|(_, row)| goes(row));
+        let mut failed = Vec::new();
+        if step == Step::Do && !rows.is_empty() {
+            let (state, at) = (self.state, now.at);
+            let keys = rows.iter().map(|(_, row)| key(row)).collect();
+            let begin = move |row: &mut WhatsAppTemplate| row::stands(row, state, at);
+            let begun = work
+                .db
+                .change_whatsapp_rows(WhatsAppBy::Person, keys, begin);
+            if begun.await.map_err(broke)?.is_empty() {
+                return Err(not_allowed());
+            }
+            let told = self.tell_meta(work, now, &rows).await;
+            failed = match &told {
+                Ok(failed) => failed.clone(),
+                Err(_) => rows.iter().map(|(at, _)| (at.clone(), None)).collect(),
             };
-            let back = work.db.change_whatsapp_row(WhatsAppBy::Blank, &key, back);
-            back.await.map_err(broke)?;
+            let stay = rows
+                .iter()
+                .filter(|(at, _)| failed.iter().any(|no| no.0 == *at));
+            self.put_back(work, now, stay.map(|(_, row)| row.clone()).collect())
+                .await?;
+            news::changed(&work.shared, &[Part::Templates], None);
+            told.map_err(|no| vec![no.refusal()])?;
         }
-        news::changed(&work.shared, &[Part::Templates], None);
-        told.map_err(|why| vec![why])?;
-        Ok(Came::Done(stands(&begun)))
+        let why = failed.iter().map(|(at, why)| Refusal {
+            at: many.then(|| at.clone()),
+            ..Refusal::new(why.as_deref().unwrap_or_default())
+        });
+        if !rows.is_empty() && failed.len() == rows.len() {
+            return Err(why.collect());
+        }
+        let warned = why.map(Refusal::warning).collect();
+        let moves = goes(&first) && !failed.iter().any(|(at, _)| at == "name");
+        let stands = match moves {
+            true => will_be(&first, self.state),
+            false => stands(&first),
+        };
+        Ok((came(stands, step), warned))
     }
 
+    /// The places of the ones that Meta didn't move, with its words for why.
     async fn tell_meta(
         &self,
         work: &Work,
         now: &Now,
-        row: &WhatsAppTemplate,
-    ) -> Result<(), Refusal> {
-        let asked = async {
-            let account = now.account.as_ref().ok_or(MetaError::NoKey)?;
-            let id = row.meta_id.as_deref().ok_or(MetaError::NoAnswer)?;
-            let path = format!("{}/message_templates/{}", account.id, self.path);
-            let meta = Meta::of(&work.shared, &account.id)?;
-            let with = json!({ "hsm_ids": [id] });
-            let said = meta.ask(Method::POST, &path, &with).await?;
-            Ok(said["failed_templates"][id].as_str().map(str::to_string))
-        };
-        match asked.await {
-            Ok(None) => Ok(()),
-            Ok(Some(why)) => Err(Refusal::new(why)),
-            Err::<_, MetaError>(no) => Err(no.refusal()),
-        }
+        rows: &[Named],
+    ) -> Result<Vec<(String, Option<String>)>, MetaError> {
+        let account = now.account.as_ref().ok_or(MetaError::NoKey)?;
+        let ids = rows.iter().map(|(_, row)| row.meta_id.as_deref());
+        let ids: Option<Vec<&str>> = ids.collect();
+        let ids = ids.ok_or(MetaError::NoAnswer)?;
+        let path = format!("{}/message_templates/{}", account.id, self.path);
+        let meta = Meta::of(&work.shared, &account.id)?;
+        let said = meta
+            .ask(Method::POST, &path, &json!({ "hsm_ids": ids }))
+            .await?;
+        let failed = rows.iter().zip(ids).filter_map(|((at, _), id)| {
+            let why = said["failed_templates"][id].as_str()?;
+            Some((at.clone(), Some(why.to_string())))
+        });
+        Ok(failed.collect())
     }
+
+    /// They stand as before, unless Meta told something else meanwhile.
+    async fn put_back(
+        &self,
+        work: &Work,
+        now: &Now,
+        rows: Vec<WhatsAppTemplate>,
+    ) -> Result<(), Vec<Refusal>> {
+        let (state, at) = (self.state, now.at);
+        let keys = rows.iter().map(key).collect();
+        let back = move |row: &mut WhatsAppTemplate| {
+            let before = rows.iter().find(|before| key(before) == key(row));
+            if let Some(before) = before
+                && (row::state(row), row.state_at) == (state, at)
+            {
+                row.state.clone_from(&before.state);
+                row.state_at = before.state_at;
+                row.why.clone_from(&before.why);
+            }
+        };
+        let back = work.db.change_whatsapp_rows(WhatsAppBy::Blank, keys, back);
+        back.await.map_err(broke).map(drop)
+    }
+}
+
+fn key(row: &WhatsAppTemplate) -> Vec<String> {
+    vec![row.name.clone(), row.language.clone()]
 }
 
 /// Only a person can ask for it, on Meta's own site. So it waits on their Today.
