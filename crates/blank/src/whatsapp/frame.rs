@@ -12,12 +12,16 @@ pub trait PlaceView: Render + Sized {
     fn buttons(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<AnyElement> {
         Vec::new()
     }
+
+    /// Takes another place of the same kind, such as another chat or another part of a tab.
+    fn go(&mut self, _place: &Place, _cx: &mut Context<Self>) {}
 }
 
 /// Any place's view, so that the frame can hold one of each.
 pub(super) trait AnyPlace {
     fn view(&self) -> AnyView;
     fn buttons(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement>;
+    fn go(&self, place: &Place, cx: &mut App);
 }
 
 impl<V: PlaceView> AnyPlace for Entity<V> {
@@ -27,6 +31,10 @@ impl<V: PlaceView> AnyPlace for Entity<V> {
 
     fn buttons(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         self.update(cx, |view, cx| view.buttons(window, cx))
+    }
+
+    fn go(&self, place: &Place, cx: &mut App) {
+        self.update(cx, |view, cx| view.go(place, cx));
     }
 }
 
