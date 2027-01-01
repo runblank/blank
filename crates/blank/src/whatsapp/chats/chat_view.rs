@@ -9,20 +9,24 @@ use gpui::{
 };
 
 use super::{
-    Around, Bubble, OnPressed, Pressed,
+    Around, Bubble, DayLine, OnPressed, Pressed,
     head::{ChatHead, Head, HeadEvent},
     long_list::{Change, Loaded},
     message::ChatMessage,
     news_line, said,
 };
-use crate::whatsapp::parts::When;
+use crate::{cloud_file::now_secs, whatsapp::parts::When};
 
+/// Older messages are asked for when fewer than this are left above.
+const ROWS_AHEAD: usize = 20;
 /// How far beyond the edges messages are measured, so that scrolling meets no surprise.
 const OVERDRAW: f32 = 400.0;
 
 /// What the chat tells its owner.
 #[derive(Clone, PartialEq)]
 pub enum ChatEvent {
+    /// The top of what is here comes near: read the part before it.
+    Older,
     Call,
     Block,
     Unblock,
@@ -40,7 +44,11 @@ pub struct ChatView {
     head: Entity<ChatHead>,
     messages: Loaded<ChatMessage>,
     list: ListState,
+    /// Older messages are on their way.
+    asked_older: bool,
     pictures: Pictures,
+    /// The voice message that plays and the share of it that has been heard.
+    playing: Option<(SharedString, f32)>,
     _head: Subscription,
 }
 
@@ -60,7 +68,9 @@ impl ChatView {
             head,
             messages: Loaded::default(),
             list: ListState::new(0, ListAlignment::Bottom, px(OVERDRAW)),
+            asked_older: false,
             pictures,
+            playing: None,
             _head: heard,
         }
     }
@@ -84,6 +94,8 @@ impl ChatView {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.messages = Loaded::default();
         self.list.reset(0);
+        self.asked_older = false;
+        self.playing = None;
         cx.notify();
     }
 
@@ -99,8 +111,38 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Puts older messages above the ones that are here.
+    pub fn add_older(&mut self, older: Vec<ChatMessage>, before: u64, cx: &mut Context<Self>) {
+        let change = self.messages.add_older(older, before, |one| one.id.clone());
+        self.apply(&change);
+        self.asked_older = false;
+        cx.notify();
+    }
+
+    /// Older messages could not be read; they are asked for again with the next scroll.
+    pub fn older_failed(&mut self) {
+        self.asked_older = false;
+    }
+
+    /// Goes to the newest message.
+    pub fn to_end(&mut self, cx: &mut Context<Self>) {
+        self.list.scroll_to_end();
+        cx.notify();
+    }
+
+    /// The voice message that plays now and the share of it that has been heard.
+    pub fn set_playing(&mut self, playing: Option<(SharedString, f32)>, cx: &mut Context<Self>) {
+        self.playing = playing;
+        cx.notify();
+    }
+
     fn apply(&mut self, change: &Change) {
         self.list.splice(change.rows.clone(), change.count);
+        // A day line may come or go above the message that follows.
+        let next = change.rows.start + change.count;
+        if next < self.list.item_count() {
+            self.list.remeasure_items(next..next + 1);
+        }
     }
 
     fn pressed(&self, id: SharedString, cx: &mut Context<Self>) -> OnPressed {
@@ -115,12 +157,36 @@ impl ChatView {
         })
     }
 
+    /// The day line above the message at `index`, when a day begins with it.
+    fn day_line(&self, index: usize, cx: &Context<Self>) -> Option<DayLine> {
+        let rows = self.messages.rows();
+        let now = When::at(now_secs() as i64);
+        let day = |index: usize| {
+            let message: Option<&ChatMessage> = rows.get(index);
+            message.map(|message| When::at(message.at).day_line(now))
+        };
+        let begins = match index.checked_sub(1) {
+            Some(before) => day(before) != day(index),
+            None => !self.messages.has_older(),
+        };
+        let number = self.head.read(cx).head().number.clone();
+        begins
+            .then(|| day(index))
+            .flatten()
+            .map(|day| DayLine::new(day, number))
+    }
+
     fn draw_row(
         &mut self,
         index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if index < ROWS_AHEAD && self.messages.has_older() && !self.asked_older {
+            self.asked_older = true;
+            cx.emit(ChatEvent::Older);
+        }
+        let day = self.day_line(index, cx);
         let Some(message) = self.messages.rows().get(index).cloned() else {
             return div().into_any_element();
         };
@@ -129,6 +195,7 @@ impl ChatView {
             .px(px(22.0))
             .pt(px(if index == 0 { 14.0 } else { 6.0 }))
             .when(last, |this| this.pb(px(14.0)))
+            .children(day.map(|day| div().pb(px(6.0)).child(day)))
             .child(self.draw_message(&message, window, cx))
             .into_any_element()
     }
@@ -146,10 +213,11 @@ impl ChatView {
             };
         }
         let id = message.id.clone();
+        let playing = self.playing.as_ref().filter(|(playing, _)| *playing == id);
         let around = Around {
             mine: message.mine,
             quoted: message.quoted.clone(),
-            played: None,
+            played: playing.map(|(_, share)| *share),
             picture: &*self.pictures,
             pressed: self.pressed(id.clone(), cx),
         };
