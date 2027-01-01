@@ -1,10 +1,13 @@
 //! Keeping what is connected in order: at each start Meta gets this machine's address when it
-//! has a new one, and from time to time Blank looks how the accounts stand.
+//! has a new one, and from time to time Blank looks how the accounts stand. And taking a
+//! number out of use.
 
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
-use blank_db::{Database, WhatsAppBy};
-use blank_protocol::whatsapp::Part;
+use blank_db::{Database, WhatsAppBy, WhatsAppNumber};
+use blank_protocol::{Failure, Nothing, code, whatsapp::Part};
+use reqwest::Method;
+use serde_json::json;
 
 use super::{
     account_news::look_again,
@@ -132,4 +135,83 @@ async fn next_look(db: &Database) -> Duration {
     let next = ends.filter(|end| *end > now).min();
     let left = next.and_then(|end| u64::try_from(end - now + 1).ok());
     left.map_or(LOOK_EVERY, |left| Duration::from_secs(left).min(LOOK_EVERY))
+}
+
+/// Takes a number out of use in Blank. Its chats stay. One that is also on a phone goes on
+/// working there.
+pub(super) async fn disconnect(
+    shared: &Arc<Shared>,
+    db: &Database,
+    name: &str,
+) -> Result<Nothing, Failure> {
+    let failed = |error: anyhow::Error| match error.is::<blank_db::WhatsAppNotAllowed>() {
+        true => Failure::new(code::FAILED, blank_db::NOT_ALLOWED),
+        false => Failure::new(code::FAILED, format!("{error:#}")),
+    };
+    let _alone = shared.whatsapp.alone.lock().await;
+    let may = db.whatsapp_allows("whatsapp.numbers", "UPDATE");
+    let found = db.whatsapp_row::<WhatsAppNumber>(WhatsAppBy::Person, &[name]);
+    let (true, Some(number)) = (may.await.map_err(failed)?, found.await.map_err(failed)?) else {
+        return Err(Failure::new(code::FAILED, blank_db::NOT_ALLOWED));
+    };
+    if let Some(account) = &number.account_id {
+        leave_meta(shared, db, &number, account).await?;
+    }
+    let changed = db.change_whatsapp_row::<WhatsAppNumber>(WhatsAppBy::Person, &[name], |row| {
+        // Without Meta's ids nothing that comes from Meta is about this number any more.
+        row.meta_id = None;
+        row.account_id = None;
+        row.state = "disconnected".to_string();
+        row.state_at = unix_secs() as i64;
+        row.stopped_until = None;
+        row.stopped_why = None;
+        row.history_percent = None;
+    });
+    changed.await.map_err(failed)?;
+    news::changed(shared, &[Part::Standing, Part::Number, Part::Chats], None);
+    Ok(Nothing {})
+}
+
+/// Ends at Meta what was begun there for a number, and for its account with the last one.
+async fn leave_meta(
+    shared: &Shared,
+    db: &Database,
+    number: &WhatsAppNumber,
+    account: &str,
+) -> Result<(), Failure> {
+    let failed = |error: MetaError| match error {
+        // What Meta doesn't know any more is over already.
+        MetaError::No(_) | MetaError::NoKey => Ok(()),
+        error => Err(Failure::new(code::FAILED, error.refusal().why)),
+    };
+    let others = db.whatsapp_numbers(WhatsAppBy::Blank).await;
+    let others = others.map_err(|error| Failure::new(code::FAILED, format!("{error:#}")))?;
+    let last = !others
+        .iter()
+        .any(|other| other.name != number.name && other.account_id.as_deref() == Some(account));
+    if let Ok(meta) = Meta::of(shared, account) {
+        if let Some(id) = number.meta_id.as_deref().filter(|_| !number.on_phone) {
+            let path = format!("{id}/deregister");
+            let gone = meta.ask(Method::POST, &path, &json!({})).await;
+            gone.map(drop).or_else(failed)?;
+        }
+        if last {
+            let path = format!("{account}/subscribed_apps");
+            let gone = meta.ask(Method::DELETE, &path, &json!({})).await;
+            gone.map(drop).or_else(failed)?;
+        }
+    }
+    if last {
+        if let Some(folder) = shared.folder()
+            && key::forget(folder, account).is_err()
+        {
+            tracing::warn!("the key of a WhatsApp account could not be removed");
+        }
+        if let Some(service) = shared.whatsapp.service.get()
+            && service.forget(account).await.is_err()
+        {
+            tracing::info!("the service still has an account that is no longer here");
+        }
+    }
+    Ok(())
 }

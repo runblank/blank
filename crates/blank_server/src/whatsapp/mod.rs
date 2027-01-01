@@ -17,12 +17,9 @@ mod connect;
 mod current;
 mod key;
 mod look;
-#[allow(dead_code)]
 mod meta;
-#[allow(dead_code)]
 mod news;
 mod reading;
-#[allow(dead_code)]
 mod service;
 mod set_up;
 
@@ -193,6 +190,12 @@ pub(crate) async fn answer(
         call::WhatsAppConnectCancel::NAME => {
             reply::<call::WhatsAppConnectCancel, _>(params, async |asked| {
                 Ok(connect::cancel(shared, person, &asked).await)
+            })
+            .await
+        }
+        call::WhatsAppDisconnect::NAME => {
+            reply::<call::WhatsAppDisconnect, _>(params, async |asked| {
+                current::disconnect(shared, db, &asked.name).await
             })
             .await
         }
