@@ -28,9 +28,10 @@ const MORE_THAN: i32 = 250;
 /// Meta takes two changes within this time.
 const TWICE_IN: i64 = 14 * 24 * 60 * 60;
 
-/// Meta's numbers for a name of another number of the business, for a name somebody else has
-/// or that it keeps for somebody, and for too many changes.
+/// Meta's numbers for a name of another number of the business, for a number that can't have
+/// one, for a name somebody else has or that it keeps for somebody, and for too many changes.
 const ON_ANOTHER: i64 = 147_005;
+const NOT_FOR_IT: i64 = 147_006;
 const TAKEN: [i64; 2] = [147_001, 147_007];
 const TOO_OFTEN: Option<i64> = Some(2_655_131);
 
@@ -168,6 +169,7 @@ async fn why_not(no: &MetaError, meta: &Meta<'_>, id: &str, number: &WhatsAppNum
     // Blank looked at its own numbers, so this one isn't connected here and has no name.
     let known = match said.number {
         ON_ANOTHER => None,
+        NOT_FOR_IT if number.on_phone => return refusals::on_a_phone(),
         why => refusals::no_username(why, &number.name),
     };
     let known = known.unwrap_or_else(|| Refusal::at("username", no.refusal().why));
