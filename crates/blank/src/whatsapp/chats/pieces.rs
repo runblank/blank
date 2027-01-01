@@ -155,7 +155,6 @@ pub fn button_line(icon: &'static [u8], words: SharedString, first: bool, cx: &A
         .items_center()
         .gap(px(7.0))
         .mt(px(if first { 8.0 } else { 4.0 }))
-        .mb(px(2.0))
         .pt(px(if first { 8.0 } else { 6.0 }))
         .border_t_1()
         .border_color(colors.edge)
