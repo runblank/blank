@@ -6,7 +6,7 @@ use blank_whatsapp::{ARCHIVED_FOR, Money};
 use gpui::Context;
 
 use super::TemplatePanel;
-use crate::whatsapp::parts::{Notice, NoticeSign, SidePanel, When, amount::price};
+use crate::whatsapp::parts::{Help, Notice, NoticeSign, SidePanel, When, amount::price};
 
 const DAY: i64 = 24 * 60 * 60;
 
@@ -38,7 +38,11 @@ impl TemplatePanel {
                 (None, None) => return panel,
             },
         };
-        panel.notice(notice)
+        let panel = panel.notice(notice);
+        match moves {
+            Some(_) => panel.first_action(Help::Review.button(&self.frame)),
+            None => panel,
+        }
     }
 }
 
