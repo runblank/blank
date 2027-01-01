@@ -14,6 +14,7 @@ pub mod list;
 pub mod new_chats;
 pub mod one;
 pub mod question;
+pub mod questions;
 pub mod rows;
 
 use blank_protocol::whatsapp::WhatsAppNews;
