@@ -6,6 +6,7 @@ mod file;
 mod flow;
 mod function;
 mod kinds;
+mod message;
 mod money;
 mod news;
 mod parts;
@@ -23,6 +24,7 @@ pub use kinds::{
     Booking, ButtonKind, Carousel, CarouselCard, CodeApp, CodeApps, LimitedOffer, ProductCarousel,
     TemplateKind,
 };
+pub use message::Content;
 pub use money::Money;
 pub use news::{GroupNews, SystemNews};
 pub use parts::{AskedFor, CallAnswer, Card, Contact, ListOption, ListSection, Location, Reaction};
