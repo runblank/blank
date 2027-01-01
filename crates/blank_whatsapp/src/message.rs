@@ -163,6 +163,9 @@ pub enum Content {
         /// People have to be let in.
         #[serde(default)]
         approved: bool,
+        /// The group's id here. Empty when the link came from elsewhere.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        id: String,
     },
     /// A line in a group about the group itself.
     GroupNews(GroupNews),

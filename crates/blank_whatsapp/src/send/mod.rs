@@ -36,7 +36,9 @@ impl Content {
     /// business can't send such a message, or when an id is missing.
     pub fn for_meta(&self, ids: &MetaIds) -> Option<(&'static str, Value)> {
         Some(match self {
-            Content::Text { text } => ("text", json!({ "body": text, "preview_url": true })),
+            Content::Text { text } | Content::GroupLink { text, .. } => {
+                ("text", json!({ "body": text, "preview_url": true }))
+            }
             Content::Photo { file, text } => ("image", captioned(ids.file(file)?, text)),
             Content::Video { file, text } => ("video", captioned(ids.file(file)?, text)),
             Content::Document { file, text } => {
