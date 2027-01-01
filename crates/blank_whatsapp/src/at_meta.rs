@@ -162,6 +162,49 @@ fn wrong(entity: &Value) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
+/// What Meta says about a number only when it is asked for that by itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MoreOfNumber {
+    pub blue_tick: Option<TickAtMeta>,
+    /// Whether it has a PIN. Meta no longer asks for one for every number.
+    pub has_pin: Option<bool>,
+    /// What is wrong with it, or that nothing is.
+    pub problem: Option<Option<String>>,
+}
+
+/// How a request for the blue tick stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TickAtMeta {
+    NotAsked,
+    Waiting,
+    Given,
+    Refused,
+}
+
+impl MoreOfNumber {
+    /// What Meta can be asked for. Not every number has each of them.
+    pub const FIELDS: [&'static str; 3] = [
+        "official_business_account",
+        "is_pin_enabled",
+        "health_status",
+    ];
+
+    pub fn read(said: &Value) -> MoreOfNumber {
+        let tick = said["official_business_account"]["oba_status"].as_str();
+        MoreOfNumber {
+            blue_tick: tick.and_then(|status| match status {
+                "APPROVED" => Some(TickAtMeta::Given),
+                "REJECTED" => Some(TickAtMeta::Refused),
+                "PENDING" | "UNDER_REVIEW" => Some(TickAtMeta::Waiting),
+                "NOT_STARTED" | "EXPIRED" | "CANCELLED" => Some(TickAtMeta::NotAsked),
+                _ => None,
+            }),
+            has_pin: said["is_pin_enabled"].as_bool(),
+            problem: health(said, "PHONE_NUMBER").map(wrong),
+        }
+    }
+}
+
 impl AccountAtMeta {
     /// What Meta has to be asked for, so that an account can be read.
     pub const FIELDS: &'static str = "id,name,currency,country,owner_business_info,\
@@ -283,6 +326,10 @@ mod tests {
         assert!(account.not_paid && !account.can_send);
         let words = "There is an error with your payment method. Add another one.";
         assert_eq!(account.problem.as_deref(), Some(words));
+        let more = MoreOfNumber::read(&json!({ "health_status": health }));
+        let words = "The name has not been approved yet.".to_string();
+        assert_eq!(more.problem, Some(Some(words)));
+        assert_eq!(MoreOfNumber::read(&json!({})), MoreOfNumber::default());
     }
 
     #[test]

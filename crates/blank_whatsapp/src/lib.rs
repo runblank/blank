@@ -40,7 +40,9 @@ mod templates;
 pub use account::{
     ACCOUNT_FIELDS, AccountNews, AccountSaid, Held, Stop, Stopped, WhyLeft, WithoutTemplate, digits,
 };
-pub use at_meta::{AccountAtMeta, NumberAtMeta, PeopleADay, Quality, just_connected};
+pub use at_meta::{
+    AccountAtMeta, MoreOfNumber, NumberAtMeta, PeopleADay, Quality, TickAtMeta, just_connected,
+};
 pub use clock::Clock;
 pub use countries::{countries, country_code, country_name, country_of_phone};
 pub use file::{FileRef, Header};
