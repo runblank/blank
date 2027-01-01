@@ -7,13 +7,13 @@ use std::collections::BTreeMap;
 use blank_db::{StoredObject, WhatsAppCampaign};
 use blank_protocol::whatsapp::{LooksFor, MetaChooses};
 use blank_whatsapp::{
-    BudgetIs, LooksFor as Looks, MetaChooses as Asked, Money, Refusal, StartCampaign, ValueFrom,
+    BudgetIs, LooksFor as Looks, MetaChooses as Asked, Money, Refusal, ValueFrom,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::kept::object;
-use crate::whatsapp::{functions::Answer, send::Stands};
+use crate::whatsapp::send::Stands;
 
 mod came;
 mod change;
@@ -21,12 +21,14 @@ mod hand_over;
 mod lists;
 pub(crate) mod look;
 mod shop;
+mod start;
 
 pub(in crate::whatsapp) use came::were_chosen;
 pub(super) use change::{change, end, is_at_meta, take_back};
 pub(crate) use hand_over::Handing;
 pub(in crate::whatsapp) use look::heard;
 pub(super) use shop::without_products;
+pub(super) use start::start;
 
 /// What is asked of Meta as the row of a campaign keeps it, with its end and what is wrong.
 pub(super) fn kept(
@@ -110,16 +112,6 @@ fn write(row: &mut WhatsAppCampaign, asked: &MetaChooses, at_meta: &AtMeta) {
 fn values_of(row: &WhatsAppCampaign) -> BTreeMap<String, ValueFrom> {
     let kept = Value::Object(row.values.0.clone());
     BTreeMap::deserialize(kept).unwrap_or_default()
-}
-
-/// Meta doesn't get these campaigns from Blank yet, so nothing starts, pauses or ends one.
-fn not_yet<T>() -> Result<T, Vec<Refusal>> {
-    Err(vec![Refusal::new(blank_db::NOT_SAVED)])
-}
-
-/// Hands it to Meta, which looks at it before it goes out. `at` is missing for now.
-pub(super) fn start(_row: &WhatsAppCampaign, _at: Option<i64>) -> Answer<StartCampaign> {
-    not_yet()
 }
 
 /// The same for a campaign that is made from another one: nothing of it is spent, and Meta

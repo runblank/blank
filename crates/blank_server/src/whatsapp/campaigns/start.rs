@@ -39,7 +39,8 @@ pub(in crate::whatsapp) async fn start_campaign(
     step: Step,
 ) -> Answer<StartCampaign> {
     let row = named(work, &with.campaign).await?;
-    if !not_begun(&row) && !never_began(&row) {
+    let chosen = row.meta_chooses.is_some();
+    if !chosen && !not_begun(&row) && !never_began(&row) {
         return Err(vec![match row.state.as_str() {
             "sending" | "held" => going_out(),
             _ => nobody_waits(),
@@ -54,8 +55,8 @@ pub(in crate::whatsapp) async fn start_campaign(
         },
         None => None,
     };
-    if row.meta_chooses.is_some() {
-        return chosen_by_meta::start(&row, at);
+    if chosen {
+        return chosen_by_meta::start(work, stands, row, at, step).await;
     }
     let goes_out_at = at.unwrap_or(stands.now);
     let stands = Stands {

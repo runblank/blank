@@ -5,12 +5,17 @@ use blank_db::{WhatsAppBy, WhatsAppCampaign};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
     CampaignAction, ChangeCampaign, Chooses, EndCampaign, EndedCampaign, Refusal,
-    Stands as StandsNow, Turns, refusals::campaigns::nobody_waits,
+    Stands as StandsNow, StartCampaign, StartedCampaign, Turns, refusals::campaigns::nobody_waits,
+    rules::campaigns::too_short,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{AtMeta, asked_of, hand_over::forget, lists, write};
+use super::{
+    AtMeta, asked_of,
+    hand_over::{SOON, chooses, forget},
+    lists, write,
+};
 use crate::{
     shared::unix_secs,
     whatsapp::{
@@ -19,6 +24,7 @@ use crate::{
         functions::{Answer, Came, Step, Work, broke, not_allowed},
         meta::{Meta, MetaError},
         news,
+        send::Stands,
     },
 };
 
@@ -76,6 +82,52 @@ async fn tell(work: &Work, row: &WhatsAppCampaign, spec: Value) -> Result<(), Me
     let id = row.meta_id.as_ref().ok_or(MetaError::NoAnswer)?;
     let with = json!({ Chooses::AT_META: spec });
     meta.ask(Method::POST, id, &with).await.map(drop)
+}
+
+/// Lets one begin at another time that hasn't begun.
+pub(super) async fn new_start(
+    work: &Work,
+    stands: &Stands,
+    row: WhatsAppCampaign,
+    at: Option<i64>,
+    step: Step,
+) -> Answer<StartCampaign> {
+    if row.state == "finished" {
+        return Err(vec![nobody_waits()]);
+    }
+    let Some(before) = asked_of(&row).filter(|_| row.started_at.is_none()) else {
+        return Err(vec![runs(&row)]);
+    };
+    let mut after = before.clone();
+    after.starts = at.unwrap_or(stands.now + SOON);
+    let short = too_short(after.starts, after.ends);
+    if let Some(short) = short {
+        return Err(vec![short]);
+    }
+    let gives = StartedCampaign {
+        name: row.name.clone(),
+        state: row.state.clone(),
+        goes_out_at: after.starts,
+    };
+    if step == Step::Check {
+        let would = json!({
+            "people": row.people,
+            "left_out": row.left_out,
+            "cost": after.budget,
+            "each_day": after.each_day,
+            "goes_out_at": after.starts,
+        });
+        return Ok((Came::Would(would), Vec::new()));
+    }
+    // Its number and its list stay, so it doesn't matter here what they are.
+    let of = |asked| chooses(asked, &Default::default(), "");
+    let spec = of(&after).for_change(&of(&before));
+    let change = move |row: &mut WhatsAppCampaign| {
+        row.goes_out_at = Some(after.starts);
+        write(row, &after, &AtMeta::of(row));
+    };
+    change_both(work, &row, change, spec).await?;
+    Ok((Came::Done(gives), Vec::new()))
 }
 
 /// Pauses it, or lets it go on.

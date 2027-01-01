@@ -55,8 +55,8 @@ pub(super) struct Ready {
     /// What stops it as a whole, and what is wrong with its values.
     pub(super) troubles: Vec<(Stops, Refusal)>,
     pub(super) wrong: Vec<Refusal>,
+    pub(super) template: WhatsAppTemplate,
     texts: BTreeMap<String, String>,
-    template: WhatsAppTemplate,
 }
 
 impl Ready {

@@ -38,6 +38,11 @@ pub(super) fn usual(account: &WhatsAppAccount) -> OfferChanges {
     kept(account, CHANGES).unwrap_or_default()
 }
 
+/// Whether Meta lets the business run campaigns where it chooses the people.
+pub(super) fn meta_chooses(account: &WhatsAppAccount) -> bool {
+    kept(account, META_CHOOSES).unwrap_or_default()
+}
+
 /// Whether Meta is told who read and tapped. It is, as long as nobody says no.
 fn shares_taps(account: &WhatsAppAccount) -> bool {
     chosen_to_share(account).unwrap_or(true)
