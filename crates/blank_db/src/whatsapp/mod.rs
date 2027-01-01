@@ -14,6 +14,7 @@ use crate::Database;
 mod calls;
 mod came;
 mod campaigns;
+pub(crate) mod chat_readings;
 mod chats;
 mod events;
 mod files;
