@@ -808,9 +808,34 @@ impl OpenChat {
                     amount: Some(amount),
                     speed: Some(speed),
                 };
-                self.run::<Refund>(&refund, cx);
+                self.refund(id.to_string(), &refund, cx);
             }
         }
+    }
+
+    /// Gives money back for the order of this message. The question about it stays open until
+    /// that is on its way, and says what stood in the way.
+    fn refund(&mut self, message: String, refund: &Refund, cx: &mut Context<Self>) {
+        let Some(store) = self.frame.store() else {
+            return;
+        };
+        let refused = send::run::<Refund>(store, refund, cx);
+        cx.spawn(async move |this, cx| {
+            let refused = refused.await.into_iter().next();
+            let why = refused.map(|refusal| SharedString::from(refusal.why));
+            this.update(cx, |this, cx| {
+                let shown = this
+                    .view
+                    .update(cx, |view, cx| view.refund_ended(&message, why.clone(), cx));
+                match why {
+                    Some(why) if !shown => this.say(why, ToastTone::Bad, cx),
+                    Some(_) => {}
+                    None => this.read(cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Hands the message to the box for writing, to answer it.

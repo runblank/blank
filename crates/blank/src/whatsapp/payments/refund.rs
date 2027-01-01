@@ -5,7 +5,7 @@ use blank_ui::{Button, PickChoice, Segmented, SegmentedEvent, TextStyles};
 use blank_whatsapp::{Money, RefundSpeed, Refusal, rules::selling::wrong_refund};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    MouseDownEvent, Pixels, Point, Render, Subscription, Window, div, prelude::*, px,
+    MouseDownEvent, Pixels, Point, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::whatsapp::parts::{
@@ -37,6 +37,10 @@ pub struct RefundAsked {
     amount: Entity<FormText>,
     speed: Entity<Segmented>,
     chosen: RefundSpeed,
+    /// It is being given back.
+    waits: bool,
+    /// Why it wasn't given back.
+    refused: Option<SharedString>,
     _heard: [Subscription; 2],
 }
 
@@ -59,6 +63,7 @@ impl RefundAsked {
         let heard = [
             cx.subscribe(&amount, |this, _, event, cx| {
                 if *event == FormFieldEvent::Changed {
+                    this.refused = None;
                     let bad = this.wrong(cx).is_some();
                     this.amount.update(cx, |field, cx| field.set_bad(bad, cx));
                     cx.notify();
@@ -76,6 +81,8 @@ impl RefundAsked {
             amount,
             speed,
             chosen: RefundSpeed::default(),
+            waits: false,
+            refused: None,
             _heard: heard,
         }
     }
@@ -91,11 +98,22 @@ impl RefundAsked {
     }
 
     fn refund(&mut self, cx: &mut Context<Self>) {
-        if self.wrong(cx).is_none()
+        if !self.waits
+            && self.wrong(cx).is_none()
             && let Some(typed) = self.typed(cx)
         {
+            self.waits = true;
+            self.refused = None;
             cx.emit(RefundEvent::Refund(units(&typed), self.chosen));
+            cx.notify();
         }
+    }
+
+    /// Says why nothing was given back. Somebody can try again.
+    pub(super) fn refuse(&mut self, why: SharedString, cx: &mut Context<Self>) {
+        self.waits = false;
+        self.refused = Some(why);
+        cx.notify();
     }
 }
 
@@ -112,13 +130,15 @@ impl Render for RefundAsked {
             (None, Some(typed)) => format!("Refund {typed}"),
             _ => "Refund".to_string(),
         };
-        let why = wrong.as_ref().map(|wrong| {
-            let why = div().mb(px(8.0)).text_meta().child(wrong.why.clone());
+        let stops = wrong.is_some() || self.waits;
+        let why = wrong.map(|wrong| wrong.why.into());
+        let why = why.or_else(|| self.refused.clone()).map(|why| {
+            let why = div().mb(px(8.0)).text_meta().child(why);
             why.text_color(cx.theme().colors.bad)
         });
         let refund = Button::new("refund", words)
             .full()
-            .disabled(wrong.is_some())
+            .disabled(stops)
             .on_click(cx.listener(|this, _, _, cx| this.refund(cx)));
         popup_frame(cx)
             .id("refund-asked")

@@ -103,18 +103,30 @@ impl OrderMenu {
         let paid = self.paid.clone();
         let asked = cx.new(|cx| RefundAsked::new(paid, window, cx));
         window.focus(&asked.focus_handle(cx), cx);
-        let heard = cx.subscribe(&asked, |this, _, event, cx| {
-            this.refund = None;
-            match event {
-                RefundEvent::Refund(amount, speed) => {
-                    cx.emit(OrderEvent::Refund(*amount, *speed));
-                }
-                RefundEvent::Left(place) => this.closed_by = Some(*place),
+        let heard = cx.subscribe(&asked, |this, _, event, cx| match event {
+            RefundEvent::Refund(amount, speed) => {
+                cx.emit(OrderEvent::Refund(*amount, *speed));
             }
-            cx.notify();
+            RefundEvent::Left(place) => {
+                this.refund = None;
+                this.closed_by = Some(*place);
+                cx.notify();
+            }
         });
         self.refund = Some((asked, heard));
         cx.notify();
+    }
+
+    /// Closes the question about the refund when nothing stood in its way, or says in it what
+    /// did. Returns whether the question is still there to say it.
+    pub fn refund_ended(&mut self, refused: Option<SharedString>, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        let Some(why) = refused else {
+            return self.refund.take().is_some();
+        };
+        let asked = self.refund.as_ref().map(|(asked, _)| asked.clone());
+        let said = asked.map(|asked| asked.update(cx, |asked, cx| asked.refuse(why, cx)));
+        said.is_some()
     }
 }
 

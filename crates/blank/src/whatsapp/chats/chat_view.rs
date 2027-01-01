@@ -341,6 +341,18 @@ impl ChatView {
         floating || self.head.update(cx, |head, cx| head.dismiss(cx))
     }
 
+    /// Tells the order of a message what stood in the way of its refund, if anything did.
+    /// Returns whether somebody can read it there.
+    pub fn refund_ended(
+        &self,
+        message: &str,
+        refused: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let order = self.orders.get(message).map(|(menu, _)| menu);
+        order.is_some_and(|menu| menu.update(cx, |menu, cx| menu.refund_ended(refused, cx)))
+    }
+
     fn apply(&mut self, change: &Change) {
         self.list.splice(change.rows.clone(), change.count);
         // A day line may come or go above the message that follows.
