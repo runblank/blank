@@ -58,6 +58,8 @@ pub struct WhatsAppAudienceOf {
     pub needs: Vec<String>,
     /// The calling code of the country whose prices are known.
     pub priced: String,
+    /// The campaigns whose people don't get this one.
+    pub after: Vec<String>,
 }
 
 /// How phone numbers of one country are written.
@@ -122,7 +124,7 @@ pub(super) struct Ready {
     words: Vec<String>,
     /// The names of the list's columns, in the order of `cells`.
     pub(super) columns: Vec<String>,
-    /// Everybody the filters leave as the table `people`. It takes the first 13 values.
+    /// Everybody the filters leave as the table `people`. It takes the first 14 values.
     pub(super) people: String,
     view: String,
 }
@@ -199,6 +201,7 @@ impl Ready {
             .bind(&of.priced)
             .bind(Stored(&of.only))
             .bind(Stored(&of.leave_out))
+            .bind(&of.after)
     }
 }
 
@@ -254,7 +257,10 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str, searched
                             WHERE coalesce(btrim(p.cells[needed.place]), '') = '') AS empty
               FROM phones p
         ), picked AS (
-            SELECT w.*, jsonb_array_length($12::jsonb) > 0 AND NOT {only} OR {left_out} AS unticked
+            SELECT w.*, jsonb_array_length($12::jsonb) > 0 AND NOT {only} OR {left_out}
+                   OR EXISTS (SELECT 1 FROM whatsapp.campaign_people e
+                               WHERE e.campaign = ANY ($14) AND e.phone = '+' || w.digits
+                                 AND e.sent_at IS NOT NULL) AS unticked
               FROM whole w
         ), chats AS (
             SELECT c.phone, bool_or(c.number = $4 AND c.blocked_at IS NOT NULL) AS blocked,
@@ -299,9 +305,9 @@ async fn read_audience(
 ) -> anyhow::Result<WhatsAppAudience> {
     let sql = format!(
         "{}, shown AS (
-            SELECT * FROM people WHERE looked AND ($14 OR why IS NULL AND NOT unticked)
+            SELECT * FROM people WHERE looked AND ($15 OR why IS NULL AND NOT unticked)
         ), part AS (
-            SELECT * FROM shown ORDER BY n LIMIT $16 OFFSET $17
+            SELECT * FROM shown ORDER BY n LIMIT $17 OFFSET $18
         ), gets AS (
             SELECT * FROM people WHERE why IS NULL AND NOT unticked
         )
@@ -315,7 +321,7 @@ async fn read_audience(
                   FROM (SELECT why, count(*) AS many FROM people
                          WHERE why IS NOT NULL AND NOT unticked GROUP BY why) w) AS left_out,
                (SELECT coalesce(jsonb_agg(to_jsonb(part) ORDER BY n), '[]') FROM part) AS rows,
-               CASE WHEN $15 THEN (SELECT coalesce(jsonb_agg(key ORDER BY n), '[]') FROM shown
+               CASE WHEN $16 THEN (SELECT coalesce(jsonb_agg(key ORDER BY n), '[]') FROM shown
                                     WHERE key IS NOT NULL) ELSE '[]' END AS keys",
         ready.people,
         quote_identifier(&ready.view),

@@ -84,6 +84,7 @@ impl Asked {
                 })
                 .collect(),
             priced: reach::PRICED.to_string(),
+            after: Vec::new(),
         }
     }
 
