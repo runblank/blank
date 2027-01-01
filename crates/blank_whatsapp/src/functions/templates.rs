@@ -154,6 +154,9 @@ pub struct DeleteTemplate {
     /// Only in this language. Missing: in every language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// From a form: the ones picked in the list, instead of names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picked: Vec<TemplatePicked>,
 }
 
 /// The names of what was deleted.

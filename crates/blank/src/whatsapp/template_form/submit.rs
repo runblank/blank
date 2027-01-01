@@ -281,6 +281,7 @@ async fn throw_away(store: &Entity<Store>, draft: TemplateKey, cx: &mut AsyncApp
     let delete = DeleteTemplate {
         names: vec![draft.name],
         language: Some(draft.language),
+        ..DeleteTemplate::default()
     };
     let deleted = store.update(cx, |store, cx| run::<DeleteTemplate>(store, &delete, cx));
     deleted.await.ok();

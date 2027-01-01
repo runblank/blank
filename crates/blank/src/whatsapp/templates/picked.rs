@@ -151,6 +151,7 @@ impl TemplateList {
             let with = DeleteTemplate {
                 names,
                 language: Some(language.to_string()),
+                ..DeleteTemplate::default()
             };
             asked.push(run::<DeleteTemplate>(store, &with, cx));
         }

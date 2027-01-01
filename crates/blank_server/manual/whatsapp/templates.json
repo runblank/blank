@@ -58,6 +58,7 @@
       "names": "Names.",
       "language": "Only in this language. Without it in every language."
     },
+    "form": ["picked"],
     "example": {"names": ["holi_offer_2025"]},
     "gives": "Which were deleted.",
     "today": {"name": "{names}, {language}", "plan": ["This deletes the template for good.", "You can't use its name again for 30 days."], "many": ["This deletes {count} templates for good.", "You can't use their names again for 30 days."]}

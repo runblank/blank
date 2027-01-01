@@ -160,6 +160,7 @@ impl TemplatePanel {
         let with = DeleteTemplate {
             names: vec![template.name],
             language: Some(template.language),
+            ..DeleteTemplate::default()
         };
         self.run::<DeleteTemplate>(with, cx, |this, cx| {
             this.frame.close_side(cx);

@@ -3,21 +3,19 @@
 use blank_db::{WhatsAppBy, WhatsAppTemplate};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
-    DeleteTemplate, Deleted, Refusal, TemplateState, language_code, refusals::templates::in_use,
+    DeleteTemplate, Deleted, Refusal, TemplateState, language_code,
+    refusals::templates::{MOST_AT_ONCE, in_use, too_many_at_once},
     rules,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{named, now::Now, row, told::was_approved};
+use super::{named, now::Now, picked, row, told::was_approved};
 use crate::whatsapp::{
     functions::{Answer, Came, Step, Work, broke, nothing_stops},
     meta::{Meta, MetaError},
     news,
 };
-
-/// How many templates Meta deletes at once.
-const AT_ONCE: usize = 100;
 
 /// Meta's subcode when one of them isn't there.
 const NOT_THERE: i64 = 2_593_002;
@@ -32,25 +30,41 @@ pub(in crate::whatsapp) async fn delete_template(
     names.dedup();
     let now = Now::of(work).await?;
     let (mut rows, mut wrong) = (Vec::new(), Vec::new());
-    if names.is_empty() {
+    if names.len().max(with.picked.len()) > MOST_AT_ONCE {
+        return Err(vec![too_many_at_once()]);
+    }
+    if names.is_empty() && with.picked.is_empty() {
         wrong.push(Refusal::empty("names", rules::EMPTY));
     }
     for name in &names {
         match named(work, name, with.language.as_deref()).await {
-            Ok(found) => rows.extend(found),
+            Ok(found) => rows.extend(found.into_iter().map(|row| (None, row))),
             Err(why) => wrong.extend(why),
         }
     }
-    for row in &rows {
+    match picked(work, "picked", &with.picked).await {
+        Ok(found) => rows.extend(found.into_iter().map(|(at, row)| (Some(at), row))),
+        Err(why) => wrong.extend(why),
+    }
+    for (at, row) in &rows {
+        let mut no = Vec::new();
         if row::state(row) == TemplateState::Disabled {
-            wrong.extend(now.put_away(row));
+            no.extend(now.put_away(row));
         }
         let language = Some(row.language.as_str());
         let campaigns = work.db.whatsapp_campaigns_to_come(&row.name, language);
         let campaigns = campaigns.await.map_err(broke)?;
-        wrong.extend(campaigns.first().map(|campaign| in_use(campaign)));
+        no.extend(campaigns.first().map(|campaign| in_use(campaign)));
+        if at.is_some() {
+            no.iter_mut().for_each(|no| no.at.clone_from(at));
+        }
+        wrong.append(&mut no);
     }
     let warned = nothing_stops(wrong)?;
+    let rows: Vec<WhatsAppTemplate> = rows.into_iter().map(|(_, row)| row).collect();
+    names.extend(rows.iter().map(|row| row.name.clone()));
+    names.sort();
+    names.dedup();
     let deleted = Deleted { deleted: names };
     if step == Step::Check {
         return Ok((Came::Would(json!(deleted)), warned));
@@ -71,7 +85,7 @@ async fn delete(work: &Work, now: &Now, rows: Vec<WhatsAppTemplate>) -> Result<(
         let gone = work.db.remove_whatsapp_row::<WhatsAppTemplate>(by, &key);
         gone.await.map_err(broke)?;
     }
-    for some in rows.chunks(AT_ONCE) {
+    for some in rows.chunks(MOST_AT_ONCE) {
         let gone = at_meta(work, now, some).await;
         gone.map_err(|no| vec![no.refusal()])?;
         for row in some {
@@ -122,7 +136,7 @@ async fn id_of(
     path: &str,
     row: &WhatsAppTemplate,
 ) -> Result<Option<String>, MetaError> {
-    let with = json!({ "name": row.name, "fields": "id,name,language", "limit": AT_ONCE });
+    let with = json!({ "name": row.name, "fields": "id,name,language", "limit": MOST_AT_ONCE });
     let said = meta.ask(Method::GET, path, &with).await?;
     let code = language_code(&row.language).unwrap_or(&row.language);
     let same = |found: &&Value| found["name"] == *row.name && found["language"] == code;
