@@ -1,12 +1,16 @@
-//! Messages on their way out of the box: what was written leaves the box at once, and comes
-//! back when it is refused.
+//! Messages on their way out of the box: what was written leaves the box at once, waits for
+//! its file, and comes back when it is refused.
 
-use blank_whatsapp::{Content, Refusal, SendMessage};
-use gpui::Context;
+use std::path::PathBuf;
+
+use blank_whatsapp::{Content, FileRef, Refusal, SendMessage, rules::files::Attached};
+use gpui::{Context, Entity};
 
 use super::{
+    attached::{Attachment, Kind},
     drafts::Drafts,
-    send::run,
+    send::{did_not_work, run},
+    upload::{UploadEvent, Uploads, choose_file, local_file},
     write_box::{Beside, WriteBox},
 };
 
@@ -48,12 +52,23 @@ impl WriteBox {
         })
     }
 
+    /// Sends a message, or hands its file over first.
     fn hand_out(&mut self, going: GoingOut, cx: &mut Context<Self>) {
+        let file = going.beside.file.as_ref().map(|file| file.file.clone());
+        if let Some(file) = file.filter(|file| !self.uploads.read(cx).has(file)) {
+            self.waiting.push(going);
+            self.uploads
+                .update(cx, |uploads, cx| uploads.start(&file, cx));
+            return;
+        }
         let Some(store) = self.frame.store() else {
             return;
         };
-        let content = Content::Text {
-            text: going.text.clone(),
+        let content = match &going.beside.file {
+            Some(file) => file.content(going.text.clone()),
+            None => Content::Text {
+                text: going.text.clone(),
+            },
         };
         let answers = going.beside.answers.as_ref();
         let message = SendMessage {
@@ -69,6 +84,9 @@ impl WriteBox {
             this.update(cx, |this, cx| {
                 if !refused.is_empty() {
                     this.take_back(going, refused, cx);
+                } else if let Some(sent) = going.beside.file {
+                    this.uploads
+                        .update(cx, |uploads, _| uploads.stop(&sent.file));
                 }
             })
             .ok();
@@ -85,10 +103,115 @@ impl WriteBox {
         Drafts::keep(&going.key, &parts.join("\n"), cx);
         let here = self.beside_of(&going.key);
         here.answers = here.answers.take().or(going.beside.answers);
+        here.file = here.file.take().or(going.beside.file);
         if self.key().as_ref() == Some(&going.key) {
             self.show_draft(cx);
             self.refused = refused;
         }
         cx.notify();
+    }
+
+    /// Takes what came of handing a file over.
+    pub(super) fn uploaded(
+        &mut self,
+        _: Entity<Uploads>,
+        event: &UploadEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let (local, arrived) = match event {
+            UploadEvent::Arrived(local, file) => (local, Some(file)),
+            UploadEvent::Failed(local) => (local, None),
+        };
+        let is_it = |file: &Option<Attachment>| {
+            let path = file.as_ref().and_then(|file| file.file.path.as_ref());
+            path == Some(local)
+        };
+        if let (true, Some(file), Some(here)) =
+            (is_it(&self.beside.file), arrived, &mut self.beside.file)
+        {
+            here.file = file_named(file, &here.file);
+        }
+        let waiting = std::mem::take(&mut self.waiting);
+        for mut going in waiting {
+            if !is_it(&going.beside.file) {
+                self.waiting.push(going);
+                continue;
+            }
+            match (arrived, &mut going.beside.file) {
+                (Some(file), Some(here)) => {
+                    here.file = file_named(file, &here.file);
+                    self.hand_out(going, cx);
+                }
+                _ => self.take_back(going, vec![did_not_work()], cx),
+            }
+        }
+        cx.notify();
+    }
+
+    /// Puts a file of this computer into the box. What it goes out as is read from its name,
+    /// unless somebody said so in the menu.
+    pub(super) fn take_file(
+        &mut self,
+        path: PathBuf,
+        kind: Option<Attached>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(file) = local_file(&path) else {
+            return;
+        };
+        let attachment = match kind {
+            Some(kind) => Attachment {
+                kind: Kind::File(kind),
+                file,
+            },
+            None => Attachment::of(file),
+        };
+        self.attach(attachment, cx);
+    }
+
+    pub(super) fn attach(&mut self, attachment: Attachment, cx: &mut Context<Self>) {
+        self.remove_file(cx);
+        let file = attachment.file.clone();
+        self.beside.file = Some(attachment);
+        let fits = self.file_refused(cx).is_none();
+        self.uploads.update(cx, |uploads, cx| {
+            uploads.look(&file, cx);
+            if fits {
+                uploads.start(&file, cx);
+            }
+        });
+        self.refused.clear();
+        self.hold = true;
+        cx.notify();
+    }
+
+    pub(super) fn remove_file(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.beside.file.take() {
+            self.uploads
+                .update(cx, |uploads, _| uploads.stop(&old.file));
+        }
+        cx.notify();
+    }
+
+    /// Asks for a file to send as `kind`. Without one it is a photo or a video.
+    pub(super) fn choose(&mut self, kind: Option<Attached>, cx: &mut Context<Self>) {
+        let asked = choose_file(cx);
+        self.choosing = Some(cx.spawn(async move |this, cx| {
+            let path = asked.await;
+            this.update(cx, |this, cx| {
+                if let Some(path) = path {
+                    this.take_file(path, kind, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+}
+
+/// The file the workspace has, with the name it had on this computer.
+fn file_named(file: &FileRef, here: &FileRef) -> FileRef {
+    FileRef {
+        name: here.name.clone(),
+        ..file.clone()
     }
 }

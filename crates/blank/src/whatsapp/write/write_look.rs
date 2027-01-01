@@ -5,11 +5,17 @@ use blank_ui::{
     Button, TextStyles, icons,
     sizes::{CONTROL_HEIGHT, CORNER_CONTAINER},
 };
+use blank_whatsapp::rules::files::Attached;
 use gpui::{
-    Context, Div, Focusable, FontWeight, IntoElement, Render, Window, div, prelude::*, px, svg,
+    AnyElement, Context, Div, Focusable, FontWeight, IntoElement, Render, Window, div, prelude::*,
+    px, svg,
 };
 
-use super::{attached::answers_row, choose_template::ChooseTemplate, write_box::WriteBox};
+use super::{
+    attached::{Attachment, Kind, answers_row, file_row},
+    choose_template::ChooseTemplate,
+    write_box::WriteBox,
+};
 use crate::whatsapp::{
     Place,
     parts::{Notice, NoticeSign, amount::count},
@@ -101,21 +107,44 @@ impl WriteBox {
         self.frame(cx).child(over(notice)).child(bottom)
     }
 
+    /// The file in the box, and under it why it can't go out.
+    fn file(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(file) = &self.beside.file else {
+            return Vec::new();
+        };
+        let off = cx.listener(|this, _, _, cx| this.remove_file(cx));
+        let picture = self.uploads.read(cx).picture(&file.file);
+        let mut rows = vec![file_row(file, picture, off, cx).into_any_element()];
+        rows.extend(self.file_refused(cx).map(|refusal| {
+            let again = match file.kind {
+                Kind::File(kind @ (Attached::Document | Attached::Sticker)) => Some(kind),
+                _ => None,
+            };
+            let another = Button::new("choose-another", "Choose another")
+                .on_click(cx.listener(move |this, _, _, cx| this.choose(again, cx)));
+            over(Notice::new(refusal.why).button(another)).into_any_element()
+        }));
+        rows
+    }
+
     /// A button with only an icon at the bottom of the box.
     fn tool(id: &'static str, icon: &'static [u8]) -> Button {
         Button::new(id, "").quiet().soft().icon_only(icon)
     }
 
-    fn tools(&self) -> Div {
+    fn tools(&self, cx: &mut Context<Self>) -> Div {
         let emoji = self.emoji.clone();
         let smile = Self::tool("emoji", icons::SMILE).on_click(move |click, window, cx| {
             emoji.update(cx, |emoji, cx| emoji.toggle(click, window, cx));
         });
+        let clip = Self::tool("attach", icons::PAPERCLIP)
+            .on_click(cx.listener(|this, _, _, cx| this.choose(None, cx)));
         div()
             .flex()
             .items_center()
             .gap(px(6.0))
             .child(div().relative().child(smile).child(self.emoji.clone()))
+            .child(clip)
     }
 
     /// The box while anything can be written.
@@ -125,7 +154,13 @@ impl WriteBox {
             let focus = field.focus_handle(cx);
             window.focus(&focus, cx);
         }
-        field.update(cx, |field, cx| field.set_placeholder("Write a message", cx));
+        let file = self.beside.file.as_ref();
+        let takes_words = file.is_none_or(Attachment::takes_words);
+        let placeholder = match file {
+            Some(_) => "Add a message",
+            None => "Write a message",
+        };
+        field.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
         let answers = self.beside.answers.as_ref().map(|(_, quoted)| {
             let off = cx.listener(|this, _, _, cx| {
                 this.beside.answers = None;
@@ -133,7 +168,7 @@ impl WriteBox {
             });
             answers_row(quoted, off, cx)
         });
-        let words = div().pt(px(10.0)).px(px(12.0)).pb(px(8.0)).child(field);
+        let words = takes_words.then(|| div().pt(px(10.0)).px(px(12.0)).pb(px(8.0)).child(field));
         let refused = self.refused.iter();
         let refused = refused.map(|refusal| over(Notice::new(refusal.why.clone())));
         let refused: Vec<Div> = refused.collect();
@@ -156,11 +191,13 @@ impl WriteBox {
                     window.focus(&focus, cx);
                 }
             }));
-        let bottom = self.bottom(cx).child(self.tools());
+        let bottom = self.bottom(cx).child(self.tools(cx));
+        let file = self.file(cx);
         self.frame(cx)
             .children(answers)
+            .children(file)
             .children(refused)
-            .child(words)
+            .children(words)
             .child(bottom.children(too_long).child(send))
     }
 }

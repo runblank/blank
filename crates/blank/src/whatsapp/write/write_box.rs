@@ -13,12 +13,14 @@ use blank_protocol::{
 use blank_ui::{LongTextInput, LongTextInputEvent};
 use blank_whatsapp::{
     Content, Refusal,
-    rules::message::{LONGEST_TEXT, check},
+    rules::message::{LONGEST_BODY, LONGEST_TEXT, check},
     stops,
 };
-use gpui::{App, AppContext, Context, Entity, Focusable, SharedString, Subscription, Window, px};
+use gpui::{
+    App, AppContext, Context, Entity, Focusable, SharedString, Subscription, Task, Window, px,
+};
 
-use super::drafts::Drafts;
+use super::{attached::Attachment, drafts::Drafts, upload::Uploads};
 use crate::{
     cloud_file::now_secs,
     whatsapp::{Frame, Somebody, chats::Quoted, parts::EmojiMenu},
@@ -37,6 +39,7 @@ const EMOJI: [[&str; 6]; 2] = [
 pub(super) struct Beside {
     /// The message that is answered: its id, and what stands over the box for it.
     pub answers: Option<(SharedString, Quoted)>,
+    pub file: Option<Attachment>,
 }
 
 /// The box under the open chat. Chats holds one and tells it which chat is open.
@@ -51,18 +54,27 @@ pub struct WriteBox {
     pub(super) beside: Beside,
     /// The same for the other chats.
     others: HashMap<String, Beside>,
+    pub(super) uploads: Entity<Uploads>,
     pub(super) emoji: Entity<EmojiMenu>,
+    /// Messages whose file the workspace doesn't have yet.
+    pub(super) waiting: Vec<super::going_out::GoingOut>,
     /// Why the last message didn't go out.
     pub(super) refused: Vec<Refusal>,
     /// The field gets the keys with the next picture of the box.
     pub(super) hold: bool,
+    pub(super) choosing: Option<Task<()>>,
     typing_told: Option<Instant>,
     _heard: Vec<Subscription>,
 }
 
 impl WriteBox {
     pub fn new(frame: Frame, cx: &mut Context<Self>) -> Self {
+        let uploads = cx.new(|_| Uploads::new(frame.store().cloned()));
         let emoji = cx.new(|cx| EmojiMenu::new(28.0, cx).with(EMOJI));
+        let heard = vec![
+            cx.subscribe(&uploads, Self::uploaded),
+            cx.observe(&uploads, |_, _, cx| cx.notify()),
+        ];
         Self {
             frame,
             chat: None,
@@ -70,11 +82,14 @@ impl WriteBox {
             words: None,
             beside: Beside::default(),
             others: HashMap::new(),
+            uploads,
             emoji,
+            waiting: Vec::new(),
             refused: Vec::new(),
             hold: false,
+            choosing: None,
             typing_told: None,
-            _heard: Vec::new(),
+            _heard: heard,
         }
     }
 
@@ -108,6 +123,7 @@ impl WriteBox {
             let kept = key.as_ref().and_then(|key| self.others.remove(key));
             self.beside = kept.unwrap_or_default();
             self.refused.clear();
+            self.choosing = None;
             self.typing_told = None;
         }
         self.show_draft(cx);
@@ -233,14 +249,28 @@ impl WriteBox {
     /// The message as it stands in the box.
     pub(super) fn content(&self, cx: &App) -> Content {
         let text = self.text(cx).trim().to_string();
-        Content::Text { text }
+        match &self.beside.file {
+            Some(file) => file.content(text),
+            None => Content::Text { text },
+        }
     }
 
     /// How many letters are too many, when it is another number than everywhere else.
     pub(super) fn too_long(&self, cx: &App) -> Option<(usize, usize)> {
-        let most = LONGEST_TEXT;
+        let most = match self.beside.file.is_some() {
+            true => LONGEST_BODY,
+            false => LONGEST_TEXT,
+        };
         let letters = self.text(cx).trim().chars().count();
         (letters > most).then_some((letters, most))
+    }
+
+    /// Why the file in the box can't go out.
+    pub(super) fn file_refused(&self, cx: &App) -> Option<Refusal> {
+        self.beside.file.as_ref()?;
+        let wrong = check(&self.content(cx)).into_iter();
+        let mut wrong = wrong.filter(|refusal| refusal.at.as_deref() == Some("file"));
+        wrong.find(|refusal| !refusal.warns)
     }
 
     pub(super) fn can_send(&self, cx: &App) -> bool {
