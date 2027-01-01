@@ -35,6 +35,12 @@ const UPLOAD_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// The most bytes of such a file that are in memory at once.
 const MOST_PART_BYTES: u64 = 64 * 1024;
 
+/// How long Meta has to give one file.
+const FILE_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+/// Where Meta's files lie.
+const FILE_HOSTS: [&str; 3] = [".fbsbx.com", ".facebook.com", ".whatsapp.net"];
+
 /// The most bytes one answer may have.
 const MOST_ANSWER_BYTES: usize = 32 * 1024 * 1024;
 
@@ -289,6 +295,46 @@ impl<'a> Meta<'a> {
         let said = self.answer(asked).await?;
         let id = said["id"].as_str().map(str::to_string);
         id.ok_or(MetaError::NoAnswer)
+    }
+
+    /// Fetches a file that came in, by Meta's id of it, and writes it down. Gives what kind
+    /// of file Meta says it is.
+    #[allow(dead_code)]
+    pub(super) async fn file(
+        &self,
+        id: &str,
+        into: &mut impl io::Write,
+        most: u64,
+    ) -> Result<Option<String>, MetaError> {
+        let about = self.ask(Method::GET, id, &Value::Null).await?;
+        let address = about["url"].as_str().and_then(|url| Url::parse(url).ok());
+        let address = address.filter(|url| self.is_metas(url));
+        let asked = self
+            .http
+            .get(address.ok_or(MetaError::NoAnswer)?)
+            .bearer_auth(&self.key.token)
+            .timeout(FILE_LIMIT);
+        let answer = asked.send().await;
+        let mut answer = answer
+            .and_then(Response::error_for_status)
+            .map_err(|_| MetaError::NoAnswer)?;
+        let mut left = most;
+        while let Some(part) = answer.chunk().await.map_err(|_| MetaError::NoAnswer)? {
+            left = left
+                .checked_sub(part.len() as u64)
+                .ok_or(MetaError::NoAnswer)?;
+            into.write_all(&part).map_err(|_| MetaError::NoAnswer)?;
+        }
+        Ok(about["mime_type"].as_str().map(str::to_string))
+    }
+
+    /// Whether the key may go to this address, which is where Meta says a file lies.
+    fn is_metas(&self, url: &Url) -> bool {
+        let same = url.scheme() == self.address.scheme()
+            && url.host_str() == self.address.host_str()
+            && url.port() == self.address.port();
+        let host = url.host_str().unwrap_or_default();
+        same || url.scheme() == "https" && FILE_HOSTS.iter().any(|own| host.ends_with(own))
     }
 
     /// Sends what is asked and reads what Meta says.
