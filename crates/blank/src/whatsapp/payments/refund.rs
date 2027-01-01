@@ -94,7 +94,7 @@ impl RefundAsked {
 
     fn wrong(&self, cx: &Context<Self>) -> Option<Refusal> {
         let typed = self.typed(cx).map_or(0.0, |typed| units(&typed));
-        wrong_refund(typed, &self.paid)
+        wrong_refund(typed, &self.paid, &self.paid)
     }
 
     fn refund(&mut self, cx: &mut Context<Self>) {

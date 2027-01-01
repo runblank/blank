@@ -133,7 +133,7 @@ library!(ChangeOrder, "change_order", Person, Change "payments", Sent);
 #[serde(deny_unknown_fields)]
 pub struct Refund {
     pub order: String,
-    /// In the whole unit of the currency. Missing: everything that was paid.
+    /// In the whole unit of the currency. Missing: everything that is left of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub amount: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

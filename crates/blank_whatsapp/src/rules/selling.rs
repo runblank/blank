@@ -192,19 +192,26 @@ pub fn pay_within(words: &str) -> Result<Option<i64>, Refusal> {
     }
 }
 
-/// What is wrong with the amount that is given back.
-pub fn wrong_refund(amount: f64, paid: &Money) -> Option<Refusal> {
+/// What is wrong with the amount that is given back, when only `left` of it is still there.
+pub fn wrong_refund(amount: f64, paid: &Money, left: &Money) -> Option<Refusal> {
     match Money::of(amount, &paid.currency) {
-        Some(sum) if sum.amount > paid.amount => Some(
-            Refusal::at(
-                "amount",
-                format!("They paid {paid}. You can't refund more than that."),
-            )
-            .next("a smaller amount"),
-        ),
+        Some(sum) if sum.amount > left.amount => Some(more_than_left(paid, left)),
         Some(sum) if sum.amount > 0 => None,
         _ => Some(Refusal::at("amount", "Enter an amount.")),
     }
+}
+
+/// Somebody wants to give back more than is there.
+pub fn more_than_left(paid: &Money, left: &Money) -> Refusal {
+    let there = match paid == left {
+        true => format!("They paid {paid}."),
+        false => format!("{left} is left."),
+    };
+    Refusal::at(
+        "amount",
+        format!("{there} You can't refund more than that."),
+    )
+    .next("a smaller amount")
 }
 
 impl OrderState {

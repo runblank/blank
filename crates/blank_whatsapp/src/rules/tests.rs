@@ -365,10 +365,15 @@ fn payments() {
     assert_eq!(selling::pay_within("no limit"), Ok(None));
     assert!(selling::pay_within("2 minutes").is_err());
     let paid = Money::of(13_450.0, "INR").unwrap();
-    assert_eq!(selling::wrong_refund(13_450.0, &paid), None);
+    assert_eq!(selling::wrong_refund(13_450.0, &paid, &paid), None);
     assert_eq!(
-        said(selling::wrong_refund(13_451.0, &paid)),
+        said(selling::wrong_refund(13_451.0, &paid, &paid)),
         ["amount: They paid ₹13,450. You can't refund more than that."]
+    );
+    let left = Money::of(12_850.0, "INR").unwrap();
+    assert_eq!(
+        said(selling::wrong_refund(13_450.0, &paid, &left)),
+        ["amount: ₹12,850 is left. You can't refund more than that."]
     );
 }
 

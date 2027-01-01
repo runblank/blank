@@ -1,16 +1,14 @@
-//! Gives money back. The payment company does it, and only once for each order: the payment
-//! says so before Meta is asked, and it stays said until Meta surely didn't do it.
+//! Gives money back. The payment company does it, in as many parts as somebody likes, and never
+//! more than was paid: the payment says so before Meta is asked, and it stays said until Meta
+//! surely didn't do it.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, OnceLock};
 
 use blank_db::{Database, WhatsAppBy, WhatsAppNumber, WhatsAppPayment, WhatsAppPaymentAccount};
 use blank_whatsapp::{
     BY_UPI, Money, Refund, RefundAtMeta, RefundSpeed, Refusal, Stands, payment_company,
     refusals::selling::{no_account, not_paid, refund_by_hand, refund_there, refunded},
-    rules::selling::wrong_refund,
+    rules::selling::{more_than_left, wrong_refund},
 };
 use serde_json::{Value, json};
 
@@ -42,20 +40,17 @@ pub(in crate::whatsapp) async fn refund(work: &Work, with: Refund, step: Step) -
     };
     let all = accounts(work).await?;
     let account = (all.iter()).find(|account| Some(&account.name) == payment.through.as_ref());
-    let paid = Money {
-        amount: payment.amount,
-        currency: payment.currency.clone(),
-    };
+    let (paid, left) = (paid(&payment), left(&payment));
     let amount = match with.amount {
         Some(amount) => Money::of(amount, &payment.currency),
-        None => Some(paid.clone()),
+        None => Some(left.clone()),
     };
     let refused = if payment.company.as_deref() == Some(BY_UPI) {
         Some(refund_by_hand())
     } else {
         let gone = || account.is_none().then(|| account_gone(&payment, &all));
         let refused = cant_refund(&payment).or_else(gone);
-        refused.or_else(|| wrong_refund(with.amount?, &paid))
+        refused.or_else(|| wrong_refund(with.amount?, &paid, &left))
     };
     let amount = amount.filter(|_| refused.is_none());
     let Some((amount, account)) = amount.zip(account) else {
@@ -111,14 +106,25 @@ pub(in crate::whatsapp) async fn refund(work: &Work, with: Refund, step: Step) -
     }
 }
 
+fn paid(payment: &WhatsAppPayment) -> Money {
+    Money {
+        amount: payment.amount,
+        currency: payment.currency.clone(),
+    }
+}
+
+/// What can still go back.
+fn left(payment: &WhatsAppPayment) -> Money {
+    Money {
+        amount: Refunds::left(payment),
+        currency: payment.currency.clone(),
+    }
+}
+
 /// Why nothing of it can go back now.
 fn cant_refund(payment: &WhatsAppPayment) -> Option<Refusal> {
-    let gone = Refunds::of(payment)
-        .iter()
-        .any(|refund| refund.state != RefundStands::Failed);
     match payment.state.as_str() {
-        _ if gone => Some(refunded()),
-        "refunded" => Some(refunded()),
+        "paid" | "refunded" if Refunds::left(payment) == 0 => Some(refunded()),
         "paid" => None,
         _ => Some(not_paid(&payment.order_number)),
     }
@@ -134,37 +140,51 @@ fn account_gone(payment: &WhatsAppPayment, all: &[WhatsAppPaymentAccount]) -> Re
     refund_there(called(all, name, company))
 }
 
-/// Writes down that it was asked for, as the person who asks. Only the first of two who ask at
-/// the same time comes through here.
+/// Writes down that it was asked for, as the person who asks. When two ask at the same time,
+/// the second gets what the first left.
 async fn begin(work: &Work, order: &str, asked: Refunded) -> Result<(), Vec<Refusal>> {
-    let first = Arc::new(AtomicBool::new(false));
+    let refused = Arc::new(OnceLock::new());
     let change = {
-        let first = first.clone();
+        let refused = refused.clone();
         move |payment: &mut WhatsAppPayment| {
-            first.store(is_first(payment, asked), Ordering::Relaxed);
+            if let Err(why) = note(payment, asked) {
+                refused.get_or_init(|| why);
+            }
         }
     };
     let changed = work
         .db
         .change_whatsapp_row(WhatsAppBy::Person, &[order], change);
     let payment = changed.await.map_err(broke)?.ok_or_else(not_allowed)?;
-    if !first.load(Ordering::Relaxed) {
-        return Err(vec![refunded()]);
+    if let Some(why) = refused.get() {
+        return Err(vec![why.clone()]);
     }
     super::changed(&work.shared, &payment.chat);
     Ok(())
 }
 
-/// Notes a refund on its payment, unless one is there already.
-fn is_first(payment: &mut WhatsAppPayment, asked: Refunded) -> bool {
-    if cant_refund(payment).is_some() {
-        return false;
+/// Notes a refund on its payment, or says why it can't go back.
+fn note(payment: &mut WhatsAppPayment, asked: Refunded) -> Result<(), Refusal> {
+    if let Some(why) = cant_refund(payment) {
+        return Err(why);
+    }
+    let mut refunds = Refunds::of(payment);
+    // Somebody who asks for the same once more, before Meta said whether it took it, means the
+    // same one.
+    let same = |known: &Refunded| {
+        known.is_on_its_way() && known.id.is_none() && known.amount == asked.amount
+    };
+    if refunds.iter().any(same) {
+        return Err(refunded());
+    }
+    let left = left(payment);
+    if asked.amount > left.amount {
+        return Err(more_than_left(&paid(payment), &left));
     }
     payment.ask_at = Some(asked.asked_at + LOOKS_AFTER);
-    let mut refunds = Refunds::of(payment);
     refunds.push(asked);
     Refunds::keep(payment, &refunds);
-    true
+    Ok(())
 }
 
 /// Keeps what Meta said about it. When it surely didn't do it, it is as if nobody had asked.
@@ -203,30 +223,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_refund_pressed_twice_goes_once() {
+    fn never_more_goes_back_than_was_paid() {
         let mut payment = WhatsAppPayment {
             state: "paid".to_string(),
             amount: 16_800,
+            currency: "INR".to_string(),
             ..WhatsAppPayment::default()
         };
-        let asked = |at: i64| Refunded {
-            amount: 6_800,
+        let asked = |amount: i64, at: i64| Refunded {
+            amount,
             state: RefundStands::OnItsWay,
             at,
             id: None,
             instant: false,
             asked_at: at,
         };
-        assert!(is_first(&mut payment, asked(100)));
-        assert!(!is_first(&mut payment, asked(100)));
-        assert!(!is_first(&mut payment, asked(105)));
-        assert_eq!(Refunds::of(&payment).len(), 1);
+        let why = |said: Result<(), Refusal>| said.map_err(|refusal| refusal.why);
+        assert_eq!(why(note(&mut payment, asked(6_800, 100))), Ok(()));
+        // Pressed twice.
+        let twice = why(note(&mut payment, asked(6_800, 105)));
+        assert_eq!(twice, Err("Done".to_string()));
+        // Somebody else wanted to give everything back at the same time.
+        let whole = why(note(&mut payment, asked(16_800, 105)));
+        let left = "₹100 is left. You can't refund more than that.";
+        assert_eq!(whole, Err(left.to_string()));
+        assert_eq!(why(note(&mut payment, asked(10_000, 110))), Ok(()));
+        let over = why(note(&mut payment, asked(1, 115)));
+        assert_eq!(over, Err("Done".to_string()));
+        assert_eq!(Refunds::of(&payment).len(), 2);
 
         // It can be tried again once it surely failed.
         let mut refunds = Refunds::of(&payment);
         refunds[0].state = RefundStands::Failed;
         Refunds::keep(&mut payment, &refunds);
-        assert!(is_first(&mut payment, asked(900)));
+        assert_eq!(why(note(&mut payment, asked(6_800, 900))), Ok(()));
         payment.state = "waiting".to_string();
         assert!(cant_refund(&payment).is_some());
     }

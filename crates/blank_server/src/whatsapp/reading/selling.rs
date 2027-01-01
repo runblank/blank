@@ -153,14 +153,13 @@ fn payment_now(payment: &WhatsAppPayment) -> PaymentNow {
 
 fn refunds_now(payment: &WhatsAppPayment) -> Vec<RefundNow> {
     let all = Refunds::of(payment);
-    let has_failed = |refund: &Refunded| refund.state == RefundStands::Failed;
     let tried_again = |failed: &Refunded| {
         let mut others = all.iter().filter(|other| *other != failed);
         others.any(|other| other.asked_at >= failed.at)
     };
     let shown = all
         .iter()
-        .filter(|refund| !(has_failed(refund) && tried_again(refund)));
+        .filter(|refund| !(refund.has_failed() && tried_again(refund)));
     let now = shown.map(|refund| RefundNow {
         amount: Money {
             amount: refund.amount,
@@ -173,7 +172,7 @@ fn refunds_now(payment: &WhatsAppPayment) -> Vec<RefundNow> {
         },
         instant: refund.instant,
         at: refund.at,
-        why: has_failed(refund).then(|| REFUND_FAILED.to_string()),
+        why: refund.has_failed().then(|| REFUND_FAILED.to_string()),
     });
     now.collect()
 }

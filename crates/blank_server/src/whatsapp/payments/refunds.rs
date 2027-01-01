@@ -42,6 +42,17 @@ impl Refunds {
             .collect()
     }
 
+    /// How much of what was paid didn't go back, and isn't on its way either.
+    pub(super) fn left(payment: &WhatsAppPayment) -> i64 {
+        let all = Refunds::of(payment);
+        let back = all.iter().filter(|refund| !refund.has_failed());
+        let back: i64 = back.map(|refund| refund.amount).sum();
+        match payment.state.as_str() {
+            "refunded" => 0,
+            _ => (payment.amount - back).max(0),
+        }
+    }
+
     /// Writes them, with how much went back in all.
     pub(super) fn keep(payment: &mut WhatsAppPayment, refunds: &[Refunded]) {
         let back = refunds.iter().filter(|refund| refund.is_refunded());
@@ -53,6 +64,10 @@ impl Refunds {
 }
 
 impl Refunded {
+    pub(in crate::whatsapp) fn has_failed(&self) -> bool {
+        self.state == RefundStands::Failed
+    }
+
     pub(super) fn is_refunded(&self) -> bool {
         self.state == RefundStands::Refunded
     }

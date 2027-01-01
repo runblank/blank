@@ -11,5 +11,5 @@
 - Payments in a chat are for India only, in rupees.
 - Products come from the owner's list. To change a price, change the row, and Blank tells Meta.
 - `Completed` and `Canceled` are final.
-- A refund is money. Use the amount the owner said, and never offer one to a customer yourself. An order can be refunded once, and not at all when it was paid to a UPI ID.
+- A refund is money. Use the amount the owner said, and never offer one to a customer yourself. An order can be refunded in parts, never more in all than was paid, and not at all when it was paid to a UPI ID.
 - Meta rejected a product: read `why` in `whatsapp.products`, put the row right, then `ask_product_review`.
