@@ -27,6 +27,7 @@ pub mod rules;
 mod selling;
 mod send;
 mod sent;
+mod shape;
 mod template;
 mod templates;
 
@@ -58,6 +59,7 @@ pub use selling::{
 };
 pub use send::MetaIds;
 pub use sent::{SentBooking, SentButton, SentCard, SentSpecial, SentTemplate};
+pub use shape::{Field, Shape};
 pub use template::{
     Category, CodeText, HighestPrice, OfferChanges, Template, TemplateButton, VariableKind,
 };

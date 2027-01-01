@@ -1,0 +1,241 @@
+//! What a function takes, read off its type: its fields, and what each may hold. An agent is told this, so it is written down nowhere else.
+
+use std::fmt;
+
+use serde::{
+    Deserializer,
+    de::{
+        self, DeserializeOwned, DeserializeSeed, IntoDeserializer, MapAccess, SeqAccess, Visitor,
+    },
+    forward_to_deserialize_any,
+};
+
+/// What may stand in one place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Text,
+    Number,
+    YesNo,
+    /// One of these words.
+    OneOf(&'static [&'static str]),
+    List(Box<Shape>),
+    Fields(Vec<Field>),
+    /// Names of the caller's own, such as the variables of a template, or anything at all.
+    Free,
+}
+
+/// One field of a function, or of something in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub name: &'static str,
+    pub shape: Shape,
+}
+
+impl Shape {
+    /// The shape of a type.
+    pub fn of<T: DeserializeOwned>() -> Shape {
+        let mut found = Shape::Free;
+        // A type that can't be made out of nothing has still said what it asks for.
+        let _ = T::deserialize(Look { found: &mut found });
+        found
+    }
+
+    /// The fields here, also those of each thing in a list.
+    pub fn fields(&self) -> &[Field] {
+        match self {
+            Shape::Fields(fields) => fields,
+            Shape::List(inner) => inner.fields(),
+            _ => &[],
+        }
+    }
+}
+
+/// A type could not be made out of nothing.
+#[derive(Debug)]
+struct Unread(String);
+
+impl fmt::Display for Unread {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unread {}
+
+impl de::Error for Unread {
+    fn custom<T: fmt::Display>(why: T) -> Unread {
+        Unread(why.to_string())
+    }
+}
+
+/// Gives a type whatever it asks for, and writes down what that was.
+struct Look<'a> {
+    found: &'a mut Shape,
+}
+
+impl Look<'_> {
+    /// A list with so many things in it.
+    fn list<'de, V: Visitor<'de>>(self, many: usize, visitor: V) -> Result<V::Value, Unread> {
+        let mut inner = Shape::Free;
+        let value = visitor.visit_seq(Things {
+            left: many,
+            found: &mut inner,
+        });
+        *self.found = Shape::List(Box::new(inner));
+        value
+    }
+}
+
+/// All numbers are one shape.
+macro_rules! numbers {
+    ($($name:ident)*) => {$(
+        fn $name<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Unread> {
+            *self.found = Shape::Number;
+            visitor.visit_u64(0)
+        }
+    )*};
+}
+
+impl<'de> Deserializer<'de> for Look<'_> {
+    type Error = Unread;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Unread> {
+        visitor.visit_str("")
+    }
+
+    fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Unread> {
+        *self.found = Shape::Text;
+        visitor.visit_str("")
+    }
+
+    fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Unread> {
+        self.deserialize_str(visitor)
+    }
+
+    fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Unread> {
+        *self.found = Shape::YesNo;
+        visitor.visit_bool(false)
+    }
+
+    numbers! {
+        deserialize_u8 deserialize_u16 deserialize_u32 deserialize_u64
+        deserialize_i8 deserialize_i16 deserialize_i32 deserialize_i64
+        deserialize_f32 deserialize_f64
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Unread> {
+        visitor.visit_some(self)
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Unread> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Unread> {
+        self.list(1, visitor)
+    }
+
+    fn deserialize_tuple<V: Visitor<'de>>(
+        self,
+        many: usize,
+        visitor: V,
+    ) -> Result<V::Value, Unread> {
+        self.list(many, visitor)
+    }
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        names: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Unread> {
+        let mut fields = Vec::new();
+        let value = visitor.visit_map(Fields {
+            names: names.iter(),
+            fields: &mut fields,
+        });
+        *self.found = Shape::Fields(fields);
+        value
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        words: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Unread> {
+        *self.found = Shape::OneOf(words);
+        let first = words.first().copied().unwrap_or_default();
+        visitor.visit_enum(first.into_deserializer())
+    }
+
+    /// Names of the caller's own: there are none to go into.
+    fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Unread> {
+        visitor.visit_map(de::value::MapDeserializer::new(std::iter::empty::<(
+            &str,
+            &str,
+        )>()))
+    }
+
+    forward_to_deserialize_any! {
+        i128 u128 char bytes byte_buf unit unit_struct tuple_struct identifier ignored_any
+    }
+}
+
+/// The things in a list, all of one shape.
+struct Things<'a> {
+    left: usize,
+    found: &'a mut Shape,
+}
+
+impl<'de> SeqAccess<'de> for Things<'_> {
+    type Error = Unread;
+
+    fn next_element_seed<S: DeserializeSeed<'de>>(
+        &mut self,
+        seed: S,
+    ) -> Result<Option<S::Value>, Unread> {
+        let Some(left) = self.left.checked_sub(1) else {
+            return Ok(None);
+        };
+        self.left = left;
+        seed.deserialize(Look { found: self.found }).map(Some)
+    }
+}
+
+/// The fields of a type, one after the other.
+struct Fields<'a> {
+    names: std::slice::Iter<'static, &'static str>,
+    fields: &'a mut Vec<Field>,
+}
+
+impl<'de> MapAccess<'de> for Fields<'_> {
+    type Error = Unread;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Unread> {
+        let Some(name) = self.names.next() else {
+            return Ok(None);
+        };
+        self.fields.push(Field {
+            name,
+            shape: Shape::Free,
+        });
+        seed.deserialize(name.into_deserializer()).map(Some)
+    }
+
+    fn next_value_seed<S: DeserializeSeed<'de>>(&mut self, seed: S) -> Result<S::Value, Unread> {
+        let Some(field) = self.fields.last_mut() else {
+            return Err(de::Error::custom("a value without a name"));
+        };
+        seed.deserialize(Look {
+            found: &mut field.shape,
+        })
+    }
+}
