@@ -99,7 +99,8 @@ impl ValueFields {
         cx.notify();
     }
 
-    /// Starts again with these slots and their samples, for another template.
+    /// Starts again with these slots and their samples: for another template, and after the
+    /// variables of this one got other names.
     pub fn start(&mut self, slots: Vec<ValueSlot>, window: &mut Window, cx: &mut Context<Self>) {
         self.fields.clear();
         self.kept.clear();
