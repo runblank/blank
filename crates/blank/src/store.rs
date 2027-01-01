@@ -34,6 +34,7 @@ use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
 use rand::{RngExt, distr::Alphanumeric};
 
 use blank_core::Page;
+use blank_protocol::whatsapp::WhatsAppNews;
 use blank_protocol::{PageRef, Pages};
 use blank_theme::ActiveTheme;
 
@@ -84,6 +85,8 @@ pub enum StoreEvent {
         /// The id the window knows the request by.
         request: String,
     },
+    /// Something in WhatsApp changed. Says which parts to read again.
+    WhatsApp(WhatsAppNews),
     /// This many Cloud changes were put into Downloads when Cloud was left.
     FilesInDownloads { count: usize },
     /// Opening a copy of a business in place of the workspace ended, or why it did not.
@@ -262,6 +265,8 @@ pub struct Store {
     admin: bool,
     /// How the person's mailbox stands, as the server last said.
     pub(crate) mail_state: crate::store_mail::MailState,
+    /// What the store holds of WhatsApp.
+    pub(crate) whatsapp_state: crate::store_whatsapp::WhatsAppState,
     /// How signing in to Blank stands, as the server last said. Missing reads as not asked.
     pub(crate) account: AccountStanding,
     /// The attempt to sign in that is under way.
@@ -968,6 +973,7 @@ impl Store {
         self.ai_allowed = true;
         self.admin = true;
         self.mail_state.clear();
+        self.whatsapp_state.clear();
         self.lists.clear();
         self.pages.clear();
         self.today.clear();
@@ -1250,6 +1256,7 @@ impl Store {
             ai_allowed: true,
             admin: true,
             mail_state: crate::store_mail::MailState::default(),
+            whatsapp_state: crate::store_whatsapp::WhatsAppState::default(),
             account: AccountStanding::NotAsked,
             sign_in_attempt: None,
             sign_in_problem: None,
@@ -1488,7 +1495,7 @@ impl Store {
             }
             Notice::Picture(asked) => self.draw_picture(*asked, cx),
             Notice::Mail(mailbox) => self.mail_changed(*mailbox, cx),
-            Notice::WhatsApp(_) => {}
+            Notice::WhatsApp(news) => self.whatsapp_changed(news, cx),
         }
     }
 
@@ -1562,6 +1569,7 @@ impl Store {
         self.ai_allowed = true;
         self.admin = true;
         self.mail_state.clear();
+        self.whatsapp_state.clear();
         let was_signing_in = self.sign_in_attempt.is_some();
         self.give_up_sign_in();
         if was_signing_in {
@@ -1640,6 +1648,7 @@ impl Store {
             return;
         };
         self.read_mail(cx);
+        self.read_whatsapp(cx);
         // All three are asked at once, and the server works on them side by side.
         let lists = link.call::<call::Lists>(Nothing {});
         let today = link.call::<call::Today>(Nothing {});
@@ -3388,6 +3397,7 @@ impl Store {
         self.signing_out = None;
         self.account = AccountStanding::NotAsked;
         self.mail_state.clear();
+        self.whatsapp_state.clear();
         self.following.clear();
         self.changing_setup = None;
         self.conversation = None;
