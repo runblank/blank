@@ -52,9 +52,14 @@ impl OrderMenu {
     }
 
     /// Takes how the order stands now.
-    pub fn set_now(&mut self, now: &OrderNow) {
-        if self.now != *now {
-            self.now = now.clone();
+    pub fn set_now(&mut self, now: &OrderNow, cx: &mut Context<Self>) {
+        if self.now == *now {
+            return;
+        }
+        self.now = now.clone();
+        if let Some((asked, _)) = &self.refund {
+            let left = now.left(&self.paid);
+            asked.update(cx, |asked, cx| asked.set_left(left, cx));
         }
     }
 
@@ -83,7 +88,7 @@ impl OrderMenu {
             });
             (menu, taken)
         });
-        let (menu, lines) = (menu.clone(), self.now.menu());
+        let (menu, lines) = (menu.clone(), self.now.menu(&self.paid));
         menu.update(cx, |menu, cx| menu.toggle(lines, click, window, cx));
         cx.notify();
     }
@@ -100,8 +105,8 @@ impl OrderMenu {
     }
 
     fn ask_refund(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paid = self.paid.clone();
-        let asked = cx.new(|cx| RefundAsked::new(paid, window, cx));
+        let (paid, left) = (self.paid.clone(), self.now.left(&self.paid));
+        let asked = cx.new(|cx| RefundAsked::new(paid, left, window, cx));
         window.focus(&asked.focus_handle(cx), cx);
         let heard = cx.subscribe(&asked, |this, _, event, cx| match event {
             RefundEvent::Refund(amount, speed) => {

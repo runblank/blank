@@ -34,6 +34,8 @@ pub enum RefundEvent {
 /// The question how much of a payment goes back.
 pub struct RefundAsked {
     paid: Money,
+    /// What of it can still go back.
+    left: Money,
     amount: Entity<FormText>,
     speed: Entity<Segmented>,
     chosen: RefundSpeed,
@@ -47,12 +49,12 @@ pub struct RefundAsked {
 impl EventEmitter<RefundEvent> for RefundAsked {}
 
 impl RefundAsked {
-    pub fn new(paid: Money, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(paid: Money, left: Money, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let amount = cx.new(|cx| {
             let field =
                 FormText::with_input(window, cx, |input| input.with_max_length(LONGEST_AMOUNT));
             let mut field = field.starts_with(sign(&paid.currency));
-            field.set_text(&in_field(&paid), cx);
+            field.set_text(&in_field(&left), cx);
             field
         });
         let speed = cx.new(|cx| {
@@ -64,9 +66,7 @@ impl RefundAsked {
             cx.subscribe(&amount, |this, _, event, cx| {
                 if *event == FormFieldEvent::Changed {
                     this.refused = None;
-                    let bad = this.wrong(cx).is_some();
-                    this.amount.update(cx, |field, cx| field.set_bad(bad, cx));
-                    cx.notify();
+                    this.look(cx);
                 }
             }),
             cx.subscribe(&speed, |this, _, event, cx| {
@@ -78,6 +78,7 @@ impl RefundAsked {
         ];
         Self {
             paid,
+            left,
             amount,
             speed,
             chosen: RefundSpeed::default(),
@@ -92,9 +93,24 @@ impl RefundAsked {
         Money::read(self.amount.read(cx).text(cx), &self.paid.currency)
     }
 
+    /// What is wrong with it. Nothing is while it is being given back.
     fn wrong(&self, cx: &Context<Self>) -> Option<Refusal> {
         let typed = self.typed(cx).map_or(0.0, |typed| units(&typed));
-        wrong_refund(typed, &self.paid, &self.paid)
+        let wrong = || wrong_refund(typed, &self.paid, &self.left);
+        (!self.waits).then(wrong).flatten()
+    }
+
+    /// Marks the field when what is typed there is wrong.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let bad = self.wrong(cx).is_some();
+        self.amount.update(cx, |field, cx| field.set_bad(bad, cx));
+        cx.notify();
+    }
+
+    /// Takes how much can still go back, now that somebody else gave back a part.
+    pub(super) fn set_left(&mut self, left: Money, cx: &mut Context<Self>) {
+        self.left = left;
+        self.look(cx);
     }
 
     fn refund(&mut self, cx: &mut Context<Self>) {
@@ -113,7 +129,7 @@ impl RefundAsked {
     pub(super) fn refuse(&mut self, why: SharedString, cx: &mut Context<Self>) {
         self.waits = false;
         self.refused = Some(why);
-        cx.notify();
+        self.look(cx);
     }
 }
 

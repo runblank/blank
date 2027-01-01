@@ -483,7 +483,7 @@ impl ChatView {
             });
             (menu, heard)
         });
-        menu.update(cx, |menu, _| menu.set_now(&now));
+        menu.update(cx, |menu, cx| menu.set_now(&now, cx));
         let menu = menu.clone().into();
         Some(OrderHere { now, menu })
     }
