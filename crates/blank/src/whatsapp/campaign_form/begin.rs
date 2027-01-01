@@ -20,6 +20,7 @@ use super::{
     by_meta::{first_begin, written_by},
     chosen::{Chosen, Narrowed, Ticks},
     columns::Columns,
+    merge::merge,
     send::not_sent,
     when::GoesOut,
     written::Written,
@@ -316,7 +317,7 @@ impl CampaignForm {
             if let Some(store) = self.frame.store().cloned() {
                 self.refused = not_sent(&store, &written.name, cx);
             }
-            self.draft.is_kept(written.save(None));
+            self.draft.is_kept(written.save(None), written.clone());
         }
         let submitted = is.filter(|is| {
             let by_meta = written.meta_chooses.is_some();
@@ -327,6 +328,60 @@ impl CampaignForm {
         self.goes_out = goes_out;
         self.begun = written.clone();
         self.written = written;
+        self.read_reach(cx);
+        cx.notify();
+    }
+
+    /// Campaigns changed in the workspace: takes over what somebody else changed in this one.
+    pub(super) fn read_again(&mut self, cx: &mut Context<Self>) {
+        let store = self.frame.store().cloned();
+        let Some((store, name)) = store.zip(self.draft.name.clone()) else {
+            return;
+        };
+        let kept = self.draft.kept.clone();
+        self.beginning = Some(cx.spawn(async move |this, cx| {
+            let found = Begun::read(&store, CampaignStart::Edit(name), cx).await;
+            this.update(cx, |this, cx| {
+                this.beginning = None;
+                // Once it is kept again there is news of that too.
+                let busy = this.finishing.is_some() || this.draft.is_busy();
+                if let Ok(Some(found)) = found
+                    && !busy
+                    && this.draft.kept == kept
+                {
+                    this.take_over(found, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// The workspace says this now. What was changed here since then stays.
+    fn take_over(&mut self, found: Begun, cx: &mut Context<Self>) {
+        let Some(known) = self
+            .draft
+            .known
+            .clone()
+            .filter(|known| *known != found.written)
+        else {
+            return;
+        };
+        let begins = |written: &Written| Some(written.meta_chooses.as_ref()?.starts.clone());
+        let before = self.written.clone();
+        merge(&mut self.written, &known, &found.written);
+        if begins(&self.written) != begins(&before) || self.written.at != before.at {
+            self.goes_out = found.goes_out;
+        }
+        let budget = |written: &Written| Some(written.meta_chooses.as_ref()?.budget);
+        if budget(&self.written) != budget(&before) {
+            self.by_meta.budget = None;
+        }
+        if self.written.highest_price != before.highest_price {
+            self.by_meta.price = None;
+        }
+        self.draft.kept = Some(found.written.save(None));
+        self.draft.known = Some(found.written);
+        self.refused.clear();
         self.read_reach(cx);
         cx.notify();
     }

@@ -8,6 +8,7 @@ mod cards;
 pub mod chosen;
 pub mod columns;
 mod keep;
+mod merge;
 mod meta_chooses;
 pub mod meta_fields;
 pub mod meta_reads;
@@ -58,7 +59,7 @@ pub struct CampaignForm {
     written: Written,
     /// What stood in the form before anybody changed something.
     begun: Written,
-    /// What it begins with is being read.
+    /// What it begins with is being read, or what somebody else changed since.
     beginning: Option<Task<()>>,
     goes_out: GoesOut,
     /// The campaign is scheduled, and stays so until one of the buttons is clicked.
@@ -233,6 +234,9 @@ impl PlaceView for CampaignForm {
         let counts = [Part::Chats, Part::Campaigns, Part::Templates];
         if news.parts.iter().any(|part| counts.contains(part)) {
             self.read_reach_again(cx);
+        }
+        if news.parts.contains(&Part::Campaigns) {
+            self.read_again(cx);
         }
         if news.parts.contains(&Part::Offers) {
             self.read_offers_again(cx);

@@ -11,6 +11,7 @@ use gpui::{AnyElement, App, AsyncApp, Context, Entity, Global, Point, prelude::*
 use super::{
     CampaignForm,
     keep::{NO_NAME, is_about_name, save_numbered},
+    written::Written,
 };
 use crate::{
     cloud_file::now_secs,
@@ -157,7 +158,7 @@ impl CampaignForm {
         };
         let store = store.clone();
         self.refused.clear();
-        let written = self.written.save(None);
+        let (form, written) = (self.written.clone(), self.written.save(None));
         // Meta gets the changes of a campaign that it has already.
         let scheduled = self.scheduled && self.by_meta.submitted.is_none();
         let start = (send && self.begins_anew()).then(|| self.goes_out.written());
@@ -187,7 +188,7 @@ impl CampaignForm {
             });
             this.update(cx, |this, cx| {
                 this.finishing = None;
-                this.finished(written, came, cx);
+                this.finished(form, written, came, cx);
                 if this.done {
                     this.frame.open(goes_to, cx);
                     if let Some(beside) = beside {
@@ -200,7 +201,13 @@ impl CampaignForm {
         cx.notify();
     }
 
-    fn finished(&mut self, written: SaveCampaign, came: Finished, cx: &mut Context<Self>) {
+    fn finished(
+        &mut self,
+        form: Written,
+        written: SaveCampaign,
+        came: Finished,
+        cx: &mut Context<Self>,
+    ) {
         let Finished {
             moved,
             saved,
@@ -208,7 +215,7 @@ impl CampaignForm {
         } = came;
         self.scheduled = self.scheduled && !moved;
         match saved {
-            Some(saved) => self.draft.is_kept(saved),
+            Some(saved) => self.draft.is_kept(saved, form),
             None => self.draft.is_refused(written, refused.clone()),
         }
         self.done = refused.is_empty();

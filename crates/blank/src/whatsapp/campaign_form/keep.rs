@@ -5,7 +5,7 @@ use std::time::Duration;
 use blank_whatsapp::{Refusal, SaveCampaign};
 use gpui::{App, AsyncApp, Context, Entity, Task};
 
-use super::CampaignForm;
+use super::{CampaignForm, written::Written};
 use crate::{store::Store, whatsapp::write::send::run};
 
 /// How long after the last change a draft is kept.
@@ -48,7 +48,9 @@ pub struct Draft {
     /// What it is called there. `None` while it isn't there.
     pub name: Option<String>,
     /// What is there.
-    kept: Option<SaveCampaign>,
+    pub kept: Option<SaveCampaign>,
+    /// The same as the form shows it.
+    pub known: Option<Written>,
     /// The wait before it is kept.
     pause: Option<Task<()>>,
     /// Gives the name it has there, once it was kept.
@@ -62,9 +64,14 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// The workspace has it as `written`, under the name that is in it.
-    pub fn is_kept(&mut self, written: SaveCampaign) {
+    /// The workspace has it as `written`, under the name that is in it. It is what stood in
+    /// the `form`.
+    pub fn is_kept(&mut self, written: SaveCampaign, form: Written) {
         self.name = Some(written.name.clone());
+        self.known = Some(Written {
+            name: written.name.clone(),
+            ..form
+        });
         self.kept = Some(written);
         self.refused = None;
         self.failed = false;
@@ -74,6 +81,11 @@ impl Draft {
     pub fn is_refused(&mut self, written: SaveCampaign, why: Vec<Refusal>) {
         self.refused = Some((written, why));
         self.failed = false;
+    }
+
+    /// Whether it is being kept right now.
+    pub fn is_busy(&self) -> bool {
+        self.keeping.is_some()
     }
 
     /// Keeps nothing more by itself. Gives what is being kept right now.
@@ -145,6 +157,7 @@ impl CampaignForm {
             was: self.draft.name.clone(),
             ..written.clone()
         };
+        let form = self.written.clone();
         let asked = store.read(cx).whatsapp_do::<SaveCampaign>(&save, cx);
         self.draft.keeping = Some(cx.spawn(async move |this, cx| {
             let done = match asked {
@@ -156,7 +169,7 @@ impl CampaignForm {
             this.update(cx, |this, cx| {
                 this.draft.keeping = None;
                 match done {
-                    Some(done) if done.gave.is_some() => this.draft.is_kept(written),
+                    Some(done) if done.gave.is_some() => this.draft.is_kept(written, form),
                     // What is wrong with a field can only be put right there.
                     Some(done) if done.refused.iter().any(|why| why.at.is_some()) => {
                         this.draft.is_refused(written, done.refused);
