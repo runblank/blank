@@ -16,7 +16,7 @@ pub struct SaveLink {
     /// Filled in for whoever opens the chat.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub first_message: String,
-    /// From a form: the name it had before, when that changes.
+    /// From a form: the name of the one that is changed. Missing when a new one is made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
 }
@@ -29,7 +29,8 @@ pub enum LinkOpens {
     Call,
 }
 
-/// The link's address, and where its QR code lies as a PNG and as an SVG file.
+/// The link's address, and where its QR code lies in the workspace's files folder as a PNG and
+/// as an SVG file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedLink {
     pub address: String,
@@ -74,7 +75,7 @@ pub struct SaveAdGreeting {
     pub questions: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub first_message: String,
-    /// From a form: the name it had before, when that changes.
+    /// From a form: the name of the one that is changed. Missing when a new one is made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
 }
@@ -102,7 +103,7 @@ pub struct SaveSignupLink {
     /// From a form: the business's website.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub website: String,
-    /// From a form: the name it had before, when that changes.
+    /// From a form: the name of the one that is changed. Missing when a new one is made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
 }
