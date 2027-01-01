@@ -77,6 +77,11 @@ pub(super) fn soft() -> Hsla {
     rgb(0x667781).into()
 }
 
+/// The words and icons of a button under a message.
+pub(super) fn button() -> Hsla {
+    rgb(0x1080bb).into()
+}
+
 /// A link in a message.
 pub(super) fn link() -> Hsla {
     rgb(0x0b82b4).into()

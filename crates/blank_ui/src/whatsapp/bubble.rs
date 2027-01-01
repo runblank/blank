@@ -1,8 +1,8 @@
 use gpui::{AnyElement, BoxShadow, Div, FontWeight, IntoElement, div, prelude::*, px, svg};
 
-use super::{Formatted, Zoom, colors};
+use super::{Formatted, Zoom, colors, phone::icon};
 
-/// The width of a message that fills the chat.
+/// The width of a message with a picture or with buttons.
 const WIDE: f32 = 232.0;
 
 /// The weight of bold words in a message.
@@ -11,34 +11,90 @@ const BOLD: FontWeight = FontWeight(650.0);
 /// The small corner that points from a message to who wrote it.
 const TAIL: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="10" viewBox="0 0 8 10"><path d="M0 0H8V10Z"/></svg>"#;
 
-/// One message as it came in: its parts from top to bottom, and the time.
+/// One message as it came in: its parts from top to bottom, the time, and the buttons.
 pub(super) struct Bubble {
     zoom: Zoom,
+    wide: bool,
+    /// The last part is a title, so the words stand close under it.
+    titled: bool,
     parts: Vec<AnyElement>,
+    buttons: Vec<AnyElement>,
 }
 
 impl Bubble {
     pub(super) fn new(zoom: Zoom) -> Self {
         Self {
             zoom,
+            wide: false,
+            titled: false,
             parts: Vec::new(),
+            buttons: Vec::new(),
         }
+    }
+
+    /// As wide as a message with a picture, however short its words are.
+    pub(super) fn wide(mut self) -> Self {
+        self.wide = true;
+        self
     }
 
     /// A part under the ones it already has.
     pub(super) fn part(mut self, part: impl IntoElement) -> Self {
         self.parts.push(part.into_any_element());
+        self.titled = false;
         self
+    }
+
+    /// A button under the message. It makes the message wide.
+    pub(super) fn button(mut self, button: impl IntoElement) -> Self {
+        self.buttons.push(button.into_any_element());
+        self.wide()
     }
 
     /// The words of a message, with an empty line where there are none yet.
     pub(super) fn text(self, text: &Formatted) -> Self {
         let zoom = self.zoom;
+        let above = if self.titled { 3.0 } else { 7.0 };
         self.part(
             div()
-                .pt(zoom.px(7.0))
+                .pt(zoom.px(above))
                 .child(words(text, zoom))
                 .child(unbroken(text, zoom)),
+        )
+    }
+
+    /// The title above the words, when there is one.
+    pub(super) fn title(self, text: &str) -> Self {
+        if text.is_empty() {
+            return self;
+        }
+        let zoom = self.zoom;
+        let mut bubble = self.part(
+            div()
+                .pt(zoom.px(7.0))
+                .px(zoom.px(9.0))
+                .text_size(zoom.px(14.0))
+                .font_weight(BOLD)
+                .child(text.to_owned()),
+        );
+        bubble.titled = true;
+        bubble
+    }
+
+    /// The small line under the words, when there is one.
+    pub(super) fn footer(self, text: &str) -> Self {
+        if text.is_empty() {
+            return self;
+        }
+        let zoom = self.zoom;
+        self.part(
+            div()
+                .pt(zoom.px(3.0))
+                .px(zoom.px(9.0))
+                .text_size(zoom.px(12.0))
+                .line_height(zoom.px(16.0))
+                .text_color(colors::soft())
+                .child(text.to_owned()),
         )
     }
 
@@ -52,6 +108,7 @@ impl Bubble {
             .ml(zoom.px(6.0))
             .min_w(zoom.px(120.0))
             .max_w(zoom.px(WIDE))
+            .when(self.wide, |bubble| bubble.w(zoom.px(WIDE)))
             .rounded_tr(zoom.px(9.0))
             .rounded_b(zoom.px(9.0))
             .bg(colors::paper())
@@ -72,6 +129,7 @@ impl Bubble {
             )
             .children(self.parts)
             .child(time(zoom))
+            .children(self.buttons)
             .into_any_element()
     }
 }
@@ -94,6 +152,27 @@ fn unbroken(text: &Formatted, zoom: Zoom) -> Div {
         .overflow_hidden()
         .whitespace_nowrap()
         .child(words(text, zoom))
+}
+
+/// A button under a message: an icon, when it has one, and its words.
+pub(super) fn button(drawing: Option<&[u8]>, words: &str, zoom: Zoom) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(zoom.px(7.0))
+        .h(zoom.px(38.0))
+        .border_t(zoom.px(1.0))
+        .border_color(colors::line())
+        .text_color(colors::button())
+        .font_weight(FontWeight(550.0))
+        .children(drawing.map(|drawing| icon(drawing, 15.0, colors::button(), zoom)))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(if words.is_empty() { "Button" } else { words }.to_owned()),
+        )
 }
 
 /// When the message came.
