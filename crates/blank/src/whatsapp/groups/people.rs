@@ -44,6 +44,11 @@ impl GroupInfo {
         self.run::<ChangeMembers>(spot, &change, |_, _| {}, cx);
     }
 
+    /// Takes somebody out of the group, once that was asked.
+    pub(super) fn remove(&mut self, member: &str, cx: &mut Context<Self>) {
+        self.change(member, MemberAction::Remove, cx);
+    }
+
     /// Who wants to join, the longest waiting first. Missing while nobody does.
     pub(super) fn requests(&self, group: &Group, cx: &mut Context<Self>) -> Option<Div> {
         if group.asked.is_empty() {
@@ -107,15 +112,26 @@ impl GroupInfo {
             )
     }
 
-    /// Who is in the group.
-    pub(super) fn people(&self, group: &Group, cx: &mut Context<Self>) -> Div {
+    /// Who is in the group. `open` says whether anybody can still be taken out.
+    pub(super) fn people(&self, group: &Group, open: bool, cx: &mut Context<Self>) -> Div {
         let many = format!("{} of {MOST_PEOPLE}", count(group.members.len() as u64));
         let rows = group.members.iter().map(|member| {
-            div()
+            let spot = Spot::Member(member.id.clone());
+            let refused = self.why_not(&spot, cx);
+            let refused = refused.or_else(|| member.why.clone().map(|words| why(words, cx)));
+            let busy = member.waits || self.doing.is_some();
+            let remove = open.then(|| self.remove_button(member, busy, cx));
+            let row = div()
                 .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(person(member, cx))
+                .children(remove);
+            div()
                 .flex_none()
                 .py(px(5.0))
-                .child(person(member, cx))
+                .child(row)
+                .children(refused.filter(|_| open))
         });
         let rows: Vec<Div> = rows.collect();
         let nobody = rows.is_empty().then(|| {
@@ -127,5 +143,35 @@ impl GroupInfo {
             .child(heading("People", Some(many), cx))
             .children(rows)
             .children(nobody)
+    }
+
+    fn remove_button(&self, member: &Member, busy: bool, cx: &mut Context<Self>) -> Div {
+        let spot = Spot::Member(member.id.clone());
+        let name = match member.person.is_empty() {
+            true => member.phone.as_deref().map(written_phone),
+            false => Some(member.person.clone()),
+        };
+        let words = format!(
+            "{} can't use the link to join again.",
+            name.unwrap_or_default()
+        );
+        let question = self.question(&spot);
+        let button = Button::new(
+            SharedString::from(format!("remove-{}", member.id)),
+            "Remove",
+        )
+        .quiet()
+        .soft()
+        .low(24.0)
+        .disabled(busy)
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.ask(spot.clone(), words.clone(), "Remove", window, cx);
+        }));
+        div()
+            .relative()
+            .flex_none()
+            .mr(px(-9.0))
+            .child(button)
+            .children(question)
     }
 }

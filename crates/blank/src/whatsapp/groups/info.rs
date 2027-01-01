@@ -127,7 +127,8 @@ impl GroupInfo {
                 };
                 self.run::<SendGroupLink>(Spot::NewLink, &link, |_, _| {}, cx);
             }
-            Some(Spot::Member(_)) | None => {}
+            Some(Spot::Member(member)) => self.remove(&member, cx),
+            None => {}
         }
     }
 
@@ -228,6 +229,6 @@ impl Render for GroupInfo {
             .child(self.top(&group, open, cx))
             .children(open.then(|| self.link(&group, cx)))
             .children(open.then(|| self.requests(&group, cx)).flatten())
-            .child(self.people(&group, cx))
+            .child(self.people(&group, open, cx))
     }
 }
