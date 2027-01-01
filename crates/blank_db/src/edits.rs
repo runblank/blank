@@ -609,6 +609,16 @@ pub(crate) async fn apply_hand_changes_locked(
     db: &Database,
     changes: Vec<Json>,
 ) -> anyhow::Result<HandChanged> {
+    apply_hand_changes_with(db, changes, async |_, _| Ok(())).await
+}
+
+/// Like [`apply_hand_changes_locked`], and `after` writes something more that is kept or
+/// dropped together with the rows. It gets the list that undoes them, the last change first.
+pub(crate) async fn apply_hand_changes_with(
+    db: &Database,
+    changes: Vec<Json>,
+    after: impl AsyncFnOnce(&mut PgConnection, &Json) -> anyhow::Result<()>,
+) -> anyhow::Result<HandChanged> {
     let count = i32::try_from(changes.len()).unwrap_or(i32::MAX);
     let changes_json = Json::Array(changes).to_string();
     let (id, token): (i64, String) = sqlx::query_as(
@@ -641,6 +651,8 @@ pub(crate) async fn apply_hand_changes_locked(
                 .await;
         match tried {
             Ok(undo) => {
+                let made = serde_json::from_str(&undo).context("read what undoes the change")?;
+                after(&mut tx, &made).await?;
                 let kept =
                     sqlx::query("SELECT blank.hand_change_kept($1, $2::uuid, $3::jsonb, $4)")
                         .bind(id)
@@ -1377,7 +1389,10 @@ async fn check_row_ref(conn: &mut PgConnection, raw: RowRef) -> anyhow::Result<O
 
 /// Every column of a table's primary key, in key order. Empty when the table is not
 /// there or has no primary key.
-async fn table_key_columns(conn: &mut PgConnection, table: &str) -> anyhow::Result<Vec<String>> {
+pub(crate) async fn table_key_columns(
+    conn: &mut PgConnection,
+    table: &str,
+) -> anyhow::Result<Vec<String>> {
     sqlx::query_scalar(
         "SELECT a.attname::text \
            FROM pg_class c \
