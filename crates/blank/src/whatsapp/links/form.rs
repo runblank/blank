@@ -30,12 +30,17 @@ pub struct Progress {
 
 impl Progress {
     /// What was refused and belongs to no field of the form.
-    fn stands_alone<F: Form>(&self, form: &F, cx: &App) -> Option<&Refusal> {
+    pub fn stands_alone<F: Form>(&self, form: &F, cx: &App) -> Option<&Refusal> {
         let has_field = |one: &&Refusal| {
             let at = one.at.as_deref();
             at.and_then(|at| form.field(at, cx)).is_some()
         };
         self.refused.iter().find(|one| !has_field(one))
+    }
+
+    /// Whether it is being saved right now.
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
     }
 }
 
