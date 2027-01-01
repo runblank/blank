@@ -48,7 +48,7 @@ pub(crate) struct Page {
 pub(crate) enum Came {
     /// Nobody has finished yet.
     Waiting,
-    /// Somebody closed Meta's window or said no, or Meta did.
+    /// Somebody signed in, and Meta gave no key for it.
     Failed,
     /// The key of the business for its account at Meta.
     Key { account: String, token: String },

@@ -27,8 +27,11 @@ const ASK_EVERY: Duration = Duration::from_secs(2);
 /// How long the end of a try is kept for the window that asks about it.
 const KEPT: Duration = Duration::from_secs(10 * 60);
 
-/// What a person reads when a number couldn't be connected.
+/// What a person reads when nobody finished signing in.
 const NOT_FINISHED: &str = "Signing in did not finish. Try again.";
+
+/// What a person reads when somebody signed in and the number still isn't connected.
+const NOT_SET_UP: &str = "Meta couldn't set up this number. Try again in a few minutes.";
 
 /// What a person reads when this server has no service to connect with.
 const NOT_ON_CLOUD: &str = "Your business isn't on Cloud yet.";
@@ -138,12 +141,12 @@ pub(super) fn state(shared: &Shared, person: &Person, asked: &AttemptOf) -> Conn
     found
         .filter(|one| one.login == person.login())
         .map(|one| one.state.clone())
-        .unwrap_or_else(did_not_finish)
+        .unwrap_or_else(|| ended(NOT_FINISHED))
 }
 
-fn did_not_finish() -> ConnectState {
+fn ended(why: &str) -> ConnectState {
     ConnectState::Failed {
-        why: NOT_FINISHED.to_string(),
+        why: why.to_string(),
     }
 }
 
@@ -188,11 +191,12 @@ async fn wait(shared: Arc<Shared>, attempt: String, page: Page, chosen: Chosen) 
                     Ok((number, phone)) => break ConnectState::Connected { number, phone },
                     Err(reason) => {
                         tracing::warn!(reason, "a WhatsApp number could not be set up");
-                        break did_not_finish();
+                        break ended(NOT_SET_UP);
                     }
                 }
             }
-            _ => break did_not_finish(),
+            Ok(Came::Failed) => break ended(NOT_SET_UP),
+            _ => break ended(NOT_FINISHED),
         }
     };
     tries.end(&attempt, state);
