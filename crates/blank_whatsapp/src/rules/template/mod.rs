@@ -2,6 +2,7 @@
 //! 2027; a few rules come from the refusals that large providers report.
 
 mod buttons;
+mod shapes;
 mod tidy;
 mod variables;
 
@@ -18,7 +19,9 @@ use crate::{
 };
 
 pub use buttons::most_button_text;
+pub use shapes::*;
 
+pub const FEWEST_CARDS: usize = 2;
 pub const LONGEST_NAME: usize = 512;
 pub const LONGEST_HEADER: usize = 60;
 pub const LONGEST_BODY: usize = 1024;
