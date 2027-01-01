@@ -85,6 +85,8 @@ pub enum StoreEvent {
         /// The id the window knows the request by.
         request: String,
     },
+    /// What the workspace holds may have changed.
+    Changed,
     /// Something in WhatsApp changed. Says which parts to read again.
     WhatsApp(WhatsAppNews),
     /// This many Cloud changes were put into Downloads when Cloud was left.
@@ -1491,6 +1493,7 @@ impl Store {
             // While a decision of this store's own is carried out, `read` waits for it.
             Notice::Changed => {
                 crate::cloud_file::note_changed();
+                cx.emit(StoreEvent::Changed);
                 self.read(cx)
             }
             Notice::Picture(asked) => self.draw_picture(*asked, cx),

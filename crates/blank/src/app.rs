@@ -3806,7 +3806,7 @@ impl BlankWindow {
     fn store_event(&mut self, event: &StoreEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             // WhatsApp's own view hears this.
-            StoreEvent::WhatsApp(_) => {}
+            StoreEvent::Changed | StoreEvent::WhatsApp(_) => {}
             StoreEvent::FilesInDownloads { count } => {
                 let count = *count;
                 let words = if count == 1 {
