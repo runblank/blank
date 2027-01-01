@@ -23,6 +23,7 @@ use crate::{
     shared::{Nudge, Shared},
     tried::Tried,
     view,
+    whatsapp::library,
 };
 
 /// How much a person can ask at once, in bytes.
@@ -79,14 +80,18 @@ struct Pass {
     shared: Arc<Shared>,
     /// What the session shows to be let in.
     secret: String,
+    /// Whether the session was told of the library of WhatsApp. An AI's program asks for the
+    /// tools only once.
+    whatsapp: bool,
 }
 
 impl Pass {
     /// Makes a pass for a new session working for `login` with the AI named `agent`.
-    fn open(shared: &Arc<Shared>, login: &str, agent: &str) -> Pass {
+    fn open(shared: &Arc<Shared>, login: &str, agent: &str, whatsapp: bool) -> Pass {
         Pass {
             shared: shared.clone(),
             secret: shared.open_tools_for(login, agent),
+            whatsapp,
         }
     }
 
@@ -128,12 +133,22 @@ impl Sessions {
         true
     }
 
-    /// Takes the session kept for `thread` when it is open and suits `agent` and `choice`,
-    /// or makes room for a new one. Counts the session the request will hold.
-    fn take(&mut self, thread: i64, agent: &str, choice: &AiChoice) -> Option<Kept> {
+    /// Takes the session kept for `thread` when it is open and suits `agent`, `choice` and
+    /// whether the person has the library of WhatsApp, or makes room for a new one. Counts the
+    /// session the request will hold.
+    fn take(
+        &mut self,
+        thread: i64,
+        agent: &str,
+        choice: &AiChoice,
+        whatsapp: bool,
+    ) -> Option<Kept> {
         let mut taken = self.kept.remove(&thread);
         if !taken.as_ref().is_some_and(|kept| {
-            kept.session.is_open() && kept.agent == agent && kept.choice == *choice
+            kept.session.is_open()
+                && kept.agent == agent
+                && kept.choice == *choice
+                && kept.pass.whatsapp == whatsapp
         }) {
             drop(taken.take());
         }
@@ -525,13 +540,14 @@ async fn run(
     };
     // The conversation's session if it is still open, or else a new one. A session keeps
     // its pass to the tools for as long as it is kept.
+    let whatsapp = library::opens(db).await;
     let taken = {
         let mut open = sessions.lock().unwrap();
-        open.take(thread, &agent, &choice)
+        open.take(thread, &agent, &choice, whatsapp)
     };
     let (kept, pass) = match taken {
         Some(Kept { session, pass, .. }) => (Some(session), pass),
-        None => (None, Pass::open(shared, person.login(), &agent)),
+        None => (None, Pass::open(shared, person.login(), &agent, whatsapp)),
     };
     // From here on the tools answer the session, until this turn is over.
     pass.turn(Some(turn.id));
