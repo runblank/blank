@@ -135,7 +135,7 @@ impl Begun {
         start: CampaignStart,
         cx: &mut AsyncApp,
     ) -> Result<Option<Self>, NotRead> {
-        let (name, edits, why) = match start {
+        let (name, becomes, why) = match start {
             CampaignStart::New => return Ok(None),
             CampaignStart::Template(key) => {
                 let of = TemplateOf {
@@ -144,9 +144,9 @@ impl Begun {
                 };
                 return Ok(template(store, of, cx).await?.map(Self::with_template));
             }
-            CampaignStart::Edit(name) => (name, true, None),
-            CampaignStart::Copy(name) => (name, false, None),
-            CampaignStart::Again { campaign, why } => (campaign, false, Some(reason(&why))),
+            CampaignStart::Edit(name) => (name, None, None),
+            CampaignStart::Copy(name) => (name, Some("copy"), None),
+            CampaignStart::Again { campaign, why } => (campaign, Some("again"), Some(reason(&why))),
         };
         let asked = ByName { name };
         let Some(campaign) = ask::<call::WhatsAppCampaign>(store, asked, cx).await? else {
@@ -167,7 +167,7 @@ impl Begun {
             Some(of) => template(store, of, cx).await?,
             None => None,
         };
-        Ok(Some(Self::of(campaign, template, audience, edits)))
+        Ok(Some(Self::of(campaign, template, audience, becomes)))
     }
 
     fn with_template(template: Template) -> Self {
@@ -183,21 +183,22 @@ impl Begun {
         }
     }
 
+    /// The campaign itself, or a new one that is called like it with `becomes` behind the name.
     fn of(
         campaign: Campaign,
         template: Option<Template>,
         audience: Option<Chosen>,
-        edits: bool,
+        becomes: Option<&str>,
     ) -> Self {
         let Campaign {
             line,
             audience: saved,
             ..
         } = campaign;
-        let is = edits.then_some(line.state);
-        let name = match edits {
-            true => line.name,
-            false => format!("{}, again", line.name),
+        let is = becomes.is_none().then_some(line.state);
+        let name = match becomes {
+            Some(words) => format!("{}, {words}", line.name),
+            None => line.name,
         };
         let at = line.at.filter(|_| is == Some(CampaignState::Scheduled));
         let mut written = Written {
