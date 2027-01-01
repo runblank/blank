@@ -1,10 +1,12 @@
 //! The columns of the list of templates, and what stands in them.
 
+use blank_protocol::whatsapp::{Quality, TemplateLine, TemplateState};
 use blank_theme::ActiveTheme;
-use gpui::{AnyElement, App, Div, FontWeight, SharedString, div, prelude::*};
+use blank_ui::TextStyles;
+use gpui::{AnyElement, App, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::list::TemplateList;
-use crate::whatsapp::parts::{ColumnWidth, TableColumn, When};
+use crate::whatsapp::parts::{ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count};
 
 /// The columns.
 pub(super) fn columns() -> Vec<TableColumn> {
@@ -17,8 +19,53 @@ pub(super) fn columns() -> Vec<TableColumn> {
         TableColumn::new("text", "Message", Share(1.0)),
         category,
         language,
+        TableColumn::new("state", "Status", Fixed(164.0)),
+        TableColumn::new("delivered", "Delivered", Fixed(62.0)).number(),
+        TableColumn::new("read", "Read", Fixed(42.0)).number(),
         edited,
     ]
+}
+
+/// How a template stands, as a mark.
+pub(super) fn state_mark(state: TemplateState) -> StateMark {
+    let tone = match state {
+        TemplateState::Active => StateTone::Good,
+        TemplateState::InReview => StateTone::Waits,
+        TemplateState::Paused => StateTone::Attention,
+        TemplateState::Rejected | TemplateState::Disabled => StateTone::Bad,
+        TemplateState::Draft | TemplateState::Archived => StateTone::Still,
+    };
+    StateMark::new(tone, state_name(state))
+}
+
+/// The word for how a template stands.
+pub(super) fn state_name(state: TemplateState) -> &'static str {
+    match state {
+        TemplateState::Draft => "Draft",
+        TemplateState::InReview => "In review",
+        TemplateState::Active => "Active",
+        TemplateState::Paused => "Paused",
+        TemplateState::Disabled => "Disabled",
+        TemplateState::Rejected => "Rejected",
+        TemplateState::Archived => "Archived",
+    }
+}
+
+/// How good Meta finds an active template. Meta says nothing about the others.
+pub(super) fn quality_name(state: TemplateState, quality: Option<Quality>) -> Option<&'static str> {
+    let active = state == TemplateState::Active;
+    active.then_some(match quality {
+        Some(Quality::High) => "High quality",
+        Some(Quality::Medium) => "Medium quality",
+        Some(Quality::Low) => "Low quality",
+        None => "Quality pending",
+    })
+}
+
+/// A part of a whole in percent, such as `45%`.
+pub(super) fn percent(part: u64, whole: u64) -> String {
+    let whole = whole.max(1);
+    format!("{}%", (part * 100 + whole / 2) / whole)
 }
 
 impl TemplateList {
@@ -38,9 +85,35 @@ impl TemplateList {
         let language = div().child(SharedString::from(line.language.clone()));
         let text = div().truncate().text_color(soft);
         let text = text.child(in_one_line(&line.text));
-        let cells = vec![name, text, category, language, edited];
+        let went_out = line.delivered > 0;
+        let number = |words: String| if went_out { words } else { String::new() };
+        let cells = vec![
+            name,
+            text,
+            category,
+            language,
+            state(line, cx),
+            div().child(number(count(line.delivered))),
+            quiet(number(percent(line.read, line.delivered))),
+            edited,
+        ];
         cells.into_iter().map(Div::into_any_element).collect()
     }
+}
+
+fn state(line: &TemplateLine, cx: &App) -> Div {
+    let quality = quality_name(line.state, line.quality);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(state_mark(line.state))
+        .children(quality.map(|words| {
+            div()
+                .text_meta()
+                .text_color(cx.theme().colors.soft)
+                .child(words)
+        }))
 }
 
 /// A message without its line breaks and the signs for bold words.
