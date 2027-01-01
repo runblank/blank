@@ -1,5 +1,5 @@
-//! What customers see when they open a number of the business in WhatsApp. Meta keeps it, and
-//! Blank has a copy for the screens.
+//! What customers see when they open a number of the business in WhatsApp, and what else
+//! `save_number` sets for it. Meta keeps the profile, and Blank has a copy for the screens.
 
 use std::{path::Path, sync::Arc};
 

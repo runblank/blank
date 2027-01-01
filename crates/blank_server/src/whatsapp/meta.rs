@@ -8,7 +8,7 @@ use std::{
 
 use blank_whatsapp::{Refusal, failures::NotDelivered};
 use reqwest::{Client, Method, RequestBuilder, Response, Url, redirect::Policy};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::key;
 use crate::shared::{Shared, unix_secs};
@@ -21,6 +21,9 @@ const ADDRESS_ENV: &str = "BLANK_META_URL";
 
 /// How long Meta has for one answer.
 const TIME_LIMIT: Duration = Duration::from_secs(30);
+
+/// How long a file may take.
+const FILE_TIME_LIMIT: Duration = Duration::from_secs(300);
 
 /// The most bytes one answer may have.
 const MOST_ANSWER_BYTES: usize = 32 * 1024 * 1024;
@@ -192,6 +195,40 @@ impl<'a> Meta<'a> {
             asked = asked.json(with);
         }
         self.answer(asked).await
+    }
+
+    /// Hands a file over and gives Meta's word for it, for the photo of a profile and the
+    /// samples of templates.
+    pub(super) async fn hand_over(
+        &self,
+        name: &str,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, MetaError> {
+        let with = json!({ "file_name": name, "file_length": bytes.len(), "file_type": mime });
+        let begun = self.ask(Method::POST, "app/uploads", &with).await?;
+        let place = begun["id"].as_str().ok_or(MetaError::NoAnswer)?;
+        // What Meta calls an id has a signature behind it, as an address has.
+        let (id, signature) = match place.split_once('?') {
+            Some((id, signature)) => (id, Some(signature)),
+            None => (place, None),
+        };
+        let mut url = self.address.clone();
+        url.path_segments_mut()
+            .map_err(|()| MetaError::NotReached)?
+            .pop_if_empty()
+            .push(id);
+        url.set_query(signature);
+        let asked = self
+            .http
+            .post(url)
+            .header("Authorization", format!("OAuth {}", self.key.token))
+            .header("file_offset", "0")
+            .timeout(FILE_TIME_LIMIT)
+            .body(bytes);
+        let said = self.answer(asked).await?;
+        let handle = said["h"].as_str().ok_or(MetaError::NoAnswer)?;
+        Ok(handle.to_string())
     }
 
     /// Sends what is asked and reads what Meta says.
