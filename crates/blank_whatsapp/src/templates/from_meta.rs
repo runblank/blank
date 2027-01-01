@@ -10,6 +10,7 @@ use crate::{
 };
 
 use super::{
+    files::AT_TOP,
     special,
     state::{TemplateState, rejected_because},
 };
@@ -27,8 +28,8 @@ pub struct TemplateAtMeta {
     /// What it says, without what Meta doesn't tell: whose sample file it is, and what may be
     /// changed in it.
     pub template: Template,
-    /// Where Meta fetches the sample file at the top from.
-    pub file: Option<String>,
+    /// Where its sample files can be fetched from for a while, by the fields they stand in.
+    pub files: BTreeMap<String, String>,
     /// The category it had before Meta moved it, and the one it will be moved to.
     pub moved_from: Option<Category>,
     pub moves_to: Option<Category>,
@@ -99,6 +100,7 @@ impl TemplateAtMeta {
         let parts = said["components"].as_array();
         let parts: &[Value] = parts.map(Vec::as_slice).unwrap_or_default();
         let file = fill(&mut template, parts);
+        let file = file.map(|file| (AT_TOP.to_string(), file));
         if let Some(kind) = special::read(category, said) {
             template.kind = kind;
         }
@@ -112,7 +114,7 @@ impl TemplateAtMeta {
             state,
             quality: quality(said["quality_score"]["score"].as_str().unwrap_or_default()),
             template,
-            file,
+            files: file.into_iter().collect(),
             moved_from: other("previous_category"),
             moves_to: other("correct_category"),
             changed_at: said["last_updated_time"].as_i64(),

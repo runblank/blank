@@ -89,7 +89,7 @@ fn a_file_at_the_top_has_to_be_uploaded_first() {
         ..TemplateIds::default()
     };
     let read = back(template.for_review(&ids).expect("JSON"));
-    assert_eq!(read.file.as_deref(), Some("4::aW"));
+    assert_eq!(read.files["header.file"], "4::aW");
     assert!(matches!(read.template.header, Header::Image { .. }));
 }
 

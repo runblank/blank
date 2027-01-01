@@ -125,6 +125,6 @@ async fn fetch(shared: &Arc<Shared>, account: &str, id: &str) -> Option<Vec<u8>>
     let meta = Meta::of(shared, account).ok()?;
     let with = json!({ "fields": TemplateAtMeta::FIELDS });
     let said = meta.ask(Method::GET, id, &with).await.ok()?;
-    let address = TemplateAtMeta::read(&said)?.file?;
+    let address = TemplateAtMeta::read(&said)?.files.remove("header.file")?;
     shared.whatsapp.meta.fetch(&address, MOST).await
 }
