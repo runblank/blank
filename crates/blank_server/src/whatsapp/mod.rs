@@ -74,6 +74,8 @@ pub(crate) struct WhatsApp {
     greetings: links::greetings::Looked,
     /// Only one account is set up, looked at or changed at a time.
     alone: tokio::sync::Mutex<()>,
+    /// Only one group of templates is changed at a time.
+    grouping: tokio::sync::Mutex<()>,
     outbox: outbox::Outbox,
     uploads: uploads::Uploads,
     sent: send::Sent,
@@ -96,6 +98,7 @@ impl WhatsApp {
             counting: templates::figures::Counting::default(),
             greetings: links::greetings::Looked::default(),
             alone: tokio::sync::Mutex::default(),
+            grouping: tokio::sync::Mutex::default(),
             outbox: outbox::Outbox::default(),
             uploads: uploads::Uploads::default(),
             sent: send::Sent::default(),

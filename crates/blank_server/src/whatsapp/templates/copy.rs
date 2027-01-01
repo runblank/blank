@@ -17,7 +17,7 @@ use blank_whatsapp::{OfferChanges, TemplateAtMeta};
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{row, told};
+use super::{meta_groups, row, told};
 use crate::{
     shared::{Shared, unix_secs},
     whatsapp::{
@@ -130,7 +130,11 @@ async fn all(shared: &Arc<Shared>) -> anyhow::Result<()> {
     if first {
         news::changed(shared, &[Part::Standing, Part::Templates], None);
     }
-    copied.map(drop)
+    copied?;
+    if meta_groups::copy(shared, &db, &account.id).await? {
+        news::changed(shared, &[Part::Templates], None);
+    }
+    Ok(())
 }
 
 /// Reads the list part by part and gives how many templates the account can have.
