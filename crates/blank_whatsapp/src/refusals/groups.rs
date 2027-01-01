@@ -1,6 +1,9 @@
 //! Why something can't be done in a WhatsApp group.
 
-use crate::{Clock, Refusal, rules::text::thousands};
+use crate::{
+    Clock, Refusal,
+    rules::{groups::NOT_SQUARE, text::thousands},
+};
 
 pub fn closed(at: i64, clock: &Clock) -> Refusal {
     let at = clock.date(at);
@@ -63,4 +66,16 @@ pub fn was_removed() -> Refusal {
 pub fn terms_not_accepted() -> Refusal {
     Refusal::new("Meta can't add them until they accept WhatsApp's new terms.")
         .next("tell them in their own chat")
+}
+
+/// Why Meta didn't do something with a group, by its number for that, when Blank has words for
+/// it.
+pub fn of_meta(number: i64) -> Option<Refusal> {
+    Some(match number {
+        131_203 => terms_not_accepted(),
+        131_204 => full(),
+        131_209 => Refusal::at("photo", NOT_SQUARE),
+        131_215 => number_has_none(),
+        _ => return None,
+    })
 }

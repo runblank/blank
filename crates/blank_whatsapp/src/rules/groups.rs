@@ -12,6 +12,7 @@ pub const MOST_PEOPLE: usize = 8;
 pub const MOST_PINNED: usize = 3;
 /// The sides a photo has to have at least, in pixels.
 pub const SMALLEST_PHOTO: u32 = 192;
+pub(crate) const NOT_SQUARE: &str = "Choose a square photo.";
 pub const PHOTO_ENDINGS: [&str; 2] = ["jpg", "jpeg"];
 
 pub fn check_group(group: &SaveGroup) -> Vec<Refusal> {
@@ -39,7 +40,7 @@ pub fn wrong_photo(photo: &FileRef) -> Option<Refusal> {
         let mb = tenths(size);
         format!("This photo is {mb} MB. Meta's limit for photos is 5 MB.")
     } else if wide != high {
-        "Choose a square photo.".to_string()
+        NOT_SQUARE.to_string()
     } else if wide < SMALLEST_PHOTO {
         format!(
             "This photo is {wide} by {high} pixels. It has to be at least {SMALLEST_PHOTO} by \
