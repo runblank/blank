@@ -83,6 +83,17 @@ pub(super) async fn only_row(
     who: &WhatsAppAnswering,
     is_theirs: &impl Fn(&str) -> bool,
 ) -> anyhow::Result<Option<Value>> {
+    match phone_once(&mut *conn, declared).await? {
+        Some(phone) => their_row(conn, &declared.table, phone, who, is_theirs).await,
+        None => Ok(None),
+    }
+}
+
+/// The column with phone numbers, in a list that has every number only once.
+pub(super) async fn phone_once<'a>(
+    conn: &mut PgConnection,
+    declared: &'a HandDecl,
+) -> anyhow::Result<Option<&'a str>> {
     let mut columns = declared.columns.iter();
     let Some(phone) = columns.find(|column| column.spec.kind == FieldKind::Phone) else {
         return Ok(None);
@@ -99,10 +110,7 @@ pub(super) async fn only_row(
     .fetch_one(&mut *conn)
     .await
     .context("ask whether a phone number stands only once in a list")?;
-    match once {
-        true => their_row(conn, &declared.table, &phone.table_column, who, is_theirs).await,
-        false => Ok(None),
-    }
+    Ok(once.then_some(&phone.table_column))
 }
 
 /// The key of the first row of a table with the person's phone number.

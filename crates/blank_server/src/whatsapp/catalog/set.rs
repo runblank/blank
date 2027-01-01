@@ -127,9 +127,11 @@ async fn chosen(
     if !orders.is_empty() {
         let list = work.db.whatsapp_answer_list(Some(orders), orders).await?;
         let of_products = chosen.list.as_ref().map(|(list, _)| &list.id);
-        let fits = list
-            .as_ref()
-            .is_some_and(|list| list.takes_rows && Some(&list.id) != of_products);
+        let fits = match &list {
+            Some(list) if Some(&list.id) == of_products => false,
+            Some(list) => work.db.whatsapp_takes_orders(&list.id).await?,
+            None => false,
+        };
         match list {
             Some(list) if fits => chosen.orders = Some(list.id),
             list => {
