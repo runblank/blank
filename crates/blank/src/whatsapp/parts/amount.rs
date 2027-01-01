@@ -61,6 +61,16 @@ pub fn cost(smallest: i64, code: &str) -> String {
     }
 }
 
+/// What one of `count` things cost, when all of them cost `smallest` together. What is less
+/// than the smallest coin is said in words.
+pub fn each_cost(smallest: i64, count: u64, code: &str) -> String {
+    let count = i64::try_from(count).unwrap_or(i64::MAX).max(1);
+    match (smallest + count / 2) / count {
+        0 => format!("Less than {}", price(1, code)),
+        each => price(each, code),
+    }
+}
+
 /// What something that isn't free costs, in a sentence: `₹0.12`, or `less than $0.01`.
 pub fn charged(smallest: i64, code: &str) -> String {
     match smallest {
@@ -159,6 +169,12 @@ mod tests {
         assert_eq!(rough_cost(713, "INR"), "₹7.13");
         assert_eq!(rough_cost(9_380, "INR"), "₹94");
         assert_eq!(rough_cost(999, "INR"), "₹9.99");
+    }
+
+    #[test]
+    fn less_than_the_smallest_coin_is_said() {
+        assert_eq!(each_cost(26_756, 310, "INR"), "₹0.86");
+        assert_eq!(each_cost(10, 71, "USD"), "Less than $0.01");
     }
 
     #[test]
