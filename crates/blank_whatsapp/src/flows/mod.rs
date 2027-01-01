@@ -1,4 +1,9 @@
-//! What a flow has before anybody says it.
+//! Flows and Meta: what a flow has before anybody says it, how it is written for Meta and read
+//! again, and what people fill in.
+
+mod answers;
+
+pub use answers::{Asked, in_words};
 
 use crate::{Flow, FlowPart, FlowPartKind, rules::flow};
 
