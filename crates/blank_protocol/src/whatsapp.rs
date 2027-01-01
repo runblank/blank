@@ -10,6 +10,7 @@ mod calls;
 mod campaigns;
 mod chats;
 mod connecting;
+mod doing;
 mod files;
 mod flows;
 mod groups;
@@ -33,6 +34,7 @@ pub use campaigns::{
 };
 pub use chats::{Chat, ChatLine, ChatOf, FromAd, LastLine, MayCall, PersonFound, Pinned};
 pub use connecting::{AttemptOf, ConnectBegin, ConnectState, ConnectUrl, InChat};
+pub use doing::{DoOf, DoneOr};
 pub use files::{FileOf, FilePart, FilePut, FileTaken, MOST_PART_BYTES};
 pub use flows::{FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, FlowState, SavedRow};
 pub use groups::{Group, GroupLine, GroupOf, GroupState, Member};

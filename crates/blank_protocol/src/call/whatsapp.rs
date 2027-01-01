@@ -8,12 +8,12 @@ use crate::{
         Account, AdGreeting, AttemptOf, Audience, AudienceList, AudienceOf, BlockedOf,
         BlockedPerson, BusinessDetails, Call, CallsOf, Campaign, CampaignLine, CampaignPeople,
         CampaignPeopleOf, CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf, ConnectBegin,
-        ConnectState, ConnectUrl, FileOf, FilePart, FilePut, FileTaken, FlowAnswerLine,
-        FlowAnswersOf, FlowFound, FlowLine, Group, GroupLine, GroupOf, InChat, Insights,
-        InsightsOf, LinkLine, ListOf, Listed, MessagePage, MessagesOf, NumberFound, Offers,
-        PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf, ProductLine, ReadyTemplate,
-        SignupLink, Standing, TemplateFound, TemplateGroup, TemplateOf, TemplatePage,
-        TemplateResults, TemplateResultsOf, ValuesOf,
+        ConnectState, ConnectUrl, DoOf, DoneOr, FileOf, FilePart, FilePut, FileTaken,
+        FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, Group, GroupLine, GroupOf, InChat,
+        Insights, InsightsOf, LinkLine, ListOf, Listed, MessagePage, MessagesOf, NumberFound,
+        Offers, PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf, ProductLine,
+        ReadyTemplate, SignupLink, Standing, TemplateFound, TemplateGroup, TemplateOf,
+        TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -403,4 +403,22 @@ impl Method for WhatsAppFilePut {
     const NAME: &'static str = "whatsapp_file_put";
     type Params = FilePut;
     type Answer = FileTaken;
+}
+
+/// Runs one function of WhatsApp for the person, as an agent would.
+pub struct WhatsAppDo;
+
+impl Method for WhatsAppDo {
+    const NAME: &'static str = "whatsapp_do";
+    type Params = DoOf;
+    type Answer = DoneOr;
+}
+
+/// Says what one function would do and what stands in its way, and does nothing.
+pub struct WhatsAppCheck;
+
+impl Method for WhatsAppCheck {
+    const NAME: &'static str = "whatsapp_check";
+    type Params = DoOf;
+    type Answer = DoneOr;
 }
