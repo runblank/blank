@@ -4,10 +4,12 @@
 //! count of all its rows. Types that carry names, numbers or words of messages have no
 //! `Debug`, so that none of them is printed by accident.
 
+mod calls;
 mod news;
 mod page;
 mod standing;
 
+pub use calls::{Call, CallKind, CallsOf, Said};
 pub use news::{Part, WhatsAppNews};
 pub use page::{ListName, ListOf, Listed, MOST_ROWS, ValuesOf};
 pub use standing::{Counts, Number, NumberState, Problem, Ringing, Standing};

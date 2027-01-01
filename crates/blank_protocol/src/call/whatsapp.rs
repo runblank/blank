@@ -4,7 +4,7 @@
 use super::Method;
 use crate::{
     Nothing,
-    whatsapp::{Standing, ValuesOf},
+    whatsapp::{Call, CallsOf, Listed, Standing, ValuesOf},
 };
 
 /// The values one column of a WhatsApp list holds, for the menu of its filter.
@@ -23,4 +23,13 @@ impl Method for WhatsAppStanding {
     const NAME: &'static str = "whatsapp_standing";
     type Params = Nothing;
     type Answer = Standing;
+}
+
+/// A part of the list of calls.
+pub struct WhatsAppCalls;
+
+impl Method for WhatsAppCalls {
+    const NAME: &'static str = "whatsapp_calls";
+    type Params = CallsOf;
+    type Answer = Listed<Call>;
 }
