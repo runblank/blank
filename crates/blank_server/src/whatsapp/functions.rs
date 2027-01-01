@@ -1,7 +1,7 @@
 //! The functions of WhatsApp. A button and an agent run the same one, and Postgres decides
 //! for both whether the person may.
 
-use std::sync::Arc;
+use std::{pin::Pin, sync::Arc};
 
 use blank_db::Database;
 use blank_whatsapp::{Function, Refusal, Right, stops};
@@ -65,6 +65,9 @@ pub(super) struct Outcome {
 /// its way.
 pub(super) type Answer<F> = Result<(Came<<F as Function>::Gives>, Vec<Refusal>), Vec<Refusal>>;
 
+/// A function that runs.
+type Running<'a> = Pin<Box<dyn Future<Output = Result<Outcome, Vec<Refusal>>> + Send + 'a>>;
+
 /// Every function with the code that runs it. That code checks everything first, and with
 /// [`Step::Check`] it stops there.
 macro_rules! functions {
@@ -83,9 +86,15 @@ macro_rules! functions {
             files::may_use(work, &with).await?;
             match name {
                 $(<$function as Function>::NAME => {
-                    may::<$function>(work).await?;
-                    let with = read::<$function>(with)?;
-                    finish::<$function>($run(work, with, step).await)
+                    // Each is made apart, or all of them together would fill the stack.
+                    let run = || -> Running {
+                        Box::pin(async move {
+                            may::<$function>(work).await?;
+                            let with = read::<$function>(with)?;
+                            finish::<$function>($run(work, with, step).await)
+                        })
+                    };
+                    run().await
                 })*
                 _ => Err(refused(format!("There is no function named {name}."))),
             }
