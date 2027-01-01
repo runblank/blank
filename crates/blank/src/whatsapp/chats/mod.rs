@@ -33,6 +33,7 @@ use crate::whatsapp::{Frame, Place, PlaceView};
 
 pub use bubble::{Bubble, Tick};
 pub use chat_view::{Bottom, ChatEvent, ChatView};
+pub use files::Files;
 pub use head::{ChatHead, Head, HeadEvent};
 pub use kept::PART;
 pub use lines::{DayLine, NewsLine};

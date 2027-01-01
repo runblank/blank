@@ -26,7 +26,7 @@ use super::attempt::DID_NOT_WORK;
 use super::doing::run;
 use crate::whatsapp::{
     Frame, PlaceView,
-    chats::files::Files,
+    chats::Files,
     parts::{
         FileField, FormArea, FormCell, FormFieldEvent, FormText, Mistakes, Notice, NoticeSign,
         form_page, form_section, phone, phone_side, written_phone,
