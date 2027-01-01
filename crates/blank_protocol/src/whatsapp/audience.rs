@@ -1,7 +1,9 @@
 //! Who would get a campaign: people of the owner's own lists.
 
+use std::collections::BTreeMap;
+
 use blank_core::{Filter, Json};
-use blank_whatsapp::Money;
+use blank_whatsapp::{Money, ValueFrom};
 use serde::{Deserialize, Serialize};
 
 use super::{Listed, TemplateOf};
@@ -25,6 +27,21 @@ pub struct AudienceOf {
     /// The template, which decides who is left out and what it costs.
     #[serde(default)]
     pub template: Option<TemplateOf>,
+    /// Where the value of each variable comes from. Whoever has none is left out.
+    #[serde(default)]
+    pub values: BTreeMap<String, ValueFrom>,
+    /// The most one delivery may cost in this campaign.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highest_price: Option<f64>,
+    /// Words that the rows to read have to hold. They change nothing about who gets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
+    /// Also reads the rows of the ones who don't get it, for ticking people by hand.
+    #[serde(default)]
+    pub everybody: bool,
+    /// Also gives the keys of all rows that are found, for ticking all of them at once.
+    #[serde(default)]
+    pub all_keys: bool,
     /// Which people to read with their values.
     #[serde(default)]
     pub from: u64,
@@ -35,12 +52,17 @@ pub struct AudienceOf {
 /// Who would get a campaign.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Audience {
-    /// The people who get it, as far as they were asked for, and how many there are.
+    /// How many people get it.
+    pub gets_it: u64,
+    /// The rows that were asked for, how many the search leaves, and how many the list has.
     pub people: Listed<AudiencePerson>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub all_keys: Vec<Json>,
     pub left_out: Vec<LeftOut>,
-    /// How many get it on each day, when they are more than the number can write to in one.
+    /// How many get it on each day, today first, when they are more than can be written to now.
     pub days: Vec<u64>,
-    /// What it costs about, or at most when the template has a highest price.
+    /// What it costs about, or at most when there is a highest price. Missing when Blank doesn't
+    /// know the prices where some of them live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<Money>,
     pub at_most: bool,
@@ -54,6 +76,12 @@ pub struct AudiencePerson {
     pub phone: String,
     /// What each column holds, written as it is sent.
     pub values: Vec<(String, String)>,
+    /// Why they don't get it. Somebody unticked by hand has no reason of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<LeftOutWhy>,
+    /// Somebody unticked them, or ticked only others.
+    #[serde(default)]
+    pub unticked: bool,
 }
 
 /// Why people of the list don't get the campaign, and how many.
