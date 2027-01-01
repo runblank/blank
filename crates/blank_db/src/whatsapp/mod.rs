@@ -19,7 +19,7 @@ mod messages;
 mod numbers;
 
 pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
-pub use chats::{WhatsAppChat, WhatsAppChats};
+pub use chats::{WhatsAppChat, WhatsAppChatLine, WhatsAppChats};
 pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
 pub use kept::{WhatsAppBy, WhatsAppRow};
 pub use messages::{WhatsAppLine, WhatsAppLines, WhatsAppMessage, WhatsAppPlace};

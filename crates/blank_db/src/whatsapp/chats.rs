@@ -1,12 +1,15 @@
 //! The list of chats, and what stands around one chat.
 
+use std::collections::HashMap;
+
 use anyhow::Context;
-use sqlx::postgres::Postgres;
+use sqlx::postgres::{PgConnection, Postgres};
 use sqlx::{AssertSqlSafe, QueryBuilder};
 
-use super::find::{WhatsAppList, WhatsAppListed};
+use super::find::{WhatsAppList, WhatsAppListed, part};
 use super::kept::{kept, select};
-use super::{StoredObject, WhatsAppBy, WhatsAppRow, read};
+use super::messages::{WhatsAppLine, WhatsAppMessage, whole};
+use super::{StoredObject, WhatsAppBy, WhatsAppFind, WhatsAppPart, WhatsAppRow, allowed, read};
 use crate::Database;
 
 kept! {
@@ -102,7 +105,64 @@ impl WhatsAppListed for WhatsAppChat {
     }
 }
 
+/// One chat as the list shows it.
+#[derive(Clone, PartialEq)]
+pub struct WhatsAppChatLine {
+    pub chat: WhatsAppChat,
+    /// Its newest line, or the newest message that the search found.
+    pub line: Option<WhatsAppLine>,
+}
+
 impl Database {
+    /// A part of the list of chats, the newest first. A search also looks in the messages,
+    /// and finds chats that only hold messages of campaigns.
+    pub fn whatsapp_chats(
+        &self,
+        asked: WhatsAppFind,
+    ) -> impl Future<Output = anyhow::Result<WhatsAppPart<WhatsAppChatLine>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let words = crate::finds::search_words(asked.find.search.as_deref());
+            let of = match words.is_empty() {
+                true => WhatsAppChats::Listed,
+                false => WhatsAppChats::All,
+            };
+            let found = match words.is_empty() {
+                true => Vec::new(),
+                false => found_in_messages(&db, &words).await?,
+            };
+            read(&db, WhatsAppBy::Person, async |conn| {
+                let found = seen(&mut *conn, &found).await?;
+                let chats: Vec<String> = found.keys().cloned().collect();
+                let part = part::<WhatsAppChat>(&mut *conn, &of, &asked, &chats).await?;
+                let shown = |chat: &WhatsAppChat| {
+                    let found = found.get(&chat.id).or(chat.last_message.as_ref());
+                    found.or(chat.last_call.as_ref()).cloned()
+                };
+                let ids: Vec<String> = part.rows.iter().filter_map(shown).collect();
+                let lines = whole(&mut *conn, &ids).await?;
+                let mut lines: HashMap<String, WhatsAppLine> = lines
+                    .into_iter()
+                    .map(|line| (line.id().to_string(), line))
+                    .collect();
+                Ok(WhatsAppPart {
+                    from: part.from,
+                    total: part.total,
+                    all: part.all,
+                    rows: part
+                        .rows
+                        .into_iter()
+                        .map(|chat| WhatsAppChatLine {
+                            line: shown(&chat).and_then(|id| lines.remove(&id)),
+                            chat,
+                        })
+                        .collect(),
+                })
+            })
+            .await
+        })
+    }
+
     /// The chat of a number with this phone number, when there is one.
     pub fn whatsapp_chat_with(
         &self,
@@ -127,4 +187,49 @@ impl Database {
             .await
         })
     }
+}
+
+/// For each chat the newest message that has every word, or words that begin with them.
+/// Postgres doesn't use its index of words behind a rule about rows, so Blank looks in the
+/// numbers this person sees, and [`seen`] asks for what was found as the person.
+async fn found_in_messages(db: &Database, words: &[String]) -> anyhow::Result<Vec<String>> {
+    let numbers: Vec<String> = read(db, WhatsAppBy::Person, async |conn| {
+        sqlx::query_scalar("SELECT name FROM whatsapp.numbers")
+            .fetch_all(conn)
+            .await
+            .context("read the numbers a person sees")
+    })
+    .await?;
+    sqlx::query_scalar(
+        "SELECT id FROM ( \
+           SELECT DISTINCT ON (m.chat) m.id FROM whatsapp.messages m \
+            WHERE to_tsvector('simple', left(m.text, 20000)) @@ ( \
+                    SELECT coalesce(string_agg('(' || q || ':*)', ' & '), '')::tsquery \
+                      FROM (SELECT plainto_tsquery('simple', w)::text AS q FROM unnest($1) w) p \
+                     WHERE q <> '') \
+              AND m.number = ANY($2) AND m.deleted_at IS NULL \
+            ORDER BY m.chat, m.at DESC, m.place DESC) f",
+    )
+    .bind(words)
+    .bind(&numbers)
+    .fetch_all(db.core())
+    .await
+    .context("search the words of the messages")
+}
+
+/// The messages among these that the person sees, by their chats.
+async fn seen(
+    conn: &mut PgConnection,
+    messages: &[String],
+) -> anyhow::Result<HashMap<String, String>> {
+    if messages.is_empty() || !allowed(&mut *conn, WhatsAppMessage::TABLE).await? {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT m.chat, m.id FROM whatsapp.messages m WHERE m.id = ANY($1)")
+            .bind(messages)
+            .fetch_all(conn)
+            .await
+            .context("read the messages a search found")?;
+    Ok(rows.into_iter().collect())
 }
