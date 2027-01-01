@@ -2,7 +2,7 @@
 
 use blank_protocol::{
     call,
-    whatsapp::{ByName, NumberFound, Part, WhatsAppNews},
+    whatsapp::{ByName, NumberFound, Part as NewsPart, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
 use blank_ui::{TextStyles, icons};
@@ -15,7 +15,7 @@ use gpui::{
 use crate::whatsapp::{
     Frame, Place, PlaceView,
     call::stopped::stopped,
-    parts::{Help, Notice, Switch, When},
+    parts::{Help, Notice, Switch, Switched, When, ask},
     settings::setting_row,
     write::send::run,
 };
@@ -29,74 +29,61 @@ pub struct CallSettings {
     number: String,
     /// The number as the server has it. Missing until it was read.
     found: Option<NumberFound>,
-    /// Whether it takes calls in Blank. Missing until it was read.
-    takes: Option<Entity<Switch>>,
     /// What stood in the way of the last change.
     refused: Vec<Refusal>,
     reading: Option<Task<()>>,
     saving: Option<Task<()>>,
-    _standing: Option<Subscription>,
+    on: Entity<Switch>,
+    _heard: Vec<Subscription>,
 }
 
 impl CallSettings {
     pub fn new(number: String, frame: Frame, cx: &mut Context<Self>) -> Self {
-        let store = frame.store().cloned();
+        let on = cx.new(|cx| Switch::new(false, cx));
+        let mut heard = vec![cx.subscribe(&on, |this, switch, _: &Switched, cx| {
+            let on = switch.read(cx).is_on();
+            this.save(on, cx);
+        })];
+        // What Meta has stopped stands in the store.
+        let store = frame.store();
+        heard.extend(store.map(|store| cx.observe(store, |_, _, cx| cx.notify())));
         let mut this = Self {
             frame,
             number,
             found: None,
-            takes: None,
             refused: Vec::new(),
             reading: None,
             saving: None,
-            _standing: store.map(|store| cx.observe(&store, |_, _, cx| cx.notify())),
+            on,
+            _heard: heard,
         };
         this.read(cx);
         this
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
-        let named = ByName {
+        let asked = ByName {
             name: self.number.clone(),
         };
-        let store = self.frame.store().map(|store| store.read(cx));
-        let asked = store.and_then(|store| store.whatsapp_ask::<call::WhatsAppNumber>(named, cx));
-        let Some(asked) = asked else {
-            return;
-        };
-        self.reading = Some(cx.spawn(async move |this, cx| {
-            if let Ok(Some(found)) = asked.await {
-                this.update(cx, |this, cx| {
-                    this.take(found.calls.on, cx);
-                    this.found = Some(found);
-                    cx.notify();
-                })
-                .ok();
+        let frame = self.frame.clone();
+        self.reading = ask::<call::WhatsAppNumber, _>(&frame, asked, cx, |this, found, cx| {
+            if let Some(found) = found {
+                this.came(found, cx);
             }
-        }));
+        });
     }
 
-    /// Takes over what the server says, unless a change is on its way.
-    fn take(&mut self, on: bool, cx: &mut Context<Self>) {
+    /// Takes the number as it is now, unless a change is on its way.
+    fn came(&mut self, found: NumberFound, cx: &mut Context<Self>) {
         if self.saving.is_some() {
             return;
         }
-        if let Some(takes) = &self.takes {
-            takes.update(cx, |takes, cx| takes.set_on(on, cx));
-            return;
-        }
-        let takes = cx.new(|cx| Switch::new(on, cx));
-        cx.subscribe(&takes, |this, takes, _, cx| {
-            let on = takes.read(cx).is_on();
-            this.save(on, cx);
-        })
-        .detach();
-        self.takes = Some(takes);
+        self.found = Some(found);
         cx.notify();
     }
 
     fn save(&mut self, on: bool, cx: &mut Context<Self>) {
-        let Some(store) = self.frame.store() else {
+        let (Some(store), Some(found)) = (self.frame.store(), &mut self.found) else {
             return;
         };
         let change = SetCalls {
@@ -104,25 +91,26 @@ impl CallSettings {
             on: Some(on),
             ..SetCalls::default()
         };
+        found.calls.on = on;
         let saved = run::<SetCalls>(store, &change, cx);
         self.saving = Some(cx.spawn(async move |this, cx| {
             let refused = saved.await;
             this.update(cx, |this, cx| {
                 this.saving = None;
-                if !refused.is_empty() {
-                    this.take(!on, cx);
-                }
                 this.refused = refused;
+                // It shows again how the number stands.
+                this.read(cx);
                 cx.notify();
             })
             .ok();
         }));
+        cx.notify();
     }
 }
 
 impl PlaceView for CallSettings {
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
-        if news.parts.contains(&Part::Number) {
+        if news.parts.contains(&NewsPart::Number) {
             self.read(cx);
         }
     }
@@ -202,7 +190,13 @@ fn explained(
 
 impl Render for CallSettings {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let allowed = self.limit().is_none();
+        let page = div().flex().flex_col();
+        let Some(on) = self.found.as_ref().map(|found| found.calls.on) else {
+            return page;
+        };
+        // What is on can still be turned off.
+        let off = !on && self.limit().is_some();
+        self.on.update(cx, |switch, cx| switch.show(on, off, cx));
         let refused = self.refused.iter();
         let refused = refused.map(|refusal| Notice::new(refusal.why.clone()));
         let notices = self.notices(cx).into_iter().chain(refused).enumerate();
@@ -210,23 +204,8 @@ impl Render for CallSettings {
             let first = div().when(place > 0, |this| this.mt(px(8.0)));
             first.mb(px(4.0)).child(notice)
         });
-        let takes = self.takes.clone().map(|takes| {
-            // What is on can still be turned off.
-            takes.update(cx, |takes, cx| {
-                takes.set_disabled(!allowed && !takes.is_on(), cx)
-            });
-            row("Take calls in Blank", takes, cx)
-        });
-        let on = self
-            .takes
-            .as_ref()
-            .is_some_and(|takes| takes.read(cx).is_on());
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .children(notices)
-            .children(takes)
+        page.children(notices)
+            .child(row("Take calls in Blank", self.on.clone(), cx))
             .children(on.then(|| self.phone_system(cx)))
     }
 }
