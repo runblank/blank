@@ -119,12 +119,28 @@ pub fn settle(template: &mut Template) {
         template.footer = STOP_FOOTER.to_string();
     }
     if !keeps.headers.contains(&HeaderKind::of(&template.header)) {
-        template.header = Header::None;
+        let first = keeps.headers.first().copied();
+        template.header = first.unwrap_or(HeaderKind::None).empty();
         template.header_samples.clear();
     }
 }
 
 impl HeaderKind {
+    /// A header of this kind with nothing in it.
+    fn empty(self) -> Header {
+        match self {
+            HeaderKind::None => Header::None,
+            HeaderKind::Text => Header::Text {
+                text: String::new(),
+            },
+            HeaderKind::Image => Header::Image { file: None },
+            HeaderKind::Video => Header::Video { file: None },
+            HeaderKind::Gif => Header::Gif { file: None },
+            HeaderKind::Document => Header::Document { file: None },
+            HeaderKind::Location => Header::Location { place: None },
+        }
+    }
+
     pub fn of(header: &Header) -> HeaderKind {
         match header {
             Header::None => HeaderKind::None,
