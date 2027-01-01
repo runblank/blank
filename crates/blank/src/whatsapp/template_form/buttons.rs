@@ -3,7 +3,10 @@
 
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, icons};
-use blank_whatsapp::{ButtonKind, TemplateButton, rules::template::MOST_BUTTONS};
+use blank_whatsapp::{
+    ButtonKind, TemplateButton,
+    rules::template::{MOST_BUTTONS, STOP_FOOTER},
+};
 use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, IntoElement, Window, div, prelude::*, px,
 };
@@ -118,6 +121,17 @@ impl TemplateForm {
         let buttons = &mut self.template.buttons;
         if let Some(first) = buttons.first().map(|button| button.kind.is_reply()) {
             buttons.sort_by_key(|button| button.kind.is_reply() != first);
+        }
+        let stops = |button: &TemplateButton| button.kind == ButtonKind::StopPromotions;
+        match (buttons.iter().any(stops), self.own_footer.take()) {
+            (true, Some(own)) => self.own_footer = Some(own),
+            (true, None) => {
+                let own = std::mem::replace(&mut self.template.footer, STOP_FOOTER.to_string());
+                self.own_footer = Some(own).filter(|own| own != STOP_FOOTER);
+            }
+            (false, Some(own)) => self.template.footer = own,
+            (false, None) if self.template.footer == STOP_FOOTER => self.template.footer.clear(),
+            (false, None) => {}
         }
         self.forget_button_fields();
         self.changed(cx);

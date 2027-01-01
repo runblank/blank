@@ -50,6 +50,8 @@ pub struct TemplateForm {
     template: Template,
     /// The text at the top, for when somebody chooses a text there again.
     header_text: String,
+    /// The footer that comes back once no button brings its own.
+    own_footer: Option<String>,
     beside: Beside,
     mistakes: Mistakes,
     /// The fields drawn so far, by what the rules call them.
@@ -71,6 +73,7 @@ impl TemplateForm {
             start,
             template,
             header_text: String::new(),
+            own_footer: None,
             beside: Beside::default(),
             mistakes: Mistakes::default(),
             fields: HashMap::new(),

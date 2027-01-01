@@ -3,7 +3,7 @@
 
 use blank_ui::PickChoice;
 use blank_whatsapp::{
-    Header, Refusal, Template, VariableKind,
+    ButtonKind, Header, Refusal, Template, VariableKind,
     rules::{
         template::{
             HeaderKind, LONGEST_FOOTER, LONGEST_HEADER, keeps, most_body, rename_variables,
@@ -232,12 +232,18 @@ impl TemplateForm {
     }
 
     fn footer_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> FormCell {
+        let buttons = &self.template.buttons;
+        // A button that stops promotions brings a footer of its own.
+        let locked = buttons
+            .iter()
+            .any(|button| button.kind == ButtonKind::StopPromotions);
         let field = self.line(
             "footer",
             |window, cx| FormText::counted(LONGEST_FOOTER, window, cx),
             window,
             cx,
         );
+        field.update(cx, |field, cx| field.set_disabled(locked, cx));
         self.cell("Footer", "footer", cx)
             .columns(4)
             .optional()
