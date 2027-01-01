@@ -31,6 +31,7 @@ use crate::{
     cloud_file::now_secs,
     whatsapp::{
         self, Frame, Somebody,
+        call::button::{CallButton, Whom},
         parts::{Trouble, written_phone},
         playing::{PlayEvent, Playing},
         write::{send, write_box::WriteBox},
@@ -85,6 +86,7 @@ pub struct OpenChat {
     who: Option<Who>,
     pub(super) chat: Option<Chat>,
     view: Entity<ChatView>,
+    call: Entity<CallButton>,
     files: Entity<Files>,
     playing: Entity<Playing>,
     shop: Entity<ShopHere>,
@@ -124,10 +126,12 @@ impl OpenChat {
         let files = cx.new(|_| Files::new(frame.store().cloned()));
         let playing = cx.new(|cx| Playing::new(frame.store().cloned(), cx));
         let pictures = files.clone();
+        let call = cx.new(|cx| CallButton::new(frame.clone(), cx));
+        let button = call.clone();
         let view = cx.new(|cx| {
             let pictures =
                 Rc::new(move |file: &FileRef, cx: &App| Files::picture(&pictures, file, cx));
-            ChatView::new(pictures, window, cx)
+            ChatView::new(pictures, button, window, cx)
         });
         let shop = cx.new(|_| ShopHere::new(frame.clone()));
         let heard = vec![
@@ -163,6 +167,7 @@ impl OpenChat {
             who: None,
             chat: None,
             view,
+            call,
             files,
             playing,
             shop,
@@ -490,6 +495,12 @@ impl OpenChat {
             (None, Some(Who::With(new))) => (self.new_head(new, cx), None, None),
             _ => (Head::default(), None, None),
         };
+        let whom = match (&self.chat, &self.who) {
+            (Some(chat), _) => Some(Whom::Chat(Box::new(chat.clone()))),
+            (None, Some(Who::With(new))) => Some(Whom::New(new.clone())),
+            _ => None,
+        };
+        self.call.update(cx, |call, cx| call.set_whom(whom, cx));
         self.trouble = self.find_trouble(cx);
         let lock = lock.or_else(|| self.trouble.as_ref().map(shown::trouble_lock));
         let open = until.filter(|until| *until > now && !self.only_looks);
@@ -558,7 +569,7 @@ impl OpenChat {
     fn asked(&mut self, _: Entity<ChatView>, event: &ChatEvent, cx: &mut Context<Self>) {
         match event.clone() {
             ChatEvent::Older => self.read_older(cx),
-            ChatEvent::Call | ChatEvent::CallBack => {
+            ChatEvent::CallBack => {
                 if let Some(chat) = &self.chat {
                     let chat = chat.id.clone();
                     self.frame.open(whatsapp::Place::AskToCall { chat }, cx);

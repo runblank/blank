@@ -8,8 +8,9 @@ use gpui::{
     prelude::*, px,
 };
 
-use crate::whatsapp::parts::{
-    Menu, MenuChoice, MenuEvent, MenuLine, popup_frame, popup_under, pressed_at,
+use crate::whatsapp::{
+    call::button::CallButton,
+    parts::{Menu, MenuChoice, MenuEvent, MenuLine, popup_frame, popup_under, pressed_at},
 };
 
 const BLOCK: &str = "block";
@@ -37,7 +38,6 @@ pub struct Head {
 /// What somebody asked for at the top of a chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeadEvent {
-    Call,
     Block,
     Unblock,
 }
@@ -45,6 +45,7 @@ pub enum HeadEvent {
 /// The top of a chat.
 pub struct ChatHead {
     head: Head,
+    call: Entity<CallButton>,
     menu: Entity<Menu>,
     /// The question before a block is open.
     asks: bool,
@@ -56,7 +57,7 @@ pub struct ChatHead {
 impl EventEmitter<HeadEvent> for ChatHead {}
 
 impl ChatHead {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(call: Entity<CallButton>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let menu = cx.new(|cx| Menu::new(28.0, window, cx));
         let taken = cx.subscribe(&menu, |this, _, event, cx| {
             let MenuEvent::Taken(key) = event;
@@ -69,6 +70,7 @@ impl ChatHead {
         });
         Self {
             head: Head::default(),
+            call,
             menu,
             asks: false,
             closed_by: None,
@@ -93,7 +95,8 @@ impl ChatHead {
         if menu {
             self.menu.update(cx, |menu, cx| menu.close(cx));
         }
-        let open = menu || self.asks;
+        let call = self.call.update(cx, |call, cx| call.dismiss(cx));
+        let open = menu || call || self.asks;
         self.asks = false;
         cx.notify();
         open
@@ -196,12 +199,7 @@ impl Render for ChatHead {
                     ),
             )
             .when(self.head.can_call && !self.head.blocked, |this| {
-                this.child(
-                    Button::new("call", "Call")
-                        .plain()
-                        .icon(icons::PHONE)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(HeadEvent::Call))),
-                )
+                this.child(self.call.clone())
             })
             .when(self.head.has_menu, |this| {
                 this.child(

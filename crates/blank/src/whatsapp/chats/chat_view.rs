@@ -26,7 +26,10 @@ use super::{
 };
 use crate::{
     cloud_file::now_secs,
-    whatsapp::parts::{When, popup_frame, pressed_at},
+    whatsapp::{
+        call::button::CallButton,
+        parts::{When, popup_frame, pressed_at},
+    },
 };
 
 /// Older messages are asked for when fewer than this are left above.
@@ -39,7 +42,6 @@ const OVERDRAW: f32 = 400.0;
 pub enum ChatEvent {
     /// The top of what is here comes near: read the part before it.
     Older,
-    Call,
     Block,
     Unblock,
     /// The button of the box that says why nothing can be written.
@@ -115,11 +117,15 @@ pub struct ChatView {
 impl EventEmitter<ChatEvent> for ChatView {}
 
 impl ChatView {
-    pub fn new(pictures: Pictures, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let head = cx.new(|cx| ChatHead::new(window, cx));
+    pub fn new(
+        pictures: Pictures,
+        call: Entity<CallButton>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let head = cx.new(|cx| ChatHead::new(call, window, cx));
         let heard = cx.subscribe(&head, |_, _, event, cx| {
             cx.emit(match event {
-                HeadEvent::Call => ChatEvent::Call,
                 HeadEvent::Block => ChatEvent::Block,
                 HeadEvent::Unblock => ChatEvent::Unblock,
             });
