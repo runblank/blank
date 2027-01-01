@@ -1,0 +1,57 @@
+//! The phone beside a form or a list, filled the same way on every screen.
+
+use std::rc::Rc;
+
+use blank_ui::whatsapp::{Phone, Said, Words, first_letters, with_samples};
+use blank_whatsapp::{FileRef, SentSpecial, Template};
+use gpui::{App, ElementId, ImageSource, SharedString};
+
+use super::when::{When, day_begins};
+
+/// Gives the picture behind a file, when it is there.
+pub type Pictures = Rc<dyn Fn(&FileRef, &App) -> Option<ImageSource>>;
+
+/// A customer's phone with the chat of `business` open. It writes days and times as all of
+/// Blank does.
+pub fn phone(id: impl Into<ElementId>, business: impl Into<SharedString>) -> Phone {
+    let business = business.into();
+    let letters = first_letters(&business);
+    Phone::new(id, business, letters).words(Words {
+        date: |at| When::at(at).full_date(),
+        time: |at| When::at(at).time(),
+        days_until: |at| {
+            let today = day_begins(When::now().day());
+            let days = day_begins(When::at(at).day()) - today;
+            // A day on which the clock changes is an hour shorter or longer.
+            (days + 12 * 60 * 60).div_euclid(24 * 60 * 60)
+        },
+    })
+}
+
+/// That phone with `template` in it, and its samples in the places of its variables.
+pub fn template_phone(
+    id: impl Into<ElementId>,
+    business: impl Into<SharedString>,
+    template: &Template,
+    pictures: Option<&Pictures>,
+    cx: &App,
+) -> Phone {
+    let sent = with_samples(template);
+    let cards = match &sent.special {
+        Some(SentSpecial::Carousel { cards }) => cards.as_slice(),
+        _ => &[],
+    };
+    let files = cards.iter().filter_map(|card| card.file.as_ref());
+    let files = sent.header.file().into_iter().chain(files);
+    let found: Vec<(FileRef, ImageSource)> = files
+        .filter_map(|file| Some((file.clone(), pictures?(file, cx)?)))
+        .collect();
+    phone(id, business)
+        .pictures(move |file| {
+            let mut found = found.iter();
+            found
+                .find(|(other, _)| other == file)
+                .map(|(_, source)| source.clone())
+        })
+        .says([Said::from(sent)])
+}
