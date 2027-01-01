@@ -574,6 +574,20 @@ impl LongTextInput {
         self.replace_text_in_range(None, text, window, cx);
     }
 
+    /// Puts `before` and `after` around what is selected, or around the caret, and the caret
+    /// behind both.
+    pub fn surround(
+        &mut self,
+        before: &str,
+        after: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selected = &self.content[self.selected_range.clone()];
+        let text = format!("{before}{selected}{after}");
+        self.replace_text_in_range(None, &text, window, cx);
+    }
+
     /// Types what the clipboard holds where the caret is.
     pub fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
