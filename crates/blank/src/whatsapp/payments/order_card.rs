@@ -1,10 +1,11 @@
 //! The top of a message that asks for a payment: the order, and how it stands.
 
+use blank_protocol::whatsapp::RefundNow;
 use blank_theme::ActiveTheme;
 use blank_whatsapp::Payment;
 use gpui::{AnyElement, AnyView, App, Div, div, prelude::*, px};
 
-use super::order::{OrderNow, refund_mark, refund_words};
+use super::order::{OrderNow, again_line, refund_mark, refund_words};
 use crate::whatsapp::{
     chats::{Around, box_with, products, room},
     parts::{StateMark, StateTone},
@@ -37,8 +38,14 @@ pub fn order_card(payment: &Payment, around: &Around, cx: &App) -> AnyElement {
         let step = step.map(|step| StateMark::new(StateTone::Still, step.name()));
         state_line(now.mark(), now.since(payment.pay_before), cx).children(step)
     });
-    let refunds = now.map_or(&[][..], |now| &now.refunds).iter();
-    let refunds = refunds.map(|refund| state_line(refund_mark(refund), refund_words(refund), cx));
+    let refunds = now.map_or(&[][..], |now| &now.refunds);
+    let again = now.map_or(&[][..], |now| &now.again).iter();
+    let again = again.flat_map(|again| {
+        let (mark, words) = again_line(again);
+        [state_line(mark, words, cx)]
+            .into_iter()
+            .chain(refund_lines(&again.refunds, cx))
+    });
     div()
         .mb(px(6.0))
         .pb(px(3.0))
@@ -47,8 +54,15 @@ pub fn order_card(payment: &Payment, around: &Around, cx: &App) -> AnyElement {
         .child(room(WIDTH))
         .child(box_with(picture, title, line, around, cx).children(menu))
         .children(state)
-        .children(refunds)
+        .children(refund_lines(refunds, cx))
+        .children(again)
         .into_any_element()
+}
+
+/// A line for each part of a payment that goes back, or went back.
+fn refund_lines(refunds: &[RefundNow], cx: &App) -> impl Iterator<Item = Div> {
+    let refunds = refunds.iter();
+    refunds.map(|refund| state_line(refund_mark(refund), refund_words(refund), cx))
 }
 
 /// A mark with quiet words behind it. What comes after them goes on a line of its own when there

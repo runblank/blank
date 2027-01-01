@@ -7,9 +7,9 @@ use blank_db::{
 use blank_protocol::{
     Failure,
     whatsapp::{
-        BusinessDetails, CatalogFrom, CatalogNumber, CatalogSetup, ListOf, Listed, PaymentAccount,
-        PaymentAccounts, PaymentLine, PaymentNow, PaymentState, ProductColumns, ProductLine,
-        ProductState, RefundNow, RefundState,
+        BusinessDetails, CatalogFrom, CatalogNumber, CatalogSetup, ListOf, Listed, PaidAgain,
+        PaymentAccount, PaymentAccounts, PaymentLine, PaymentNow, PaymentState, ProductColumns,
+        ProductLine, ProductState, RefundNow, RefundState,
     },
 };
 use blank_whatsapp::{BY_UPI, Money, OrderState, refusals::selling::REFUND_FAILED};
@@ -131,15 +131,34 @@ pub(super) async fn payments_of(
     messages: Vec<String>,
 ) -> Result<Vec<(String, PaymentNow)>, Failure> {
     let payments = db.whatsapp_payments_of(chat, messages).await;
-    let payments = payments.map_err(failed)?.into_iter();
-    let now = payments.filter_map(|payment| {
-        let now = payment_now(&payment);
+    let payments = payments.map_err(failed)?;
+    let orders = payments.iter().map(|payment| payment.order_number.clone());
+    let again = match payments.is_empty() {
+        true => Vec::new(),
+        false => {
+            let again = db.whatsapp_paid_again(chat, orders.collect());
+            again.await.map_err(failed)?
+        }
+    };
+    let now = payments.into_iter().filter_map(|payment| {
+        let of_it = |paid: &&WhatsAppPayment| paid.again_for() == Some(&*payment.order_number);
+        let again = again.iter().filter(of_it).map(paid_again).collect();
+        let now = payment_now(&payment, again);
         Some((payment.message?, now))
     });
     Ok(now.collect())
 }
 
-fn payment_now(payment: &WhatsAppPayment) -> PaymentNow {
+fn paid_again(payment: &WhatsAppPayment) -> PaidAgain {
+    PaidAgain {
+        number: payment.order_number.clone(),
+        at: payment.paid_at.unwrap_or(payment.state_at),
+        with: payment.paid_with.clone(),
+        refunds: refunds_now(payment),
+    }
+}
+
+fn payment_now(payment: &WhatsAppPayment, again: Vec<PaidAgain>) -> PaymentNow {
     PaymentNow {
         state: state(&payment.state),
         at: payment.paid_at.unwrap_or(payment.state_at),
@@ -147,6 +166,7 @@ fn payment_now(payment: &WhatsAppPayment) -> PaymentNow {
         why: payment.why.clone(),
         step: OrderState::of(&payment.step),
         refunds: refunds_now(payment),
+        again,
         by_upi: payment.company.as_deref() == Some(BY_UPI),
     }
 }

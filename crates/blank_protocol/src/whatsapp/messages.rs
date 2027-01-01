@@ -147,10 +147,27 @@ pub struct PaymentNow {
     /// until somebody tried again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refunds: Vec<RefundNow>,
+    /// The money that came for the order when it was paid already, the oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub again: Vec<PaidAgain>,
     /// It goes to a UPI ID. Meta tells nothing of such a payment, and it is given back in the
     /// owner's own UPI app.
     #[serde(default)]
     pub by_upi: bool,
+}
+
+/// The same amount once more for an order that was paid already.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaidAgain {
+    /// Its own number, which gives this money back and not the order's.
+    pub number: String,
+    pub at: i64,
+    /// How it was paid, such as UPI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<String>,
+    /// What of it goes back, or went back, as for the order itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refunds: Vec<RefundNow>,
 }
 
 /// How a refund stands now.

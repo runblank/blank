@@ -2,7 +2,7 @@
 
 use blank_core::{Filter, ListQuery};
 use blank_protocol::whatsapp::{
-    ListOf, PaymentLine, PaymentNow, PaymentState, RefundNow, RefundState,
+    ListOf, PaidAgain, PaymentLine, PaymentNow, PaymentState, RefundNow, RefundState,
 };
 use blank_whatsapp::{Content, Money, OrderState, Payment, SentSpecial};
 
@@ -53,6 +53,8 @@ pub struct OrderNow {
     pub step: Option<OrderState>,
     /// What went back to the customer, or is on its way to them, the oldest first.
     pub refunds: Vec<RefundNow>,
+    /// What the customer paid for it again, the oldest first.
+    pub again: Vec<PaidAgain>,
     /// Only the business itself can give the money back, in its own UPI app.
     by_upi: bool,
 }
@@ -65,6 +67,7 @@ impl From<PaymentNow> for OrderNow {
             with: now.with,
             step: now.step,
             refunds: now.refunds,
+            again: now.again,
             by_upi: now.by_upi,
         }
     }
@@ -88,6 +91,7 @@ impl OrderNow {
             with: None,
             step: None,
             refunds: Vec::new(),
+            again: Vec::new(),
             by_upi: false,
         }
     }
@@ -118,10 +122,9 @@ impl OrderNow {
             PaymentState::Waiting => format!("until {}", on(until?)),
             PaymentState::Canceled => return None,
             PaymentState::Refunded if self.refunds.is_empty() => return None,
-            PaymentState::Paid | PaymentState::Refunded => match &self.with {
-                Some(with) => format!("with {with}, {}", on(self.at)),
-                None => on(self.at),
-            },
+            PaymentState::Paid | PaymentState::Refunded => {
+                paid_words(self.with.as_deref(), self.at)
+            }
             PaymentState::Failed => match until {
                 Some(until) => format!("{}. They can try again until {}.", on(self.at), on(until)),
                 None => on(self.at),
@@ -196,6 +199,21 @@ impl OrderNow {
         }
         lines
     }
+}
+
+/// How it was paid, and when.
+fn paid_words(with: Option<&str>, at: i64) -> String {
+    let at = When::at(at).full_date_and_time();
+    match with {
+        Some(with) => format!("with {with}, {at}"),
+        None => at,
+    }
+}
+
+/// The colour and the word for money that came again, and the quiet words behind it.
+pub fn again_line(again: &PaidAgain) -> ((StateTone, &'static str), Option<String>) {
+    let words = paid_words(again.with.as_deref(), again.at);
+    ((StateTone::Attention, "Paid again"), Some(words))
 }
 
 /// The colour and the word for money that goes back to the customer.
