@@ -39,6 +39,8 @@ pub struct People {
     find: Entity<FindField>,
     pages: Entity<Pages>,
     from: Entity<PickList>,
+    /// The numbers of the business to choose from.
+    numbers: Vec<String>,
     rows: Vec<Person>,
     /// How many people there are with the words searched for, once they have been read.
     total: Option<u64>,
@@ -50,22 +52,11 @@ pub struct People {
 impl EventEmitter<PeopleEvent> for People {}
 
 impl People {
-    pub fn new(numbers: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let find =
             cx.new(|cx| FindField::new("Search a name or type a number", window, cx).width(292.0));
         let pages = cx.new(|_| Pages::narrow());
-        let first = numbers.first().cloned().unwrap_or_default();
-        let choices = numbers
-            .into_iter()
-            .map(|name| PickChoice::new(name.clone(), name))
-            .collect();
-        let from = cx.new(|cx| {
-            PickList::new(window, cx)
-                .with_choices(choices)
-                .with_chosen(first)
-                .with_no_none()
-                .with_search(false)
-        });
+        let from = cx.new(|cx| PickList::new(window, cx).with_no_none().with_search(false));
         let heard = [
             cx.subscribe(&find, Self::searched),
             cx.subscribe(&pages, |this, _, event, cx| {
@@ -84,12 +75,34 @@ impl People {
             find,
             pages,
             from,
+            numbers: Vec::new(),
             rows: Vec::new(),
             total: None,
             everyone: 0,
             scroll: ScrollHandle::new(),
             _heard: heard,
         }
+    }
+
+    /// Says from which numbers of the business somebody can be written to. The first is taken
+    /// as long as no other one was chosen.
+    pub fn set_numbers(&mut self, numbers: Vec<String>, cx: &mut Context<Self>) {
+        if self.numbers == numbers {
+            return;
+        }
+        let choices = numbers.iter();
+        let choices = choices.map(|name| PickChoice::new(name.clone(), name.clone()));
+        let choices = choices.collect();
+        self.from.update(cx, |from, cx| {
+            from.set_choices(choices, cx);
+            if !numbers
+                .iter()
+                .any(|name| from.chosen() == Some(name.as_str()))
+            {
+                from.set_chosen(numbers.first().cloned().map(Into::into), cx);
+            }
+        });
+        self.numbers = numbers;
     }
 
     pub fn words(&self, cx: &App) -> String {

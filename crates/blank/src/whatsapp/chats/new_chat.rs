@@ -10,13 +10,16 @@ use gpui::{
 };
 
 use super::{People, PeopleEvent, Person};
-use crate::whatsapp::{Frame, Place, PlaceView, parts::dialog::over_window};
+use crate::{
+    store::Store,
+    whatsapp::{Frame, Place, PlaceView, parts::dialog::over_window},
+};
 
 /// The window that starts a chat.
 pub struct NewChat {
     frame: Frame,
     /// Everyone to choose from. It needs a window, so it is made when it is first drawn.
-    people: Option<(Entity<People>, Subscription)>,
+    people: Option<(Entity<People>, Vec<Subscription>)>,
     reading: Option<Task<()>>,
 }
 
@@ -29,15 +32,14 @@ impl NewChat {
         }
     }
 
-    fn make(&self, window: &mut Window, cx: &mut Context<Self>) -> (Entity<People>, Subscription) {
-        let store = self.frame.store().map(|store| store.read(cx));
-        let standing = store.and_then(|store| store.whatsapp());
-        let numbers = standing.map(|standing| standing.numbers.iter());
-        let numbers = numbers.into_iter().flatten();
-        let numbers = numbers.map(|number| number.name.clone()).collect();
-        let people = cx.new(|cx| People::new(numbers, window, cx));
+    fn make(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<People>, Vec<Subscription>) {
+        let people = cx.new(|cx| People::new(window, cx));
         window.focus(&people.focus_handle(cx), cx);
-        let heard = cx.subscribe(&people, |this, _, event, cx| match event {
+        let chosen = cx.subscribe(&people, |this, _, event, cx| match event {
             PeopleEvent::Changed => this.read(cx),
             PeopleEvent::Chosen(somebody) => {
                 this.frame.open(Place::ChatWith(somebody.clone()), cx);
@@ -45,6 +47,14 @@ impl NewChat {
             PeopleEvent::NewGroup => this.frame.open(Place::GroupForm { group: None }, cx),
             PeopleEvent::Close => this.frame.close_dialog(cx),
         });
+        let mut heard = vec![chosen];
+        if let Some(store) = self.frame.store().cloned() {
+            take_numbers(&people, &store, cx);
+            let people = people.clone();
+            heard.push(cx.observe(&store, move |_, store, cx| {
+                take_numbers(&people, &store, cx);
+            }));
+        }
         (people, heard)
     }
 
@@ -88,6 +98,14 @@ impl NewChat {
             .ok();
         }));
     }
+}
+
+/// Hands on the numbers of the business, which may come later than the window.
+fn take_numbers(people: &Entity<People>, store: &Entity<Store>, cx: &mut App) {
+    let standing = store.read(cx).whatsapp().into_iter();
+    let numbers = standing.flat_map(|standing| &standing.numbers);
+    let numbers = numbers.map(|number| number.name.clone()).collect();
+    people.update(cx, |people, cx| people.set_numbers(numbers, cx));
 }
 
 impl PlaceView for NewChat {
