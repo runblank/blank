@@ -52,6 +52,8 @@ pub struct TextInput {
     placeholder: SharedString,
     /// Whether what is typed is drawn as dots, as for a password.
     hidden: bool,
+    /// The most UTF-16 units that can be typed.
+    max_length: Option<usize>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -84,6 +86,7 @@ impl TextInput {
             content: "".into(),
             placeholder: "".into(),
             hidden: false,
+            max_length: None,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -106,6 +109,13 @@ impl TextInput {
     /// Builder: draws what is typed as dots, so a password stays hidden on screen.
     pub fn with_hidden(mut self) -> Self {
         self.hidden = true;
+        self
+    }
+
+    /// Builder: takes no more than this many characters, counted as the web counts them: an
+    /// emoji is two. Text that is set is never cut.
+    pub fn with_max_length(mut self, max_length: usize) -> Self {
+        self.max_length = Some(max_length);
         self
     }
 
@@ -576,6 +586,10 @@ impl EntityInputHandler for TextInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
+        let new_text = match self.max_length {
+            Some(max) => fitting(&self.content, &range, new_text, max),
+            None => new_text,
+        };
 
         let new_content =
             self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
@@ -969,6 +983,26 @@ pub fn field_box(cx: &App) -> gpui::Div {
         .text_color(colors.ink)
 }
 
+/// As much of `new_text` as still fits when it replaces `range` of `content`, which may hold
+/// `max` UTF-16 units.
+pub(crate) fn fitting<'a>(
+    content: &str,
+    range: &Range<usize>,
+    new_text: &'a str,
+    max: usize,
+) -> &'a str {
+    let units = |text: &str| text.encode_utf16().count();
+    let stays = units(&content[..range.start]) + units(&content[range.end..]);
+    let mut room = max.saturating_sub(stays);
+    for (at, letter) in new_text.grapheme_indices(true) {
+        let Some(left) = room.checked_sub(units(letter)) else {
+            return &new_text[..at];
+        };
+        room = left;
+    }
+    new_text
+}
+
 /// Registers the field's key bindings (key context "TextInput"). Call once at start-up.
 pub fn bind_text_input_keys(cx: &mut App) {
     #[cfg(target_os = "macos")]
@@ -1005,4 +1039,20 @@ pub fn bind_text_input_keys(cx: &mut App) {
         KeyBinding::new("end", End, Some("TextInput")),
         KeyBinding::new("enter", Enter, Some("TextInput")),
     ]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fitting;
+
+    #[test]
+    fn typed_text_is_cut_where_the_field_is_full() {
+        assert_eq!(fitting("kitchen", &(7..7), " offer", 10), " of");
+        assert_eq!(
+            fitting("kitchen", &(0..7), "a new kitchen", 10),
+            "a new kitc"
+        );
+        assert_eq!(fitting("offer ", &(6..6), "🎉", 7), "");
+        assert_eq!(fitting("too long", &(0..3), "", 4), "");
+    }
 }

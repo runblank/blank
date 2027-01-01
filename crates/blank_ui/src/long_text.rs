@@ -12,6 +12,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::TextStyles;
 use crate::field::field_frame;
+use crate::text_input::fitting;
 
 actions!(
     long_text,
@@ -104,6 +105,8 @@ pub struct LongTextInput {
     placeholder: SharedString,
     max_lines: usize,
     line_height: f32,
+    /// The most UTF-16 units that can be typed.
+    max_length: Option<usize>,
     /// The least height of a field without a box of its own. `None` draws the box.
     unboxed: Option<Pixels>,
     disabled: bool,
@@ -154,6 +157,7 @@ impl LongTextInput {
             placeholder: "".into(),
             max_lines: DEFAULT_MAX_LINES,
             line_height: LINE_HEIGHT,
+            max_length: None,
             unboxed: None,
             disabled: false,
             submit_on_enter: false,
@@ -198,6 +202,18 @@ impl LongTextInput {
     pub fn with_max_lines(mut self, max_lines: usize) -> Self {
         self.max_lines = max_lines.max(1);
         self
+    }
+
+    /// Builder: takes no more than this many characters, counted as the web counts them: an
+    /// emoji is two. Text that is set is never cut.
+    pub fn with_max_length(mut self, max_length: usize) -> Self {
+        self.max_length = Some(max_length);
+        self
+    }
+
+    /// Changes how many characters it takes.
+    pub fn set_max_length(&mut self, max_length: usize) {
+        self.max_length = Some(max_length);
     }
 
     /// Builder: how high one line is. It is 20 px by default.
@@ -1303,6 +1319,10 @@ impl EntityInputHandler for LongTextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
         let new_text = normalize_text(new_text);
+        let new_text = match self.max_length {
+            Some(max) => fitting(&self.content, &range, &new_text, max).to_string(),
+            None => new_text,
+        };
 
         let new_content =
             self.content[0..range.start].to_owned() + &new_text + &self.content[range.end..];
