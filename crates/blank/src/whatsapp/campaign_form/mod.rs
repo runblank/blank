@@ -4,6 +4,7 @@ pub mod audience;
 pub mod chosen;
 pub mod columns;
 pub mod people_words;
+pub mod value_field;
 pub mod values;
 pub mod written;
 
