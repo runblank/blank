@@ -5,7 +5,7 @@ use blank_protocol::{
     whatsapp::{ByName, NumberFound, Part, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{TextStyles, icons};
 use blank_whatsapp::{Refusal, SetCalls, refusals::chats::no_calls_yet};
 use gpui::{
     App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div,
@@ -15,13 +15,13 @@ use gpui::{
 use crate::whatsapp::{
     Frame, Place, PlaceView,
     call::stopped::stopped,
-    parts::{Help, Notice, Switch},
+    parts::{Help, Notice, Switch, When},
     settings::setting_row,
     write::send::run,
 };
 
-/// Meta allows calls once a number can write to this many people a day.
-const TRUSTED_FROM: u64 = 2_000;
+/// How many people a number can write to in a day before Meta turns on its calls.
+const TRUSTED_FROM: u32 = 2_000;
 
 /// The call settings of one number.
 pub struct CallSettings {
@@ -118,29 +118,6 @@ impl CallSettings {
             .ok();
         }));
     }
-
-    /// What Meta doesn't allow yet or has stopped, and whether calls can be turned on.
-    fn notice(&self, cx: &Context<Self>) -> (Option<Notice>, bool) {
-        let standing = self.frame.store().map(|store| store.read(cx));
-        let Some(standing) = standing.and_then(|store| store.whatsapp()) else {
-            return (None, true);
-        };
-        let mut numbers = standing.numbers.iter();
-        let number = numbers.find(|number| number.name == self.number);
-        let most = number.and_then(|number| number.people_a_day.map(u64::from));
-        if let Some(most) = most.filter(|most| *most < TRUSTED_FROM) {
-            let verify = Help::Verify.button(&self.frame);
-            return (
-                Some(Notice::new(no_calls_yet(most).why).button(verify)),
-                false,
-            );
-        }
-        let stopped = stopped(standing, &self.number).map(|words| {
-            let review = Help::Review.button(&self.frame);
-            Notice::new(words).button(review)
-        });
-        (stopped, true)
-    }
 }
 
 impl PlaceView for CallSettings {
@@ -152,6 +129,41 @@ impl PlaceView for CallSettings {
 }
 
 impl CallSettings {
+    /// How many people the number can write to in a day, when Meta allows it no calls for that.
+    fn limit(&self) -> Option<u32> {
+        let limit = self.found.as_ref()?.number.people_a_day?;
+        (limit < TRUSTED_FROM).then_some(limit)
+    }
+
+    /// What stands over the settings: where else the calls ring, and what Meta has done.
+    fn notices(&self, cx: &App) -> Vec<Notice> {
+        let Some(found) = &self.found else {
+            return Vec::new();
+        };
+        let standing = self.frame.store().and_then(|s| s.read(cx).whatsapp());
+        let stopped = standing.and_then(|standing| stopped(standing, &self.number));
+        let forced = found.calls.voicemail_forced_at;
+        let meta = if let Some(limit) = self.limit() {
+            let words = no_calls_yet(limit.into()).why;
+            Some(Notice::new(words).button(Help::Verify.button(&self.frame)))
+        } else if let Some(stopped) = stopped {
+            Some(Notice::new(stopped).button(Help::Review.button(&self.frame)))
+        } else {
+            forced.map(|at| {
+                let day = When::at(at).full_date();
+                Notice::new(format!(
+                    "Meta turned on voicemail for this number on {day} because too many calls \
+                     went unanswered."
+                ))
+            })
+        };
+        let elsewhere = found.calls.phone_system.as_ref().map(|_| {
+            let words = blank_whatsapp::refusals::chats::calls_in_the_phone_system(&self.number);
+            Notice::new(words.why).calm().icon(icons::PHONE)
+        });
+        elsewhere.into_iter().chain(meta).collect()
+    }
+
     /// The company's own phone system, which has a page of its own.
     fn phone_system(&self, cx: &App) -> Div {
         let found = self.found.as_ref();
@@ -190,10 +202,14 @@ fn explained(
 
 impl Render for CallSettings {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (notice, allowed) = self.notice(cx);
+        let allowed = self.limit().is_none();
         let refused = self.refused.iter();
         let refused = refused.map(|refusal| Notice::new(refusal.why.clone()));
-        let notices: Vec<Notice> = notice.into_iter().chain(refused).collect();
+        let notices = self.notices(cx).into_iter().chain(refused).enumerate();
+        let notices = notices.map(|(place, notice)| {
+            let first = div().when(place > 0, |this| this.mt(px(8.0)));
+            first.mb(px(4.0)).child(notice)
+        });
         let takes = self.takes.clone().map(|takes| {
             // What is on can still be turned off.
             takes.update(cx, |takes, cx| {
@@ -209,11 +225,7 @@ impl Render for CallSettings {
             .flex()
             .flex_col()
             .w_full()
-            .children(
-                notices
-                    .into_iter()
-                    .map(|notice| div().mb(px(4.0)).child(notice)),
-            )
+            .children(notices)
             .children(takes)
             .children(on.then(|| self.phone_system(cx)))
     }
