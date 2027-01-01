@@ -54,7 +54,10 @@ pub(super) async fn begin(
     let stops = match &ready {
         Err(_) => Some(None),
         Ok(ready) if !ready.wrong.is_empty() => Some(None),
-        Ok(ready) => ready.troubles.first().map(|(stops, _)| called(*stops)),
+        Ok(ready) => match ready.troubles.first() {
+            Some((stops, _)) => Some(called(*stops)),
+            None => ready.files(&work).await?.map(|_| None),
+        },
     };
     match (stops, ready) {
         (None, Ok(ready)) => {

@@ -14,6 +14,7 @@ use super::{
     values,
 };
 use crate::whatsapp::{
+    files::wont_work,
     functions::{Work, broke},
     reading,
     send::{Stands, Stops},
@@ -85,11 +86,17 @@ impl Ready {
         }))
     }
 
+    /// Fetches the files of its template, which aren't here yet when it was made somewhere else.
+    /// Gives why it can't go out when one of them can't be had.
+    pub(super) async fn files(&self, work: &Work) -> anyhow::Result<Option<Refusal>> {
+        let template = file::here(&work.shared, &work.db, &self.template).await?;
+        let here = file::all_here(&work.shared, &template);
+        Ok((!here).then(|| wont_work("template", &self.template.name)))
+    }
+
     /// Lets it begin: whoever gets it is fixed from here on. It has to be scheduled. Gives
     /// whether it began now and not before.
     pub(super) async fn begin(self, work: &Work, campaign: &str) -> anyhow::Result<bool> {
-        // A template that was made somewhere else may not have its files here yet.
-        file::here(&work.shared, &work.db, &self.template).await?;
         let begins = WhatsAppBegins {
             campaign: campaign.to_string(),
             audience: self.asked.of(),

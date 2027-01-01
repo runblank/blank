@@ -137,6 +137,14 @@ fn put(workspace: &Path, name: &str, goes: Attached, bytes: Vec<u8>) -> anyhow::
     Ok(file)
 }
 
+/// Whether every file of a template is here. Without them it can't be sent.
+pub(in crate::whatsapp) fn all_here(shared: &Shared, template: &Template) -> bool {
+    let files = template.files();
+    shared
+        .folder()
+        .is_none_or(|folder| files.iter().all(|sample| is_here(folder, sample.file)))
+}
+
 fn is_here(workspace: &Path, file: &FileRef) -> bool {
     let at = file
         .path

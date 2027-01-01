@@ -81,6 +81,9 @@ pub(in crate::whatsapp) async fn start_campaign(
         return Ok((Came::Would(would(&ready, goes_out_at)), warned));
     }
 
+    if let Some(gone) = ready.files(work).await.map_err(broke)? {
+        return Err(vec![gone]);
+    }
     let starts = starts(work).await;
     let change = move |row: &mut WhatsAppCampaign| {
         if not_begun(row) || never_began(row) {
