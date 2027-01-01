@@ -6,5 +6,6 @@ pub mod rows;
 pub mod say;
 pub mod send;
 pub mod to_whom;
+pub mod upload;
 pub mod write_box;
 pub mod written;
