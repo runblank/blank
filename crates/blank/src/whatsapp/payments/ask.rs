@@ -10,7 +10,7 @@ use blank_protocol::{
         PaymentAccounts, PaymentLine, Place as Lines, ProductLine, WhatsAppNews,
     },
 };
-use blank_ui::{PickChoice, whatsapp::Said};
+use blank_ui::{Button, PickChoice, whatsapp::Said};
 use blank_whatsapp::{BY_UPI, Content, DeliverTo, OrderItem};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render,
@@ -24,7 +24,7 @@ use super::{
     outgoing::{AboutOrder, Outgoing},
 };
 use crate::whatsapp::{
-    Frame, PlaceView,
+    Frame, Place, PlaceView,
     catalog::{
         picker::{Many, ProductPicker, ProductsChosen},
         picture::{pictures_here, product_files},
@@ -32,6 +32,7 @@ use crate::whatsapp::{
     },
     chats::Files,
     parts::{FormFieldEvent, Mistakes, Notice, ask, phone, when::unix_now},
+    persons_step::open_from_settings,
     write::{fields::Shape, say::Sent},
 };
 
@@ -357,7 +358,15 @@ impl AskForPayment {
     /// Says that nobody can pay yet, once that is known.
     fn not_connected(&self) -> Option<Notice> {
         let none = self.accounts.as_ref().is_some_and(Vec::is_empty);
-        none.then(|| Notice::new("You haven't connected a way to take payments yet."))
+        none.then(|| {
+            let frame = self.out.frame.clone();
+            let connect = Button::new("connect-payments", "Connect one");
+            let connect = connect.on_click(move |_, _, cx| {
+                frame.close_dialog(cx);
+                open_from_settings(Place::Payments, &frame, cx);
+            });
+            Notice::new("You haven't connected a way to take payments yet.").button(connect)
+        })
     }
 }
 

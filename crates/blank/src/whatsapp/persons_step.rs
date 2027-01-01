@@ -66,7 +66,7 @@ pub fn open_step(asked: &PersonsStep, frame: &Frame, cx: &mut App) {
 }
 
 /// Opens a page that belongs to Settings and leads back there.
-fn open_from_settings(page: Place, frame: &Frame, cx: &mut App) {
+pub fn open_from_settings(page: Place, frame: &Frame, cx: &mut App) {
     frame.open(Place::Numbers, cx);
     frame.open(page, cx);
 }
