@@ -104,3 +104,25 @@ fn talked(call: &Value, ended: i64) -> Option<(i64, u32)> {
     let from = moment(&call["start_time"]).unwrap_or(ended - i64::from(seconds));
     Some((from, seconds))
 }
+
+/// One thing said in a call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Spoken {
+    pub by_customer: bool,
+    pub text: String,
+}
+
+/// What was said in a call, in its order, out of the file Meta makes of it. Meta hears each
+/// side apart, the business first. Gives nothing when it is no such file.
+pub fn spoken(file: &Value) -> Option<Vec<Spoken>> {
+    let all = file["transcript"]["segments"].as_array()?;
+    let one = |said: &Value| {
+        let by_customer = match said["channel"].as_u64() {
+            Some(side) => side == 1,
+            None => said["speaker"] == "Customer",
+        };
+        let text = text(&said["text"])?.trim().to_string();
+        Some(Spoken { by_customer, text })
+    };
+    Some(all.iter().filter_map(one).collect())
+}

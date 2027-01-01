@@ -16,7 +16,7 @@ mod who;
 use serde_json::Value;
 
 pub use before::{Before, OldChats, OldMessage};
-pub use calls::{CallCame, CallSaid};
+pub use calls::{CallCame, CallSaid, Spoken, spoken};
 pub use messages::{Ad, MessageCame, Said};
 pub use people::{ContactCame, OffersSaid};
 pub use statuses::{Price, Status, Trouble};
