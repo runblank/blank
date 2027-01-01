@@ -19,7 +19,7 @@ mod special;
 pub mod use_ready;
 mod words;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use blank_protocol::whatsapp::{Part, WhatsAppNews};
 use blank_theme::ActiveTheme;
@@ -45,6 +45,9 @@ use crate::whatsapp::{
 
 /// The width of the band with the phone.
 const PHONE_BAND: f32 = 334.0;
+
+/// What stands for the code in the sample of a login code.
+const SAMPLE_CODE: &str = "123456";
 
 /// The form of a template.
 ///
@@ -155,6 +158,7 @@ impl TemplateForm {
         let mut template = self.template.clone();
         if template.category == Category::Authentication {
             template.header = Header::None;
+            template.samples = BTreeMap::from([("1".to_string(), SAMPLE_CODE.to_string())]);
         }
         settle(&mut template);
         template
