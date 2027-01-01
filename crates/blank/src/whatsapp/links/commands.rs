@@ -56,10 +56,16 @@ impl Commands {
         });
         let after = does.clone();
         let heard = [
-            cx.subscribe(&name, move |_, _, event, cx| {
-                // Whoever has only written the name is on the way to the next field.
-                let goes_on = after.read(cx).text(cx).is_empty();
-                if *event == FormFieldEvent::Changed || !goes_on {
+            cx.subscribe_in(&name, window, move |_, _, event, window, cx| {
+                let next = after.read(cx);
+                // Whoever has only written the name is on the way to the next field, unless
+                // they went somewhere else.
+                let goes_on = next.text(cx).is_empty()
+                    && match event {
+                        FormFieldEvent::Left => next.focus_handle(cx).is_focused(window),
+                        event => *event != FormFieldEvent::Changed,
+                    };
+                if !goes_on {
                     cx.emit(*event);
                 }
                 cx.notify();
