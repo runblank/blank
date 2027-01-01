@@ -3136,6 +3136,7 @@ impl Store {
         cx: &mut Context<Self>,
     ) -> Task<anyhow::Result<Decided>> {
         self.writes += 1;
+        let world = self.world;
         // A read that started before this decision would show the row as it was.
         self.reading = None;
         cx.spawn(async move |this, cx| {
@@ -3147,8 +3148,13 @@ impl Store {
                     tracing::error!(what, id, reason = %format!("{error:#}"), "a decision could not be carried out")
                 }
             }
-            this.update(cx, |store: &mut Store, cx| store.written(cx))
-                .ok();
+            this.update(cx, |store: &mut Store, cx| {
+                // Those of a workspace that was left are not counted any more.
+                if store.world == world {
+                    store.written(cx);
+                }
+            })
+            .ok();
             result
         })
     }
