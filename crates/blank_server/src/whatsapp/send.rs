@@ -2,7 +2,7 @@
 
 use blank_db::{Database, WhatsAppBy, WhatsAppChat, WhatsAppNumber};
 use reqwest::Method;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::meta::{Meta, MetaError};
 use crate::shared::Shared;
@@ -19,6 +19,23 @@ pub(super) async fn post(
     Meta::of(shared, account)?
         .ask(Method::POST, &format!("{number}/messages"), body)
         .await
+}
+
+/// The beginning of everything that goes to a chat: to whom. `None` when Meta has no name
+/// for them.
+pub(super) fn to(chat: &WhatsAppChat) -> Option<Map<String, Value>> {
+    let mut body = Map::new();
+    body.insert("messaging_product".into(), "whatsapp".into());
+    let kind = if chat.is_group { "group" } else { "individual" };
+    body.insert("recipient_type".into(), kind.into());
+    match (&chat.phone, &chat.meta_id) {
+        (Some(phone), _) if !chat.is_group => body.insert("to".into(), phone.clone().into()),
+        (_, Some(id)) if chat.is_group => body.insert("to".into(), id.clone().into()),
+        // Somebody with only a username is known to Meta by an id.
+        (None, Some(id)) => body.insert("recipient".into(), id.clone().into()),
+        _ => return None,
+    };
+    Some(body)
 }
 
 /// Tells Meta that somebody read a customer's message, which is how the customer sees it.

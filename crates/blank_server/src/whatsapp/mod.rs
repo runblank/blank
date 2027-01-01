@@ -20,6 +20,8 @@ mod current;
 mod functions;
 mod key;
 mod look;
+#[allow(dead_code)]
+mod mark;
 mod meta;
 mod news;
 mod profile;
