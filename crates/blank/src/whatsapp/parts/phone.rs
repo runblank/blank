@@ -16,6 +16,11 @@ use super::{
 /// How wide the choice under a phone is.
 const CHOICE_WIDTH: f32 = 268.0;
 
+/// From when to when a booking is that only shows how one looks, in hours of the day.
+const BEGINS: i64 = 10;
+const ENDS: i64 = 11;
+const HOUR: i64 = 60 * 60;
+
 /// Gives the picture behind a file, when it is there.
 pub type Pictures = Rc<dyn Fn(&FileRef, &App) -> Option<ImageSource>>;
 
@@ -81,7 +86,13 @@ pub fn template_phone(
     pictures: Option<&Pictures>,
     cx: &App,
 ) -> Phone {
-    sent_phone(id, business, with_samples(template), pictures, cx)
+    let mut sent = with_samples(template);
+    if let Some(SentSpecial::Booking(booking)) = &mut sent.special {
+        let day = day_begins(When::at(booking.starts).day());
+        booking.starts = day + BEGINS * HOUR;
+        booking.ends = Some(day + ENDS * HOUR);
+    }
+    sent_phone(id, business, sent, pictures, cx)
 }
 
 /// That phone with a template as one person gets it.
