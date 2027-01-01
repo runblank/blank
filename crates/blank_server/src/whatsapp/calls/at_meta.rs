@@ -3,7 +3,7 @@
 use blank_db::WhatsAppNumber;
 use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, Hours, Voicemail};
 use blank_whatsapp::{
-    CALL_LANGUAGES, Clock, FileRef, Weekday, call_language, greeting,
+    CALL_LANGUAGES, Clock, FileRef, GREETINGS, Weekday, call_language, greeting,
     rules::numbers::{RINGS_FOR, minutes},
 };
 use serde_json::{Map, Value, json};
@@ -30,6 +30,15 @@ pub(super) fn for_meta(settings: &CallSettings, clock: &Clock, zone: &str) -> Ma
         }),
         None => json!({ "status": "DISABLED" }),
     };
+    let voicemail = match &settings.voicemail {
+        Some(voicemail) => json!({
+            "status": "ENABLED",
+            // It also starts when somebody declines, and when Blank does because it is closed.
+            "triggers": ["REJECT", "TIMEOUT"],
+            "audio": { "default": announcement(voicemail) },
+        }),
+        None => json!({ "status": "DISABLED" }),
+    };
     let all = [
         ("status", json!(on_or_off(settings.on))),
         ("call_icon_visibility", json!(shown)),
@@ -42,6 +51,7 @@ pub(super) fn for_meta(settings: &CallSettings, clock: &Clock, zone: &str) -> Ma
             "callback_permission_status",
             json!(on_or_off(settings.offer_call_back)),
         ),
+        ("voicemail", voicemail),
     ];
     all.map(|(name, value)| (name.to_string(), value))
         .into_iter()
@@ -106,6 +116,19 @@ fn written(week: &[Hours]) -> Vec<Value> {
         })
     });
     times.collect()
+}
+
+fn announcement(voicemail: &Voicemail) -> Value {
+    let after = voicemail.after_seconds;
+    match &voicemail.greeting {
+        Greeting::Meta { text, language } => json!({
+            "announcement_source": "preset",
+            "announcement_preset": greeting(text).unwrap_or(GREETINGS[0]).0,
+            "announcement_language": call_language(language).map_or("en", |known| known.1),
+            "timeout_seconds": after,
+        }),
+        Greeting::Recording { .. } => Value::Null,
+    }
 }
 
 /// Takes over what Meta has, and leaves what only Blank knows: what is recorded, the special

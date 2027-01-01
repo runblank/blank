@@ -51,11 +51,14 @@ pub(in crate::whatsapp) async fn set_calls(
         true => Map::new(),
         false => for_meta(&before, &clock, zone),
     };
+    let chosen = with.voicemail.is_some();
     let new = after.clone();
     let hours = read_week(&told["call_hours"]);
     let keep = move |row: &mut WhatsAppNumber| {
         put(row, &new);
         row.calls.insert(HOURS_AT_META.to_string(), json!(hours));
+        // Somebody has decided about the voicemail since.
+        row.voicemail_forced_at = row.voicemail_forced_at.filter(|_| !chosen);
     };
     let row = change(work, &number.name, keep).await?;
     let mut changes = told;

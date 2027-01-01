@@ -1,10 +1,16 @@
 //! What a change makes of the settings for calls.
 
-use blank_protocol::whatsapp::{ButtonFor, CallSettings, SpecialDay};
-use blank_whatsapp::{Clock, Refusal, SetCalls, Weekday, country_code};
+use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, SpecialDay, Voicemail};
+use blank_whatsapp::{
+    CALL_LANGUAGES, Clock, FileRef, GREETINGS, Refusal, SetCalls, SetVoicemail, Weekday,
+    call_language, country_code, greeting, rules::numbers::RINGS_FOR,
+};
 
 use super::moment;
-use crate::whatsapp::functions::{By, Work};
+use crate::whatsapp::{
+    files,
+    functions::{By, Work},
+};
 
 /// The settings as they will be. What is missing in the change stays as it is.
 pub(super) fn merged(
@@ -57,6 +63,12 @@ pub(super) fn merged(
             Err(why) => wrong.push(why),
         }
     }
+    if let Some(set) = &with.voicemail {
+        now.voicemail = match set.on {
+            Some(false) => None,
+            _ => Some(voicemail(known.voicemail.clone(), set, wrong)),
+        };
+    }
     now
 }
 
@@ -81,4 +93,61 @@ fn button_for(who: &str) -> Result<ButtonFor, Refusal> {
             }
         }
     })
+}
+
+/// A recording stands in it by its path only, until it is read.
+fn voicemail(known: Option<Voicemail>, set: &SetVoicemail, wrong: &mut Vec<Refusal>) -> Voicemail {
+    let mut now = known.unwrap_or_else(|| Voicemail {
+        greeting: Greeting::Meta {
+            text: GREETINGS[1].1.to_string(),
+            language: CALL_LANGUAGES[0].0.to_string(),
+        },
+        after_seconds: 20,
+    });
+    let spoken = match &now.greeting {
+        Greeting::Meta { language, .. } => language.clone(),
+        Greeting::Recording { .. } => CALL_LANGUAGES[0].0.to_string(),
+    };
+    let named = language(&set.language, "voicemail.language", wrong);
+    if let Some(said) = &set.greeting {
+        now.greeting = match (greeting(said), now.greeting) {
+            (Some((_, text)), _) => Greeting::Meta {
+                text: text.to_string(),
+                language: spoken,
+            },
+            (None, Greeting::Recording { file, seconds }) if file.path.as_ref() == Some(said) => {
+                Greeting::Recording { file, seconds }
+            }
+            (None, _) => Greeting::Recording {
+                file: FileRef {
+                    path: Some(said.clone()),
+                    ..FileRef::default()
+                },
+                seconds: 0,
+            },
+        };
+    }
+    if let (Some(named), Greeting::Meta { language, .. }) = (named, &mut now.greeting) {
+        *language = named;
+    }
+    if let Some(after) = set.after_seconds {
+        if !RINGS_FOR.contains(&after) {
+            let all = RINGS_FOR.map(|seconds| seconds.to_string()).join(", ");
+            let why = files::wont_work("voicemail.after_seconds", &format!("{after} seconds"));
+            wrong.push(why.next(format!("one of: {all}")));
+        }
+        now.after_seconds = after;
+    }
+    now
+}
+
+fn language(named: &Option<String>, at: &str, wrong: &mut Vec<Refusal>) -> Option<String> {
+    let named = named.as_deref()?;
+    let known = call_language(named);
+    if known.is_none() {
+        let all = CALL_LANGUAGES.map(|(name, _)| name).join(", ");
+        let why = format!("There is no language {named}.");
+        wrong.push(Refusal::at(at, why).next(format!("one of: {all}")));
+    }
+    known.map(|(name, _)| name.to_string())
 }

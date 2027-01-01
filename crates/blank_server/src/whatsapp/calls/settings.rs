@@ -2,8 +2,10 @@
 //! the business is open.
 
 use blank_db::WhatsAppNumber;
-use blank_protocol::whatsapp::{ButtonFor, CallSettings, PhoneSystem};
-use blank_whatsapp::{Clock, SetCalls, SpecialDay, Weekday, country_name, rules::numbers::minutes};
+use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, PhoneSystem};
+use blank_whatsapp::{
+    Clock, SetCalls, SetVoicemail, SpecialDay, Weekday, country_name, rules::numbers::minutes,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
@@ -77,6 +79,24 @@ pub(super) fn as_given(name: &str, settings: &CallSettings) -> SetCalls {
         day: special.day.clone(),
         hours: special.hours.clone(),
     });
+    let voicemail = match &settings.voicemail {
+        Some(voicemail) => {
+            let (greeting, language) = match &voicemail.greeting {
+                Greeting::Meta { text, language } => (Some(text.clone()), Some(language.clone())),
+                Greeting::Recording { file, .. } => (file.path.clone(), None),
+            };
+            SetVoicemail {
+                on: Some(true),
+                greeting,
+                language,
+                after_seconds: Some(voicemail.after_seconds),
+            }
+        }
+        None => SetVoicemail {
+            on: Some(false),
+            ..SetVoicemail::default()
+        },
+    };
     SetCalls {
         number: name.to_string(),
         on: Some(settings.on),
@@ -90,6 +110,7 @@ pub(super) fn as_given(name: &str, settings: &CallSettings) -> SetCalls {
                 names.collect::<Vec<_>>().join(", ")
             }
         }),
+        voicemail: Some(voicemail),
         offer_call_back: Some(settings.offer_call_back),
         ..SetCalls::default()
     }
