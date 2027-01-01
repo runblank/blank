@@ -22,6 +22,8 @@ pub(super) struct CampaignList {
     /// The page that is being read is shown from its top.
     pub(super) from_top: bool,
     pub(super) reading: Option<Task<()>>,
+    /// Something changed while the page was being read, so it has to be read again.
+    pub(super) stale: bool,
     _heard: Vec<Subscription>,
 }
 
@@ -48,6 +50,7 @@ impl CampaignList {
             rows: Vec::new(),
             from_top: false,
             reading: None,
+            stale: false,
             _heard: heard,
         };
         this.read(true, cx);

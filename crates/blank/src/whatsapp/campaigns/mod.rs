@@ -79,6 +79,9 @@ impl PlaceView for CampaignsView {
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
         if news.parts.contains(&Part::Campaigns) {
             self.read_held(cx);
+            if let Some(list) = &self.list {
+                list.update(cx, |list, cx| list.read_again(cx));
+            }
         }
     }
 

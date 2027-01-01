@@ -31,9 +31,20 @@ impl CampaignList {
         store.whatsapp_ask::<call::WhatsAppCampaigns>(asked, cx)
     }
 
+    /// Reads the page shown again after something changed. While a campaign goes out that
+    /// happens twice a second, so a page on its way is waited for.
+    pub(super) fn read_again(&mut self, cx: &mut Context<Self>) {
+        if self.reading.is_some() {
+            self.stale = true;
+        } else {
+            self.read(false, cx);
+        }
+    }
+
     /// Reads the page shown, and shows it from its top when it is another one.
     pub(super) fn read(&mut self, from_top: bool, cx: &mut Context<Self>) {
         self.from_top |= from_top;
+        self.stale = false;
         let order = self.table.read(cx).order().cloned();
         let list = list_asked(ListQuery::default(), order.as_ref(), &self.pages, cx);
         let Some(page) = self.ask(list, cx) else {
@@ -47,8 +58,16 @@ impl CampaignList {
                     Ok(page) => this.came(page, cx),
                     Err(_) => tracing::warn!("the campaigns could not be read"),
                 }
+                this.catch_up(cx);
             })
             .ok();
         }));
+    }
+
+    /// Reads the page again when something changed while it was being read.
+    pub(super) fn catch_up(&mut self, cx: &mut Context<Self>) {
+        if self.stale && self.reading.is_none() {
+            self.read(false, cx);
+        }
     }
 }
