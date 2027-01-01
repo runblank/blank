@@ -2,6 +2,7 @@
 
 mod ad;
 mod all_chats;
+mod beside;
 mod bubble;
 mod chat_view;
 pub mod files;

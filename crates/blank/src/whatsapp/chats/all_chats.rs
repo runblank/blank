@@ -8,16 +8,21 @@ use blank_protocol::{
     whatsapp::{ListOf, Part, Standing, WhatsAppNews},
 };
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, Render, SharedString, Subscription, Task, Window,
-    div, prelude::*,
+    AnyElement, Context, Entity, IntoElement, Pixels, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
 use super::{
-    ChatList, ListEvent, PART, Wanted, new_chat_button,
+    ChatList, ListEvent, PART, Wanted,
+    beside::Beside,
+    new_chat_button,
     open_chat::{OpenChat, OpenChatEvent, Who},
     shown,
 };
 use crate::whatsapp::{Frame, Place, PlaceView};
+
+/// How wide the window has to be for what stands beside the open chat.
+const ROOM_BESIDE: Pixels = px(1000.0);
 
 /// All chats and the open one.
 pub struct ChatsView {
@@ -32,12 +37,15 @@ pub struct ChatsView {
     /// Whether there are groups to choose.
     has_groups: bool,
     looking: Option<Task<()>>,
+    /// Whether a side panel stands at the right.
+    has_side: bool,
 }
 
 /// The two halves of the view. They need a window, so they are made when it is first drawn.
 struct Parts {
     list: Entity<ChatList>,
     open: Entity<OpenChat>,
+    beside: Entity<Beside>,
     _heard: Vec<Subscription>,
 }
 
@@ -51,13 +59,22 @@ impl ChatsView {
             standing: None,
             has_groups: false,
             looking: None,
+            has_side: false,
         }
     }
 
     fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Parts {
         let list = cx.new(|cx| ChatList::new(window, cx));
         let open = cx.new(|cx| OpenChat::new(self.frame.clone(), false, window, cx));
+        let beside = cx.new(|cx| Beside::new(self.frame.clone(), cx));
         let mut heard = vec![
+            cx.observe(&open, |this, open, cx| {
+                if let Some(parts) = &this.parts {
+                    let who = open.read(cx).who().cloned();
+                    parts.beside.update(cx, |beside, cx| beside.follow(who, cx));
+                }
+            }),
+            cx.observe(&beside, |_, _, cx| cx.notify()),
             cx.subscribe(&list, Self::listed),
             cx.subscribe(&open, |this, _, event, cx| match event {
                 OpenChatEvent::Found(chat) => this.mark(Some(chat.clone()), cx),
@@ -76,6 +93,7 @@ impl ChatsView {
         Parts {
             list,
             open,
+            beside,
             _heard: heard,
         }
     }
@@ -254,6 +272,11 @@ impl PlaceView for ChatsView {
         }
     }
 
+    fn beside(&mut self, side: Option<&Place>, cx: &mut Context<Self>) {
+        self.has_side = side.is_some();
+        cx.notify();
+    }
+
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
         let Some(parts) = &self.parts else {
             return;
@@ -289,11 +312,15 @@ impl Render for ChatsView {
             list.update(cx, |list, cx| list.read_again(cx));
         }
         let parts = self.parts.as_ref();
+        let has_room = !self.has_side && window.viewport_size().width >= ROOM_BESIDE;
+        let beside = parts.map(|parts| parts.beside.clone());
+        let beside = beside.filter(|beside| has_room && !beside.read(cx).is_empty());
         div()
             .flex()
             .size_full()
             .min_h_0()
             .children(parts.map(|parts| parts.list.clone()))
             .children(parts.map(|parts| parts.open.clone()))
+            .children(beside)
     }
 }

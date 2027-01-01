@@ -113,7 +113,7 @@ pub enum ListEvent {
 impl EventEmitter<ListEvent> for ListView {}
 
 /// The text a cell shows: flags as Yes or No, and everything else as it is.
-fn shown_text(kind: ColumnKind, value: Option<&str>) -> String {
+pub(crate) fn shown_text(kind: ColumnKind, value: Option<&str>) -> String {
     match kind {
         ColumnKind::Flag => match value {
             Some("true") => "Yes".to_string(),
