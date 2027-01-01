@@ -105,8 +105,9 @@ fn stands(row: &mut WhatsAppTemplate, now: TemplateStands) {
     }
     // Meta says once more what is known here, such as what somebody did in Blank.
     let again = before == now.state && now.since <= row.state_at + APART;
-    if !again {
-        row::stands(row, now.state, now.since);
+    match again {
+        true => row.state_at = row.state_at.max(now.since),
+        false => row::stands(row, now.state, now.since),
     }
     row.why = now.why.or(row.why.take());
     if now.state == TemplateState::Paused {
@@ -159,6 +160,12 @@ mod tests {
             assert_eq!(row.state, "paused");
             assert_eq!(row.sendable_again_at, Some(T + 41_600));
         }
+        // Also when everything happens within a minute.
+        let mut row = template(Active, T);
+        for (state, at) in [(Paused, T + 10), (Paused, T + 12), (Active, T + 11)] {
+            take_in(&mut row, at, now(state, at, None));
+        }
+        assert_eq!(row.state, "paused");
         // An approval from before the last edit doesn't end its review.
         let mut row = template(InReview, T + 1_000);
         take_in(&mut row, T, now(Active, T, None));
