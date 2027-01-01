@@ -103,6 +103,8 @@ pub struct WhatsAppLines {
     pub lines: Vec<WhatsAppLine>,
     pub more_before: bool,
     pub more_after: bool,
+    /// The messages that lines of this part reply to, by their ids.
+    pub answered: HashMap<String, WhatsAppMessage>,
 }
 
 /// The most lines of a chat one read gives.
@@ -229,6 +231,7 @@ async fn lines(
     Ok(WhatsAppLines {
         more_before: more_before || matches!(place, WhatsAppPlace::After(_)),
         more_after: more_after || matches!(place, WhatsAppPlace::Before(_)),
+        answered: answered(&mut *conn, &lines).await?,
         lines,
     })
 }
@@ -248,6 +251,22 @@ pub(super) async fn whole(
         .map(|c| (c.id.clone(), WhatsAppLine::Call(c.into())));
     let mut lines: HashMap<String, WhatsAppLine> = messages.chain(calls).collect();
     Ok(ids.iter().filter_map(|id| lines.remove(id)).collect())
+}
+
+/// The messages that these lines reply to.
+async fn answered(
+    conn: &mut PgConnection,
+    lines: &[WhatsAppLine],
+) -> anyhow::Result<HashMap<String, WhatsAppMessage>> {
+    let ids: Vec<String> = lines
+        .iter()
+        .filter_map(|line| match line {
+            WhatsAppLine::Message(message) => message.answers.clone(),
+            WhatsAppLine::Call(_) => None,
+        })
+        .collect();
+    let messages: Vec<WhatsAppMessage> = by_ids(conn, &ids).await?;
+    Ok(messages.into_iter().map(|m| (m.id.clone(), m)).collect())
 }
 
 /// Rows of a table by their ids.
