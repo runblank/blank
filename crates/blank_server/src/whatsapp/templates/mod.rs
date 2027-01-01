@@ -2,6 +2,7 @@
 //! does with them.
 
 pub(super) mod copy;
+mod given;
 pub(super) mod library;
 mod now;
 mod row;
