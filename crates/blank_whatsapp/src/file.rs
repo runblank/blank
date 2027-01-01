@@ -10,6 +10,9 @@ pub struct FileRef {
     /// Where it lies in the workspace's files folder. Missing until Blank has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// Meta's id of it, until Blank has it. Only the files of a flow's answers have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_meta: Option<String>,
     pub name: String,
     pub mime: String,
     /// In bytes.

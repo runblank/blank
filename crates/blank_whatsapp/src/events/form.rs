@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::text;
 use crate::account::moment;
-use crate::{Answered, CallAnswer, Content, FlowAnswer, FlowAnswers};
+use crate::{Answered, CallAnswer, Content, FileRef, FlowAnswer, FlowAnswers};
 
 /// The lines of an address in the order WhatsApp asks for them: Meta's name of each and how
 /// WhatsApp writes it.
@@ -42,6 +42,9 @@ pub(super) fn filled_in(answer: &Value) -> Option<Content> {
                 Value::String(text) => Answered::Text(text.clone()),
                 Value::Number(number) => Answered::Text(number.to_string()),
                 Value::Bool(yes) => Answered::Yes(*yes),
+                Value::Array(given) if given.iter().any(Value::is_object) => {
+                    Answered::Files(given.iter().filter_map(added).collect())
+                }
                 Value::Array(chosen) => {
                     let chosen = chosen.iter().map(|one| Some(one.as_str()?.to_string()));
                     Answered::Choices(chosen.collect::<Option<_>>()?)
@@ -56,6 +59,21 @@ pub(super) fn filled_in(answer: &Value) -> Option<Content> {
         answers: answers.collect(),
         saved_in: None,
     }))
+}
+
+/// A photo or document that somebody added in a flow.
+fn added(file: &Value) -> Option<FileRef> {
+    let about = |key: &str| file[key].as_str().unwrap_or_default().to_string();
+    let id = match &file["id"] {
+        Value::Number(id) => id.to_string(),
+        id => text(id)?.to_string(),
+    };
+    Some(FileRef {
+        at_meta: Some(id),
+        name: about("file_name"),
+        mime: about("mime_type"),
+        ..FileRef::default()
+    })
 }
 
 /// Whether the business may call them.

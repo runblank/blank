@@ -17,7 +17,7 @@ use blank_whatsapp::events::{Spoken, spoken};
 use futures_util::{StreamExt, stream};
 use serde_json::{Map, Value, json};
 
-use super::{files, meta::Meta, news};
+use super::{files, flows::answers, meta::Meta, news};
 use crate::shared::Shared;
 
 /// How many files are fetched at the same time, and how many are read from the list at once.
@@ -98,7 +98,7 @@ async fn fetch(
     let account = number.and_then(|number| number.account_id);
     let account = account.ok_or("its number has no account")?;
     let name = match file.of {
-        WhatsAppFileOf::Message => safe(&file.name),
+        WhatsAppFileOf::Message | WhatsAppFileOf::Answer => safe(&file.name),
         WhatsAppFileOf::Ad => "ad.jpg".to_string(),
         WhatsAppFileOf::Voicemail => "voicemail.ogg".to_string(),
         WhatsAppFileOf::Recording => "call.ogg".to_string(),
@@ -129,6 +129,10 @@ async fn fetch(
                 let (known, seconds) = about(&at, &name, path, mime);
                 db.whatsapp_file_came(file.place, known, seconds).await
             }
+            WhatsAppFileOf::Answer => {
+                let (known, _) = about(&at, &name, path, mime);
+                answers::file_came(shared, db, file.place, known).await
+            }
             _ => of_call(db, &file, &at, path).await,
         };
         kept.map_err(|_| "what it belongs to could not be changed")
@@ -140,7 +144,9 @@ async fn fetch(
                 let _ = fs::remove_dir_all(&folder);
             }
             let parts = match file.of {
-                WhatsAppFileOf::Message | WhatsAppFileOf::Ad => &[Part::Chats, Part::Messages][..],
+                WhatsAppFileOf::Message | WhatsAppFileOf::Answer | WhatsAppFileOf::Ad => {
+                    &[Part::Chats, Part::Messages][..]
+                }
                 _ => &[Part::Calls, Part::Chats, Part::Messages],
             };
             news::changed(shared, parts, Some(&chat));

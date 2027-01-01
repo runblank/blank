@@ -27,6 +27,8 @@ pub struct WhatsAppFile {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WhatsAppFileOf {
     Message,
+    /// What somebody added in a flow. The message can have many of these.
+    Answer,
     /// The picture of an ad that brought somebody here.
     Ad,
     /// What a customer said after the tone, when nobody took their call.
@@ -41,7 +43,7 @@ impl WhatsAppFileOf {
     /// What the file of a call is, as its table has it.
     fn part(self) -> Option<&'static str> {
         Some(match self {
-            WhatsAppFileOf::Message | WhatsAppFileOf::Ad => return None,
+            WhatsAppFileOf::Message | WhatsAppFileOf::Answer | WhatsAppFileOf::Ad => return None,
             WhatsAppFileOf::Voicemail => "voicemail",
             WhatsAppFileOf::Recording => "recording",
             WhatsAppFileOf::Transcript => "transcript",
@@ -50,6 +52,7 @@ impl WhatsAppFileOf {
 
     fn read(part: Option<&str>, message: bool) -> WhatsAppFileOf {
         match part {
+            Some("answer") => WhatsAppFileOf::Answer,
             Some("voicemail") => WhatsAppFileOf::Voicemail,
             Some("recording") => WhatsAppFileOf::Recording,
             Some(_) => WhatsAppFileOf::Transcript,
@@ -89,9 +92,14 @@ impl Database {
         self.run(async move {
             type Row = (i64, String, Option<String>, bool, String, String, i64);
             let rows: Vec<Row> = sqlx::query_as(
-                "SELECT f.place, coalesce(m.number, c.number, k.number), f.part, \
+                "SELECT f.place, coalesce(m.number, c.number, k.number), \
+                        CASE WHEN m.kind = 'flow_answer' THEN 'answer' ELSE f.part END, \
                         f.message IS NOT NULL, \
-                        coalesce(m.content->'file'->>'name', nullif(o.person, ''), o.phone, \
+                        coalesce(m.content->'file'->>'name', \
+                                 jsonb_path_query_first(m.content, \
+                                     '$.answers[*].answer.value[*] ? (@.at_meta == $id)', \
+                                     jsonb_build_object('id', f.at_meta))->>'name', \
+                                 nullif(o.person, ''), o.phone, \
                                  o.username, ''), f.at_meta, \
                         floor(extract(epoch FROM now() - f.came_at))::bigint \
                    FROM blank_core.whatsapp_files f \

@@ -8,7 +8,7 @@ use sqlx::PgConnection;
 
 use super::WhatsAppFlowAnswer;
 use super::answer_person::{WhatsAppAnswering, fill_in, only_row, person_behind};
-use super::answer_value::{WhatsAppAnswerValues, value};
+use super::answer_value::{WhatsAppAnswerValue, WhatsAppAnswerValues, value};
 use super::answers::of_message;
 use crate::Database;
 use crate::edits::{apply_hand_changes_with, list_declaration};
@@ -67,6 +67,52 @@ impl Database {
                 );
                 Ok(())
             });
+            Ok(done.await?.done)
+        })
+    }
+
+    /// Writes a file that came later into the row that its answers became, when nothing stands
+    /// there yet.
+    pub fn whatsapp_answer_file_into_list(
+        &self,
+        message: &str,
+        column: &str,
+        path: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let (db, message) = (self.clone(), message.to_string());
+        let (column, path) = (column.to_string(), path.to_string());
+        self.run(async move {
+            let _guard = db.inner.org_writes.lock().await;
+            let kept = answers(&db, &message).await?;
+            let Some((Some(row), Some(list))) = kept.map(|kept| (kept.row, kept.list)) else {
+                return Ok(false);
+            };
+            let change = crate::lists::read_only(&db, async |conn| {
+                let Some(declared) = list_declaration(&mut *conn, &list).await? else {
+                    return Ok(None);
+                };
+                let Some(column) = declared.columns.iter().find(|known| known.is(&column)) else {
+                    return Ok(None);
+                };
+                let value = value(
+                    conn,
+                    &declared.table,
+                    column,
+                    &WhatsAppAnswerValue::File(path),
+                )
+                .await?;
+                let (name, empty) = (&column.table_column, Value::Null);
+                Ok(value.map(|value| {
+                    json!({
+                        "op": "update", "table": declared.table, "key": row.0,
+                        "set": { name: value }, "expect": { name: empty },
+                    })
+                }))
+            });
+            let Some(change) = change.await? else {
+                return Ok(false);
+            };
+            let done = apply_hand_changes_with(&db, vec![change], async |_, _| Ok(()));
             Ok(done.await?.done)
         })
     }

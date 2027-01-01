@@ -6,6 +6,7 @@ use sqlx::PgConnection;
 
 use super::people::{self, Named};
 use super::{WhatsAppReport, WhatsAppTaken, chat, news};
+use crate::whatsapp::answers::files_at_meta;
 use crate::whatsapp::kept::{add_many, by_meta_id, get, save};
 use crate::whatsapp::{Stored, WhatsAppChat, WhatsAppMessage};
 
@@ -67,7 +68,11 @@ pub(super) async fn came(
             now
         }
     };
-    if let Some(file) = file {
+    for file in file
+        .map(str::to_string)
+        .into_iter()
+        .chain(files_at_meta(&kept))
+    {
         sqlx::query(
             "INSERT INTO blank_core.whatsapp_files (message, at_meta) VALUES ($1, $2) \
              ON CONFLICT DO NOTHING",

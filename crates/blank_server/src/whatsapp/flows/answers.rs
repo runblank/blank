@@ -202,3 +202,33 @@ fn values(kept: &WhatsAppFlowAnswer) -> WhatsAppAnswerValues {
     });
     values.collect()
 }
+
+/// Puts a file that was fetched into the answers it belongs to, and into the row they became.
+/// Gives the chat's id, or nothing when the message was taken back meanwhile.
+pub(in crate::whatsapp) async fn file_came(
+    shared: &Arc<Shared>,
+    db: &Database,
+    place: i64,
+    file: Map<String, Value>,
+) -> anyhow::Result<Option<String>> {
+    let path = file.get("path").and_then(Value::as_str);
+    let path = path.unwrap_or_default().to_string();
+    let Some(message) = db.whatsapp_answer_file_came(place, file).await? else {
+        return Ok(None);
+    };
+    let given = filled_in(&message.content.0);
+    let mut answers = given.into_iter().flat_map(|given| given.answers);
+    let column = answers.find_map(|answer| match answer.answer {
+        Answered::Files(files) if files.first()?.path.as_ref() == Some(&path) => answer.column,
+        _ => None,
+    });
+    if let Some(column) = column {
+        let there = db.whatsapp_answer_file_into_list(&message.id, &column, &path);
+        if there.await? {
+            shared.recheck_people().await;
+            shared.tell(Notice::Changed);
+        }
+    }
+    news::changed(shared, &[Part::Flows], None);
+    Ok(Some(message.chat))
+}

@@ -14,6 +14,20 @@ fn answers_in(content: &Map<String, Value>) -> Vec<Value> {
     answers.cloned().unwrap_or_default()
 }
 
+/// Every file in some answers.
+fn files_in(answers: &mut Value) -> impl Iterator<Item = &mut Map<String, Value>> {
+    let answers = answers.as_array_mut().into_iter().flatten();
+    let files = answers.filter_map(|answer| answer["answer"]["value"].as_array_mut());
+    files.flatten().filter_map(Value::as_object_mut)
+}
+
+/// Meta's ids of the files in a message with answers.
+pub(super) fn files_at_meta(message: &WhatsAppMessage) -> Vec<String> {
+    let mut answers = Value::Array(answers_in(&message.content));
+    let ids = files_in(&mut answers).filter_map(|file| file.get("at_meta")?.as_str());
+    ids.map(str::to_string).collect()
+}
+
 pub(super) async fn of_message(
     conn: &mut PgConnection,
     message: &str,
@@ -73,6 +87,60 @@ impl Database {
                     save(&mut *conn, &key, &before, &now).await?;
                 }
                 of_message(&mut *conn, &now.id, true).await
+            })
+            .await
+        })
+    }
+
+    /// Puts a fetched file into the answers of its message. Gives the message, or nothing when
+    /// it was taken back meanwhile.
+    pub fn whatsapp_answer_file_came(
+        &self,
+        place: i64,
+        file: Map<String, Value>,
+    ) -> impl Future<Output = anyhow::Result<Option<WhatsAppMessage>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                let of: Option<(Option<String>, String)> = sqlx::query_as(
+                    "DELETE FROM blank_core.whatsapp_files WHERE place = $1 \
+                     RETURNING message, at_meta",
+                )
+                .bind(place)
+                .fetch_optional(&mut *conn)
+                .await
+                .context("take out a file of an answer that is there")?;
+                let Some((Some(message), at_meta)) = of else {
+                    return Ok(None);
+                };
+                let put = |answers: &mut Value| {
+                    for known in files_in(answers) {
+                        if known.get("at_meta").and_then(Value::as_str) == Some(&at_meta) {
+                            known.remove("at_meta");
+                            known.extend(file.clone());
+                        }
+                    }
+                };
+                let key = [message];
+                let Some(before) = get::<WhatsAppMessage>(&mut *conn, &key, true).await? else {
+                    return Ok(None);
+                };
+                let mut now = before.clone();
+                if let Some(answers) = now.content.get_mut("answers") {
+                    put(answers);
+                }
+                save(&mut *conn, &key, &before, &now).await?;
+                if let Some(before) = of_message(&mut *conn, &now.id, true).await? {
+                    let mut kept = before.clone();
+                    let mut answers = Value::Array(std::mem::take(&mut kept.answers.0));
+                    put(&mut answers);
+                    if let Value::Array(answers) = answers {
+                        kept.answers.0 = answers;
+                    }
+                    let key = [kept.place.to_string()];
+                    save(&mut *conn, &key, &before, &kept).await?;
+                }
+                Ok(Some(now))
             })
             .await
         })
