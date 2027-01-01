@@ -6,9 +6,8 @@ use blank_whatsapp::{GroupNews, SystemNews};
 use super::NewsLine;
 use crate::whatsapp::parts::{When, amount::count, written_phone};
 
-/// The line for `news`, which came `at`. Missing for what the chat shows elsewhere: a changed
-/// security code stands at the box for writing until somebody has looked at it.
-pub fn news_line(news: &SystemNews, at: When) -> Option<NewsLine> {
+/// The line for `news`, which came `at`.
+pub fn news_line(news: &SystemNews, at: When) -> NewsLine {
     let (icon, words) = match news {
         SystemNews::Blocked => (
             icons::BAN,
@@ -29,6 +28,17 @@ pub fn news_line(news: &SystemNews, at: When) -> Option<NewsLine> {
             icons::BELL_OFF,
             format!("They stopped your offers in WhatsApp on {}", at.full_date()),
         ),
+        SystemNews::OffersResumed => (
+            icons::BELL,
+            format!("They take your offers again since {}", at.full_date()),
+        ),
+        SystemNews::CodeChanged => (
+            icons::CIRCLE_ALERT,
+            format!(
+                "The security code for this chat changed on {}",
+                at.full_date()
+            ),
+        ),
         SystemNews::NumberChanged { phone } => (
             icons::PHONE,
             format!(
@@ -48,9 +58,8 @@ pub fn news_line(news: &SystemNews, at: When) -> Option<NewsLine> {
             icons::PHONE_OFF,
             format!("They missed {calls} of your calls in a row. Ask again before you call."),
         ),
-        SystemNews::CodeChanged | SystemNews::OffersResumed => return None,
     };
-    Some(NewsLine::new(icon, words))
+    NewsLine::new(icon, words)
 }
 
 /// The line for `news` of a group, which came `at`. Missing for the end of a group, which the

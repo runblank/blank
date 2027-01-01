@@ -531,16 +531,15 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let at = When::at(message.at);
-        let news = match &message.content {
-            Content::System(news) => Some(news_line(news, at)),
-            Content::GroupNews(news) => Some(group_line(news, at)),
-            _ => None,
-        };
-        if let Some(line) = news {
-            return match line {
-                Some(line) => line.into_any_element(),
-                None => div().into_any_element(),
-            };
+        match &message.content {
+            Content::System(news) => return news_line(news, at).into_any_element(),
+            Content::GroupNews(news) => {
+                return match group_line(news, at) {
+                    Some(line) => line.into_any_element(),
+                    None => div().into_any_element(),
+                };
+            }
+            _ => {}
         }
         let id = message.id.clone();
         let pressed = self.pressed(id.clone(), message.at, cx);
