@@ -52,9 +52,18 @@ impl SendGroupLink {
                 return this.frame.close_dialog(cx);
             };
             this.group = Some(group);
+            this.tell_people(cx);
             cx.notify();
         };
         self.reading = ask::<call::WhatsAppGroup, _>(&frame, GroupOf { id }, cx, came);
+    }
+
+    /// Says to the list who can be picked.
+    fn tell_people(&self, cx: &mut Context<Self>) {
+        if let (Some((people, _)), Some(group)) = (&self.people, &self.group) {
+            let number = group.link_in_review.then(|| group.line.number.clone());
+            people.update(cx, |people, cx| people.set_in_review(number, cx));
+        }
     }
 
     fn picked<'a>(&self, cx: &'a App) -> &'a [LinkPerson] {
@@ -113,6 +122,7 @@ impl Render for SendGroupLink {
             window.focus(&people.focus_handle(cx), cx);
             let heard = cx.subscribe(&people, |_, _, _: &PickedOthers, cx| cx.notify());
             self.people = Some((people, heard));
+            self.tell_people(cx);
         }
         let people = self.people.as_ref().map(|(people, _)| people.clone());
         let (find, many) = people.as_ref().map_or((None, None), |people| {

@@ -6,6 +6,7 @@ use blank_protocol::{
     whatsapp::{LinkPeopleOf, LinkPerson, ListOf, Listed},
 };
 use blank_theme::ActiveTheme;
+use blank_whatsapp::refusals::groups::link_in_review;
 use gpui::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
     Render, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, prelude::*, px,
@@ -14,8 +15,8 @@ use gpui::{
 use crate::whatsapp::{
     Frame,
     parts::{
-        FindEvent, FindField, Pages, PagesEvent, Tick, When, amount::count, ask, found, list_count,
-        tick_box, written_phone,
+        FindEvent, FindField, Notice, NoticeSign, Pages, PagesEvent, Tick, When, amount::count,
+        ask, found, list_count, tick_box, written_phone,
     },
 };
 
@@ -33,6 +34,8 @@ pub struct LinkPeople {
     shown: Option<Listed<LinkPerson>>,
     /// Who was picked, on whatever page they are.
     picked: Vec<LinkPerson>,
+    /// The number of the business, while the link only goes to who wrote to it lately.
+    in_review: Option<String>,
     scroll: ScrollHandle,
     reading: Option<Task<()>>,
     _heard: [Subscription; 2],
@@ -60,12 +63,21 @@ impl LinkPeople {
             pages,
             shown: None,
             picked: Vec::new(),
+            in_review: None,
             scroll: ScrollHandle::new(),
             reading: None,
             _heard: heard,
         };
         this.read(cx);
         this
+    }
+
+    /// Lets only those be picked who wrote lately to the number named here, or everybody.
+    pub fn set_in_review(&mut self, number: Option<String>, cx: &mut Context<Self>) {
+        if self.in_review != number {
+            self.in_review = number;
+            cx.notify();
+        }
     }
 
     pub fn picked(&self) -> &[LinkPerson] {
@@ -139,6 +151,7 @@ impl LinkPeople {
     fn row(&self, person: &LinkPerson, search: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = cx.theme().colors;
         let picked = self.is_picked(person);
+        let off = self.in_review.is_some() && person.wrote_at.is_none();
         let tick = if picked { Tick::Ticked } else { Tick::Empty };
         let wrote = person.wrote_at.map(|at| {
             let day = When::at(at).day_line(When::now());
@@ -178,6 +191,9 @@ impl LinkPeople {
                     .text_color(colors.soft)
                     .children(wrote),
             );
+        if off {
+            return row.opacity(0.45);
+        }
         let person = person.clone();
         row.cursor_pointer()
             .hover(move |row| row.bg(colors.hover))
@@ -193,6 +209,10 @@ impl Focusable for LinkPeople {
 
 impl Render for LinkPeople {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let notice = self.in_review.as_ref().map(|number| {
+            let notice = Notice::new(link_in_review(number).why).sign(NoticeSign::Clock);
+            div().flex_none().mx(px(20.0)).my(px(12.0)).child(notice)
+        });
         let search = self.find.read(cx).words(cx).to_string();
         let people = self.shown.iter().flat_map(|shown| shown.rows.clone());
         let people: Vec<LinkPerson> = people.collect();
@@ -210,6 +230,7 @@ impl Render for LinkPeople {
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .children(notice)
             .child(
                 div()
                     .id("link-people")
