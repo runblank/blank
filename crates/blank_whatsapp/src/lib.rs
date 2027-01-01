@@ -27,6 +27,7 @@ mod selling;
 mod send;
 mod sent;
 mod template;
+mod templates;
 
 pub use account::{ACCOUNT_FIELDS, AccountNews, AccountSaid, Held, Stop, Stopped, digits};
 pub use at_meta::{AccountAtMeta, NumberAtMeta, PeopleADay, Quality, just_connected};
@@ -58,3 +59,4 @@ pub use sent::{SentBooking, SentButton, SentCard, SentSpecial, SentTemplate};
 pub use template::{
     Category, CodeText, HighestPrice, OfferChanges, Template, TemplateButton, VariableKind,
 };
+pub use templates::TemplateIds;

@@ -1,0 +1,206 @@
+//! A template as Meta wants it for its review.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value, json};
+
+use crate::{
+    ButtonKind, Category, Header, Template, TemplateButton, VariableKind, digits, language_code,
+    rules::text::variables,
+};
+
+use super::special;
+
+/// What has to be looked up before Meta can be given a template.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TemplateIds<'a> {
+    /// Meta's name for the sample file at the top, once it was uploaded.
+    pub file: Option<&'a str>,
+    /// Meta's id of the flow that a button opens.
+    pub flow: Option<&'a str>,
+    /// The calling code for a phone number without one, such as 91.
+    pub country: &'a str,
+}
+
+impl Category {
+    /// The category as Meta's service writes it.
+    pub fn code(self) -> &'static str {
+        match self {
+            Category::Marketing => "MARKETING",
+            Category::Utility => "UTILITY",
+            Category::Authentication => "AUTHENTICATION",
+        }
+    }
+}
+
+impl Template {
+    /// The whole template for its first review. Nothing when its sample file wasn't uploaded, or
+    /// for a kind that Blank can't submit.
+    pub fn for_review(&self, ids: &TemplateIds) -> Option<Value> {
+        let mut whole = self.for_edit(ids)?;
+        whole["name"] = self.name.as_str().into();
+        whole["language"] = self.language_code().into();
+        Some(whole)
+    }
+
+    /// What replaces a template that Meta has already.
+    pub fn for_edit(&self, ids: &TemplateIds) -> Option<Value> {
+        let named = self.variables == VariableKind::Name && !self.variables_used().is_empty();
+        let mut whole = json!({
+            "category": self.category.code(),
+            "parameter_format": if named { "NAMED" } else { "POSITIONAL" },
+            "components": self.components(ids)?,
+        });
+        if let Some(seconds) = self.deliver_within {
+            whole["message_send_ttl_seconds"] = seconds.into();
+        }
+        Some(whole)
+    }
+
+    /// The variables in the header and in the message.
+    fn variables_used(&self) -> Vec<String> {
+        let mut used = variables(&self.body);
+        if let Header::Text { text } = &self.header {
+            used.extend(variables(text));
+        }
+        used
+    }
+
+    fn language_code(&self) -> &str {
+        language_code(&self.language).unwrap_or(&self.language)
+    }
+
+    fn components(&self, ids: &TemplateIds) -> Option<Vec<Value>> {
+        if !special::is_ordinary(&self.kind) {
+            return special::for_meta(self);
+        }
+        let mut parts = Vec::new();
+        parts.extend(self.header_for_meta(ids)?);
+        parts.push(self.text("BODY", "body_text", &self.body, &self.samples));
+        if !self.footer.trim().is_empty() {
+            parts.push(json!({ "type": "FOOTER", "text": self.footer }));
+        }
+        let asks = |button: &TemplateButton| button.kind == ButtonKind::CallPermission;
+        if self.buttons.iter().any(asks) {
+            parts.push(json!({ "type": "CALL_PERMISSION_REQUEST" }));
+        }
+        let buttons: Vec<Value> = self
+            .buttons
+            .iter()
+            .filter_map(|button| button_for_meta(button, ids))
+            .collect();
+        if !buttons.is_empty() {
+            parts.push(json!({ "type": "BUTTONS", "buttons": buttons }));
+        }
+        Some(parts)
+    }
+
+    /// What stands at the top. Nothing at all when its file is missing.
+    fn header_for_meta(&self, ids: &TemplateIds) -> Option<Option<Value>> {
+        let format = match &self.header {
+            Header::None => return Some(None),
+            Header::Location { .. } => {
+                return Some(Some(json!({ "type": "HEADER", "format": "LOCATION" })));
+            }
+            Header::Text { text } => {
+                let mut part = self.text("HEADER", "header_text", text, &self.header_samples);
+                part["format"] = "TEXT".into();
+                return Some(Some(part));
+            }
+            Header::Image { .. } => "IMAGE",
+            Header::Video { .. } => "VIDEO",
+            Header::Gif { .. } => "GIF",
+            Header::Document { .. } => "DOCUMENT",
+        };
+        Some(Some(json!({
+            "type": "HEADER",
+            "format": format,
+            "example": { "header_handle": [ids.file?] },
+        })))
+    }
+
+    /// A text with a sample for each of its variables. Numbers go by their order, names by their
+    /// names.
+    fn text(
+        &self,
+        part: &str,
+        example: &str,
+        text: &str,
+        samples: &BTreeMap<String, String>,
+    ) -> Value {
+        let mut whole = json!({ "type": part, "text": text });
+        let mut names = variables(text);
+        if names.is_empty() {
+            return whole;
+        }
+        let sample = |name: &String| samples.get(name).cloned().unwrap_or_default();
+        let mut examples = Map::new();
+        match self.variables {
+            VariableKind::Name => {
+                let named = names
+                    .iter()
+                    .map(|name| json!({ "param_name": name, "example": sample(name) }));
+                examples.insert(format!("{example}_named_params"), named.collect());
+            }
+            VariableKind::Number => {
+                names.sort_by_key(|name| name.parse::<u32>().unwrap_or(u32::MAX));
+                let all: Value = names.iter().map(sample).collect();
+                // Meta wants the samples of a message in a list of their own.
+                let all = if part == "BODY" { json!([all]) } else { all };
+                examples.insert(example.to_string(), all);
+            }
+        }
+        whole["example"] = examples.into();
+        whole
+    }
+}
+
+/// A button as Meta reads it. Whether the business may call is no button there.
+fn button_for_meta(button: &TemplateButton, ids: &TemplateIds) -> Option<Value> {
+    let text = button.kind.own_text().unwrap_or(&button.text);
+    Some(match button.kind {
+        ButtonKind::Reply | ButtonKind::StopPromotions => {
+            json!({ "type": "QUICK_REPLY", "text": text })
+        }
+        ButtonKind::Website => {
+            let (address, sample) = address(button);
+            let mut whole = json!({ "type": "URL", "text": text, "url": address });
+            if let Some(sample) = sample {
+                whole["example"] = json!([sample]);
+            }
+            whole
+        }
+        ButtonKind::WhatsAppCall => json!({ "type": "VOICE_CALL", "text": text }),
+        ButtonKind::PhoneNumber => json!({
+            "type": "PHONE_NUMBER",
+            "text": text,
+            "phone_number": phone(button, ids.country),
+        }),
+        ButtonKind::Flow => match ids.flow {
+            Some(id) => json!({ "type": "FLOW", "text": text, "flow_id": id }),
+            None => json!({ "type": "FLOW", "text": text, "flow_name": button.value }),
+        },
+        ButtonKind::CopyCode => json!({ "type": "COPY_CODE", "example": button.value.trim() }),
+        ButtonKind::ShareContact => json!({ "type": "REQUEST_CONTACT_INFO" }),
+        ButtonKind::CallPermission => return None,
+    })
+}
+
+/// The address behind a button, and its sample when its end differs for each person.
+fn address(button: &TemplateButton) -> (String, Option<String>) {
+    let address = button.value.trim().to_string();
+    match button.dynamic {
+        true => (address + "{{1}}", Some(button.sample.trim().to_string())),
+        false => (address, None),
+    }
+}
+
+/// The whole phone number behind a button.
+fn phone(button: &TemplateButton, country: &str) -> String {
+    let code = match (button.value.trim().strip_prefix('+'), &button.country) {
+        (Some(_), _) => "",
+        (None, own) if own.is_empty() => country,
+        (None, own) => own,
+    };
+    format!("+{}{}", digits(code), digits(&button.value))
+}
