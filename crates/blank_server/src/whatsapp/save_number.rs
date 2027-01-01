@@ -1,9 +1,6 @@
 //! Changing a number: its name for the team, its profile for customers, and what happens when
 //! somebody's security code changes.
 
-use std::path::{Path, PathBuf};
-
-use blank_core::file_field::path_in;
 use blank_db::{WhatsAppBy, WhatsAppNumber};
 use blank_protocol::whatsapp::{Part, Profile};
 use blank_whatsapp::{
@@ -16,7 +13,7 @@ use reqwest::Method;
 use serde_json::json;
 
 use super::{
-    ask_person,
+    ask_person, files,
     functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
     may,
     meta::{Meta, MetaError},
@@ -30,11 +27,9 @@ pub(super) async fn save_number(work: &Work, with: SaveNumber, step: Step) -> An
         return Err(vec![none_named("number", "number")]);
     };
     let known = profile::known(&number);
-    let folder = work.shared.folder();
     let photo = with.profile.as_ref().and_then(|set| set.photo.as_deref());
     let photo = photo
-        .filter(|path| known.photo.as_ref().and_then(|photo| photo.path.as_deref()) != Some(*path))
-        .map(|path| Photo::read(folder, path));
+        .filter(|path| known.photo.as_ref().and_then(|photo| photo.path.as_deref()) != Some(*path));
     let new_name = with.new_name.as_deref().map(str::trim);
     let mut wrong = Vec::new();
     if let Some(name) = new_name.filter(|name| *name != number.name) {
@@ -62,12 +57,12 @@ pub(super) async fn save_number(work: &Work, with: SaveNumber, step: Step) -> An
         }
         None => {}
     }
-    let photo = match photo.transpose() {
-        Ok(photo) => photo,
-        Err(why) => {
-            wrong.push(why);
-            None
-        }
+    let photo = match photo {
+        Some(path) => Photo::read(work, path)
+            .await
+            .map_err(|why| wrong.push(why))
+            .ok(),
+        None => None,
     };
     let warned = nothing_stops(wrong)?;
     if step == Step::Check {
@@ -282,36 +277,24 @@ struct Photo {
 }
 
 impl Photo {
-    /// Reads it from where it is: a full path, or one in the workspace's files folder.
-    fn read(folder: Option<&Path>, path: &str) -> Result<Photo, Refusal> {
-        let place = match Path::new(path).is_absolute() {
-            true => Some(PathBuf::from(path)),
-            false => folder.and_then(|folder| path_in(folder, path)),
-        };
-        let missing = || Refusal::at("profile.photo", format!("There is no file {path}."));
-        let place = place.ok_or_else(missing)?;
-        let about = std::fs::metadata(&place)
-            .ok()
-            .filter(|about| about.is_file());
+    /// Reads it from where somebody handed it over, or from where the row they see has it.
+    async fn read(work: &Work, path: &str) -> Result<Photo, Refusal> {
         let file = FileRef {
-            name: place
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default()
-                .to_string(),
-            size: about.ok_or_else(missing)?.len(),
+            path: Some(path.to_string()),
             ..FileRef::default()
         };
+        let missing = || Refusal::at("profile.photo", format!("There is no file {path}."));
+        let found = files::given(work, &file).await.ok_or_else(missing)?;
         let rule = FileRule::header(&Header::Image { file: None });
-        if let Some(why) = rule.and_then(|rule| rule.wrong(&file)) {
+        if let Some(why) = rule.and_then(|rule| rule.wrong(&found.file)) {
             return Err(Refusal::at("profile.photo", why));
         }
-        let bytes = std::fs::read(&place).map_err(|_| missing())?;
+        let bytes = std::fs::read(&found.at).map_err(|_| missing())?;
         let wrong =
             || rule.map_or_else(missing, |rule| Refusal::at("profile.photo", rule.choose()));
         let (mime, _) = profile::kind_of(&bytes).ok_or_else(wrong)?;
         Ok(Photo {
-            name: file.name,
+            name: found.file.name,
             mime,
             bytes,
         })
