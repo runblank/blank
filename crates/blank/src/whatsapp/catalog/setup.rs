@@ -5,24 +5,35 @@ use blank_protocol::{
     whatsapp::{BusinessDetails, CatalogSetup as Setup, Part, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
-use blank_whatsapp::{Refusal, SetCatalog, rules::selling::check_columns};
+use blank_ui::whatsapp::{Page, Phone};
+use blank_whatsapp::{Product, Refusal, SetCatalog, rules::selling::check_columns};
 use gpui::{
-    AnyElement, App, Context, Div, FocusHandle, FontWeight, IntoElement, Render, Subscription,
-    Task, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Render,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::{
     choice::Chose,
+    picture::{pictures_here, product_files},
+    read_products::{is_sold_out, read_first, shown},
     setup_fields::{COLUMNS, NEEDED, SetupFields},
 };
 use crate::whatsapp::{
     Frame, Place, PlaceView,
-    links::form::{Form, Progress},
-    parts::{FormCell, FormFieldEvent, Switched, ask, form_page, form_section},
+    chats::Files,
+    links::{
+        form::{Form, Progress},
+        one::read_shown_name,
+    },
+    parts::{FormCell, FormFieldEvent, Switched, ask, form_page, form_section, phone, phone_side},
 };
 
 /// The row of the business details, by the name its mistake goes by.
 const DETAILS: &str = "business_details";
+
+/// How many products the phone shows, and how large their pictures are in it.
+const ON_PHONE: u64 = 12;
+const PICTURE: f32 = 60.0;
 
 /// The form of the catalog.
 pub struct CatalogSetup {
@@ -35,7 +46,12 @@ pub struct CatalogSetup {
     /// Made when the window first draws how the catalog is set up.
     fields: Option<(SetupFields, Vec<Subscription>)>,
     to_details: FocusHandle,
-    _reading: Option<Task<()>>,
+    /// What the phone shows.
+    products: Vec<Product>,
+    sold_out: Vec<String>,
+    files: Entity<Files>,
+    business: String,
+    _reading: [Option<Task<()>>; 3],
     reading_details: Option<Task<()>>,
     reading_columns: Option<Task<()>>,
 }
@@ -51,6 +67,18 @@ impl CatalogSetup {
                 cx.notify();
             },
         );
+        let products = read_first(&frame, ON_PHONE, cx, |this: &mut Self, products, cx| {
+            let gone = products.rows.iter().filter(|it| is_sold_out(it));
+            this.sold_out = gone.map(|it| it.code.clone()).collect();
+            this.products = products.rows.iter().map(shown).collect();
+            cx.notify();
+        });
+        let name = read_shown_name(&frame, None, cx, |this: &mut Self, name, cx| {
+            this.business = name;
+            cx.notify();
+        });
+        let files = product_files(&frame, PICTURE, PICTURE, cx);
+        cx.observe(&files, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             frame,
             setup: None,
@@ -58,7 +86,11 @@ impl CatalogSetup {
             progress: Progress::default(),
             fields: None,
             to_details: cx.focus_handle(),
-            _reading: setup,
+            products: Vec::new(),
+            sold_out: Vec::new(),
+            files,
+            business: String::new(),
+            _reading: [setup, products, name],
             reading_details: None,
             reading_columns: None,
         };
@@ -184,6 +216,21 @@ impl CatalogSetup {
         let cell = cell.mistakes(self.progress.mistakes.at(DETAILS));
         form_section(false, cx).child(cell.child(row))
     }
+
+    /// The catalog as people see it.
+    fn phone(&self, fields: &SetupFields, cx: &App) -> Phone {
+        let pictures = pictures_here(&self.files, &self.products, cx);
+        phone("catalog-phone", self.business.clone())
+            .catalog(self.products.clone())
+            .pictures(move |file| {
+                let found = pictures.iter().find(|(other, _)| other == file);
+                found.map(|(_, picture)| picture.clone())
+            })
+            .page(Page::Catalog {
+                cart: fields.has_cart(cx),
+                sold_out: self.sold_out.clone(),
+            })
+    }
 }
 
 impl Form for CatalogSetup {
@@ -273,5 +320,6 @@ impl Render for CatalogSetup {
             .child(fields.numbers(cx))
             .child(self.details_row(cx));
         row.child(form)
+            .child(phone_side(self.phone(fields, cx), cx))
     }
 }
