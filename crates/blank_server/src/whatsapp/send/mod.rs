@@ -16,6 +16,10 @@ use crate::shared::{Shared, unix_secs};
 
 mod ask;
 #[allow(dead_code)]
+mod maps;
+#[allow(dead_code)]
+mod products;
+#[allow(dead_code)]
 mod stands;
 #[allow(dead_code)]
 mod whom;
