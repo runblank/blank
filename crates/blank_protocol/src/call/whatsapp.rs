@@ -5,11 +5,12 @@ use super::Method;
 use crate::{
     Named, Nothing,
     whatsapp::{
-        BusinessDetails, Call, CallsOf, Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf,
-        CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf, FlowAnswerLine, FlowAnswersOf,
-        FlowFound, FlowLine, ListOf, Listed, MessagePage, MessagesOf, PaymentAccounts, PaymentLine,
-        PersonFound, ProductLine, ReadyTemplate, Standing, TemplateFound, TemplateGroup,
-        TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
+        Audience, AudienceList, AudienceOf, BusinessDetails, Call, CallsOf, Campaign, CampaignLine,
+        CampaignPeople, CampaignPeopleOf, CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf,
+        FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, ListOf, Listed, MessagePage,
+        MessagesOf, PaymentAccounts, PaymentLine, PersonFound, ProductLine, ReadyTemplate,
+        Standing, TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults,
+        TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -219,4 +220,22 @@ impl Method for WhatsAppCampaignPeople {
     const NAME: &'static str = "whatsapp_campaign_people";
     type Params = CampaignPeopleOf;
     type Answer = CampaignPeople;
+}
+
+/// The owner's lists that have a column with phone numbers.
+pub struct WhatsAppAudienceLists;
+
+impl Method for WhatsAppAudienceLists {
+    const NAME: &'static str = "whatsapp_audience_lists";
+    type Params = Nothing;
+    type Answer = Vec<AudienceList>;
+}
+
+/// Who would get a campaign, who is left out and about what it costs.
+pub struct WhatsAppAudience;
+
+impl Method for WhatsAppAudience {
+    const NAME: &'static str = "whatsapp_audience";
+    type Params = AudienceOf;
+    type Answer = Audience;
 }

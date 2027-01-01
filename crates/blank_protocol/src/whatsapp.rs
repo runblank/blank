@@ -4,6 +4,7 @@
 //! count of all its rows. Types that carry names, numbers or words of messages have no
 //! `Debug`, so that none of them is printed by accident.
 
+mod audience;
 mod calls;
 mod campaigns;
 mod chats;
@@ -15,6 +16,7 @@ mod selling;
 mod standing;
 mod templates;
 
+pub use audience::{Audience, AudienceList, AudienceOf, AudiencePerson, LeftOut, LeftOutWhy};
 pub use calls::{Call, CallKind, CallsOf, Said};
 pub use campaigns::{
     Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf, CampaignPerson, CampaignState,
