@@ -168,20 +168,23 @@ impl WriteBox {
     }
 
     /// Ends the recording and leaves it in the box of its chat, to be sent from there later.
-    pub(super) fn keep_recording(&mut self, key: Key, cx: &mut Context<Self>) {
-        let Some(recorded) = self.recorded(cx) else {
+    pub(super) fn keep_recording(&mut self, key: Key, cx: &mut App) {
+        let store = self.frame.store().cloned();
+        let Some((recorded, store)) = self.recorded(cx).zip(store) else {
             return;
         };
-        cx.spawn(async move |this, cx| {
-            let recorded = recorded.await;
-            this.update(cx, |_, cx| {
+        cx.spawn(async move |cx| {
+            let Some(recorded) = recorded.await else {
+                return;
+            };
+            cx.update(|cx| {
+                hold(&store, &recorded, cx);
                 let draft = Draft {
-                    file: recorded,
+                    file: Some(recorded),
                     ..Draft::default()
                 };
                 Drafts::give_back(&key, draft, cx);
-            })
-            .ok();
+            });
         })
         .detach();
     }

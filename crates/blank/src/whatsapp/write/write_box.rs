@@ -76,6 +76,12 @@ impl WriteBox {
             cx.subscribe(&menu, Self::add),
             cx.observe_global::<Drafts>(Self::draft_changed),
         ];
+        // A recording that runs when the box is closed stays in the box, and is never sent.
+        heard.push(cx.on_release(|this, cx| {
+            if let Some(key) = this.key() {
+                this.keep_recording(key, cx);
+            }
+        }));
         heard.extend(frame.store().map(|store| {
             cx.observe(store, |this, store, cx| {
                 let whose = store.read(cx).whose();
