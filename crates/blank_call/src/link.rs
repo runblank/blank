@@ -13,7 +13,7 @@ use std::{
 };
 
 use str0m::{
-    Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig, RtcError,
+    Candidate, Event, Input, Output, Rtc, RtcConfig, RtcError,
     change::{SdpAnswer, SdpOffer, SdpPendingOffer},
     crypto::from_feature_flags,
     format::Codec,
@@ -31,8 +31,9 @@ use crate::{
 /// How long connecting may take once both sides know of each other.
 const CONNECTING: Duration = Duration::from_secs(20);
 
-/// How long a connection that broke off may take to come back.
-const COMING_BACK: Duration = Duration::from_secs(10);
+/// How long it may stay silent once it is connected. Meta answers every few seconds at least,
+/// also while nobody speaks.
+const SILENT: Duration = Duration::from_secs(12);
 
 /// How often the two times above are looked at.
 const LOOK: Duration = Duration::from_millis(500);
@@ -48,7 +49,7 @@ pub struct Link {
     open: Option<SdpPendingOffer>,
     /// The next piece of this person's voice.
     number: SeqNo,
-    /// Until when it has to be connected, unless it is.
+    /// Until when it has to be connected, and after that, until when something has to come.
     until: Option<Instant>,
 }
 
@@ -184,20 +185,9 @@ impl Link {
         match event {
             Event::MediaAdded(added) => self.mid = Some(added.mid),
             Event::Connected => {
-                self.until = None;
+                self.until = Some(Instant::now() + SILENT);
                 told(Told::Connected);
             }
-            Event::IceConnectionStateChange(state) => match state {
-                IceConnectionState::Disconnected => {
-                    self.until.get_or_insert(Instant::now() + COMING_BACK);
-                }
-                IceConnectionState::Connected | IceConnectionState::Completed
-                    if self.rtc.is_connected() =>
-                {
-                    self.until = None;
-                }
-                _ => {}
-            },
             Event::RtpPacket(packet) if Some(packet.header.payload_type) == self.opus() => {
                 told(Told::Heard(heard(&packet)));
             }
@@ -215,7 +205,11 @@ impl Link {
     fn take(&mut self, came: &Came) -> Result<(), RtcError> {
         let packet = Receive::new(Protocol::Udp, came.from, came.here, &came.bytes)?;
         self.rtc
-            .handle_input(Input::Receive(Instant::now(), packet))
+            .handle_input(Input::Receive(Instant::now(), packet))?;
+        if self.rtc.is_connected() {
+            self.until = Some(Instant::now() + SILENT);
+        }
+        Ok(())
     }
 
     fn connect(&mut self, theirs: &str) -> Result<(), RtcError> {
