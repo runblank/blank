@@ -64,6 +64,8 @@ pub const LIST: &[u8] = include_bytes!("../assets/icons/list.svg");
 pub const LOADER_CIRCLE: &[u8] = include_bytes!("../assets/icons/loader-circle.svg");
 /// An envelope.
 pub const MAIL: &[u8] = include_bytes!("../assets/icons/mail.svg");
+/// A pin on a map.
+pub const MAP_PIN: &[u8] = include_bytes!("../assets/icons/map-pin.svg");
 /// A microphone.
 pub const MIC: &[u8] = include_bytes!("../assets/icons/mic.svg");
 /// A minus.
@@ -72,6 +74,12 @@ pub const MINUS: &[u8] = include_bytes!("../assets/icons/minus.svg");
 pub const PAPERCLIP: &[u8] = include_bytes!("../assets/icons/paperclip.svg");
 /// Two pause bars.
 pub const PAUSE: &[u8] = include_bytes!("../assets/icons/pause.svg");
+/// A telephone.
+pub const PHONE: &[u8] = include_bytes!("../assets/icons/phone.svg");
+/// A telephone put down.
+pub const PHONE_OFF: &[u8] = include_bytes!("../assets/icons/phone-off.svg");
+/// A play triangle.
+pub const PLAY: &[u8] = include_bytes!("../assets/icons/play.svg");
 /// A plus.
 pub const PLUS: &[u8] = include_bytes!("../assets/icons/plus.svg");
 /// An arrow turning back to reply.
@@ -82,10 +90,18 @@ pub const REPLY_ALL: &[u8] = include_bytes!("../assets/icons/reply-all.svg");
 pub const SEARCH: &[u8] = include_bytes!("../assets/icons/search.svg");
 /// A gear.
 pub const SETTINGS: &[u8] = include_bytes!("../assets/icons/settings.svg");
+/// A smiling face.
+pub const SMILE: &[u8] = include_bytes!("../assets/icons/smile.svg");
 /// A square with a pen, for writing.
 pub const SQUARE_PEN: &[u8] = include_bytes!("../assets/icons/square-pen.svg");
+/// A price tag.
+pub const TAG: &[u8] = include_bytes!("../assets/icons/tag.svg");
 /// A trash can.
 pub const TRASH_2: &[u8] = include_bytes!("../assets/icons/trash-2.svg");
+/// Two people.
+pub const USERS: &[u8] = include_bytes!("../assets/icons/users.svg");
+/// A video camera.
+pub const VIDEO: &[u8] = include_bytes!("../assets/icons/video.svg");
 /// A cross.
 pub const X: &[u8] = include_bytes!("../assets/icons/x.svg");
 
@@ -196,6 +212,10 @@ pub const ALL: &[Icon] = &[
         svg: MAIL,
     },
     Icon {
+        name: "map-pin",
+        svg: MAP_PIN,
+    },
+    Icon {
         name: "mic",
         svg: MIC,
     },
@@ -210,6 +230,18 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "pause",
         svg: PAUSE,
+    },
+    Icon {
+        name: "phone",
+        svg: PHONE,
+    },
+    Icon {
+        name: "phone-off",
+        svg: PHONE_OFF,
+    },
+    Icon {
+        name: "play",
+        svg: PLAY,
     },
     Icon {
         name: "plus",
@@ -232,12 +264,28 @@ pub const ALL: &[Icon] = &[
         svg: SETTINGS,
     },
     Icon {
+        name: "smile",
+        svg: SMILE,
+    },
+    Icon {
         name: "square-pen",
         svg: SQUARE_PEN,
     },
     Icon {
+        name: "tag",
+        svg: TAG,
+    },
+    Icon {
         name: "trash-2",
         svg: TRASH_2,
+    },
+    Icon {
+        name: "users",
+        svg: USERS,
+    },
+    Icon {
+        name: "video",
+        svg: VIDEO,
     },
     Icon { name: "x", svg: X },
 ];
