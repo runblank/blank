@@ -20,11 +20,11 @@ use blank_protocol::{
 use blank_ui::TextInput;
 use blank_whatsapp::{Content, Flow, FlowScreen, Refusal, rules::flow as rules};
 use gpui::{
-    App, Bounds, Context, Div, Entity, IntoElement, Pixels, Render, Subscription, Window, div,
-    prelude::*,
+    App, Bounds, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Render, Subscription,
+    Window, div, prelude::*,
 };
 
-use self::columns::Columns;
+use self::{columns::Columns, parts::Dragged};
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{FormText, Menu, Mistakes, form_page, form_section, phone, phone_side},
@@ -67,7 +67,10 @@ pub struct FlowForm {
     /// The fields drawn so far, by what the rules call them.
     fields: HashMap<String, (Field, Subscription)>,
     menus: HashMap<String, (Entity<Menu>, Subscription)>,
-    /// Where the fields stand in the window, by what the rules call them.
+    dragged: Option<Dragged>,
+    /// What holds the keyboard while a part is moved with the keys.
+    handles: Vec<FocusHandle>,
+    /// Where the fields and the parts stand in the window, by what the rules call them.
     places: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     _heard: Option<Subscription>,
 }
@@ -107,6 +110,8 @@ impl FlowForm {
             warned: Vec::new(),
             fields: HashMap::new(),
             menus: HashMap::new(),
+            dragged: None,
+            handles: Vec::new(),
             places: Rc::default(),
             _heard: heard,
             start,
@@ -217,10 +222,8 @@ impl Render for FlowForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let about = self.about(window, cx);
         let screens = self.screens(window, cx);
-        div()
-            .flex()
-            .flex_1()
-            .min_h_0()
+        let form = div().flex().flex_1().min_h_0();
+        self.takes_drags(form, cx)
             .child(form_page().child(about).child(screens))
             .child(self.phone(cx))
     }
