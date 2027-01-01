@@ -5,7 +5,7 @@ use blank_whatsapp::{DeleteGroup, Done, Refusal};
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{Group, UNKNOWN, answered, refusal, told, went};
+use super::{Group, answered, is_gone, refusal, told, went};
 use crate::whatsapp::{
     functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
     meta::MetaError,
@@ -62,7 +62,7 @@ async fn delete(work: &Work, mut group: Group, now: i64) -> Result<(), Vec<Refus
     };
     let said = match said.await {
         // Somebody deleted it elsewhere.
-        Err(MetaError::No(no)) if no.number == UNKNOWN => {
+        Err(no) if is_gone(&no) => {
             let report = WhatsAppGroupReport {
                 number: row.number.clone(),
                 meta_id,

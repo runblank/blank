@@ -34,9 +34,6 @@ pub(super) use look::look;
 pub(super) use members::change_members;
 pub(super) use save::save_group;
 
-/// Meta's number for a group it doesn't know, or doesn't have any more.
-const UNKNOWN: i64 = 131_041;
-
 /// What an agent can name a group by.
 const NAMES: &str = "the group's id, from whatsapp.groups";
 
@@ -129,6 +126,11 @@ fn of_number(number: &WhatsAppNumber, stands: &Stands) -> Vec<Refusal> {
     let found = stands.of_number(number).into_iter();
     let stopping = found.filter(|(stops, _)| matches!(stops, Stops::Locked | Stops::Disconnected));
     stopping.map(|(_, why)| why).collect()
+}
+
+/// Whether Meta doesn't know a group, or doesn't have it any more. It says so in two ways.
+fn is_gone(no: &MetaError) -> bool {
+    matches!(no, MetaError::No(no) if matches!((no.number, no.sub), (131_041, _) | (100, Some(33))))
 }
 
 /// Meta's no about a group, in Blank's words when it has some for this.

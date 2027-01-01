@@ -13,9 +13,8 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{
-    UNKNOWN,
     came::{member, take_in},
-    can_have,
+    can_have, is_gone,
     members::{ASKED, IN},
     save::hand_over_photo,
 };
@@ -224,7 +223,7 @@ impl Look<'_> {
         };
         // It is asked for by itself once more, because deleting one can't be taken back.
         let said = self.meta.ask(Method::GET, id, &Value::Null).await;
-        if matches!(said, Err(MetaError::No(no)) if no.number == UNKNOWN) {
+        if said.is_err_and(|no| is_gone(&no)) {
             self.found(id, None, self.at, Said::Deleted).await?;
         }
         Ok(())
