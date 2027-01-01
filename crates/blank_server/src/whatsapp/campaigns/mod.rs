@@ -8,6 +8,7 @@ mod columns;
 mod draft;
 mod due;
 mod first;
+pub(crate) mod going;
 mod kept;
 mod ready;
 mod save;

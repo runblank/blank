@@ -181,6 +181,7 @@ fn run() -> anyhow::Result<()> {
             shared.clone(),
         ));
         runtime.spawn(crate::whatsapp::outbox::start_on_open(shared.clone()));
+        runtime.spawn(crate::whatsapp::campaigns::going::work(shared.clone()));
         runtime.spawn(crate::whatsapp::events::work(shared.clone()));
         runtime.spawn(crate::whatsapp::calls::work(shared.clone()));
         runtime.spawn(crate::whatsapp::fetch::work(shared.clone()));
@@ -319,6 +320,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
         shared.clone(),
     ));
     runtime.spawn(crate::whatsapp::outbox::start_on_open(shared.clone()));
+    runtime.spawn(crate::whatsapp::campaigns::going::work(shared.clone()));
     runtime.spawn(crate::whatsapp::events::work(shared.clone()));
     runtime.spawn(crate::whatsapp::calls::work(shared.clone()));
     runtime.spawn(crate::whatsapp::fetch::work(shared.clone()));

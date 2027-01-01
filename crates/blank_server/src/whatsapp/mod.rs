@@ -24,7 +24,7 @@ use crate::{
 mod account_news;
 mod ask_person;
 pub(crate) mod calls;
-mod campaigns;
+pub(crate) mod campaigns;
 mod connect;
 mod current;
 mod door;
@@ -83,6 +83,7 @@ pub(crate) struct WhatsApp {
     /// Only one group of templates is changed at a time.
     grouping: tokio::sync::Mutex<()>,
     outbox: outbox::Outbox,
+    campaigns: campaigns::going::Going,
     uploads: uploads::Uploads,
     sent: send::Sent,
     syncing: send::Syncing,
@@ -110,6 +111,7 @@ impl WhatsApp {
             alone: tokio::sync::Mutex::default(),
             grouping: tokio::sync::Mutex::default(),
             outbox: outbox::Outbox::default(),
+            campaigns: campaigns::going::Going::default(),
             uploads: uploads::Uploads::default(),
             sent: send::Sent::default(),
             syncing: send::Syncing::default(),
