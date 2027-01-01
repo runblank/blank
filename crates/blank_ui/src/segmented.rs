@@ -9,10 +9,12 @@ use gpui::{
     px, quad, size, svg, transparent_black,
 };
 
-use crate::field::FieldSize;
 use crate::motion::GlideValue;
 use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
 use crate::{PickChoice, TextStyles, TooltipExt};
+
+/// The height of a control in a form with sections: its words have the room of a field.
+const TALL_HEIGHT: f32 = 32.0;
 
 /// Where the chosen ground of a segmented control stands and how wide it is.
 struct GroundState {
@@ -248,7 +250,7 @@ impl Segmented {
         self
     }
 
-    /// Builder: makes the control 30 px high, for a form with sections.
+    /// Builder: makes the control 32 px high, for a form with sections.
     pub fn tall(mut self) -> Self {
         self.tall = true;
         self
@@ -474,7 +476,7 @@ impl Render for Segmented {
         let track = div()
             .h(match (small, self.tall) {
                 (true, _) => px(24.0),
-                (false, true) => FieldSize::Tall.height(),
+                (false, true) => px(TALL_HEIGHT),
                 (false, false) => px(CONTROL_HEIGHT),
             })
             .when(self.field, |this| this.bg(colors.field))
