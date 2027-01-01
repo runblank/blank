@@ -14,6 +14,7 @@ use gpui::{
 use super::{
     TemplateForm,
     button_kinds::{button_called, kind_choices},
+    words::of_button,
 };
 use crate::whatsapp::parts::{Menu, MenuEvent, MenuLine, form_section};
 
@@ -97,13 +98,24 @@ impl TemplateForm {
         div().relative().child(button).child(menu)
     }
 
-    fn take_new_button(&mut self, name: &str, cx: &mut Context<Self>) {
+    fn take_new_button(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(kind) = button_called(name) else {
             return;
         };
         let new = self.new_button(kind, String::new());
         self.template.buttons.push(new);
+        // Those of its group stand together, so it may not stay the last one.
         self.buttons_changed(cx);
+        let mut buttons = self.template.buttons.iter();
+        let place = buttons
+            .rposition(|button| button.kind.is_reply() == kind.is_reply())
+            .unwrap_or_default();
+        let field = match kind {
+            ButtonKind::CopyCode => "value",
+            _ => "text",
+        };
+        let at = of_button(place, field);
+        self.go_to(at, Self::scroll_to_row, window, cx);
     }
 
     /// A button of this kind, as the form starts it.
@@ -148,15 +160,15 @@ impl TemplateForm {
         &mut self,
         at: &str,
         under: f32,
-        taken: impl Fn(&mut Self, &str, &mut Context<Self>) + 'static,
+        taken: impl Fn(&mut Self, &str, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Menu> {
         let (menu, _) = self.menus.entry(at.to_string()).or_insert_with(|| {
             let menu = cx.new(|cx| Menu::new(under, window, cx));
-            let heard = cx.subscribe(&menu, move |this, _, event, cx| {
+            let heard = cx.subscribe_in(&menu, window, move |this, _, event, window, cx| {
                 let MenuEvent::Taken(key) = event;
-                taken(this, key, cx);
+                taken(this, key, window, cx);
             });
             (menu, heard)
         });

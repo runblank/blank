@@ -2,7 +2,10 @@
 //! that says something else takes the words of the template.
 
 use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
-use gpui::{App, Context, Entity, SharedString, Subscription, Window, prelude::*};
+use gpui::{
+    App, Context, Entity, FocusHandle, Focusable, IntoElement, SharedString, Styled, Subscription,
+    Window, canvas, prelude::*, px,
+};
 
 use super::{
     TemplateForm,
@@ -49,6 +52,13 @@ impl Field {
         match self {
             Self::Line(line) => line.update(cx, |line, cx| line.insert(text, window, cx)),
             Self::Area(area) => area.update(cx, |area, cx| area.insert(text, window, cx)),
+        }
+    }
+
+    pub fn focus(&self, cx: &App) -> FocusHandle {
+        match self {
+            Self::Line(line) => line.focus_handle(cx),
+            Self::Area(area) => area.focus_handle(cx),
         }
     }
 }
@@ -227,7 +237,8 @@ impl TemplateForm {
         pick.list.clone()
     }
 
-    /// A cell for the field at `at`, with what is wrong in it.
+    /// A cell for the field at `at`, with what is wrong in it. The form knows where it stands
+    /// and can bring it into sight.
     pub(super) fn cell(
         &self,
         label: impl Into<SharedString>,
@@ -241,6 +252,22 @@ impl TemplateForm {
                 this.update(cx, |this, cx| this.put_right(&place, fix, cx))
                     .ok();
             })
+            .child(self.place_mark(at))
+    }
+
+    /// Nothing to see: it remembers how far down the field at `at` stands.
+    pub(super) fn place_mark(&self, at: &str) -> impl IntoElement + use<> {
+        let (places, at) = (self.places.clone(), at.to_string());
+        canvas(
+            move |bounds, _, _| {
+                places.borrow_mut().insert(at, bounds.origin.y);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size(px(0.0))
     }
 }
 

@@ -17,10 +17,15 @@ mod message;
 pub mod ready;
 mod special;
 mod submit;
+mod to_fix;
 pub mod use_ready;
 mod words;
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
 
 use blank_protocol::whatsapp::{Part, WhatsAppNews};
 use blank_theme::ActiveTheme;
@@ -30,14 +35,15 @@ use blank_whatsapp::{
     rules::template::{Known, check, fix, settle},
 };
 use gpui::{
-    AnyElement, App, Context, Div, Entity, IntoElement, Pixels, Point, Render, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, IntoElement, Pixels, Point, Render, ScrollHandle,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 
 use self::{
     beside::Beside,
     draft::Draft,
     fields::{Field, Pick},
+    to_fix::to_fix,
 };
 use crate::whatsapp::{
     Frame, PlaceView, TemplateStart,
@@ -79,6 +85,9 @@ pub struct TemplateForm {
     changes_open: bool,
     /// Where the press was that closed the list of changes.
     changes_closed: Option<Point<Pixels>>,
+    scroll: ScrollHandle,
+    /// How far down in the window the fields stand, by what the rules call them.
+    places: Rc<RefCell<HashMap<String, Pixels>>>,
     _left: Subscription,
 }
 
@@ -107,6 +116,8 @@ impl TemplateForm {
             samples: None,
             changes_open: false,
             changes_closed: None,
+            scroll: ScrollHandle::new(),
+            places: Rc::default(),
             _left: cx.on_release(Self::left),
         };
         this.check();
@@ -215,10 +226,15 @@ fn notices(refused: &[Refusal]) -> impl Iterator<Item = Div> + use<'_> {
 
 impl PlaceView for TemplateForm {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let show = cx.listener(|this, _, window, cx| this.show_first(window, cx));
+        let to_fix = to_fix(self.mistakes.to_fix(), show, cx);
         let submit = Button::new("submit-template", "Submit for review")
             .working(self.submitting.is_some())
-            .on_click(cx.listener(|this, _, _, cx| this.submit(cx)));
-        vec![submit.into_any_element()]
+            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
+        to_fix
+            .into_iter()
+            .chain([submit.into_any_element()])
+            .collect()
     }
 
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
@@ -259,6 +275,7 @@ impl Render for TemplateForm {
             .min_h_0()
             .child(
                 form_page()
+                    .track_scroll(&self.scroll)
                     .children(notices(&self.refused))
                     .child(about)
                     .children(rest)

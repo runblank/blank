@@ -95,7 +95,7 @@ impl TemplateForm {
         cx: &mut Context<Self>,
     ) -> FormCell {
         let at = of_button(place, "kind");
-        let take = move |this: &mut Self, name: &str, cx: &mut Context<Self>| {
+        let take = move |this: &mut Self, name: &str, _: &mut Window, cx: &mut Context<Self>| {
             this.change_kind(place, name, cx);
         };
         let menu = self.menu(&at, 30.0, take, window, cx);

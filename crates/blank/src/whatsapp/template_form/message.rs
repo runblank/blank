@@ -199,7 +199,7 @@ impl TemplateForm {
             fields.set_mistakes(mistakes, cx);
         });
         let cell = FormCell::new("Variable samples").columns(4);
-        (!none).then(|| cell.child(fields))
+        (!none).then(|| cell.child(self.place_mark("samples")).child(fields))
     }
 
     fn sample_said(
