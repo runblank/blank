@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 
 use super::people::{self, Named};
-use super::{WhatsAppReport, WhatsAppTaken, chat};
+use super::{WhatsAppReport, WhatsAppTaken, chat, news};
 use crate::whatsapp::kept::{add_many, by_meta_id, save};
 use crate::whatsapp::{Stored, WhatsAppMessage};
 
@@ -35,6 +35,9 @@ pub(super) async fn came(
     if let Some(answers) = &message.answers {
         let known = by_meta_id::<WhatsAppMessage>(&mut *conn, answers, false).await?;
         row.answers = known.map(|known| known.id).or(row.answers);
+    }
+    if message.from_customer {
+        news::code(&mut *conn, &chat, report).await?;
     }
     let added = add_many(&mut *conn, std::slice::from_ref(&row), true).await?;
     let kept = match added.into_iter().next() {

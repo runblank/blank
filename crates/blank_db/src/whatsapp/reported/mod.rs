@@ -2,6 +2,7 @@
 //! any order, so all of it can be taken in again and is the same in the end.
 
 mod messages;
+mod news;
 mod people;
 mod statuses;
 
@@ -50,6 +51,10 @@ pub enum WhatsAppReported {
     Edited { message: String, text: String },
     /// A message was taken back.
     Deleted { message: String },
+    /// The customer stopped offers in WhatsApp, or takes them again.
+    Offers { stopped: bool },
+    /// The customer's security code changed.
+    CodeChanged,
 }
 
 /// What became of one report.
@@ -126,6 +131,8 @@ async fn take(conn: &mut PgConnection, report: &WhatsAppReport) -> anyhow::Resul
             messages::change(conn, message, |message| messages::edit(message, text, at)).await
         }
         WhatsAppReported::Deleted { message } => messages::take_back(conn, message, at).await,
+        WhatsAppReported::Offers { stopped } => news::offers(conn, report, *stopped).await,
+        WhatsAppReported::CodeChanged => news::another_code(conn, report).await,
     }
 }
 

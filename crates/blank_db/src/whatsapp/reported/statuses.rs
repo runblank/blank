@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 
 use super::people::{self, Named};
-use super::{WhatsAppReport, WhatsAppTaken};
+use super::{WhatsAppReport, WhatsAppTaken, news};
 use crate::whatsapp::WhatsAppMessage;
 use crate::whatsapp::came::move_on;
 use crate::whatsapp::kept::{by_meta_id, get, save};
@@ -27,6 +27,8 @@ pub struct WhatsAppStatus {
     pub error: Option<i32>,
     pub why: Option<String>,
     pub try_again_at: Option<i64>,
+    /// Until when everything to them is free.
+    pub free_until: Option<i64>,
 }
 
 pub(super) async fn came(
@@ -72,10 +74,14 @@ pub(super) async fn came(
     )
     .await?;
     let known = known_now(&mut *conn, &before.chat, report).await?;
+    let free = match status.free_until {
+        Some(until) => news::free(conn, &before.chat, at, until).await?,
+        None => false,
+    };
     if message != before {
         return Ok(WhatsAppTaken::Moved(message.into()));
     }
-    Ok(WhatsAppTaken::changed(&before.chat, known))
+    Ok(WhatsAppTaken::changed(&before.chat, known || free))
 }
 
 /// Fills in Meta's id of somebody the business only knew by phone number.
