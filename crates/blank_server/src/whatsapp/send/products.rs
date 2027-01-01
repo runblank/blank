@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use blank_core::Filter;
-use blank_db::{WhatsAppFind, WhatsAppProduct};
+use blank_db::{Database, WhatsAppFind, WhatsAppProduct};
 use blank_whatsapp::{Content, FileRef, Money, Product, Refusal, refusals::selling};
 
 use crate::whatsapp::functions::{Work, broke};
@@ -12,15 +12,15 @@ use crate::whatsapp::functions::{Work, broke};
 const MOST: u64 = 200;
 
 /// Those of these products that can be bought now, by their codes.
-pub(super) async fn for_sale(
-    work: &Work,
+pub(in crate::whatsapp) async fn for_sale(
+    db: &Database,
     codes: Vec<String>,
-) -> Result<BTreeMap<String, Product>, Vec<Refusal>> {
+) -> anyhow::Result<BTreeMap<String, Product>> {
     if codes.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let found = work.db.whatsapp_list((), with_codes(codes)).await;
-    let rows = found.map_err(broke)?.rows.into_iter();
+    let rows = db.whatsapp_list((), with_codes(codes)).await?.rows;
+    let rows = rows.into_iter();
     let bought = rows.filter(can_be_bought);
     Ok(bought.map(|row| (row.code.clone(), product(row))).collect())
 }
@@ -53,7 +53,7 @@ pub(super) async fn look_up(
     }
     let (at, all) = products_of(content);
     let codes = all.iter().map(|product| product.code.clone()).collect();
-    let known = for_sale(work, codes).await?;
+    let known = for_sale(&work.db, codes).await.map_err(broke)?;
     let mut gone = Vec::new();
     for product in all {
         match known.get(&product.code) {

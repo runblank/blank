@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use blank_db::{WhatsAppBy, WhatsAppPayment, WhatsAppPaymentAccount};
 use blank_whatsapp::{
-    Found, Refusal, SentSpecial, SentTemplate, Template,
+    Found, Product, Refusal, SentSpecial, SentTemplate, Template,
     refusals::selling,
     rules::{
         place::{NOT_A_PLACE, Place, read_place},
@@ -35,26 +35,8 @@ pub(super) async fn fill(
         currency: &currency,
     };
     let mut wrong = values::check(template, &values, &sending);
-    if let Some(place) = values.get_mut("header.place")
-        && let Some(Place::Link(link)) = read_place(place)
-    {
-        match maps::point(&link).await {
-            Some((latitude, longitude)) => *place = format!("{latitude:?}, {longitude:?}"),
-            None => wrong.push(Refusal::at("values.header.place", NOT_A_PLACE)),
-        }
-    }
-    let codes = values::codes(template, &values);
-    let asked = codes.iter().map(|(_, code)| code.clone());
-    let products = products::for_sale(work, asked.collect()).await?;
-    for (key, code) in &codes {
-        if !products.contains_key(code) {
-            let why = selling::product_is_gone(code);
-            wrong.push(Refusal {
-                at: Some(format!("values.{key}")),
-                ..why
-            });
-        }
-    }
+    let (products, gone) = look_up(work, template, &mut values).await?;
+    wrong.extend(gone);
     if !wrong.is_empty() {
         return Err(wrong);
     }
@@ -71,6 +53,37 @@ pub(super) async fn fill(
     } else {
         Err(wrong)
     }
+}
+
+/// Looks up what the values of a template only name: a place behind a link, and products. Gives
+/// the products by their codes, and what isn't there.
+pub(in crate::whatsapp) async fn look_up(
+    work: &Work,
+    template: &Template,
+    values: &mut BTreeMap<String, String>,
+) -> Result<(BTreeMap<String, Product>, Vec<Refusal>), Vec<Refusal>> {
+    let mut wrong = Vec::new();
+    if let Some(place) = values.get_mut("header.place")
+        && let Some(Place::Link(link)) = read_place(place)
+    {
+        match maps::point(&link).await {
+            Some((latitude, longitude)) => *place = format!("{latitude:?}, {longitude:?}"),
+            None => wrong.push(Refusal::at("values.header.place", NOT_A_PLACE)),
+        }
+    }
+    let codes = values::codes(template, values);
+    let asked = codes.iter().map(|(_, code)| code.clone()).collect();
+    let products = products::for_sale(&work.db, asked).await.map_err(broke)?;
+    for (key, code) in &codes {
+        if !products.contains_key(code) {
+            let why = selling::product_is_gone(code);
+            wrong.push(Refusal {
+                at: Some(format!("values.{key}")),
+                ..why
+            });
+        }
+    }
+    Ok((products, wrong))
 }
 
 /// An order to pay needs somewhere to pay to, and a number of its own.
