@@ -4,7 +4,10 @@
 use super::Method;
 use crate::{
     Nothing,
-    whatsapp::{Call, CallsOf, Listed, Standing, ValuesOf},
+    whatsapp::{
+        BusinessDetails, Call, CallsOf, CatalogSetup, ListOf, Listed, PaymentAccounts, PaymentLine,
+        ProductLine, Standing, ValuesOf,
+    },
 };
 
 /// The values one column of a WhatsApp list holds, for the menu of its filter.
@@ -32,4 +35,50 @@ impl Method for WhatsAppCalls {
     const NAME: &'static str = "whatsapp_calls";
     type Params = CallsOf;
     type Answer = Listed<Call>;
+}
+
+/// A part of the products of the catalog.
+pub struct WhatsAppCatalog;
+
+impl Method for WhatsAppCatalog {
+    const NAME: &'static str = "whatsapp_catalog";
+    type Params = ListOf;
+    type Answer = Listed<ProductLine>;
+}
+
+/// How the catalog is set up, or nothing when it is not.
+pub struct WhatsAppCatalogSetup;
+
+impl Method for WhatsAppCatalogSetup {
+    const NAME: &'static str = "whatsapp_catalog_setup";
+    type Params = Nothing;
+    type Answer = Option<CatalogSetup>;
+}
+
+/// A part of the payments that were asked for.
+pub struct WhatsAppPayments;
+
+impl Method for WhatsAppPayments {
+    const NAME: &'static str = "whatsapp_payments";
+    type Params = ListOf;
+    type Answer = Listed<PaymentLine>;
+}
+
+/// The ways the business takes payments.
+pub struct WhatsAppPaymentAccounts;
+
+impl Method for WhatsAppPaymentAccounts {
+    const NAME: &'static str = "whatsapp_payment_accounts";
+    type Params = Nothing;
+    type Answer = PaymentAccounts;
+}
+
+/// What a business that sells online has to say about itself, or nothing when nobody has filled
+/// it in.
+pub struct WhatsAppBusinessDetails;
+
+impl Method for WhatsAppBusinessDetails {
+    const NAME: &'static str = "whatsapp_business_details";
+    type Params = Nothing;
+    type Answer = Option<BusinessDetails>;
 }

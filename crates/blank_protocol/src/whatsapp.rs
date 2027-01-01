@@ -7,9 +7,14 @@
 mod calls;
 mod news;
 mod page;
+mod selling;
 mod standing;
 
 pub use calls::{Call, CallKind, CallsOf, Said};
 pub use news::{Part, WhatsAppNews};
 pub use page::{ListName, ListOf, Listed, MOST_ROWS, ValuesOf};
+pub use selling::{
+    BusinessDetails, CatalogFrom, CatalogNumber, CatalogSetup, PaymentAccount, PaymentAccounts,
+    PaymentLine, PaymentState, ProductColumns, ProductLine, ProductState, Reachable,
+};
 pub use standing::{Counts, Number, NumberState, Problem, Ringing, Standing};
