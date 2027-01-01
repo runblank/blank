@@ -105,6 +105,8 @@ pub enum PageEvent {
         /// The action's name without `act_`.
         act: String,
     },
+    /// Something that opens WhatsApp was clicked.
+    WhatsApp(crate::whatsapp::Place),
     /// An action with an email was clicked: open the writing window with what it fills in.
     WriteEmail(crate::mail_write::MailDraft),
 }

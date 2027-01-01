@@ -55,6 +55,8 @@ pub enum SheetEvent {
     OpenRowFile { at: SheetRef, value: String },
     /// An action with an email was clicked: open the writing window with what it fills in.
     WriteEmail(crate::mail_write::MailDraft),
+    /// Something that opens WhatsApp was clicked, such as a message in the record's chat.
+    WhatsApp(crate::whatsapp::Place),
     /// One of the record's threads was clicked: open it in Email, in Inbox or Sent.
     OpenThread { thread: i64, folder: MailFolder },
 }

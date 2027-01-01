@@ -489,6 +489,7 @@ impl BlankWindow {
                 cx,
             ),
             PageEvent::Act { index, act } => this.run_page_action(*index, act.clone(), cx),
+            PageEvent::WhatsApp(place) => this.open_in_whatsapp(place.clone(), cx),
             PageEvent::WriteEmail(draft) => this.compose_mail(draft.clone(), cx),
         });
         let first_run = cx.new(|_| FirstRunView::new());
@@ -4855,6 +4856,7 @@ impl BlankWindow {
             SheetEvent::OpenAddress { kind, value } => this.open_address(*kind, value, cx),
             SheetEvent::OpenFile { path } => this.open_file(path, cx),
             SheetEvent::OpenRowFile { at, value } => this.show_cloud_file(at, value, cx),
+            SheetEvent::WhatsApp(place) => this.open_in_whatsapp(place.clone(), cx),
             SheetEvent::WriteEmail(draft) => this.compose_mail(draft.clone(), cx),
             SheetEvent::OpenThread { thread, folder } => {
                 this.open_thread_in_mail(*thread, *folder, cx);
