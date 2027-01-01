@@ -71,9 +71,12 @@ pub fn check(template: &Template, known: &Known) -> Vec<Refusal> {
         codes::check(template, &mut wrong);
         return wrong;
     }
-    check_header(template, &mut wrong);
-    check_body(template, known, &mut wrong);
-    check_footer(template, &mut wrong);
+    // The words of a ready template are Meta's own, and some break the rules for everybody else.
+    if template.ready.is_none() {
+        check_header(template, &mut wrong);
+        check_body(template, known, &mut wrong);
+        check_footer(template, &mut wrong);
+    }
     buttons::check(template, known, &mut wrong);
     kinds::check(template, known, &mut wrong);
     buttons::check_computer(template, &mut wrong);

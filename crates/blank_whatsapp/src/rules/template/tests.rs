@@ -132,6 +132,9 @@ fn messages() {
         "Hi {{1}} {{2}}, your order is ready to collect in the shop.",
     ));
     fine(body("Hi {{1}},\n\nyour order is ready.\n\nCome by."));
+    // Meta wrote it this way itself.
+    let ready = json!({ "body": "Your order is ready to collect {{1}}", "ready": "order_1" });
+    fine(ready);
     let known = Known {
         same_message: Some("order_ready"),
         ..Known::default()
