@@ -1,9 +1,11 @@
 use std::rc::Rc;
 
 use blank_whatsapp::FileRef;
-use gpui::{Div, ImageSource, ObjectFit, Svg, div, img, prelude::*};
+use gpui::{
+    Div, Entity, ImageSource, ObjectFit, SharedString, Stateful, Svg, div, img, prelude::*,
+};
 
-use super::{Zoom, colors, phone::icon};
+use super::{Zoom, colors, phone::icon, touched::Touched};
 use crate::icons;
 
 /// Gives the picture behind a file, when it is there.
@@ -14,9 +16,21 @@ pub(super) type Pictures = Rc<dyn Fn(&FileRef) -> Option<ImageSource>>;
 pub(super) struct Brush {
     pub(super) zoom: Zoom,
     pub(super) pictures: Option<Pictures>,
+    pub(super) touched: Entity<Touched>,
+    /// Which message of the chat is drawn, counted from the top.
+    pub(super) message: usize,
 }
 
 impl Brush {
+    /// Makes a button open the sheet of this message, or of one of its cards.
+    pub(super) fn opens(&self, card: usize, button: Div) -> Stateful<Div> {
+        let (touched, message) = (self.touched.clone(), self.message);
+        let id = SharedString::from(format!("opens-{message}-{card}"));
+        button.id(id).cursor_pointer().on_click(move |_, _, cx| {
+            touched.update(cx, |touched, cx| touched.open(message, card, cx));
+        })
+    }
+
     /// The picture behind a file, when it is there.
     pub(super) fn source(&self, file: Option<&FileRef>) -> Option<ImageSource> {
         self.pictures.as_ref()?(file?)

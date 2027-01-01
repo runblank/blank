@@ -5,6 +5,7 @@ use super::{
     Formatted,
     brush::Brush,
     bubble::{Bubble, button},
+    list::list_sheet,
     place::place_words,
 };
 use crate::icons;
@@ -28,6 +29,17 @@ impl Said {
         match self {
             Self::Message(content) => message(content, brush),
         }
+    }
+
+    /// The sheet that opens from one of its buttons.
+    pub(super) fn sheet(&self, brush: &Brush) -> Option<AnyElement> {
+        let Self::Message(content) = self;
+        Some(match content {
+            Content::List {
+                button, sections, ..
+            } => list_sheet(button, sections, brush),
+            _ => return None,
+        })
     }
 }
 
@@ -69,7 +81,7 @@ fn message(content: &Content, brush: &Brush) -> Vec<AnyElement> {
             .title(header)
             .text(&Formatted::new(text))
             .footer(footer)
-            .button(button(Some(icons::LIST), words, zoom)),
+            .button(brush.opens(0, button(Some(icons::LIST), words, zoom))),
         Content::Link {
             header,
             text,

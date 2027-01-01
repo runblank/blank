@@ -87,6 +87,16 @@ pub(super) fn link() -> Hsla {
     rgb(0x0b82b4).into()
 }
 
+/// The chat behind an open sheet.
+pub(super) fn dim() -> Hsla {
+    rgba(0x0b141a73).into()
+}
+
+/// The line between the rows of a sheet.
+pub(super) fn row_line() -> Hsla {
+    rgb(0xeef1f3).into()
+}
+
 /// The ground where a picture, a video or a file stands.
 pub(super) fn media() -> Hsla {
     rgb(0xdfe3e6).into()

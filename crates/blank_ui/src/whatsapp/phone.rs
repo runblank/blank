@@ -11,6 +11,7 @@ use super::{
     Said,
     brush::{Brush, Pictures},
     colors,
+    touched::Touched,
     zoom::{PHONE_HEIGHT, Zoom},
 };
 use crate::icons;
@@ -71,8 +72,12 @@ impl Phone {
     }
 
     /// The phone at one size.
-    fn frame(self, brush: Brush, shade: Hsla) -> Stateful<Div> {
+    fn frame(self, mut brush: Brush, shade: Hsla, cx: &App) -> Stateful<Div> {
         let zoom = brush.zoom;
+        let sheet = brush.touched.read(cx).opened().and_then(|(message, _)| {
+            brush.message = message;
+            self.said.get(message)?.sheet(&brush)
+        });
         div()
             .id(self.id.clone())
             .relative()
@@ -107,7 +112,8 @@ impl Phone {
                     .flex_col()
                     .child(status_bar(zoom))
                     .child(self.head(zoom))
-                    .child(self.chat(brush)),
+                    .child(self.chat(brush))
+                    .children(sheet),
             )
             .child(
                 div()
@@ -148,10 +154,11 @@ impl Phone {
     }
 
     /// The chat on its wallpaper, with the box for writing over its lower end.
-    fn chat(&self, brush: Brush) -> Div {
+    fn chat(&self, mut brush: Brush) -> Div {
         let zoom = brush.zoom;
         let mut said = Vec::new();
-        for one in &self.said {
+        for (message, one) in self.said.iter().enumerate() {
+            brush.message = message;
             said.extend(one.draw(&brush));
         }
         div()
@@ -187,19 +194,23 @@ impl Phone {
 }
 
 impl RenderOnce for Phone {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let shade = cx.theme().colors.shade;
-        container_query(move |room, _window, _cx| {
+        let touched = window.use_keyed_state(self.id.clone(), cx, |_, _| Touched::default());
+        touched.update(cx, |touched, _| touched.show(&self.said));
+        container_query(move |room, _window, cx| {
             let brush = Brush {
                 zoom: Zoom::to_fit(room.height),
                 pictures: self.pictures.clone(),
+                touched: touched.clone(),
+                message: 0,
             };
             div()
                 .size_full()
                 .flex()
                 .justify_center()
                 .items_start()
-                .child(self.frame(brush, shade))
+                .child(self.frame(brush, shade, cx))
         })
     }
 }

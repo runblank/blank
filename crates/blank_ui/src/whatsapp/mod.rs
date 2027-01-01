@@ -7,9 +7,12 @@ mod brush;
 mod bubble;
 mod colors;
 mod formatted;
+mod list;
 mod phone;
 mod place;
 mod said;
+mod sheet;
+mod touched;
 mod zoom;
 
 pub use formatted::{Formatted, Look};
