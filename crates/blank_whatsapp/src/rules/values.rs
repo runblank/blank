@@ -259,7 +259,11 @@ pub fn check(
         if let Some(why) = of_type.and_then(|kind| wrong_ready(kind, value)) {
             wrong.push(Refusal::at(at, why).next(RIGHT));
         } else if let Some(why) = wrong_value(slot.takes, value, &template.kind, sending) {
-            wrong.push(Refusal::at(at, why).next(RIGHT));
+            let right = match slot.takes {
+                Takes::State => OrderState::ALL.map(OrderState::name).join(" or "),
+                _ => RIGHT.to_string(),
+            };
+            wrong.push(Refusal::at(at, why).next(right));
         } else if let Some(most) = slot.most {
             wrong.extend(too_long(&at, value, most));
         }
