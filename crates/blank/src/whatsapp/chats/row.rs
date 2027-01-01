@@ -1,13 +1,13 @@
 //! One chat in the list at the left.
 
-use std::ops::Range;
-
 use blank_theme::ActiveTheme;
 use blank_ui::{icons, sizes::CORNER_CONTROL};
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, HighlightStyle, IntoElement, RenderOnce, SharedString,
-    StyledText, Window, div, prelude::*, px, svg,
+    App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::*, px, svg,
 };
+
+use crate::whatsapp::parts::found;
 
 /// How high a row is. Every row has the same height, so a long list knows where each stands.
 pub const ROW_HEIGHT: f32 = 58.0;
@@ -32,10 +32,9 @@ pub enum LastLine {
 pub struct ChatRow {
     id: ElementId,
     name: SharedString,
-    marks: Vec<Range<usize>>,
     time: SharedString,
     last: LastLine,
-    last_marks: Vec<Range<usize>>,
+    searched: SharedString,
     number: SharedString,
     group: bool,
     waiting: bool,
@@ -48,10 +47,9 @@ impl ChatRow {
         Self {
             id: id.into(),
             name: name.into(),
-            marks: Vec::new(),
             time: SharedString::default(),
             last,
-            last_marks: Vec::new(),
+            searched: SharedString::default(),
             number: SharedString::default(),
             group: false,
             waiting: false,
@@ -72,10 +70,9 @@ impl ChatRow {
         self
     }
 
-    /// Marks what was searched for, in the name and in the last line.
-    pub fn marks(mut self, name: Vec<Range<usize>>, last: Vec<Range<usize>>) -> Self {
-        self.marks = name;
-        self.last_marks = last;
+    /// Marks the words that are searched for, in the name and in the last line.
+    pub fn searched(mut self, words: impl Into<SharedString>) -> Self {
+        self.searched = words.into();
         self
     }
 
@@ -110,13 +107,6 @@ impl RenderOnce for ChatRow {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
         let waiting = self.waiting;
-        let marked = HighlightStyle {
-            background_color: Some(colors.pick),
-            ..Default::default()
-        };
-        let words = |text: SharedString, marks: Vec<Range<usize>>| {
-            StyledText::new(text).with_highlights(marks.into_iter().map(|range| (range, marked)))
-        };
         let (icon, last, ink) = match self.last {
             LastLine::Theirs(words) => (None, words, None),
             LastLine::Ours(words) => (Some(icons::CHECK), words, None),
@@ -183,12 +173,11 @@ impl RenderOnce for ChatRow {
                                         .text_color(colors.soft),
                                 )
                             })
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(words(self.name, self.marks)),
-                            ),
+                            .child(div().min_w_0().truncate().child(found(
+                                self.name,
+                                &self.searched,
+                                cx,
+                            ))),
                     )
                     .child(side().child(self.time)),
             )
@@ -207,12 +196,11 @@ impl RenderOnce for ChatRow {
                                     svg().data(icon).flex_none().size(px(13.0)).text_color(ink),
                                 )
                             })
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(words(last, self.last_marks)),
-                            ),
+                            .child(div().min_w_0().truncate().child(found(
+                                last,
+                                &self.searched,
+                                cx,
+                            ))),
                     )
                     .child(side().child(self.number)),
             )
