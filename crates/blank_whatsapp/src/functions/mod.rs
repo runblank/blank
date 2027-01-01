@@ -10,6 +10,7 @@ mod draft;
 mod flows;
 mod groups;
 mod links;
+mod numbers;
 mod selling;
 mod templates;
 
@@ -21,6 +22,7 @@ pub use chats::*;
 pub use flows::*;
 pub use groups::*;
 pub use links::*;
+pub use numbers::*;
 pub use selling::*;
 pub use templates::*;
 
