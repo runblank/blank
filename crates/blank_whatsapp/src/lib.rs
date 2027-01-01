@@ -5,6 +5,7 @@
 mod account;
 mod at_meta;
 mod clock;
+pub mod failures;
 mod file;
 mod flow;
 mod function;
