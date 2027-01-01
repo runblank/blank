@@ -1,16 +1,81 @@
 //! What Meta says about a number only when it is asked for each thing by itself: the blue
 //! tick, the PIN, the username, where its messages are kept, and what is wrong with it.
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicI64, Ordering},
+};
+
+use anyhow::Context;
 use blank_db::{WhatsAppBy, WhatsAppNumber};
-use blank_whatsapp::MoreOfNumber;
+use blank_protocol::whatsapp::Part;
+use blank_whatsapp::{MoreOfNumber, PersonStep};
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use super::{blue_tick, storage};
 use crate::{
     shared::{Shared, unix_secs},
-    whatsapp::meta::{Meta, MetaError},
+    whatsapp::{
+        account_news::look_again,
+        ask_person,
+        meta::{Meta, MetaError},
+        news,
+    },
 };
+
+/// How long what Meta said is good enough, in seconds.
+const FRESH: i64 = 60;
+
+/// When Blank last looked because somebody opened the page.
+#[derive(Default)]
+pub(in crate::whatsapp) struct Looked(AtomicI64);
+
+/// Somebody looks at the account or at what is set for a number. Meta doesn't tell of
+/// everything that changes, so it is asked again unless that was done just now.
+pub(in crate::whatsapp) fn opened(shared: &Arc<Shared>) {
+    let (last, now) = (&shared.whatsapp.looked.0, unix_secs() as i64);
+    let before = last.load(Ordering::Relaxed);
+    // Two windows that open at once ask once.
+    let first = || last.compare_exchange(before, now, Ordering::Relaxed, Ordering::Relaxed);
+    if now < before + FRESH || first().is_err() {
+        return;
+    }
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        if let Err(error) = look_now(&shared).await {
+            tracing::info!(reason = %format!("{error:#}"), "an account was not looked at");
+        }
+    });
+}
+
+async fn look_now(shared: &Arc<Shared>) -> anyhow::Result<()> {
+    let _alone = shared.whatsapp.alone.lock().await;
+    let db = shared.database().context("the workspace is not open")?;
+    let by = WhatsAppBy::Blank;
+    let how = async || {
+        let account = db.whatsapp_account(by).await?;
+        anyhow::Ok((account, db.whatsapp_numbers(by).await?))
+    };
+    let before = how().await?;
+    let Some(account) = before.0.as_ref().map(|account| account.id.clone()) else {
+        return Ok(());
+    };
+    look_again(shared, &db, &account, None).await?;
+    let after = how().await?;
+    if after
+        .0
+        .as_ref()
+        .is_some_and(|account| account.verified_at.is_some())
+    {
+        ask_person::done(shared, &db, &[PersonStep::VerifyBusiness], "").await;
+    }
+    // Whoever has the page open reads it again only when something is different.
+    if after != before {
+        news::changed(shared, &[Part::Standing, Part::Number], None);
+    }
+    Ok(())
+}
 
 /// Asks Meta and keeps it. What Meta doesn't say stays as it was.
 pub(in crate::whatsapp) async fn look(shared: &Shared, number: &WhatsAppNumber) {

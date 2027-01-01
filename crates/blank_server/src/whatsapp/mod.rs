@@ -77,6 +77,7 @@ pub(crate) struct WhatsApp {
     tries: connect::Tries,
     heard: account_news::Heard,
     paying: account::paying::Watching,
+    looked: account::look::Looked,
     copying: templates::copy::Copying,
     library: templates::library::Library,
     counting: templates::figures::Counting,
@@ -113,6 +114,7 @@ impl WhatsApp {
             tries: connect::Tries::default(),
             heard: account_news::Heard::default(),
             paying: account::paying::Watching::default(),
+            looked: account::look::Looked::default(),
             copying: templates::copy::Copying::default(),
             library: templates::library::Library::default(),
             counting: templates::figures::Counting::default(),
@@ -372,12 +374,14 @@ pub(crate) async fn answer(
             .await
         }
         call::WhatsAppNumber::NAME => {
+            account::look::opened(shared);
             reply::<call::WhatsAppNumber, _>(params, |asked| numbers::one(db, asked.name)).await
         }
         call::WhatsAppBlocked::NAME => {
             reply::<call::WhatsAppBlocked, _>(params, |asked| numbers::blocked(db, asked)).await
         }
         call::WhatsAppAccount::NAME => {
+            account::look::opened(shared);
             reply::<call::WhatsAppAccount, _>(params, |_| numbers::account(db)).await
         }
         call::WhatsAppOffers::NAME => {
