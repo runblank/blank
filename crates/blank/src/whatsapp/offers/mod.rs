@@ -1,6 +1,7 @@
 //! Offers: what Meta may change in them, their price and who gets them.
 
 pub mod agreement;
+pub mod changed;
 pub mod highest_price;
 pub mod results;
 pub mod sign_up;
