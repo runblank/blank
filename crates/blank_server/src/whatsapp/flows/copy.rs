@@ -10,13 +10,13 @@ use std::{
 };
 
 use anyhow::Context;
-use blank_db::{Database, WhatsAppBy, WhatsAppFlow};
+use blank_db::{Database, Stored, WhatsAppBy, WhatsAppFlow};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::{Flow, FlowAtMeta, FlowStands};
+use blank_whatsapp::{Flow, FlowAtMeta, FlowInside, FlowStands};
 use reqwest::Method;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::now;
+use super::{flow, now, pictures, screens};
 use crate::{
     shared::Shared,
     whatsapp::{
@@ -32,6 +32,9 @@ const MOST_PARTS: usize = 20;
 
 /// How long a copy is good enough, in seconds.
 const FRESH: i64 = 5 * 60;
+
+/// The most bytes that Meta's JSON of one flow can have.
+const MOST_BYTES: usize = 10 * 1024 * 1024;
 
 /// When the flows were last read.
 #[derive(Default)]
@@ -76,7 +79,7 @@ pub(in crate::whatsapp) async fn all(shared: &Arc<Shared>) -> anyhow::Result<()>
         changed |= not_at_meta(&db, &name).await?;
     }
     for flow in found {
-        changed |= take_in(&db, flow).await?;
+        changed |= take_in(shared, &db, &meta, flow).await?;
     }
     if changed {
         news::changed(shared, &[Part::Flows, Part::Standing], None);
@@ -102,6 +105,25 @@ async fn list(meta: &Meta<'_>, account: &str) -> Result<Vec<FlowAtMeta>, MetaErr
     Err(MetaError::NoAnswer)
 }
 
+/// What is in a flow at Meta.
+async fn inside(shared: &Shared, meta: &Meta<'_>, id: &str) -> anyhow::Result<Option<FlowInside>> {
+    let path = format!("{id}/assets");
+    let said = meta.ask(Method::GET, &path, &Value::Null).await;
+    let said = said.map_err(why)?;
+    let files = said["data"].as_array().into_iter().flatten();
+    let address = files
+        .filter(|file| file["asset_type"] == "FLOW_JSON")
+        .find_map(|file| file["download_url"].as_str());
+    let Some(address) = address else {
+        return Ok(None);
+    };
+    let bytes = shared.whatsapp.meta.fetch(address, MOST_BYTES).await;
+    let bytes = bytes.context("Meta did not give what is in a flow")?;
+    Ok(serde_json::from_slice(&bytes)
+        .ok()
+        .and_then(|json| FlowInside::read(&json)))
+}
+
 /// A flow that Meta doesn't have any more, or not for this account, is a draft again.
 async fn not_at_meta(db: &Database, name: &str) -> anyhow::Result<bool> {
     let change = |row: &mut WhatsAppFlow| {
@@ -113,8 +135,13 @@ async fn not_at_meta(db: &Database, name: &str) -> anyhow::Result<bool> {
     Ok(changed.await?.is_some())
 }
 
-/// Takes in how one flow stands. Gives whether something is different now.
-async fn take_in(db: &Database, found: FlowAtMeta) -> anyhow::Result<bool> {
+/// Takes in one flow as Meta has it. Gives whether something is different now.
+async fn take_in(
+    shared: &Shared,
+    db: &Database,
+    meta: &Meta<'_>,
+    found: FlowAtMeta,
+) -> anyhow::Result<bool> {
     let by = WhatsAppBy::Blank;
     let mut row = db
         .whatsapp_row_of_meta::<WhatsAppFlow>(by, &found.id)
@@ -124,13 +151,39 @@ async fn take_in(db: &Database, found: FlowAtMeta) -> anyhow::Result<bool> {
         let same = db.whatsapp_flow_named(by, &found.name).await?;
         row = same.filter(|row| row.meta_id.is_none());
     }
+    let changed_there = |row: &WhatsAppFlow| {
+        let published = found.stands == FlowStands::Published && row.state != found.stands.name();
+        let unknown = row.asked.is_empty() && found.stands != FlowStands::Draft;
+        unknown || published && !row.edited_here
+    };
+    let read = match row.as_ref().is_none_or(changed_there) {
+        true => inside(shared, meta, &found.id).await?,
+        false => None,
+    };
     let Some(before) = row else {
-        let row = new_row(db, &found).await?;
+        let mut row = new_row(db, &found).await?;
+        if let Some(mut inside) = read {
+            inside.more |= !pictures::take_in(shared, &mut inside.screens);
+            put_in(&mut row, inside);
+        }
         db.add_whatsapp_row(by, row).await?;
         return Ok(true);
     };
+    let read = read.map(|mut inside| {
+        inside.keep_columns(&screens(&before));
+        // The same flow keeps its own pictures.
+        let same = before.edited_here || asks_the_same(&flow(&before), &inside);
+        let all_here = same || pictures::take_in(shared, &mut inside.screens);
+        inside.more |= !all_here;
+        (inside, same)
+    });
     let change = move |row: &mut WhatsAppFlow| {
         row.meta_id = Some(found.id);
+        match read {
+            Some((inside, true)) => add_asked(row, &inside),
+            Some((inside, false)) => put_in(row, inside),
+            None => {}
+        }
         stands(row, found.stands);
     };
     let key = [before.name.as_str()];
@@ -164,6 +217,36 @@ async fn new_row(db: &Database, found: &FlowAtMeta) -> anyhow::Result<WhatsAppFl
     };
     stands(&mut row, found.stands);
     Ok(row)
+}
+
+/// Whether both ask for the same in the same order, so that what Blank has is what Meta has.
+fn asks_the_same(here: &Flow, there: &FlowInside) -> bool {
+    let here = here.screens.iter().map(|screen| &screen.parts);
+    let there = there.screens.iter().map(|screen| &screen.parts);
+    here.len() == there.len()
+        && here.zip(there).all(|(here, there)| {
+            here.len() == there.len()
+                && here.iter().zip(there).all(|(here, there)| {
+                    let picture = here.kind == blank_whatsapp::FlowPartKind::Image;
+                    let words = here.ask.trim() == there.ask.trim();
+                    here.kind == there.kind && (picture || words) && here.options == there.options
+                })
+        })
+}
+
+fn add_asked(row: &mut WhatsAppFlow, inside: &FlowInside) {
+    let asked = inside.asked.iter();
+    row.asked
+        .extend(asked.map(|(name, asked)| (name.clone(), json!(asked))));
+}
+
+/// Takes over what is in the flow at Meta.
+fn put_in(row: &mut WhatsAppFlow, inside: FlowInside) {
+    add_asked(row, &inside);
+    let screens = inside.screens.iter().map(|screen| json!(screen));
+    row.screens = Stored(screens.collect());
+    row.fixed = inside.more;
+    row.edited_at = now();
 }
 
 /// Keeps how a flow stands at Meta. Here it stays a draft as long as it was changed and not

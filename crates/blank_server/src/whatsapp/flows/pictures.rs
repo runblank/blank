@@ -1,12 +1,17 @@
 //! The pictures on the screens of a flow: kept with the other files of WhatsApp.
 
-use std::path::PathBuf;
+use std::{fs, path::PathBuf};
 
-use blank_whatsapp::{FileRef, Flow, FlowPart, FlowPartKind, Refusal};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use blank_whatsapp::{FileRef, Flow, FlowPart, FlowPartKind, FlowScreen, Refusal};
 
-use crate::whatsapp::{
-    files::{self, Found, Goes},
-    functions::{Work, broke},
+use crate::{
+    shared::Shared,
+    whatsapp::{
+        files::{self, Found, Goes},
+        functions::{Work, broke},
+        photo,
+    },
 };
 
 /// A picture that isn't kept yet, with its screen and its part.
@@ -65,4 +70,25 @@ fn pictures(flow: &mut Flow) -> impl Iterator<Item = ((usize, usize), &mut FlowP
         parts.map(move |(place, part)| ((screen, place), part))
     });
     parts.filter(|(_, part)| part.kind == FlowPartKind::Image)
+}
+
+/// Keeps the pictures that Meta gave in base64. Gives whether all could be kept.
+pub(super) fn take_in(shared: &Shared, screens: &mut [FlowScreen]) -> bool {
+    let parts = screens.iter_mut().flat_map(|screen| &mut screen.parts);
+    let mut all = true;
+    for part in parts.filter(|part| part.kind == FlowPartKind::Image) {
+        let given = std::mem::take(&mut part.ask);
+        // It can say first what it is, as an address in a page does.
+        let given = given.rsplit_once("base64,").map_or(&*given, |two| two.1);
+        let kept = STANDARD.decode(given).ok().and_then(|bytes| {
+            let picture = photo::fit_in_flow(bytes)?;
+            let (folder, path) = files::new_place(shared.folder()?).ok()?;
+            let name = format!("picture.{}", picture.ending);
+            fs::write(folder.join(&name), picture.bytes).ok()?;
+            Some(format!("{path}/{name}"))
+        });
+        all &= kept.is_some();
+        part.ask = kept.unwrap_or_default();
+    }
+    all
 }
