@@ -2,13 +2,13 @@
 
 use blank_protocol::{
     call,
-    whatsapp::{Listed, ReadyTemplate},
+    whatsapp::{ListName, Listed, ReadyTemplate},
 };
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, IntoElement, Render, Subscription, Window, div,
-    prelude::*,
+    AnyElement, App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Window,
+    div, prelude::*,
 };
 
 use super::asking::ask;
@@ -18,8 +18,9 @@ use crate::{
         Frame, Place, PlaceView,
         parts::{
             ColumnWidth::{Fixed, Share},
-            FilterRow, FindEvent, FindField, Pages, PagesEvent, Table, TableColumn, TableEvent,
-            TableOrder, found, list_asked, list_bar, list_count, query_asked,
+            Filter, FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent, Table,
+            TableColumn, TableEvent, TableOrder, found, list_asked, list_bar, list_count,
+            query_asked, values_asked, values_offered,
         },
     },
 };
@@ -43,7 +44,7 @@ struct Parts {
     filters: Entity<FilterRow>,
     table: Entity<Table>,
     pages: Entity<Pages>,
-    _heard: [Subscription; 3],
+    _heard: [Subscription; 4],
 }
 
 impl TemplateLibrary {
@@ -58,7 +59,13 @@ impl TemplateLibrary {
 
     fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let find = cx.new(|cx| FindField::new("Search the library", window, cx).width(FIND_WIDTH));
-        let filters = cx.new(|cx| FilterRow::new(Vec::new(), cx));
+        let filters = [
+            ("topic", "Topic"),
+            ("use_case", "Use case"),
+            ("industries", "Industry"),
+        ];
+        let filters = filters.map(|(key, title)| Filter::values(key, title));
+        let filters = cx.new(|cx| FilterRow::new(filters.to_vec(), cx));
         let this = cx.weak_entity();
         let table = cx.new(|cx| {
             let cells = move |at, _: &mut Window, cx: &mut App| {
@@ -73,6 +80,10 @@ impl TemplateLibrary {
                 if matches!(event, FindEvent::Changed) {
                     this.search(cx);
                 }
+            }),
+            cx.subscribe(&filters, |this, _, event, cx| match event {
+                FilterEvent::Opened(key) => this.read_values(key.clone(), cx),
+                FilterEvent::Changed => this.search(cx),
             }),
             cx.subscribe(&table, |this, _, event, cx| this.table_said(event, cx)),
             cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.read_page(cx)),
@@ -151,6 +162,22 @@ impl TemplateLibrary {
         cx.notify();
     }
 
+    /// Reads the values the filter `key` offers.
+    fn read_values(&mut self, key: SharedString, cx: &mut Context<Self>) {
+        let Some(parts) = &self.parts else {
+            return;
+        };
+        let query = query_asked(&parts.find, &parts.filters, Some(&key), cx);
+        let asked = values_asked(ListName::ReadyTemplates, &key, query);
+        ask::<call::WhatsAppValues, _>(&self.frame, asked, cx, move |this, values, cx| {
+            let values = values_offered(values, |value| value.to_string().into());
+            if let Some(parts) = &this.parts {
+                let filters = &parts.filters;
+                filters.update(cx, |filters, cx| filters.set_values(&key, values, cx));
+            }
+        });
+    }
+
     fn cells(&self, at: usize, cx: &App) -> Vec<AnyElement> {
         let row = self.read.as_ref().and_then(|read| read.rows.get(at));
         let Some((ready, parts)) = row.zip(self.parts.as_ref()) else {
@@ -210,6 +237,7 @@ impl Render for TemplateLibrary {
             .children(self.parts.as_ref().map(|parts| {
                 list_bar()
                     .child(parts.find.clone())
+                    .child(parts.filters.clone())
                     .children(self.count(parts, cx))
             }))
             .children(self.parts.as_ref().map(|parts| parts.table.clone()))
