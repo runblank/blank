@@ -14,6 +14,7 @@ mod message;
 pub mod missed;
 pub mod new_chat;
 mod news;
+mod people;
 mod pieces;
 mod row;
 mod said;
@@ -32,6 +33,7 @@ pub use lock::Lock;
 pub use map::map;
 pub use message::{ChatMessage, Way, Wrong};
 pub use news::news_line;
+pub use people::{People, PeopleEvent, Person};
 pub use row::{ChatRow, LastLine, ROW_HEIGHT};
 pub use said::{Around, OnPressed, Pressed, Quoted, said};
 
