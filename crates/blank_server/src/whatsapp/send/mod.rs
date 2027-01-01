@@ -19,12 +19,11 @@ mod ask;
 mod draft;
 mod maps;
 mod message;
-#[allow(dead_code)]
 mod people;
 mod products;
 mod put;
 mod stands;
-#[allow(dead_code)]
+mod template;
 mod values;
 mod whom;
 mod why;
@@ -32,6 +31,7 @@ mod why;
 use ask::Going;
 pub(super) use message::send_message;
 pub(super) use put::Sent;
+pub(super) use template::send_template;
 pub(super) use why::{Why, why};
 
 /// How long Meta may take to get a new template ready for offers, in seconds.
