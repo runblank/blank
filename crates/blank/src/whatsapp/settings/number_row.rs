@@ -2,26 +2,94 @@
 
 use blank_protocol::whatsapp::{Number, NumberState};
 use blank_theme::ActiveTheme;
-use gpui::{AnyElement, Context, FontWeight, Render, Window, div, prelude::*, px};
+use blank_ui::{icons, sizes::CORNER_CONTROL};
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, Entity, FontWeight, Render, Subscription, Window, div,
+    prelude::*, px, svg,
+};
 
 use super::setting_row;
-use crate::whatsapp::{Frame, Place, parts::written_phone};
+use crate::whatsapp::{
+    Frame, Place,
+    parts::{Menu, MenuChoice, MenuEvent, MenuLine, written_phone},
+};
+
+/// The height of the button that opens the menu, and of a field in a row.
+const BUTTON: f32 = 28.0;
 
 /// The row of one number.
 pub(super) struct NumberRow {
     frame: Frame,
     pub(super) number: Number,
+    /// The menu behind the three dots, made when it is opened for the first time.
+    menu: Option<(Entity<Menu>, Subscription)>,
 }
 
 impl NumberRow {
     pub(super) fn new(number: Number, frame: Frame) -> Self {
-        Self { frame, number }
+        Self {
+            frame,
+            number,
+            menu: None,
+        }
+    }
+
+    /// Closes what is open in the row. Returns whether anything was.
+    pub(super) fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some((menu, _)) = &self.menu
+            && menu.read(cx).is_open()
+        {
+            menu.update(cx, |menu, cx| menu.close(cx));
+            return true;
+        }
+        false
+    }
+
+    /// What the menu offers. A number on the phone can be moved, and one that is only in
+    /// Blank has settings of its own.
+    fn choices(&self) -> Vec<MenuLine> {
+        let mut lines = Vec::new();
+        if self.number.on_phone {
+            lines.push(MenuChoice::new("move", "Use only in Blank"));
+        } else {
+            lines.push(MenuChoice::new("tick", "Blue tick"));
+            lines.push(MenuChoice::new("username", "Username"));
+            lines.push(MenuChoice::new("pin", "PIN and storage"));
+        }
+        lines.into_iter().map(MenuLine::from).collect()
+    }
+
+    fn open_menu(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let (menu, _) = self.menu.get_or_insert_with(|| {
+            let menu = cx.new(|cx| Menu::new(BUTTON, window, cx).ends_with(BUTTON));
+            let taken = cx.subscribe_in(&menu, window, |this, _, event, _, cx| {
+                let MenuEvent::Taken(key) = event;
+                this.take(key, cx);
+            });
+            (menu, taken)
+        });
+        let menu = menu.clone();
+        let lines = self.choices();
+        menu.update(cx, |menu, cx| menu.toggle(lines, click, window, cx));
+        cx.notify();
+    }
+
+    fn take(&mut self, key: &str, cx: &mut Context<Self>) {
+        let number = self.number.name.clone();
+        match key {
+            "move" => self.frame.open(Place::MoveNumber { number }, cx),
+            "tick" => self.frame.open(Place::BlueTick { number }, cx),
+            "username" => self.frame.open(Place::Username { number }, cx),
+            "pin" => self.frame.open(Place::PinAndStorage { number }, cx),
+            _ => {}
+        }
+        cx.notify();
     }
 }
 
 impl NumberRow {
     /// The buttons at the right of the row.
-    fn buttons(&self) -> Vec<AnyElement> {
+    fn buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let number = || self.number.name.clone();
         let opens = |id, label, place| {
             let button = self.frame.opens(id, label, place).plain();
@@ -51,7 +119,33 @@ impl NumberRow {
                 ),
             ]);
         }
+        buttons.push(self.dots(cx).into_any_element());
         buttons
+    }
+
+    /// The three dots, with the menu that opens under them.
+    fn dots(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let menu = self.menu.as_ref().map(|(menu, _)| menu.clone());
+        let open = menu.as_ref().is_some_and(|menu| menu.read(cx).is_open());
+        let button = div()
+            .id("number-more")
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(BUTTON))
+            .rounded(px(CORNER_CONTROL))
+            .cursor_pointer()
+            .hover(move |style| style.bg(colors.pick))
+            .when(open, |this| this.bg(colors.pick))
+            .on_click(cx.listener(Self::open_menu))
+            .child(
+                svg()
+                    .data(icons::ELLIPSIS)
+                    .size(px(16.0))
+                    .text_color(colors.soft),
+            );
+        div().relative().flex_none().child(button).children(menu)
     }
 }
 
@@ -89,6 +183,8 @@ impl Render for NumberRow {
             .child(name)
             .children(username)
             .child(phone);
-        setting_row(14.0, cx).child(words).children(self.buttons())
+        setting_row(14.0, cx)
+            .child(words)
+            .children(self.buttons(cx))
     }
 }

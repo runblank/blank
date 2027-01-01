@@ -90,7 +90,13 @@ fn setting_row(room: f32, cx: &App) -> Div {
         .line_height(px(LINE))
 }
 
-impl PlaceView for Numbers {}
+impl PlaceView for Numbers {
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let rows = self.rows.iter();
+        let open = |row: &&Entity<NumberRow>| row.update(cx, |row, cx| row.dismiss(cx));
+        rows.filter(open).count() > 0
+    }
+}
 
 impl Render for Numbers {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
