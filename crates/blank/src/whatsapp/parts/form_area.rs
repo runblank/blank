@@ -12,6 +12,7 @@ use super::{
     emoji::EmojiMenu,
     form_frame::{FieldLook, FormFieldEvent, TYPING_PAUSE, form_count, form_frame},
 };
+use crate::actions::Dismiss;
 
 /// The signs WhatsApp puts around words, with what they do and their icons.
 const SIGNS: [(&str, &str, &[u8]); 4] = [
@@ -53,21 +54,23 @@ pub struct FormArea {
 impl FormArea {
     /// A field `height` high, without the bar, that holds at most `max` characters.
     pub fn new(height: f32, max: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_pad(height, PAD, max, window, cx)
+        Self::make(height, false, max, window, cx)
     }
 
-    /// The same for a dialog, with less room above and below the text.
+    /// The same for a dialog, with less room above and below the text. Escape closes the
+    /// dialog from here too.
     pub fn in_dialog(height: f32, max: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_pad(height, DIALOG_PAD, max, window, cx)
+        Self::make(height, true, max, window, cx)
     }
 
-    fn with_pad(
+    fn make(
         height: f32,
-        pad: f32,
+        in_dialog: bool,
         max: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let pad = if in_dialog { DIALOG_PAD } else { PAD };
         let inside = height - 2.0 * pad;
         let input = cx.new(|cx| {
             LongTextInput::new(window, cx)
@@ -78,11 +81,17 @@ impl FormArea {
                 .escape_leaves_text()
         });
         let emoji = cx.new(|cx| EmojiMenu::new(26.0, cx));
-        let typed = cx.subscribe(&input, |this, _, event, cx| {
-            if *event == LongTextInputEvent::Changed {
-                this.typed(cx);
-            }
-        });
+        let typed = cx.subscribe_in(
+            &input,
+            window,
+            move |this, _, event, window, cx| match event {
+                LongTextInputEvent::Changed => this.typed(cx),
+                LongTextInputEvent::Cancelled if in_dialog => {
+                    window.dispatch_action(Box::new(Dismiss), cx);
+                }
+                LongTextInputEvent::Cancelled | LongTextInputEvent::Submitted(_) => {}
+            },
+        );
         let left = cx.on_blur(&input.focus_handle(cx), window, |this, _, cx| {
             this.pause = None;
             cx.emit(FormFieldEvent::Left);
