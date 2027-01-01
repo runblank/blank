@@ -27,6 +27,7 @@ mod people;
 mod selling;
 mod standing;
 mod templates;
+mod uploads;
 
 pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
 pub use came::WhatsAppMoved;
