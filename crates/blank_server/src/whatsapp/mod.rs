@@ -26,6 +26,7 @@ mod connect;
 mod current;
 mod door;
 pub(crate) mod events;
+pub(crate) mod fetch;
 mod files;
 mod functions;
 mod key;
@@ -59,8 +60,9 @@ pub(crate) struct WhatsApp {
     service: OnceLock<service::Service>,
     /// The port and the secret path on which Meta reaches this machine.
     door: OnceLock<(u16, String)>,
-    /// Something came in by the door.
+    /// Something came in by the door, and files that have to be fetched with it.
     came: Notify,
+    files: Notify,
     tries: connect::Tries,
     heard: account_news::Heard,
     copying: templates::copy::Copying,
@@ -82,6 +84,7 @@ impl WhatsApp {
             service: OnceLock::new(),
             door: OnceLock::new(),
             came: Notify::new(),
+            files: Notify::new(),
             tries: connect::Tries::default(),
             heard: account_news::Heard::default(),
             copying: templates::copy::Copying::default(),

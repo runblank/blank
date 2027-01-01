@@ -1,0 +1,189 @@
+//! Files that came in: fetched from Meta in the background and kept with the workspace, each
+//! tried again until it is here. Meta keeps one for a week.
+
+use std::{fs, io::Write, path::Path, sync::Arc, time::Duration};
+
+use blank_db::{Database, WhatsAppBy, WhatsAppFile, WhatsAppNumber};
+use blank_protocol::whatsapp::Part;
+use futures_util::{StreamExt, stream};
+use serde_json::{Map, Value};
+
+use super::{files, meta::Meta, news};
+use crate::shared::Shared;
+
+/// How many files are fetched at the same time, and how many are read from the list at once.
+const TOGETHER: usize = 3;
+const AT_ONCE: u32 = 30;
+
+/// The most bytes one file may have. Meta's own limit is 100 MB.
+const MOST_BYTES: u64 = 110 * 1024 * 1024;
+
+/// The most bytes the picture of an ad may have.
+const MOST_PICTURE: usize = 8 * 1024 * 1024;
+
+/// How long files are tried that Meta doesn't give.
+const TRIED_FOR: i64 = 8 * 24 * 60 * 60;
+
+/// The shortest and the longest time between two tries, in seconds.
+const TRIED_AGAIN: (i64, i64) = (5, 60 * 60);
+
+/// How often the list is looked at when nothing new came in.
+const LOOKS: Duration = Duration::from_secs(20);
+
+/// The most bytes the name of a file may have before its ending.
+const MOST_NAME: usize = 160;
+
+/// Fetches files for as long as the server runs.
+pub(crate) async fn work(shared: Arc<Shared>) {
+    loop {
+        let more = shared.whatsapp.files.notified();
+        if let Some(db) = shared.database().filter(|_| !shared.is_moving()) {
+            match db.whatsapp_files_due(AT_ONCE).await {
+                Ok(due) if !due.is_empty() => {
+                    let each = due.into_iter().map(|file| one(&shared, &db, file));
+                    stream::iter(each).buffer_unordered(TOGETHER).count().await;
+                    continue;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    let reason = error.root_cause().to_string();
+                    tracing::warn!(reason, "the files that came in could not be looked up");
+                }
+            }
+        }
+        tokio::select! {
+            () = more => {}
+            () = tokio::time::sleep(LOOKS) => {}
+        }
+    }
+}
+
+/// Fetches one file, or puts it off.
+async fn one(shared: &Arc<Shared>, db: &Database, file: WhatsAppFile) {
+    let (place, age) = (file.place, file.age);
+    let done = match fetch(shared, db, file).await {
+        Ok(()) => return,
+        Err(_) if age > TRIED_FOR => db.whatsapp_file_gone(place).await,
+        Err(why) => {
+            let (soon, late) = TRIED_AGAIN;
+            let again = (age / 2).clamp(soon, late) as u32;
+            db.whatsapp_file_failed(place, why, again).await
+        }
+    };
+    if let Err(error) = done {
+        let reason = error.root_cause().to_string();
+        tracing::warn!(reason, "a file that came in could not be put off");
+    }
+}
+
+/// Fetches one file into the workspace's folder and puts it into its message. Why it didn't
+/// work says nothing of the business.
+async fn fetch(
+    shared: &Arc<Shared>,
+    db: &Database,
+    file: WhatsAppFile,
+) -> Result<(), &'static str> {
+    let workspace = shared.folder().ok_or("there is no folder for files")?;
+    let number = db.whatsapp_row::<WhatsAppNumber>(WhatsAppBy::Blank, &[&file.number]);
+    let number = number.await.map_err(|_| "its number could not be read")?;
+    let account = number.and_then(|number| number.account_id);
+    let account = account.ok_or("its number has no account")?;
+    let name = match &file.message {
+        Some(_) => safe(&file.name),
+        None => "ad.jpg".to_string(),
+    };
+    let (folder, path) = files::new_place(workspace).map_err(|_| "it has no place")?;
+    let at = folder.join(&name);
+    let fetched = async {
+        let mut into = fs::File::create_new(&at).map_err(|_| "it can't be written")?;
+        let meta = Meta::of(shared, &account).map_err(|_| "Meta can't be asked")?;
+        let mime = match &file.message {
+            Some(_) => {
+                let took = meta.file(&file.at_meta, &mut into, MOST_BYTES).await;
+                took.map_err(|_| "Meta did not give it")?
+            }
+            None => {
+                let line = &shared.whatsapp.meta;
+                let picture = line.fetch(&file.at_meta, MOST_PICTURE).await;
+                let picture = picture.ok_or("the picture is not there")?;
+                into.write_all(&picture)
+                    .map_err(|_| "it can't be written")?;
+                Some("image/jpeg".to_string())
+            }
+        };
+        let known = about(&at, &name, format!("{path}/{name}"), mime);
+        db.whatsapp_file_came(file.place, known, None)
+            .await
+            .map_err(|_| "its message could not be changed")
+    };
+    match fetched.await {
+        Ok(Some(chat)) => {
+            news::changed(shared, &[Part::Chats, Part::Messages], Some(&chat));
+            Ok(())
+        }
+        // The message was taken back meanwhile.
+        Ok(None) => {
+            let _ = fs::remove_dir_all(&folder);
+            Ok(())
+        }
+        Err(why) => {
+            let _ = fs::remove_dir_all(&folder);
+            Err(why)
+        }
+    }
+}
+
+/// What is known of a file once it is here.
+fn about(at: &Path, name: &str, path: String, mime: Option<String>) -> Map<String, Value> {
+    let mut known = Map::new();
+    known.insert("path".to_string(), path.into());
+    known.insert("name".to_string(), name.into());
+    let size = fs::metadata(at).map(|file| file.len()).unwrap_or_default();
+    known.insert("size".to_string(), size.into());
+    if let Some(mime) = mime {
+        known.insert("mime".to_string(), mime.into());
+    }
+    let reader = image::ImageReader::open(at).and_then(|reader| reader.with_guessed_format());
+    if let Ok(Ok((width, height))) = reader.map(image::ImageReader::into_dimensions) {
+        known.insert("width".to_string(), width.into());
+        known.insert("height".to_string(), height.into());
+    }
+    known
+}
+
+/// A name for the file that every computer can keep and that stays in its folder.
+fn safe(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let plain: String = last
+        .chars()
+        .map(|letter| match letter {
+            '<' | '>' | ':' | '"' | '|' | '?' | '*' => '_',
+            letter if letter.is_control() => '_',
+            letter => letter,
+        })
+        .collect();
+    let plain = plain.trim_matches(['.', ' ']);
+    let (stem, ending) = match plain.rsplit_once('.') {
+        Some((stem, ending)) if ending.chars().count() <= 10 => (stem, format!(".{ending}")),
+        _ => (plain, String::new()),
+    };
+    let stem = &stem[..stem.floor_char_boundary(MOST_NAME)];
+    match stem.is_empty() {
+        true => format!("file{ending}"),
+        false => format!("{stem}{ending}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_stays_in_its_folder() {
+        assert_eq!(safe("Plan of the kitchen.pdf"), "Plan of the kitchen.pdf");
+        assert_eq!(safe("../../key.json"), "key.json");
+        assert_eq!(safe("C:\\a\\b?.pdf"), "b_.pdf");
+        assert_eq!(safe(".."), "file");
+        assert_eq!(safe(&"é".repeat(400)).len(), MOST_NAME);
+    }
+}

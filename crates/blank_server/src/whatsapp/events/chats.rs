@@ -190,6 +190,7 @@ async fn follow(shared: &Arc<Shared>, db: &Database, taken: WhatsAppTaken) -> Op
         WhatsAppTaken::Came(message) => {
             news::changed(shared, &chats, Some(&message.chat));
             news::changed(shared, &[Part::Standing], None);
+            shared.whatsapp.files.notify_one();
             return sets_off(db, &message).await;
         }
         WhatsAppTaken::Again(message) => return sets_off(db, &message).await,

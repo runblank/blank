@@ -299,7 +299,6 @@ impl<'a> Meta<'a> {
 
     /// Fetches a file that came in, by Meta's id of it, and writes it down. Gives what kind
     /// of file Meta says it is.
-    #[allow(dead_code)]
     pub(super) async fn file(
         &self,
         id: &str,
