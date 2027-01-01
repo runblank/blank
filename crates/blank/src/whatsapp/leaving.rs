@@ -70,11 +70,9 @@ pub(super) fn look(store: &Entity<Store>, cx: &mut App) {
     for mut left in std::mem::take(&mut cx.default_global::<Leaving>().0) {
         if !left.answered && left.view.waits(cx).is_none() {
             left.answered = true;
-            let refused = left.view.refused(cx);
+            let refused = refused_in(&left.place, &*left.view, cx);
             let stays = refused.is_some() && left.window.is_some() && left.view.has_words(cx);
-            let what = left.view.called(cx);
-            let what = what.unwrap_or_else(|| left.place.title());
-            told.extend(refused.map(|why| about(&what, &why)));
+            told.extend(refused);
             if !stays {
                 continue;
             }
@@ -89,6 +87,13 @@ pub(super) fn look(store: &Entity<Store>, cx: &mut App) {
     for words in told {
         store.update(cx, |_, cx| cx.emit(StoreEvent::NotDone(words)));
     }
+}
+
+/// What the window says of a place where nobody reads what was refused.
+pub(super) fn refused_in(place: &Place, view: &dyn AnyPlace, cx: &App) -> Option<String> {
+    let why = view.refused(cx)?;
+    let what = view.called(cx).unwrap_or_else(|| place.title());
+    Some(about(&what, &why))
 }
 
 /// What the window says when something didn't work that nobody looks at any more.

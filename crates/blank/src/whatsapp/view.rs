@@ -62,6 +62,13 @@ impl Opened {
     }
 }
 
+/// Follows a place that is open.
+struct Followed {
+    /// Something that was sent from it had no answer yet when it changed last.
+    waited: bool,
+    _changed: Subscription,
+}
+
 /// Where a place stands that asks for something.
 #[derive(Clone, Copy)]
 enum Stands {
@@ -88,6 +95,8 @@ pub struct WhatsAppView {
     dialog: Option<(Place, Rc<dyn AnyPlace>)>,
     /// Everything that was open when something was opened or closed last.
     were_open: Vec<(Place, Rc<dyn AnyPlace>)>,
+    /// The same places by their views.
+    followed: HashMap<EntityId, Followed>,
     _closed: [Subscription; 2],
     pub(super) focus_handle: FocusHandle,
     /// Whether what was opened last still has to take the keyboard.
@@ -124,6 +133,7 @@ impl WhatsAppView {
             trail: Vec::new(),
             dialog: None,
             were_open: Vec::new(),
+            followed: HashMap::new(),
             _closed: [changed, closed],
             focus_handle: cx.focus_handle(),
             keyboard_due: false,
@@ -148,6 +158,7 @@ impl WhatsAppView {
         self.trail.clear();
         self.dialog = None;
         self.were_open.clear();
+        self.followed.clear();
         if let Some(store) = &self.store {
             leaving::forget_others(store, cx);
         }
@@ -183,6 +194,43 @@ impl WhatsAppView {
             {
                 leaving::leave(closed, Some(cx.entity_id()), store, cx);
             }
+        }
+        self.followed.retain(|view, _| here.contains(view));
+        for (_, view) in self.were_open.clone() {
+            self.follow(&*view, cx);
+        }
+    }
+
+    /// Follows a place as long as it is open.
+    fn follow(&mut self, view: &dyn AnyPlace, cx: &mut Context<Self>) {
+        let (this, id) = (cx.weak_entity(), view.view().entity_id());
+        if self.followed.contains_key(&id) {
+            return;
+        }
+        let changed = move |cx: &mut App| {
+            this.update(cx, |this, cx| this.say_unseen(id, cx)).ok();
+        };
+        let followed = Followed {
+            waited: view.waits(cx).is_some(),
+            _changed: view.watch(Box::new(changed), cx),
+        };
+        self.followed.insert(id, followed);
+    }
+
+    /// Lets the window say what was refused in a place while somebody looks at something else.
+    /// Whoever looks at the place reads it there.
+    fn say_unseen(&mut self, id: EntityId, cx: &mut Context<Self>) {
+        let mut open = self.were_open.iter();
+        let open = open.find(|(_, view)| view.view().entity_id() == id);
+        let Some(((place, view), followed)) = open.zip(self.followed.get_mut(&id)) else {
+            return;
+        };
+        let waits = view.waits(cx).is_some();
+        let answered = mem::replace(&mut followed.waited, waits) && !waits;
+        let seen = matches!(self.stands(id), Some(Stands::InFront));
+        let refused = leaving::refused_in(place, &**view, cx).filter(|_| answered && !seen);
+        if let Some((words, store)) = refused.zip(self.store.clone()) {
+            store.update(cx, |_, cx| cx.emit(StoreEvent::NotDone(words)));
         }
     }
 
