@@ -33,6 +33,7 @@ mod selling;
 mod standing;
 mod template_copy;
 mod template_days;
+mod template_groups;
 mod template_known;
 mod templates;
 pub(crate) mod today;
@@ -63,6 +64,7 @@ pub use reported::{
 pub use selling::{WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppProduct};
 pub use standing::WhatsAppCounts;
 pub use template_days::WhatsAppTemplateAtMeta;
+pub use template_groups::WhatsAppInGroup;
 pub use template_known::WhatsAppBeside;
 pub use templates::{WhatsAppTemplate, WhatsAppTemplateDay, WhatsAppTemplateGroup};
 

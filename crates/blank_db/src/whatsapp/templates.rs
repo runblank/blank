@@ -193,12 +193,13 @@ impl Database {
     /// Every group of templates, the last edited first, with its templates.
     pub fn whatsapp_template_groups(
         &self,
+        by: WhatsAppBy,
     ) -> impl Future<Output = anyhow::Result<Vec<(WhatsAppTemplateGroup, Vec<WhatsAppTemplate>)>>>
     + Send
     + 'static {
         let db = self.clone();
         self.run(async move {
-            read(&db, WhatsAppBy::Person, async |conn| {
+            read(&db, by, async |conn| {
                 let sql = format!(
                     "SELECT {} FROM whatsapp.template_groups t ORDER BY t.edited_at DESC, t.name",
                     select("t", WhatsAppTemplateGroup::COLUMNS)

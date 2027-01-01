@@ -193,7 +193,8 @@ fn why_not(number: Option<i32>) -> WhyNot {
 
 /// Every group of templates.
 pub(in crate::whatsapp) async fn groups(db: &Database) -> Result<Vec<TemplateGroup>, Failure> {
-    let groups = db.whatsapp_template_groups().await.map_err(failed)?;
+    let groups = db.whatsapp_template_groups(WhatsAppBy::Person);
+    let groups = groups.await.map_err(failed)?;
     let groups = groups.into_iter().map(|(group, templates)| TemplateGroup {
         name: group.name,
         about: group.note,
