@@ -1,10 +1,13 @@
 //! Sends people the link that lets them join a group.
 
-use blank_db::{WhatsAppBy, WhatsAppMessage, WhatsAppTemplate};
+use blank_core::Filter;
+use blank_db::{
+    WhatsAppBy, WhatsAppFind, WhatsAppGroup, WhatsAppMember, WhatsAppMessage, WhatsAppTemplate,
+};
 use blank_whatsapp::{
     Charge, Content, Money, Refusal, SendGroupLink, SentLinks, TAKES_GROUP, Template,
     group_link_text,
-    refusals::groups::{full, link_in_review, places_left},
+    refusals::groups::{full, link_in_review, places_left, was_removed},
     rules::{self, groups::MOST_PEOPLE},
 };
 use serde_json::json;
@@ -101,6 +104,7 @@ impl Link {
         named: &[String],
     ) -> Result<(Vec<To>, Vec<Refusal>), Vec<Refusal>> {
         let (mut all, mut wrong): (Vec<To>, _) = (Vec::new(), Vec::new());
+        let removed = removed(work, &self.group.row).await?;
         for (place, named) in named.iter().enumerate() {
             let at = |no: Refusal| Refusal {
                 at: Some(format!("to.{place}")),
@@ -123,6 +127,12 @@ impl Link {
             let by_template = !self.stands.open(&whom.chat);
             let mark = put::mark(&whom, &self.group.row.id);
             let mut no = self.stands.of_chat(&whom);
+            let is = |one: &Option<String>, other: &Option<String>| one.is_some() && one == other;
+            if removed.iter().any(|gone| {
+                is(&gone.phone, &whom.chat.phone) || is(&gone.meta_id, &whom.chat.meta_id)
+            }) {
+                no.push(was_removed());
+            }
             if by_template {
                 no.extend(self.no_template());
                 no.extend(too_many_people(work, &self.stands, &whom).await?);
@@ -205,4 +215,20 @@ impl Link {
         }
         Ok(sent)
     }
+}
+
+/// Who was removed from a group and can't come back by its link.
+async fn removed(work: &Work, group: &WhatsAppGroup) -> Result<Vec<WhatsAppMember>, Vec<Refusal>> {
+    let mut find = WhatsAppFind {
+        count: 200,
+        ..WhatsAppFind::default()
+    };
+    find.find.filters.push(Filter {
+        column: "state".to_string(),
+        keep: vec!["removed".to_string()],
+        from: None,
+        to: None,
+    });
+    let found = work.db.whatsapp_list(group.id.clone(), find).await;
+    Ok(found.map_err(broke)?.rows)
 }
