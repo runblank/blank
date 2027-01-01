@@ -2,7 +2,7 @@
 //! when somebody opens the templates, and Meta's news keeps it current in between.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -165,7 +165,7 @@ async fn parts(
         let limit = said["summary"]["message_template_limit"].as_i64();
         most = most.or(limit.and_then(|most| i32::try_from(most).ok()));
         seen.extend(part.iter().filter_map(still_there));
-        let changed = take_in(db, part, &beside, asked_at).await?;
+        let changed = take_in(shared, db, part, &beside, asked_at).await?;
         if changed > 0 {
             news::changed(shared, &[Part::Templates], None);
         }
@@ -212,6 +212,7 @@ fn still_there(said: &Value) -> Option<String> {
 }
 
 async fn take_in(
+    shared: &Arc<Shared>,
     db: &Database,
     said: &[Value],
     beside: &Beside,
@@ -222,10 +223,24 @@ async fn take_in(
     let rows: Vec<WhatsAppTemplate> = found
         .map(|found| row::from_meta(found, &beside.flows, usual, asked_at))
         .collect();
+    // Meta can't have them in their groups yet.
+    let new_at_meta = Arc::new(Mutex::new(BTreeSet::new()));
+    let new = new_at_meta.clone();
     let changed = db.whatsapp_templates_came(rows, move |here, came| {
+        let was_new = here.meta_id.is_none();
         row::take_over(here, came, asked_at, usual);
+        if let Some(group) = here.group_name.clone().filter(|_| was_new) {
+            new.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(group);
+        }
     });
-    Ok(changed.await?.len())
+    let changed = changed.await?.len();
+    let groups = std::mem::take(&mut *new_at_meta.lock().unwrap_or_else(PoisonError::into_inner));
+    for group in groups {
+        meta_groups::joined(shared, db, &group).await;
+    }
+    Ok(changed)
 }
 
 /// What has to be known beside a list of Meta's.
@@ -263,7 +278,8 @@ pub(super) async fn one(
     let with = json!({ "fields": TemplateAtMeta::FIELDS });
     match meta.ask(Method::GET, id, &with).await {
         Ok(said) => {
-            take_in(db, &[said], &Beside::read(db).await?, asked_at).await?;
+            let beside = Beside::read(db).await?;
+            take_in(shared, db, &[said], &beside, asked_at).await?;
         }
         Err(MetaError::No(no)) if no.number == 100 && no.sub == Some(NOT_THERE) => {
             let by = WhatsAppBy::Blank;

@@ -13,7 +13,7 @@ use super::{
     asked::Asked,
     copy,
     given::as_given,
-    named,
+    meta_groups, named,
     now::{Now, name_in_use},
     row, stands,
 };
@@ -103,6 +103,10 @@ pub(in crate::whatsapp) async fn submit_template(
         }
     };
     let row = keep(work, &key, change).await?.unwrap_or(begun);
+    if let (true, Some(_), Some(group)) = (new, &row.meta_id, &row.group_name) {
+        let (shared, db, group) = (work.shared.clone(), work.db.clone(), group.clone());
+        tokio::spawn(async move { meta_groups::joined(&shared, &db, &group).await });
+    }
     Ok((Came::Done(stands(&row)), warned))
 }
 
