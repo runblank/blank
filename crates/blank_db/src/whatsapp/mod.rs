@@ -20,6 +20,7 @@ mod campaign_results;
 mod campaigns;
 pub(crate) mod chat_readings;
 mod chats;
+pub(crate) mod choices;
 mod events;
 mod files;
 mod find;
