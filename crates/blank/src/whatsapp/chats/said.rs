@@ -3,7 +3,10 @@
 use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
-use blank_ui::{icons, whatsapp::Formatted};
+use blank_ui::{
+    icons,
+    whatsapp::{Formatted, join_group},
+};
 use blank_whatsapp::{
     AskedFor, CallAnswer, Contact, Content, FileRef, FlowAnswers, Header, ListSection, OrderItem,
     OrderStatus, SentSpecial,
@@ -225,6 +228,16 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
                 let (business, answer) = (&around.shop.business, around.call_answer);
                 pieces.push(permission(business, answer, true, cx).into_any_element());
             }
+        }
+        Content::GroupLink {
+            group,
+            text,
+            approved,
+            ..
+        } => {
+            pieces.extend(heading(group));
+            pieces.push(words(text, cx));
+            pieces.push(one_button(icons::USERS, join_group(*approved).into(), cx));
         }
         Content::CallPermission { text, .. } => {
             pieces.extend(written(text, cx));

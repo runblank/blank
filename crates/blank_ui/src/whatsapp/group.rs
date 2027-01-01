@@ -12,7 +12,7 @@ use super::{
 use crate::icons;
 
 /// WhatsApp's words on the button that joins a group.
-fn join(approved: bool) -> &'static str {
+pub fn join_group(approved: bool) -> &'static str {
     if approved {
         "Ask to join"
     } else {
@@ -89,7 +89,9 @@ pub(super) fn group_link(
     } else {
         bubble.text(&Formatted::new(text).with_links())
     };
-    bubble.button(button(None, join(approved), zoom)).draw()
+    bubble
+        .button(button(None, join_group(approved), zoom))
+        .draw()
 }
 
 /// The invite a person sees who opened the link, with what the group is for.
@@ -147,7 +149,7 @@ pub(super) fn join_sheet(
             )
         })
         .child(
-            green_button(join(approved), zoom)
+            green_button(join_group(approved), zoom)
                 .w_full()
                 .mt(zoom.px(13.0)),
         );

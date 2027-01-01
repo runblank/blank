@@ -29,6 +29,7 @@ mod zoom;
 
 pub use brush::Words;
 pub use formatted::{Formatted, Look};
+pub use group::join_group;
 pub use lines::{VoiceLine, contact_line, file_line};
 pub use offer::{ChangedOffer, SignUp};
 pub use page::{Details, Page, Profile, Reached, blue_tick};
