@@ -1,17 +1,20 @@
 //! One product beside the list: what Meta says about it, and what people see of it.
 
+use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     Nothing, call,
     whatsapp::{CatalogFrom, Part, ProductLine, ProductState, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::sizes::CORNER_CONTROL;
+use blank_ui::{Button, sizes::CORNER_CONTROL};
+use blank_whatsapp::AskProductReview;
 use gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task,
     Window, div, prelude::*, px,
 };
 
 use super::{
+    bar::can_open,
     picture::{product_files, product_picture},
     read_products::read_products,
     rows::{price, state_mark, stock},
@@ -20,6 +23,7 @@ use crate::whatsapp::{
     Frame, Place, PlaceView,
     chats::Files,
     parts::{Notice, NoticeSign, SIDE_PANEL_WIDTH, SidePanel, When, ask},
+    write::send::run,
 };
 
 /// How large the picture is: as wide as the panel leaves it, and two thirds as high.
@@ -35,6 +39,12 @@ pub struct ProductPanel {
     files: Entity<Files>,
     reading: Option<Task<()>>,
     reading_from: Option<Task<()>>,
+    /// Meta is being asked to look at it again.
+    asking: Option<Task<()>>,
+    /// Why that wasn't done.
+    refused: Option<SharedString>,
+    /// Its row is being looked for in the list.
+    opening: Option<Task<()>>,
     _files: Subscription,
 }
 
@@ -50,6 +60,9 @@ impl ProductPanel {
             files,
             reading: None,
             reading_from: None,
+            asking: None,
+            opening: None,
+            refused: None,
         };
         this.read(cx);
         this.read_from(cx);
@@ -76,6 +89,32 @@ impl ProductPanel {
                 cx.notify();
             });
         self.reading_from = asked;
+    }
+
+    fn ask_for_review(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.frame.store() else {
+            return;
+        };
+        let product = self.code.clone();
+        let with = AskProductReview {
+            product: product.clone(),
+        };
+        let run = run::<AskProductReview>(store, &with, cx);
+        self.refused = None;
+        self.asking = Some(cx.spawn(async move |this, cx| {
+            let refused = run.await.into_iter().next();
+            this.update(cx, |this, cx| {
+                this.asking = None;
+                // Another product may show by now.
+                if this.code == product {
+                    this.refused = refused.map(|refusal| refusal.why.into());
+                    this.read(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 
     /// Says how Meta sees the product, where that needs more than a word.
@@ -106,6 +145,52 @@ impl ProductPanel {
                 _ => panel,
             },
         }
+    }
+
+    /// The button that opens its row in the workspace's list.
+    fn open_in_list(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let Some(CatalogFrom::List {
+            list,
+            name,
+            columns,
+        }) = &self.from
+        else {
+            return None;
+        };
+        if !can_open(&self.frame, list, cx) {
+            return None;
+        }
+        let column = columns.code.clone();
+        let list = list.clone();
+        let button = Button::new("open-product-row", format!("Open in {name}")).plain();
+        Some(button.on_click(cx.listener(move |this, _, _, cx| {
+            this.open_row(list.clone(), column.clone(), cx);
+        })))
+    }
+
+    /// Opens the list with the row of this product marked. `column` is the one with the codes.
+    fn open_row(&mut self, list: String, column: Option<String>, cx: &mut Context<Self>) {
+        let store = self.frame.store().map(|store| store.read(cx));
+        let by_code = column.map(|column| ListQuery {
+            filters: vec![Filter {
+                column,
+                keep: vec![self.code.clone()],
+                from: None,
+                to: None,
+            }],
+            ..ListQuery::default()
+        });
+        let found = store.zip(by_code);
+        let found = found.and_then(|(store, query)| store.list_find(&list, None, 1, 0, query, cx));
+        self.opening = Some(cx.spawn(async move |this, cx| {
+            let page = match found {
+                Some(found) => found.await.ok(),
+                None => None,
+            };
+            let row = page.and_then(|page| page.row_keys.into_iter().next());
+            this.update(cx, |this, cx| this.frame.open_list(list, row, cx))
+                .ok();
+        }));
     }
 }
 
@@ -164,6 +249,8 @@ impl PlaceView for ProductPanel {
         };
         if self.code != *code {
             self.code = code.clone();
+            self.refused = None;
+            self.asking = None;
             self.read(cx);
         }
         true
@@ -185,7 +272,19 @@ impl Render for ProductPanel {
             return SidePanel::new(SharedString::default(), close);
         };
         let panel = SidePanel::new(product.name.clone(), close).mark(state_mark(product.state));
-        let panel = self.stands(panel, &product, cx);
+        let mut panel = self.stands(panel, &product, cx);
+        if let Some(why) = &self.refused {
+            panel = panel.notice(Notice::new(why.clone()));
+        }
+        if product.state == ProductState::Rejected {
+            let again = Button::new("ask-product-review", "Ask for another review").plain();
+            let again = again.working(self.asking.is_some());
+            panel =
+                panel.action(again.on_click(cx.listener(|this, _, _, cx| this.ask_for_review(cx))));
+        }
+        if let Some(open) = self.open_in_list(cx) {
+            panel = panel.action(open);
+        }
         let picture = product_picture(
             &self.files,
             product.picture.as_ref(),
