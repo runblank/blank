@@ -10,7 +10,7 @@ use crate::whatsapp::{
 };
 
 /// Finds one of the changes in what is allowed.
-type Change = fn(&mut OfferChanges) -> &mut bool;
+pub type Change = fn(&mut OfferChanges) -> &mut bool;
 
 /// The changes Meta can make, by Meta's own names for them.
 pub const CHANGES: [(&str, Change); 6] = [

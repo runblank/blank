@@ -8,7 +8,7 @@ mod booking;
 mod button_kinds;
 mod button_row;
 mod buttons;
-mod by_meta;
+pub mod by_meta;
 mod carousel;
 mod choice_box;
 mod draft;
