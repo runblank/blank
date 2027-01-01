@@ -296,6 +296,11 @@ impl Database {
                 let _ = postgresql.stop().await;
             }
 
+            if !preview {
+                let programs = postgresql.settings().binary_dir();
+                write_to_disk_once(&programs, &data_dir);
+            }
+
             tracing::info!("Starting local Postgres server");
             postgresql
                 .start()
@@ -478,6 +483,27 @@ impl Drop for Inner {
         if let Some(runtime) = self.runtime.take() {
             runtime.shutdown_background();
         }
+    }
+}
+
+/// Has the system write down what Postgres left to it when it last ran on this folder without
+/// waiting for the disk. From then on Postgres looks after that itself.
+fn write_to_disk_once(programs: &Path, data_dir: &Path) {
+    // Postgres keeps here what it was last started with.
+    let started = std::fs::read_to_string(data_dir.join("postmaster.opts"));
+    if started.map_or(true, |with| with.contains("fsync=on")) {
+        return;
+    }
+    let written = std::process::Command::new(programs.join("initdb"))
+        .arg("--sync-only")
+        .arg("-D")
+        .arg(data_dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    if !written.is_ok_and(|status| status.success()) {
+        tracing::warn!("what Postgres wrote before could not be put on the disk at once");
     }
 }
 
