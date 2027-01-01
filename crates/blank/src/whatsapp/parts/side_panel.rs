@@ -21,6 +21,7 @@ pub struct SidePanel {
     close: Close,
     mark: Option<StateMark>,
     more: Vec<SharedString>,
+    about: Option<SharedString>,
     known: Vec<AnyElement>,
     first: Option<Button>,
     actions: Vec<AnyElement>,
@@ -37,6 +38,7 @@ impl SidePanel {
             close: Rc::new(close),
             mark: None,
             more: Vec::new(),
+            about: None,
             known: Vec::new(),
             first: None,
             actions: Vec::new(),
@@ -54,6 +56,12 @@ impl SidePanel {
     /// the other.
     pub fn more(mut self, words: impl Into<SharedString>) -> Self {
         self.more.push(words.into());
+        self
+    }
+
+    /// What it is for, in a person's own words, in as many lines as they need.
+    pub fn about(mut self, words: impl Into<SharedString>) -> Self {
+        self.about = Some(words.into());
         self
     }
 
@@ -125,7 +133,11 @@ impl RenderOnce for SidePanel {
                     .min_w_0()
                     .gap(px(2.0))
                     .child(div().text_name().line_height(px(20.0)).child(self.title))
-                    .when(stands, |this| this.child(under)),
+                    .when(stands, |this| this.child(under))
+                    .children(self.about.map(|words| {
+                        let about = div().mt(px(3.0)).mb(px(1.5)).text_meta();
+                        about.text_color(colors.soft).child(words)
+                    })),
             )
             .child(
                 Button::new("panel-close", "")
