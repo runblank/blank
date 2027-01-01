@@ -1,12 +1,13 @@
-//! What customers see of the business.
+//! What customers see of the business, and how to change it.
 
 use blank_protocol::{
     call,
     whatsapp::{ByName, NumberFound},
 };
-use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
+use blank_theme::ActiveTheme;
+use blank_ui::{Button, PickChoice, PickList, PickListEvent, PickListSize, TextStyles};
 use blank_whatsapp::{
-    Fix, Refusal, SetProfile, business_categories,
+    Fix, Refusal, SaveNumber, SetProfile, business_categories,
     rules::{
         address::{is_full_address, lacks_only_scheme},
         numbers::{
@@ -16,9 +17,11 @@ use blank_whatsapp::{
     },
 };
 use gpui::{
-    Context, Div, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, Focusable, IntoElement, Render, SharedString, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 
+use super::doing::run;
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{
@@ -40,6 +43,9 @@ pub struct ProfileView {
     was: Option<NumberFound>,
     form: Option<Form>,
     mistakes: Mistakes,
+    saving: bool,
+    /// Why it was not saved, when that belongs to no field.
+    refused: Option<SharedString>,
     _reading: Option<Task<()>>,
 }
 
@@ -63,6 +69,8 @@ impl ProfileView {
             was: None,
             form: None,
             mistakes: Mistakes::default(),
+            saving: false,
+            refused: None,
             _reading: None,
         };
         this.read(cx);
@@ -196,6 +204,7 @@ impl ProfileView {
         if let Some(profile) = self.filled(cx) {
             self.mistakes.set(wrong(&profile));
         }
+        self.refused = None;
         self.mark_fields(cx);
     }
 
@@ -220,6 +229,71 @@ impl ProfileView {
         };
         Some(field.clone())
     }
+
+    /// Brings the first field with a mistake into sight. Returns whether there was one.
+    fn go_to_mistake(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(first) = self.mistakes.submit().map(|first| first.at.clone()) else {
+            return false;
+        };
+        if let Some(field) = first.and_then(|key| self.field(&key)) {
+            window.focus(&field.focus_handle(cx), cx);
+        }
+        self.mark_fields(cx);
+        true
+    }
+
+    /// What was changed. What stays as it was is missing.
+    fn changes(&self, cx: &Context<Self>) -> Option<SetProfile> {
+        let (now, was) = (self.filled(cx)?, &self.was.as_ref()?.profile);
+        let changed = |now: Option<String>, was: &String| now.filter(|now| now != was);
+        let websites = now.websites.map(|mut websites| {
+            websites.retain(|website| !website.is_empty());
+            websites
+        });
+        Some(SetProfile {
+            name: changed(now.name, was.name_in_review.as_ref().unwrap_or(&was.name)),
+            category: changed(now.category, &was.category),
+            photo: None,
+            about: changed(now.about, &was.about),
+            description: changed(now.description, &was.description),
+            address: changed(now.address, &was.address),
+            email: changed(now.email, &was.email),
+            websites: websites.filter(|websites| *websites != was.websites),
+        })
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.check(cx);
+        if self.saving || self.form.is_none() || self.go_to_mistake(window, cx) {
+            return;
+        }
+        let Some(profile) = self.changes(cx) else {
+            return;
+        };
+        if profile == SetProfile::default() {
+            self.frame.back(cx);
+            return;
+        }
+        self.saving = true;
+        let with = SaveNumber {
+            number: self.number.clone(),
+            profile: Some(profile),
+            ..SaveNumber::default()
+        };
+        run::<SaveNumber, _>(&self.frame, &with, cx, |this, refused, cx| {
+            this.saving = false;
+            if refused.is_empty() {
+                this.frame.back(cx);
+                return;
+            }
+            let known = |one: &&Refusal| one.at.as_deref().and_then(|at| this.field(at)).is_some();
+            let other = refused.iter().find(|one| !known(one));
+            this.refused = other.map(|one| one.why.clone().into());
+            this.mistakes.set(refused);
+            this.mark_fields(cx);
+        });
+        cx.notify();
+    }
 }
 
 /// Everything that is wrong with what stands in the fields.
@@ -237,7 +311,33 @@ fn wrong(profile: &SetProfile) -> Vec<Refusal> {
     wrong
 }
 
-impl PlaceView for ProfileView {}
+impl PlaceView for ProfileView {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let to_fix = self.mistakes.to_fix();
+        let words = match &self.refused {
+            Some(why) => Some(why.clone()),
+            None => (to_fix > 0).then(|| format!("{to_fix} to fix").into()),
+        };
+        let words = words.map(|words| {
+            div()
+                .id("profile-to-fix")
+                .mr(px(2.0))
+                .text_strong()
+                .text_color(cx.theme().colors.bad)
+                .cursor_pointer()
+                .hover(|style| style.underline())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.go_to_mistake(window, cx);
+                }))
+                .child(words)
+                .into_any_element()
+        });
+        let save = Button::new("profile-save", "Save")
+            .working(self.saving)
+            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
+        words.into_iter().chain([save.into_any_element()]).collect()
+    }
+}
 
 impl ProfileView {
     /// The sections of the form.
