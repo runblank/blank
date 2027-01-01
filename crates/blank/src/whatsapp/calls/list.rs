@@ -83,7 +83,7 @@ impl CallList {
             let cells = move |row: usize, _: &mut Window, cx: &mut App| {
                 let shown = list.upgrade();
                 shown
-                    .map(|shown| shown.read(cx).cells(row, cx))
+                    .map(|shown| shown.read(cx).cells(row, &list, cx))
                     .unwrap_or_default()
             };
             // A click on a row opens its chat, so the keys don't go through the rows.
@@ -157,7 +157,7 @@ impl CallList {
     }
 
     /// Opens the chat that a call belongs to.
-    fn open_row(&mut self, row: usize, cx: &mut Context<Self>) {
+    pub(super) fn open_row(&mut self, row: usize, cx: &mut Context<Self>) {
         // Nothing stays marked for when somebody comes back.
         self.table.update(cx, |table, cx| table.mark(None, cx));
         if let Some(call) = self.rows.get(row) {

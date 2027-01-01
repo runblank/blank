@@ -1,9 +1,9 @@
 //! The columns of the list of calls, and what stands in them.
 
-use blank_protocol::whatsapp::CallKind;
+use blank_protocol::whatsapp::{Call, CallKind};
 use blank_theme::ActiveTheme;
-use blank_ui::{TextStyles, icons};
-use gpui::{AnyElement, App, Div, SharedString, div, prelude::*, px, svg};
+use blank_ui::{Button, TextStyles, icons};
+use gpui::{AnyElement, App, Context, Div, SharedString, WeakEntity, div, prelude::*, px, svg};
 
 use super::list::CallList;
 use crate::whatsapp::parts::{
@@ -35,6 +35,9 @@ pub(super) fn columns() -> Vec<TableColumn> {
         TableColumn::new("taken_by", "Taken by", Fixed(80.0)),
         TableColumn::new("seconds", "Length", Fixed(58.0)).number(),
         TableColumn::new(TIME, "Time", Fixed(166.0)).number(),
+        TableColumn::new("call_back", "", Fixed(92.0))
+            .at_right()
+            .without_order(),
     ]
 }
 
@@ -88,7 +91,7 @@ fn kind_mark(kind: CallKind, cx: &App) -> Div {
 
 impl CallList {
     /// The cells of a row, one for each of the [`columns`].
-    pub(super) fn cells(&self, row: usize, cx: &App) -> Vec<AnyElement> {
+    pub(super) fn cells(&self, row: usize, list: &WeakEntity<Self>, cx: &App) -> Vec<AnyElement> {
         let Some(call) = self.rows.get(row) else {
             return Vec::new();
         };
@@ -118,7 +121,30 @@ impl CallList {
                 .child(call.taken_by.clone().unwrap_or_default()),
             quiet(length),
             quiet(When::at(call.at).in_calls(When::now())),
+            div()
+                .flex()
+                .justify_end()
+                .children(call_back(row, call, list)),
         ];
         cells.into_iter().map(Div::into_any_element).collect()
     }
+
+    /// Calls somebody back.
+    fn call_back(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.open_row(row, cx);
+    }
+}
+
+/// The button of a call that nobody took and nobody has called back yet.
+fn call_back(row: usize, call: &Call, list: &WeakEntity<CallList>) -> Option<Button> {
+    let list = list.clone();
+    call.call_back.then(|| {
+        Button::new(("call-back", row), "Call back")
+            .plain()
+            .low(24.0)
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                list.update(cx, |list, cx| list.call_back(row, cx)).ok();
+            })
+    })
 }
