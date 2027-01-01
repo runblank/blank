@@ -66,12 +66,14 @@ impl OpenFilter {
         }
     }
 
-    /// The open part, or nothing while its values are still read.
+    /// The open part, or nothing while its values are still read and when there are none.
     pub fn draw(&self, picked: Option<&Picked>, click: TakeClick, cx: &App) -> Option<Div> {
         match (&self.spans, &self.values) {
             (Some(spans), _) => Some(self.days(spans, picked, click, cx)),
-            (None, Some(values)) => Some(self.ticks(values, picked, click, cx)),
-            (None, None) => None,
+            (None, Some(values)) if !values.is_empty() => {
+                Some(self.ticks(values, picked, click, cx))
+            }
+            (None, _) => None,
         }
     }
 
