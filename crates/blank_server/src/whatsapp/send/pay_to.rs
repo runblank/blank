@@ -37,6 +37,10 @@ pub(super) async fn used(work: &Work, order: &str) -> Result<Option<Refusal>, Ve
     }))
 }
 
+pub(in crate::whatsapp) fn no_order() -> Refusal {
+    Refusal::at("order", "There is no order with this number.")
+}
+
 /// The name of the account the money goes to, which is the one that is named or the only one
 /// there is, and why it can't go there.
 pub(super) async fn pay_to(

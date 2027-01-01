@@ -110,6 +110,7 @@ functions! {
     blank_whatsapp::AskProductReview => super::catalog::ask_product_review,
     blank_whatsapp::ChangeCampaign => super::campaigns::change_campaign,
     blank_whatsapp::ChangeMembers => super::groups::change_members,
+    blank_whatsapp::ChangeOrder => super::send::change_order,
     blank_whatsapp::ChangePerson => super::send::change_person,
     blank_whatsapp::ChangeTemplate => super::templates::change::change_template,
     blank_whatsapp::CompareTemplates => super::templates::compare::compare_templates,
