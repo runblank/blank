@@ -4,13 +4,13 @@ use blank_db::{WhatsAppBy, WhatsAppTemplate};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
     DeleteTemplate, Deleted, Refusal, TemplateState, language_code,
-    refusals::templates::{MOST_AT_ONCE, in_use, too_many_at_once},
+    refusals::templates::{MOST_AT_ONCE, too_many_at_once},
     rules,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{named, now::Now, picked, row, told::was_approved};
+use super::{ToCome, named, now::Now, picked, row, told::was_approved};
 use crate::whatsapp::{
     functions::{Answer, Came, Step, Work, broke, nothing_stops},
     meta::{Meta, MetaError},
@@ -46,15 +46,13 @@ pub(in crate::whatsapp) async fn delete_template(
         Ok(found) => rows.extend(found.into_iter().map(|(at, row)| (Some(at), row))),
         Err(why) => wrong.extend(why),
     }
+    let to_come = ToCome::read(work).await?;
     for (at, row) in &rows {
         let mut no = Vec::new();
         if row::state(row) == TemplateState::Disabled {
             no.extend(now.put_away(row));
         }
-        let language = Some(row.language.as_str());
-        let campaigns = work.db.whatsapp_campaigns_to_come(&row.name, language);
-        let campaigns = campaigns.await.map_err(broke)?;
-        no.extend(campaigns.first().map(|campaign| in_use(campaign)));
+        no.extend(to_come.need(row));
         if at.is_some() {
             no.iter_mut().for_each(|no| no.at.clone_from(at));
         }

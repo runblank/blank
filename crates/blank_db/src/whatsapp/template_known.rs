@@ -96,27 +96,52 @@ impl Database {
         })
     }
 
-    /// The campaigns that are still to go out with a template, in one language or in any.
+    /// The templates with these names, each in the language that stands at the same place. One
+    /// that isn't there is left out.
+    pub fn whatsapp_templates_picked(
+        &self,
+        by: WhatsAppBy,
+        names: Vec<String>,
+        languages: Vec<String>,
+    ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppTemplate>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, by, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.templates t WHERE (t.name, t.language) IN \
+                            (SELECT * FROM unnest($1::text[], $2::text[]))",
+                    select("t", WhatsAppTemplate::COLUMNS)
+                );
+                sqlx::query_as(AssertSqlSafe(sql))
+                    .bind(names)
+                    .bind(languages)
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("read the templates that are picked")
+            })
+            .await
+        })
+    }
+
+    /// The campaigns that are still to go out, each after its template and its language, the
+    /// next one first.
     pub fn whatsapp_campaigns_to_come(
         &self,
-        template: &str,
-        language: Option<&str>,
-    ) -> impl Future<Output = anyhow::Result<Vec<String>>> + Send + 'static {
+    ) -> impl Future<Output = anyhow::Result<Vec<([String; 2], String)>>> + Send + 'static {
         let db = self.clone();
-        let (template, language) = (template.to_string(), language.map(str::to_string));
         self.run(async move {
             read(&db, WhatsAppBy::Blank, async |conn| {
-                sqlx::query_scalar(
-                    "SELECT name FROM whatsapp.campaigns \
-                      WHERE template = $1 AND ($2::text IS NULL OR language = $2) \
-                        AND state IN ('in review', 'scheduled', 'sending', 'held', 'paused') \
+                let found: Vec<(String, String, String)> = sqlx::query_as(
+                    "SELECT template, language, name FROM whatsapp.campaigns \
+                      WHERE state IN ('in review', 'scheduled', 'sending', 'held', 'paused') \
+                        AND template IS NOT NULL AND language IS NOT NULL \
                       ORDER BY goes_out_at, name",
                 )
-                .bind(template)
-                .bind(language)
                 .fetch_all(&mut *conn)
                 .await
-                .context("find the campaigns of a template")
+                .context("find the campaigns that are to go out")?;
+                let of = |(template, language, name)| ([template, language], name);
+                Ok(found.into_iter().map(of).collect())
             })
             .await
         })

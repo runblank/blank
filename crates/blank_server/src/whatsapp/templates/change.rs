@@ -6,13 +6,13 @@ use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
     AskPerson, Category, ChangeTemplate, PersonStep, Refusal, Stands, TemplateAction,
     TemplatePicked, TemplateState,
-    refusals::templates::{MOST_AT_ONCE, in_use, too_many_at_once},
+    refusals::templates::{MOST_AT_ONCE, too_many_at_once},
     rules::template::LONGEST_NAME,
 };
 use reqwest::Method;
 use serde_json::json;
 
-use super::{find, named, now::Now, picked, row, stands};
+use super::{ToCome, find, named, now::Now, picked, row, stands};
 use crate::whatsapp::{
     ask_person::ask_person,
     files::wont_work,
@@ -146,7 +146,7 @@ async fn with_others(
 }
 
 async fn archive(work: &Work, now: &Now, rows: Vec<Named>, step: Step) -> Answer<ChangeTemplate> {
-    let mut wrong = Vec::new();
+    let (mut wrong, to_come) = (Vec::new(), ToCome::read(work).await?);
     for (at, row) in &rows {
         let mut no = Vec::new();
         match row::state(row) {
@@ -161,11 +161,7 @@ async fn archive(work: &Work, now: &Now, rows: Vec<Named>, step: Step) -> Answer
                 });
             }
         }
-        let campaigns = work
-            .db
-            .whatsapp_campaigns_to_come(&row.name, Some(&row.language));
-        let campaigns = campaigns.await.map_err(broke)?;
-        no.extend(campaigns.first().map(|campaign| in_use(campaign)));
+        no.extend(to_come.need(row));
         if rows.len() > 1 {
             no.iter_mut().for_each(|no| no.at = Some(at.clone()));
         }
