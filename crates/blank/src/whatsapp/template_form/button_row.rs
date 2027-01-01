@@ -1,6 +1,5 @@
 //! One button of a template in its form.
 
-use blank_theme::ActiveTheme;
 use blank_ui::{Button, PickChoice, TextInput, icons};
 use blank_whatsapp::{
     ButtonKind,
@@ -52,6 +51,7 @@ impl TemplateForm {
         let remove = Button::new(("remove-button", place), "Remove button")
             .icon_only(icons::X)
             .quiet()
+            .soft()
             .on_click(cx.listener(move |this, _, _, cx| this.remove_button(place, cx)));
         let text = self.value(
             "Button text",
@@ -72,7 +72,6 @@ impl TemplateForm {
             .child(
                 div()
                     .pt(px(21.0))
-                    .text_color(cx.theme().colors.soft)
                     .child(div().flex().ml(px(-8.0)).child(remove)),
             )
             .children(behind)

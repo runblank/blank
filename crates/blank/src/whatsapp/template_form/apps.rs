@@ -1,6 +1,5 @@
 //! The Android apps that a login code is filled in to.
 
-use blank_theme::ActiveTheme;
 use blank_ui::{Button, icons};
 use blank_whatsapp::{
     CodeApp, CodeApps, TemplateKind,
@@ -65,6 +64,7 @@ impl TemplateForm {
             let remove = Button::new(("remove-app", place), "Remove app")
                 .icon_only(icons::X)
                 .quiet()
+                .soft()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let take_out = |apps: &mut Vec<CodeApp>| {
                         if place < apps.len() {
@@ -73,8 +73,7 @@ impl TemplateForm {
                     };
                     this.change_apps(take_out, cx);
                 }));
-            let soft = cx.theme().colors.soft;
-            div().pt(px(21.0)).text_color(soft).child(remove)
+            div().pt(px(21.0)).child(remove)
         });
         div()
             .grid()
