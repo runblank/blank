@@ -126,6 +126,8 @@ pub(super) fn hand_over(work: &Work, whom: &Whom, rows: &[WhatsAppMessage]) {
     if rows.iter().any(|row| payments::order_in(row).is_some()) {
         news::changed(&work.shared, &[Part::Payments], chat);
     }
+    // One chat less may wait for an answer.
+    news::changed(&work.shared, &[Part::Standing], None);
 }
 
 /// How a message stands: at once for somebody who sees it in the chat, and for an agent once
