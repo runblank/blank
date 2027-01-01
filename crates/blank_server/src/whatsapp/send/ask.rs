@@ -22,8 +22,8 @@ const MESSAGES: &str = "messages";
 const OFFERS: &str = "marketing_messages";
 
 /// Meta's numbers for a template that came to the wrong one of the two, which happens when
-/// Meta moved it to another category.
-const WRONG_WAY: [i64; 3] = [131_055, 131_063, 134_100];
+/// Meta moved it to another category. One with a highest price only goes where offers go.
+const WRONG_WAY: [i64; 4] = [131_055, 131_061, 131_063, 134_100];
 
 /// Meta's numbers for a file that it doesn't know any more, among other things.
 const FILE_GONE: [i64; 3] = [100, 131_009, 131_053];
