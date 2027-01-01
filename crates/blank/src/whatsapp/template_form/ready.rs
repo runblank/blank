@@ -4,7 +4,11 @@ use blank_protocol::{Nothing, call, whatsapp::ReadyTemplate as Ready};
 use blank_whatsapp::ButtonKind;
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
 
-use super::{asking::ask, beside::business_name, draft::named};
+use super::{
+    asking::{ask, ask_until_it_comes},
+    beside::business_name,
+    draft::named,
+};
 use crate::whatsapp::{
     Frame, Place, PlaceView, TemplateStart,
     parts::{Notice, NoticeSign, SidePanel, template_phone},
@@ -35,11 +39,16 @@ impl ReadyTemplate {
             }
         });
         let asked = named(&name);
-        ask::<call::WhatsAppReadyTemplates, _>(&frame, asked, cx, |this, found, cx| {
-            let mut rows = found.rows.into_iter();
-            this.ready = rows.find(|ready| ready.template.name == this.name);
-            cx.notify();
-        });
+        ask_until_it_comes::<call::WhatsAppReadyTemplates, _>(
+            &frame,
+            asked,
+            cx,
+            |this, found, cx| {
+                let mut rows = found.rows.into_iter();
+                this.ready = rows.find(|ready| ready.template.name == this.name);
+                cx.notify();
+            },
+        );
         Self {
             name,
             frame,

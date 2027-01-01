@@ -1,7 +1,5 @@
 //! Meta's library of ready templates.
 
-use std::time::Duration;
-
 use blank_protocol::{
     call,
     whatsapp::{ListName, Listed, ReadyTemplate},
@@ -13,7 +11,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 
-use super::asking::{ask, try_to_ask};
+use super::asking::{TRY_AGAIN, ask, try_to_ask};
 use crate::{
     list_choices::grouped,
     whatsapp::{
@@ -30,9 +28,6 @@ use crate::{
 /// The width of the search field, alone and beside a side panel.
 const FIND_WIDTH: f32 = 252.0;
 const FIND_WIDTH_BESIDE: f32 = 204.0;
-
-/// How long after a try that failed Meta is asked again.
-const TRY_AGAIN: Duration = Duration::from_secs(15);
 
 /// All ready templates.
 pub struct TemplateLibrary {

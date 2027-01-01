@@ -21,7 +21,7 @@ use gpui::{
 
 use super::{
     about::name_letter,
-    asking::ask,
+    asking::{ask, ask_until_it_comes},
     beside::{business_name, country_code},
     button_row::LONGEST_PHONE,
     draft::{key_of, named, own_name},
@@ -62,19 +62,24 @@ pub struct UseReady {
 impl UseReady {
     pub fn new(name: String, frame: Frame, cx: &mut Context<Self>) -> Self {
         let asked = named(&name);
-        ask::<call::WhatsAppReadyTemplates, _>(&frame, asked, cx, move |this, found, cx| {
-            let mut rows = found.rows.into_iter();
-            if let Some(ready) = rows.find(|ready| ready.template.name == name) {
-                this.template = Some(Template {
-                    name: own_name(&name).to_string(),
-                    language: "English".to_string(),
-                    ready: Some(name),
-                    ..ready.template
-                });
-                this.mistakes.reached("name");
-                this.look_for_name(cx);
-            }
-        });
+        ask_until_it_comes::<call::WhatsAppReadyTemplates, _>(
+            &frame,
+            asked,
+            cx,
+            move |this, found, cx| {
+                let mut rows = found.rows.into_iter();
+                if let Some(ready) = rows.find(|ready| ready.template.name == name) {
+                    this.template = Some(Template {
+                        name: own_name(&name).to_string(),
+                        language: "English".to_string(),
+                        ready: Some(name),
+                        ..ready.template
+                    });
+                    this.mistakes.reached("name");
+                    this.look_for_name(cx);
+                }
+            },
+        );
         let mut this = Self {
             frame,
             template: None,
