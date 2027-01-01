@@ -10,6 +10,13 @@ pub fn no_list_with_phones() -> Refusal {
     .next("propose_change to add one, or moving data in")
 }
 
+/// Somebody was picked by hand who isn't in the list.
+pub fn nobody_matches(list: &str, asked: &[String]) -> Refusal {
+    let asked: Vec<String> = asked.iter().map(|asked| format!("\"{asked}\"")).collect();
+    let why = format!("Nobody in {list} matches {}.", asked.join(", "));
+    Refusal::at("audience", why).next("the name or the phone number as the list has it")
+}
+
 /// The template's offer is over before anybody gets it.
 pub fn offer_ends_first() -> Refusal {
     Refusal::new("The offer ends before the message goes out.")

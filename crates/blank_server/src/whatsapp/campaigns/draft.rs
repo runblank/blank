@@ -3,6 +3,7 @@
 use blank_db::{WhatsAppAudiencePage, WhatsAppBy, WhatsAppNumber, WhatsAppTemplate};
 use blank_whatsapp::{
     Money, Refusal, SaveCampaign,
+    refusals::campaigns::nobody_matches,
     rules::campaigns::{Known, has_link},
     stops,
 };
@@ -92,7 +93,7 @@ pub(super) async fn look_at(
         return Ok(None);
     }
     let chooses = with.meta_chooses.as_ref();
-    let asked = Asked {
+    let mut asked = Asked {
         list: list.map(|list| list.id.clone()).unwrap_or_default(),
         filters,
         only: with.audience.only.clone(),
@@ -106,14 +107,24 @@ pub(super) async fn look_at(
     let page = WhatsAppAudiencePage::default();
     let mut reach = None;
     if let Some(list) = list {
-        let found = asked.reach(&work.shared, &work.db, page).await;
-        let Some(found) = found.map_err(broke)? else {
+        let reached = asked.reach(&work.shared, &work.db, page).await;
+        let Some(reached) = reached.map_err(broke)? else {
             return Ok(None);
         };
-        known.people = found.found.people;
+        let nobody = &reached.found.nobody;
+        let wrong = (!nobody.is_empty()).then(|| nobody_matches(&list.name, nobody));
+        found.extend(wrong.filter(|wrong| !can_wait(work, wrong)));
+        // Their number stays left out, also when somebody writes their name differently later.
+        for number in &reached.found.gone {
+            let number = number.as_str().into();
+            if !asked.leave_out.contains(&number) {
+                asked.leave_out.push(number);
+            }
+        }
+        known.people = reached.found.people;
         let first = list.columns.iter().take(1);
         known.name_columns = first.map(|(name, _)| name.clone()).collect();
-        reach = Some(found);
+        reach = Some(reached);
     }
     let last = reach.as_ref().map(|reach| reach.last_day(stands.now));
     let (_, mut wrong) = values::check(work, stands, &asked, last.unwrap_or(stands.now)).await?;
