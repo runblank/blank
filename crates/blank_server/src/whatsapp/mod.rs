@@ -184,8 +184,11 @@ pub(crate) async fn answer(
                 .await
         }
         call::WhatsAppTemplate::NAME => {
-            reply::<call::WhatsAppTemplate, _>(params, |asked| reading::templates::one(db, asked))
-                .await
+            reply::<call::WhatsAppTemplate, _>(params, |asked| {
+                templates::file::opened(shared, db, &asked);
+                reading::templates::one(db, asked)
+            })
+            .await
         }
         call::WhatsAppTemplateResults::NAME => {
             templates::figures::opened(shared);

@@ -1,0 +1,105 @@
+//! The sample file at the top of a template that was made somewhere else. Meta has it, and it
+//! is fetched the first time somebody needs it.
+
+use std::{fs, sync::Arc};
+
+use blank_db::{Database, WhatsAppBy, WhatsAppTemplate};
+use blank_protocol::whatsapp::{Part, TemplateOf};
+use blank_whatsapp::{FileRef, Header, TemplateAtMeta};
+use reqwest::Method;
+use serde_json::json;
+
+use super::row;
+use crate::{
+    shared::Shared,
+    whatsapp::{files::new_place, meta::Meta, news},
+};
+
+/// The most bytes a sample may have, which is what Meta takes for a PDF.
+const MOST: usize = 100 * 1024 * 1024;
+
+/// Fetches the file of a template that somebody looks at, when it isn't here yet.
+pub(in crate::whatsapp) fn opened(shared: &Arc<Shared>, db: &Database, asked: &TemplateOf) {
+    let (shared, db, asked) = (shared.clone(), db.clone(), asked.clone());
+    tokio::spawn(async move {
+        let key = [asked.name.as_str(), asked.language.as_str()];
+        let row = db.whatsapp_row::<WhatsAppTemplate>(WhatsAppBy::Person, &key);
+        let fetched = match row.await {
+            Ok(Some(row)) => of(&shared, &db, &row).await.map(drop),
+            other => other.map(drop),
+        };
+        if let Err(error) = fetched {
+            tracing::info!(reason = %format!("{error:#}"), "the file of a template was not fetched");
+        }
+    });
+}
+
+/// The file at the top of a template, fetched from Meta when it isn't here. Nothing when it
+/// has none or Meta doesn't give it.
+pub(in crate::whatsapp) async fn of(
+    shared: &Arc<Shared>,
+    db: &Database,
+    row: &WhatsAppTemplate,
+) -> anyhow::Result<Option<FileRef>> {
+    let header = row::template(row).header;
+    let (mime, ending) = match &header {
+        Header::Image { file: None } => ("image/jpeg", "jpg"),
+        Header::Video { file: None } | Header::Gif { file: None } => ("video/mp4", "mp4"),
+        Header::Document { file: None } => ("application/pdf", "pdf"),
+        other => return Ok(other.file().cloned()),
+    };
+    let (Some(id), Some(folder)) = (&row.meta_id, shared.folder()) else {
+        return Ok(None);
+    };
+    let Some(account) = db.whatsapp_account(WhatsAppBy::Blank).await? else {
+        return Ok(None);
+    };
+    let Some(bytes) = fetch(shared, &account.id, id).await else {
+        return Ok(None);
+    };
+    // Meta doesn't say which kind of picture it is.
+    let (mime, ending) = match bytes.starts_with(b"\x89PNG") {
+        true => ("image/png", "png"),
+        false => (mime, ending),
+    };
+    let mut file = FileRef {
+        name: format!("{}.{ending}", row.name),
+        mime: mime.to_string(),
+        size: bytes.len() as u64,
+        ..FileRef::default()
+    };
+    let (workspace, name) = (folder.to_path_buf(), file.name.clone());
+    let put = tokio::task::spawn_blocking(move || {
+        let (folder, path) = new_place(&workspace)?;
+        fs::write(folder.join(&name), bytes)?;
+        anyhow::Ok(format!("{path}/{name}"))
+    });
+    file.path = Some(put.await??);
+    let (key, kept) = ([row.name.as_str(), row.language.as_str()], file.clone());
+    let change = move |row: &mut WhatsAppTemplate| {
+        let mut template = row::template(row);
+        if let Header::Image { file }
+        | Header::Video { file }
+        | Header::Gif { file }
+        | Header::Document { file } = &mut template.header
+            && file.is_none()
+        {
+            *file = Some(kept);
+            row::write(row, &template);
+        }
+    };
+    db.change_whatsapp_row(WhatsAppBy::Blank, &key, change)
+        .await?;
+    news::changed(shared, &[Part::Templates], None);
+    Ok(Some(file))
+}
+
+/// What Meta has at the top of the template with this id. The address it gives ends after a
+/// while, so it is asked for right before.
+async fn fetch(shared: &Arc<Shared>, account: &str, id: &str) -> Option<Vec<u8>> {
+    let meta = Meta::of(shared, account).ok()?;
+    let with = json!({ "fields": TemplateAtMeta::FIELDS });
+    let said = meta.ask(Method::GET, id, &with).await.ok()?;
+    let address = TemplateAtMeta::read(&said)?.file?;
+    shared.whatsapp.meta.fetch(&address, MOST).await
+}
