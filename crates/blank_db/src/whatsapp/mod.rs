@@ -25,6 +25,7 @@ mod files;
 mod find;
 mod first;
 mod flows;
+pub(crate) mod going_out;
 mod groups;
 mod handing;
 mod kept;
