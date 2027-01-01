@@ -6,12 +6,16 @@ use gpui::{
     prelude::*, px,
 };
 
+/// How much is left of the colors of a switch that can't be turned.
+const FAINT: f32 = 0.55;
+
 /// A person turned the switch.
 pub struct Switched;
 
 /// The switch at the right of what it turns on.
 pub struct Switch {
     on: bool,
+    disabled: bool,
     focus: FocusHandle,
 }
 
@@ -21,6 +25,7 @@ impl Switch {
     pub fn new(on: bool, cx: &mut Context<Self>) -> Self {
         Self {
             on,
+            disabled: false,
             focus: cx.focus_handle().tab_stop(true),
         }
     }
@@ -29,7 +34,18 @@ impl Switch {
         self.on
     }
 
+    /// Shows how the thing stands now. Nobody is told.
+    pub fn show(&mut self, on: bool, disabled: bool, cx: &mut Context<Self>) {
+        if (self.on, self.disabled) != (on, disabled) {
+            (self.on, self.disabled) = (on, disabled);
+            cx.notify();
+        }
+    }
+
     fn turn(&mut self, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
         self.on = !self.on;
         cx.emit(Switched);
         cx.notify();
@@ -39,7 +55,15 @@ impl Switch {
 impl Render for Switch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let knob = div().flex_none().size(px(14.0)).rounded_full();
+        let (mut track, mut knob) = (colors.slot, colors.knob);
+        if self.on {
+            track = colors.main;
+        }
+        if self.disabled {
+            track = track.opacity(FAINT);
+            // It lies on the page's color, so that the track doesn't shine through it.
+            knob = colors.bg.blend(knob.opacity(FAINT));
+        }
         div()
             .id("switch")
             .track_focus(&self.focus)
@@ -51,8 +75,8 @@ impl Render for Switch {
             .w(px(32.0))
             .px(px(2.0))
             .rounded_full()
-            .cursor_pointer()
-            .bg(if self.on { colors.main } else { colors.slot })
+            .when(!self.disabled, |this| this.cursor_pointer())
+            .bg(track)
             .when(self.focus.is_focused(window), |this| {
                 this.shadow(vec![
                     BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
@@ -65,6 +89,6 @@ impl Render for Switch {
                     cx.stop_propagation();
                 }
             }))
-            .child(knob.bg(colors.knob))
+            .child(div().flex_none().size(px(14.0)).rounded_full().bg(knob))
     }
 }
