@@ -342,7 +342,10 @@ async fn whole(mut answer: Response, most: usize) -> Result<Vec<u8>, MetaError> 
 
 /// The no in an answer of Meta, when it holds one.
 fn no_in(said: &Value) -> Option<MetaNo> {
-    let error = said.get("error")?;
+    let whole = said.get("error")?;
+    // Of people who couldn't be blocked, the reason stands with each of them.
+    let one = &said["block_users"]["failed_users"][0]["errors"][0];
+    let error = if one.is_object() { one } else { whole };
     let words = |value: &Value| value.as_str().unwrap_or_default().to_string();
     let detail = match &error["error_data"]["details"] {
         Value::String(detail) => detail.clone(),
