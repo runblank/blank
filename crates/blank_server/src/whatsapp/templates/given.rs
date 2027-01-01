@@ -50,7 +50,17 @@ pub(super) fn as_given(wrong: &mut Refusal) {
         ("header", _) => "parts.header".to_string(),
         ("header_samples", _) => format!("samples.header.{rest}"),
         ("footer" | "buttons", _) => format!("parts.{at}"),
-        ("kind" | "code", _) => format!("special.{rest}"),
+        ("kind" | "code", _) => format!("special.{}", on_card(rest)),
         _ => at,
     });
+}
+
+/// An agent writes the text of a button on a card beside what is behind it, and not apart.
+fn on_card(field: &str) -> String {
+    let parts: Vec<&str> = field.split('.').collect();
+    match parts[..] {
+        ["cards", card, "labels", side] => format!("cards.{card}.buttons.{side}.text"),
+        ["cards", card, "values", side] => format!("cards.{card}.buttons.{side}.value"),
+        _ => field.to_string(),
+    }
 }

@@ -2,14 +2,29 @@
 //! here, and an agent that gives only the kind is told what they are.
 
 use blank_whatsapp::{
-    Booking, ButtonKind, Category, CodeApp, CodeApps, CodeText, Field, LimitedOffer, PartButton,
-    ProductCarousel, Refusal, Shape, Template, TemplateKind,
+    Booking, ButtonKind, Carousel, CarouselCard, Category, CodeApp, CodeApps, CodeText, Field,
+    LimitedOffer, PartButton, ProductCarousel, Refusal, Shape, Template, TemplateKind,
+    rules::{files::Attached, message::card_not_finished},
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use super::given::button;
+use super::{given::button, written::by_path};
 use crate::whatsapp::library::call::wrong;
+
+#[derive(Deserialize)]
+struct Cards {
+    cards: Vec<Card>,
+}
+
+#[derive(Deserialize)]
+struct Card {
+    /// The path of a picture or a video.
+    file: String,
+    #[serde(default)]
+    text: String,
+    buttons: Vec<PartButton>,
+}
 
 #[derive(Deserialize)]
 struct Offer {
@@ -112,7 +127,13 @@ struct Nothing {}
 /// The kinds a category has, by the names an agent knows them by.
 fn kinds(category: Category) -> &'static [&'static str] {
     match category {
-        Category::Marketing => &["limited-time offer", "catalog", "products", "order details"],
+        Category::Marketing => &[
+            "carousel",
+            "limited-time offer",
+            "catalog",
+            "products",
+            "order details",
+        ],
         Category::Utility => &["booking", "order details", "order status"],
         Category::Authentication => &["code in app"],
     }
@@ -155,6 +176,7 @@ pub(super) fn special_kind(template: &mut Template, mut given: Map<String, Value
                 (TemplateKind::CopyCode, more)
             },
         ),
+        "carousel" => read(given).and_then(|(cards, more)| Ok((carousel(cards)?, more))),
         "limited-time offer" => read(given).map(|(offer, more)| (limited_offer(offer), more)),
         "booking" => read(given).map(|(visit, more): (Visit, _)| {
             let booking = Booking {
@@ -222,6 +244,48 @@ fn named(fields: &[Field]) -> String {
     };
     let fields: Vec<String> = fields.iter().map(one).collect();
     fields.join(", ")
+}
+
+/// Every card has the buttons of the first.
+fn carousel(Cards { cards }: Cards) -> Result<TemplateKind, Refusal> {
+    let kinds = |card: &Card| -> Vec<ButtonKind> {
+        card.buttons.iter().map(|button| button.kind).collect()
+    };
+    let first = cards.first().map(kinds).unwrap_or_default();
+    let fits = [
+        ButtonKind::Reply,
+        ButtonKind::Website,
+        ButtonKind::PhoneNumber,
+    ];
+    let fine = first.len() <= 2 && first.iter().all(|kind| fits.contains(kind));
+    let other = cards.iter().position(|card| !fine || kinds(card) != first);
+    if let Some(place) = other {
+        return Err(Refusal::at("special", card_not_finished(place)));
+    }
+    let video = cards
+        .first()
+        .is_some_and(|card| Attached::of(&card.file) == Some(Attached::Video));
+    let cards: Vec<CarouselCard> = cards
+        .into_iter()
+        .map(|card| {
+            let mut made = CarouselCard {
+                file: (!card.file.trim().is_empty()).then(|| by_path(card.file.trim())),
+                text: card.text,
+                ..CarouselCard::default()
+            };
+            for (side, button) in card.buttons.into_iter().enumerate() {
+                made.labels[side] = button.text;
+                made.values[side] = button.value.trim().to_string();
+            }
+            made
+        })
+        .collect();
+    Ok(TemplateKind::Carousel(Carousel {
+        video,
+        has_text: cards.iter().any(|card| !card.text.trim().is_empty()),
+        buttons: [first.first().copied(), first.get(1).copied()],
+        cards,
+    }))
 }
 
 /// A website button, whose address may end with a variable.
