@@ -5,15 +5,17 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use blank_db::{Database, WhatsAppBy, WhatsAppNumber};
+use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{NumberAtMeta, just_connected};
 use rand::RngExt;
 use reqwest::Method;
 use serde_json::json;
 
 use super::{
+    account_news::look_again,
     key, look,
     meta::{Meta, MetaError},
-    profile,
+    news,
     service::ServiceError,
 };
 use crate::shared::{Shared, unix_secs};
@@ -115,10 +117,22 @@ async fn number(
     let kept = kept.map_err(|_| "the number could not be kept")?;
     if kept.on_phone {
         tokio::spawn(from_the_phone(shared.clone(), kept.clone()));
-    } else {
-        tokio::spawn(profile::look(shared.clone(), kept.clone()));
     }
+    tokio::spawn(look_at_all(shared.clone(), account.to_string()));
     Ok((kept.name, kept.phone))
+}
+
+/// Looks at every number of an account whose key has just come. With it, the others that were
+/// connected before work again as well.
+async fn look_at_all(shared: Arc<Shared>, account: String) {
+    let _alone = shared.whatsapp.alone.lock().await;
+    let Some(db) = shared.database() else {
+        return;
+    };
+    if let Err(error) = look_again(&shared, &db, &account, None).await {
+        tracing::info!(reason = %format!("{error:#}"), "an account was not looked at");
+    }
+    news::changed(&shared, &[Part::Standing, Part::Number], None);
 }
 
 /// Tells Meta where the chats of this account go, and keeps what it was told.
