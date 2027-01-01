@@ -2,12 +2,13 @@
 //! 2027; a few rules come from the refusals that large providers report.
 
 mod buttons;
+mod kinds;
 mod shapes;
 mod tidy;
 mod variables;
 
 use crate::{
-    Fix, Header, Refusal, Template, TemplateKind,
+    Category, Fix, Header, Refusal, Template, TemplateKind,
     rules::{
         emoji::has_emoji,
         files::FileRule,
@@ -19,9 +20,12 @@ use crate::{
 };
 
 pub use buttons::most_button_text;
+pub use kinds::{
+    FEWEST_CARDS, LONGEST_CARD, LONGEST_CARD_BUTTON, LONGEST_NOTES, LONGEST_OFFER,
+    LONGEST_OFFER_CODE, MOST_APPS, MOST_CARDS, MOST_NOTE_LINKS, MOST_QUICK_REPLIES,
+};
 pub use shapes::*;
 
-pub const FEWEST_CARDS: usize = 2;
 pub const LONGEST_NAME: usize = 512;
 pub const LONGEST_HEADER: usize = 60;
 pub const LONGEST_BODY: usize = 1024;
@@ -61,10 +65,14 @@ impl<'a> Known<'a> {
 pub fn check(template: &Template, known: &Known) -> Vec<Refusal> {
     let mut wrong = Vec::new();
     check_name(template, known, &mut wrong);
+    if template.category == Category::Authentication {
+        return wrong;
+    }
     check_header(template, &mut wrong);
     check_body(template, known, &mut wrong);
     check_footer(template, &mut wrong);
     buttons::check(template, known, &mut wrong);
+    kinds::check(template, known, &mut wrong);
     buttons::check_computer(template, &mut wrong);
     wrong
 }
