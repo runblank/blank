@@ -137,6 +137,6 @@ impl Attached {
             ),
             _ => return None,
         };
-        Some(Refusal::at(at, why))
+        Some(Refusal::at(at, why).next("a smaller file"))
     }
 }

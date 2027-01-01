@@ -132,7 +132,11 @@ fn check_header(template: &Template, wrong: &mut Vec<Refusal>) {
     } else {
         variables::check(at, text, template.variables, wrong);
         if asks_for_numbers(text) {
-            wrong.push(Refusal::at(at, ASKS_FOR_NUMBERS).warning());
+            wrong.push(
+                Refusal::at(at, ASKS_FOR_NUMBERS)
+                    .next(LAST_DIGITS)
+                    .warning(),
+            );
         }
         if variables::count(text) > 1 {
             wrong.push(Refusal::at(at, "A header can have only 1 variable."));
@@ -151,6 +155,9 @@ fn check_header(template: &Template, wrong: &mut Vec<Refusal>) {
     variables::check_samples("header_samples", text, &template.header_samples, wrong);
 }
 
+/// For an agent whose template asks for a whole number of a card, an account or an ID.
+const LAST_DIGITS: &str = "ask for the last 4 digits, or leave it out";
+
 fn check_body(template: &Template, known: &Known, wrong: &mut Vec<Refusal>) {
     let (at, body) = ("body", &template.body);
     if body.trim().is_empty() {
@@ -158,16 +165,19 @@ fn check_body(template: &Template, known: &Known, wrong: &mut Vec<Refusal>) {
         return;
     }
     let fine = variables::check(at, body, template.variables, wrong);
-    let mut no = |why: &str| wrong.push(Refusal::at(at, why));
+    let mut no = |why: &str, next: &str| wrong.push(Refusal::at(at, why).next(next));
     let core = variables::core(body);
     if core.starts_at_variable {
-        no("A message can't start with a variable.");
+        no("A message can't start with a variable.", "words before it");
     }
     if core.ends_at_variable {
-        no("A message can't end with a variable.");
+        no("A message can't end with a variable.", "words after it");
     }
     if core.side_by_side {
-        no("Put at least one word between two variables.");
+        no(
+            "Put at least one word between two variables.",
+            "words between them",
+        );
     }
     if tidy::has_empty_lines(body) {
         wrong.push(
@@ -195,7 +205,11 @@ fn check_body(template: &Template, known: &Known, wrong: &mut Vec<Refusal>) {
         ));
     }
     if asks_for_numbers(body) {
-        wrong.push(Refusal::at(at, ASKS_FOR_NUMBERS).warning());
+        wrong.push(
+            Refusal::at(at, ASKS_FOR_NUMBERS)
+                .next(LAST_DIGITS)
+                .warning(),
+        );
     }
     let most = most_body(&template.kind);
     if length(body) > most {
