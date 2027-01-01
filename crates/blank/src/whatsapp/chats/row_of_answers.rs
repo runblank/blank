@@ -37,11 +37,10 @@ impl OpenChat {
             ask::<call::WhatsAppFlowAnswers, _>(&frame, asked, cx, move |this, page, cx| {
                 let theirs = page.rows.into_iter().filter(|line| line.chat == chat);
                 let line = theirs.min_by_key(|line| line.at.abs_diff(at));
-                let saved = line.and_then(|line| line.saved);
-                if let Some(row) = saved.filter(|row| row.name == saved_in) {
+                if let Some(row) = line.and_then(|line| line.saved) {
                     return this.frame.open_list(row.list, Some(row.key), cx);
                 }
-                // The flow saves its answers somewhere else by now, or its name has changed.
+                // The flow has another name by now.
                 let store = this.frame.store().map(|store| store.read(cx));
                 let mut lists = store.iter().flat_map(|store| store.lists());
                 let list = lists.find(|list| list.name == saved_in);
