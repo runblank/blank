@@ -1,4 +1,4 @@
-use gpui::{Div, div, prelude::*};
+use gpui::{BoxShadow, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::{Zoom, colors, phone::icon};
 use crate::icons;
@@ -58,4 +58,32 @@ pub(super) fn writing_box(typed: &str, zoom: Zoom) -> Div {
                 .bg(colors::green())
                 .child(icon(icons::MIC, 17.0, colors::paper(), zoom)),
         )
+}
+
+/// Questions a person can tap instead of writing, at the lower end of the chat.
+pub(super) fn questions(questions: &[SharedString], zoom: Zoom) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(zoom.px(6.0))
+        .w_full()
+        .mt_auto()
+        .pt(zoom.px(2.0))
+        .children(questions.iter().map(|question| {
+            div()
+                .py(zoom.px(9.0))
+                .px(zoom.px(12.0))
+                .rounded(zoom.px(9.0))
+                .bg(colors::paper())
+                .shadow(vec![
+                    BoxShadow::new(px(0.0), zoom.px(1.0), colors::shade())
+                        .blur_radius(zoom.px(1.0)),
+                ])
+                .line_height(zoom.px(17.0))
+                .text_center()
+                .text_color(colors::link())
+                .font_weight(FontWeight::MEDIUM)
+                .child(question.clone())
+        }))
 }

@@ -13,7 +13,7 @@ use super::{
     colors,
     flow::{flow_screen, response_sent},
     touched::Touched,
-    writing::writing_box,
+    writing::{questions, writing_box},
     zoom::{PHONE_HEIGHT, Zoom},
 };
 use crate::icons;
@@ -43,6 +43,7 @@ pub struct Phone {
     pictures: Option<Pictures>,
     catalog: Rc<[Product]>,
     typed: SharedString,
+    questions: Vec<SharedString>,
     flow: Option<Rc<Flow>>,
     /// The open screen of the flow and who is told to change it, when the phone doesn't
     /// decide itself.
@@ -65,6 +66,7 @@ impl Phone {
             pictures: None,
             catalog: Rc::new([]),
             typed: SharedString::default(),
+            questions: Vec::new(),
             flow: None,
             screen: None,
         }
@@ -100,6 +102,15 @@ impl Phone {
     /// Words that already stand in the box for writing.
     pub fn typed(mut self, words: impl Into<SharedString>) -> Self {
         self.typed = words.into();
+        self
+    }
+
+    /// Questions a person can tap instead of writing.
+    pub fn questions<S: Into<SharedString>>(
+        mut self,
+        questions: impl IntoIterator<Item = S>,
+    ) -> Self {
+        self.questions = questions.into_iter().map(Into::into).collect();
         self
     }
 
@@ -229,6 +240,9 @@ impl Phone {
         }
         if brush.touched.read(cx).answered {
             said.push(response_sent(&brush));
+        }
+        if !self.questions.is_empty() {
+            said.push(questions(&self.questions, zoom).into_any_element());
         }
         div()
             .relative()
