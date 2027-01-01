@@ -5,6 +5,7 @@
 pub mod incoming;
 mod player;
 mod speaker;
+mod stretch;
 mod tone;
 
 use std::sync::{Mutex, MutexGuard};

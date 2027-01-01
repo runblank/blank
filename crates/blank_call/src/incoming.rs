@@ -1,8 +1,9 @@
 //! The other person's voice, made smooth again. Its pieces come late, twice, in the wrong order
 //! or not at all, and the loudspeaker wants sound all the time.
 //!
-//! The voice is held back a little, about as long as most pieces are late. A missing piece is
-//! filled in from the sound around it.
+//! The voice is held back a little, about as long as most pieces are late. That changes with the
+//! network, so the voice is now and then made a little longer or shorter by one wave of it,
+//! which nobody hears. A missing piece is filled in from the sound around it.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -12,14 +13,20 @@ use std::{
 
 use opus_pure::{MAX_PACKET_SAMPLES, OpusDecoder};
 
-use crate::{BLOCK, Block, RATE};
+use crate::{BLOCK, Block, RATE, stretch};
 
 /// How long the voice is held back at least and at most, in samples.
 const LEAST: i64 = ms(40);
 const MOST: i64 = ms(400);
 
-/// How far off that may be before the voice jumps.
+/// How far off that may be before the voice is made longer or shorter.
+const SLACK: i64 = ms(15);
+
+/// How far off it has to be to jump, because stretching would take too long.
 const FAR_OFF: i64 = ms(600);
+
+/// How long the voice stays as it is after it was made longer or shorter.
+const REST: i64 = ms(100);
 
 /// How many of the last pieces say how late pieces are: about ten seconds of them.
 const REMEMBERED: usize = 500;
@@ -65,6 +72,8 @@ pub struct Incoming {
     late: VecDeque<i64>,
     /// How many of the last pieces came too late.
     too_late: u32,
+    /// How long until the voice may be made longer or shorter again.
+    rest: i64,
     start: Instant,
     room: Vec<f32>,
 }
@@ -80,6 +89,7 @@ impl Incoming {
             length: USUAL,
             late: VecDeque::new(),
             too_late: 0,
+            rest: 0,
             start,
             room: vec![0.0; MAX_PACKET_SAMPLES],
         })
@@ -158,11 +168,36 @@ impl Incoming {
             self.next = Some(next + off / piece * piece);
             self.ready.clear();
         }
+        self.rest -= BLOCK as i64;
+        if self.rest <= 0 && off.abs() > SLACK {
+            self.stretch(off);
+        }
         while self.ready.len() < BLOCK {
             self.unpack(off);
         }
         for (place, sample) in block.iter_mut().zip(self.ready.drain(..BLOCK)) {
             *place = sample;
+        }
+    }
+
+    /// Makes the voice a little shorter when it is held back too long, and else longer.
+    fn stretch(&mut self, off: i64) {
+        while self.ready.len() < stretch::NEEDS {
+            // Only with sound that is here. To fill one in for it would do harm.
+            let here = self
+                .next
+                .is_some_and(|next| self.waiting.contains_key(&next));
+            if !here {
+                return;
+            }
+            self.unpack(off);
+        }
+        let changed = match off > 0 {
+            true => stretch::shorter(&mut self.ready),
+            false => stretch::longer(&mut self.ready),
+        };
+        if changed {
+            self.rest = REST;
         }
     }
 
