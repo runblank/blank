@@ -103,6 +103,10 @@ impl SayDialog {
         self
     }
 
+    pub(super) fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
     pub(super) fn store(&self) -> Option<&Entity<Store>> {
         self.frame.store()
     }
@@ -278,6 +282,11 @@ impl SayDialog {
 }
 
 impl PlaceView for SayDialog {
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let goods = self.goods.as_ref();
+        goods.is_some_and(|goods| goods.close_picker(cx))
+    }
+
     fn keyboard(&self, _cx: &App) -> Option<FocusHandle> {
         Some(self.focus.clone())
     }
