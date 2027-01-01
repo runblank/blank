@@ -3,8 +3,7 @@
 use blank_core::Filter;
 use blank_db::{WhatsAppFind, WhatsAppTemplate};
 use blank_whatsapp::{
-    Content, Money, Refusal, SendTemplate, SentTemplateTo, Template, TemplateKind,
-    refusals::{business, chats, templates},
+    Content, Money, Refusal, SendTemplate, SentTemplateTo, Template, TemplateKind, refusals::chats,
     rules::address::is_us_phone,
 };
 use serde_json::{Value, json};
@@ -12,7 +11,7 @@ use serde_json::{Value, json};
 use super::{
     people::{count_people, too_many_people},
     put,
-    stands::Stands,
+    stands::{ANOTHER, Stands},
     values::fill,
     whom::Whom,
 };
@@ -20,11 +19,6 @@ use crate::whatsapp::{
     functions::{Answer, Came, Step, Work, broke, nothing_stops},
     templates::file,
 };
-
-/// From October 13, 2027, Meta sends offers only for businesses that accepted its terms.
-const TERMS_NEEDED_FROM: i64 = 1_823_385_600;
-
-const ANOTHER: &str = "another active template";
 
 pub(in crate::whatsapp) async fn send_template(
     work: &Work,
@@ -87,7 +81,7 @@ pub(in crate::whatsapp) async fn send_template(
 }
 
 /// The template by its name, and by its language when it has several.
-async fn find(
+pub(in crate::whatsapp) async fn find(
     work: &Work,
     (name, language): (&str, Option<&str>),
 ) -> Result<(WhatsAppTemplate, Template), Vec<Refusal>> {
@@ -140,35 +134,14 @@ fn wrong_template(
     row: &WhatsAppTemplate,
     template: &Template,
 ) -> Vec<Refusal> {
-    let (mut wrong, clock) = (Vec::new(), &stands.clock);
-    let account = stands.account.as_ref();
-    match (row.state.as_str(), row.sendable_again_at) {
-        ("active", _) => {}
-        ("paused", Some(again)) => {
-            // Once the pause is over, Meta takes it before Blank hears of that.
-            let again = stands.ahead(Some(again));
-            wrong.extend(again.map(|again| templates::paused(row.state_at, again, clock)));
-        }
-        ("disabled", _) => wrong.push(templates::disabled(row.state_at, clock)),
-        (state, _) => {
-            let why = format!("{} is {state}.", row.name);
-            wrong.push(Refusal::at("template", why).next(ANOTHER));
-        }
-    }
-    let stopped = account.and_then(|account| account.templates_stopped_until);
-    if let Some(until) = stands.ahead(stopped) {
-        wrong.push(business::templates_stopped(until, clock));
-    }
+    let found = stands.of_template(row).into_iter();
+    let mut wrong: Vec<Refusal> = found.map(|(_, why)| why).collect();
     if row.category == "Marketing" {
         if whom.chat.offers_stopped_at.is_some() {
             wrong.push(chats::stopped_offers());
         }
         if whom.chat.phone.as_deref().is_some_and(is_us_phone) {
             wrong.push(chats::no_offers_to_us());
-        }
-        let terms = account.is_some_and(|account| account.offer_terms_at.is_some());
-        if !terms && stands.now >= TERMS_NEEDED_FROM {
-            wrong.push(business::offer_terms());
         }
     }
     let plain = template.kind == TemplateKind::Default && template.buttons.is_empty();

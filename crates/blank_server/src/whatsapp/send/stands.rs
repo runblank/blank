@@ -1,10 +1,12 @@
 //! What stands in the way of writing to somebody, before anything is sent: the number, the
-//! account, its money, and the chat itself.
+//! account, its money, the template, and the chat itself.
 
-use blank_db::{WhatsAppAccount, WhatsAppBy, WhatsAppChat, WhatsAppGroup};
+use blank_db::{
+    WhatsAppAccount, WhatsAppBy, WhatsAppChat, WhatsAppGroup, WhatsAppNumber, WhatsAppTemplate,
+};
 use blank_whatsapp::{
     Clock, Refusal,
-    refusals::{business, chats, groups},
+    refusals::{business, chats, groups, templates},
 };
 
 use super::whom::Whom;
@@ -13,15 +15,35 @@ use crate::{
     whatsapp::functions::{Work, broke},
 };
 
+/// From October 13, 2027, Meta sends offers only for businesses that accepted its terms.
+const TERMS_NEEDED_FROM: i64 = 1_823_385_600;
+
+pub(super) const ANOTHER: &str = "another active template";
+
 /// How things stand now, for one that is to be sent.
-pub(super) struct Stands {
-    pub(super) account: Option<WhatsAppAccount>,
-    pub(super) clock: Clock,
-    pub(super) now: i64,
+pub(in crate::whatsapp) struct Stands {
+    pub(in crate::whatsapp) account: Option<WhatsAppAccount>,
+    pub(in crate::whatsapp) clock: Clock,
+    pub(in crate::whatsapp) now: i64,
+}
+
+/// What stops everything a number sends, or everything that goes out with a template.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::whatsapp) enum Stops {
+    Locked,
+    /// Meta let nothing through for some days, or nothing that is sent by template.
+    Stopped,
+    Disconnected,
+    NoMoney,
+    TemplatePaused,
+    TemplateDisabled,
+    /// It is no template that can be sent, such as a rejected one.
+    TemplateNotActive,
+    NoTerms,
 }
 
 impl Stands {
-    pub(super) async fn now(work: &Work) -> Result<Stands, Vec<Refusal>> {
+    pub(in crate::whatsapp) async fn now(work: &Work) -> Result<Stands, Vec<Refusal>> {
         // The account is Blank's own to know: whoever sends may not see all of it.
         let account = match work.shared.database() {
             Some(db) => db.whatsapp_account(WhatsAppBy::Blank).await,
@@ -34,31 +56,74 @@ impl Stands {
         })
     }
 
-    /// What stops every message to them, whatever it is.
-    pub(super) fn in_the_way(&self, whom: &Whom) -> Vec<Refusal> {
+    /// What stops everything that this number sends.
+    pub(in crate::whatsapp) fn of_number(&self, number: &WhatsAppNumber) -> Vec<(Stops, Refusal)> {
         let (mut found, clock) = (Vec::new(), &self.clock);
-        let Whom { chat, number, .. } = whom;
-        let locked = self.account.as_ref().and_then(|account| account.locked_at);
+        let account = self.account.as_ref();
+        let locked = account.and_then(|account| account.locked_at);
         let locked = locked.or((number.state == "locked").then_some(number.state_at));
-        let stopped = self
-            .account
-            .as_ref()
-            .and_then(|account| account.stopped_until);
+        let stopped = account.and_then(|account| account.stopped_until);
         let of_number = number.stopped_until.filter(|_| number.state == "stopped");
         if let Some(at) = locked {
-            found.push(business::locked(at, clock));
+            found.push((Stops::Locked, business::locked(at, clock)));
         } else if let Some(until) = self.ahead(stopped.max(of_number)) {
-            found.push(business::stopped(until, clock));
+            found.push((Stops::Stopped, business::stopped(until, clock)));
         }
         if number.state == "disconnected" {
-            found.push(business::disconnected(&number.name, number.state_at, clock));
+            let why = business::disconnected(&number.name, number.state_at, clock);
+            found.push((Stops::Disconnected, why));
         }
-        if let Some(account) = &self.account
+        if let Some(account) = account
             && account.pays_by.as_deref() == Some("money added")
             && account.money_left.is_some_and(|left| left <= 0)
         {
-            found.push(business::money_used_up());
+            found.push((Stops::NoMoney, business::money_used_up()));
         }
+        found
+    }
+
+    /// What stops everything that goes out with this template.
+    pub(in crate::whatsapp) fn of_template(&self, row: &WhatsAppTemplate) -> Vec<(Stops, Refusal)> {
+        let (mut found, clock) = (Vec::new(), &self.clock);
+        let account = self.account.as_ref();
+        match (row.state.as_str(), row.sendable_again_at) {
+            ("active", _) => {}
+            ("paused", Some(again)) => {
+                // Once the pause is over, Meta takes it before Blank hears of that.
+                if let Some(again) = self.ahead(Some(again)) {
+                    let why = templates::paused(row.state_at, again, clock);
+                    found.push((Stops::TemplatePaused, why));
+                }
+            }
+            ("disabled", _) => {
+                let why = templates::disabled(row.state_at, clock);
+                found.push((Stops::TemplateDisabled, why));
+            }
+            (state, _) => {
+                let why = Refusal::at("template", format!("{} is {state}.", row.name));
+                let stops = match state {
+                    "paused" => Stops::TemplatePaused,
+                    _ => Stops::TemplateNotActive,
+                };
+                found.push((stops, why.next(ANOTHER)));
+            }
+        }
+        let stopped = account.and_then(|account| account.templates_stopped_until);
+        if let Some(until) = self.ahead(stopped) {
+            found.push((Stops::Stopped, business::templates_stopped(until, clock)));
+        }
+        let terms = account.is_some_and(|account| account.offer_terms_at.is_some());
+        if row.category == "Marketing" && !terms && self.now >= TERMS_NEEDED_FROM {
+            found.push((Stops::NoTerms, business::offer_terms()));
+        }
+        found
+    }
+
+    /// What stops every message to them, whatever it is.
+    pub(super) fn in_the_way(&self, whom: &Whom) -> Vec<Refusal> {
+        let (Whom { chat, number, .. }, clock) = (whom, &self.clock);
+        let found = self.of_number(number).into_iter();
+        let mut found: Vec<Refusal> = found.map(|(_, why)| why).collect();
         if let Some(at) = chat.blocked_at {
             found.push(chats::blocked(at, &number.name, clock));
         }
