@@ -140,7 +140,8 @@ impl RenderOnce for SidePanel {
             .flex_none()
             .gap(px(6.0))
             .pt(px(over))
-            .px(px(20.0));
+            .pl(px(20.0))
+            .pr(px(12.0));
         div()
             .flex()
             .flex_col()
