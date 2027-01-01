@@ -146,10 +146,13 @@ impl ValueFields {
 
     /// What stands in the fields, by the key of each slot.
     pub fn values(&self, cx: &App) -> BTreeMap<String, String> {
+        let mut day = None;
         let fields = self.fields.iter();
-        fields
-            .map(|field| (field.slot.key.clone(), field.input.value(cx)))
-            .collect()
+        let value = fields.map(|field| {
+            day = field.input.day().or(day);
+            (field.slot.key.clone(), field.input.value(day, cx))
+        });
+        value.collect()
     }
 
     /// Puts `value` into the field of `key`.

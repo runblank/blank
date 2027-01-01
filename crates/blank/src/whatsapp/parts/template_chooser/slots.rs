@@ -19,7 +19,8 @@ use crate::{
 /// What the rules put before the name of a value when they say what is wrong with it.
 const IN_RULES: &str = "values.";
 
-/// So many days after today an offer ends until somebody chooses a day.
+/// So many days after today a booking is, and an offer ends, until somebody chooses a day.
+const BOOKING_DAYS: i64 = 7;
 const OFFER_DAYS: i64 = 31;
 
 /// How the value is given. A product or an account has no field yet.
@@ -27,14 +28,18 @@ fn kind_of(slot: &Slot) -> Option<ValueKind> {
     match slot.takes {
         Takes::Text | Takes::Phone | Takes::Email | Takes::Place => Some(ValueKind::Typed),
         Takes::Moment(time) => Some(ValueKind::Moment(time)),
+        Takes::SameDay => Some(ValueKind::SameDay),
         _ => None,
     }
 }
 
 /// What stands in the field of `slot` at first: its sample, or a moment that is still to come.
-fn first_value(slot: &Slot) -> String {
-    match slot.takes {
-        Takes::Moment(_) => moment_written(days_after(When::now().day(), OFFER_DAYS), "23:59"),
+fn first_value(template: &Template, slot: &Slot) -> String {
+    let after = |days, time| moment_written(days_after(When::now().day(), days), time);
+    match (&template.kind, slot.takes) {
+        (TemplateKind::Booking(_), Takes::Moment(_)) => after(BOOKING_DAYS, "10:00"),
+        (TemplateKind::Booking(_), Takes::SameDay) => after(BOOKING_DAYS, "11:00"),
+        (_, Takes::Moment(_)) => after(OFFER_DAYS, "23:59"),
         _ => slot.sample.clone(),
     }
 }
@@ -46,7 +51,7 @@ pub fn template_slots(template: &Template) -> Vec<ValueSlot> {
         .filter_map(|slot| {
             Some(ValueSlot {
                 kind: kind_of(&slot)?,
-                sample: first_value(&slot),
+                sample: first_value(template, &slot),
                 key: slot.key,
                 label: slot.label.into(),
                 optional: slot.optional,

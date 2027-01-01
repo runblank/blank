@@ -1,6 +1,6 @@
-//! What stands in the field of one value of a template: words or a moment.
+//! What stands in the field of one value of a template: words, a moment or only a time.
 
-use blank_ui::icons;
+use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize, icons};
 use gpui::{
     AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, prelude::*,
 };
@@ -8,11 +8,11 @@ use gpui::{
 use super::{
     form_frame::FormFieldEvent,
     form_text::FormText,
-    moment_fields::{MomentFields, MomentPart, TIMES, moment_read, moment_written},
+    moment_fields::{MomentFields, MomentPart, TIMES, in_words, moment_read, moment_written},
     value_fields::{ValueEvent, ValueFields, ValueSlot},
     when::When,
 };
-use crate::cloud_time::full_date_text;
+use crate::cloud_time::{LocalDay, full_date_text};
 
 /// The time beside a day until somebody chooses another.
 const LAST: &str = "23:59";
@@ -25,12 +25,15 @@ pub enum ValueKind {
     Typed,
     /// A day, and a time on it in a field of its own with this label.
     Moment(&'static str),
+    /// A time on the day of the moment before it, or none.
+    SameDay,
 }
 
 /// The field for one of them, with what stands in it.
 pub(super) enum ValueInput {
     Typed(Entity<FormText>),
     Moment(MomentFields, String),
+    SameDay(Entity<PickList>, Option<String>),
 }
 
 impl ValueInput {
@@ -54,6 +57,28 @@ impl ValueInput {
                 let fields = MomentFields::new(&TIMES, then, window, cx);
                 (Self::Moment(fields, value.to_string()), None)
             }
+            ValueKind::SameDay => {
+                let key = slot.key.clone();
+                let time = moment_read(value).map(|(_, time)| time.to_string());
+                let choices = TIMES.map(|time| PickChoice::new(time, in_words(time)));
+                let list = cx.new(|cx| {
+                    let list = PickList::new(window, cx)
+                        .with_choices(choices.to_vec())
+                        .with_placeholder("None")
+                        .with_size(PickListSize::Tall);
+                    match &time {
+                        Some(time) => list.with_chosen(time.clone()),
+                        None => list,
+                    }
+                });
+                let heard = cx.subscribe(&list, move |this, _, event, cx| {
+                    if let PickListEvent::Picked(picked) = event {
+                        let picked = picked.as_ref().map(SharedString::to_string);
+                        this.choose(&key, |input| input.take_time(picked), cx);
+                    }
+                });
+                (Self::SameDay(list, time), Some(heard))
+            }
         }
     }
 
@@ -68,11 +93,28 @@ impl ValueInput {
         }
     }
 
-    /// What stands in it.
-    pub(super) fn value(&self, cx: &App) -> String {
+    fn take_time(&mut self, picked: Option<String>) {
+        if let Self::SameDay(_, time) = self {
+            *time = picked;
+        }
+    }
+
+    /// What stands in it. `day` is the one of the moment before it.
+    pub(super) fn value(&self, day: Option<LocalDay>, cx: &App) -> String {
         match self {
             Self::Typed(input) => input.read(cx).text(cx).to_string(),
             Self::Moment(_, value) => value.clone(),
+            Self::SameDay(_, time) => {
+                let moment = day.zip(time.as_ref());
+                moment.map_or_else(String::new, |(day, time)| moment_written(day, time))
+            }
+        }
+    }
+
+    pub(super) fn day(&self) -> Option<LocalDay> {
+        match self {
+            Self::Moment(_, value) => moment_read(value).map(|(day, _)| day),
+            _ => None,
         }
     }
 
@@ -80,6 +122,11 @@ impl ValueInput {
         match self {
             Self::Typed(input) => input.update(cx, |input, cx| input.set_text(value, cx)),
             Self::Moment(_, moment) => *moment = value.to_string(),
+            Self::SameDay(list, time) => {
+                *time = moment_read(value).map(|(_, time)| time.to_string());
+                let chosen = time.clone().map(SharedString::from);
+                list.update(cx, |list, cx| list.set_chosen(chosen, cx));
+            }
         }
     }
 
@@ -109,6 +156,7 @@ impl ValueInput {
                 let day = fields.day(id, (words, icons::CALENDAR), bad, day, cx);
                 vec![day.into_any_element(), time.into_any_element()]
             }
+            Self::SameDay(list, _) => vec![list.clone().into_any_element()],
         }
     }
 }
