@@ -14,7 +14,7 @@ use super::{form_cell::FormCell, form_frame::FormFieldEvent, form_text::FormText
 /// A place that takes a value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ValueSlot {
-    /// What the value is kept under, such as `1` or `header:1`.
+    /// What the value is kept under, such as `1` or `header.1`.
     pub key: String,
     /// The words over its field, such as `Body {{1}}`.
     pub label: SharedString,

@@ -30,7 +30,7 @@ use super::{
 };
 
 pub use sending::{Judge, SendingTo};
-pub use slots::{greet, missing_values, template_slots, template_with};
+pub use slots::{greet, template_slots, template_with, wrong_values};
 pub use source::{Reading, TemplateSource};
 
 /// What a template is chosen for.

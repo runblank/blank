@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, rc::Rc};
 use blank_whatsapp::{Refusal, Template};
 use gpui::{App, Context, Window};
 
-use super::{TemplateChooser, greet, missing_values, template_slots};
+use super::{TemplateChooser, greet, slots::at_its_field, template_slots, wrong_values};
 
 /// Says what stands in the way of sending a template with these values. A no that belongs to
 /// no value stands in a notice over them, any other one under its value.
@@ -50,9 +50,15 @@ impl TemplateChooser {
         self.refused.clear();
         if let (Some(template), Some(sending)) = (&self.open, &self.why.sending) {
             let values = self.values.read(cx).values(cx);
-            self.refused = missing_values(&template_slots(template), &values);
+            self.refused = wrong_values(template, &values);
             if let Some(judge) = &sending.judge {
-                self.refused.extend(judge(template, &values, cx));
+                let judged = judge(template, &values, cx).into_iter();
+                let slots = template_slots(template);
+                let judged = judged.map(|refusal| at_its_field(refusal, &slots));
+                let judged: Vec<Refusal> = judged.collect();
+                let at = judged.iter().filter_map(|refusal| refusal.at.clone());
+                self.touched.extend(at);
+                self.refused.extend(judged);
             }
         }
         let refused = self.refused.iter();
