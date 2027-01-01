@@ -9,6 +9,7 @@ pub mod link;
 pub mod link_form;
 pub mod list;
 pub mod new_chats;
+pub mod question;
 pub mod rows;
 
 use blank_protocol::whatsapp::WhatsAppNews;
