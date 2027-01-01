@@ -1,10 +1,11 @@
 //! What somebody is writing in the window of one kind of message.
 
 use blank_whatsapp::{
-    AskedFor, Card, Contact, Content, Header, ListOption, ListSection, Location, Refusal,
+    Add, AddLocation, AskedFor, Card, Contact, Content, Header, ListOption, ListSection, Location,
+    Refusal, SendMessage,
     rules::{
         message::check,
-        place::{NOT_A_PLACE, read_place},
+        place::{NOT_A_PLACE, Place, read_place},
     },
 };
 
@@ -149,6 +150,49 @@ impl Written {
             Some(_) => Vec::new(),
             None if self.place.trim().is_empty() => vec![Refusal::empty("place", NOT_A_PLACE)],
             None => vec![Refusal::at("place", NOT_A_PLACE)],
+        }
+    }
+
+    /// The message as it goes out.
+    pub fn finished(&self) -> Content {
+        let mut content = self.content.clone();
+        match &mut content {
+            Content::Location(place) => {
+                if let Some(Place::Point(latitude, longitude)) = read_place(&self.place) {
+                    (place.latitude, place.longitude) = (latitude, longitude);
+                }
+            }
+            Content::Cards { cards, .. } => {
+                for card in cards.iter_mut().filter(|card| !card.answers.is_empty()) {
+                    card.label.clear();
+                    card.address.clear();
+                }
+            }
+            _ => {}
+        }
+        content
+    }
+
+    /// What `send_message` takes of it. Who it goes to is for the caller to say.
+    pub fn outgoing(&self) -> SendMessage {
+        let content = self.finished();
+        let link = read_place(&self.place);
+        match (content, link) {
+            (Content::Location(place), Some(Place::Link(link))) => SendMessage {
+                add: Some(Add {
+                    location: Some(AddLocation {
+                        name: place.name,
+                        address: place.address,
+                        link: Some(link),
+                    }),
+                    ..Add::default()
+                }),
+                ..SendMessage::default()
+            },
+            (content, _) => SendMessage {
+                content: Some(Box::new(content)),
+                ..SendMessage::default()
+            },
         }
     }
 }
