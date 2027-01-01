@@ -52,6 +52,17 @@ impl Sheet {
         )
     }
 
+    /// The green button at the end, which closes the sheet.
+    pub(super) fn button(self, words: impl Into<SharedString>, above: f32) -> Self {
+        let zoom = self.brush.zoom;
+        let button = self
+            .closing("sheet-button", green_button(words, zoom))
+            .flex_none()
+            .mt(zoom.px(above))
+            .mx(zoom.px(14.0));
+        self.part(button)
+    }
+
     fn close(&self) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let touched = self.brush.touched.clone();
         move |_, _, cx| touched.update(cx, |touched, cx| touched.close(cx))
@@ -131,4 +142,19 @@ pub(super) fn ring(zoom: Zoom) -> Div {
         .rounded_full()
         .border(zoom.px(1.5))
         .border_color(colors::ring())
+}
+
+/// The round green button at the end of a sheet or of a screen.
+pub(super) fn green_button(words: impl Into<SharedString>, zoom: Zoom) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(zoom.px(36.0))
+        .rounded(zoom.px(18.0))
+        .bg(colors::go())
+        .text_color(colors::paper())
+        .text_size(zoom.px(13.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(words.into())
 }

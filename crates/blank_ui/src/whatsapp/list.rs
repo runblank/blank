@@ -8,6 +8,21 @@ use super::{
     sheet::{Sheet, ring},
 };
 
+/// What a person is asked for when a message asks for their address, in WhatsApp's words.
+const ADDRESS: [&str; 11] = [
+    "Name",
+    "Phone number",
+    "Pin code",
+    "Flat or house number",
+    "Floor number",
+    "Tower number",
+    "Building or apartment name",
+    "Address",
+    "Landmark or area",
+    "City",
+    "State",
+];
+
 /// The opened list of a message, with its options under their titles.
 pub(super) fn list_sheet(button: &str, sections: &[ListSection], brush: &Brush) -> AnyElement {
     let sheet = Sheet::new(button.to_owned(), brush);
@@ -56,4 +71,33 @@ fn option(option: &ListOption, zoom: Zoom) -> Div {
                 }),
         )
         .child(ring(zoom))
+}
+
+/// The fields for an address, as a person fills them in.
+pub(super) fn address_sheet(brush: &Brush) -> AnyElement {
+    let zoom = brush.zoom;
+    let fields = div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(zoom.px(8.0))
+        .pt(zoom.px(2.0))
+        .px(zoom.px(14.0))
+        .pb(zoom.px(12.0))
+        .children(ADDRESS.map(|name| {
+            div()
+                .flex()
+                .items_center()
+                .h(zoom.px(38.0))
+                .px(zoom.px(11.0))
+                .border(zoom.px(1.0))
+                .border_color(colors::field_line())
+                .rounded(zoom.px(8.0))
+                .text_color(colors::soft())
+                .child(name)
+        }));
+    Sheet::new("Address", brush)
+        .part(fields)
+        .button("Send address", 0.0)
+        .draw()
 }

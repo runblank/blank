@@ -107,6 +107,11 @@ pub(super) fn ring() -> Hsla {
     rgb(0x8696a0).into()
 }
 
+/// The line around a field to fill in.
+pub(super) fn field_line() -> Hsla {
+    rgb(0xaebac1).into()
+}
+
 /// The ground where a picture, a video or a file stands.
 pub(super) fn media() -> Hsla {
     rgb(0xdfe3e6).into()

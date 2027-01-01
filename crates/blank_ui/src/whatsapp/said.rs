@@ -5,7 +5,7 @@ use super::{
     Formatted,
     brush::Brush,
     bubble::{Bubble, button},
-    list::list_sheet,
+    list::{address_sheet, list_sheet},
     place::place_words,
 };
 use crate::icons;
@@ -38,6 +38,10 @@ impl Said {
             Content::List {
                 button, sections, ..
             } => list_sheet(button, sections, brush),
+            Content::AskFor {
+                what: AskedFor::Address,
+                ..
+            } => address_sheet(brush),
             _ => return None,
         })
     }
@@ -101,7 +105,9 @@ fn message(content: &Content, brush: &Brush) -> Vec<AnyElement> {
                 AskedFor::Location => {
                     bubble.button(button(Some(icons::MAP_PIN), "Send location", zoom))
                 }
-                AskedFor::Address => bubble.button(button(None, "Provide address", zoom)),
+                AskedFor::Address => {
+                    bubble.button(brush.opens(0, button(None, "Provide address", zoom)))
+                }
                 AskedFor::PhoneNumber => bubble.button(button(
                     Some(icons::CONTACT_ROUND),
                     "Share Contact Info",
