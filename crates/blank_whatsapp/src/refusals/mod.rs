@@ -7,6 +7,7 @@
 //! Times are in seconds since 1970 (UTC).
 
 pub mod business;
+pub mod campaigns;
 pub mod chats;
 pub mod templates;
 
