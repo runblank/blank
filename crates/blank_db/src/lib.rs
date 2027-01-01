@@ -73,7 +73,8 @@ pub use views::{
     ListNarrow,
 };
 pub use whatsapp::{
-    Stored, StoredObject, WhatsAppAccount, WhatsAppBy, WhatsAppNumber, WhatsAppRow,
+    Stored, StoredObject, WhatsAppAccount, WhatsAppBy, WhatsAppNotAllowed, WhatsAppNumber,
+    WhatsAppRow,
 };
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 

@@ -20,6 +20,18 @@ pub use numbers::{WhatsAppAccount, WhatsAppNumber};
 /// Any JSON object, such as the settings of a number.
 pub type StoredObject = Stored<serde_json::Map<String, serde_json::Value>>;
 
+/// A person has no right to what they wanted to change in WhatsApp's tables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WhatsAppNotAllowed;
+
+impl std::fmt::Display for WhatsAppNotAllowed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the person has no right to this in WhatsApp")
+    }
+}
+
+impl std::error::Error for WhatsAppNotAllowed {}
+
 /// Reads as the person asking, or as Blank. Somebody without the right to what is read
 /// gets nothing, and no error that says it is there.
 async fn read<T: Default>(
@@ -34,6 +46,28 @@ async fn read<T: Default>(
     match crate::lists::read_only(db, work).await {
         Err(error) if not_allowed(&error) => Ok(T::default()),
         read => read,
+    }
+}
+
+/// Writes as the person asking, or as Blank: all of it or nothing. What the person may not
+/// do fails with [`WhatsAppNotAllowed`].
+async fn write<T>(
+    db: &Database,
+    by: WhatsAppBy,
+    work: impl AsyncFnOnce(&mut PgConnection) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let pool = match by {
+        WhatsAppBy::Person => db.org(),
+        WhatsAppBy::Blank => db.core(),
+    };
+    let mut tx = pool.begin().await.context("begin a change in WhatsApp")?;
+    match work(&mut tx).await {
+        Ok(value) => {
+            tx.commit().await.context("keep a change in WhatsApp")?;
+            Ok(value)
+        }
+        Err(error) if not_allowed(&error) => Err(WhatsAppNotAllowed.into()),
+        Err(error) => Err(error),
     }
 }
 

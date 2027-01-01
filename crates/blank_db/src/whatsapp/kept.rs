@@ -5,7 +5,7 @@ use anyhow::Context;
 use sqlx::postgres::{PgConnection, PgRow, Postgres};
 use sqlx::{FromRow, QueryBuilder};
 
-use super::read;
+use super::{read, write};
 use crate::Database;
 
 /// Who does something in WhatsApp's tables.
@@ -89,6 +89,40 @@ pub(crate) fn select(alias: &str, columns: &str) -> String {
     read.join(", ")
 }
 
+/// Binds what a row holds for one column.
+fn push<T: WhatsAppRow>(sql: &mut QueryBuilder<Postgres>, row: &T, column: &str) {
+    match column.split_at(1) {
+        (mark @ ("@" | "!"), name) => {
+            // A moment without an end is the largest number here and infinity in Postgres.
+            let now = if mark == "!" {
+                "WHEN m = 0 THEN now()"
+            } else {
+                ""
+            };
+            sql.push(format!(
+                "(SELECT CASE WHEN m = {} THEN 'infinity' {now} ELSE to_timestamp(m) END \
+                    FROM (VALUES (",
+                i64::MAX
+            ));
+            row.push(name, sql);
+            sql.push("::bigint)) AS given (m))");
+        }
+        ("$", name) => {
+            row.push(name, sql);
+            sql.push("::bigint / 10000.0");
+        }
+        _ => row.push(column, sql),
+    }
+}
+
+/// The columns that are written: all but the ones Postgres fills in.
+fn written<T: WhatsAppRow>() -> impl Iterator<Item = (&'static str, &'static str)> {
+    T::COLUMNS
+        .split_whitespace()
+        .filter(|column| !column.starts_with('='))
+        .map(|column| (column, column.trim_start_matches(['@', '!', '$'])))
+}
+
 fn push_key<T: WhatsAppRow>(sql: &mut QueryBuilder<Postgres>, key: &[String]) {
     let mut parts = T::KEY.split("{}");
     sql.push(" WHERE ").push(parts.next().unwrap_or("false"));
@@ -100,6 +134,7 @@ fn push_key<T: WhatsAppRow>(sql: &mut QueryBuilder<Postgres>, key: &[String]) {
 pub(crate) async fn get<T: WhatsAppRow>(
     conn: &mut PgConnection,
     key: &[String],
+    lock: bool,
 ) -> anyhow::Result<Option<T>> {
     let mut sql = QueryBuilder::new(format!(
         "SELECT {} FROM {} t",
@@ -107,10 +142,59 @@ pub(crate) async fn get<T: WhatsAppRow>(
         T::TABLE
     ));
     push_key::<T>(&mut sql, key);
+    if lock {
+        sql.push(" FOR UPDATE");
+    }
     sql.build_query_as()
         .fetch_optional(conn)
         .await
         .with_context(|| format!("read a row of {}", T::TABLE))
+}
+
+pub(crate) async fn add<T: WhatsAppRow>(conn: &mut PgConnection, row: &T) -> anyhow::Result<T> {
+    let names: Vec<&str> = written::<T>().map(|(_, name)| name).collect();
+    let mut sql = QueryBuilder::new(format!(
+        "INSERT INTO {} AS t ({}) VALUES (",
+        T::TABLE,
+        names.join(", ")
+    ));
+    for (at, (column, _)) in written::<T>().enumerate() {
+        sql.push(if at == 0 { "" } else { ", " });
+        push(&mut sql, row, column);
+    }
+    sql.push(") RETURNING ").push(select("t", T::COLUMNS));
+    sql.build_query_as()
+        .fetch_one(conn)
+        .await
+        .with_context(|| format!("add a row to {}", T::TABLE))
+}
+
+/// Writes the columns in which a row is no longer what it was.
+async fn save<T: WhatsAppRow>(
+    conn: &mut PgConnection,
+    key: &[String],
+    before: &T,
+    row: &T,
+) -> anyhow::Result<()> {
+    let changed: Vec<_> = written::<T>()
+        .filter(|(_, name)| !row.same(before, name))
+        .collect();
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let mut sql = QueryBuilder::new(format!("UPDATE {} t SET ", T::TABLE));
+    for (at, (column, name)) in changed.into_iter().enumerate() {
+        sql.push(if at == 0 { "" } else { ", " })
+            .push(name)
+            .push(" = ");
+        push(&mut sql, row, column);
+    }
+    push_key::<T>(&mut sql, key);
+    sql.build()
+        .execute(conn)
+        .await
+        .with_context(|| format!("change a row of {}", T::TABLE))?;
+    Ok(())
 }
 
 fn owned(key: &[&str]) -> Vec<String> {
@@ -125,6 +209,61 @@ impl Database {
         key: &[&str],
     ) -> impl Future<Output = anyhow::Result<Option<T>>> + Send + 'static {
         let (db, key) = (self.clone(), owned(key));
-        self.run(async move { read(&db, by, async |conn| get(conn, &key).await).await })
+        self.run(async move { read(&db, by, async |conn| get(conn, &key, false).await).await })
+    }
+
+    /// Adds a row and gives it as it was kept. A moment that isn't given is now.
+    pub fn add_whatsapp_row<T: WhatsAppRow>(
+        &self,
+        by: WhatsAppBy,
+        row: T,
+    ) -> impl Future<Output = anyhow::Result<T>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move { write(&db, by, async |conn| add(conn, &row).await).await })
+    }
+
+    /// Changes a row and gives it as it is now. Nobody else changes it meanwhile. `None`
+    /// when there is no such row, or not for this person.
+    pub fn change_whatsapp_row<T: WhatsAppRow + Clone>(
+        &self,
+        by: WhatsAppBy,
+        key: &[&str],
+        change: impl FnOnce(&mut T) + Send + 'static,
+    ) -> impl Future<Output = anyhow::Result<Option<T>>> + Send + 'static {
+        let (db, key) = (self.clone(), owned(key));
+        self.run(async move {
+            write(&db, by, async |conn| {
+                let Some(before) = get::<T>(&mut *conn, &key, true).await? else {
+                    return Ok(None);
+                };
+                let mut row = before.clone();
+                change(&mut row);
+                save(&mut *conn, &key, &before, &row).await?;
+                Ok(Some(row))
+            })
+            .await
+        })
+    }
+
+    /// Takes a row out with what belongs to it. Gives whether there was one.
+    pub fn remove_whatsapp_row<T: WhatsAppRow>(
+        &self,
+        by: WhatsAppBy,
+        key: &[&str],
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let (db, key) = (self.clone(), owned(key));
+        self.run(async move {
+            write(&db, by, async |conn| {
+                let mut sql = QueryBuilder::new(format!("DELETE FROM {} t", T::TABLE));
+                push_key::<T>(&mut sql, &key);
+                let gone = sql
+                    .build()
+                    .execute(conn)
+                    .await
+                    .with_context(|| format!("take a row out of {}", T::TABLE))?;
+                Ok(gone.rows_affected() > 0)
+            })
+            .await
+        })
     }
 }
