@@ -41,7 +41,7 @@ pub(super) use message::send_message;
 pub(super) use people::{count_again, people_left};
 pub(super) use person::change_person;
 pub(super) use products::{for_sale, in_catalog};
-pub(super) use put::Sent;
+pub(super) use put::{LONGEST_WAIT, LOOKS_EVERY, Sent};
 pub(super) use stands::{Stands, Stops};
 pub(super) use syncing::Syncing;
 pub(super) use template::{find as find_template, send_template};

@@ -13,11 +13,11 @@ use blank_whatsapp::{
 use serde_json::Value;
 
 use super::{
-    functions::{Work, broke},
+    functions::{By, Work, broke},
     links,
     meta::MetaError,
     news,
-    send::{Stands, Stops},
+    send::{LONGEST_WAIT, LOOKS_EVERY, Stands, Stops},
 };
 use crate::shared::Shared;
 
@@ -81,6 +81,17 @@ impl Group {
         }
         found.extend((!can_have(&self.number)).then(number_has_none));
         found
+    }
+
+    /// Waits until Meta has made the group, which takes a moment, and gives Meta's id of it.
+    async fn made(&mut self, work: &Work) -> Result<String, Vec<Refusal>> {
+        let id = self.row.id.clone();
+        self.row = heard(work, &id, |row| row.state != "making").await?;
+        match (&self.row.meta_id, &self.row.why) {
+            (Some(id), _) => Ok(id.clone()),
+            (None, Some(why)) => Err(vec![Refusal::new(why.clone())]),
+            (None, None) => Err(vec![MetaError::NoAnswer.refusal()]),
+        }
     }
 }
 
@@ -156,4 +167,32 @@ async fn answered(
     };
     let kept = db.change_whatsapp_row(WhatsAppBy::Blank, &[group], keep);
     kept.await.map(drop)
+}
+
+/// Waits for a while until a group stands like this, and gives it as it is then.
+async fn heard(
+    work: &Work,
+    id: &str,
+    done: impl Fn(&WhatsAppGroup) -> bool,
+) -> Result<WhatsAppGroup, Vec<Refusal>> {
+    let begun = tokio::time::Instant::now();
+    loop {
+        let row = work.db.whatsapp_row(WhatsAppBy::Person, &[id]).await;
+        let Some(row) = row.map_err(broke)? else {
+            return Err(vec![MetaError::NoAnswer.refusal()]);
+        };
+        if done(&row) || begun.elapsed() >= LONGEST_WAIT {
+            return Ok(row);
+        }
+        tokio::time::sleep(LOOKS_EVERY).await;
+    }
+}
+
+/// How a change of a group went: at once for somebody who sees the group, and for an agent
+/// once Meta told it.
+async fn went(work: &Work, row: WhatsAppGroup) -> Result<WhatsAppGroup, Vec<Refusal>> {
+    match work.by {
+        By::Hand => Ok(row),
+        By::Agent { .. } => heard(work, &row.id, |row| row.request.is_none()).await,
+    }
 }

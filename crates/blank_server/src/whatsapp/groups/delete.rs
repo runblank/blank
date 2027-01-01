@@ -5,7 +5,7 @@ use blank_whatsapp::{DeleteGroup, Done, Refusal};
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{Group, UNKNOWN, answered, refusal, told};
+use super::{Group, UNKNOWN, answered, refusal, told, went};
 use crate::whatsapp::{
     functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
     meta::MetaError,
@@ -43,9 +43,8 @@ pub(in crate::whatsapp) async fn delete_group(
     Ok((Came::Done(Done {}), warned))
 }
 
-async fn delete(work: &Work, group: Group, now: i64) -> Result<(), Vec<Refusal>> {
-    let none = || vec![MetaError::NoAnswer.refusal()];
-    let meta_id = group.row.meta_id.clone().ok_or_else(none)?;
+async fn delete(work: &Work, mut group: Group, now: i64) -> Result<(), Vec<Refusal>> {
+    let meta_id = group.made(work).await?;
     let (id, before) = (group.row.id.clone(), group.row.clone());
     let waits = move |row: &mut WhatsAppGroup| {
         (row.state, row.state_at) = ("deleting".to_string(), now);
@@ -88,5 +87,9 @@ async fn delete(work: &Work, group: Group, now: i64) -> Result<(), Vec<Refusal>>
     {
         return Err(vec![refusal(no)]);
     }
-    Ok(())
+    let row = went(work, row).await?;
+    match row.why {
+        Some(why) if row.state != "deleted" => Err(vec![Refusal::new(why)]),
+        _ => Ok(()),
+    }
 }

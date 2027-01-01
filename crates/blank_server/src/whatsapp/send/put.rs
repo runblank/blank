@@ -20,8 +20,8 @@ use crate::whatsapp::{
 };
 
 /// How long an agent waits for Meta's answer, and how often it looks.
-const LONGEST_WAIT: Duration = Duration::from_secs(25);
-const LOOKS_EVERY: Duration = Duration::from_millis(250);
+pub(in crate::whatsapp) const LONGEST_WAIT: Duration = Duration::from_secs(25);
+pub(in crate::whatsapp) const LOOKS_EVERY: Duration = Duration::from_millis(250);
 
 /// What the running requests of agents have sent already.
 #[derive(Default)]
