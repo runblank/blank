@@ -2,7 +2,7 @@
 //! on it belongs to the app: it waits for its file and goes out although the box is closed
 //! meanwhile, and it comes back into the box of its chat when it is refused.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use blank_whatsapp::{FileRef, Refusal, SendMessage, rules::files::Attached};
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Task};
@@ -17,15 +17,22 @@ use super::{
     write_box::WriteBox,
 };
 use crate::{
-    store::Store,
-    whatsapp::{Place, PlaceView, Say, flows::send_flow::SendFlow},
+    store::{Store, StoreEvent},
+    whatsapp::{
+        Place, PlaceView, Say, flows::send_flow::SendFlow, frame::first_why, leaving::about,
+    },
 };
+
+/// An open box has shown a message that came back after this long.
+const UNTIL_SEEN: Duration = Duration::from_millis(400);
 
 /// A message that left the box.
 struct GoingOut {
     /// Where it was written.
     key: Key,
     to: String,
+    /// What the person or the group is called.
+    name: String,
     from: String,
     draft: Draft,
     store: Entity<Store>,
@@ -84,10 +91,25 @@ impl GoingOut {
         .detach();
     }
 
-    /// Goes back into the box of its chat, which shows what was wrong.
+    /// Goes back into the box of its chat, which shows what was wrong. When no box of this chat
+    /// is open, the window says it.
     fn come_back(mut self, refused: Vec<Refusal>, cx: &mut App) {
+        let why = first_why(&refused).unwrap_or_default();
         self.draft.refused = refused;
+        self.draft.unseen.set(true);
         Drafts::give_back(&self.key, self.draft, cx);
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(UNTIL_SEEN).await;
+            cx.update(|cx| {
+                let draft = Drafts::of(&self.key, cx);
+                if draft.is_none_or(|draft| draft.unseen.take()) {
+                    let words = about(&self.name, &why);
+                    self.store
+                        .update(cx, |_, cx| cx.emit(StoreEvent::NotDone(words)));
+                }
+            });
+        })
+        .detach();
     }
 }
 
@@ -145,6 +167,7 @@ impl WriteBox {
         Some(GoingOut {
             key: self.key()?,
             to: self.to()?,
+            name: self.name(),
             from: self.from(),
             draft: Draft::default(),
             store: self.frame.store()?.clone(),

@@ -28,7 +28,7 @@ use super::{
 };
 use crate::{
     cloud_file::now_secs,
-    whatsapp::{Frame, Somebody, chats::Quoted, parts::EmojiMenu},
+    whatsapp::{Frame, Somebody, call::name, chats::Quoted, parts::EmojiMenu},
 };
 
 /// WhatsApp shows that somebody types for about this long after it was told.
@@ -184,6 +184,15 @@ impl WriteBox {
     pub(super) fn to(&self) -> Option<String> {
         let new = self.new.as_ref().map(|new| new.phone.clone());
         self.chat.as_ref().map(|chat| chat.id.clone()).or(new)
+    }
+
+    /// What the person or the group is called.
+    pub(super) fn name(&self) -> String {
+        match (&self.chat, &self.new) {
+            (Some(chat), _) => name(&chat.person, chat.phone.as_deref()),
+            (None, Some(new)) => name(&new.name, Some(&new.phone)),
+            (None, None) => String::new(),
+        }
     }
 
     /// The name of the number the chat is on.

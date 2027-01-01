@@ -9,7 +9,7 @@ pub mod stopped;
 use super::parts::written_phone;
 
 /// The name of somebody, or their phone number when only that is known.
-fn name(person: &str, phone: Option<&str>) -> String {
+pub(super) fn name(person: &str, phone: Option<&str>) -> String {
     match person {
         "" => phone.map(written_phone).unwrap_or_default(),
         person => person.to_string(),

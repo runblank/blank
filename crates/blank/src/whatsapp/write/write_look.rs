@@ -292,6 +292,9 @@ impl WriteBox {
             let focus = field.focus_handle(cx);
             window.focus(&focus, cx);
         }
+        if let Some(draft) = self.draft(cx) {
+            draft.unseen.set(false);
+        }
         let draft = self.draft(cx).cloned().unwrap_or_default();
         let file = draft.file.as_ref();
         let takes_words = file.is_none_or(Attachment::takes_words);

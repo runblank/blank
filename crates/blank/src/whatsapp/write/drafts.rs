@@ -1,7 +1,7 @@
 //! What somebody was writing in each chat. It stays when they look at another chat, and after
 //! a restart. It belongs to one person in one workspace, as chats of two can have the same id.
 
-use std::{collections::BTreeMap, fs, mem, path::PathBuf, time::Duration};
+use std::{cell::Cell, collections::BTreeMap, fs, mem, path::PathBuf, time::Duration};
 
 use blank_core::Json;
 use blank_whatsapp::{Content, Refusal, rules::message::check};
@@ -37,6 +37,8 @@ pub struct Draft {
     pub file: Option<Attachment>,
     /// Why it didn't go out, when it came back.
     pub refused: Vec<Refusal>,
+    /// It came back, and no box has shown it yet.
+    pub unseen: Cell<bool>,
 }
 
 impl Draft {
