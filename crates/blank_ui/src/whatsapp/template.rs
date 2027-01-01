@@ -5,7 +5,7 @@ use super::{
     Formatted,
     brush::Brush,
     bubble::{Bubble, button, words},
-    cards::button_icon,
+    cards::{button_icon, card, cards},
     colors,
     permission::{permission, permission_sheet},
     phone::icon,
@@ -22,6 +22,14 @@ pub(super) fn template(sent: &SentTemplate, brush: &Brush, cx: &mut App) -> Vec<
     let bubble = Bubble::new(brush.zoom);
     let text = Formatted::new(&sent.body);
     match &sent.special {
+        Some(SentSpecial::Carousel { cards: all }) => {
+            let all = all.iter().map(|one| {
+                let buttons = one.buttons.iter();
+                let buttons = buttons.map(|button| (button.kind, button.text.clone()));
+                card(brush, one.file.as_ref(), &one.text, buttons)
+            });
+            vec![bubble.text(&text).draw(), cards(brush, all.collect(), cx)]
+        }
         Some(SentSpecial::LimitedOffer { offer, code, ends }) => {
             let days = ends.and_then(|ends| Some((brush.words?.days_until)(ends)));
             let bubble = top(bubble, &sent.header, brush)
