@@ -9008,6 +9008,7 @@ mod macos {
                     label: "Add a lead".to_string(),
                     act: "add_lead".to_string(),
                     email: None,
+                    whatsapp: None,
                     ask: Vec::new(),
                 },
             ]],
@@ -10876,6 +10877,7 @@ mod macos {
             label: label.to_string(),
             act: act.to_string(),
             email: None,
+            whatsapp: None,
             ask,
         }
     }
@@ -11138,6 +11140,7 @@ mod macos {
                 subject: "Roof job".to_string(),
                 text: "Hi Sam,\n\nFriday works. The crew will be there at 8.".to_string(),
             }),
+            whatsapp: None,
             ask: Vec::new(),
         }]);
         sheet.title = "Sam Carter".to_string();

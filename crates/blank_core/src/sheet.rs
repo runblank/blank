@@ -643,6 +643,40 @@ mod tests {
     }
 
     #[test]
+    fn a_sheet_reads_whatsapp_actions_leniently() {
+        let built = r#"{
+            "title": "One customer",
+            "actions": [
+                {"label": "Chat", "whatsapp": {"to": " +91 90000 12345 "}},
+                {"label": "Remind", "whatsapp": {"to": "90000 12345", "template": "visit", "language": "en"}},
+                {"label": "No language", "whatsapp": {"to": "90000 12345", "template": "visit"}},
+                {"label": "No number", "whatsapp": {"to": "", "template": "visit", "language": "en"}},
+                {"label": "No words", "whatsapp": {"to": "ask at the desk"}}
+            ]
+        }"#;
+        let actions = Sheet::from_json(built).unwrap().actions.into_iter();
+        let read: Vec<(String, String, Option<String>)> = actions
+            .filter_map(|action| {
+                let whom = action.whatsapp?;
+                Some((action.label, whom.to, whom.template.map(|one| one.name)))
+            })
+            .collect();
+        let chat = |label: &str, to: &str| (label.to_string(), to.to_string(), None);
+        assert_eq!(
+            read,
+            vec![
+                chat("Chat", "+91 90000 12345"),
+                (
+                    "Remind".to_string(),
+                    "90000 12345".to_string(),
+                    Some("visit".to_string())
+                ),
+                chat("No language", "90000 12345"),
+            ]
+        );
+    }
+
+    #[test]
     fn a_sheet_reads_emails_and_email_actions_leniently() {
         let built = r#"{
             "title": "One customer",
@@ -676,18 +710,21 @@ mod tests {
                         subject: "Hi".to_string(),
                         text: "There".to_string(),
                     }),
+                    whatsapp: None,
                     ask: Vec::new(),
                 },
                 ActionButton {
                     label: "Broken".to_string(),
                     act: String::new(),
                     email: Some(crate::ActionEmail::default()),
+                    whatsapp: None,
                     ask: Vec::new(),
                 },
                 ActionButton {
                     label: "Mark paid".to_string(),
                     act: "mark_paid".to_string(),
                     email: None,
+                    whatsapp: None,
                     ask: Vec::new(),
                 },
             ]

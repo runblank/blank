@@ -897,6 +897,7 @@ fn block_cell(
             act,
             email,
             ask,
+            ..
         } => {
             if let Some(email) = email {
                 let draft = crate::sheet_emails::draft_of_email(email);

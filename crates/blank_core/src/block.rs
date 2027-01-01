@@ -342,16 +342,68 @@ impl ActionEmail {
     }
 }
 
-/// A button on a sheet, behind which an action stands or an email is written.
+/// Whom a WhatsApp action writes to. It has no derived `Debug`, so that a phone number is
+/// never printed by accident.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionWhatsApp {
+    /// Their phone number, as the record writes it.
+    pub to: String,
+    /// The template it starts with. Without one the chat opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<ActionTemplate>,
+}
+
+impl std::fmt::Debug for ActionWhatsApp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ActionWhatsApp")
+            .field("template", &self.template)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A WhatsApp template, which is known by its name and its language.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionTemplate {
+    pub name: String,
+    pub language: String,
+}
+
+impl ActionWhatsApp {
+    /// Reads `"whatsapp"` from an action leniently. `None` without a phone number, and a
+    /// template that lacks its name or its language is left out.
+    pub(crate) fn from_value(value: &Value) -> Option<ActionWhatsApp> {
+        let object = value.as_object()?;
+        let words = |name: &str| {
+            let words = object.get(name)?.as_str()?.trim();
+            (!words.is_empty()).then(|| words.to_string())
+        };
+        let template = words("template").zip(words("language"));
+        Some(ActionWhatsApp {
+            to: words("to").filter(|to| has_digits(to))?,
+            template: template.map(|(name, language)| ActionTemplate { name, language }),
+        })
+    }
+}
+
+/// Whether there is anything in it that a phone number is made of.
+pub(crate) fn has_digits(phone: &str) -> bool {
+    phone.bytes().any(|byte| byte.is_ascii_digit())
+}
+
+/// A button on a sheet, behind which an action stands, or that writes an email or a WhatsApp
+/// message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionButton {
     /// What the button says.
     pub label: String,
-    /// The action's name without `act_`. Empty when the button writes an email.
+    /// The action's name without `act_`. Empty when the button writes something instead.
     pub act: String,
     /// What the email starts with, when the button writes an email instead of acting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<ActionEmail>,
+    /// Whom it is for, when the button writes on WhatsApp instead of acting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whatsapp: Option<ActionWhatsApp>,
     /// What the button asks for first. Empty when it asks nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ask: Vec<AskField>,
@@ -574,15 +626,18 @@ pub enum Block {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<String>,
     },
-    /// A button behind which an action stands, or that writes an email.
+    /// A button behind which an action stands, or that writes an email or a WhatsApp message.
     Action {
         /// What the button says.
         label: String,
-        /// The action's name without `act_`. Empty when the button writes an email.
+        /// The action's name without `act_`. Empty when the button writes something instead.
         act: String,
         /// What the email starts with, when the button writes an email instead of acting.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         email: Option<ActionEmail>,
+        /// Whom it is for, when the button writes on WhatsApp instead of acting.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whatsapp: Option<ActionWhatsApp>,
         /// What the button asks for first. Empty when it asks nothing.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ask: Vec<AskField>,
@@ -591,7 +646,7 @@ pub enum Block {
 
 impl ActionButton {
     /// Reads one action button from JSON, leniently. `None` when it has no label, or
-    /// neither a valid act name nor an email.
+    /// neither a valid act name nor somebody to write to.
     pub(crate) fn from_value(value: &Value) -> Option<ActionButton> {
         let object = value.as_object()?;
         let label = text(object.get("label"))?;
@@ -604,14 +659,18 @@ impl ActionButton {
                 label,
                 act,
                 email: None,
+                whatsapp: None,
                 ask: ask_fields(object.get("ask")),
             });
         }
-        let email = ActionEmail::from_value(object.get("email")?)?;
-        Some(ActionButton {
+        let email = object.get("email").and_then(ActionEmail::from_value);
+        let whatsapp = object.get("whatsapp").filter(|_| email.is_none());
+        let whatsapp = whatsapp.and_then(ActionWhatsApp::from_value);
+        (email.is_some() || whatsapp.is_some()).then(|| ActionButton {
             label,
             act: String::new(),
-            email: Some(email),
+            email,
+            whatsapp,
             ask: Vec::new(),
         })
     }
@@ -759,6 +818,7 @@ impl Block {
                     label: button.label,
                     act: button.act,
                     email: button.email,
+                    whatsapp: button.whatsapp,
                     ask: button.ask,
                 })
             }
@@ -1724,6 +1784,7 @@ mod tests {
                 label: "New lead".to_string(),
                 act: "new_lead".to_string(),
                 email: None,
+                whatsapp: None,
                 ask: vec![
                     AskField {
                         name: "name".to_string(),
