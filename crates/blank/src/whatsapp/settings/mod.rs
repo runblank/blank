@@ -5,6 +5,7 @@ pub mod connect;
 pub mod move_number;
 pub mod profile;
 mod steps;
+mod where_used;
 
 use gpui::{Context, Empty, IntoElement, Render, Window};
 
