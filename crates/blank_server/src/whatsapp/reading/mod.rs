@@ -1,11 +1,13 @@
 //! What the screens of WhatsApp show, read from its tables as the person who asks.
 
-use blank_db::{Database, WhatsAppFind, WhatsAppPart};
+use blank_db::{Database, StoredObject, WhatsAppFind, WhatsAppPart};
 use blank_protocol::{
     Failure, code,
     whatsapp::{ListOf, Listed},
 };
 use blank_whatsapp::FileRef;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 pub(super) mod calls;
 pub(super) mod numbers;
@@ -34,6 +36,11 @@ fn listed<A, B>(part: WhatsAppPart<A>, shown: impl FnMut(A) -> B) -> Listed<B> {
 /// A count, which is never below zero.
 fn whole(count: impl Into<i64>) -> u64 {
     count.into().try_into().unwrap_or_default()
+}
+
+/// What a JSON column holds, and nothing of what can't be read.
+fn filled<T: DeserializeOwned + Default>(object: &StoredObject) -> T {
+    serde_json::from_value(Value::Object(object.0.clone())).unwrap_or_default()
 }
 
 /// A moment that is still to come.

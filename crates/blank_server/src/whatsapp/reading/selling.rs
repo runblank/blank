@@ -1,18 +1,21 @@
 //! The catalog, payments, and what a business that sells online has to say about itself.
 
-use blank_db::{Database, WhatsAppBy, WhatsAppFind, WhatsAppNumber, WhatsAppProduct};
+use blank_db::{
+    Database, WhatsAppBy, WhatsAppFind, WhatsAppNumber, WhatsAppPayment, WhatsAppProduct,
+    WhatsAppWith,
+};
 use blank_protocol::{
     Failure,
     whatsapp::{
-        CatalogFrom, CatalogNumber, CatalogSetup, ListOf, Listed, ProductColumns, ProductLine,
-        ProductState,
+        BusinessDetails, CatalogFrom, CatalogNumber, CatalogSetup, ListOf, Listed, PaymentAccount,
+        PaymentAccounts, PaymentLine, PaymentState, ProductColumns, ProductLine, ProductState,
     },
 };
 use blank_whatsapp::Money;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{failed, file_at, find, list_called, listed};
+use super::{failed, file_at, filled, find, list_called, listed, whole};
 
 /// A part of the products of the catalog.
 pub(in crate::whatsapp) async fn products(
@@ -90,4 +93,72 @@ fn shows(number: WhatsAppNumber) -> CatalogNumber {
         cart: number.show_cart,
         address: number.catalog_link,
     }
+}
+
+/// A part of the payments that were asked for.
+pub(in crate::whatsapp) async fn payments(
+    db: &Database,
+    asked: ListOf,
+) -> Result<Listed<PaymentLine>, Failure> {
+    let part = db.whatsapp_list::<WhatsAppWith<WhatsAppPayment>>((), find(asked));
+    Ok(listed(part.await.map_err(failed)?, |found| {
+        let payment = found.row;
+        PaymentLine {
+            state: state(&payment.state),
+            order: payment.order_number,
+            chat: payment.chat,
+            person: found.person,
+            amount: Money {
+                amount: payment.amount,
+                currency: payment.currency,
+            },
+            through: payment.through.unwrap_or_default(),
+            at: payment.at,
+            why: payment.why,
+        }
+    }))
+}
+
+pub(super) fn state(state: &str) -> PaymentState {
+    match state {
+        "paid" => PaymentState::Paid,
+        "failed" => PaymentState::Failed,
+        "not paid in time" => PaymentState::NotPaidInTime,
+        "canceled" => PaymentState::Canceled,
+        "refunded" => PaymentState::Refunded,
+        _ => PaymentState::Waiting,
+    }
+}
+
+/// The ways the business takes payments.
+pub(in crate::whatsapp) async fn accounts(db: &Database) -> Result<PaymentAccounts, Failure> {
+    let accounts = db.whatsapp_payment_accounts().await.map_err(failed)?;
+    let accounts: Vec<PaymentAccount> = accounts
+        .into_iter()
+        .map(|(account, waiting)| PaymentAccount {
+            name: account.name,
+            upi_id: account.address,
+            service: account.through,
+            active: account.state == "active",
+            merchant_code: account.sells_code.unwrap_or_default(),
+            purpose_code: account.purpose_code.unwrap_or_default(),
+            waiting: whole(waiting),
+        })
+        .collect();
+    Ok(PaymentAccounts {
+        // Meta makes no account before its terms are accepted.
+        terms_accepted: !accounts.is_empty(),
+        accounts,
+    })
+}
+
+/// What the business says about itself, once somebody has filled it in.
+pub(in crate::whatsapp) async fn details(
+    db: &Database,
+) -> Result<Option<BusinessDetails>, Failure> {
+    let account = db.whatsapp_account(WhatsAppBy::Person);
+    let account = account.await.map_err(failed)?;
+    Ok(account
+        .and_then(|account| account.details)
+        .map(|details| filled(&details)))
 }

@@ -69,6 +69,15 @@ pub(crate) async fn answer(
         call::WhatsAppCatalogSetup::NAME => {
             reply::<call::WhatsAppCatalogSetup, _>(params, |_| selling::setup(db)).await
         }
+        call::WhatsAppPayments::NAME => {
+            reply::<call::WhatsAppPayments, _>(params, |asked| selling::payments(db, asked)).await
+        }
+        call::WhatsAppPaymentAccounts::NAME => {
+            reply::<call::WhatsAppPaymentAccounts, _>(params, |_| selling::accounts(db)).await
+        }
+        call::WhatsAppBusinessDetails::NAME => {
+            reply::<call::WhatsAppBusinessDetails, _>(params, |_| selling::details(db)).await
+        }
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,
             format!("There is no call named {method}."),
