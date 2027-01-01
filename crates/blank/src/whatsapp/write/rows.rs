@@ -12,7 +12,7 @@ use blank_whatsapp::{
         MOST_BUTTONS, MOST_OPTIONS,
     },
 };
-use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, svg};
+use gpui::{AnyElement, App, Context, Div, Stateful, Window, div, prelude::*, px, svg};
 
 use super::{
     fields::{LineLook, Shape, counted, halves},
@@ -43,9 +43,23 @@ impl SayDialog {
 
     /// The quiet button that adds one more. It starts where the fields above it start.
     fn more(&self, at: String, words: &'static str, full: bool, cx: &mut Context<Self>) -> Div {
+        let button = self.more_button(&at, words, full, cx).when(!full, |this| {
+            this.on_click(cx.listener(move |this, _, _, cx| this.add(&at, cx)))
+        });
+        div().flex().ml(px(-8.0)).child(button)
+    }
+
+    /// That button as it looks.
+    pub(super) fn more_button(
+        &self,
+        at: &str,
+        words: &'static str,
+        full: bool,
+        cx: &App,
+    ) -> Stateful<Div> {
         let colors = cx.theme().colors;
         let ink = if full { colors.off } else { colors.soft };
-        let button = div()
+        div()
             .id(format!("add-{at}"))
             .flex()
             .items_center()
@@ -60,9 +74,7 @@ impl SayDialog {
             .when(!full, |this| {
                 this.cursor_pointer()
                     .hover(move |style| style.bg(colors.fill))
-                    .on_click(cx.listener(move |this, _, _, cx| this.add(&at, cx)))
-            });
-        div().flex().ml(px(-8.0)).child(button)
+            })
     }
 
     /// The cross beside something that can be taken away.
@@ -162,6 +174,27 @@ impl SayDialog {
         cx: &mut Context<Self>,
     ) -> Div {
         let section = format!("sections.{place}");
+        let mut lines = div().flex().flex_col().gap(px(6.0));
+        for row in 0..rows {
+            lines =
+                lines.child(self.option(format!("{section}.options.{row}"), options, window, cx));
+        }
+        let more = format!("{section}.options");
+        let more = self.more(more, "Add option", options >= MOST_OPTIONS, cx);
+        self.section_box(place, only, lines.child(more), window, cx)
+    }
+
+    /// The box of a section: its title, and `lines` below it. The `only` one can't be taken
+    /// away.
+    pub(super) fn section_box(
+        &mut self,
+        place: usize,
+        only: bool,
+        lines: Div,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let section = format!("sections.{place}");
         let title = format!("{section}.title");
         let title = self.cell("Section", &title, counted(LONGEST_OPTION), window, cx);
         let cross = (!only).then(|| self.cross(section.clone(), false, cx));
@@ -172,13 +205,6 @@ impl SayDialog {
             .mb(px(12.0))
             .child(div().flex_1().min_w_0().child(title))
             .children(cross.map(|cross| div().pb(px(1.0)).child(cross)));
-        let mut lines = div().flex().flex_col().gap(px(6.0));
-        for row in 0..rows {
-            lines =
-                lines.child(self.option(format!("{section}.options.{row}"), options, window, cx));
-        }
-        let more = format!("{section}.options");
-        let more = self.more(more, "Add option", options >= MOST_OPTIONS, cx);
         let colors = cx.theme().colors;
         div()
             .pt(px(12.0))
@@ -189,7 +215,7 @@ impl SayDialog {
             .border_color(colors.edge)
             .bg(colors.bg)
             .child(top)
-            .child(lines.child(more))
+            .child(lines)
     }
 
     /// One option: its name, its note and the cross that takes it away.
