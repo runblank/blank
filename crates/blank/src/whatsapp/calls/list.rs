@@ -216,8 +216,14 @@ impl CallList {
         self.rows = page.rows;
         self.total = Some(page.total);
         let (rows, from_top) = (self.rows.len(), std::mem::take(&mut self.from_top));
-        self.table
-            .update(cx, |table, cx| table.set_rows(rows, None, from_top, cx));
+        let empty = match page.all {
+            0 => "No calls yet.",
+            _ => "Nothing found.",
+        };
+        self.table.update(cx, |table, cx| {
+            table.say_when_empty(empty);
+            table.set_rows(rows, None, from_top, cx);
+        });
         cx.notify();
     }
 
