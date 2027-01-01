@@ -14,11 +14,13 @@ use crate::Database;
 mod calls;
 mod find;
 mod kept;
+mod messages;
 mod numbers;
 
 pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
 pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
 pub use kept::{WhatsAppBy, WhatsAppRow};
+pub use messages::WhatsAppMessage;
 pub use numbers::{WhatsAppAccount, WhatsAppNumber};
 
 /// Any JSON object, such as the settings of a number.
