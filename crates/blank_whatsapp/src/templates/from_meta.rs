@@ -9,7 +9,10 @@ use crate::{
     TemplateKind, VariableKind, language_called, rules::text::variables,
 };
 
-use super::state::{TemplateState, rejected_because};
+use super::{
+    special,
+    state::{TemplateState, rejected_because},
+};
 
 /// A template with how it stands at Meta. It has no `Debug`, so that its words are never
 /// printed by accident.
@@ -96,6 +99,9 @@ impl TemplateAtMeta {
         let parts = said["components"].as_array();
         let parts: &[Value] = parts.map(Vec::as_slice).unwrap_or_default();
         let file = fill(&mut template, parts);
+        if let Some(kind) = special::read(category, said) {
+            template.kind = kind;
+        }
         let other = |name: &str| Category::read(text(name)).filter(|other| *other != category);
         Some(TemplateAtMeta {
             id: id.to_string(),
