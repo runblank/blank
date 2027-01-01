@@ -1,7 +1,12 @@
-use blank_whatsapp::Location;
+use blank_whatsapp::{Contact, Location};
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, prelude::*, svg};
 
-use super::{Zoom, bubble::Bubble, colors};
+use super::{
+    Zoom,
+    bubble::{Bubble, button_row, button_words},
+    colors,
+    phone::icon,
+};
 use crate::icons;
 
 /// The width of the small map.
@@ -113,4 +118,63 @@ pub(super) fn place(place: &Location, zoom: Zoom) -> AnyElement {
         .part(small_map(112.0, false, zoom))
         .part(place_words(place.name.clone(), place.address.clone(), zoom))
         .draw()
+}
+
+/// The first letters of the first two words of a name.
+pub fn first_letters(name: &str) -> String {
+    name.split_whitespace()
+        .filter_map(|word| word.chars().next())
+        .take(2)
+        .collect()
+}
+
+/// Somebody's contact sent as a message.
+pub(super) fn contact(contact: &Contact, zoom: Zoom) -> AnyElement {
+    let name = if contact.name.is_empty() {
+        "Name"
+    } else {
+        &contact.name
+    };
+    let person = div()
+        .flex()
+        .items_center()
+        .gap(zoom.px(10.0))
+        .pt(zoom.px(9.0))
+        .px(zoom.px(10.0))
+        .pb(zoom.px(2.0))
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(zoom.px(36.0))
+                .rounded_full()
+                .bg(colors::person_fill())
+                .text_color(colors::icon())
+                .text_size(zoom.px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(first_letters(&contact.name)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(name.to_owned()),
+        )
+        .child(icon(icons::CHEVRON_RIGHT, 15.0, colors::ring(), zoom));
+    let half = |words: &str| {
+        div()
+            .flex_1()
+            .flex()
+            .justify_center()
+            .child(button_words(words))
+    };
+    let buttons = button_row(zoom).child(half("Message")).child(
+        half("Save contact")
+            .border_l(zoom.px(1.0))
+            .border_color(colors::line()),
+    );
+    Bubble::new(zoom).part(person).button(buttons).draw()
 }

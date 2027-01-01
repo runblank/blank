@@ -7,7 +7,7 @@ use super::{
     bubble::{Bubble, button},
     cards::{card, cards},
     list::{address_sheet, list_sheet},
-    place::{place, place_words},
+    place::{contact, place, place_words},
 };
 use crate::icons;
 
@@ -121,6 +121,7 @@ fn message(content: &Content, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
             ];
         }
         Content::Location(location) => return vec![place(location, zoom)],
+        Content::Contact(person) => return vec![contact(person, zoom)],
         Content::AskFor { text, what } => {
             let bubble = bubble.text(&Formatted::new(text));
             match what {

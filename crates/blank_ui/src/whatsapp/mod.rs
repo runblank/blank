@@ -18,6 +18,6 @@ mod zoom;
 
 pub use formatted::{Formatted, Look};
 pub use phone::Phone;
-pub use place::small_map;
+pub use place::{first_letters, small_map};
 pub use said::Said;
 pub use zoom::Zoom;

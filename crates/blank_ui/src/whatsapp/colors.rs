@@ -112,6 +112,11 @@ pub(super) fn field_line() -> Hsla {
     rgb(0xaebac1).into()
 }
 
+/// The ground behind a person's letters, and behind a group without a picture.
+pub(super) fn person_fill() -> Hsla {
+    rgb(0xdfe5e7).into()
+}
+
 /// The ground where a picture, a video or a file stands.
 pub(super) fn media() -> Hsla {
     rgb(0xdfe3e6).into()
