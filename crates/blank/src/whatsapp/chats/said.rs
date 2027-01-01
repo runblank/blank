@@ -4,7 +4,9 @@ use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
 use blank_ui::{icons, whatsapp::Formatted};
-use blank_whatsapp::{AskedFor, Contact, Content, FileRef, FlowAnswers, Header, ListSection};
+use blank_whatsapp::{
+    AskedFor, CallAnswer, Contact, Content, FileRef, FlowAnswers, Header, ListSection,
+};
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, ImageSource, InteractiveText, SharedString, Window,
     div, prelude::*, px,
@@ -15,6 +17,7 @@ use super::{
     filled::{address, filled_in},
     in_short::CANT_SHOW,
     map::place,
+    permission::{asks_to_call, permission},
     pieces::{PICTURE_WIDTH, button_line, contact, file, footer, link_line, picture, quote, video},
     sold,
     voice::{Voice, what_was_said},
@@ -68,6 +71,8 @@ pub struct Around<'a> {
     pub transcript: Option<(SharedString, bool)>,
     /// What the chat knows of the catalog.
     pub shop: &'a Shop,
+    /// How the question whether the business may call was answered.
+    pub call_answer: Option<CallAnswer>,
     /// Why something of the message is missing, though it went out.
     pub note: Option<SharedString>,
     /// The picture of a file, once it is here.
@@ -193,6 +198,16 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
         Content::Template(sent) => {
             pieces.push(words(&sent.body, cx));
             pieces.extend(small_words(&sent.footer, cx));
+            if asks_to_call(content) {
+                let (business, answer) = (&around.shop.business, around.call_answer);
+                pieces.push(permission(business, answer, true, cx).into_any_element());
+            }
+        }
+        Content::CallPermission { text, .. } => {
+            pieces.extend(written(text, cx));
+            let (business, answer) = (&around.shop.business, around.call_answer);
+            let under = !text.is_empty();
+            pieces.push(permission(business, answer, under, cx).into_any_element());
         }
         Content::Answer { text, note, .. } => {
             let choice = around.quoted.as_ref().is_some_and(|quoted| quoted.list);

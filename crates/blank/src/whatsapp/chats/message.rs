@@ -1,6 +1,6 @@
 //! One message as the chat shows it, and how it is drawn.
 
-use blank_whatsapp::{Content, Reaction};
+use blank_whatsapp::{CallAnswer, Content, Reaction};
 use gpui::SharedString;
 
 use super::{Quoted, Tick};
@@ -23,6 +23,8 @@ pub struct ChatMessage {
     /// The message it answers.
     pub quoted: Option<Quoted>,
     pub reactions: Vec<Reaction>,
+    /// How a template that asks whether the business may call was answered.
+    pub call_answer: Option<CallAnswer>,
     /// What was left out of a message that went out without it.
     pub note: Option<SharedString>,
     /// How far a message of the business came.
@@ -83,6 +85,16 @@ impl ChatMessage {
         } else {
             self.way.sent.map(|_| Tick::Sent)
         }
+    }
+
+    /// How the question whether the business may call was answered. Nobody can answer one
+    /// that didn't arrive.
+    pub fn call_answer(&self) -> Option<CallAnswer> {
+        let answer = match &self.content {
+            Content::CallPermission { answer, .. } => Some(*answer),
+            _ => self.call_answer,
+        };
+        answer.filter(|_| self.way.wrong.is_none())
     }
 
     /// The reactions on it, each once.

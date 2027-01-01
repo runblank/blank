@@ -24,6 +24,7 @@ pub mod new_chat;
 mod news;
 mod open_chat;
 mod people;
+mod permission;
 mod pieces;
 mod row;
 mod row_of_answers;

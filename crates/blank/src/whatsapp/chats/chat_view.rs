@@ -421,6 +421,7 @@ impl ChatView {
                 .clone()
                 .map(|words| (words, self.told.contains(&id))),
             shop: &self.shop,
+            call_answer: message.call_answer(),
             note: message.note.clone(),
             picture: &|file| (self.pictures)(file, cx),
             pressed,

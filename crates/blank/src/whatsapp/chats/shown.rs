@@ -141,6 +141,7 @@ pub fn message(found: server::Message, person: &str, now: i64) -> ChatMessage {
         transcript: found.transcript.map(Into::into),
         quoted,
         reactions: found.reactions,
+        call_answer: None,
         note: note.map(Into::into),
         way,
     }

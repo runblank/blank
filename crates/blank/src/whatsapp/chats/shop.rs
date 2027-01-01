@@ -12,7 +12,7 @@ use blank_protocol::{
 use blank_whatsapp::Content;
 use gpui::{Context, Task};
 
-use super::{ChatMessage, sold::Shop};
+use super::{ChatMessage, permission::asks_to_call, sold::Shop};
 use crate::whatsapp::{
     Frame, catalog::read_products::read_products, links::one::read_shown_name, parts::ask,
 };
@@ -25,7 +25,7 @@ pub struct ShopHere {
     number: String,
     /// The products that were ordered here.
     codes: BTreeSet<String>,
-    shows_catalog: bool,
+    shows_name: bool,
     reading_name: Option<Task<()>>,
     reading_products: Option<Task<()>>,
     reading_setup: Option<Task<()>>,
@@ -38,7 +38,7 @@ impl ShopHere {
             shop: Shop::default(),
             number: String::new(),
             codes: BTreeSet::new(),
-            shows_catalog: false,
+            shows_name: false,
             reading_name: None,
             reading_products: None,
             reading_setup: None,
@@ -53,22 +53,22 @@ impl ShopHere {
     pub fn look_at(&mut self, number: &str, messages: &[ChatMessage], cx: &mut Context<Self>) {
         if self.number != number {
             self.number = number.to_string();
-            self.shows_catalog = false;
+            self.shows_name = false;
             self.shop.takes_payment = self.takes_payment(cx);
         }
         let mut codes = BTreeSet::new();
-        let mut shows_catalog = false;
+        let mut shows_name = false;
         for message in messages {
             match &message.content {
                 Content::Order(order) => {
                     codes.extend(order.items.iter().filter_map(|item| item.code.clone()));
                 }
-                Content::Catalog { .. } => shows_catalog = true,
-                _ => {}
+                Content::Catalog { .. } => shows_name = true,
+                content => shows_name |= asks_to_call(content),
             }
         }
-        if shows_catalog && !self.shows_catalog {
-            self.shows_catalog = true;
+        if shows_name && !self.shows_name {
+            self.shows_name = true;
             self.read_name(cx);
         }
         if !codes.is_subset(&self.codes) {

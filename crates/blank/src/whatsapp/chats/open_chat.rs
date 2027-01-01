@@ -23,6 +23,7 @@ use super::{
     Bottom, ChatEvent, ChatItem, ChatView, Head, Quoted,
     files::{FileEvent, Files},
     in_short::in_short,
+    permission::answer_template,
     shop::ShopHere,
     shown,
 };
@@ -355,7 +356,10 @@ impl OpenChat {
             return;
         };
         let first = page.lines.first().map(id_of);
-        let (more, items) = (page.more_before, self.items(page));
+        let (more, mut items) = (page.more_before, self.items(page));
+        if let Some(chat) = &self.chat {
+            answer_template(&mut items, chat.calls);
+        }
         let newest = items.first().map(ChatItem::id);
         self.view.update(cx, |view, cx| {
             view.set_newest(items, u64::from(more), cx);
