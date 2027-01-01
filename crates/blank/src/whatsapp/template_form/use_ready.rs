@@ -1,22 +1,224 @@
 //! Making a template from a ready one.
 
-use gpui::{Context, Empty, IntoElement, Render, Window};
+use std::collections::HashMap;
 
-use crate::whatsapp::{Frame, PlaceView};
+use blank_protocol::{
+    Nothing, call,
+    whatsapp::{Part, WhatsAppNews},
+};
+use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
+use blank_whatsapp::{
+    LANGUAGES, Template,
+    rules::template::{Known, LONGEST_NAME, check},
+};
+use gpui::{
+    App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Window, div,
+    prelude::*,
+};
 
-/// The short form that makes a ready template the owner's own.
-pub struct UseReady;
+use super::{
+    about::name_letter,
+    asking::ask,
+    beside::business_name,
+    draft::{named, own_name},
+    phone_band,
+    words::{read, write},
+};
+use crate::whatsapp::{
+    Frame, PlaceView,
+    parts::{
+        FormCell, FormFieldEvent, FormText, Mistakes, form_page, form_section, template_phone,
+    },
+};
+
+/// The short form that makes a ready template the owner's own: its name and its
+/// language. Its words stay, so Meta approves it at once.
+pub struct UseReady {
+    frame: Frame,
+    /// Missing until the ready one was read.
+    template: Option<Template>,
+    /// The name customers see over the phone's chat.
+    business: String,
+    mistakes: Mistakes,
+    fields: HashMap<String, (Entity<FormText>, Subscription)>,
+    language: Option<(Entity<PickList>, Subscription)>,
+}
 
 impl UseReady {
-    pub fn new(_name: String, _frame: Frame, _cx: &mut Context<Self>) -> Self {
-        Self
+    pub fn new(name: String, frame: Frame, cx: &mut Context<Self>) -> Self {
+        let asked = named(&name);
+        ask::<call::WhatsAppReadyTemplates, _>(&frame, asked, cx, move |this, found, cx| {
+            let mut rows = found.rows.into_iter();
+            if let Some(ready) = rows.find(|ready| ready.template.name == name) {
+                this.template = Some(Template {
+                    name: own_name(&name).to_string(),
+                    language: "English".to_string(),
+                    ready: Some(name),
+                    ..ready.template
+                });
+                this.mistakes.reached("name");
+                this.check();
+                cx.notify();
+            }
+        });
+        let mut this = Self {
+            frame,
+            template: None,
+            business: String::new(),
+            mistakes: Mistakes::default(),
+            fields: HashMap::new(),
+            language: None,
+        };
+        this.read_business(cx);
+        this
+    }
+
+    fn read_business(&mut self, cx: &mut Context<Self>) {
+        ask::<call::WhatsAppAccount, _>(&self.frame, Nothing {}, cx, |this, account, cx| {
+            if let Some(account) = account {
+                this.business = business_name(&account);
+                cx.notify();
+            }
+        });
+    }
+
+    /// Looks at what is wrong with the name. The rest is Meta's own.
+    fn check(&mut self) {
+        let Some(template) = &self.template else {
+            return;
+        };
+        let mut wrong = check(template, &Known::default());
+        wrong.retain(|refusal| refusal.at.as_deref() == Some("name"));
+        for refusal in &mut wrong {
+            // A name has to be there from the start.
+            refusal.empty = false;
+        }
+        self.mistakes.set(wrong);
+    }
+
+    fn field_said(&mut self, at: &str, event: FormFieldEvent, cx: &mut Context<Self>) {
+        let field = self.fields.get(at).map(|(field, _)| field);
+        let Some((field, template)) = field.zip(self.template.as_mut()) else {
+            return;
+        };
+        let words = field.read(cx).text(cx).to_string();
+        if event != FormFieldEvent::Changed || read(template, at).is_none_or(|it| it == words) {
+            return;
+        }
+        write(template, at, words);
+        self.mistakes.reached(at);
+        self.check();
+        cx.notify();
     }
 }
 
-impl PlaceView for UseReady {}
+impl UseReady {
+    /// The field for the words at `at`, with what is wrong in them.
+    fn field(
+        &mut self,
+        label: impl Into<SharedString>,
+        at: &str,
+        make: impl FnOnce(&mut Window, &mut Context<FormText>) -> FormText,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FormCell {
+        let words = self
+            .template
+            .as_ref()
+            .and_then(|template| read(template, at));
+        let bad = self.mistakes.is_bad(at);
+        let (field, _) = self.fields.entry(at.to_string()).or_insert_with(|| {
+            let field = cx.new(|cx| make(window, cx));
+            let name = at.to_string();
+            let heard = cx.subscribe(&field, move |this, _, event, cx| {
+                this.field_said(&name, *event, cx);
+            });
+            (field, heard)
+        });
+        field.update(cx, |field, cx| {
+            if let Some(words) = words.filter(|words| words != field.text(cx)) {
+                field.set_text(&words, cx);
+            }
+            field.set_bad(bad, cx);
+        });
+        let cell = FormCell::new(label).mistakes(self.mistakes.at(at));
+        cell.child(field.clone())
+    }
+
+    fn language(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PickList> {
+        let chosen = self.template.as_ref().map(|it| it.language.clone().into());
+        let (list, _) = self.language.get_or_insert_with(|| {
+            let choices = LANGUAGES.map(|(name, _)| PickChoice::new(name, name));
+            let list = cx.new(|cx| {
+                PickList::new(window, cx)
+                    .with_no_none()
+                    .with_choices(choices.to_vec())
+                    .with_size(PickListSize::Tall)
+                    .with_filter()
+            });
+            let heard = cx.subscribe(&list, |this, _, event: &PickListEvent, cx| {
+                let template = this.template.as_mut();
+                if let (PickListEvent::Picked(Some(key)), Some(template)) = (event, template) {
+                    template.language = key.to_string();
+                    this.check();
+                    cx.notify();
+                }
+            });
+            (list, heard)
+        });
+        list.update(cx, |list, cx| {
+            if list.chosen() != chosen.as_deref() {
+                list.set_chosen(chosen, cx);
+            }
+        });
+        list.clone()
+    }
+
+    fn sections(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
+        if self.template.is_none() {
+            return Vec::new();
+        }
+        let make = |window: &mut Window, cx: &mut Context<FormText>| {
+            FormText::with_input(window, cx, |input| {
+                let input = input.with_max_length(LONGEST_NAME);
+                input.with_letters(name_letter)
+            })
+            .count_to(LONGEST_NAME)
+        };
+        let name = self.field("Template name", "name", make, window, cx);
+        let language = self.language(window, cx);
+        let first = form_section(true, cx)
+            .child(name)
+            .child(FormCell::new("Language").child(language));
+        vec![first]
+    }
+
+    fn phone(&self, cx: &App) -> Div {
+        let business = self.business.clone();
+        let phone = self
+            .template
+            .as_ref()
+            .map(|template| template_phone("use-ready-phone", business, template, None, cx));
+        phone_band(div().size_full().children(phone), cx)
+    }
+}
+
+impl PlaceView for UseReady {
+    fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        if news.parts.contains(&Part::Number) {
+            self.read_business(cx);
+        }
+    }
+}
 
 impl Render for UseReady {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        Empty
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sections = self.sections(window, cx);
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(form_page().children(sections))
+            .child(self.phone(cx))
     }
 }

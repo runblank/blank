@@ -22,7 +22,7 @@ use super::{
 use crate::whatsapp::parts::{FormCell, FormText};
 
 /// The most characters a phone number is written with.
-const LONGEST_PHONE: usize = 20;
+pub const LONGEST_PHONE: usize = 20;
 
 impl TemplateForm {
     pub(super) fn button_row(
