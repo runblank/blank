@@ -31,7 +31,7 @@ use super::{
 use crate::whatsapp::PlaceView;
 
 pub use sending::{Judge, SendingTo};
-pub use slots::{greet, template_slots, template_with, wrong_values};
+pub use slots::{greet, greeted_slots, template_slots, template_with, wrong_values};
 pub use source::{Reading, TemplateSource};
 
 /// What a template is chosen for.

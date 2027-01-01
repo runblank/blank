@@ -74,7 +74,7 @@ pub use table::{RowTick, Table, TableEvent};
 pub use taps::tap_words;
 pub use template_chooser::{
     ChooseFor, ChooserEvent, Judge, Reading, SendingTo, TakenTemplate, TemplateChooser,
-    TemplateSource, greet, template_slots, template_with, wrong_values,
+    TemplateSource, greet, greeted_slots, template_slots, template_with, wrong_values,
 };
 pub use tick::{Tick, popup_line, tick_box, tick_mark};
 pub use trouble::{Help, Trouble};

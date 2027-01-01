@@ -106,19 +106,27 @@ pub(super) fn at_its_field(refusal: Refusal, slots: &[ValueSlot]) -> Refusal {
     }
 }
 
-/// Puts the first name of the person who gets it into the greeting, such as `Hi {{1}},`.
-/// What the other variables stand for, nobody can tell, so they keep their samples.
-pub fn greet(slots: &mut [ValueSlot], template: &Template, name: &str) {
+/// The keys of the variables that stand in a greeting, such as `Hi {{1}},`.
+pub fn greeted_slots(template: &Template) -> Vec<String> {
     let header = match &template.header {
         Header::Text { text } => greeted(text).map(|name| format!("header.{name}")),
         _ => None,
     };
     let greeted = [header, greeted(&template.body).map(str::to_string)];
-    for key in greeted.into_iter().flatten() {
-        // A number is never somebody's name.
-        let mut slots = slots.iter_mut();
-        let slot = slots.find(|slot| slot.key == key && !slot.sample.contains(char::is_numeric));
-        if let Some(slot) = slot {
+    // A number is never somebody's name.
+    let slots = slots(template).into_iter();
+    let named = slots.filter(|slot| !slot.sample.contains(char::is_numeric));
+    let named = named.map(|slot| slot.key);
+    named
+        .filter(|key| greeted.iter().flatten().any(|greeted| greeted == key))
+        .collect()
+}
+
+/// Puts the first name of the person who gets it into the greeting. What the other variables
+/// stand for, nobody can tell, so they keep their samples.
+pub fn greet(slots: &mut [ValueSlot], template: &Template, name: &str) {
+    for key in greeted_slots(template) {
+        if let Some(slot) = slots.iter_mut().find(|slot| slot.key == key) {
             slot.sample = name.to_string();
         }
     }
