@@ -64,7 +64,9 @@ impl Choices {
         });
         let mut list = |all: &'static str| {
             cx.new(|cx| {
-                let list = PickList::new(window, cx).with_no_none();
+                let list = PickList::new(window, cx)
+                    .with_no_none()
+                    .with_room_for_words();
                 list.with_choices(vec![PickChoice::new("", all)])
                     .with_chosen("")
             })

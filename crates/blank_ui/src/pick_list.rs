@@ -21,6 +21,9 @@ const ROW_HEIGHT: f32 = 26.0;
 const VISIBLE_ROWS: usize = 8;
 const MAX_WIDTH: f32 = 360.0;
 
+/// What a row has beside its words: its edges, and the mark of the chosen one.
+const BESIDE_WORDS: f32 = 53.0;
+
 actions!(
     pick_list,
     [
@@ -97,6 +100,8 @@ pub struct PickList {
     filters: bool,
     /// The search text the choices are narrowed by, in lower case.
     filter: String,
+    /// Whether the open list grows beyond the field for long words.
+    grows: bool,
     size: PickListSize,
     open: bool,
     highlighted: Option<usize>,
@@ -173,6 +178,7 @@ impl PickList {
             searchable: false,
             filters: false,
             filter: String::new(),
+            grows: false,
             size: PickListSize::Regular,
             open: false,
             highlighted: None,
@@ -248,6 +254,12 @@ impl PickList {
     /// Builder: chooses the field's height.
     pub fn with_size(mut self, size: PickListSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Builder: makes the open list as wide as its longest words, when the field is narrower.
+    pub fn with_room_for_words(mut self) -> Self {
+        self.grows = true;
         self
     }
 
@@ -757,6 +769,18 @@ impl PickList {
         if fits_below { Side::Below } else { Side::Above }
     }
 
+    /// How wide the open list has to be for the words of all choices.
+    fn width_for_words(&self, window: &Window) -> Pixels {
+        let words = self.choices.iter().map(|choice| &choice.label);
+        let widths = words.map(|words| {
+            let run = window.text_style().to_run(words.len());
+            let text = window.text_system();
+            text.shape_line(words.clone(), px(13.0), &[run], None)
+                .width()
+        });
+        widths.fold(px(0.0), Pixels::max) + px(BESIDE_WORDS)
+    }
+
     /// Draws the open list under the field, or lets it fade away while `open` is false.
     fn render_menu(
         &self,
@@ -772,6 +796,10 @@ impl PickList {
             .map(|bounds| bounds.size.width.min(px(MAX_WIDTH)))
             .filter(|width| *width > px(0.0))
             .unwrap_or(px(240.0));
+        let width = match self.grows {
+            true => width.max(self.width_for_words(window).min(px(MAX_WIDTH))),
+            false => width,
+        };
         let rows = self.rows();
         let visible = rows.len().clamp(1, VISIBLE_ROWS);
         let viewport_height = px(visible as f32 * ROW_HEIGHT);
