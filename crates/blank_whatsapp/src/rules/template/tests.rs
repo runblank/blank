@@ -135,6 +135,17 @@ fn messages() {
     // Meta wrote it this way itself.
     let ready = json!({ "body": "Your order is ready to collect {{1}}", "ready": "order_1" });
     fine(ready);
+    let form = json!({ "ready": "feedback_1_form", "buttons": [
+        { "kind": "open flow", "text": "Give feedback" }] });
+    fine(form.clone());
+    let small = Known {
+        no_forms: true,
+        ..Known::default()
+    };
+    assert_eq!(
+        check(&template(form), &small)[0].why,
+        "You can use templates with a form once Meta lets you write to more than 250 people a day."
+    );
     let known = Known {
         same_message: Some("order_ready"),
         ..Known::default()

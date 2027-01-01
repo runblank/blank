@@ -69,12 +69,17 @@ impl Now {
         let free_at = free_at.filter(|_| !known);
         let free_on = free_at.map(|free| self.clock.date(free));
         let flows = work.db.whatsapp_published_flows().await.map_err(broke)?;
+        let numbers = work.db.whatsapp_numbers(WhatsAppBy::Blank);
+        let most = numbers.await.map_err(broke)?;
+        let most = most.iter().find_map(|number| number.people_a_day);
+        let few = most.and_then(|most| u32::try_from(most).ok());
         let known = Known {
             name_taken: taken,
             name_free_on: free_on.as_deref(),
             same_message: same.map(|(name, _)| name.as_str()),
             flows: Some(&flows),
             country: self.country(),
+            no_forms: few.is_some_and(|few| few <= templates::TOO_FEW_FOR_FORMS),
         };
         Ok(check(template, &known))
     }

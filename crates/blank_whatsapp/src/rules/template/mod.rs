@@ -10,7 +10,8 @@ mod tidy;
 mod variables;
 
 use crate::{
-    Category, Fix, Header, Refusal, Template, TemplateKind,
+    ButtonKind, Category, Fix, Header, Refusal, Template, TemplateKind,
+    refusals::templates::no_forms_yet,
     rules::{
         emoji::has_emoji,
         files::FileRule,
@@ -53,6 +54,8 @@ pub struct Known<'a> {
     pub flows: Option<&'a [String]>,
     /// The calling code for phone numbers written without one, such as 91.
     pub country: &'a str,
+    /// Meta doesn't let the business use ready templates with a form yet.
+    pub no_forms: bool,
 }
 
 impl<'a> Known<'a> {
@@ -78,6 +81,13 @@ pub fn check(template: &Template, known: &Known) -> Vec<Refusal> {
         check_header(template, &mut wrong);
         check_body(template, known, &mut wrong);
         check_footer(template, &mut wrong);
+    } else if known.no_forms
+        && template
+            .buttons
+            .iter()
+            .any(|one| one.kind == ButtonKind::Flow)
+    {
+        wrong.push(no_forms_yet());
     }
     buttons::check(template, known, &mut wrong);
     kinds::check(template, known, &mut wrong);

@@ -151,7 +151,10 @@ pub(super) fn check(template: &Template, known: &Known, wrong: &mut Vec<Refusal>
         if !text.is_empty() && before.iter().any(|other| shown_text(other) == text) {
             wrong.push(Refusal::at(at("text"), SAME_TEXT));
         }
-        check_value(button, known, &at, wrong);
+        // The form of a ready template is Meta's own.
+        if kind != ButtonKind::Flow || template.ready.is_none() {
+            check_value(button, known, &at, wrong);
+        }
     }
 }
 

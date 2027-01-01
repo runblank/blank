@@ -7,6 +7,10 @@ const BECAUSE: &str = "because people reported it or didn't read it";
 /// How many templates Meta archives, takes back or deletes at once.
 pub const MOST_AT_ONCE: usize = 100;
 
+/// A business that may write to no more people a day than this can't use ready templates that
+/// have a form.
+pub const TOO_FEW_FOR_FORMS: u32 = 250;
+
 /// How many templates Meta allows a business that it has verified.
 const MOST_TEMPLATES: u64 = 6_000;
 
@@ -70,6 +74,15 @@ pub fn all_used(most: u64) -> Refusal {
         why += &format!(" Meta raises it to {more} once it has verified your business.");
     }
     Refusal::new(why).next("delete_template for one nobody uses")
+}
+
+/// Meta doesn't let a business that writes to so few people use ready templates with a form.
+pub fn no_forms_yet() -> Refusal {
+    Refusal::new(format!(
+        "You can use templates with a form once Meta lets you write to more than \
+         {TOO_FEW_FOR_FORMS} people a day."
+    ))
+    .next("find_ready_template for one without a form")
 }
 
 /// More templates are picked than Meta takes.
