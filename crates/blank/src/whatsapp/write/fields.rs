@@ -1,9 +1,13 @@
 //! The fields of the windows, and the kinds of message with only a few of them.
 
-use blank_whatsapp::rules::message::LONGEST_BODY;
-use gpui::{AnyElement, App, Context, Entity, Subscription, Window, div, prelude::*};
+use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
+use blank_whatsapp::{
+    Content,
+    rules::message::{LONGEST_BODY, LONGEST_BUTTON},
+};
+use gpui::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, prelude::*};
 
-use super::say::SayDialog;
+use super::{say::SayDialog, written::CALL_BUTTON_WORKS};
 use crate::whatsapp::{
     Say,
     parts::{FormArea, FormCell, FormText},
@@ -75,6 +79,7 @@ impl SayDialog {
             Say::AskLocation | Say::AskAddress | Say::AskNumber => {
                 vec![self.message(LONGEST_BODY, window, cx).into_any_element()]
             }
+            Say::CallButton => self.call_button(window, cx),
             Say::Location => self.location(window, cx),
             _ => Vec::new(),
         };
@@ -161,6 +166,80 @@ impl SayDialog {
             .child(self.fields["text"].shape.draw())
     }
 
+    /// The words of the button.
+    pub(super) fn button_text(
+        &mut self,
+        at: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FormCell {
+        self.cell("Button text", at, counted(LONGEST_BUTTON), window, cx)
+    }
+
+    /// A field with a list of choices. `picked` takes the key of the one that was taken.
+    pub(super) fn pick(
+        &mut self,
+        name: &'static str,
+        choices: impl IntoIterator<Item = (SharedString, SharedString)>,
+        chosen: SharedString,
+        picked: fn(&mut Self, &str, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<PickList> {
+        let (list, _) = self.picks.entry(name).or_insert_with(|| {
+            let choices = choices.into_iter();
+            let choices = choices.map(|(key, words)| PickChoice::new(key, words));
+            let choices = choices.collect();
+            let list = cx.new(|cx| {
+                PickList::new(window, cx)
+                    .with_no_none()
+                    .with_choices(choices)
+                    .with_chosen(chosen)
+                    .with_size(PickListSize::Tall)
+            });
+            let heard = cx.subscribe(&list, move |this, _, event: &PickListEvent, cx| {
+                if let PickListEvent::Picked(Some(key)) = event {
+                    picked(this, key, cx);
+                }
+            });
+            (list, heard)
+        });
+        list.clone()
+    }
+
+    /// The fields of a message with a button that calls the business.
+    fn call_button(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let works = CALL_BUTTON_WORKS.map(|(minutes, words)| {
+            let key: SharedString = minutes.to_string().into();
+            (key, words.into())
+        });
+        let chosen = match &self.written.content {
+            Content::CallButton { minutes, .. } => minutes.unwrap_or_default().to_string(),
+            _ => String::new(),
+        };
+        let list = self.pick(
+            "minutes",
+            works,
+            chosen.into(),
+            |this, key, cx| {
+                if let Content::CallButton { minutes, .. } = &mut this.written.content {
+                    *minutes = key.parse().ok();
+                    this.changed(cx);
+                }
+            },
+            window,
+            cx,
+        );
+        vec![
+            self.message(LONGEST_BODY, window, cx).into_any_element(),
+            self.button_text("label", window, cx).into_any_element(),
+            FormCell::new("The button works for")
+                .close()
+                .child(list)
+                .into_any_element(),
+        ]
+    }
+
     /// The fields of a place on the map.
     fn location(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let plain = LineLook::default();
@@ -175,5 +254,13 @@ impl SayDialog {
                 .optional()
                 .into_any_element(),
         ]
+    }
+}
+
+/// A field that counts its characters against the most it holds.
+pub fn counted(max: usize) -> LineLook {
+    LineLook {
+        max: Some(max),
+        ..LineLook::default()
     }
 }

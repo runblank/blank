@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, whatsapp::Said};
+use blank_ui::{Button, PickList, whatsapp::Said};
 use blank_whatsapp::{Content, Refusal, SendMessage, stops};
 use gpui::{
-    App, Context, Div, EventEmitter, FocusHandle, FontWeight, IntoElement, Render, Task, Window,
-    div, prelude::*, px,
+    App, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement, Render,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::{fields::Field, send::run, to_whom::ToWhom, written::Written};
@@ -30,6 +30,7 @@ pub struct SayDialog {
     pub(super) mistakes: Mistakes,
     /// The fields that were shown so far, by the name of what stands in them.
     pub(super) fields: BTreeMap<String, Field>,
+    pub(super) picks: BTreeMap<&'static str, (Entity<PickList>, Subscription)>,
     /// The id of the message this one answers.
     answers: Option<String>,
     /// What stood in the way when it was sent.
@@ -51,6 +52,7 @@ impl SayDialog {
             written: Written::new(what),
             mistakes: Mistakes::default(),
             fields: BTreeMap::new(),
+            picks: BTreeMap::new(),
             answers: None,
             refused: Vec::new(),
             reading: None,
