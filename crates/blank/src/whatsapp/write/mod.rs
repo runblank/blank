@@ -2,6 +2,7 @@
 
 pub mod carousel;
 pub mod choose_template;
+pub mod drafts;
 pub mod fields;
 pub mod files;
 pub mod people;

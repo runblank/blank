@@ -120,7 +120,7 @@ fn json_string(text: &str) -> String {
 }
 
 /// Writes `bytes` to `path` whole, through a private file beside it and a rename.
-fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let folder = path
         .parent()
         .filter(|folder| !folder.as_os_str().is_empty())
