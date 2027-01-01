@@ -10,7 +10,7 @@ You can't talk on a call. You can get everything ready for the person who does.
 
 - Calls ring in Blank only for a number that is not on a phone too, and only once Meta has verified the business. `can_call` in `whatsapp.numbers` says so.
 - One request to call a day and two a week for each person. After 4 calls in a row they didn't answer, Meta takes the permission back.
-- Customers calling the business is free. The business calling costs about ₹0.39 a minute.
+- Customers calling the business is free. Meta charges for the minutes of a call that the business makes.
 - Recording needs a reason, and both people hear it before the call is recorded.
 
 ## Example
