@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::{
-    ButtonKind, Category, CodeText, FileRef, Header, Location, Template, TemplateButton,
-    TemplateKind, VariableKind, language_called,
+    ButtonKind, Category, CodeText, FileRef, Header, HighestPrice, Location, OfferChanges,
+    Template, TemplateButton, TemplateKind, VariableKind, language_called,
     rules::{template::keeps, text::variables},
 };
 
@@ -71,7 +71,8 @@ impl TemplateAtMeta {
     /// What Meta has to be asked for, so that a template can be read.
     pub const FIELDS: &'static str = "id,name,language,status,category,components,\
          parameter_format,quality_score,rejected_reason,previous_category,correct_category,sub_category,\
-         message_send_ttl_seconds,library_template_name,last_updated_time";
+         message_send_ttl_seconds,library_template_name,last_updated_time,\
+         degrees_of_freedom_spec,optimization_spec";
 
     /// Reads one template of Meta's list. Nothing for one that is being deleted, or that says
     /// too little to be one.
@@ -98,6 +99,10 @@ impl TemplateAtMeta {
             ready: said["library_template_name"].as_str().map(str::to_string),
             ..Template::default()
         };
+        if category == Category::Marketing {
+            template.changes = OfferChanges::default().read(&said[OfferChanges::AT_META]);
+            template.highest_price = HighestPrice::read(&said[HighestPrice::AT_META]);
+        }
         let parts = said["components"].as_array();
         let parts: &[Value] = parts.map(Vec::as_slice).unwrap_or_default();
         let file = fill(&mut template, parts);

@@ -13,11 +13,12 @@ use super::{
 };
 
 /// The kinds of change that are about a template.
-pub const TEMPLATE_FIELDS: [&str; 4] = [
+pub const TEMPLATE_FIELDS: [&str; 5] = [
     "message_template_status_update",
     "message_template_quality_update",
     "message_template_components_update",
     "template_category_update",
+    "message_template_optimization_spec_update",
 ];
 
 /// One thing Meta told about a template.
@@ -38,8 +39,9 @@ pub struct TemplateNews {
 pub enum TemplateSaid {
     /// How it stands now.
     Stands(Stands),
-    /// Its words or how good it is are others now, or it is back from being archived. Meta has
-    /// to be asked what it is, which is also right when this comes late or twice.
+    /// Its words, its highest price or how good it is are others now, or it is back from being
+    /// archived. Meta has to be asked what it is, which is also right when this comes late or
+    /// twice.
     Changed,
     Deleted,
     /// Meta will move it at this moment.

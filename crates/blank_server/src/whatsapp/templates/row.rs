@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use blank_db::{Stored, StoredObject, WhatsAppTemplate};
 use blank_whatsapp::{
-    ButtonKind, Category, MOST_EDITS, SampleFile, Template, TemplateAtMeta, TemplateIds,
-    TemplateKind, TemplateState, editable_again,
+    ButtonKind, Category, MOST_EDITS, OfferChanges, SampleFile, Template, TemplateAtMeta,
+    TemplateIds, TemplateKind, TemplateState, editable_again,
     rules::template::{MOST_CARDS, login_text},
 };
 use serde::Serialize;
@@ -72,13 +72,16 @@ pub(super) fn object(value: &impl Serialize) -> StoredObject {
     })
 }
 
-/// A template of Meta's list as a row. `flows` are the names of the flows by Meta's ids.
+/// A template of Meta's list as a row. `flows` are the names of the flows by Meta's ids, and
+/// `usual` is what Meta may change in every offer.
 pub(super) fn from_meta(
     found: TemplateAtMeta,
     flows: &HashMap<String, String>,
+    usual: OfferChanges,
     now: i64,
 ) -> WhatsAppTemplate {
     let mut template = found.template;
+    template.changes = as_chosen(template.changes, None, usual);
     for button in &mut template.buttons {
         if button.kind == ButtonKind::Flow
             && let Some(name) = flows.get(&button.value)
@@ -105,10 +108,16 @@ pub(super) fn from_meta(
 }
 
 /// Takes over what Meta listed when it was asked at this moment. What changed here after that
-/// is newer, and what Meta doesn't tell stays.
-pub(super) fn take_over(row: &mut WhatsAppTemplate, came: WhatsAppTemplate, asked_at: i64) {
-    let theirs = read(&came.content);
+/// is newer, and what Meta doesn't tell stays. `usual` is what Meta may change in every offer.
+pub(super) fn take_over(
+    row: &mut WhatsAppTemplate,
+    came: WhatsAppTemplate,
+    asked_at: i64,
+    usual: OfferChanges,
+) {
+    let mut theirs = read(&came.content);
     let mut mine = template(row);
+    theirs.changes = as_chosen(theirs.changes, mine.changes, usual);
     row.quality = came.quality.or(row.quality.take());
     if row.meta_id.is_none() && state(row) == TemplateState::Draft {
         // Somebody writes a template here that is at Meta already.
@@ -128,8 +137,14 @@ pub(super) fn take_over(row: &mut WhatsAppTemplate, came: WhatsAppTemplate, aske
         mine.category = theirs.category;
     }
     // An edit that got there without an answer is no edit any more.
-    if edit(row).is_some_and(|edit| same_words(&edit, &theirs)) {
+    let arrived = |edit: Template| same_words(&edit, &theirs) && same_offer(&edit, &theirs, usual);
+    if edit(row).is_some_and(arrived) {
         row.edit = None;
+    }
+    if row.edited_at < asked_at && !same_offer(&mine, &theirs, usual) {
+        mine.changes = theirs.changes;
+        mine.highest_price.clone_from(&theirs.highest_price);
+        write(row, &mine);
     }
     if !same_words(&mine, &theirs) {
         write(row, &with_own(theirs, mine));
@@ -207,6 +222,33 @@ fn same_words(one: &Template, theirs: &Template) -> bool {
     written(one) == written(&with_own(theirs.clone(), one.clone()))
 }
 
+/// Whether Meta may do the same with both, and takes no more for one than for the other. What was
+/// chosen for none of its own is as `usual`.
+pub(super) fn same_offer(one: &Template, other: &Template, usual: OfferChanges) -> bool {
+    let same_price = match (&one.highest_price, &other.highest_price) {
+        (Some(one), Some(other)) => one.is_same(other),
+        (one, other) => one.is_none() && other.is_none(),
+    };
+    let changes = |template: &Template| template.changes.unwrap_or(usual);
+    same_price && changes(one) == changes(other)
+}
+
+/// What somebody chose for one template. Meta lists what it may change also when nobody chose
+/// anything there, and that goes on following the setting for all offers.
+fn as_chosen(
+    at_meta: Option<OfferChanges>,
+    mine: Option<OfferChanges>,
+    usual: OfferChanges,
+) -> Option<OfferChanges> {
+    let here = mine.unwrap_or(usual);
+    let at_meta = at_meta.map(|at_meta| OfferChanges {
+        // Meta doesn't say this one.
+        hyperlink_formatting: here.hyperlink_formatting,
+        ..at_meta
+    });
+    at_meta.filter(|at_meta| *at_meta != here).or(mine)
+}
+
 /// What Meta lists, with what only Blank knows of it.
 fn with_own(mut theirs: Template, mine: Template) -> Template {
     let own = mine.files().into_iter();
@@ -226,8 +268,6 @@ fn with_own(mut theirs: Template, mine: Template) -> Template {
     {
         *theirs = mine;
     }
-    theirs.changes = mine.changes;
-    theirs.highest_price = mine.highest_price;
     if theirs.ready == mine.ready {
         theirs.ready_types = mine.ready_types;
     } else {

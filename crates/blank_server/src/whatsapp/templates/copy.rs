@@ -13,7 +13,7 @@ use std::{
 use anyhow::Context;
 use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppTemplate};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::TemplateAtMeta;
+use blank_whatsapp::{OfferChanges, TemplateAtMeta};
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -22,7 +22,7 @@ use crate::{
     shared::{Shared, unix_secs},
     whatsapp::{
         meta::{Meta, MetaError},
-        news,
+        news, offers,
     },
 };
 
@@ -141,7 +141,7 @@ async fn parts(
     first: bool,
 ) -> anyhow::Result<Option<i32>> {
     let meta = Meta::of(shared, account).map_err(why)?;
-    let (began, flows) = (now(), flows(db).await?);
+    let (began, beside) = (now(), Beside::read(db).await?);
     let known = db.whatsapp_template_ids().await?;
     let path = format!("{account}/message_templates");
     let mut with = json!({
@@ -161,7 +161,7 @@ async fn parts(
         let limit = said["summary"]["message_template_limit"].as_i64();
         most = most.or(limit.and_then(|most| i32::try_from(most).ok()));
         seen.extend(part.iter().filter_map(still_there));
-        let changed = take_in(db, part, &flows, asked_at).await?;
+        let changed = take_in(db, part, &beside, asked_at).await?;
         if changed > 0 {
             news::changed(shared, &[Part::Templates], None);
         }
@@ -210,22 +210,36 @@ fn still_there(said: &Value) -> Option<String> {
 async fn take_in(
     db: &Database,
     said: &[Value],
-    flows: &HashMap<String, String>,
+    beside: &Beside,
     asked_at: i64,
 ) -> anyhow::Result<usize> {
     let found = said.iter().filter_map(TemplateAtMeta::read);
+    let usual = beside.usual;
     let rows: Vec<WhatsAppTemplate> = found
-        .map(|found| row::from_meta(found, flows, asked_at))
+        .map(|found| row::from_meta(found, &beside.flows, usual, asked_at))
         .collect();
     let changed = db.whatsapp_templates_came(rows, move |here, came| {
-        row::take_over(here, came, asked_at);
+        row::take_over(here, came, asked_at, usual);
     });
     Ok(changed.await?.len())
 }
 
-/// The names of the flows by Meta's ids.
-async fn flows(db: &Database) -> anyhow::Result<HashMap<String, String>> {
-    Ok(db.whatsapp_flow_names().await?.into_iter().collect())
+/// What has to be known beside a list of Meta's.
+struct Beside {
+    /// The names of the flows by Meta's ids.
+    flows: HashMap<String, String>,
+    /// What Meta may change in every offer.
+    usual: OfferChanges,
+}
+
+impl Beside {
+    async fn read(db: &Database) -> anyhow::Result<Beside> {
+        let account = db.whatsapp_account(WhatsAppBy::Blank).await?;
+        Ok(Beside {
+            flows: db.whatsapp_flow_names().await?.into_iter().collect(),
+            usual: account.as_ref().map(offers::usual).unwrap_or_default(),
+        })
+    }
 }
 
 /// Asks Meta for one template and takes it in, or takes it out when Meta no longer has it.
@@ -245,7 +259,7 @@ pub(super) async fn one(
     let with = json!({ "fields": TemplateAtMeta::FIELDS });
     match meta.ask(Method::GET, id, &with).await {
         Ok(said) => {
-            take_in(db, &[said], &flows(db).await?, asked_at).await?;
+            take_in(db, &[said], &Beside::read(db).await?, asked_at).await?;
         }
         Err(MetaError::No(no)) if no.number == 100 && no.sub == Some(NOT_THERE) => {
             let by = WhatsAppBy::Blank;
