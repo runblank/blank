@@ -145,3 +145,95 @@ impl Queue {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(message: &str, chat: &str, one_of_many: bool) -> Waiting {
+        Waiting {
+            message: message.to_string(),
+            chat: chat.to_string(),
+            one_of_many,
+        }
+    }
+
+    fn gone(next: Next) -> String {
+        match next {
+            Next::Go(waiting) => waiting.message,
+            other => panic!("nothing may go: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_waits_for_its_number_and_its_person() {
+        let start = Instant::now();
+        let mut queue = Queue::new(start);
+        queue.add(message("m_1", "c_1", true));
+        queue.add(message("m_2", "c_2", false));
+        queue.add(message("m_3", "c_2", false));
+
+        // What somebody wrote goes before a campaign, and 50 milliseconds lie between two.
+        assert_eq!(gone(queue.next(start)), "m_2");
+        let second = start + ON_PHONE_APART;
+        assert_eq!(queue.next(start), Next::Wait(Some(second)));
+        assert_eq!(gone(queue.next(second)), "m_1");
+
+        // The next message of a chat waits for the one on its way.
+        let third = second + ON_PHONE_APART;
+        assert_eq!(queue.next(third), Next::Wait(None));
+        queue.over(message("m_2", "c_2", false), Went::Over, third);
+        assert_eq!(gone(queue.next(third)), "m_3");
+    }
+
+    #[test]
+    fn the_same_person_gets_ten_in_a_row_and_then_one_every_six_seconds() {
+        let start = Instant::now();
+        let mut queue = Queue::new(start);
+        queue.apart = Duration::ZERO;
+        for at in 0..11 {
+            queue.add(message(&format!("m_{at}"), "c_1", false));
+        }
+        for at in 0..10 {
+            let sent = gone(queue.next(start));
+            assert_eq!(sent, format!("m_{at}"));
+            queue.over(message(&sent, "c_1", false), Went::Over, start);
+        }
+        let eleventh = start + PERSON_APART;
+        assert_eq!(queue.next(start), Next::Wait(Some(eleventh)));
+        assert_eq!(gone(queue.next(eleventh)), "m_10");
+        queue.over(message("m_10", "c_1", false), Went::Over, eleventh);
+        assert_eq!(queue.next(eleventh), Next::Nothing);
+    }
+
+    #[test]
+    fn a_message_that_is_handed_over_twice_goes_once() {
+        let start = Instant::now();
+        let mut queue = Queue::new(start);
+        queue.add(message("m_1", "c_1", false));
+        queue.add(message("m_1", "c_1", false));
+        assert_eq!(gone(queue.next(start)), "m_1");
+        queue.add(message("m_1", "c_1", false));
+        queue.over(message("m_1", "c_1", false), Went::Over, start);
+        assert_eq!(queue.next(start), Next::Nothing);
+    }
+
+    #[test]
+    fn what_meta_takes_later_goes_again_in_its_place() {
+        let start = Instant::now();
+        let mut queue = Queue::new(start);
+        queue.add(message("m_1", "c_1", false));
+        queue.add(message("m_2", "c_1", false));
+        queue.add(message("m_3", "c_2", false));
+        assert_eq!(gone(queue.next(start)), "m_1");
+        let (after, whole_number) = (Duration::from_secs(30), true);
+        let later = Went::Later {
+            after,
+            whole_number,
+        };
+        queue.over(message("m_1", "c_1", false), later, start);
+        let soon = start + PERSON_APART;
+        assert_eq!(queue.next(soon), Next::Wait(Some(start + after)));
+        assert_eq!(gone(queue.next(start + after)), "m_1");
+    }
+}
