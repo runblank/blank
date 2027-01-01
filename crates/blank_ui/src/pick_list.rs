@@ -257,7 +257,8 @@ impl PickList {
         self
     }
 
-    /// Builder: makes the open list as wide as its longest words, when the field is narrower.
+    /// Builder: makes the open list as wide as its longest words, also where it would otherwise
+    /// stay narrower than its field.
     pub fn with_room_for_words(mut self) -> Self {
         self.grows = true;
         self
@@ -789,15 +790,16 @@ impl PickList {
         open: bool,
     ) -> Stateful<Div> {
         let colors = cx.theme().colors;
-        let width = self
+        let field = self
             .field_bounds
             .borrow()
             .as_ref()
-            .map(|bounds| bounds.size.width.min(px(MAX_WIDTH)))
+            .map(|bounds| bounds.size.width)
             .filter(|width| *width > px(0.0))
             .unwrap_or(px(240.0));
+        let (width, most) = (field.min(px(MAX_WIDTH)), field.max(px(MAX_WIDTH)));
         let width = match self.grows {
-            true => width.max(self.width_for_words(window).min(px(MAX_WIDTH))),
+            true => width.max(self.width_for_words(window).min(most)),
             false => width,
         };
         let rows = self.rows();

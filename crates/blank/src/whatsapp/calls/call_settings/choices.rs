@@ -239,11 +239,15 @@ impl CallSettings {
             return div().flex_none().w(px(width)).child(list.clone());
         }
         let list = cx.new(|cx| {
-            PickList::new(window, cx)
+            let list = PickList::new(window, cx)
                 .with_size(PickListSize::Regular)
                 .with_no_none()
                 .with_choices(choices)
-                .with_chosen(chosen)
+                .with_chosen(chosen);
+            match pick {
+                Pick::Greeting => list.with_room_for_words(),
+                _ => list,
+            }
         });
         let of = pick.clone();
         let heard = cx.subscribe(&list, move |this, _, event, cx| {
