@@ -28,6 +28,7 @@ use super::{
     Filter, FilterEvent, FilterRow, FindEvent, FindField, FormFieldEvent, Pages, PagesEvent,
     Pictures, ValueEvent, ValueFields,
 };
+use crate::whatsapp::PlaceView;
 
 pub use sending::{Judge, SendingTo};
 pub use slots::{greet, template_slots, template_with, wrong_values};
@@ -181,6 +182,12 @@ fn filters_offered() -> Vec<Filter> {
 }
 
 impl EventEmitter<ChooserEvent> for TemplateChooser {}
+
+impl PlaceView for TemplateChooser {
+    fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
+        Some(self.focus_handle(cx))
+    }
+}
 
 impl Focusable for TemplateChooser {
     /// The search field holds the keys at first.
