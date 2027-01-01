@@ -1,20 +1,70 @@
-//! The line over the list of campaigns: the search field, the filters and how many there are.
+//! The line over the list of campaigns: the search field, the tabs, the filters and how many
+//! there are.
 
-use gpui::{Context, Div, SharedString, prelude::*};
+use blank_protocol::whatsapp::CampaignTab;
+use blank_ui::{PickChoice, Segmented};
+use gpui::{App, Context, Div, Entity, SharedString, prelude::*};
 
 use super::list::CampaignList;
-use crate::whatsapp::parts::{Filter, amount::count, list_bar, list_count};
+use crate::whatsapp::parts::{Filter, SpanChoice, amount::count, list_bar, list_count};
 
-/// The filters over the list.
-pub(super) fn filters_offered() -> Vec<Filter> {
-    vec![
+const TABS: [(CampaignTab, &str); 4] = [
+    (CampaignTab::All, "All"),
+    (CampaignTab::Scheduled, "Scheduled"),
+    (CampaignTab::Sent, "Sent"),
+    (CampaignTab::Drafts, "Drafts"),
+];
+
+/// The name of a tab, by which the row of tabs knows it too.
+pub(super) fn tab_name(tab: CampaignTab) -> &'static str {
+    let named = TABS.iter().find(|(known, _)| *known == tab);
+    named.map_or("All", |(_, name)| name)
+}
+
+pub(super) fn tab_named(name: &str) -> Option<CampaignTab> {
+    let named = TABS.iter().find(|(_, known)| *known == name);
+    named.map(|(tab, _)| *tab)
+}
+
+pub(super) fn tabs(tab: CampaignTab, cx: &mut App) -> Entity<Segmented> {
+    let choices = TABS.map(|(_, name)| PickChoice::new(name, name));
+    cx.new(|cx| {
+        Segmented::new(cx)
+            .like_field()
+            .with_choices(choices.to_vec())
+            .with_chosen(tab_name(tab))
+    })
+}
+
+/// The filters over a tab. A draft has no day yet, and a scheduled campaign one to come.
+pub(super) fn filters_offered(tab: CampaignTab) -> Vec<Filter> {
+    let mut filters = vec![
         Filter::values("number", "From"),
         Filter::values("list", "Audience"),
-        Filter::days("goes_out_at", "Date"),
-    ]
+    ];
+    match tab {
+        CampaignTab::Drafts => {}
+        CampaignTab::Scheduled => {
+            let next = |words: &'static str, days| SpanChoice::between(words, 0, days);
+            let spans = vec![next("Next 7 days", 7), next("Next 30 days", 30)];
+            filters.push(Filter::values("goes_out_at", "Date").spans(spans));
+        }
+        CampaignTab::All | CampaignTab::Sent => filters.push(Filter::days("goes_out_at", "Date")),
+    }
+    filters
 }
 
 impl CampaignList {
+    /// What stands in place of the rows when there are none.
+    pub(super) fn words_when_empty(&self) -> &'static str {
+        let never = self.known.is_some_and(|known| known.all == 0);
+        match self.tab {
+            CampaignTab::Scheduled if never => "Nothing scheduled.",
+            CampaignTab::Drafts if never => "No drafts.",
+            _ => "Nothing found.",
+        }
+    }
+
     pub(super) fn bar(&self, cx: &Context<Self>) -> Div {
         // The line with the pages says it too.
         let hidden = self.pages.read(cx).is_shown();
@@ -28,6 +78,7 @@ impl CampaignList {
         });
         list_bar()
             .child(self.find.clone())
+            .child(self.tabs.clone())
             .child(self.filters.clone())
             .children(words.map(|words| list_count(words, cx)))
     }

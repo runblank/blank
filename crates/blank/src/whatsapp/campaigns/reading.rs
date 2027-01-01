@@ -1,6 +1,6 @@
 //! What the list of campaigns reads, and when.
 
-use blank_core::ListQuery;
+use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     call,
     whatsapp::{CampaignLine, CampaignTab, CampaignsOf, ListName, ListOf, Listed},
@@ -12,26 +12,50 @@ use crate::whatsapp::parts::{
     TemplateSource, list_asked, query_asked, values_asked, values_offered,
 };
 
+/// The states of the campaigns in a tab, as their table has them. `None` for every state.
+fn states(tab: CampaignTab) -> Option<Filter> {
+    let states: &[&str] = match tab {
+        CampaignTab::All => return None,
+        CampaignTab::Scheduled => &["scheduled"],
+        CampaignTab::Drafts => &["draft"],
+        CampaignTab::Sent => &[
+            "in review",
+            "rejected",
+            "sending",
+            "held",
+            "paused",
+            "stopped",
+            "finished",
+        ],
+    };
+    Some(Filter {
+        column: "state".to_string(),
+        keep: states.iter().map(|state| state.to_string()).collect(),
+        from: None,
+        to: None,
+    })
+}
+
 impl CampaignList {
     /// What is searched and filtered now.
     pub(super) fn query(&self, beside: Option<&str>, cx: &Context<Self>) -> ListQuery {
         query_asked(&self.find, &self.filters, beside, cx)
     }
 
-    /// Reads the first page for other words, filters or another order.
+    /// Reads the first page for another tab, other words, filters or another order.
     pub(super) fn search(&mut self, cx: &mut Context<Self>) {
         self.pages.update(cx, |pages, cx| pages.restart(cx));
         self.read(true, cx);
     }
 
-    /// Asks for a part of the list.
+    /// Asks for a part of the tab.
     pub(super) fn ask(
         &self,
         list: ListOf,
         cx: &Context<Self>,
     ) -> Option<Task<anyhow::Result<Listed<CampaignLine>>>> {
         let asked = CampaignsOf {
-            tab: CampaignTab::All,
+            tab: self.tab,
             list,
         };
         let store = self.frame.store()?.read(cx);
@@ -80,7 +104,9 @@ impl CampaignList {
 
     /// Reads the values the filter `key` offers.
     pub(super) fn read_values(&mut self, key: &SharedString, cx: &mut Context<Self>) {
-        let query = self.query(Some(key), cx);
+        let mut query = self.query(Some(key), cx);
+        // The values of a column are those of every campaign, and not only of the tab.
+        query.filters.extend(states(self.tab));
         let asked = values_asked(ListName::Campaigns, key, query);
         let store = self.frame.store();
         let read = store.and_then(|store| store.values(asked, cx));

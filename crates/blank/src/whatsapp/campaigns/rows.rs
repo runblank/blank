@@ -1,6 +1,6 @@
 //! The columns of the list of campaigns, and what stands in them.
 
-use blank_protocol::whatsapp::{CampaignLine, CampaignState};
+use blank_protocol::whatsapp::{CampaignLine, CampaignState, CampaignTab};
 use blank_theme::ActiveTheme;
 use gpui::{AnyElement, App, Div, FontWeight, div, prelude::*};
 
@@ -9,24 +9,45 @@ use crate::whatsapp::parts::{
     ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count, found,
 };
 
-/// The columns of the list.
-pub(super) fn columns() -> Vec<TableColumn> {
+/// The columns of a tab.
+pub(super) fn columns(tab: CampaignTab) -> Vec<TableColumn> {
     use ColumnWidth::{Fixed, Share};
     let number =
         |key: &'static str, title, width| TableColumn::new(key, title, Fixed(width)).number();
-    vec![
-        TableColumn::new("name", "Campaign", Share(1.05)),
-        TableColumn::new("template", "Template", Share(1.0)),
-        TableColumn::new("list", "Audience", Fixed(74.0)),
-        TableColumn::new("number", "From", Fixed(52.0)),
-        TableColumn::new("state", "Status", Fixed(90.0)),
-        number("sent", "Sent", 48.0),
-        number("delivered", "Delivered", 62.0),
+    let figures = [
         number("read", "Read", 44.0),
         number("replied", "Replied", 52.0),
         number("failed", "Failed", 44.0),
         number("goes_out_at", "Date", 88.0),
-    ]
+    ];
+    let all = matches!(tab, CampaignTab::All | CampaignTab::Sent);
+    let (name, list, from) = if all {
+        (1.05, 74.0, 52.0)
+    } else {
+        (1.1, 110.0, 90.0)
+    };
+    let mut columns = vec![
+        TableColumn::new("name", "Campaign", Share(name)),
+        TableColumn::new("template", "Template", Share(1.0)),
+        TableColumn::new("list", "Audience", Fixed(list)),
+        TableColumn::new("number", "From", Fixed(from)),
+    ];
+    if all {
+        columns.extend([
+            TableColumn::new("state", "Status", Fixed(90.0)),
+            number("sent", "Sent", 48.0),
+            number("delivered", "Delivered", 62.0),
+        ]);
+        columns.extend(figures);
+        return columns;
+    }
+    columns.push(number("people", "People", 70.0));
+    if tab == CampaignTab::Scheduled {
+        // The next one to go out comes first.
+        let sends = TableColumn::new("goes_out_at", "Sends on", Fixed(172.0));
+        columns.push(sends.at_right());
+    }
+    columns
 }
 
 /// How a campaign stands, as a mark.
@@ -50,7 +71,7 @@ impl CampaignList {
         let Some(line) = self.rows.get(row) else {
             return Vec::new();
         };
-        let columns = columns();
+        let columns = columns(self.tab);
         let cells = columns
             .iter()
             .map(|column| self.cell(&column.key, line, cx));
@@ -84,6 +105,7 @@ impl CampaignList {
                 .child(line.audience.clone().unwrap_or_default()),
             "number" => div().truncate().child(line.number.clone()),
             "state" => div().flex().child(state_mark(line.state)),
+            "people" => div().child(count(line.people)),
             "sent" => div().child(figure(line.sent)),
             "delivered" => div().child(figure(line.delivered)),
             "read" => div().child(figure(line.read)),
@@ -92,8 +114,13 @@ impl CampaignList {
                 .when(line.failed > 0, |this| this.text_color(colors.bad))
                 .child(figure(line.failed)),
             _ => {
-                let at = line.at.map(|at| When::at(at).date());
-                div().text_color(colors.soft).child(at.unwrap_or_default())
+                let at = line.at.map(When::at);
+                if self.tab == CampaignTab::Scheduled {
+                    return div().child(at.map(When::date_and_time).unwrap_or_default());
+                }
+                div()
+                    .text_color(colors.soft)
+                    .child(at.map(When::date).unwrap_or_default())
             }
         }
     }

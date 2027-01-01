@@ -7,7 +7,7 @@ mod reading;
 mod rows;
 mod stopped;
 
-use blank_protocol::whatsapp::{Part, WhatsAppNews};
+use blank_protocol::whatsapp::{CampaignTab, Part, WhatsAppNews};
 use blank_ui::icons;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription,
@@ -75,6 +75,13 @@ impl PlaceView for CampaignsView {
                 .disabled(self.stopped_until.is_some())
                 .into_any_element(),
         ]
+    }
+
+    /// The tab of the title row shows every campaign again.
+    fn go(&mut self, _place: &Place, cx: &mut Context<Self>) {
+        if let Some(list) = &self.list {
+            list.update(cx, |list, cx| list.show_tab(CampaignTab::All, cx));
+        }
     }
 
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
