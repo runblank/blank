@@ -325,29 +325,38 @@ impl<'a> Meta<'a> {
 
     /// Hands over what is in a flow, by Meta's id of it, and gives what Meta says about it.
     pub(super) async fn put_in_flow(&self, id: &str, inside: &Value) -> Result<Value, MetaError> {
-        let edge = format!("blank-{:032x}", rand::random::<u128>());
-        let part = |about: &str, holds: &str| {
-            format!("--{edge}\r\nContent-Disposition: form-data; {about}\r\n\r\n{holds}\r\n")
-        };
-        let whole = [
-            part("name=\"name\"", "flow.json"),
-            part("name=\"asset_type\"", "FLOW_JSON"),
-            part(
+        let parts = [
+            ("name=\"name\"", b"flow.json".to_vec()),
+            ("name=\"asset_type\"", b"FLOW_JSON".to_vec()),
+            (
                 "name=\"file\"; filename=\"flow.json\"\r\nContent-Type: application/json",
-                &inside.to_string(),
+                inside.to_string().into_bytes(),
             ),
-            format!("--{edge}--\r\n"),
         ];
+        self.form(&format!("{id}/assets"), &parts).await
+    }
+
+    /// Sends a form with files in it, each part with what it says about itself.
+    async fn form(&self, path: &str, parts: &[(&str, Vec<u8>)]) -> Result<Value, MetaError> {
+        let edge = format!("blank-{:032x}", rand::random::<u128>());
+        let mut whole = Vec::new();
+        for (about, holds) in parts {
+            let head = format!("--{edge}\r\nContent-Disposition: form-data; {about}\r\n\r\n");
+            whole.extend_from_slice(head.as_bytes());
+            whole.extend_from_slice(holds);
+            whole.extend_from_slice(b"\r\n");
+        }
+        whole.extend_from_slice(format!("--{edge}--\r\n").as_bytes());
         let asked = self
             .http
-            .post(self.url(&format!("{id}/assets"))?)
+            .post(self.url(path)?)
             .bearer_auth(&self.key.token)
             .timeout(FILE_TIME_LIMIT)
             .header(
                 header::CONTENT_TYPE,
                 format!("multipart/form-data; boundary={edge}"),
             )
-            .body(whole.concat());
+            .body(whole);
         self.answer(asked).await
     }
 
