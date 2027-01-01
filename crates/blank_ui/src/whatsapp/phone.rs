@@ -1,0 +1,172 @@
+use blank_theme::ActiveTheme;
+use gpui::{
+    App, BoxShadow, Div, FontWeight, Hsla, IntoElement, RenderOnce, SharedString, Window,
+    container_query, div, prelude::*, px,
+};
+
+use super::{
+    colors,
+    zoom::{PHONE_HEIGHT, Zoom},
+};
+
+/// The width of the phone at its full size.
+const PHONE_WIDTH: f32 = 268.0;
+
+/// The thickness of the phone around its screen.
+const EDGE: f32 = 7.0;
+
+/// The height of the chat, from the head down to the bottom of the screen.
+const CHAT_HEIGHT: f32 = 414.0;
+
+/// A customer's phone with the chat of a business open in it. It fills the room it is given:
+/// it stands in the middle at the top, at its full size or as much smaller as the height
+/// asks for.
+#[derive(IntoElement)]
+pub struct Phone {
+    name: SharedString,
+}
+
+impl Phone {
+    /// The chat of the business `name`.
+    pub fn new(name: impl Into<SharedString>) -> Self {
+        Self { name: name.into() }
+    }
+
+    /// The phone at one size.
+    fn frame(self, zoom: Zoom, shade: Hsla) -> Div {
+        div()
+            .relative()
+            .flex_none()
+            .w(zoom.px(PHONE_WIDTH))
+            .h(zoom.px(PHONE_HEIGHT))
+            .child(
+                div()
+                    .absolute()
+                    .inset(zoom.px(-1.0))
+                    .rounded(zoom.px(39.0))
+                    .bg(colors::frame_line())
+                    .shadow(vec![
+                        BoxShadow::new(px(0.0), zoom.px(10.0), shade).blur_radius(zoom.px(28.0)),
+                    ]),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(zoom.px(38.0))
+                    .bg(colors::frame()),
+            )
+            .text_color(colors::ink())
+            .text_size(zoom.px(13.0))
+            .line_height(zoom.px(18.0))
+            .child(
+                div()
+                    .absolute()
+                    .inset(zoom.px(EDGE))
+                    .flex()
+                    .flex_col()
+                    .child(status_bar(zoom))
+                    .child(self.head(zoom))
+                    .child(chat(zoom)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(zoom.px(38.0))
+                    .border(zoom.px(EDGE))
+                    .border_color(colors::frame()),
+            )
+    }
+
+    /// The head of the chat with the business in it.
+    fn head(&self, zoom: Zoom) -> Div {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(zoom.px(7.0))
+            .h(zoom.px(46.0))
+            .pl(zoom.px(5.0))
+            .pr(zoom.px(10.0))
+            .bg(colors::paper())
+            .border_b(zoom.px(1.0))
+            .border_color(colors::line())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(zoom.px(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.name.clone()),
+            )
+    }
+}
+
+impl RenderOnce for Phone {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shade = cx.theme().colors.shade;
+        container_query(move |room, _window, _cx| {
+            div()
+                .size_full()
+                .flex()
+                .justify_center()
+                .items_start()
+                .child(self.frame(Zoom::to_fit(room.height), shade))
+        })
+    }
+}
+
+/// The time and the battery at the top of the screen, beside the camera.
+fn status_bar(zoom: Zoom) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(zoom.px(26.0))
+        .pt(zoom.px(3.0))
+        .px(zoom.px(20.0))
+        .rounded_t(zoom.px(31.0))
+        .bg(colors::paper())
+        .text_size(zoom.px(11.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child("11:59")
+        .child(
+            div()
+                .w(zoom.px(19.0))
+                .h(zoom.px(9.0))
+                .p(zoom.px(1.0))
+                .border(zoom.px(1.0))
+                .border_color(colors::battery())
+                .rounded(zoom.px(3.0))
+                .child(
+                    div()
+                        .w(zoom.px(11.4))
+                        .h_full()
+                        .rounded(zoom.px(1.0))
+                        .bg(colors::ink()),
+                ),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(zoom.px(8.0))
+                .left(zoom.px(98.0))
+                .w(zoom.px(58.0))
+                .h(zoom.px(15.0))
+                .rounded(zoom.px(9.0))
+                .bg(colors::frame()),
+        )
+}
+
+/// The chat on its ground.
+fn chat(zoom: Zoom) -> Div {
+    div()
+        .flex_none()
+        .h(zoom.px(CHAT_HEIGHT))
+        .rounded_b(zoom.px(31.0))
+        .bg(colors::wallpaper())
+}

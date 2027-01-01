@@ -41,6 +41,7 @@ pub mod progress_bar;
 pub mod ring_chart;
 pub mod share_chart;
 pub mod tooltip;
+pub mod whatsapp;
 
 pub use back_link::BackLink;
 pub use button::{Button, ButtonVariant};
