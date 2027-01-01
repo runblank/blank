@@ -13,6 +13,7 @@ use super::{
     colors,
     flow::{flow_screen, response_sent},
     touched::Touched,
+    writing::writing_box,
     zoom::{PHONE_HEIGHT, Zoom},
 };
 use crate::icons;
@@ -41,6 +42,7 @@ pub struct Phone {
     words: Option<Words>,
     pictures: Option<Pictures>,
     catalog: Rc<[Product]>,
+    typed: SharedString,
     flow: Option<Rc<Flow>>,
     /// The open screen of the flow and who is told to change it, when the phone doesn't
     /// decide itself.
@@ -62,6 +64,7 @@ impl Phone {
             words: None,
             pictures: None,
             catalog: Rc::new([]),
+            typed: SharedString::default(),
             flow: None,
             screen: None,
         }
@@ -91,6 +94,12 @@ impl Phone {
     /// The first products of the catalog, for a message that opens it.
     pub fn catalog(mut self, products: impl Into<Rc<[Product]>>) -> Self {
         self.catalog = products.into();
+        self
+    }
+
+    /// Words that already stand in the box for writing.
+    pub fn typed(mut self, words: impl Into<SharedString>) -> Self {
+        self.typed = words.into();
         self
     }
 
@@ -249,7 +258,7 @@ impl Phone {
                     .pb(zoom.px(58.0))
                     .children(said),
             )
-            .child(writing_box(zoom))
+            .child(writing_box(&self.typed, zoom))
     }
 }
 
@@ -321,46 +330,6 @@ fn status_bar(zoom: Zoom) -> Div {
                 .h(zoom.px(15.0))
                 .rounded(zoom.px(9.0))
                 .bg(colors::frame()),
-        )
-}
-
-/// The box for writing and the round button that records.
-fn writing_box(zoom: Zoom) -> Div {
-    div()
-        .absolute()
-        .left(zoom.px(7.0))
-        .right(zoom.px(7.0))
-        .bottom(zoom.px(12.0))
-        .flex()
-        .items_center()
-        .gap(zoom.px(6.0))
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .gap(zoom.px(8.0))
-                .h(zoom.px(36.0))
-                .px(zoom.px(11.0))
-                .rounded(zoom.px(18.0))
-                .bg(colors::paper())
-                .text_size(zoom.px(13.5))
-                .text_color(colors::hint())
-                .child(icon(icons::SMILE, 17.0, colors::icon(), zoom))
-                .child(div().flex_1().child("Message"))
-                .child(icon(icons::PAPERCLIP, 17.0, colors::icon(), zoom))
-                .child(icon(icons::CAMERA, 17.0, colors::icon(), zoom)),
-        )
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(zoom.px(36.0))
-                .rounded_full()
-                .bg(colors::green())
-                .child(icon(icons::MIC, 17.0, colors::paper(), zoom)),
         )
 }
 

@@ -21,6 +21,7 @@ mod sheet;
 mod shop;
 mod template;
 mod touched;
+mod writing;
 mod zoom;
 
 pub use brush::Words;
