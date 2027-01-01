@@ -145,6 +145,11 @@ impl WhatsAppView {
             .is_some_and(|standing| standing.numbers.is_empty())
     }
 
+    /// Whether the server said that a number is connected.
+    fn has_number(&self) -> bool {
+        self.standing.is_some() && !self.has_no_number()
+    }
+
     /// Shows how to connect a number in place of the tabs when there is none.
     fn meet_standing(&mut self, cx: &mut Context<Self>) {
         if self.has_no_number() && self.tab.is_some() {
@@ -175,6 +180,11 @@ impl WhatsAppView {
     /// Shows WhatsApp as it was left, on its chats the first time.
     pub fn show(&mut self, cx: &mut Context<Self>) {
         self.leave_settings(cx);
+        // A number may have been connected somewhere else since the person left.
+        let connecting = |open: &Opened| matches!(open.place, Place::Connect { again: None });
+        if self.tab.is_none() && self.has_number() && self.trail.iter().all(connecting) {
+            self.trail.clear();
+        }
         if self.tab.is_none() && self.trail.is_empty() {
             self.open(Tab::Chats.place(), cx);
             return;
