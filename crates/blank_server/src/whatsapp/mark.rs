@@ -4,13 +4,17 @@
 //! checked, write as the person, ask Meta, and say which parts changed.
 
 use blank_db::{WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppNumber};
-use blank_whatsapp::{MarkAction, MarkMessage, Refusal, rules::groups::MOST_PINNED};
+use blank_protocol::whatsapp::Part;
+use blank_whatsapp::{
+    Done, MarkAction, MarkMessage, Refusal, refusals::chats::too_old_to_react,
+    rules::groups::MOST_PINNED,
+};
 use serde_json::{Value, json};
 
 use super::{
-    functions::{Work, broke},
+    functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
     meta::MetaError,
-    send,
+    news, send,
 };
 use crate::shared::unix_secs;
 
@@ -53,8 +57,73 @@ fn mark_of(with: &MarkMessage) -> Result<Mark, Refusal> {
     })
 }
 
+pub(super) async fn mark_message(
+    work: &Work,
+    with: MarkMessage,
+    step: Step,
+) -> Answer<MarkMessage> {
+    let mark = mark_of(&with).map_err(|wrong| vec![wrong])?;
+    let about = About::read(work, &with.message).await?;
+    let warned = nothing_stops(check(&about, &mark))?;
+    if step == Step::Check {
+        return Ok((Came::Would(json!(with)), warned));
+    }
+
+    // It is written first, so that Postgres says no before the customer sees anything.
+    let (person, said) = (work.name().await, said(&about.message, &mark));
+    let before = about.message.clone();
+    if !about
+        .change(work, WhatsAppBy::Person, move |row| put(row, &mark, person))
+        .await?
+    {
+        return Err(not_allowed());
+    }
+    if let Err(no) = about.tell_meta(work, said).await {
+        let back = move |row: &mut WhatsAppMessage| put_back(row, before);
+        about.change(work, WhatsAppBy::Blank, back).await?;
+        return Err(vec![no.refusal()]);
+    }
+    about.unpin_the_oldest(work).await?;
+    let parts = [Part::Messages, Part::Chats];
+    news::changed(&work.shared, &parts, Some(&about.message.chat));
+    Ok((Came::Done(Done {}), warned))
+}
+
+/// Everything that is wrong with marking a message like this.
+fn check(About { message, chat, .. }: &About, mark: &Mark) -> Vec<Refusal> {
+    let mut wrong = Vec::new();
+    if message.meta_id.is_none() || message.deleted_at.is_some() {
+        wrong.push(no_message(&message.id));
+    }
+    match mark {
+        Mark::React(_) | Mark::TakeOff if message.at < unix_secs() as i64 - OLDEST => {
+            wrong.push(too_old_to_react());
+        }
+        Mark::Pin(_) | Mark::Unpin if !chat.is_group => {
+            wrong.push(Refusal::new("Only a message in a group can be pinned."));
+        }
+        _ => {}
+    }
+    wrong
+}
+
 fn no_message(id: &str) -> Refusal {
     Refusal::new(format!("There is no message {id}."))
+}
+
+/// What Meta is told: the kind of the message and what it holds. A reaction without an
+/// emoji takes off the one that is there.
+fn said(message: &WhatsAppMessage, mark: &Mark) -> (&'static str, Value) {
+    let id = &message.meta_id;
+    match mark {
+        Mark::React(emoji) => ("reaction", json!({ "message_id": id, "emoji": emoji })),
+        Mark::TakeOff => ("reaction", json!({ "message_id": id, "emoji": "" })),
+        Mark::Pin(days) => {
+            let pin = json!({ "type": "pin", "message_id": id, "expiration_days": days });
+            ("pin", pin)
+        }
+        Mark::Unpin => ("pin", json!({ "type": "unpin", "message_id": id })),
+    }
 }
 
 /// Marks a message. There is at most one reaction of the team.
@@ -77,6 +146,18 @@ fn put(row: &mut WhatsAppMessage, mark: &Mark, by: Option<String>) {
 
 fn of_customer(reaction: &Value) -> bool {
     reaction["from_customer"] == true
+}
+
+/// Makes the marks of the team what they were. What a customer did meanwhile stays.
+fn put_back(row: &mut WhatsAppMessage, before: WhatsAppMessage) {
+    row.reactions.retain(of_customer);
+    let ours = before
+        .reactions
+        .0
+        .into_iter()
+        .filter(|kept| !of_customer(kept));
+    row.reactions.extend(ours);
+    (row.pinned_at, row.pinned_until) = (before.pinned_at, before.pinned_until);
 }
 
 /// The message, and where it is.
