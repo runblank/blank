@@ -3,7 +3,7 @@
 use blank_whatsapp::{Money, SentTemplate};
 use serde::{Deserialize, Serialize};
 
-use super::{ListOf, Listed, Reason, TemplateOf, WhyNot};
+use super::{AudienceOf, ListOf, Listed, Reason, TemplateOf, WhyNot};
 
 /// Asks for a part of the list of campaigns.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +68,9 @@ pub enum CampaignState {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Campaign {
     pub line: CampaignLine,
+    /// Who it is for and what it says, as it was saved. Missing when its list isn't there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<Box<AudienceOf>>,
     /// Since when it stands like this.
     pub state_at: i64,
     /// Why it is stopped, slow or rejected: Meta's own name for it.

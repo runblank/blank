@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{chats, cost, failed, find, listed, whole};
+use crate::{shared::Shared, whatsapp::campaigns};
 
 /// A part of the list of campaigns.
 pub(in crate::whatsapp) async fn list(
@@ -78,6 +79,7 @@ fn state(state: &str) -> CampaignState {
 
 /// One campaign by its name, when it is there.
 pub(in crate::whatsapp) async fn one(
+    shared: &Shared,
     db: &Database,
     name: String,
 ) -> Result<Option<Campaign>, Failure> {
@@ -91,11 +93,18 @@ pub(in crate::whatsapp) async fn one(
         // Whoever Meta holds may still get it.
         .filter(|(state, _, _)| state == "failed")
         .map(|(_, reason, count)| (why_not(reason.as_deref()), whole(count)));
+    let mut message = first_message(db, &name).await?;
+    if message.is_none() && matches!(campaign.state.as_str(), "draft" | "scheduled") {
+        let first = campaigns::first_message(shared, db, &campaign).await;
+        message = first.map_err(failed)?;
+    }
+    let audience = campaigns::saved(db, &campaign).await.map_err(failed)?;
     let read = |object: &blank_db::StoredObject| Value::Object(object.0.clone());
     Ok(Some(Campaign {
         line: line(&campaign),
         state_at: campaign.state_at,
-        message: first_message(db, &name).await?.map(Box::new),
+        audience: audience.map(Box::new),
+        message: message.map(Box::new),
         tapped: whole(campaign.tapped),
         cost: campaign
             .currency

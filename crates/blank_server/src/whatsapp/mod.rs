@@ -288,7 +288,7 @@ pub(crate) async fn answer(
         }
         call::WhatsAppCampaign::NAME => {
             reply::<call::WhatsAppCampaign, _>(params, |asked| {
-                reading::campaigns::one(db, asked.name)
+                reading::campaigns::one(shared, db, asked.name)
             })
             .await
         }
