@@ -4,7 +4,6 @@ use std::{sync::Arc, time::Duration};
 
 use blank_db::{Database, WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::Content;
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
@@ -15,11 +14,14 @@ use super::{
 };
 use crate::shared::{Shared, unix_secs};
 
-#[allow(dead_code)]
 mod ask;
 mod why;
 
+use ask::Going;
 pub(super) use why::{Why, why};
+
+/// How long Meta may take to get a new template ready for offers, in seconds.
+const TEMPLATE_READY: i64 = 15 * 60;
 
 /// Sends one message that stands in the table as `sending`.
 pub(super) async fn send(shared: &Arc<Shared>, message: &str) -> Went {
@@ -56,25 +58,29 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
     let (Some(chat), Some(number)) = (chat, number) else {
         return Ok(Went::Over);
     };
-    let said = match body(&message, answered.as_ref(), &chat) {
-        Some(body) => post(shared, &number, &body).await,
-        None => Err(MetaError::NotReached),
+    let going = Going {
+        message,
+        answered,
+        chat,
+        number,
     };
+    let said = going.hand_in(shared, &db).await;
     if let Err(MetaError::No(no)) = &said
-        && let Some(later) = later(no)
+        && let Some(later) = later(no, going.message.at)
     {
         return Ok(later);
     }
     let now = unix_secs() as i64;
     let why = match &said {
-        Err(MetaError::No(no)) => Some(why(&db, &message, no.number, now).await),
+        Err(MetaError::No(no)) => Some(why(&db, &going.message, no.number, now).await),
         _ => None,
     };
     let kept = db.change_whatsapp_row::<WhatsAppMessage>(by, &[id], move |row| {
         keep(row, said, why, now);
     });
     kept.await?;
-    news::changed(shared, &[Part::Messages, Part::Chats], Some(&chat.id));
+    let parts = [Part::Messages, Part::Chats];
+    news::changed(shared, &parts, Some(&going.chat.id));
     Ok(Went::Over)
 }
 
@@ -119,29 +125,9 @@ pub(super) fn to(chat: &WhatsAppChat) -> Option<Map<String, Value>> {
     Some(body)
 }
 
-/// What Meta is asked with to send this message.
-fn body(
-    message: &WhatsAppMessage,
-    answered: Option<&WhatsAppMessage>,
-    chat: &WhatsAppChat,
-) -> Option<Value> {
-    let mut body = to(chat)?;
-    let content = serde_json::to_value(&message.content).ok()?;
-    match serde_json::from_value(content).ok()? {
-        Content::Text { text } => {
-            body.insert("type".into(), "text".into());
-            body.insert("text".into(), json!({ "body": text, "preview_url": true }));
-        }
-        _ => return None,
-    }
-    if let Some(id) = answered.and_then(|answered| answered.meta_id.as_ref()) {
-        body.insert("context".into(), json!({ "message_id": id }));
-    }
-    Some(body.into())
-}
-
-/// How long to wait when Meta only wants fewer messages.
-fn later(no: &MetaNo) -> Option<Went> {
+/// How long to wait when Meta only wants fewer messages, or isn't ready yet. `at` is when
+/// somebody sent it.
+fn later(no: &MetaNo, at: i64) -> Option<Went> {
     let (seconds, whole_number) = match no.number {
         // Too many from this number in a second.
         130429 => (1, true),
@@ -149,6 +135,8 @@ fn later(no: &MetaNo) -> Option<Went> {
         131056 => (6, false),
         // Too many of everything from the account.
         4 | 80007 => (60, true),
+        // Offers go out a few minutes after Meta approved their template.
+        134_101 if unix_secs() as i64 - at < TEMPLATE_READY => (60, false),
         _ => return None,
     };
     Some(Went::Later {

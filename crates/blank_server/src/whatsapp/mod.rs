@@ -39,7 +39,6 @@ mod service;
 mod set_up;
 #[allow(dead_code)]
 mod templates;
-#[allow(dead_code)]
 mod uploads;
 #[allow(dead_code)]
 mod voice;
