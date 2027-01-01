@@ -1,5 +1,7 @@
 //! Every place of WhatsApp: its tabs, full pages, side panels, dialogs and Settings pages.
 
+use gpui::SharedString;
+
 /// One tab of the title row, in the order the row shows them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
@@ -456,5 +458,92 @@ impl Place {
                 | Self::BlueTick { .. }
                 | Self::Username { .. }
         ) || self.kind() == Kind::Settings
+    }
+}
+
+impl Place {
+    /// The name at the top of the place. A name that has to be read first comes from the
+    /// place's own view.
+    pub fn title(&self) -> SharedString {
+        let form = |old: bool, edit: &'static str, new: &'static str| {
+            SharedString::from(if old { edit } else { new })
+        };
+        match self {
+            Self::Template { template } | Self::TemplateResults { template } => {
+                template.name.clone().into()
+            }
+            Self::ReadyTemplate { name }
+            | Self::UseReady { name }
+            | Self::TemplateGroup { name }
+            | Self::Flow { flow: name }
+            | Self::Campaign { campaign: name }
+            | Self::Missed { campaign: name, .. }
+            | Self::Link { name }
+            | Self::Greeting { name }
+            | Self::SignUpLink { name } => name.clone().into(),
+            Self::Product { .. } | Self::GroupInfo { .. } => SharedString::default(),
+            Self::Connect { .. } => "Connect WhatsApp".into(),
+            Self::MoveNumber { number } => format!("Use {number} only in Blank").into(),
+            Self::TemplateForm { start } => form(
+                matches!(start, TemplateStart::Edit(_)),
+                "Edit template",
+                "Create template",
+            ),
+            Self::TemplateLibrary => "Template library".into(),
+            Self::TemplateGroups => "Template groups".into(),
+            Self::TemplateGroupForm { group } | Self::GroupForm { group } => {
+                form(group.is_some(), "Edit group", "New group")
+            }
+            Self::CompareTemplates { .. } => "Compare templates".into(),
+            Self::CampaignForm { start } => form(
+                matches!(start, CampaignStart::Edit(_)),
+                "Edit campaign",
+                "New campaign",
+            ),
+            Self::Offers => "Offers".into(),
+            Self::SignUpForm { link } => {
+                form(link.is_some(), "Edit sign-up link", "Create sign-up link")
+            }
+            Self::LinkForm { link } => form(link.is_some(), "Edit link", "Create link"),
+            Self::GreetingForm { greeting } => {
+                form(greeting.is_some(), "Edit ad greeting", "Create ad greeting")
+            }
+            Self::FlowForm { flow } => form(flow.is_some(), "Edit flow", "Create flow"),
+            Self::CatalogSetup => "Catalog".into(),
+            Self::BusinessDetails => "Business details".into(),
+            Self::Profile { number } => format!("Business profile of {number}").into(),
+            Self::NewChats { number } => format!("New chats with {number}").into(),
+            Self::Blocked { number } => format!("Blocked on {number}").into(),
+            Self::BlueTick { number } => format!("Blue tick for {number}").into(),
+            Self::Username { number } => format!("Username of {number}").into(),
+            Self::NewChat => "New chat".into(),
+            Self::ChooseTemplate { .. } => "Choose a template".into(),
+            Self::Say { what, .. } => what.name().into(),
+            Self::Show { what, .. } => what.name().into(),
+            Self::SendFlow { .. } => "Send a flow".into(),
+            Self::AskToCall { .. } | Self::SendGroupLink { .. } => SharedString::default(),
+            Self::AskForPayment { .. } => "Ask for a payment".into(),
+            Self::UpdateOrder { .. } => "Update the order".into(),
+            Self::Audience => "Choose an audience".into(),
+            Self::HighestPrice { .. } | Self::PriceAgreement => "Highest price".into(),
+            Self::AddPayments => "Add a way to take payments".into(),
+            Self::Numbers => "WhatsApp".into(),
+            Self::CallSettings { number } => format!("Calls to {number}").into(),
+            Self::PhoneSystem { number } => format!("Phone system of {number}").into(),
+            Self::AccountAtMeta => "Account at Meta".into(),
+            Self::PinAndStorage { number } => format!("PIN and storage of {number}").into(),
+            Self::Payments => "Payments".into(),
+            Self::Chats { .. }
+            | Self::Calls
+            | Self::Templates
+            | Self::Flows
+            | Self::Campaigns
+            | Self::Links { .. }
+            | Self::Catalog
+            | Self::Insights { .. } => match self.kind() {
+                Kind::Tab(tab) => tab.name().into(),
+                _ => SharedString::default(),
+            },
+        }
     }
 }
