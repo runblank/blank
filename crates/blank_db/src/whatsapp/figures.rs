@@ -54,6 +54,16 @@ pub struct WhatsAppFigures {
     pub here: Vec<WhatsAppFigure>,
 }
 
+/// The first day there is anything of, all countries that Meta named, and whether it says what
+/// it charges.
+#[derive(Clone, Debug, Default)]
+pub struct WhatsAppFiguresKept {
+    pub first_day: Option<String>,
+    pub countries: Vec<String>,
+    /// Meta didn't say what it charged the last time it charged something.
+    pub untold: bool,
+}
+
 /// One of them as Postgres gives it.
 type Row = (String, String, String, String, i64, i64, i64);
 
@@ -198,6 +208,38 @@ impl Database {
         self.run(async move {
             read(&db, WhatsAppBy::Person, async |conn| {
                 add_up(conn, &of).await
+            })
+            .await
+        })
+    }
+
+    /// From when there are figures, and for which countries.
+    pub fn whatsapp_figures_kept(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<WhatsAppFiguresKept>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                let kept = sqlx::query_as(
+                    "WITH kept AS (SELECT day, country FROM whatsapp.message_days
+                                   UNION SELECT day, country FROM whatsapp.costs
+                                   UNION SELECT day, country FROM whatsapp.call_days)
+                     SELECT least((SELECT min(day) FROM kept),
+                                  (SELECT min(connected_at)::date FROM whatsapp.numbers))::text
+                                AS first_day,
+                            ARRAY(SELECT DISTINCT country FROM kept WHERE country <> '')
+                                AS countries,
+                            coalesce((SELECT currency IS NULL FROM whatsapp.costs
+                                       WHERE NOT free ORDER BY day DESC LIMIT 1), false) AS untold",
+                );
+                let kept = kept.fetch_one(conn).await;
+                let (first_day, countries, untold) =
+                    kept.context("read from when there are figures")?;
+                Ok(WhatsAppFiguresKept {
+                    first_day,
+                    countries,
+                    untold,
+                })
             })
             .await
         })

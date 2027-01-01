@@ -74,7 +74,7 @@ pub use days::{
     WhatsAppCallDay, WhatsAppCostDay, WhatsAppCounted, WhatsAppDays, WhatsAppMessageDay,
 };
 pub use events::WhatsAppEvent;
-pub use figures::{WhatsAppFigure, WhatsAppFigures, WhatsAppFiguresOf};
+pub use figures::{WhatsAppFigure, WhatsAppFigures, WhatsAppFiguresKept, WhatsAppFiguresOf};
 pub use files::{WhatsAppFile, WhatsAppFileOf};
 pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
 pub use first::WhatsAppFirst;
