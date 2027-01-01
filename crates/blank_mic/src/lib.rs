@@ -291,7 +291,7 @@ where
 
 /// Asks for the device's sound in pieces of 20 ms on Linux, where a sound server otherwise
 /// gathers up to a second of it. Elsewhere the computer's own pieces are short.
-fn quickly(config: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
+pub fn quickly(config: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
     let mut asked = config.config();
     if cfg!(target_os = "linux")
         && let cpal::SupportedBufferSize::Range { min, max } = *config.buffer_size()
@@ -304,7 +304,7 @@ fn quickly(config: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
 
 /// Whether the stream is over after `error`. A short gap in the sound, or a stream that
 /// moved to another device by itself, goes on.
-fn ends_stream(error: &cpal::Error) -> bool {
+pub fn ends_stream(error: &cpal::Error) -> bool {
     use cpal::ErrorKind;
     !matches!(
         error.kind(),

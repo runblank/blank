@@ -784,6 +784,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "blank_call"
+version = "0.3.0-beta.1"
+dependencies = [
+ "blank_mic",
+ "cpal",
+ "tracing",
+]
+
+[[package]]
 name = "blank_client"
 version = "0.3.0-beta.1"
 dependencies = [
