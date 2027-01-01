@@ -103,6 +103,7 @@ macro_rules! functions {
 }
 
 functions! {
+    blank_whatsapp::AskForPayment => super::send::ask_for_payment,
     blank_whatsapp::AskToCall => super::send::ask_to_call,
     blank_whatsapp::AskBlueTick => super::account::blue_tick::ask_blue_tick,
     blank_whatsapp::AskPerson => super::ask_person::ask_person,

@@ -10,6 +10,9 @@ use blank_whatsapp::{
 use super::{message::IN_A_GROUP, whom::Whom};
 use crate::whatsapp::functions::{Work, broke};
 
+/// Meta takes payments in no other currency.
+pub(super) const RUPEES: &str = "INR";
+
 /// Meta takes payments only between Indian numbers, and only in the chat of one person.
 pub(super) fn cant_pay(whom: &Whom) -> Option<Refusal> {
     if whom.chat.is_group {

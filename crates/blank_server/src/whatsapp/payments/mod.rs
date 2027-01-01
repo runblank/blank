@@ -17,6 +17,6 @@ mod stands;
 pub(super) use refunds::{RefundStands, Refunds};
 
 /// A payment or the step of an order is different now.
-fn changed(shared: &Arc<Shared>, chat: &str) {
+pub(super) fn changed(shared: &Arc<Shared>, chat: &str) {
     news::changed(shared, &[Part::Payments, Part::Messages], Some(chat));
 }

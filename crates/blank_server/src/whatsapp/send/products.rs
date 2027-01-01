@@ -32,7 +32,11 @@ pub(in crate::whatsapp) async fn in_catalog(
     Ok(rows.map(|row| (row.code.clone(), product(row))).collect())
 }
 
-async fn rows(db: &Database, codes: Vec<String>) -> anyhow::Result<Vec<WhatsAppProduct>> {
+/// The rows of these products.
+pub(super) async fn rows(
+    db: &Database,
+    codes: Vec<String>,
+) -> anyhow::Result<Vec<WhatsAppProduct>> {
     if codes.is_empty() {
         return Ok(Vec::new());
     }
@@ -170,16 +174,23 @@ fn can_be_bought(row: &WhatsAppProduct) -> bool {
 }
 
 fn product(row: WhatsAppProduct) -> Product {
+    let picture = picture(&row);
     let price = row.price.zip(row.currency);
     Product {
         price: price.map(|(amount, currency)| Money { amount, currency }),
-        picture: row.picture.map(|path| FileRef {
-            name: path.rsplit('/').next().unwrap_or_default().to_string(),
-            path: Some(path),
-            ..FileRef::default()
-        }),
+        picture,
         code: row.code,
         name: row.name,
         description: row.about,
     }
+}
+
+/// Where the picture of a product lies, when it has one.
+pub(super) fn picture(row: &WhatsAppProduct) -> Option<FileRef> {
+    let path = row.picture.clone()?;
+    Some(FileRef {
+        name: path.rsplit('/').next().unwrap_or_default().to_string(),
+        path: Some(path),
+        ..FileRef::default()
+    })
 }
