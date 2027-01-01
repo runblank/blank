@@ -1,7 +1,8 @@
 //! Choosing who gets a campaign.
 
 mod filters;
-pub mod people;
+mod lists;
+mod people;
 mod rows;
 mod ticks;
 
@@ -171,11 +172,19 @@ impl Render for Audience {
         let said = people.as_ref().and_then(|people| people.read(cx).summary());
         let nobody = said.as_ref().is_none_or(|(number, _)| *number == 0);
         let words = said.map(|(number, rest)| summary(number, rest, cx));
+        let nav = people.as_ref().map(|people| self.nav(people, cx));
         let frame = self.frame.clone();
         dialog
             .size(1040.0, 600.0)
             .lift(18.0)
-            .child(div().flex().flex_1().min_h_0().children(people))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(nav)
+                    .children(people),
+            )
             .footer(
                 div()
                     .flex_1()
