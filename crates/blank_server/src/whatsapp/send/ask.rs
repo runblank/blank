@@ -1,5 +1,7 @@
 //! What Meta is asked with to send a message, and at which address.
 
+use std::sync::Arc;
+
 use blank_db::{
     Database, WhatsAppAccount, WhatsAppBy, WhatsAppChat, WhatsAppFlow, WhatsAppGroup,
     WhatsAppMessage, WhatsAppNumber, WhatsAppPaymentAccount, WhatsAppTemplate,
@@ -9,8 +11,9 @@ use serde_json::{Map, Value, json};
 
 use super::{post_to, to};
 use crate::{
-    shared::Shared,
+    shared::{Shared, unix_secs},
     whatsapp::{
+        account::without_template,
         catalog::parts,
         meta::{Meta, MetaError, MetaNo},
         offers, templates,
@@ -29,6 +32,9 @@ const WRONG_WAY: [i64; 4] = [131_055, 131_061, 131_063, 134_100];
 /// Under this name an offer says whether Meta is told who read and tapped.
 const SHARES_TAPS: &str = "message_activity_sharing";
 
+/// Meta's number for a message that came too late to go without a template.
+const TOO_LATE: i64 = 131_047;
+
 /// Meta's numbers for a file that it doesn't know any more, among other things.
 const FILE_GONE: [i64; 3] = [100, 131_009, 131_053];
 
@@ -43,7 +49,11 @@ pub(super) struct Going {
 
 impl Going {
     /// Hands the message to Meta, its files first.
-    pub(super) async fn hand_in(&self, shared: &Shared, db: &Database) -> Result<Value, MetaError> {
+    pub(super) async fn hand_in(
+        &self,
+        shared: &Arc<Shared>,
+        db: &Database,
+    ) -> Result<Value, MetaError> {
         let content = Value::Object(self.message.content.0.clone());
         let content: Content =
             serde_json::from_value(content).map_err(|_| MetaError::NotReached)?;
@@ -64,7 +74,7 @@ impl Going {
     /// Hands it in once. Gives what Meta said, and the files that Meta had before.
     async fn once(
         &self,
-        shared: &Shared,
+        shared: &Arc<Shared>,
         db: &Database,
         content: &Content,
     ) -> Result<(Result<Value, MetaError>, Vec<String>), MetaError> {
@@ -97,7 +107,28 @@ impl Going {
             _ => {
                 let (kind, holds) = content.for_meta(&ids).ok_or(MetaError::NotReached)?;
                 put(&mut body, kind, holds);
-                post_to(shared, &self.number, MESSAGES, &body.into()).await
+                let now = unix_secs() as i64;
+                let freely = !self.chat.is_group
+                    && self.chat.can_write_until.is_none_or(|until| until <= now)
+                    && without_template::allowed(account.as_ref(), &self.number, now)
+                    && without_template::takes(content);
+                if freely {
+                    without_template::mark(&mut body);
+                }
+                let said = post_to(shared, &self.number, MESSAGES, &body.into()).await;
+                match (said, &self.number.account_id) {
+                    (Err(MetaError::No(no)), Some(account))
+                        if freely && without_template::is_over(&no) =>
+                    {
+                        without_template::over(shared, db, account).await;
+                        // Under the message it reads like any other that needs a template.
+                        Err(MetaError::No(MetaNo {
+                            number: TOO_LATE,
+                            ..no
+                        }))
+                    }
+                    (said, _) => said,
+                }
             }
         };
         Ok((said, files.from_before))

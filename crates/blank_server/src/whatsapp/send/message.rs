@@ -31,18 +31,19 @@ pub(in crate::whatsapp) async fn send_message(
         &(&with.text, &with.add, &with.content, &with.reply_to),
     );
     let mut found = stands.in_the_way(&whom);
-    found.extend(stands.only_a_template(&whom));
     found.extend(work.shared.whatsapp.sent.knows(work, mark));
     found.extend(wrong_answer(work, &whom, with.reply_to.as_deref()).await?);
     let business = stands.account.as_ref().map(|account| &*account.business);
     let drafts = match drafts(work, &with, business.unwrap_or(&whom.number.name)).await {
         Ok(drafts) => drafts,
         Err(wrong) => {
+            found.extend(stands.only_a_template(&whom, &[]));
             found.extend(wrong);
             return Err(found);
         }
     };
     let contents = drafts.iter().map(|draft| &draft.content);
+    found.extend(stands.only_a_template(&whom, &contents.clone().collect::<Vec<_>>()));
     found.extend(
         contents
             .clone()

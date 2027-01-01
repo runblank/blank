@@ -2,7 +2,7 @@
 
 use blank_db::{WhatsAppBy, WhatsAppChat, WhatsAppMessage};
 use blank_whatsapp::{
-    Refusal, SendAgain, Sent,
+    Content, Refusal, SendAgain, Sent,
     failures::NOT_DELIVERED,
     refusals::chats::{held_back, sent_already},
 };
@@ -33,7 +33,12 @@ pub(in crate::whatsapp) async fn send_again(
             let wrong = template::in_the_way(work, &stands, &whom, (name, language.as_deref()));
             found.extend(wrong.await?);
         }
-        (None, _) => found.extend(stands.only_a_template(&whom)),
+        (None, _) => {
+            let content: Option<Content> =
+                serde_json::from_value(row.content.0.clone().into()).ok();
+            let content: Vec<&Content> = content.iter().collect();
+            found.extend(stands.only_a_template(&whom, &content));
+        }
     }
     let warned = nothing_stops(found)?;
     if step == Step::Check {

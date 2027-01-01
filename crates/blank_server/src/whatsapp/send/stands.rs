@@ -5,7 +5,7 @@ use blank_db::{
     WhatsAppAccount, WhatsAppBy, WhatsAppChat, WhatsAppGroup, WhatsAppNumber, WhatsAppTemplate,
 };
 use blank_whatsapp::{
-    Clock, Refusal,
+    Clock, Content, Refusal,
     refusals::{business, chats, groups, templates},
 };
 
@@ -13,7 +13,7 @@ use super::whom::Whom;
 use crate::{
     shared::unix_secs,
     whatsapp::{
-        account,
+        account::{self, without_template},
         functions::{Work, broke},
     },
 };
@@ -168,9 +168,16 @@ impl Stands {
         self.ahead(chat.can_write_until).is_some()
     }
 
-    /// Why only a template gets through now.
-    pub(super) fn only_a_template(&self, whom: &Whom) -> Option<Refusal> {
-        if self.open(&whom.chat) {
+    /// Why only a template gets through now, and not these messages.
+    pub(super) fn only_a_template(&self, whom: &Whom, contents: &[&Content]) -> Option<Refusal> {
+        let freely = || {
+            whom.group.is_none()
+                && without_template::allowed(self.account.as_ref(), &whom.number, self.now)
+                && contents
+                    .iter()
+                    .all(|content| without_template::takes(content))
+        };
+        if self.open(&whom.chat) || freely() {
             return None;
         }
         Some(match &whom.group {

@@ -6,15 +6,27 @@ use std::sync::Arc;
 use anyhow::Context;
 use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppNumber, WhatsAppTemplate};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::WithoutTemplate;
+use blank_whatsapp::{Content, WithoutTemplate, refusals::ONE_DAY, rules::text::length};
+use serde_json::{Map, Value};
 
 use crate::{
-    shared::Shared,
-    whatsapp::{news, templates::copy},
+    shared::{Shared, unix_secs},
+    whatsapp::{meta::MetaNo, news, templates::copy},
 };
 
 /// Meta trusts accounts that can write to this many people a day.
 const TRUSTED_FROM: i32 = 100_000;
+
+/// The longest message Meta makes a template of.
+const LONGEST: usize = 1_024;
+
+/// Meta's numbers for a business that can't do it now: too many of its messages were offers.
+const OVER: [i64; 2] = [131_064, 139_200];
+
+/// Meta's number for something wrong in what it was asked, and its name for writing like this.
+/// Together they say that the account can't do it at all.
+const WRONG: i64 = 100;
+const NAME: &str = "Direct Send";
 
 /// Whether a number may do that now.
 pub(in crate::whatsapp) fn allowed(
@@ -27,6 +39,42 @@ pub(in crate::whatsapp) fn allowed(
         && account.is_some_and(|account| {
             over(account.without_template_stopped_until) && over(account.templates_stopped_until)
         })
+}
+
+/// Whether Meta takes this message like that. Everything else needs a template.
+pub(in crate::whatsapp) fn takes(content: &Content) -> bool {
+    match content {
+        Content::Text { text }
+        | Content::Buttons { text, .. }
+        | Content::Link { text, .. }
+        | Content::CallButton { text, .. } => length(text) <= LONGEST,
+        _ => false,
+    }
+}
+
+/// Makes a message one that goes out without a template. Meta shows no picture of a page then.
+pub(in crate::whatsapp) fn mark(body: &mut Map<String, Value>) {
+    body.insert("category".into(), "utility".into());
+    if let Some(text) = body.get_mut("text").and_then(Value::as_object_mut) {
+        text.remove("preview_url");
+    }
+}
+
+/// Whether Meta's no says that the business can't do that now.
+pub(in crate::whatsapp) fn is_over(no: &MetaNo) -> bool {
+    OVER.contains(&no.number) || no.number == WRONG && no.detail.contains(NAME)
+}
+
+/// Meta didn't take such a message, and its news of why may still be on the way.
+pub(in crate::whatsapp) async fn over(shared: &Arc<Shared>, db: &Database, account: &str) {
+    let now = unix_secs() as i64;
+    let said = WithoutTemplate::Stopped {
+        until: now + ONE_DAY,
+    };
+    if let Err(error) = heard(db, account, now, said).await {
+        tracing::warn!(reason = %format!("{error:#}"), "the end of writing freely was not kept");
+    }
+    news::changed(shared, &[Part::Chats], None);
 }
 
 /// Takes in what Meta says about it.
