@@ -61,6 +61,16 @@ impl Sheet {
         )
     }
 
+    /// A row of one line, with an icon before its words.
+    pub(super) fn line(self, drawing: Option<&[u8]>, words: &str) -> Self {
+        let zoom = self.brush.zoom;
+        self.part(line(
+            drawing.map(|drawing| icon(drawing, 16.0, colors::icon(), zoom)),
+            words,
+            zoom,
+        ))
+    }
+
     /// The green button at the end, which closes the sheet.
     pub(super) fn button(self, words: impl Into<SharedString>, above: f32) -> Self {
         let zoom = self.brush.zoom;

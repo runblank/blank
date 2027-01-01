@@ -1,4 +1,4 @@
-use blank_whatsapp::{AskedFor, ButtonKind, Content, Header};
+use blank_whatsapp::{AskedFor, ButtonKind, Content, Header, SentTemplate};
 use gpui::{AnyElement, App};
 
 use super::{
@@ -9,6 +9,7 @@ use super::{
     list::{address_sheet, list_sheet},
     permission::{permission, permission_sheet},
     place::{contact, place, place_words},
+    template::{template, template_sheet},
 };
 use crate::icons;
 
@@ -17,6 +18,12 @@ use crate::icons;
 pub enum Said {
     /// A message from the business.
     Message(Content),
+}
+
+impl From<SentTemplate> for Said {
+    fn from(sent: SentTemplate) -> Self {
+        Self::Message(Content::Template(Box::new(sent)))
+    }
 }
 
 impl From<Content> for Said {
@@ -45,6 +52,7 @@ impl Said {
                 ..
             } => address_sheet(brush),
             Content::CallPermission { .. } => permission_sheet(brush),
+            Content::Template(sent) => return template_sheet(sent, brush),
             _ => return None,
         })
     }
@@ -145,6 +153,7 @@ fn message(content: &Content, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
                 (!text.trim().is_empty()).then(|| bubble.text(&Formatted::new(text)).draw());
             return before.into_iter().chain([permission(brush, cx)]).collect();
         }
+        Content::Template(sent) => return template(sent, brush, cx),
         _ => return Vec::new(),
     };
     vec![bubble.draw()]
@@ -165,7 +174,7 @@ fn or_blank(words: &str) -> String {
 }
 
 /// What stands at the top of a message.
-fn top(bubble: Bubble, header: &Header, brush: &Brush) -> Bubble {
+pub(super) fn top(bubble: Bubble, header: &Header, brush: &Brush) -> Bubble {
     let (drawing, place) = match header {
         Header::None => return bubble,
         Header::Text { text } if text.is_empty() => return bubble.title("Header"),
