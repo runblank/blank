@@ -5,6 +5,7 @@
 mod file;
 mod flow;
 mod function;
+mod kinds;
 mod money;
 mod parts;
 mod refusal;
@@ -15,6 +16,10 @@ pub use flow::{
     AnswerKind, Answered, Flow, FlowAnswer, FlowAnswers, FlowPart, FlowPartKind, FlowScreen,
 };
 pub use function::{Function, Reach, Right};
+pub use kinds::{
+    Booking, ButtonKind, Carousel, CarouselCard, CodeApp, CodeApps, LimitedOffer, ProductCarousel,
+    TemplateKind,
+};
 pub use money::Money;
 pub use parts::{AskedFor, CallAnswer, Card, Contact, ListOption, ListSection, Location, Reaction};
 pub use refusal::{Fix, Refusal, stops};
