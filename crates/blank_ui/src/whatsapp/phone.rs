@@ -99,12 +99,16 @@ impl Phone {
         self
     }
 
-    /// Where the pictures in the chat come from. An icon stands where there is none.
+    /// Where the pictures in the chat come from, after the places named before. An icon
+    /// stands where there is none.
     pub fn pictures(
         mut self,
         pictures: impl Fn(&FileRef) -> Option<ImageSource> + 'static,
     ) -> Self {
-        self.pictures = Some(Rc::new(pictures));
+        self.pictures = Some(match self.pictures.take() {
+            Some(before) => Rc::new(move |file| before(file).or_else(|| pictures(file))),
+            None => Rc::new(pictures),
+        });
         self
     }
 
