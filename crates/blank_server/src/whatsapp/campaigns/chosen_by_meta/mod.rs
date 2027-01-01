@@ -2,11 +2,13 @@
 //! have a life of their own at Meta: what starts, changes and ends them belongs here, and the
 //! rest of a campaign is the same for both.
 
+use std::collections::BTreeMap;
+
 use blank_db::{StoredObject, WhatsAppCampaign};
 use blank_protocol::whatsapp::{LooksFor, MetaChooses};
 use blank_whatsapp::{
     BudgetIs, CampaignAction, ChangeCampaign, EndCampaign, LooksFor as Looks, MetaChooses as Asked,
-    Money, Refusal, StartCampaign,
+    Money, Refusal, StartCampaign, ValueFrom,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -59,6 +61,12 @@ fn asked_of(row: &WhatsAppCampaign) -> Option<MetaChooses> {
 /// The earlier campaign whose people don't get this one.
 pub(super) fn after(row: &WhatsAppCampaign) -> Option<String> {
     asked_of(row)?.leave_out
+}
+
+/// Where the value of each variable comes from.
+fn values_of(row: &WhatsAppCampaign) -> BTreeMap<String, ValueFrom> {
+    let kept = Value::Object(row.values.0.clone());
+    BTreeMap::deserialize(kept).unwrap_or_default()
 }
 
 /// Meta doesn't get these campaigns from Blank yet, so nothing starts, pauses or ends one.
