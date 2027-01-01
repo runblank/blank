@@ -16,13 +16,25 @@ pub(in crate::whatsapp) async fn for_sale(
     db: &Database,
     codes: Vec<String>,
 ) -> anyhow::Result<BTreeMap<String, Product>> {
-    if codes.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let rows = db.whatsapp_list((), with_codes(codes)).await?.rows;
-    let rows = rows.into_iter();
+    let rows = rows(db, codes).await?.into_iter();
     let bought = rows.filter(can_be_bought);
     Ok(bought.map(|row| (row.code.clone(), product(row))).collect())
+}
+
+/// These products, also those that can't be bought now, by their codes.
+pub(in crate::whatsapp) async fn in_catalog(
+    db: &Database,
+    codes: Vec<String>,
+) -> anyhow::Result<BTreeMap<String, Product>> {
+    let rows = rows(db, codes).await?.into_iter();
+    Ok(rows.map(|row| (row.code.clone(), product(row))).collect())
+}
+
+async fn rows(db: &Database, codes: Vec<String>) -> anyhow::Result<Vec<WhatsAppProduct>> {
+    if codes.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(db.whatsapp_list((), with_codes(codes)).await?.rows)
 }
 
 fn with_codes(codes: Vec<String>) -> WhatsAppFind {

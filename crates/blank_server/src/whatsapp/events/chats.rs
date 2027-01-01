@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::{Left, Why, number, reports};
 use crate::{
     shared::Shared,
-    whatsapp::{campaigns::chosen_by_meta, flows::answers, look, news},
+    whatsapp::{campaigns::chosen_by_meta, catalog, flows::answers, look, news},
 };
 
 /// How many things are taken in with one change of the database.
@@ -208,6 +208,7 @@ async fn follow(shared: &Arc<Shared>, db: &Database, taken: WhatsAppTaken) -> Op
 async fn sets_off(shared: &Arc<Shared>, db: &Database, message: &WhatsAppMessage) -> Option<Why> {
     let done = match message.kind.as_str() {
         "flow_answer" if message.from_customer => answers::came(shared, db, message).await,
+        "order" | "product" if message.from_customer => catalog::came::named(db, message).await,
         "text" if message.from_customer => db.whatsapp_through_link(&message.id).await,
         _ => Ok(()),
     };

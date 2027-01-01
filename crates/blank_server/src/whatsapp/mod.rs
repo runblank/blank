@@ -25,6 +25,7 @@ mod account_news;
 mod ask_person;
 pub(crate) mod calls;
 pub(crate) mod campaigns;
+mod catalog;
 mod connect;
 mod current;
 mod door;
