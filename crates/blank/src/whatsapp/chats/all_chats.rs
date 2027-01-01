@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 
-use blank_core::ListQuery;
+use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     call,
-    whatsapp::{ListOf, Part, WhatsAppNews},
+    whatsapp::{ListOf, Part, Standing, WhatsAppNews},
 };
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Subscription, Task,
@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use super::{
-    ChatList, ListEvent, PART, new_chat_button,
+    ChatList, ListEvent, PART, Wanted, new_chat_button,
     open_chat::{OpenChat, OpenChatEvent, Who},
     shown,
 };
@@ -27,6 +27,8 @@ pub struct ChatsView {
     parts: Option<Parts>,
     /// The parts of the list that are being read, by their first row.
     reading: HashMap<usize, Task<()>>,
+    /// How WhatsApp stood when it was last shown.
+    standing: Option<Standing>,
 }
 
 /// The two halves of the view. They need a window, so they are made when it is first drawn.
@@ -43,13 +45,14 @@ impl ChatsView {
             wanted: Some(place),
             parts: None,
             reading: HashMap::new(),
+            standing: None,
         }
     }
 
     fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Parts {
         let list = cx.new(|cx| ChatList::new(window, cx));
         let open = cx.new(|cx| OpenChat::new(self.frame.clone(), false, window, cx));
-        let heard = vec![
+        let mut heard = vec![
             cx.subscribe(&list, Self::listed),
             cx.subscribe(&open, |this, _, event, cx| match event {
                 OpenChatEvent::Found(chat) => this.mark(Some(chat.clone()), cx),
@@ -58,6 +61,13 @@ impl ChatsView {
                 }
             }),
         ];
+        if let Some(store) = self.frame.store() {
+            heard.push(cx.observe(store, |this, store, cx| {
+                if this.standing.as_ref() != store.read(cx).whatsapp() {
+                    this.show_standing(cx);
+                }
+            }));
+        }
         Parts {
             list,
             open,
@@ -100,7 +110,7 @@ impl ChatsView {
         };
         let list = parts.list.clone();
         let asked = ListOf {
-            find: ListQuery::default(),
+            find: query(list.read(cx).wanted()),
             from: from as u64,
             count: PART as u64,
         };
@@ -139,6 +149,25 @@ impl ChatsView {
             self.show(Who::Chat(first.id.to_string()), cx);
         }
     }
+
+    /// Shows how many chats wait, which numbers there are to choose from, and what can be
+    /// done in the open chat.
+    fn show_standing(&mut self, cx: &mut Context<Self>) {
+        let (Some(parts), Some(store)) = (&self.parts, self.frame.store()) else {
+            return;
+        };
+        self.standing = store.read(cx).whatsapp().cloned();
+        let Some(standing) = &self.standing else {
+            return;
+        };
+        let numbers = standing.numbers.iter();
+        let numbers = numbers.map(|number| number.name.clone().into()).collect();
+        let (waiting, groups) = (standing.counts.not_answered, false);
+        parts.list.update(cx, |list, cx| {
+            list.set_standing(waiting, numbers, groups, cx);
+        });
+        parts.open.update(cx, |open, cx| open.show(cx));
+    }
 }
 
 /// Which chat a place names: by its id, or by a phone number with its country code. The
@@ -154,6 +183,33 @@ fn who(chat: String, frame: &Frame, cx: &App) -> Who {
         phone: chat,
         number: number.map(|number| number.name.clone()).unwrap_or_default(),
     })
+}
+
+/// What the server is asked for, for what is wanted in the list.
+fn query(wanted: &Wanted) -> ListQuery {
+    let mut filters = Vec::new();
+    let mut keep = |column: &str, value: String| {
+        filters.push(Filter {
+            column: column.to_string(),
+            keep: vec![value],
+            from: None,
+            to: None,
+        });
+    };
+    if wanted.not_answered {
+        keep("waiting", true.to_string());
+    }
+    if let Some(number) = &wanted.number {
+        keep("number", number.to_string());
+    }
+    if wanted.only_groups {
+        keep("is_group", true.to_string());
+    }
+    ListQuery {
+        search: (!wanted.words.is_empty()).then(|| wanted.words.clone()),
+        filters,
+        ..ListQuery::default()
+    }
 }
 
 impl PlaceView for ChatsView {
@@ -200,6 +256,7 @@ impl Render for ChatsView {
             let parts = self.make(window, cx);
             let list = parts.list.clone();
             self.parts = Some(parts);
+            self.show_standing(cx);
             if let Some(place) = self.wanted.take() {
                 self.go(&place, cx);
             }
