@@ -10,7 +10,7 @@ use gpui::{Context, Div, FontWeight, IntoElement, Render, Window, div, prelude::
 use super::{choose_template::ChooseTemplate, write_box::WriteBox};
 use crate::whatsapp::{
     Place,
-    parts::{Notice, NoticeSign},
+    parts::{Notice, NoticeSign, amount::count},
 };
 
 impl WriteBox {
@@ -98,6 +98,25 @@ impl WriteBox {
         let bottom = self.bottom(cx).child(self.choose_template(cx));
         self.frame(cx).child(over(notice)).child(bottom)
     }
+
+    /// The box while anything can be written.
+    fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let field = self.field(window, cx);
+        field.update(cx, |field, cx| field.set_placeholder("Write a message", cx));
+        let words = div().pt(px(10.0)).px(px(12.0)).pb(px(8.0)).child(field);
+        let too_long = self.too_long(cx).map(|(letters, most)| {
+            div()
+                .text_size(px(12.0))
+                .text_color(cx.theme().colors.bad)
+                .child(format!(
+                    "{} of {} letters",
+                    count(letters as u64),
+                    count(most as u64)
+                ))
+        });
+        let bottom = self.bottom(cx);
+        self.frame(cx).child(words).child(bottom.children(too_long))
+    }
 }
 
 /// A notice with the room around it that it has in the box.
@@ -106,12 +125,12 @@ fn over(notice: Notice) -> Div {
 }
 
 impl Render for WriteBox {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.to().is_none() {
             return div();
         }
         if self.is_open() {
-            return div();
+            return self.open(window, cx);
         }
         self.closed(cx)
     }

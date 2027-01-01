@@ -1,8 +1,12 @@
-//! The box under a chat, where a message is written.
+//! The box under a chat, where a message is written. What somebody was writing stays in each
+//! chat until it is sent.
 
 use blank_protocol::whatsapp::Chat;
-use gpui::{Context, SharedString};
+use blank_ui::{LongTextInput, LongTextInputEvent};
+use blank_whatsapp::rules::message::LONGEST_TEXT;
+use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Window, px};
 
+use super::drafts::Drafts;
 use crate::{
     cloud_file::now_secs,
     whatsapp::{Frame, Somebody, chats::Quoted},
@@ -15,6 +19,9 @@ pub struct WriteBox {
     pub(super) chat: Option<Chat>,
     /// Who to write to when there is no chat with them yet.
     pub(super) new: Option<Somebody>,
+    /// The field for the words. It is made with the first picture of the box.
+    pub(super) words: Option<Entity<LongTextInput>>,
+    _heard: Vec<Subscription>,
 }
 
 impl WriteBox {
@@ -23,19 +30,47 @@ impl WriteBox {
             frame,
             chat: None,
             new: None,
+            words: None,
+            _heard: Vec::new(),
         }
     }
 
     /// Takes the chat that is open, each time it was read, or somebody to write to for the
     /// first time. Neither while another chat is on its way.
     pub fn set_chat(&mut self, chat: Option<Chat>, new: Option<Somebody>, cx: &mut Context<Self>) {
+        let before = self.key();
+        let found = self.new.as_ref().zip(chat.as_ref());
+        let found = found.is_some_and(|(new, chat)| {
+            chat.phone.as_ref() == Some(&new.phone) && chat.number == new.number
+        });
         self.chat = chat;
         self.new = new;
+        let key = self.key();
+        if before == key {
+            cx.notify();
+            return;
+        }
+        if let (true, Some(before), Some(key)) = (found, &before, &key) {
+            // There is a chat with them after all, so what was written belongs to it.
+            let words = Drafts::of(before, cx);
+            Drafts::keep(before, "", cx);
+            if Drafts::of(key, cx).is_empty() {
+                Drafts::keep(key, &words, cx);
+            }
+        }
+        self.show_draft(cx);
         cx.notify();
     }
 
     /// Answers a message of the open chat.
     pub fn answer(&mut self, _message: SharedString, _quoted: Quoted, _: &mut Context<Self>) {}
+
+    /// What the words of the open chat are kept under.
+    pub(super) fn key(&self) -> Option<String> {
+        let new = self.new.as_ref();
+        let chat = self.chat.as_ref().map(|chat| chat.id.clone());
+        chat.or_else(|| new.map(|new| format!("{} {}", new.number, new.phone)))
+    }
 
     /// What a function takes as the one it writes to.
     pub(super) fn to(&self) -> Option<String> {
@@ -54,5 +89,61 @@ impl WriteBox {
     pub(super) fn is_open(&self) -> bool {
         let until = self.chat.as_ref().and_then(|chat| chat.can_write_until);
         until.is_some_and(|until| until > now_secs() as i64)
+    }
+
+    /// The field for the words, made when it is needed first.
+    pub(super) fn field(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<LongTextInput> {
+        if let Some(words) = &self.words {
+            return words.clone();
+        }
+        let words = cx.new(|cx| {
+            LongTextInput::new(window, cx)
+                .unboxed(px(18.0))
+                .with_line_height(18.0)
+                .with_max_lines(5)
+                .submit_on_enter()
+                .escape_leaves_text()
+        });
+        let heard = cx.subscribe(&words, |this, _, event, cx| match event {
+            LongTextInputEvent::Changed => this.typed(cx),
+            LongTextInputEvent::Submitted(_) | LongTextInputEvent::Cancelled => {}
+        });
+        self._heard.push(heard);
+        self.words = Some(words.clone());
+        self.show_draft(cx);
+        words
+    }
+
+    /// Puts what was being written in this chat into the field.
+    pub(super) fn show_draft(&mut self, cx: &mut Context<Self>) {
+        let draft = self.key().map(|key| Drafts::of(&key, cx));
+        if let Some(words) = &self.words {
+            let draft = draft.unwrap_or_default();
+            words.update(cx, |words, cx| words.set_text(draft, cx));
+        }
+    }
+
+    pub(super) fn text(&self, cx: &App) -> String {
+        let words = self.words.as_ref();
+        words.map_or_else(String::new, |words| words.read(cx).text().to_string())
+    }
+
+    fn typed(&mut self, cx: &mut Context<Self>) {
+        let text = self.text(cx);
+        if let Some(key) = self.key() {
+            Drafts::keep(&key, &text, cx);
+        }
+        cx.notify();
+    }
+
+    /// How many letters are too many, when it is another number than everywhere else.
+    pub(super) fn too_long(&self, cx: &App) -> Option<(usize, usize)> {
+        let most = LONGEST_TEXT;
+        let letters = self.text(cx).trim().chars().count();
+        (letters > most).then_some((letters, most))
     }
 }
