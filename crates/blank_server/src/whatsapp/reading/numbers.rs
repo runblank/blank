@@ -5,7 +5,7 @@ use blank_protocol::{
     Failure,
     whatsapp::{
         Account, AccountNumber, BlockedOf, BlockedPerson, BlueTick, BlueTickAnswer, CallSettings,
-        KeptIn, Listed, Number, NumberFound, NumberState, Offers, Paying, Profile, Usernames,
+        KeptIn, Listed, Number, NumberFound, NumberState, Paying, Profile, Usernames,
     },
 };
 use blank_whatsapp::Money;
@@ -152,19 +152,4 @@ pub(in crate::whatsapp) async fn account(db: &Database) -> Result<Option<Account
             })
             .collect(),
     }))
-}
-
-/// How the business stands with Meta's service for offers.
-pub(in crate::whatsapp) async fn offers(db: &Database) -> Result<Offers, Failure> {
-    let account = db.whatsapp_account(WhatsAppBy::Person);
-    let account = account.await.map_err(failed)?.unwrap_or_default();
-    let offers = &account.offers;
-    Ok(Offers {
-        terms_accepted_at: account.offer_terms_at,
-        changes: field(offers, "changes").unwrap_or_default(),
-        shares_taps: field(offers, "shares_taps").unwrap_or_default(),
-        website: field(offers, "website"),
-        agreement: field(offers, "agreement").unwrap_or_default(),
-        meta_chooses: field(offers, "meta_chooses").unwrap_or_default(),
-    })
 }

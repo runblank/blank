@@ -333,6 +333,15 @@ impl Method for WhatsAppOffers {
     type Answer = Offers;
 }
 
+/// Asks Meta anew how the business stands with its service for offers.
+pub struct WhatsAppOffersLook;
+
+impl Method for WhatsAppOffersLook {
+    const NAME: &'static str = "whatsapp_offers_look";
+    type Params = Nothing;
+    type Answer = Offers;
+}
+
 /// What Meta expects at different highest prices, or nothing when it does not say.
 pub struct WhatsAppPrices;
 

@@ -72,6 +72,7 @@ pub(crate) struct WhatsApp {
     library: templates::library::Library,
     counting: templates::figures::Counting,
     greetings: links::greetings::Looked,
+    offers: offers::Looked,
     /// Only one account is set up, looked at or changed at a time.
     alone: tokio::sync::Mutex<()>,
     /// Only one group of templates is changed at a time.
@@ -98,6 +99,7 @@ impl WhatsApp {
             library: templates::library::Library::default(),
             counting: templates::figures::Counting::default(),
             greetings: links::greetings::Looked::default(),
+            offers: offers::Looked::default(),
             alone: tokio::sync::Mutex::default(),
             grouping: tokio::sync::Mutex::default(),
             outbox: outbox::Outbox::default(),
@@ -318,7 +320,11 @@ pub(crate) async fn answer(
             reply::<call::WhatsAppAccount, _>(params, |_| numbers::account(db)).await
         }
         call::WhatsAppOffers::NAME => {
-            reply::<call::WhatsAppOffers, _>(params, |_| numbers::offers(db)).await
+            offers::opened(shared);
+            reply::<call::WhatsAppOffers, _>(params, |_| offers::offers(db)).await
+        }
+        call::WhatsAppOffersLook::NAME => {
+            reply::<call::WhatsAppOffersLook, _>(params, |_| offers::look_now(shared, db)).await
         }
         call::WhatsAppPrices::NAME => {
             reply::<call::WhatsAppPrices, _>(params, |asked| offers::prices(shared, db, asked))
