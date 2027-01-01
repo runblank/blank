@@ -318,6 +318,15 @@ mod tests {
         let said = filled(plan, &json!({ "people": "the agent's" }), &would);
         assert_eq!(said.as_deref(), Some("To 1,939 people for ₹96.67."));
         assert_eq!(filled(plan, &json!({}), &json!({ "people": 2 })), None);
+        let budget = json!({ "amount": 500_000, "currency": "INR" });
+        let daily = json!({
+            "people": 111, "cost": budget, "charges": "each day until its end",
+            "until": "January 31, 2027",
+        });
+        assert_eq!(
+            super::card("start_campaign", &json!({}), &daily)["plan"],
+            "Send to 111. Meta charges about ₹5,000 a day until January 31, 2027."
+        );
     }
 
     #[test]

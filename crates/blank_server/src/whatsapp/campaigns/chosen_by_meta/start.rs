@@ -7,13 +7,12 @@ use blank_whatsapp::{
     refusals::campaigns::not_turned_on,
     rules::campaigns::{too_few, too_short},
 };
-use serde_json::json;
 
 use super::{
     AtMeta, asked_of,
     change::{at_meta, new_start, take_back},
     hand_over::{SOON, forget, hand_over, template_of},
-    write,
+    would, write,
 };
 use crate::whatsapp::{
     campaigns::{
@@ -72,13 +71,7 @@ pub(in crate::whatsapp::campaigns) async fn start(
     let warned = nothing_stops(warned)?;
     let left_out: u64 = ready.reach.left_out.iter().map(|left| left.count).sum();
     if step == Step::Check {
-        let would = json!({
-            "people": people,
-            "left_out": left_out,
-            "cost": asked.budget,
-            "each_day": asked.each_day,
-            "goes_out_at": starts,
-        });
+        let would = would(people.into(), left_out.into(), &asked, &stands.clock);
         return Ok((Came::Would(would), warned));
     }
 

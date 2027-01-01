@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::{
     AtMeta, asked_of,
     hand_over::{SOON, chooses, forget},
-    lists, write,
+    lists, would, write,
 };
 use crate::{
     shared::unix_secs,
@@ -110,13 +110,12 @@ pub(super) async fn new_start(
         goes_out_at: after.starts,
     };
     if step == Step::Check {
-        let would = json!({
-            "people": row.people,
-            "left_out": row.left_out,
-            "cost": after.budget,
-            "each_day": after.each_day,
-            "goes_out_at": after.starts,
-        });
+        let would = would(
+            row.people.into(),
+            row.left_out.into(),
+            &after,
+            &stands.clock,
+        );
         return Ok((Came::Would(would), Vec::new()));
     }
     // Its number and its list stay, so it doesn't matter here what they are.

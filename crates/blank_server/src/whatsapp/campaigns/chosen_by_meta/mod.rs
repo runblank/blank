@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use blank_db::{StoredObject, WhatsAppCampaign};
 use blank_protocol::whatsapp::{LooksFor, MetaChooses};
 use blank_whatsapp::{
-    BudgetIs, LooksFor as Looks, MetaChooses as Asked, Money, Refusal, ValueFrom,
+    BudgetIs, Clock, LooksFor as Looks, MetaChooses as Asked, Money, Refusal, ValueFrom,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -110,6 +110,27 @@ fn write(row: &mut WhatsAppCampaign, asked: &MetaChooses, at_meta: &AtMeta) {
         kept.0.insert(AtMeta::PLACE.to_string(), json!(at_meta));
     }
     row.meta_chooses = Some(kept);
+}
+
+/// What starting it would do. A budget for each day is charged until its last day, or until
+/// somebody stops it.
+fn would(people: Value, left_out: Value, asked: &MetaChooses, clock: &Clock) -> Value {
+    let mut would = json!({
+        "people": people,
+        "left_out": left_out,
+        "cost": asked.budget,
+        "each_day": asked.each_day,
+        "goes_out_at": asked.starts,
+    });
+    if asked.each_day {
+        let until = asked.ends.map(|ends| clock.date(ends));
+        would["charges"] = json!(match until {
+            Some(_) => "each day until its end",
+            None => "each day until it is stopped",
+        });
+        would["until"] = json!(until);
+    }
+    would
 }
 
 /// Where the value of each variable comes from.

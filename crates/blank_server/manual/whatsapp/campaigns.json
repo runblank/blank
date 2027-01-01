@@ -31,7 +31,10 @@
     "example": {"campaign": "New year kitchens", "at": "2027-01-02 10:00"},
     "gives": "Sending or scheduled, with the time.",
     "later": "sent, delivered, read, replied, failed and held, in whatsapp.campaigns and whatsapp.messages",
-    "today": {"name": "{campaign}", "plan": ["Send to {people}.", "Meta charges about {cost}."]}
+    "today": {"name": "{campaign}", "plan": ["Send to {people}.", "Meta charges about {cost}."], "when": {"charges": {
+      "each day until its end": ["Send to {people}.", "Meta charges about {cost} a day until {until}."],
+      "each day until it is stopped": ["Send to {people}.", "Meta charges about {cost} a day until you stop it."]
+    }}}
   },
   "change_campaign": {
     "does": "Duplicates a campaign, or moves a scheduled one back to drafts. A campaign where Meta chooses can also be paused and resumed while it runs. Any other campaign can't be stopped once it goes out. To change a draft or a scheduled one, use save_campaign with the same name.",
