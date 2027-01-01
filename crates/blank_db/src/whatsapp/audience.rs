@@ -140,7 +140,8 @@ impl Ready {
         let Some(list) = phone_list(&mut *conn, of.list.clone(), String::new()).await? else {
             return Ok(None);
         };
-        // A day in a message is read weeks later, so it has its year.
+        // A day in a message is read weeks later, so it has its year. A number that its format has
+        // no room for is written in full in the place of the `#` that Postgres writes for it.
         let columns: Vec<(String, String)> = sqlx::query_as(
             r#"SELECT s.name, CASE
                     WHEN s.type_id = 'date'::regtype
@@ -148,6 +149,15 @@ impl Ready {
                     WHEN s.type_id IN ('timestamp'::regtype, 'timestamptz'::regtype)
                         THEN format('to_char(t.%I, ''FMMonth FMDD, YYYY "at" FMHH12:MI am'')',
                                     s.name)
+                    WHEN s.category = 'N'
+                        THEN format(
+                            $$CASE WHEN regexp_count(%1$s, '#') > %2$s
+                                   THEN regexp_replace(%1$s, '#[#,. ]*#|#', rtrim(to_char(
+                                            t.%3$I, 'FM999,999,999,999,999,990.999999'), '.'))
+                                   ELSE %1$s END$$,
+                            blank.list_cell_expr($1, s.name),
+                            regexp_count(coalesce(s.settings->'formats'->>(s.name), ''), '#'),
+                            s.name)
                     ELSE blank.list_cell_expr($1, s.name) END
                  FROM blank.list_shape($1) s WHERE s.shown ORDER BY s.place"#,
         )
