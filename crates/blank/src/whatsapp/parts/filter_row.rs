@@ -30,6 +30,8 @@ pub struct FilterRow {
     filters: Vec<Filter>,
     picked: Vec<(SharedString, Picked)>,
     open: Option<OpenFilter>,
+    /// The filters that find no room go on in another line.
+    wraps: bool,
     focus: FocusHandle,
     /// The filter that a press closed, and where the press was, so that the same press doesn't
     /// open it again.
@@ -42,9 +44,16 @@ impl FilterRow {
             filters,
             picked: Vec::new(),
             open: None,
+            wraps: false,
             focus: cx.focus_handle(),
             closed_by: None,
         }
+    }
+
+    /// Lets the filters go on in another line when a side panel takes their room.
+    pub fn wraps(mut self) -> Self {
+        self.wraps = true;
+        self
     }
 
     /// Offers other filters. What was picked for one that is gone is forgotten.
@@ -235,7 +244,8 @@ impl Render for FilterRow {
             .collect();
         div()
             .flex()
-            .flex_none()
+            .when(!self.wraps, |this| this.flex_none())
+            .when(self.wraps, |this| this.flex_wrap().min_w_0())
             .gap(px(8.0))
             .children(filters)
             .when(!self.is_empty(), |this| {
