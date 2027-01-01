@@ -4,7 +4,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use blank_db::WhatsAppNumber;
+use blank_db::{WhatsAppBy, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
     Clock, Refusal, SetStorage, country_code, country_name, refusals::numbers::on_a_phone,
@@ -16,8 +16,9 @@ use super::{disconnected, look::look};
 use crate::{
     shared::Shared,
     whatsapp::{
+        account_news::look_again,
         functions::{Answer, Came, Step, Work, broke, nothing_stops},
-        links,
+        key, links,
         meta::{Meta, MetaError},
         news,
         save_number::change,
@@ -45,6 +46,7 @@ const TRIES_AFTER: [Duration; 3] = [
     Duration::from_secs(10),
     Duration::from_secs(30),
 ];
+const LATER: Duration = Duration::from_secs(60);
 
 /// Reads how it is set at Meta, as the table has it.
 pub(super) fn read(said: &Value) -> Option<String> {
@@ -137,6 +139,10 @@ async fn moved(
     let _alone = shared.whatsapp.alone.lock().await;
     let folder = shared.folder().ok_or(MetaError::NoKey)?;
     let meta = Meta::of(&shared, account)?;
+    let noted = key::change(folder, account, |key| {
+        key.out.insert(id.clone());
+    });
+    noted.map_err(|_| MetaError::NoKey)?;
     let path = format!("{id}/deregister");
     let out = meta.ask(Method::POST, &path, &json!({})).await;
     let mut set = out.map(drop);
@@ -150,15 +156,26 @@ async fn moved(
             }
         }
     } else if matches!(set, Err(MetaError::No(_) | MetaError::NotReached)) {
+        // It is still registered.
+        let kept = key::change(folder, account, |key| {
+            key.out.remove(id);
+        });
+        if kept.is_err() {
+            tracing::warn!("a number stays noted as taken out at Meta");
+        }
         return set;
     }
     for wait in TRIES_AFTER {
         match register(folder, &meta, account, id).await {
             Err(MetaError::NotReached | MetaError::NoAnswer) => tokio::time::sleep(wait).await,
             Ok(()) => return set,
-            Err(no) => return Err(no),
+            Err(no) => {
+                tokio::spawn(later(shared.clone(), account.clone()));
+                return Err(no);
+            }
         }
     }
+    tokio::spawn(later(shared.clone(), account.clone()));
     Err(MetaError::NotReached)
 }
 
@@ -176,6 +193,57 @@ fn steps(from: Option<&str>, to: Option<&str>) -> Vec<Value> {
         }),
     });
     over.into_iter().chain(new).collect()
+}
+
+/// Looks after a number that Meta didn't register again, until it did or said no.
+async fn later(shared: Arc<Shared>, account: String) {
+    loop {
+        let came = {
+            let _alone = shared.whatsapp.alone.lock().await;
+            let back = bring_back(&shared, &account).await;
+            if let (Ok(()), Some(db)) = (&back, shared.database())
+                && let Err(error) = look_again(&shared, &db, &account, None).await
+            {
+                tracing::info!(reason = %format!("{error:#}"), "an account was not looked at");
+            }
+            back
+        };
+        news::changed(&shared, &[Part::Standing, Part::Number], None);
+        if came.is_ok() {
+            return;
+        }
+        tokio::time::sleep(LATER).await;
+    }
+}
+
+/// Registers the numbers again that are out only because Blank took them out. It is an error
+/// when Meta wasn't reached. A number that Meta doesn't take is tried again with the next look.
+pub(in crate::whatsapp) async fn bring_back(
+    shared: &Shared,
+    account: &str,
+) -> Result<(), MetaError> {
+    let (Some(folder), Some(db)) = (shared.folder(), shared.database()) else {
+        return Ok(());
+    };
+    let Some(key) = key::read(folder, account).filter(|key| !key.out.is_empty()) else {
+        return Ok(());
+    };
+    let meta = Meta::of(shared, account)?;
+    let numbers = db.whatsapp_numbers(WhatsAppBy::Blank).await;
+    let numbers = numbers.map_err(|_| MetaError::NotReached)?;
+    for number in numbers {
+        let id = number.meta_id.filter(|id| key.out.contains(id));
+        if let Some(id) = id {
+            match register(folder, &meta, account, &id).await {
+                Ok(()) => {}
+                Err(MetaError::No(_)) => {
+                    tracing::info!("Meta did not take a WhatsApp number back yet");
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

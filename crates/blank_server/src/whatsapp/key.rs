@@ -2,7 +2,7 @@
 //! workspace's own folder. It is never in the database and never printed.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -18,6 +18,10 @@ pub(super) struct Key {
     /// The six digits each number was registered with, by Meta's id of the number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) pins: BTreeMap<String, String>,
+    /// The numbers, by Meta's id, that Blank took out at Meta to change something and that have
+    /// to be registered again.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) out: BTreeSet<String>,
     /// Where Meta was told to send what happens in the chats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) address: Option<String>,

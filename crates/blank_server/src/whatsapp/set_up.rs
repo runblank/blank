@@ -187,10 +187,19 @@ pub(super) async fn register(
             // The number had one before. Whoever has the key may replace it.
             meta.ask(Method::POST, number, &json!({ "pin": pin }))
                 .await?;
-            meta.ask(Method::POST, &path, &with).await.map(drop)
+            meta.ask(Method::POST, &path, &with).await?;
         }
-        other => other.map(drop),
+        other => drop(other?),
     }
+    if key::read(folder, account).is_some_and(|key| key.out.contains(number)) {
+        let back = key::change(folder, account, |key| {
+            key.out.remove(number);
+        });
+        if back.is_err() {
+            tracing::warn!("a number stays noted as taken out at Meta");
+        }
+    }
+    Ok(())
 }
 
 /// Adds a number nobody had here, under the name customers see until the team gives it one.

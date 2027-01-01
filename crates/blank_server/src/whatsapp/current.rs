@@ -11,6 +11,7 @@ use reqwest::Method;
 use serde_json::json;
 
 use super::{
+    account::storage,
     account_news::look_again,
     ask_person, figures, key,
     meta::{Meta, MetaError},
@@ -100,6 +101,7 @@ async fn look(shared: &Arc<Shared>, db: &Database) -> bool {
         if let Ok(Some(address)) = &address {
             went_well &= tell_address(shared, &account, address).await;
         }
+        went_well &= storage::bring_back(shared, &account).await.is_ok();
         if let Err(error) = look_again(shared, db, &account, None).await {
             tracing::info!(reason = %format!("{error:#}"), "an account was not looked at");
             went_well = false;
