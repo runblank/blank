@@ -9,7 +9,11 @@ pub mod emoji;
 pub mod files;
 pub mod flow;
 pub mod groups;
+pub mod links;
 pub mod message;
 pub mod place;
 pub mod template;
 pub mod text;
+
+/// What a field says that can't stay empty and has no words of its own.
+pub const EMPTY: &str = "This can't be empty.";
