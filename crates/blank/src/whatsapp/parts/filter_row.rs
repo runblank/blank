@@ -128,6 +128,13 @@ impl FilterRow {
         cx.notify();
     }
 
+    /// Closes the filter that is open, for Escape. Returns whether one was.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.open.is_some();
+        self.close(cx);
+        open
+    }
+
     fn toggle(
         &mut self,
         filter: &Filter,
