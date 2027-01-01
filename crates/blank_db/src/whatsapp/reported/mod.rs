@@ -5,6 +5,7 @@ mod calls;
 mod groups;
 mod join;
 mod may_call;
+mod members;
 mod messages;
 mod news;
 mod people;

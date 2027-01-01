@@ -1,16 +1,19 @@
-//! What Meta reports about groups: that one is made, changed, closed or deleted.
+//! What Meta reports about groups: that one is made, changed, closed or deleted, and who joins
+//! and leaves.
 
 use anyhow::Context;
 use sqlx::{AssertSqlSafe, PgConnection};
 
+use super::members::{self, ASKED, IN, LEFT, REMOVED, TOOK_IT_BACK, TURNED_AWAY};
 use crate::Database;
-use crate::whatsapp::kept::{save, select};
-use crate::whatsapp::{WhatsAppBy, WhatsAppGroup, WhatsAppRow, write};
+use crate::whatsapp::kept::{add_many, save, select};
+use crate::whatsapp::{WhatsAppBy, WhatsAppGroup, WhatsAppMember, WhatsAppRow, write};
 
 /// What stands for what Meta was asked until it gave an id for it.
 const ASKED_META: &str = "asked";
 
-/// One thing Meta reports about a group. It has no `Debug`, like everything that is reported.
+/// One thing Meta reports about a group. It has no `Debug`, because of the names and phone
+/// numbers in it.
 #[derive(Clone)]
 pub struct WhatsAppGroupReport {
     /// The number of the business it is on.
@@ -47,13 +50,25 @@ pub enum WhatsAppGroupSaid {
     /// WhatsApp closed it, or opened it again.
     Closed,
     OpenAgain,
+    Joined(Vec<WhatsAppMember>),
+    /// Somebody wants to join. `request` of them is Meta's id of that.
+    Asked(WhatsAppMember),
+    /// They no longer want to.
+    TookItBack(WhatsAppMember),
+    /// The business turned them away.
+    TurnedAway(WhatsAppMember),
+    /// They left or were removed.
+    Went {
+        who: Vec<WhatsAppMember>,
+        removed: bool,
+    },
 }
 
 /// A group as it is now that Meta told something about it.
 #[derive(Clone, PartialEq)]
 pub struct WhatsAppGroupTold {
     pub group: WhatsAppGroup,
-    /// Something about it is different than before.
+    /// Something about it or its people is different than before.
     pub changed: bool,
 }
 
@@ -74,7 +89,8 @@ impl Database {
                 hear(&mut group, &report);
                 let key = std::slice::from_ref(&before.id);
                 save(&mut *conn, key, &before, &group).await?;
-                let changed = group != before;
+                let mut changed = group != before;
+                changed |= people_of(&mut *conn, &group, &report).await?;
                 Ok(Some(WhatsAppGroupTold { group, changed }))
             })
             .await
@@ -190,6 +206,81 @@ fn stand(group: &mut WhatsAppGroup, state: &str, at: i64) {
 fn answered(group: &mut WhatsAppGroup, why: Option<&String>) {
     (group.request, group.new_photo) = (None, None);
     group.why = why.cloned();
+}
+
+/// Takes in what is said about people of the group.
+async fn people_of(
+    conn: &mut PgConnection,
+    group: &WhatsAppGroup,
+    report: &WhatsAppGroupReport,
+) -> anyhow::Result<bool> {
+    use WhatsAppGroupSaid as Said;
+    let one = std::slice::from_ref;
+    let (people, state) = match &report.what {
+        Said::Joined(people) => (&people[..], IN),
+        Said::Asked(person) => (one(person), ASKED),
+        Said::TookItBack(person) => (one(person), TOOK_IT_BACK),
+        Said::TurnedAway(person) => (one(person), TURNED_AWAY),
+        Said::Went { who, removed } => match removed {
+            true => (&who[..], REMOVED),
+            false => (&who[..], LEFT),
+        },
+        _ => return Ok(false),
+    };
+    let mut changed = false;
+    for told in people {
+        let before = member(&mut *conn, group, told).await?;
+        let mut now = before.clone();
+        let request = told.request.as_deref();
+        members::stands(&mut now, state, report.at, request);
+        now.phone = now.phone.or_else(|| told.phone.clone());
+        now.meta_id = now.meta_id.or_else(|| told.meta_id.clone());
+        changed |= keep(&mut *conn, &before, &now).await?;
+    }
+    Ok(changed)
+}
+
+/// Somebody of a group as they stand here, or as they are named when they are new.
+async fn member(
+    conn: &mut PgConnection,
+    group: &WhatsAppGroup,
+    told: &WhatsAppMember,
+) -> anyhow::Result<WhatsAppMember> {
+    let sql = format!(
+        "SELECT {} FROM whatsapp.group_members t \
+          WHERE t.group_id = $1 AND (t.meta_id = $2 OR t.phone = $3) \
+          ORDER BY t.meta_id = $2 DESC NULLS LAST LIMIT 1 FOR UPDATE",
+        select("t", WhatsAppMember::COLUMNS)
+    );
+    let known: Option<WhatsAppMember> = sqlx::query_as(AssertSqlSafe(sql))
+        .bind(&group.id)
+        .bind(&told.meta_id)
+        .bind(&told.phone)
+        .fetch_optional(conn)
+        .await
+        .context("look for somebody in a group")?;
+    Ok(known.unwrap_or_else(|| WhatsAppMember {
+        group_id: group.id.clone(),
+        number: group.number.clone(),
+        person: told.person.clone(),
+        phone: told.phone.clone(),
+        meta_id: told.meta_id.clone(),
+        ..WhatsAppMember::default()
+    }))
+}
+
+/// Writes down how somebody stands, and gives whether that is another way than before.
+async fn keep(
+    conn: &mut PgConnection,
+    before: &WhatsAppMember,
+    now: &WhatsAppMember,
+) -> anyhow::Result<bool> {
+    if before.place == 0 {
+        add_many(conn, std::slice::from_ref(now), false).await?;
+        return Ok(true);
+    }
+    save(conn, &[before.place.to_string()], before, now).await?;
+    Ok(now != before)
 }
 
 #[cfg(test)]
