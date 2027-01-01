@@ -20,6 +20,8 @@ pub struct Written {
     /// Set when Meta chooses who gets it.
     pub meta_chooses: Option<MetaChooses>,
     pub highest_price: Option<f64>,
+    /// The day and the time it goes out to everyone. Missing for now.
+    pub at: Option<String>,
 }
 
 impl Written {
@@ -46,7 +48,7 @@ impl Written {
             meta_chooses: self.meta_chooses.clone(),
             language: template.map(|template| template.language.clone()),
             highest_price: self.highest_price,
-            at: None,
+            at: self.at.clone().filter(|_| self.meta_chooses.is_none()),
             was,
         }
     }

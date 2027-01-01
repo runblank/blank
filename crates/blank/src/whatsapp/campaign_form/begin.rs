@@ -196,6 +196,7 @@ impl Begun {
             line,
             audience: saved,
             meta_chooses,
+            planned_at,
             ..
         } = campaign;
         let is = becomes.is_none().then_some(line.state);
@@ -203,7 +204,11 @@ impl Begun {
             Some(words) => format!("{}, {words}", line.name),
             None => line.name,
         };
-        let at = line.at.filter(|_| is == Some(CampaignState::Scheduled));
+        let at = match is {
+            Some(CampaignState::Scheduled) => line.at.map(GoesOut::on),
+            Some(CampaignState::Draft) => planned_at.map(GoesOut::meant_for),
+            _ => None,
+        };
         let submitted = is.is_some_and(|is| is != CampaignState::Draft);
         let goes_out = match &meta_chooses {
             // A draft keeps the begin that somebody chose, until it has passed.
@@ -211,8 +216,9 @@ impl Begun {
                 GoesOut::on(chooses.starts)
             }
             Some(_) => first_begin(),
-            None => at.map(GoesOut::on).unwrap_or_default(),
+            None => at.unwrap_or_default(),
         };
+        let at = goes_out.written().filter(|_| meta_chooses.is_none());
         let mut written = Written {
             name,
             from: line.number,
@@ -220,6 +226,7 @@ impl Begun {
             template,
             meta_chooses: meta_chooses.map(|chooses| written_by(&chooses, &goes_out, is.is_none())),
             highest_price: saved.as_ref().and_then(|saved| saved.highest_price),
+            at,
             ..Written::default()
         };
         // Variables that nothing was said about yet have their first values.

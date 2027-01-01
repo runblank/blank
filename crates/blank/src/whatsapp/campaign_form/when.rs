@@ -54,6 +54,17 @@ impl GoesOut {
         }
     }
 
+    /// A draft is meant for the moment `at`. When that has passed, it still goes out later.
+    pub fn meant_for(at: i64) -> Self {
+        if at > now_secs() as i64 {
+            return Self::on(at);
+        }
+        Self {
+            later: true,
+            ..Self::default()
+        }
+    }
+
     /// As the function that starts a campaign takes it. `None` means now.
     pub fn written(&self) -> Option<String> {
         self.later.then(|| moment(self.day, &self.time))
@@ -106,14 +117,14 @@ impl WhenFields {
         let heard = cx.subscribe(&choice, |this, _, event, cx| {
             let SegmentedEvent::Picked(key) = event;
             this.goes_out.later = key == LATER;
-            cx.notify();
+            this.keep_time(cx);
         });
         let chosen = |this: &mut CampaignForm, part, cx: &mut Context<CampaignForm>| {
             match part {
                 MomentPart::Day(day) => this.goes_out.choose_day(day),
                 MomentPart::Time(time) => this.goes_out.time = time,
             }
-            cx.notify();
+            this.keep_time(cx);
         };
         Self {
             choice,
@@ -124,6 +135,13 @@ impl WhenFields {
 }
 
 impl CampaignForm {
+    /// The draft is meant for the time that was just chosen.
+    fn keep_time(&mut self, cx: &mut Context<Self>) {
+        self.written.at = self.goes_out.written();
+        self.keep_soon(cx);
+        cx.notify();
+    }
+
     pub(super) fn when(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let goes_out = self.goes_out.clone();
         let fields = self.when.get_or_insert_with(|| WhenFields::new(window, cx));
