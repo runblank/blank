@@ -4,8 +4,10 @@ use anyhow::Context;
 use sqlx::AssertSqlSafe;
 use sqlx::postgres::PgConnection;
 
+use super::campaigns::WhatsAppCampaign;
 use super::going_out::hold;
-use super::{WhatsAppBy, read, write};
+use super::kept::select;
+use super::{WhatsAppBy, WhatsAppRow, read, write};
 use crate::Database;
 
 /// The reasons for which Meta takes no more of a whole campaign.
@@ -180,6 +182,44 @@ impl Database {
                 .await
                 .context("say how a campaign stands")?;
                 Ok(moved.rows_affected() > 0)
+            })
+            .await
+        })
+    }
+
+    /// The campaigns that are due or on their way, and when the next one is due. Meta can take
+    /// no more of one that seemed to be over, so those are among them too.
+    pub fn whatsapp_campaigns_now(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<(Vec<WhatsAppCampaign>, Option<i64>)>> + Send + 'static
+    {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, WhatsAppBy::Blank, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.campaigns t \
+                      WHERE t.meta_chooses IS NULL \
+                        AND (t.state IN ('sending', 'held') \
+                             OR t.state = 'scheduled' AND t.goes_out_at <= now() \
+                             OR t.state IN ('stopped', 'finished') \
+                                AND EXISTS (SELECT 1 FROM whatsapp.campaign_people p \
+                                             WHERE p.campaign = t.name AND p.reason IN {HALTS})) \
+                      ORDER BY t.goes_out_at, t.name",
+                    select("t", WhatsAppCampaign::COLUMNS)
+                );
+                let now = sqlx::query_as(AssertSqlSafe(sql))
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("read the campaigns that go out")?;
+                let next = sqlx::query_scalar(
+                    "SELECT floor(extract(epoch FROM min(goes_out_at)))::bigint \
+                       FROM whatsapp.campaigns \
+                      WHERE state = 'scheduled' AND goes_out_at > now() AND meta_chooses IS NULL",
+                )
+                .fetch_one(conn)
+                .await
+                .context("read when the next campaign is due")?;
+                Ok((now, next))
             })
             .await
         })
