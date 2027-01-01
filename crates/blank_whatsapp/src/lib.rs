@@ -59,4 +59,6 @@ pub use sent::{SentBooking, SentButton, SentCard, SentSpecial, SentTemplate};
 pub use template::{
     Category, CodeText, HighestPrice, OfferChanges, Template, TemplateButton, VariableKind,
 };
-pub use templates::TemplateIds;
+pub use templates::{
+    ARCHIVED_FOR, MOST_EDITS, NAME_TAKEN_FOR, TemplateIds, TemplateState, editable_again,
+};
