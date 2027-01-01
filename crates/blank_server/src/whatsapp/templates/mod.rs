@@ -2,5 +2,6 @@
 //! does with them.
 
 pub(super) mod copy;
+pub(super) mod library;
 mod row;
 pub(super) mod told;

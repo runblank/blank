@@ -56,6 +56,7 @@ pub(crate) struct WhatsApp {
     tries: connect::Tries,
     heard: account_news::Heard,
     copying: templates::copy::Copying,
+    library: templates::library::Library,
     /// Only one account is set up, looked at or changed at a time.
     alone: tokio::sync::Mutex<()>,
     outbox: outbox::Outbox,
@@ -71,6 +72,7 @@ impl WhatsApp {
             tries: connect::Tries::default(),
             heard: account_news::Heard::default(),
             copying: templates::copy::Copying::default(),
+            library: templates::library::Library::default(),
             alone: tokio::sync::Mutex::default(),
             outbox: outbox::Outbox::default(),
         }
