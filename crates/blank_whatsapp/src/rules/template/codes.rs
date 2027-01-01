@@ -5,7 +5,11 @@ use crate::{
     rules::text::{is_word, length},
 };
 
-use super::{LONGEST_BUTTON, LONGEST_CARD_BUTTON, MOST_MINUTES, buttons::check_text, kinds::push};
+use super::{
+    LONGEST_BUTTON, LONGEST_CARD_BUTTON, MOST_APPS, MOST_MINUTES, buttons::check_text, kinds::push,
+};
+
+const NO_PACKAGE: &str = "Enter the package name of your Android app.";
 
 pub(super) fn check(template: &Template, wrong: &mut Vec<Refusal>) {
     let code = &template.code;
@@ -27,11 +31,17 @@ pub(super) fn check(template: &Template, wrong: &mut Vec<Refusal>) {
 }
 
 fn check_apps(code: &CodeApps, zero_tap: bool, wrong: &mut Vec<Refusal>) {
+    if code.apps.is_empty() {
+        wrong.push(Refusal::empty("kind.apps", NO_PACKAGE));
+    } else if code.apps.len() > MOST_APPS {
+        let why = format!("Up to {MOST_APPS} apps.");
+        wrong.push(Refusal::at("kind.apps", why));
+    }
     for (place, app) in code.apps.iter().enumerate() {
         let at = |field: &str| format!("kind.apps.{place}.{field}");
         let (package, hash) = (app.package.trim(), app.hash.trim());
         let why = if package.is_empty() {
-            Some("Enter the package name of your Android app.")
+            Some(NO_PACKAGE)
         } else {
             (!is_package(package)).then_some("A package name looks like com.example.shop.")
         };
