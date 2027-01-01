@@ -43,6 +43,13 @@ impl Opened {
     pub(super) fn title(&self, cx: &App) -> SharedString {
         self.view.title(cx).unwrap_or_else(|| self.place.title())
     }
+
+    /// Puts another side panel beside the place, or none, and lets the place know.
+    fn stand(&mut self, side: Option<(Place, Rc<dyn AnyPlace>)>, cx: &mut App) {
+        self.side = side;
+        let side = self.side.as_ref().map(|(place, _)| place);
+        self.view.beside(side, cx);
+    }
 }
 
 /// WhatsApp in a window.
@@ -215,7 +222,7 @@ impl WhatsAppView {
                 }
                 let view = self.make(&place, cx);
                 if let Some(under) = self.trail.last_mut().or(self.tab.as_mut()) {
-                    under.side = Some((place, view));
+                    under.stand(Some((place, view)), cx);
                 }
                 self.dialog = None;
             }
@@ -269,13 +276,11 @@ impl WhatsAppView {
             self.resting.insert(old, left);
         }
         self.tab = Some(match kept {
-            Some(open) if same(&open) => {
+            Some(mut open) if same(&open) => {
                 open.view.go(&place, cx);
-                Opened {
-                    place,
-                    side: None,
-                    ..open
-                }
+                open.place = place;
+                open.stand(None, cx);
+                open
             }
             kept => {
                 if let Some(kept) = kept {
@@ -318,8 +323,9 @@ impl WhatsAppView {
     /// Closes the side panel.
     pub(super) fn close_side(&mut self, cx: &mut Context<Self>) {
         if let Some(under) = self.trail.last_mut().or(self.tab.as_mut())
-            && under.side.take().is_some()
+            && under.side.is_some()
         {
+            under.stand(None, cx);
             cx.notify();
         }
     }
