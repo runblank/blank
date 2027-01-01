@@ -89,6 +89,8 @@ pub struct ChatList {
     numbers: Vec<SharedString>,
     has_groups: bool,
     open: Option<SharedString>,
+    /// The open chat still has to be brought into sight.
+    out_of_sight: bool,
     scroll: UniformListScrollHandle,
     _heard: [Subscription; 2],
 }
@@ -125,6 +127,7 @@ impl ChatList {
             numbers: Vec::new(),
             has_groups: false,
             open: None,
+            out_of_sight: false,
             scroll: UniformListScrollHandle::new(),
             _heard: heard,
         }
@@ -147,6 +150,9 @@ impl ChatList {
         cx: &mut Context<Self>,
     ) {
         self.rows.take(from, rows, total);
+        if from == 0 {
+            self.bring_open();
+        }
         cx.notify();
     }
 
@@ -194,7 +200,22 @@ impl ChatList {
     pub fn set_open(&mut self, chat: Option<SharedString>, cx: &mut Context<Self>) {
         if self.open != chat {
             self.open = chat;
+            self.out_of_sight = true;
+            self.bring_open();
             cx.notify();
+        }
+    }
+
+    /// Brings the open chat into sight once, when it is among the chats that are here.
+    fn bring_open(&mut self) {
+        if !self.out_of_sight {
+            return;
+        }
+        let mut rows = self.rows().iter();
+        if let Some(at) = rows.position(|row| Some(&row.id) == self.open.as_ref()) {
+            self.scroll
+                .scroll_to_item(at, gpui::ScrollStrategy::Nearest);
+            self.out_of_sight = false;
         }
     }
 
@@ -247,9 +268,7 @@ impl ChatList {
             .iter()
             .position(|row| Some(&row.id) == self.open.as_ref());
         let next = open.map_or(Some(0), |at| at.checked_add_signed(by));
-        if let Some((at, row)) = next.and_then(|at| Some((at, self.rows().get(at)?))) {
-            self.scroll
-                .scroll_to_item(at, gpui::ScrollStrategy::Nearest);
+        if let Some(row) = next.and_then(|at| self.rows().get(at)) {
             cx.emit(ListEvent::Open(row.id.clone()));
         }
     }
