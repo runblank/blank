@@ -326,6 +326,33 @@ impl Database {
         })
     }
 
+    /// Changes many rows, all of them or none, and gives them as they are now. One that isn't
+    /// there, or not for this person, is left out.
+    pub fn change_whatsapp_rows<T: WhatsAppRow + Clone>(
+        &self,
+        by: WhatsAppBy,
+        keys: Vec<Vec<String>>,
+        change: impl Fn(&mut T) + Send + Sync + 'static,
+    ) -> impl Future<Output = anyhow::Result<Vec<T>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            write(&db, by, async |conn| {
+                let mut changed = Vec::with_capacity(keys.len());
+                for key in &keys {
+                    let Some(before) = get::<T>(&mut *conn, key, true).await? else {
+                        continue;
+                    };
+                    let mut row = before.clone();
+                    change(&mut row);
+                    save(&mut *conn, key, &before, &row).await?;
+                    changed.push(row);
+                }
+                Ok(changed)
+            })
+            .await
+        })
+    }
+
     /// Takes a row out with what belongs to it. Gives whether there was one.
     pub fn remove_whatsapp_row<T: WhatsAppRow>(
         &self,
