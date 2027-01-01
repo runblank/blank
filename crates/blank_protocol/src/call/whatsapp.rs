@@ -5,12 +5,12 @@ use super::Method;
 use crate::{
     Named, Nothing,
     whatsapp::{
-        Audience, AudienceList, AudienceOf, BusinessDetails, Call, CallsOf, Campaign, CampaignLine,
-        CampaignPeople, CampaignPeopleOf, CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf,
-        FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, ListOf, Listed, MessagePage,
-        MessagesOf, PaymentAccounts, PaymentLine, PersonFound, ProductLine, ReadyTemplate,
-        Standing, TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults,
-        TemplateResultsOf, ValuesOf,
+        AdGreeting, Audience, AudienceList, AudienceOf, BusinessDetails, Call, CallsOf, Campaign,
+        CampaignLine, CampaignPeople, CampaignPeopleOf, CampaignsOf, CatalogSetup, Chat, ChatLine,
+        ChatOf, FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, LinkLine, ListOf, Listed,
+        MessagePage, MessagesOf, PaymentAccounts, PaymentLine, PersonFound, ProductLine,
+        ReadyTemplate, SignupLink, Standing, TemplateFound, TemplateGroup, TemplateOf,
+        TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -238,4 +238,31 @@ impl Method for WhatsAppAudience {
     const NAME: &'static str = "whatsapp_audience";
     type Params = AudienceOf;
     type Answer = Audience;
+}
+
+/// A part of the links that open a chat or a call.
+pub struct WhatsAppLinks;
+
+impl Method for WhatsAppLinks {
+    const NAME: &'static str = "whatsapp_links";
+    type Params = ListOf;
+    type Answer = Listed<LinkLine>;
+}
+
+/// A part of the greetings for ads.
+pub struct WhatsAppAdGreetings;
+
+impl Method for WhatsAppAdGreetings {
+    const NAME: &'static str = "whatsapp_ad_greetings";
+    type Params = ListOf;
+    type Answer = Listed<AdGreeting>;
+}
+
+/// A part of the links to sign up for offers.
+pub struct WhatsAppSignupLinks;
+
+impl Method for WhatsAppSignupLinks {
+    const NAME: &'static str = "whatsapp_signup_links";
+    type Params = ListOf;
+    type Answer = Listed<SignupLink>;
 }
