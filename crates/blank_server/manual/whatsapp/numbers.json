@@ -1,0 +1,60 @@
+{
+  "save_number": {
+    "does": "Changes a number's name in Blank or what customers see on its business profile. Give only what changes. A number that is also on a phone keeps its profile on the phone.",
+    "fields": {
+      "number": "Its name now.",
+      "new_name": "The name the team sees in Blank.",
+      "profile": "What customers see.",
+      "profile.name": "Meta checks a new name first.",
+      "profile.category": "Category.",
+      "profile.photo": "Path.",
+      "profile.about": "Up to 139 characters.",
+      "profile.description": "Up to 512.",
+      "profile.address": "Up to 256.",
+      "profile.email": "Up to 128.",
+      "profile.websites": "Up to 2.",
+      "hold_on_new_code": "Hold messages when a person's security code changes."
+    },
+    "example": {"number": "Service", "profile": {"about": "Open Monday to Saturday"}},
+    "gives": "As it stands now.",
+    "later": "Meta's answer about a new name"
+  },
+  "set_username": {
+    "does": "Gives a number a username, such as @hillside.kitchens, or takes it away. People can then write without knowing the phone number.",
+    "fields": {
+      "number": "Name of the number.",
+      "username": "3 to 35 of the letters a to z, numbers, periods and underscores. Leave it out to remove it."
+    },
+    "example": {"number": "Service", "username": "hillside.kitchens"},
+    "gives": "The username, or names that are free."
+  },
+  "ask_blue_tick": {
+    "does": "Asks Meta for the blue tick for a number that is only in Blank. After a no, Meta wants 30 days before the next try.",
+    "fields": {
+      "number": "Name of the number."
+    },
+    "example": {"number": "Service"},
+    "gives": "Asked.",
+    "later": "yes or no, in whatsapp.numbers"
+  },
+  "set_storage": {
+    "does": "Changes the country where Meta keeps a number's messages. The number is registered again, which takes up to five minutes. The PIN is the person's own: use ask_person with change PIN.",
+    "fields": {
+      "number": "Name of the number.",
+      "keep_in": "Where Meta decides, a country Meta offers such as India, or Delete after 1 hour. With the last one, a message that can't be delivered within an hour is lost."
+    },
+    "example": {"number": "Service", "keep_in": "India"},
+    "gives": "As it stands now."
+  },
+  "ask_person": {
+    "does": "For the buttons only a person can use: sign in, pay, sign, scan a code, talk, or decide something for a customer. It puts one row on Today with the button that opens the right page. Say in why what stands still until it is done. Never ask for a password, code or card number in words.",
+    "fields": {
+      "step": "The step.",
+      "about": "The number, the payment account or the person it is about.",
+      "why": "One sentence for the person."
+    },
+    "example": {"step": "add money", "about": "Shop", "why": "Shop can't send anything until you add money at Meta."},
+    "gives": "The number of the row on Today.",
+    "later": "done, when the person did it"
+  }
+}

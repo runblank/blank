@@ -1,0 +1,65 @@
+{
+  "save_link": {
+    "does": "Makes or changes a short link, with a QR code, that opens a chat or a call with one number. Use it for a website, a card, a van or a shop window. Changing it keeps the same link and code, so what is printed goes on working.",
+    "fields": {
+      "name": "Where it will be put, like Van or Shop window.",
+      "number": "Name of the number.",
+      "opens": "chat when you leave it out.",
+      "first_message": "Up to 140 characters, filled in for them."
+    },
+    "form": ["was"],
+    "example": {"name": "Van", "number": "Sales", "first_message": "Hi, I saw your van and would like to know more."},
+    "gives": "The address, and the QR code as PNG and SVG files."
+  },
+  "set_new_chat": {
+    "does": "Sets what people see when they open a new chat with a number: up to 4 questions to tap and up to 30 commands. It replaces what is there, so read the number's row first.",
+    "fields": {
+      "number": "Name of the number.",
+      "questions": "Up to 80 characters each, no emojis.",
+      "commands": "Commands.",
+      "commands.name": "Up to 32 characters.",
+      "commands.does": "Up to 256 characters."
+    },
+    "example": {"number": "Service", "questions": ["What does a repair cost?", "When can you come?"]},
+    "gives": "As it stands now."
+  },
+  "save_ad_greeting": {
+    "does": "Makes the first message people see when they come from an ad on Facebook or Instagram. The owner then picks it in Meta's Ads Manager.",
+    "fields": {
+      "name": "The owner looks for it in Ads Manager.",
+      "number": "Name of the number.",
+      "text": "The greeting.",
+      "questions": "Up to 4 to tap, 80 characters each.",
+      "first_message": "Or one message filled in for them."
+    },
+    "form": ["was"],
+    "example": {"name": "Wardrobes, January", "number": "Sales", "text": "Hi. Thanks for asking about our wardrobes.", "questions": ["What does it cost?"]},
+    "gives": "The greeting, and what to choose in Ads Manager: Partner App, then Blank."
+  },
+  "save_signup_link": {
+    "does": "Makes a link where people sign up for offers on WhatsApp. Everybody who signs up becomes a row in a list.",
+    "fields": {
+      "name": "Where the link will be put.",
+      "number": "Name of the number.",
+      "sign_up_for": "What they get, and how often.",
+      "message": "What they get afterwards. {{promo_code}} puts the code in.",
+      "code": "Letters and numbers only.",
+      "save_in": "Name of the list.",
+      "privacy_policy": "Address of the privacy policy.",
+      "on": "Off closes the sign-up, the link stays."
+    },
+    "form": ["website", "was"],
+    "example": {"name": "Website", "number": "Sales", "sign_up_for": "New kitchens and wardrobes, once a month.", "message": "Thank you for signing up.", "save_in": "Subscribers", "privacy_policy": "https://hillside.example/privacy"},
+    "gives": "The address and the QR code.",
+    "later": "who signed up, as rows in the list"
+  },
+  "remove_link": {
+    "does": "Deletes a link or an ad greeting. A chat link and its printed QR code stop working. A call link only leaves the list. A sign-up link can't be deleted: turn it off with save_signup_link.",
+    "fields": {
+      "kind": "Kind.",
+      "name": "Its name."
+    },
+    "example": {"kind": "link", "name": "Old shop window"},
+    "gives": "Deleted."
+  }
+}
