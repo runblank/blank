@@ -8,6 +8,8 @@ use gpui::{
     RenderOnce, SharedString, Window, div, prelude::*, px, relative, svg,
 };
 
+use crate::whatsapp::parts::popup_under;
+
 /// How wide a bubble gets at most, as a share of the chat.
 const WIDEST: f32 = 0.76;
 
@@ -42,7 +44,8 @@ pub struct Bubble {
     wrong: Option<Wrong>,
     later: Option<SharedString>,
     reaction: Option<SharedString>,
-    held: bool,
+    under_time: Option<AnyElement>,
+    under_react: Option<AnyElement>,
     on_react: Option<Press>,
     on_reply: Option<Press>,
     children: Vec<AnyElement>,
@@ -61,7 +64,8 @@ impl Bubble {
             wrong: None,
             later: None,
             reaction: None,
-            held: false,
+            under_time: None,
+            under_react: None,
             on_react: None,
             on_reply: None,
             children: Vec::new(),
@@ -122,9 +126,15 @@ impl Bubble {
         self
     }
 
-    /// Keeps the tools in sight, while the reactions of this message are open.
-    pub fn held(mut self, held: bool) -> Self {
-        self.held = held;
+    /// What floats under the time and the ticks.
+    pub fn under_time(mut self, popup: Option<AnyElement>) -> Self {
+        self.under_time = popup;
+        self
+    }
+
+    /// What floats under the tool that reacts. It keeps the tools in sight.
+    pub fn under_react(mut self, popup: Option<AnyElement>) -> Self {
+        self.under_react = popup;
         self
     }
 
@@ -153,6 +163,11 @@ impl ParentElement for Bubble {
     }
 }
 
+/// How high the line with the time is.
+const TIME_HEIGHT: f32 = 14.0;
+/// How large a tool beside a bubble is.
+const TOOL_SIZE: f32 = 26.0;
+
 /// A line of small words under a message, at its right.
 fn small_line(color: Hsla) -> gpui::Div {
     div()
@@ -162,7 +177,7 @@ fn small_line(color: Hsla) -> gpui::Div {
         .gap(px(5.0))
         .mt(px(2.0))
         .text_size(px(11.0))
-        .line_height(px(14.0))
+        .line_height(px(TIME_HEIGHT))
         .text_color(color)
 }
 
@@ -174,7 +189,7 @@ fn tool(id: &'static str, icon: &'static [u8], held: bool, press: Press, cx: &Ap
         .flex()
         .items_center()
         .justify_center()
-        .size(px(26.0))
+        .size(px(TOOL_SIZE))
         .rounded(px(5.0))
         .group("tool")
         .when(held, |this| this.bg(colors.fill))
@@ -195,7 +210,7 @@ impl RenderOnce for Bubble {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
         let group = SharedString::from(format!("bubble-{:?}", self.id));
-        let (mine, held) = (self.mine, self.held);
+        let (mine, held) = (self.mine, self.under_react.is_some());
         let (fill, line) = if self.bare {
             (gpui::transparent_black(), gpui::transparent_black())
         } else if mine {
@@ -217,7 +232,9 @@ impl RenderOnce for Bubble {
             })
             .when_some(self.on_ticks, |this, press| {
                 this.cursor_pointer().on_click(press)
-            });
+            })
+            .relative()
+            .children(self.under_time.map(|popup| popup_under(TIME_HEIGHT, popup)));
 
         let wrong = self.wrong.map(|wrong| {
             small_line(colors.bad)
@@ -263,7 +280,13 @@ impl RenderOnce for Bubble {
                         .hover(|style| style.opacity(1.0))
                 })
                 .when_some(self.on_react, |this, press| {
-                    this.child(tool("react", icons::SMILE, held, press, cx))
+                    let popup = self.under_react.map(|popup| popup_under(TOOL_SIZE, popup));
+                    this.child(
+                        div()
+                            .relative()
+                            .child(tool("react", icons::SMILE, held, press, cx))
+                            .children(popup),
+                    )
                 })
                 .when_some(self.on_reply, |this, press| {
                     this.child(tool("reply", icons::REPLY, false, press, cx))
