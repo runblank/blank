@@ -54,6 +54,7 @@ pub struct Button {
     low: Option<f32>,
     small: bool,
     full: bool,
+    soft: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -73,6 +74,7 @@ impl Button {
             low: None,
             small: false,
             full: false,
+            soft: false,
             on_click: None,
         }
     }
@@ -101,6 +103,12 @@ impl Button {
     /// Uses the danger button style.
     pub fn danger(self) -> Self {
         self.variant(ButtonVariant::Danger)
+    }
+
+    /// Draws it in the softer color, for a button that stands beside more important ones.
+    pub fn soft(mut self) -> Self {
+        self.soft = true;
+        self
     }
 
     /// Places a 14 px icon, given as SVG bytes, before the label.
@@ -186,6 +194,7 @@ impl RenderOnce for Button {
             low,
             small,
             full,
+            soft,
             on_click,
         } = self;
 
@@ -287,6 +296,11 @@ impl RenderOnce for Button {
                     ),
                 }
             };
+
+        let text_color = match soft && !disabled {
+            true => colors.soft,
+            false => text_color,
+        };
 
         let press_id = ElementId::from((id.clone(), "button-press"));
         let mut button = div()
