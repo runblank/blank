@@ -5,22 +5,31 @@ use blank_protocol::{
     call,
     whatsapp::{ChatLine, ListOf, Part, Standing, TemplateOf, WhatsAppNews},
 };
+use blank_theme::ActiveTheme;
+use blank_ui::Button;
 use blank_whatsapp::rules::address::full_phone;
 use gpui::{
-    App, Context, Empty, Entity, IntoElement, Render, Subscription, Task, Window, prelude::*,
+    AnyElement, App, Context, Entity, IntoElement, Render, Subscription, Task, Window, canvas, div,
+    prelude::*, px,
 };
 
 use crate::{
     store::StoreEvent,
     whatsapp::{
         Frame, Place, Somebody,
-        chats::{OpenChat, Who},
+        chats::{OpenChat, OpenChatEvent, Who},
         write::choose_template::ChooseTemplate,
     },
 };
 
+/// How many chats show first, and how many more each press of `Show more` adds.
+const PART: usize = 3;
 /// The most chats that are looked for.
 const MOST: u64 = 50;
+/// How high a chat is when the workspace doesn't say, and the least that leaves room for
+/// messages over the box.
+const HEIGHT: f32 = 420.0;
+const LEAST_HEIGHT: f32 = 260.0;
 
 /// Opens what an action that writes on WhatsApp is for: the template it names, over what the
 /// window shows, or the chat. Without a number of the business that is connecting one.
@@ -63,6 +72,9 @@ pub struct SheetWhatsApp {
     /// The same in the form a chat keeps them in. None until the business has a number.
     phones: Vec<String>,
     chats: Vec<Shown>,
+    /// How many of them show.
+    most: usize,
+    height: f32,
     /// How WhatsApp stood when it was last looked at.
     standing: Option<Standing>,
     reading: Option<Task<()>>,
@@ -109,6 +121,8 @@ impl SheetWhatsApp {
             written: Vec::new(),
             phones: Vec::new(),
             chats: Vec::new(),
+            most: PART,
+            height: HEIGHT,
             reading: None,
             stale: false,
         }
@@ -116,6 +130,11 @@ impl SheetWhatsApp {
 
     /// Takes the phone numbers of a record as it was read now.
     pub fn show(&mut self, sheet: &Sheet, cx: &mut Context<Self>) {
+        let parts = sheet.layout.iter().flat_map(|layout| &layout.rows);
+        let mut parts = parts.flatten();
+        let part = parts.find(|part| part.kind_name() == "whatsapp");
+        let height = part.and_then(|part| part.height);
+        self.height = height.map_or(HEIGHT, |height| height.value().max(LEAST_HEIGHT));
         if self.written != sheet.whatsapp {
             self.written = sheet.whatsapp.clone();
             self.find_phones(cx);
@@ -259,8 +278,102 @@ impl SheetWhatsApp {
     }
 }
 
+impl SheetWhatsApp {
+    /// The chat to draw at this place.
+    fn open(
+        &mut self,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<OpenChat>> {
+        let shown = self.chats.get_mut(at)?;
+        if let Some((open, _)) = &shown.open {
+            return Some(open.clone());
+        }
+        let open = cx.new(|cx| OpenChat::new(self.frame.clone(), false, window, cx));
+        let heard = cx.subscribe(&open, Self::told);
+        let chat = shown.chat.clone().map(Who::Chat);
+        let who = chat.unwrap_or_else(|| Who::Phone(shown.phone.clone()));
+        shown.open = Some((open.clone(), heard));
+        open.update(cx, |open, cx| open.open(who, cx));
+        Some(open)
+    }
+
+    fn told(&mut self, told: Entity<OpenChat>, event: &OpenChatEvent, cx: &mut Context<Self>) {
+        match event {
+            OpenChatEvent::Found(chat) => {
+                let is_it = |shown: &&mut Shown| {
+                    let open = shown.open.as_ref();
+                    open.is_some_and(|(open, _)| *open == told)
+                };
+                if let Some(shown) = self.chats.iter_mut().find(is_it) {
+                    shown.chat = Some(chat.to_string());
+                }
+            }
+            OpenChatEvent::WriteTo(somebody) => {
+                self.frame.open(Place::ChatWith(somebody.clone()), cx);
+            }
+        }
+    }
+
+    /// One chat in its frame. Only where its lower half is in sight its messages count as
+    /// seen, and the record scrolls on where the chat has nothing more to scroll to.
+    fn draw_chat(&self, open: Entity<OpenChat>, cx: &mut Context<Self>) -> AnyElement {
+        let (seen, scrolled) = (open.clone(), open.clone());
+        let look = canvas(
+            move |bounds, window, cx| {
+                let sight = window.content_mask().bounds;
+                let in_sight =
+                    sight.top() <= bounds.center().y && bounds.bottom() <= sight.bottom() + px(2.0);
+                cx.defer(move |cx| seen.update(cx, |open, cx| open.set_in_sight(in_sight, cx)));
+            },
+            |_, _, _, _| {},
+        );
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .w_full()
+            .h(px(self.height))
+            .border_1()
+            .border_color(cx.theme().colors.line)
+            .rounded(px(8.0))
+            .overflow_hidden()
+            .on_scroll(move |event, window, cx| {
+                let by = event.delta.pixel_delta(window.line_height()).y;
+                if scrolled.read(cx).scrolls(by, cx) {
+                    cx.stop_propagation();
+                }
+            })
+            .child(open)
+            .child(look.absolute().top_0().left_0().size_full())
+            .into_any_element()
+    }
+}
+
 impl Render for SheetWhatsApp {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        Empty
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.chats.len().min(self.most);
+        let chats = (0..shown).filter_map(|at| self.open(at, window, cx));
+        let chats: Vec<_> = chats.collect();
+        let chats: Vec<_> = chats
+            .into_iter()
+            .map(|open| self.draw_chat(open, cx))
+            .collect();
+        let more = (self.chats.len() > self.most).then(|| {
+            let more = Button::new("sheet-whatsapp-more", "Show more").quiet();
+            let more = more.on_click(cx.listener(|this, _, _, cx| {
+                this.most += PART;
+                cx.notify();
+            }));
+            div().flex().ml(px(-12.0)).child(more)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .w_full()
+            .children(chats)
+            .children(more)
     }
 }
