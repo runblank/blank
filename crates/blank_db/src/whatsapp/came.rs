@@ -59,18 +59,25 @@ impl Database {
     }
 
     /// The chat of whoever Meta names, by Meta's id of them or their phone number on one
-    /// number. A new one is made when there is none, and what wasn't known is filled in.
+    /// number, or by their username when nothing else of them is known. A new one is made
+    /// when there is none, and what wasn't known is filled in.
     pub fn whatsapp_chat_of(
         &self,
         who: WhatsAppChat,
     ) -> impl Future<Output = anyhow::Result<WhatsAppChat>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
+            if who.meta_id.is_none() && who.phone.is_none() && who.username.is_none() {
+                anyhow::bail!("a chat with nobody can't be found or made");
+            }
             write(&db, WhatsAppBy::Blank, async |conn| {
                 let sql = format!(
                     "SELECT {} FROM whatsapp.chats t \
-                      WHERE t.number = $1 AND (t.meta_id = $2 OR t.phone = $3) \
-                      ORDER BY t.meta_id = $2 DESC NULLS LAST FOR UPDATE",
+                      WHERE t.number = $1 AND (t.meta_id = $2 OR t.phone = $3 \
+                            OR t.username = $4 AND t.meta_id IS NULL AND t.phone IS NULL) \
+                      ORDER BY t.meta_id = $2 DESC NULLS LAST, \
+                               t.phone = $3 DESC NULLS LAST, t.place \
+                        FOR UPDATE",
                     select("t", WhatsAppChat::COLUMNS)
                 );
                 // When somebody else makes the same chat at this moment, it is there the
@@ -80,6 +87,7 @@ impl Database {
                         .bind(&who.number)
                         .bind(&who.meta_id)
                         .bind(&who.phone)
+                        .bind(&who.username)
                         .fetch_all(&mut *conn)
                         .await
                         .context("look for the chat of somebody")?;
