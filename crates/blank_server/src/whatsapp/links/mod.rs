@@ -1,7 +1,7 @@
 //! What makes people write: links with their QR codes, what a new chat with a number shows,
 //! greetings for ads, and links where people sign up for offers.
 
-use blank_db::{WhatsAppBy, WhatsAppLink, WhatsAppLinks, WhatsAppNumber};
+use blank_db::{WhatsAppAccount, WhatsAppBy, WhatsAppLink, WhatsAppLinks, WhatsAppNumber};
 use blank_whatsapp::Refusal;
 
 use super::{
@@ -11,9 +11,11 @@ use super::{
 use crate::shared::unix_secs;
 
 mod code;
+mod greetings;
 mod link;
 pub(super) mod new_chat;
 
+pub(super) use greetings::save_ad_greeting;
 pub(super) use link::save_link;
 pub(super) use new_chat::set_new_chat;
 
@@ -65,6 +67,13 @@ async fn number(work: &Work, name: &str) -> Result<WhatsAppNumber, Vec<Refusal>>
         let why = format!("There is no number {name}.");
         vec![Refusal::at("number", why)]
     })
+}
+
+/// The account that the links belong to at Meta.
+async fn account(work: &Work) -> Result<WhatsAppAccount, Vec<Refusal>> {
+    let account = work.db.whatsapp_account(WhatsAppBy::Blank);
+    let account = account.await.map_err(broke)?;
+    account.ok_or_else(|| vec![MetaError::NoKey.refusal()])
 }
 
 /// Puts a link into the list that Meta has just made. When that fails, Meta forgets it, because

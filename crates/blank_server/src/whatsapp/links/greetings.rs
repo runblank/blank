@@ -1,0 +1,191 @@
+//! What somebody sees first who comes from an ad. Meta has the greetings of an account, and the
+//! person chooses one of them for an ad in Ads Manager.
+
+use blank_db::{WhatsAppLink, WhatsAppLinks};
+use blank_protocol::whatsapp::Part;
+use blank_whatsapp::{
+    SaveAdGreeting, refusals::numbers::greeting_in_use, rules::links::check_ad_greeting,
+};
+use reqwest::Method;
+use serde_json::{Value, json};
+
+use super::{Found, account, add, change, now, number};
+use crate::whatsapp::{
+    functions::{Answer, Came, Step, Work, nothing_stops},
+    meta::{Meta, MetaError},
+    news,
+};
+
+/// Under this word a greeting says whether a running ad uses it.
+const AD_RUNNING: &str = "ad_running";
+
+/// How many greetings are read at once.
+const AT_ONCE: u32 = 500;
+
+/// How a greeting stands at Meta.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    Free,
+    InUse,
+    Gone,
+}
+
+pub(in crate::whatsapp) async fn save_ad_greeting(
+    work: &Work,
+    with: SaveAdGreeting,
+    step: Step,
+) -> Answer<SaveAdGreeting> {
+    if let Some(name) = &with.number {
+        number(work, name).await?;
+    }
+    let questions = with.questions.iter().map(|asks| asks.trim().to_string());
+    let with = SaveAdGreeting {
+        name: with.name.trim().to_string(),
+        text: with.text.trim().to_string(),
+        questions: questions.filter(|asks| !asks.is_empty()).collect(),
+        first_message: with.first_message.trim().to_string(),
+        ..with
+    };
+    let of = WhatsAppLinks::AdGreetings;
+    let found = Found::look(work, of, &with.name, with.was.as_deref()).await?;
+    let warned = nothing_stops(check_ad_greeting(&with, found.taken))?;
+    let account = account(work).await?.id;
+    let before = found.row.clone().unwrap_or_default();
+    let stands = match &found.row {
+        Some(row) => stands(work, &account, row).await,
+        None => Stands::Gone,
+    };
+    if stands == Stands::InUse {
+        return Err(vec![greeting_in_use()]);
+    }
+    if step == Step::Check {
+        return Ok((Came::Would(json!(with)), warned));
+    }
+
+    let mut after = WhatsAppLink {
+        kind: "ad greeting".to_string(),
+        name: with.name,
+        number: with.number.or(before.number.clone()),
+        text: with.text,
+        is_on: false,
+        edited_at: now(),
+        meta_id: before.meta_id.clone().filter(|_| stands == Stands::Free),
+        ..before
+    };
+    let set = [
+        ("questions", json!(with.questions)),
+        ("first_message", json!(with.first_message)),
+        (AD_RUNNING, json!(false)),
+    ];
+    let set = set.map(|(name, value)| (name.to_string(), value));
+    after.content.extend(set);
+    let told = async {
+        let told = tell(work, &account, after.clone()).await;
+        told.map_err(|no| vec![no.refusal()])
+    };
+    let row = match found.row {
+        Some(before) => change(work, before, &after, told).await?,
+        None => {
+            let row = told.await?;
+            let forget = forget(work, &account, &row);
+            add(work, row.clone(), forget).await?
+        }
+    };
+    news::changed(&work.shared, &[Part::Links, Part::Standing], None);
+    let gives = SaveAdGreeting {
+        name: row.name,
+        number: row.number,
+        text: row.text,
+        questions: with.questions,
+        first_message: with.first_message,
+        was: None,
+    };
+    Ok((Came::Done(gives), warned))
+}
+
+fn path(account: &str) -> String {
+    format!("{account}/welcome_message_sequences")
+}
+
+/// Gives Meta a greeting, which then has Meta's id.
+async fn tell(work: &Work, account: &str, row: WhatsAppLink) -> Result<WhatsAppLink, MetaError> {
+    let mut shows = json!({ "text": row.text });
+    let first = row.content["first_message"].as_str().unwrap_or_default();
+    if !first.is_empty() {
+        shows["autofill_message"] = json!({ "content": first });
+    }
+    let questions = row.content["questions"].as_array().into_iter().flatten();
+    let questions: Vec<Value> = questions.map(|asks| json!({ "title": asks })).collect();
+    if !questions.is_empty() {
+        shows["ice_breakers"] = questions.into();
+    }
+    let mut with = json!({ "name": row.name, "welcome_message_sequence": shows });
+    if let Some(id) = &row.meta_id {
+        with["sequence_id"] = id.as_str().into();
+    }
+    let meta = Meta::of(&work.shared, account)?;
+    let said = meta.ask(Method::POST, &path(account), &with).await?;
+    let id = said["sequence_id"].as_str().map(str::to_string);
+    let id = id.or(row.meta_id).ok_or(MetaError::NoAnswer)?;
+    Ok(WhatsAppLink {
+        meta_id: Some(id),
+        ..row
+    })
+}
+
+/// Meta's ids of the greetings it has, or of the one that is asked for, and whether a running ad
+/// uses each.
+async fn listed(
+    meta: &Meta<'_>,
+    account: &str,
+    only: Option<&str>,
+) -> Result<Vec<(String, bool)>, MetaError> {
+    let with = match only {
+        Some(id) => json!({ "sequence_id": id }),
+        None => json!({ "limit": AT_ONCE }),
+    };
+    let said = meta.ask(Method::GET, &path(account), &with).await?;
+    let all = said.as_array().or_else(|| said["data"].as_array());
+    let all = all.ok_or(MetaError::NoAnswer)?.iter();
+    let one = |one: &Value| {
+        let id = one["sequence_id"].as_str()?.to_string();
+        Some((id, one["is_used_in_ad"] == true))
+    };
+    Ok(all.filter_map(one).collect())
+}
+
+/// Asks Meta how a greeting stands. Without an answer it is as Blank knew it last.
+async fn stands(work: &Work, account: &str, row: &WhatsAppLink) -> Stands {
+    let known = match runs(row) {
+        true => Stands::InUse,
+        false => Stands::Free,
+    };
+    let Some(id) = row.meta_id.as_deref() else {
+        return known;
+    };
+    let Ok(meta) = Meta::of(&work.shared, account) else {
+        return known;
+    };
+    match listed(&meta, account, Some(id)).await {
+        Ok(all) => match all.iter().find(|(there, _)| there == id) {
+            Some((_, true)) => Stands::InUse,
+            Some((_, false)) => Stands::Free,
+            None => Stands::Gone,
+        },
+        Err(_) => known,
+    }
+}
+
+fn runs(row: &WhatsAppLink) -> bool {
+    row.content.get(AD_RUNNING) == Some(&Value::Bool(true))
+}
+
+/// Meta forgets a greeting.
+async fn forget(work: &Work, account: &str, row: &WhatsAppLink) -> Result<(), MetaError> {
+    let Some(id) = &row.meta_id else {
+        return Ok(());
+    };
+    let meta = Meta::of(&work.shared, account)?;
+    let (path, with) = (path(account), json!({ "sequence_id": id }));
+    meta.ask(Method::DELETE, &path, &with).await.map(drop)
+}
