@@ -13,6 +13,13 @@ pub fn not_connected(account: &str, company: &str) -> Refusal {
     .next("ask_person with connect payments")
 }
 
+/// The payment company wants to see one payment before the first real one. `through` is the
+/// company, or the account.
+pub fn test_payment_first(through: &str) -> Refusal {
+    let why = format!("{through} wants a test payment first. Make one in Settings.");
+    Refusal::at("through", why).next("ask_person with connect payments")
+}
+
 pub fn no_account() -> Refusal {
     Refusal::at(
         "through",

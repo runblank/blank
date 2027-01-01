@@ -83,11 +83,16 @@ pub(super) async fn pay_to(
         };
         return Ok((String::new(), Some(refused)));
     };
-    let refused = if !works(&found) {
-        let company = payment_company(&found.through);
-        Some(selling::not_connected(&found.name, company))
-    } else {
-        (found.through == BY_UPI && total.amount > MOST_BY_UPI).then(above_upi)
+    let refused = match found.state.as_str() {
+        "active" => (found.through == BY_UPI && total.amount > MOST_BY_UPI).then(above_upi),
+        "needs testing" => {
+            let company = called(&all, &found.name, &found.through);
+            Some(selling::test_payment_first(company))
+        }
+        _ => {
+            let company = payment_company(&found.through);
+            Some(selling::not_connected(&found.name, company))
+        }
     };
     Ok((found.name.clone(), refused))
 }
