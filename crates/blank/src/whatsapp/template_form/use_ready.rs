@@ -6,17 +6,17 @@ use blank_protocol::{
     Nothing, call,
     whatsapp::{Part, TemplateOf, WhatsAppNews},
 };
-use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
+use blank_ui::{Button, PickChoice, PickList, PickListEvent, PickListSize};
 use blank_whatsapp::{
-    ButtonKind, LANGUAGES, Template,
+    ButtonKind, LANGUAGES, Refusal, SaveTemplate, Template,
     rules::{
         address::LONGEST_ADDRESS,
         template::{Known, LONGEST_NAME, check},
     },
 };
 use gpui::{
-    App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Window, div,
-    prelude::*,
+    AnyElement, App, Context, Div, Entity, Focusable, IntoElement, Render, SharedString,
+    Subscription, Task, Window, div, prelude::*,
 };
 
 use super::{
@@ -25,11 +25,13 @@ use super::{
     beside::{business_name, country_code},
     button_row::LONGEST_PHONE,
     draft::{key_of, named, own_name},
-    phone_band,
+    notices, phone_band,
+    submit::{Submitted, save_and_submit},
+    to_fix::to_fix,
     words::{of_button, read, write},
 };
 use crate::whatsapp::{
-    Frame, PlaceView, TemplateKey,
+    Frame, Place, PlaceView, TemplateKey,
     parts::{
         FormCell, FormFieldEvent, FormText, Mistakes, form_page, form_section, template_phone,
     },
@@ -47,7 +49,12 @@ pub struct UseReady {
     country: &'static str,
     /// A name and a language that another template has.
     taken: Option<TemplateKey>,
+    /// Kept in the workspace under this name, but not at Meta yet.
+    kept: Option<TemplateKey>,
     mistakes: Mistakes,
+    /// What stood in the way, when that belongs to no field.
+    refused: Vec<Refusal>,
+    making: Option<Task<()>>,
     fields: HashMap<String, (Entity<FormText>, Subscription)>,
     language: Option<(Entity<PickList>, Subscription)>,
 }
@@ -74,7 +81,10 @@ impl UseReady {
             business: String::new(),
             country: "",
             taken: None,
+            kept: None,
             mistakes: Mistakes::default(),
+            refused: Vec::new(),
+            making: None,
             fields: HashMap::new(),
             language: None,
         };
@@ -106,7 +116,9 @@ impl UseReady {
         };
         ask::<call::WhatsAppTemplate, _>(&self.frame, asked, cx, move |this, found, cx| {
             if this.template.as_ref().map(key_of).as_ref() == Some(&key) {
-                this.taken = found.map(|_| key);
+                this.taken = found
+                    .map(|_| key)
+                    .filter(|key| this.kept.as_ref() != Some(key));
                 this.check();
                 cx.notify();
             }
@@ -154,6 +166,79 @@ impl UseReady {
             _ => self.check(),
         }
         cx.notify();
+    }
+
+    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let store = self.frame.store().cloned();
+        let Some((template, store)) = self.template.clone().zip(store) else {
+            return;
+        };
+        if self.making.is_some() {
+            return;
+        }
+        self.refused.clear();
+        cx.notify();
+        if self.mistakes.submit().is_some() {
+            self.show_first(window, cx);
+            return;
+        }
+        let key = key_of(&template);
+        let was = self.kept.clone();
+        let save = SaveTemplate {
+            was: was.map(|was| (was.name, was.language)),
+            ..SaveTemplate::from_form(template)
+        };
+        self.making = Some(cx.spawn_in(window, async move |this, cx| {
+            let made = save_and_submit(&store, save, cx).await;
+            this.update_in(cx, |this, window, cx| {
+                this.making = None;
+                match made {
+                    Ok(Submitted::Sent) => this.frame.open(Place::Template { template: key }, cx),
+                    Ok(Submitted::Kept(saved, mut refused)) => {
+                        refused.extend(saved.mistakes);
+                        this.sent_back(key, refused, window, cx);
+                    }
+                    Err(refused) => this.say(refused),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// The workspace found something that could not be known here.
+    fn sent_back(
+        &mut self,
+        key: TemplateKey,
+        mut wrong: Vec<Refusal>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.kept = Some(key);
+        self.taken = None;
+        wrong.retain(|refusal| !refusal.warns);
+        self.say(wrong);
+        self.show_first(window, cx);
+    }
+
+    /// Says what stood in the way: under its field, or over the fields.
+    fn say(&mut self, wrong: Vec<Refusal>) {
+        let Some(template) = &self.template else {
+            return;
+        };
+        let asked = |it: &Refusal| it.at.as_deref().is_some_and(|at| is_asked(template, at));
+        let (here, other) = wrong.into_iter().partition(asked);
+        self.mistakes.set(here);
+        self.refused = other;
+    }
+
+    /// Holds the first field that has to be put right.
+    fn show_first(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.mistakes.first().and_then(|first| first.at.as_ref());
+        if let Some((field, _)) = first.and_then(|at| self.fields.get(at)) {
+            let focus = field.focus_handle(cx);
+            window.focus(&focus, cx);
+        }
     }
 }
 
@@ -280,8 +365,20 @@ impl UseReady {
 }
 
 impl PlaceView for UseReady {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let show = cx.listener(|this, _, window, cx| this.show_first(window, cx));
+        let to_fix = to_fix(self.mistakes.to_fix(), show, cx);
+        let create = Button::new("create-template", "Create template")
+            .working(self.making.is_some())
+            .on_click(cx.listener(|this, _, window, cx| this.create(window, cx)));
+        to_fix
+            .into_iter()
+            .chain([create.into_any_element()])
+            .collect()
+    }
+
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
-        if news.parts.contains(&Part::Templates) {
+        if news.parts.contains(&Part::Templates) && self.making.is_none() {
             self.look_for_name(cx);
         }
         if news.parts.contains(&Part::Number) {
@@ -297,7 +394,11 @@ impl Render for UseReady {
             .flex()
             .flex_1()
             .min_h_0()
-            .child(form_page().children(sections))
+            .child(
+                form_page()
+                    .children(notices(&self.refused))
+                    .children(sections),
+            )
             .child(self.phone(cx))
     }
 }
