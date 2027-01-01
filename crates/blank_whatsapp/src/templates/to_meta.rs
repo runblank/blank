@@ -5,17 +5,19 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ButtonKind, Category, Header, Template, TemplateButton, VariableKind, digits, language_code,
-    rules::text::variables,
+    ButtonKind, Category, Header, Template, TemplateButton, TemplateKind, VariableKind, digits,
+    language_code, rules::text::variables,
 };
 
-use super::special;
+use super::special::{self, ORDER_STATUS};
 
 /// What has to be looked up before Meta can be given a template.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TemplateIds<'a> {
     /// Meta's name for the sample file at the top, once it was uploaded.
     pub file: Option<&'a str>,
+    /// The same for the file of each card, in their order.
+    pub cards: &'a [String],
     /// Meta's id of the flow that a button opens.
     pub flow: Option<&'a str>,
     /// The calling code for a phone number without one, such as 91.
@@ -34,12 +36,14 @@ impl Category {
 }
 
 impl Template {
-    /// The whole template for its first review. Nothing when its sample file wasn't uploaded, or
-    /// for a kind that Blank can't submit.
+    /// The whole template for its first review. Nothing when a sample file wasn't uploaded.
     pub fn for_review(&self, ids: &TemplateIds) -> Option<Value> {
         let mut whole = self.for_edit(ids)?;
         whole["name"] = self.name.as_str().into();
         whole["language"] = self.language_code().into();
+        if self.kind == TemplateKind::OrderStatus {
+            whole["sub_category"] = ORDER_STATUS.into();
+        }
         Some(whole)
     }
 
@@ -105,18 +109,16 @@ impl Template {
     }
 
     fn components(&self, ids: &TemplateIds) -> Option<Vec<Value>> {
-        if !special::is_ordinary(&self.kind) {
-            return special::for_meta(self);
-        }
         if self.category == Category::Authentication {
             return Some(self.login_code());
         }
+        if self.kind != TemplateKind::Default {
+            return special::for_meta(self, ids);
+        }
         let mut parts = Vec::new();
         parts.extend(self.header_for_meta(ids)?);
-        parts.push(self.text("BODY", "body_text", &self.body, &self.samples));
-        if !self.footer.trim().is_empty() {
-            parts.push(json!({ "type": "FOOTER", "text": self.footer }));
-        }
+        parts.push(self.body_for_meta());
+        parts.extend(self.footer_for_meta());
         let asks = |button: &TemplateButton| button.kind == ButtonKind::CallPermission;
         if self.buttons.iter().any(asks) {
             parts.push(json!({ "type": "CALL_PERMISSION_REQUEST" }));
@@ -132,8 +134,17 @@ impl Template {
         Some(parts)
     }
 
+    pub(super) fn body_for_meta(&self) -> Value {
+        self.text("BODY", "body_text", &self.body, &self.samples)
+    }
+
+    pub(super) fn footer_for_meta(&self) -> Option<Value> {
+        let has_one = !self.footer.trim().is_empty();
+        has_one.then(|| json!({ "type": "FOOTER", "text": self.footer }))
+    }
+
     /// What stands at the top. Nothing at all when its file is missing.
-    fn header_for_meta(&self, ids: &TemplateIds) -> Option<Option<Value>> {
+    pub(super) fn header_for_meta(&self, ids: &TemplateIds) -> Option<Option<Value>> {
         let format = match &self.header {
             Header::None => return Some(None),
             Header::Location { .. } => {
@@ -199,14 +210,15 @@ impl Template {
         if let Some(minutes) = code.expires_minutes {
             parts.push(json!({ "type": "FOOTER", "code_expiration_minutes": minutes }));
         }
-        let button = json!({ "type": "OTP", "otp_type": "COPY_CODE", "text": code.button });
+        let mut button = json!({ "type": "OTP", "otp_type": "COPY_CODE", "text": code.button });
+        special::fill_in(&self.kind, &mut button);
         parts.push(json!({ "type": "BUTTONS", "buttons": [button] }));
         parts
     }
 }
 
 /// A button as Meta reads it. Whether the business may call is no button there.
-fn button_for_meta(button: &TemplateButton, ids: &TemplateIds) -> Option<Value> {
+pub(super) fn button_for_meta(button: &TemplateButton, ids: &TemplateIds) -> Option<Value> {
     let text = button.kind.own_text().unwrap_or(&button.text);
     Some(match button.kind {
         ButtonKind::Reply | ButtonKind::StopPromotions => {

@@ -60,6 +60,7 @@ impl Asked {
         };
         let ids = TemplateIds {
             file: file.as_deref(),
+            cards: &[],
             flow: flow.as_deref(),
             country: now.country(),
         };

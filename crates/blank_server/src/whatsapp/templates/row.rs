@@ -193,6 +193,7 @@ fn same_words(one: &Template, other: &Template) -> bool {
     let written = |template: &Template| {
         let ids = TemplateIds {
             file: Some(""),
+            cards: &[],
             flow: None,
             country: "",
         };

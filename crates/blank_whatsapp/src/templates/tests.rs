@@ -105,5 +105,6 @@ fn a_special_kind_is_known_by_its_parts() {
     });
     let read = TemplateAtMeta::read(&said).expect("a template");
     assert_eq!(read.template.kind.name(), "Limited-time offer");
-    assert!(read.template.for_review(&TemplateIds::default()).is_none());
+    let sent = read.template.for_review(&TemplateIds::default());
+    assert!(sent.is_some());
 }
