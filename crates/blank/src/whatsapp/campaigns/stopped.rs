@@ -20,7 +20,7 @@ pub(super) struct Held {
 
 /// Until when no campaign goes out. `None` while they go out, and the end of time for a locked
 /// account.
-fn stopped_until(standing: &Standing) -> Option<i64> {
+pub fn stopped_until(standing: &Standing) -> Option<i64> {
     standing.problems.iter().find_map(|problem| match problem {
         Problem::Locked { .. } => Some(i64::MAX),
         Problem::MessagesStopped { until } | Problem::TemplatesStopped { until } => Some(*until),

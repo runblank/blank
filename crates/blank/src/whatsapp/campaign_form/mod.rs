@@ -9,6 +9,7 @@ mod keep;
 mod moment;
 pub mod people_words;
 mod reach;
+mod send;
 pub mod value_field;
 pub mod values;
 mod variables;
@@ -23,7 +24,8 @@ use blank_protocol::{
 };
 use blank_whatsapp::{Refusal, ValueFrom};
 use gpui::{
-    App, Context, Div, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, IntoElement, Render, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 
 use self::{
@@ -51,8 +53,16 @@ pub struct CampaignForm {
     /// What stood in the form before anybody changed something.
     begun: Written,
     goes_out: GoesOut,
+    /// The campaign is scheduled, and stays so until one of the buttons is clicked.
+    scheduled: bool,
     draft: Draft,
     reached: Reached,
+    /// What stood in the way of sending it.
+    refused: Vec<Refusal>,
+    /// It is being kept or sent.
+    finishing: Option<Task<()>>,
+    /// It was, and the form is about to close.
+    done: bool,
     /// The name customers see, over the message on the phone.
     business: String,
     account_read: Option<Task<()>>,
@@ -86,8 +96,12 @@ impl CampaignForm {
             begun: written.clone(),
             written,
             goes_out: GoesOut::default(),
+            scheduled: false,
             draft: Draft::default(),
             reached: Reached::default(),
+            refused: Vec::new(),
+            finishing: None,
+            done: false,
             business: String::new(),
             account_read: None,
             files,
@@ -114,6 +128,7 @@ impl CampaignForm {
 
     /// Somebody changed the campaign: looks again who gets it, and keeps the draft.
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.refused.clear();
         self.read_reach(cx);
         self.keep_soon(cx);
         cx.notify();
@@ -142,10 +157,13 @@ impl CampaignForm {
     }
 
     /// What stood in the way, over the fields.
-    fn notices(&self) -> Option<Div> {
+    fn notices(&self) -> Vec<Div> {
         let failed = self.draft.failed;
         let failed = failed.then_some("Blank couldn't keep this draft. Trying again.");
-        failed.map(|words| div().pt(px(16.0)).child(Notice::new(words)))
+        let refused = self.refused.iter().map(|refusal| refusal.why.as_str());
+        let words = failed.into_iter().chain(refused);
+        let notice = |words: &str| div().pt(px(16.0)).child(Notice::new(words.to_string()));
+        words.map(notice).collect()
     }
 
     /// The section with the audience, the template and its variables.
@@ -179,6 +197,10 @@ fn first_number(frame: &Frame, cx: &App) -> String {
 }
 
 impl PlaceView for CampaignForm {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.finish_buttons(cx)
+    }
+
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
         // Somebody stopped offers, or was written to.
         let counts = [Part::Chats, Part::Campaigns, Part::Templates];

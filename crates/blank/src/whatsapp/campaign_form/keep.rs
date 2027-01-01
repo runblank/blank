@@ -88,15 +88,19 @@ impl CampaignForm {
         }));
     }
 
-    /// What has to be kept, when something has to be.
+    /// What has to be kept, when something has to be. A scheduled campaign stays as it is
+    /// until somebody says what becomes of it.
     fn to_keep(&self) -> Option<SaveCampaign> {
         let written = self.written.save(None);
         let empty = written.name.is_empty();
-        let due = self.draft.is_due(&written) && !empty;
+        let due = self.draft.is_due(&written) && !self.scheduled && !empty;
         due.then_some(written)
     }
 
     fn keep(&mut self, cx: &mut Context<Self>) {
+        if self.finishing.is_some() {
+            return;
+        }
         if self.draft.keeping.is_some() {
             self.draft.again = true;
             return;
@@ -136,7 +140,7 @@ impl CampaignForm {
     /// Nobody looks at the form any more: what was changed last is kept too, also without a
     /// name.
     pub(super) fn left(&mut self, cx: &mut App) {
-        if self.written == self.begun {
+        if self.scheduled || self.done || self.written == self.begun {
             return;
         }
         let mut written = self.written.save(None);
