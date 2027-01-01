@@ -3,7 +3,7 @@
 use blank_db::{WhatsAppBy, WhatsAppPayment, WhatsAppPaymentAccount};
 use blank_whatsapp::{
     BY_UPI, Money, Refusal, payment_company,
-    refusals::selling,
+    refusals::{one_of, selling},
     rules::selling::{MOST_BY_UPI, above_upi, used_order},
 };
 
@@ -73,13 +73,9 @@ pub(super) async fn pay_to(
         }
     };
     let Some(found) = found else {
-        let names: Vec<&str> = all.iter().map(|one| one.name.as_str()).collect();
-        let refused = match names.is_empty() {
+        let refused = match all.is_empty() {
             true => selling::no_account(),
-            false => Refusal::at(
-                "through",
-                format!("through is one of {}.", names.join(", ")),
-            ),
+            false => one_of("through", all.iter().map(|one| &one.name)),
         };
         return Ok((String::new(), Some(refused)));
     };

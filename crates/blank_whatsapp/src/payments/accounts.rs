@@ -28,6 +28,11 @@ pub fn payment_company(word: &str) -> &str {
         .map_or(word, |(_, name)| name)
 }
 
+/// Every payment company that Meta works with, by its own name.
+pub fn payment_companies() -> impl Iterator<Item = &'static str> {
+    COMPANIES.iter().map(|(_, name)| *name)
+}
+
 /// Whether Meta works with this company.
 pub fn is_payment_company(word: &str) -> bool {
     COMPANIES.iter().any(|(known, _)| *known == word)

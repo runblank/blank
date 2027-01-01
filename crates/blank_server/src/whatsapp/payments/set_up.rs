@@ -10,7 +10,11 @@ use blank_protocol::{
 };
 use blank_whatsapp::{
     AccountStands, BY_UPI, PAYMENT_TERMS, PaymentAccountAtMeta, Refusal, is_payment_company,
-    refusals::selling::{accept_payment_terms, no_account},
+    payment_companies,
+    refusals::{
+        one_of,
+        selling::{accept_payment_terms, no_account},
+    },
     rules::accounts::{NewAccount, check_account},
     stops,
 };
@@ -57,8 +61,7 @@ pub(in crate::whatsapp) async fn add(
     };
     let mut wrong = check_account(&wanted, known.iter().any(|(row, _)| same(row)));
     if !by_upi && !is_payment_company(&asked.service) {
-        let why = "service is one of razorpay, payu, billdesk, zaakpay, upi.";
-        wrong.push(Refusal::at("service", why));
+        wrong.push(one_of("service", payment_companies().chain(["UPI ID"])));
     }
     if stops(&wrong) {
         return Ok(answer(Err(wrong)));

@@ -8,6 +8,6 @@ mod tests;
 
 pub use accounts::{
     AccountStands, BY_UPI, PAYMENT_FIELD, PAYMENT_TERMS, PaymentAccountAtMeta, PaymentAccountNews,
-    is_payment_company, payment_company, payment_terms_at,
+    is_payment_company, payment_companies, payment_company, payment_terms_at,
 };
 pub use stands::{PaymentAtMeta, PaymentTold, RefundAtMeta, TriedToPay, Went};

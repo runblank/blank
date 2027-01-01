@@ -5,7 +5,10 @@ use std::time::Duration;
 
 use blank_db::{WhatsAppBy, WhatsAppPaymentAccount};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::{BY_UPI, Refusal, RemovePaymentAccount, RemovedAccount};
+use blank_whatsapp::{
+    BY_UPI, Refusal, RemovePaymentAccount, RemovedAccount,
+    refusals::{none_named, one_of},
+};
 use reqwest::Method;
 use serde_json::json;
 
@@ -27,9 +30,10 @@ pub(in crate::whatsapp) async fn remove_payment_account(
     let all = work.db.whatsapp_payment_accounts(WhatsAppBy::Person).await;
     let all = all.map_err(broke)?;
     let Some((row, waiting)) = all.iter().find(|(row, _)| row.name == with.account) else {
-        let names: Vec<&str> = all.iter().map(|(row, _)| row.name.as_str()).collect();
-        let why = format!("account is one of {}.", names.join(", "));
-        return Err(vec![Refusal::at("account", why)]);
+        return Err(vec![match all.is_empty() {
+            true => none_named("account", "payment account"),
+            false => one_of("account", all.iter().map(|(row, _)| &row.name)),
+        }]);
     };
     let removed = RemovedAccount {
         waiting: u64::try_from(*waiting).unwrap_or_default(),

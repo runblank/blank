@@ -74,7 +74,7 @@ pub use parts::{AskedFor, CallAnswer, Card, Contact, ListOption, ListSection, Lo
 pub use payments::{
     AccountStands, BY_UPI, PAYMENT_FIELD, PAYMENT_TERMS, PaymentAccountAtMeta, PaymentAccountNews,
     PaymentAtMeta, PaymentTold, RefundAtMeta, TriedToPay, Went, is_payment_company,
-    payment_company, payment_terms_at,
+    payment_companies, payment_company, payment_terms_at,
 };
 pub use prices::{Charge, list_price};
 pub use profile::{ProfileAtMeta, business_categories};
