@@ -129,7 +129,13 @@ impl FormCell {
 
     fn label(&self, cx: &App) -> Div {
         let colors = cx.theme().colors;
-        let line = div().flex().gap(px(6.0));
+        // A space stands before "Optional" too.
+        let gap = match (self.small, self.close) {
+            (true, _) => 8.5,
+            (false, true) => 7.5,
+            (false, false) => 9.5,
+        };
+        let line = div().flex().gap(px(gap));
         let line = match (self.small, self.soft) {
             (true, _) => line.mb(px(4.0)).text_meta().text_color(colors.soft),
             (false, true) => line.mb(px(4.0)).text_body().text_color(colors.soft),
