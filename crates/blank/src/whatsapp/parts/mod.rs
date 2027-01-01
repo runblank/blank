@@ -28,6 +28,7 @@ pub mod side_panel;
 pub mod state_mark;
 pub mod table;
 pub mod tick;
+pub mod value_fields;
 pub mod variables;
 pub mod when;
 
@@ -54,5 +55,6 @@ pub use side_panel::{SIDE_PANEL_WIDTH, SidePanel, reason_box};
 pub use state_mark::{StateMark, StateTone};
 pub use table::{Table, TableEvent};
 pub use tick::{popup_line, tick_mark};
+pub use value_fields::{ValueEvent, ValueFields, ValueSlot};
 pub use variables::{next_variable, variable_name};
 pub use when::When;
