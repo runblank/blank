@@ -1,14 +1,18 @@
 //! What an open part of a screen has to fill in.
 
 use blank_theme::ActiveTheme;
-use blank_ui::Button;
+use blank_ui::{Button, icons};
 use blank_whatsapp::{
     AnswerKind, FlowPart, FlowPartKind,
-    rules::flow::{LONGEST_HELPER, PartRule},
+    rules::flow::{LONGEST_HELPER, LONGEST_OPTION, PartRule},
 };
 use gpui::{AnyElement, Context, Div, IntoElement, Window, div, prelude::*, px};
 
-use super::{FlowForm, add::takes_files, words::of_part};
+use super::{
+    FlowForm,
+    add::takes_files,
+    words::{in_rules, of_part},
+};
 use crate::whatsapp::parts::{FormArea, FormCell, FormText, MenuChoice, Tick, tick_box};
 
 /// How high a text of several lines is.
@@ -180,6 +184,13 @@ impl FlowForm {
             let cell = self.cell("Helper text", &at).small().optional();
             cells.push(cell.columns(4).child(field).into_any_element());
         }
+        if let Some(most) = rule.options {
+            let count = part.options.len();
+            cells.push(
+                self.options(spot, count, most, window, cx)
+                    .into_any_element(),
+            );
+        }
         cells
     }
 
@@ -252,5 +263,67 @@ impl FlowForm {
             cx,
         );
         self.cell("Up to", &at).small().columns(1).child(field)
+    }
+
+    /// The options to choose from.
+    fn options(
+        &mut self,
+        (screen, place): Spot,
+        count: usize,
+        most: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FormCell {
+        let at = of_part(screen, place, "options");
+        let lines: Vec<_> = (0..count)
+            .map(|option| {
+                let line = self.counted(&format!("{at}.{option}"), LONGEST_OPTION, window, cx);
+                line.update(cx, |line, cx| line.set_cross(count > 1, cx));
+                line
+            })
+            .collect();
+        let add = Button::new("add-option", "Add option")
+            .quiet()
+            .soft()
+            .icon(icons::PLUS)
+            .disabled(count >= most)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.add_option((screen, place), cx);
+            }));
+        self.cell("Options", &at).small().columns(4).child(
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(6.0))
+                .children(lines.into_iter().map(|line| div().w_full().child(line)))
+                .child(div().ml(px(-8.0)).child(add)),
+        )
+    }
+
+    fn add_option(&mut self, (screen, place): Spot, cx: &mut Context<Self>) {
+        let Some(part) = self.part_mut(screen, place) else {
+            return;
+        };
+        part.options.push(String::new());
+        self.changed(cx);
+    }
+
+    /// Takes the option away whose field is called `at`.
+    pub(super) fn remove_option(&mut self, at: &str, cx: &mut Context<Self>) {
+        let (Some((screen, place)), Some(option)) = (
+            self.part.map(|place| (self.screen, place)),
+            at.strip_prefix(in_rules(at))
+                .and_then(|rest| rest.strip_prefix('.')?.parse::<usize>().ok()),
+        ) else {
+            return;
+        };
+        if let Some(part) = self.part_mut(screen, place)
+            && part.options.len() > 1
+            && option < part.options.len()
+        {
+            part.options.remove(option);
+            self.changed(cx);
+        }
     }
 }

@@ -7,7 +7,7 @@ use gpui::{
 
 use super::{
     FlowForm,
-    words::{read, write},
+    words::{in_rules, read, write},
 };
 use crate::whatsapp::{
     parts::{FormArea, FormCell, FormFieldEvent, FormText},
@@ -70,7 +70,7 @@ impl FlowForm {
     fn show_field(&self, at: &str, cx: &mut Context<Self>) {
         let words = read(&self.flow, at);
         if let Some(((field, _), words)) = self.fields.get(at).zip(words) {
-            field.show(&words, self.mistakes.is_bad(at), cx);
+            field.show(&words, self.mistakes.is_bad(in_rules(at)), cx);
         }
     }
 
@@ -79,6 +79,7 @@ impl FlowForm {
             return;
         };
         let words = field.text(cx);
+        let name = in_rules(at);
         match event {
             FormFieldEvent::Changed => {
                 // The field only took over what the flow says.
@@ -86,12 +87,13 @@ impl FlowForm {
                     return;
                 }
                 write(&mut self.flow, at, words);
-                self.mistakes.typed(at);
+                self.mistakes.typed(name);
                 self.changed(cx);
             }
             FormFieldEvent::Paused => self.mistakes.paused(),
-            FormFieldEvent::Left => self.mistakes.left(at, !words.is_empty()),
-            FormFieldEvent::Removed | FormFieldEvent::VariableWanted => {}
+            FormFieldEvent::Left => self.mistakes.left(name, !words.is_empty()),
+            FormFieldEvent::Removed => self.remove_option(at, cx),
+            FormFieldEvent::VariableWanted => {}
         }
         cx.notify();
     }

@@ -13,11 +13,22 @@ pub fn of_part(screen: usize, part: usize, field: &str) -> String {
     format!("screens.{screen}.parts.{part}.{field}")
 }
 
+/// The name the rules have for the field `at`. They look at the options of a question
+/// together, while each is a field of its own.
+pub fn in_rules(at: &str) -> &str {
+    match at.rsplit_once('.') {
+        Some((options, _)) if options.ends_with(".options") => options,
+        _ => at,
+    }
+}
+
 /// Which field of a flow a name means.
 enum Spot<'a> {
     Name,
     Screen(usize, &'a str),
     Part(usize, usize, &'a str),
+    /// An option of a question.
+    Option(usize, usize, usize),
 }
 
 fn spot(at: &str) -> Option<Spot<'_>> {
@@ -28,6 +39,9 @@ fn spot(at: &str) -> Option<Spot<'_>> {
         ["screens", screen, field] => Spot::Screen(number(screen)?, field),
         ["screens", screen, "parts", part, field] => {
             Spot::Part(number(screen)?, number(part)?, field)
+        }
+        ["screens", screen, "parts", part, "options", place] => {
+            Spot::Option(number(screen)?, number(part)?, number(place)?)
         }
         _ => return None,
     })
@@ -46,6 +60,10 @@ pub fn read(flow: &Flow, at: &str) -> Option<String> {
                 "helper" => &part.helper,
                 _ => return None,
             }
+        }
+        Spot::Option(screen, part, place) => {
+            let part = flow.screens.get(screen)?.parts.get(part)?;
+            part.options.get(place)?
         }
         Spot::Screen(..) => return None,
     };
@@ -72,6 +90,51 @@ fn field<'a>(flow: &'a mut Flow, at: &str) -> Option<&'a mut String> {
                 _ => return None,
             }
         }
+        Spot::Option(screen, part, place) => {
+            let part = flow.screens.get_mut(screen)?.parts.get_mut(part)?;
+            part.options.get_mut(place)?
+        }
         Spot::Screen(..) => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use blank_whatsapp::{AnswerKind, FlowPart, FlowPartKind, FlowScreen};
+
+    use super::*;
+
+    #[test]
+    fn every_field_is_found_by_its_name() {
+        let part = FlowPart {
+            kind: FlowPartKind::Dropdown,
+            ask: "Time".into(),
+            options: vec!["Morning".into(), "Evening".into()],
+            helper: String::new(),
+            must: true,
+            column: None,
+            takes: AnswerKind::Text,
+            up_to: None,
+        };
+        let screen = FlowScreen {
+            title: "Day".into(),
+            button: "Send".into(),
+            parts: vec![part],
+        };
+        let mut flow = Flow {
+            name: "Visit".into(),
+            screens: vec![screen],
+            ..Flow::default()
+        };
+        let option = of_part(0, 0, "options.1");
+        let fields = ["name".to_string(), of_screen(0, "title"), option.clone()];
+        for at in fields.iter().chain([&of_part(0, 0, "ask")]) {
+            let before = read(&flow, at).unwrap_or_default();
+            write(&mut flow, at, format!("{before} 2"));
+            assert_eq!(read(&flow, at), Some(format!("{before} 2")), "{at}");
+        }
+        assert_eq!(read(&flow, &of_part(0, 1, "ask")), None);
+        assert_eq!(read(&flow, &of_screen(0, "parts")), None);
+        assert_eq!(in_rules(&option), of_part(0, 0, "options"));
+    }
 }
