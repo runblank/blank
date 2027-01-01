@@ -1,5 +1,6 @@
 //! Campaigns, and the people they did not reach.
 
+use blank_core::Filter;
 use blank_db::{
     Database, WhatsAppBy, WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns,
     WhatsAppFind, WhatsAppMessage,
@@ -7,8 +8,8 @@ use blank_db::{
 use blank_protocol::{
     Failure,
     whatsapp::{
-        Campaign, CampaignLine, CampaignState, CampaignTab, CampaignsOf, Listed, MetaChooses,
-        OnWebsite, TemplateOf, WhyNot,
+        Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf, CampaignPerson, CampaignState,
+        CampaignTab, CampaignsOf, Listed, MetaChooses, OnWebsite, TemplateOf, WhyNot,
     },
 };
 use blank_whatsapp::{Content, SentTemplate};
@@ -32,6 +33,15 @@ pub(in crate::whatsapp) async fn list(
     Ok(listed(part.await.map_err(failed)?, |campaign| {
         line(&campaign)
     }))
+}
+
+fn only(column: &str, keep: &[&str]) -> Filter {
+    Filter {
+        column: column.to_string(),
+        keep: keep.iter().map(|value| value.to_string()).collect(),
+        from: None,
+        to: None,
+    }
 }
 
 fn line(campaign: &WhatsAppCampaign) -> CampaignLine {
@@ -116,6 +126,37 @@ async fn first_message(db: &Database, name: &str) -> Result<Option<SentTemplate>
         Content::Template(sent) => Some(*sent),
         _ => None,
     }))
+}
+
+/// A part of the people a campaign did not reach for one reason.
+pub(in crate::whatsapp) async fn people(
+    db: &Database,
+    asked: CampaignPeopleOf,
+) -> Result<CampaignPeople, Failure> {
+    let mut find = find(asked.list);
+    find.find.filters.push(only("reason", &[reason(asked.why)]));
+    let mut again = find.clone();
+    let part = db.whatsapp_list::<WhatsAppCampaignPerson>(asked.campaign.clone(), find);
+    let people = part.await.map_err(failed)?;
+    // Only what Meta held back can be sent again, each a day after it was tried.
+    again.find.filters.push(only("state", &["held"]));
+    (again.from, again.count) = (0, 1);
+    again.find.sort = Some(blank_core::SortBy {
+        column: "try_again_at".to_string(),
+        descending: false,
+    });
+    let again = db.whatsapp_list::<WhatsAppCampaignPerson>(asked.campaign, again);
+    let again = again.await.map_err(failed)?;
+    Ok(CampaignPeople {
+        can_get_again: again.total,
+        again_at: again.rows.first().and_then(|person| person.try_again_at),
+        people: listed(people, |person| CampaignPerson {
+            sent_again: !matches!(person.state.as_str(), "failed" | "held"),
+            chat: person.chat.unwrap_or_default(),
+            person: person.person,
+            phone: person.phone,
+        }),
+    })
 }
 
 /// The word a reason is kept and counted by.

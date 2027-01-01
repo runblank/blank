@@ -100,6 +100,10 @@ pub(crate) async fn answer(
         call::WhatsAppCampaign::NAME => {
             reply::<call::WhatsAppCampaign, _>(params, |asked| campaigns::one(db, asked.name)).await
         }
+        call::WhatsAppCampaignPeople::NAME => {
+            reply::<call::WhatsAppCampaignPeople, _>(params, |asked| campaigns::people(db, asked))
+                .await
+        }
         call::WhatsAppCatalog::NAME => {
             reply::<call::WhatsAppCatalog, _>(params, |asked| selling::products(db, asked)).await
         }
