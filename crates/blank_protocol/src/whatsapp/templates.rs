@@ -67,6 +67,10 @@ pub struct TemplateOf {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct TemplateFound {
     pub template: Template,
+    /// What replaces it once it is submitted, while somebody edits one that Meta has. A form
+    /// goes on with this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<Template>,
     pub state: TemplateState,
     /// Since when it stands like this.
     pub state_at: i64,

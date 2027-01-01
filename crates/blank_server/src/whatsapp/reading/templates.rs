@@ -93,7 +93,15 @@ fn found_one(found: WhatsAppTemplate) -> TemplateFound {
         price: None,
     });
     let last_edit = found.edits.last().copied().unwrap_or(found.edited_at);
+    let draft = found.edit.as_ref().map(|edit| Template {
+        name: found.name.clone(),
+        language: found.language.clone(),
+        ..filled(edit)
+    });
+    // Only an active template has to wait for its next edit.
+    let locked_until = ahead(found.editable_again_at).filter(|_| found.state == "active");
     TemplateFound {
+        draft,
         template: Template {
             name: found.name,
             language: found.language,
@@ -105,7 +113,7 @@ fn found_one(found: WhatsAppTemplate) -> TemplateFound {
         why: found.why,
         sendable_again_at: found.sendable_again_at,
         // One edit is over after a day. What takes longer is the end of the edits of a month.
-        edit_lock: ahead(found.editable_again_at).map(|until| EditLock {
+        edit_lock: locked_until.map(|until| EditLock {
             until,
             used_up: until > last_edit + DAY,
         }),

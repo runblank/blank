@@ -126,6 +126,10 @@ pub(super) fn take_over(row: &mut WhatsAppTemplate, came: WhatsAppTemplate, aske
         moved(row, theirs.category, came.state_at);
         mine.category = theirs.category;
     }
+    // An edit that got there without an answer is no edit any more.
+    if edit(row).is_some_and(|edit| same_words(&edit, &theirs)) {
+        row.edit = None;
+    }
     if !same_words(&mine, &theirs) {
         write(row, &with_own(theirs, mine));
         row.edited_at = row.edited_at.max(came.edited_at);
