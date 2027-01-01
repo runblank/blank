@@ -34,7 +34,7 @@ pub fn lock_box(lock: &Lock, button: Button, cx: &App) -> Div {
                 .mt(px(8.0))
                 .mx(px(8.0))
                 .mb(px(10.0))
-                .child(Notice::new(lock.words.clone()).sign(lock.sign).large()),
+                .child(Notice::new(lock.words.clone()).sign(lock.sign)),
         )
         .child(
             div()
