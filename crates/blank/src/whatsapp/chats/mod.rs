@@ -2,6 +2,8 @@
 
 mod bubble;
 mod lines;
+mod row;
 
 pub use bubble::{Bubble, Tick};
 pub use lines::{DayLine, NewsLine};
+pub use row::{ChatRow, LastLine, ROW_HEIGHT};
