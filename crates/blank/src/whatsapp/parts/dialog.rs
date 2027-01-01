@@ -99,7 +99,7 @@ impl Dialog {
                     .truncate()
                     .text_size(px(17.0))
                     .line_height(px(22.0))
-                    .font_weight(FontWeight(650.0))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(cx.theme().colors.ink)
                     .child(self.title.clone()),
             )
