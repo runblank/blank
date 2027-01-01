@@ -1,12 +1,14 @@
 //! Who a window writes to, and what their phone shows of the business.
 
+use std::collections::VecDeque;
+
 use blank_protocol::{
     call,
     whatsapp::{ByName, Chat, ChatOf, Profile},
 };
 use gpui::{App, AppContext, Context, Entity, Subscription, Task};
 
-use crate::store::Store;
+use crate::{store::Store, whatsapp::chats::chats_with};
 
 /// A chat with what the business says about itself on the number the chat is on.
 #[derive(Clone)]
@@ -21,10 +23,17 @@ impl ToWhom {
         name_on_phone(&self.business, &self.chat.number)
     }
 
-    /// Reads a chat by its id, or by a phone number when there is none of that name yet.
+    /// Reads a chat by its id, or the newest with a phone number.
     pub fn read(store: &Entity<Store>, chat: &str, cx: &mut App) -> Task<Option<Self>> {
         let store = store.clone();
-        let asked = if chat.starts_with('+') {
+        let newest = chat.starts_with('+').then(|| {
+            let newest = chats_with(vec![chat.to_string()], 1);
+            store
+                .read(cx)
+                .whatsapp_ask::<call::WhatsAppChats>(newest, cx)
+        });
+        // The list leaves some chats out, so each number is asked too.
+        let mut asked: VecDeque<ChatOf> = if newest.is_some() {
             let standing = store.read(cx).whatsapp();
             let numbers = standing.into_iter().flat_map(|standing| &standing.numbers);
             let with = |number: &str| ChatOf::With {
@@ -33,9 +42,15 @@ impl ToWhom {
             };
             numbers.map(|number| with(&number.name)).collect()
         } else {
-            vec![ChatOf::Id(chat.to_string())]
+            [ChatOf::Id(chat.to_string())].into()
         };
         cx.spawn(async move |cx| {
+            if let Some(newest) = newest.flatten() {
+                let newest = newest.await.ok()?.rows.into_iter().next();
+                if let Some(chat) = newest {
+                    asked.push_front(ChatOf::Id(chat.id));
+                }
+            }
             let mut found = None;
             for of in asked {
                 let chat =
