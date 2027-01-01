@@ -19,6 +19,7 @@ pub mod place;
 pub mod selling;
 pub mod template;
 pub mod text;
+pub mod values;
 
 /// What a field says that can't stay empty and has no words of its own.
 pub const EMPTY: &str = "This can't be empty.";
