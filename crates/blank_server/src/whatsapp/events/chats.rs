@@ -180,6 +180,7 @@ async fn follow(shared: &Arc<Shared>, db: &Database, taken: WhatsAppTaken) -> Op
             news::changed(shared, &chats, Some(&message.chat));
             if message.campaign.is_some() {
                 news::changed(shared, &[Part::Campaigns], None);
+                shared.whatsapp.campaigns.wake();
             }
         }
         WhatsAppTaken::TakenBack(chat, file) => {

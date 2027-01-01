@@ -129,6 +129,13 @@ impl Going {
             };
             post_to(shared, &self.number, way, &json!(body)).await
         };
+        // From here on Meta may have it, whatever becomes of the answer.
+        let message = &self.message;
+        if message.campaign.is_some()
+            && !db.hand_whatsapp_message(&message.id).await.map_err(lost)?
+        {
+            return Err(MetaError::NotReached);
+        }
         Ok(match post(way).await {
             Err(MetaError::No(MetaNo { number, .. })) if WRONG_WAY.contains(&number) => {
                 post(other).await

@@ -4,6 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use blank_db::{Database, WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
+use blank_whatsapp::refusals::ONE_DAY;
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
@@ -53,6 +54,9 @@ const NOT_READY: i64 = 134_101;
 /// Meta's numbers for a message it didn't even look at: it is out of service for a moment, or
 /// the key doesn't work any more. The same message can go again.
 const NOT_LOOKED_AT: [i64; 7] = [0, 1, 2, 190, 131_000, 131_016, 133_004];
+
+/// How long the messages of campaigns wait when Meta can't be reached.
+const NOT_REACHED: Duration = Duration::from_secs(30);
 
 /// Sends one message that stands in the table as `sending`.
 pub(super) async fn send(shared: &Arc<Shared>, message: &str) -> Went {
@@ -108,10 +112,29 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
         let now = unix_secs() as i64;
         template.is_some_and(|template| syncing.is_awaited(template, now))
     };
-    if let Err(MetaError::No(no)) = &said
-        && let Some(later) = later(no, is_awaited)
-    {
-        return Ok(later);
+    let again = match &said {
+        Err(MetaError::No(no)) => later(no, is_awaited),
+        _ => None,
+    };
+    if going.message.campaign.is_some() {
+        // Nobody sees one among many that didn't go out, so it goes again by itself as soon as
+        // Meta surely hasn't got it, for a day. When that isn't sure, Meta's news of it says
+        // more.
+        let again = match &said {
+            _ if unix_secs() as i64 - going.message.at > ONE_DAY => None,
+            Err(MetaError::NotReached | MetaError::NoKey) => Some(Went::Later {
+                after: NOT_REACHED,
+                whole_number: false,
+            }),
+            Err(MetaError::NoAnswer) => return Ok(Went::Over),
+            _ => again,
+        };
+        if let Some(again) = again {
+            let waits = db.whatsapp_message_not_handed(id).await?;
+            return Ok(if waits { again } else { Went::Over });
+        }
+    } else if let Some(again) = again {
+        return Ok(again);
     }
     let now = unix_secs() as i64;
     let why = match &said {
@@ -127,6 +150,10 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
     kept.await?;
     let parts = [Part::Messages, Part::Chats];
     news::changed(shared, &parts, Some(&going.chat.id));
+    if going.message.campaign.is_some() {
+        news::changed(shared, &[Part::Campaigns], None);
+        shared.whatsapp.campaigns.wake();
+    }
     Ok(Went::Over)
 }
 
