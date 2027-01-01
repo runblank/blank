@@ -1,9 +1,12 @@
 //! How a chooser looks.
 
+use blank_theme::ActiveTheme;
 use blank_ui::Button;
-use gpui::{ClickEvent, Context, Div, Render, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Div, Render, Stateful, Window, div, prelude::*, px,
+};
 
-use super::{ChooserEvent, TemplateChooser};
+use super::{ChooserEvent, TemplateChooser, row::template_row};
 use crate::whatsapp::parts::Dialog;
 
 impl TemplateChooser {
@@ -21,6 +24,29 @@ impl TemplateChooser {
             .child(self.find.clone())
             .child(self.filters.clone())
     }
+
+    fn list(&self, cx: &App) -> Stateful<Div> {
+        let colors = cx.theme().colors;
+        let search = self.find.read(cx).words(cx);
+        let mut lines: Vec<AnyElement> = Vec::new();
+        for line in &self.rows {
+            let row = template_row(line, search, cx);
+            lines.push(row.into_any_element());
+        }
+        if self.total == Some(0) {
+            let words = div().p(px(26.0)).text_color(colors.soft);
+            lines.push(words.child("Nothing found.").into_any_element());
+        }
+        div()
+            .id("templates")
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .children(lines)
+    }
 }
 
 impl Render for TemplateChooser {
@@ -37,11 +63,7 @@ impl Render for TemplateChooser {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .child(
-                    div()
-                        .flex_1()
-                        .when(self.total == Some(0), |this| this.child("Nothing found.")),
-                )
+                .child(self.list(cx))
                 .child(self.pages.clone()),
         )
         .footer(div().flex_1())

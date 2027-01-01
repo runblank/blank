@@ -3,15 +3,17 @@
 
 mod draw;
 mod reading;
+mod row;
 mod slots;
 mod source;
 
 use std::rc::Rc;
 
 use blank_core::Filter as Asked;
+use blank_protocol::whatsapp::TemplateLine;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window,
-    prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Task,
+    Window, prelude::*,
 };
 
 use super::{Filter, FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent};
@@ -41,8 +43,10 @@ pub struct TemplateChooser {
     find: Entity<FindField>,
     filters: Entity<FilterRow>,
     pages: Entity<Pages>,
+    rows: Vec<TemplateLine>,
     /// How many the search and the filters leave. `None` until the first page is there.
     total: Option<u64>,
+    scroll: ScrollHandle,
     list_read: Option<Task<()>>,
     _heard: Vec<Subscription>,
 }
@@ -79,7 +83,9 @@ impl TemplateChooser {
             find,
             filters,
             pages,
+            rows: Vec::new(),
             total: None,
+            scroll: ScrollHandle::new(),
             list_read: None,
             _heard: heard,
         };

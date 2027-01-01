@@ -59,7 +59,9 @@ impl TemplateChooser {
         if pages.update(cx, |pages, cx| pages.set_total(total, cx)) {
             return self.read_page(window, cx);
         }
+        self.rows = page.list.rows;
         self.total = Some(total);
+        self.scroll.scroll_to_item(0);
         cx.notify();
     }
 }
