@@ -430,6 +430,7 @@ impl PlaceView for AskForPayment {
             self.read_accounts(cx);
             self.read_number(cx);
         }
+        self.chats_changed(news, cx);
     }
 
     fn waits(&self, _cx: &App) -> Option<&Frame> {

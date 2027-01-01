@@ -1,9 +1,10 @@
 //! What the windows that write about an order have in common: who they write to, what stood in
 //! the way, and the phone beside the form.
 
+use blank_protocol::whatsapp::{Part, WhatsAppNews};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, whatsapp::Phone};
-use blank_whatsapp::{Function, Refusal};
+use blank_whatsapp::{Function, Refusal, refusals::chats::only_a_template};
 use gpui::{
     AnyElement, App, Context, EventEmitter, FocusHandle, FontWeight, SharedString, Subscription,
     Task, div, prelude::*, px,
@@ -12,7 +13,7 @@ use gpui::{
 use crate::whatsapp::{
     Frame, PlaceView,
     frame::first_why,
-    parts::{Dialog, Notice},
+    parts::{Dialog, Notice, NoticeSign, when::unix_now},
     write::{
         say::Sent,
         send::run,
@@ -66,6 +67,14 @@ impl Outgoing {
         self.to.is_some() && self.sending.is_none()
     }
 
+    /// They haven't written for 24 hours, so Meta lets nothing about an order through.
+    fn is_closed(&self) -> bool {
+        self.to.as_ref().is_some_and(|to| {
+            let until = to.chat.can_write_until;
+            until.is_none_or(|until| until <= unix_now())
+        })
+    }
+
     /// Something was changed, so what was refused is about something else.
     pub fn changed(&mut self) {
         self.refused.clear();
@@ -75,7 +84,7 @@ impl Outgoing {
     pub fn send_button(&self, ready: bool) -> Button {
         Button::new("order-send", "Send")
             .working(self.sending.is_some())
-            .disabled(!(ready && self.is_free()))
+            .disabled(!(ready && self.is_free()) || self.is_closed())
     }
 
     /// The name over the chat on the customer's phone.
@@ -96,6 +105,8 @@ impl Outgoing {
     ) -> Dialog {
         let colors = cx.theme().colors;
         let refused = self.refused.iter().map(|refusal| refusal.why.clone());
+        let closed = self.refused.is_empty() && self.is_closed();
+        let closed = closed.then(|| Notice::new(only_a_template().why).sign(NoticeSign::Clock));
         let form = div()
             .id("order-form")
             .flex()
@@ -108,6 +119,7 @@ impl Outgoing {
             .px(px(20.0))
             .pb(px(20.0))
             .gap(px(16.0))
+            .children(closed)
             .children(refused.map(Notice::new))
             .children(form.into_iter().map(|cell| div().flex_none().child(cell)));
         let phone = div()
@@ -166,12 +178,23 @@ pub trait AboutOrder: PlaceView + EventEmitter<Sent> {
         out.reading = Some(cx.spawn(async move |this, cx| {
             let to = to.await;
             this.update(cx, |this, cx| {
-                this.out().to = to;
-                this.met(cx);
+                let out = this.out();
+                let first = out.to.is_none();
+                out.to = to.or(out.to.take());
+                if first {
+                    this.met(cx);
+                }
                 cx.notify();
             })
             .ok();
         }));
+    }
+
+    /// The customer may have written meanwhile, so that it can go out after all.
+    fn chats_changed(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        if news.parts.contains(&Part::Chats) && self.out().is_closed() {
+            self.read_chat(cx);
+        }
     }
 
     /// Runs the function that sends it, and closes the window once it is done.

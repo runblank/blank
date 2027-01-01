@@ -271,6 +271,7 @@ impl PlaceView for UpdateOrder {
         if news.parts.contains(&Part::Payments) {
             self.read(cx);
         }
+        self.chats_changed(news, cx);
     }
 
     fn waits(&self, _cx: &App) -> Option<&Frame> {
