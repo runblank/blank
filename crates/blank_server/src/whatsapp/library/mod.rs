@@ -3,7 +3,7 @@
 //! the buttons call, and through nothing else.
 
 mod call;
-#[allow(dead_code)]
+pub(crate) mod came_in;
 mod chat_lines;
 pub(super) mod files;
 mod one_chat;

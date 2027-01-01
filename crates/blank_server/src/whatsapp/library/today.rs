@@ -229,22 +229,6 @@ fn said(refusals: Vec<Refusal>) -> WhatsAppRefused {
     WhatsAppRefused::Because(why.join(" "))
 }
 
-/// Once the workspace is open, lets go of what was being carried out when Blank stopped.
-pub(crate) async fn start_on_open(shared: Arc<Shared>) {
-    let mut watch = shared.workspace_watch();
-    let db = loop {
-        if let Some(db) = shared.database() {
-            break db;
-        }
-        if watch.changed().await.is_err() {
-            return;
-        }
-    };
-    if let Err(error) = db.let_go_of_whatsapp_waiting().await {
-        tracing::warn!(reason = %format!("{error:#}"), "what waits on Today could not be let go of");
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

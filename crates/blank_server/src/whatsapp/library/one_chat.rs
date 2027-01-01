@@ -32,7 +32,6 @@ pub(crate) struct OneChat {
 }
 
 impl OneChat {
-    #[allow(dead_code)]
     pub(super) fn new(chat: &str) -> OneChat {
         OneChat {
             chat: chat.to_string(),
@@ -45,7 +44,6 @@ impl OneChat {
         self.did.store(true, Ordering::Relaxed);
     }
 
-    #[allow(dead_code)]
     pub(super) fn did(&self) -> bool {
         self.did.load(Ordering::Relaxed)
     }

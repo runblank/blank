@@ -74,7 +74,7 @@ pub(crate) enum ReadingEnd {
 }
 
 /// The day, the time and the time zone of the workspace database, as requests get it.
-fn when_line(now: &Now) -> String {
+pub(crate) fn when_line(now: &Now) -> String {
     let weekday = WEEKDAYS[(now.weekday - 1) as usize];
     let month = MONTHS[(now.month - 1) as usize];
     format!(
@@ -182,12 +182,11 @@ async fn sent_times(db: &Database, messages: &[MailMessage]) -> Vec<String> {
     times
 }
 
-/// The owner's rules for email read as this person, when the workspace has any.
-async fn email_rules(db: &Database) -> Option<String> {
-    let Ok(ReadOutcome::Rows(read)) = db
-        .read_rows("SELECT org.email_rules() AS rules", 1, None)
-        .await
-    else {
+/// The rules that the owner keeps in this function of the workspace, read as this person, when
+/// the workspace has any.
+pub(crate) async fn owner_rules(db: &Database, function: &str) -> Option<String> {
+    let sql = format!("SELECT org.{function}() AS rules");
+    let Ok(ReadOutcome::Rows(read)) = db.read_rows(sql, 1, None).await else {
         return None;
     };
     let row = read.rows.first()?;
@@ -276,7 +275,7 @@ async fn build_prompt(db: &Database, work: &ReadingWork) -> anyhow::Result<Optio
         .collect();
     // The owner's rules and the request to add somebody are Blank's own words to the AI, so
     // they stand outside the block of material.
-    let rules = match email_rules(db).await {
+    let rules = match owner_rules(db, "email_rules").await {
         Some(rules) => format!("The owner's rules for email, to follow:\n{rules}\n\n"),
         None => String::new(),
     };

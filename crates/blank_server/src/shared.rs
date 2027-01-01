@@ -1823,7 +1823,6 @@ impl Shared {
     }
 
     /// Makes a pass to Blank's tools for the reading of one chat, as `login`.
-    #[allow(dead_code)]
     pub(crate) fn open_chat_tools(&self, login: &str, agent: &str, chat: OneChat) -> String {
         let secret = tools_secret();
         self.tool_passes.lock().unwrap().push(ToolPass {
