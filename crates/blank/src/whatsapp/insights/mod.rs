@@ -2,13 +2,14 @@
 
 mod choices;
 mod figure;
+mod tables;
 
 use blank_protocol::{
     call,
     whatsapp::{Insights, InsightsOf, Part, Stretch, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::DayChart;
+use blank_ui::{DayChart, TextStyles};
 use gpui::{
     Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div,
     prelude::*, px,
@@ -220,6 +221,14 @@ impl Render for InsightsView {
         let Some((of, insights)) = &self.found else {
             return page;
         };
+        let is_cost = self.part == InsightsPart::Cost;
+        let rounds = (is_cost && !insights.others_pay).then(|| {
+            div()
+                .mt(px(14.0))
+                .text_body()
+                .text_color(cx.theme().colors.soft)
+                .child("Meta rounds these numbers, so your invoice may be slightly different.")
+        });
         let knows_any = self.shown(insights).is_some();
         let tiles = knows_any.then(|| self.tiles(insights, cx));
         page.child(
@@ -235,7 +244,9 @@ impl Render for InsightsView {
                 .pb(px(22.0))
                 .text_color(cx.theme().colors.ink)
                 .children(tiles)
-                .children(self.chart(of, insights)),
+                .children(self.chart(of, insights))
+                .child(tables::tables(self.part, insights, cx))
+                .children(rounds),
         )
     }
 }
