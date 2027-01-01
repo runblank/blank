@@ -12,8 +12,8 @@ use blank_whatsapp::{
     ChangePerson, FileRef, Function, MarkAction, MarkMessage, PersonAction, SendAgain,
 };
 use gpui::{
-    App, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription, Task,
-    Window, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, IntoElement, Pixels, Render, SharedString, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -67,6 +67,8 @@ pub struct OpenChat {
     next_toast: u64,
     /// The people a campaign did not reach are only looked at, not written to.
     only_looks: bool,
+    /// Its newest messages are where somebody can see them.
+    in_sight: bool,
     /// The id of the oldest line that was read.
     oldest: Option<String>,
     reading: Option<Task<()>>,
@@ -121,6 +123,7 @@ impl OpenChat {
             toasts: cx.new(ToastHolder::new),
             next_toast: 0,
             only_looks,
+            in_sight: true,
             oldest: None,
             reading: None,
             stale: false,
@@ -163,6 +166,19 @@ impl OpenChat {
         if about_it && news.parts.iter().any(|part| parts.contains(part)) {
             self.read(cx);
         }
+    }
+
+    /// Whether its newest messages are in sight, where it is a part of something that scrolls.
+    pub fn set_in_sight(&mut self, in_sight: bool, cx: &mut Context<Self>) {
+        if self.in_sight != in_sight {
+            self.in_sight = in_sight;
+            cx.notify();
+        }
+    }
+
+    /// Whether the messages can still be scrolled this way.
+    pub fn scrolls(&self, by: Pixels, cx: &App) -> bool {
+        self.view.read(cx).scrolls(by)
     }
 
     /// Closes the topmost thing that is open in the chat. Returns whether there was one.
@@ -584,7 +600,8 @@ impl OpenChat {
         let (Some(store), Some(Who::Chat(chat))) = (self.frame.store(), &self.who) else {
             return;
         };
-        if !window.is_window_active() || newest.is_none() || newest == self.seen {
+        let looks = window.is_window_active() && self.in_sight;
+        if !looks || newest.is_none() || newest == self.seen {
             return;
         }
         let asked = InChat { chat: chat.clone() };

@@ -132,6 +132,16 @@ impl ChatView {
         self.messages.rows()
     }
 
+    /// Whether the messages can still be scrolled this way: up when `by` is more than zero.
+    pub fn scrolls(&self, by: Pixels) -> bool {
+        let above = -self.list.scroll_px_offset_for_scrollbar().y;
+        let all = self.list.max_offset_for_scrollbar().y;
+        match by > px(0.0) {
+            true => above > px(0.5),
+            false => above < all - px(0.5),
+        }
+    }
+
     /// Who the chat is with, whether its messages can be answered, and what stands below them.
     pub fn set_chat(&mut self, head: Head, free: bool, bottom: Bottom, cx: &mut Context<Self>) {
         self.head.update(cx, |this, cx| this.set_head(head, cx));

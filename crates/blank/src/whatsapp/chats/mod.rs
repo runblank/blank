@@ -45,6 +45,7 @@ pub use lock::Lock;
 pub use map::map;
 pub use message::{ChatMessage, Way, Wrong};
 pub use news::news_line;
+pub use open_chat::{OpenChat, OpenChatEvent, Who};
 pub use people::{People, PeopleEvent, Person};
 pub use row::{ChatRow, LastLine, ROW_HEIGHT};
 pub use said::{Around, OnPressed, Pressed, Quoted, said};
