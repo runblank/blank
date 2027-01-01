@@ -313,6 +313,10 @@ pub enum Place {
     FlowForm {
         flow: Option<String>,
     },
+    /// The form of a new flow that starts as this one.
+    CopyFlow {
+        flow: String,
+    },
     CatalogSetup,
     BusinessDetails,
     GroupForm {
@@ -426,6 +430,7 @@ impl Place {
             | Self::GreetingForm { .. }
             | Self::CopyGreeting { .. }
             | Self::FlowForm { .. }
+            | Self::CopyFlow { .. }
             | Self::CatalogSetup
             | Self::BusinessDetails
             | Self::GroupForm { .. }
@@ -546,6 +551,7 @@ impl Place {
             }
             Self::CopyGreeting { .. } => "Create ad greeting".into(),
             Self::FlowForm { flow } => form(flow.is_some(), "Edit flow", "Create flow"),
+            Self::CopyFlow { .. } => "Create flow".into(),
             Self::CatalogSetup => "Catalog".into(),
             Self::BusinessDetails => "Business details".into(),
             Self::Profile { number } => format!("Business profile of {number}").into(),

@@ -134,6 +134,9 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
         Place::FlowForm { flow } => {
             Rc::new(cx.new(|cx| flows::flow_form::FlowForm::new(flow.clone(), frame, cx)))
         }
+        Place::CopyFlow { flow } => {
+            Rc::new(cx.new(|cx| flows::flow_form::FlowForm::copy(flow, frame, cx)))
+        }
         Place::SendFlow { chat } => {
             Rc::new(cx.new(|cx| flows::send_flow::SendFlow::new(chat.clone(), frame, cx)))
         }

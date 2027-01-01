@@ -11,6 +11,11 @@ impl FlowForm {
     pub fn new(_flow: Option<String>, _frame: Frame, _cx: &mut Context<Self>) -> Self {
         Self
     }
+
+    /// The form of a new flow that starts as the flow of this name.
+    pub fn copy(_flow: &str, _frame: Frame, _cx: &mut Context<Self>) -> Self {
+        Self
+    }
 }
 
 impl PlaceView for FlowForm {}
