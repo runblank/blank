@@ -7,7 +7,7 @@ use blank_ui::{Button, PickList, whatsapp::Said};
 use blank_whatsapp::{Content, FileRef, Refusal, SendMessage, stops};
 use gpui::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, ImageSource, IntoElement,
-    Render, Subscription, Task, Window, div, prelude::*, px,
+    Render, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -23,6 +23,7 @@ use crate::{
     store::Store,
     whatsapp::{
         Frame, PlaceView, Say, Show,
+        frame::first_why,
         parts::{Dialog, FormFieldEvent, Mistakes, Notice, phone},
     },
 };
@@ -284,6 +285,18 @@ impl SayDialog {
 impl PlaceView for SayDialog {
     fn keyboard(&self, _cx: &App) -> Option<FocusHandle> {
         Some(self.focus.clone())
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.sending.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        first_why(&self.refused)
+    }
+
+    fn has_words(&self) -> bool {
+        true
     }
 }
 

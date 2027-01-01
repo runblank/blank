@@ -204,6 +204,14 @@ impl PlaceView for CampaignPanel {
             self.read(cx);
         }
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.sending.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.refused.clone()
+    }
 }
 
 impl Render for CampaignPanel {

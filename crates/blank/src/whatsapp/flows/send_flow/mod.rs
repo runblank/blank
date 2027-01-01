@@ -10,13 +10,14 @@ use blank_protocol::whatsapp::{FlowLine, Part, WhatsAppNews};
 use blank_ui::TextInput;
 use blank_whatsapp::{Content, Flow, Refusal, SendMessage, rules::flow::LONGEST_LABEL};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Task,
-    Window, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, SharedString,
+    Subscription, Task, Window, prelude::*,
 };
 
 use crate::whatsapp::{
     Frame, PlaceView,
     chats::Files,
+    frame::first_why,
     parts::{
         FindEvent, FindField, FindKey, FormArea, FormFieldEvent, FormText, Pages, PagesEvent,
         Pictures,
@@ -272,5 +273,17 @@ impl PlaceView for SendFlow {
         if news.parts.contains(&Part::Flows) {
             self.read(cx);
         }
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.sending.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        first_why(&self.refused)
+    }
+
+    fn has_words(&self) -> bool {
+        true
     }
 }

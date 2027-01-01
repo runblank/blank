@@ -14,8 +14,8 @@ use blank_whatsapp::{
     },
 };
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render, Subscription,
-    Task, Window, div, prelude::*,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render, SharedString,
+    Subscription, Task, Window, div, prelude::*,
 };
 
 use super::{
@@ -271,6 +271,18 @@ impl PlaceView for UpdateOrder {
         if news.parts.contains(&Part::Payments) {
             self.read(cx);
         }
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.out.waits()
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.out.why()
+    }
+
+    fn has_words(&self) -> bool {
+        true
     }
 }
 

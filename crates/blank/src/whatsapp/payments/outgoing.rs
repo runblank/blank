@@ -5,12 +5,13 @@ use blank_theme::ActiveTheme;
 use blank_ui::{Button, whatsapp::Phone};
 use blank_whatsapp::{Function, Refusal};
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, FontWeight, Subscription, Task, div,
-    prelude::*, px,
+    AnyElement, App, Context, EventEmitter, FocusHandle, FontWeight, SharedString, Subscription,
+    Task, div, prelude::*, px,
 };
 
 use crate::whatsapp::{
     Frame, PlaceView,
+    frame::first_why,
     parts::{Dialog, Notice},
     write::{
         say::Sent,
@@ -48,6 +49,16 @@ impl Outgoing {
             reading: None,
             sending: None,
         }
+    }
+
+    /// Its frame, while it is on its way.
+    pub fn waits(&self) -> Option<&Frame> {
+        self.sending.as_ref().map(|_| &self.frame)
+    }
+
+    /// What stood in the way when it was sent, in words.
+    pub fn why(&self) -> Option<SharedString> {
+        first_why(&self.refused)
     }
 
     /// It is known who it goes to, and nothing is on its way yet.

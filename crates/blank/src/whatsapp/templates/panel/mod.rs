@@ -207,6 +207,14 @@ impl PlaceView for TemplatePanel {
             self.read_around(cx);
         }
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.doing.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.refused.clone()
+    }
 }
 
 impl Render for TemplatePanel {

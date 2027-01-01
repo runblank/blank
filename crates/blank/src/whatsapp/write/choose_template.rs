@@ -10,8 +10,8 @@ use blank_whatsapp::{
     rules::address::is_us_phone,
 };
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription,
-    Task, Window, prelude::*,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString,
+    Subscription, Task, Window, prelude::*,
 };
 
 use super::{
@@ -21,6 +21,7 @@ use super::{
 use crate::whatsapp::{
     Frame, PlaceView, Somebody,
     chats::Files,
+    frame::first_why,
     parts::{ChooseFor, ChooserEvent, Dialog, Judge, SendingTo, TakenTemplate, TemplateChooser},
 };
 
@@ -247,6 +248,7 @@ impl ChooseTemplate {
                 if let Some((chooser, _)) = &this.chooser {
                     chooser.update(cx, |chooser, cx| chooser.check(cx));
                 }
+                cx.notify();
             })
             .ok();
         }));
@@ -270,6 +272,14 @@ impl PlaceView for ChooseTemplate {
             || self.focus.clone(),
             |(chooser, _)| chooser.focus_handle(cx),
         ))
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.sending.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        first_why(&self.refused.borrow().why)
     }
 }
 

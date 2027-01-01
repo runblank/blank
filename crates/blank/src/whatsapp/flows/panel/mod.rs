@@ -172,6 +172,14 @@ impl PlaceView for FlowPanel {
             self.read_business(cx);
         }
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.doing.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.refused.clone()
+    }
 }
 
 impl Render for FlowPanel {

@@ -431,6 +431,18 @@ impl PlaceView for AskForPayment {
             self.read_number(cx);
         }
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.out.waits()
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.out.why()
+    }
+
+    fn has_words(&self) -> bool {
+        true
+    }
 }
 
 impl Render for AskForPayment {
