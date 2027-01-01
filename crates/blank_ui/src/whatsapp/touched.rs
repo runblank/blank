@@ -42,6 +42,9 @@ pub(super) struct Touched {
     form: Option<SignUp>,
     /// How far the cards of a message are pushed aside.
     cards: HashMap<usize, ScrollHandle>,
+    /// The card that was brought into sight last, and whether that has still to be done.
+    card: Option<usize>,
+    card_due: bool,
     /// The screen of the flow that is open.
     pub(super) screen: Option<usize>,
     /// The flow was sent to the business.
@@ -93,6 +96,17 @@ impl Touched {
 
     pub(super) fn chosen(&self, message: usize) -> Option<usize> {
         self.chosen.get(&message).copied()
+    }
+
+    /// Has the cards slid to this one the next time they are drawn, when it is another one.
+    pub(super) fn bring(&mut self, card: Option<usize>) {
+        self.card_due |= card.is_some() && card != self.card;
+        self.card = card;
+    }
+
+    /// The card that the cards have to be slid to now.
+    pub(super) fn take_card(&mut self) -> Option<usize> {
+        self.card.filter(|_| std::mem::take(&mut self.card_due))
     }
 
     pub(super) fn cards(&mut self, message: usize) -> ScrollHandle {

@@ -47,6 +47,8 @@ pub struct Phone {
     page: Option<Page>,
     typed: SharedString,
     questions: Vec<SharedString>,
+    /// The card that is brought into sight.
+    card: Option<usize>,
     /// The commands of the business and what each does.
     commands: Vec<(SharedString, SharedString)>,
     /// What the group is for whose invite is open.
@@ -76,6 +78,7 @@ impl Phone {
             page: None,
             typed: SharedString::default(),
             questions: Vec::new(),
+            card: None,
             commands: Vec::new(),
             joins: None,
             sign_up: None,
@@ -108,6 +111,12 @@ impl Phone {
     /// The first products of the catalog, for a message that opens it.
     pub fn catalog(mut self, products: impl Into<Rc<[Product]>>) -> Self {
         self.catalog = products.into();
+        self
+    }
+
+    /// Slides the cards of a message to the one at `place`, each time it is another one.
+    pub fn card(mut self, place: usize) -> Self {
+        self.card = Some(place);
         self
     }
 
@@ -348,7 +357,8 @@ impl RenderOnce for Phone {
         let shade = cx.theme().colors.shade;
         let touched = window.use_keyed_state(self.id.clone(), cx, |_, _| Touched::default());
         touched.update(cx, |touched, _| {
-            touched.show(&self.said, self.sign_up.as_ref())
+            touched.show(&self.said, self.sign_up.as_ref());
+            touched.bring(self.card);
         });
         container_query(move |room, window, cx| {
             let brush = Brush {

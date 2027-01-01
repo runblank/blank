@@ -1,5 +1,5 @@
 use blank_whatsapp::{ButtonKind, FileRef};
-use gpui::{AnyElement, App, div, prelude::*};
+use gpui::{AnyElement, App, div, point, prelude::*, px};
 
 use super::{
     Formatted,
@@ -38,9 +38,14 @@ pub(super) fn card(
 pub(super) fn cards(brush: &Brush, cards: Vec<Bubble>, cx: &mut App) -> AnyElement {
     let zoom = brush.zoom;
     let message = brush.message;
-    let slide = brush
-        .touched
-        .update(cx, |touched, _| touched.cards(message));
+    let step = zoom.px(CARD + BETWEEN);
+    let (slide, due) = brush.touched.update(cx, |touched, _| {
+        (touched.cards(message), touched.take_card())
+    });
+    if let Some(place) = due {
+        // As far as there are cards: the box itself goes no further.
+        slide.set_offset(point(-step * place as f32, px(0.0)));
+    }
     div()
         .id(("cards", message))
         .track_scroll(&slide)
@@ -61,7 +66,7 @@ pub(super) fn cards(brush: &Brush, cards: Vec<Bubble>, cx: &mut App) -> AnyEleme
                 .child(card.draw())
                 .on_click(move |_, window, _| {
                     let mut at = slide.offset();
-                    at.x = -(zoom.px(CARD + BETWEEN) * place as f32).min(slide.max_offset().x);
+                    at.x = -(step * place as f32).min(slide.max_offset().x);
                     slide.set_offset(at);
                     window.refresh();
                 })
