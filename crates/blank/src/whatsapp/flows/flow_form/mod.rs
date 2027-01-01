@@ -2,18 +2,23 @@
 //! answers go. A phone beside it plays the whole flow.
 
 mod draft;
+mod fields;
+mod words;
+
+use std::collections::HashMap;
 
 use blank_protocol::{
     Nothing, call,
     whatsapp::{Part, WhatsAppNews},
 };
-use blank_whatsapp::{Content, Flow, FlowScreen};
-use gpui::{App, Context, Div, IntoElement, Render, Window, div, prelude::*};
+use blank_ui::TextInput;
+use blank_whatsapp::{Content, Flow, FlowScreen, Refusal, rules::flow as rules};
+use gpui::{App, Context, Div, IntoElement, Render, Subscription, Window, div, prelude::*};
 
 use crate::whatsapp::{
     Frame, PlaceView,
-    parts::{form_page, phone, phone_side},
-    template_form::{asking::ask, beside::business_name},
+    parts::{FormText, Mistakes, form_page, form_section, phone, phone_side},
+    template_form::{asking::ask, beside::business_name, fields::Field},
 };
 
 /// What the button of the first screen says until somebody writes something else.
@@ -31,7 +36,8 @@ pub enum FlowStart {
 
 /// The form of a flow.
 ///
-/// The phone shows what `flow` says.
+/// Every change goes into `flow` first. What the fields, the mistakes and the phone show
+/// follows from it.
 pub struct FlowForm {
     frame: Frame,
     start: FlowStart,
@@ -42,6 +48,11 @@ pub struct FlowForm {
     screen: usize,
     /// The phone shows the screen, and not the chat.
     playing: bool,
+    mistakes: Mistakes,
+    /// What only warns. It shows at once.
+    warned: Vec<Refusal>,
+    /// The fields drawn so far, by what the rules call them.
+    fields: HashMap<String, (Field, Subscription)>,
 }
 
 fn new_screen(button: &str) -> FlowScreen {
@@ -66,9 +77,13 @@ impl FlowForm {
             business: String::new(),
             screen: 0,
             playing: true,
+            mistakes: Mistakes::default(),
+            warned: Vec::new(),
+            fields: HashMap::new(),
             start,
             frame,
         };
+        this.check();
         this.read_business(cx);
         this.begin(cx);
         this
@@ -79,6 +94,21 @@ impl FlowForm {
             this.business = found.as_ref().map(business_name).unwrap_or_default();
             cx.notify();
         });
+    }
+
+    /// Somebody changed the flow: looks again at what is wrong, and shows it on the phone.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.playing = true;
+        self.check();
+        cx.notify();
+    }
+
+    /// Looks at what is wrong by the rules.
+    fn check(&mut self) {
+        let wrong = rules::check(&self.flow, false);
+        let (warned, wrong): (Vec<_>, Vec<_>) = wrong.into_iter().partition(|one| one.warns);
+        self.warned = warned;
+        self.mistakes.set(wrong);
     }
 
     /// Shows a screen of the flow in the form and on the phone.
@@ -117,6 +147,19 @@ impl FlowForm {
             .says([message]);
         phone_side(phone, cx)
     }
+
+    /// Its name, and where the answers go.
+    fn about(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let most = rules::LONGEST_NAME;
+        let set_up = |input: TextInput| input.with_max_length(most);
+        let name = self.line(
+            "name",
+            |window, cx| FormText::with_input(window, cx, set_up),
+            window,
+            cx,
+        );
+        form_section(true, cx).child(self.cell("Flow name", "name").child(name))
+    }
 }
 
 impl PlaceView for FlowForm {
@@ -128,12 +171,13 @@ impl PlaceView for FlowForm {
 }
 
 impl Render for FlowForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let about = self.about(window, cx);
         div()
             .flex()
             .flex_1()
             .min_h_0()
-            .child(form_page())
+            .child(form_page().child(about))
             .child(self.phone(cx))
     }
 }

@@ -12,7 +12,7 @@ pub mod by_meta;
 mod carousel;
 mod choice_box;
 mod draft;
-mod fields;
+pub mod fields;
 mod kind_words;
 pub mod library;
 mod limited_offer;

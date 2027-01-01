@@ -21,6 +21,7 @@ impl FlowForm {
                 if is_copy {
                     this.flow.name.push_str(", copy");
                 }
+                this.check();
                 cx.notify();
             }
         });

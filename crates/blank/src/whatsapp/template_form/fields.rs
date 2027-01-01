@@ -21,7 +21,7 @@ pub enum Field {
 }
 
 impl Field {
-    fn text(&self, cx: &App) -> String {
+    pub fn text(&self, cx: &App) -> String {
         match self {
             Self::Line(line) => line.read(cx).text(cx).to_string(),
             Self::Area(area) => area.read(cx).text(cx).to_string(),
@@ -29,7 +29,7 @@ impl Field {
     }
 
     /// Shows `words`, and whether something in them is wrong.
-    fn show(&self, words: &str, bad: bool, cx: &mut App) {
+    pub fn show(&self, words: &str, bad: bool, cx: &mut App) {
         let same = self.text(cx) == words;
         match self {
             Self::Line(line) => line.update(cx, |line, cx| {
