@@ -200,6 +200,12 @@ impl TemplateForm {
         }));
     }
 
+    /// Keeps the draft without waiting, before something else reads it.
+    pub(super) fn keep_now(&mut self, cx: &mut Context<Self>) {
+        self.draft.pause = None;
+        self.keep(cx);
+    }
+
     /// Keeps the draft now, when it has a name that is free.
     fn keep(&mut self, cx: &mut Context<Self>) {
         if self.draft.keeping.is_some() {

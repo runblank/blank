@@ -4,12 +4,15 @@
 use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Account, ByName, ListOf, MOST_ROWS, Offers},
+    whatsapp::{Account, ByName, ListOf, MOST_ROWS, Offers, PricesOf},
 };
 use blank_whatsapp::rules::address::COUNTRIES;
 use gpui::Context;
 
 use super::{TemplateForm, asking::ask};
+
+/// Over how many days Meta's price is asked for.
+const PRICE_DAYS: u32 = 28;
 
 #[derive(Default)]
 pub struct Beside {
@@ -20,6 +23,8 @@ pub struct Beside {
     /// The names of all published flows. Missing until they were read.
     pub flows: Option<Vec<String>>,
     pub offers: Option<Offers>,
+    /// What Meta takes for an offer, in the smallest unit of a currency.
+    pub meta_price: Option<(i64, String)>,
 }
 
 impl TemplateForm {
@@ -37,6 +42,14 @@ impl TemplateForm {
     pub(super) fn read_offers(&mut self, cx: &mut Context<Self>) {
         ask::<call::WhatsAppOffers, _>(&self.frame, Nothing {}, cx, |this, offers, cx| {
             this.beside.offers = Some(offers);
+            cx.notify();
+        });
+        let prices = PricesOf {
+            template: None,
+            days: PRICE_DAYS,
+        };
+        ask::<call::WhatsAppPrices, _>(&self.frame, prices, cx, |this, prices, cx| {
+            this.beside.meta_price = prices.map(|prices| (prices.meta, prices.currency));
             cx.notify();
         });
     }

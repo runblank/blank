@@ -1,11 +1,12 @@
-//! What Meta may do with an offer: change it by itself.
+//! What Meta may do with an offer: change it by itself, and take its own price.
 
 use blank_whatsapp::OfferChanges;
 use gpui::{AnyElement, Context, MouseDownEvent, div, prelude::*, px};
 
-use super::{TemplateForm, choice_box::choice_box};
-use crate::whatsapp::parts::{
-    FormCell, popup_frame, popup_line, popup_under, pressed_at, tick_mark,
+use super::{TemplateForm, choice_box::choice_box, draft::key_of};
+use crate::whatsapp::{
+    Place,
+    parts::{FormCell, amount::price, popup_frame, popup_line, popup_under, pressed_at, tick_mark},
 };
 
 /// Finds one of the changes in what is allowed.
@@ -42,7 +43,8 @@ impl TemplateForm {
     /// The fields an offer has once Meta's terms for offers are accepted.
     pub(super) fn by_meta(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let changes = FormCell::new("Automatic changes by Meta").child(self.changes_field(cx));
-        vec![changes.into_any_element()]
+        let price = FormCell::new("Price per delivery").child(self.price_field(cx));
+        vec![changes.into_any_element(), price.into_any_element()]
     }
 
     /// What Meta may change in this template: as chosen here, or else as for all offers.
@@ -95,5 +97,27 @@ impl TemplateForm {
             .flex_col()
             .p(px(4.0))
             .children(lines)
+    }
+
+    fn price_field(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        choice_box("offer-price", self.price_words(), false, false, cx).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.keep_now(cx);
+                let template = Some(key_of(&this.template));
+                let template = template.filter(|template| !template.name.is_empty());
+                this.frame.open(Place::HighestPrice { template }, cx);
+            },
+        ))
+    }
+
+    fn price_words(&self) -> String {
+        let meta = self.beside.meta_price.as_ref();
+        match (&self.template.highest_price, meta) {
+            (Some(highest), Some((_, currency))) => {
+                format!("Up to {}", price(highest.price, currency))
+            }
+            (None, Some((meta, currency))) => format!("Meta's price, {}", price(*meta, currency)),
+            (_, None) => "Meta's price".to_string(),
+        }
     }
 }
