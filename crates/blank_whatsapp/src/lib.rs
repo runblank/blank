@@ -12,6 +12,7 @@ mod flow;
 mod function;
 mod functions;
 mod kinds;
+mod language;
 mod message;
 mod money;
 mod news;
@@ -37,6 +38,7 @@ pub use kinds::{
     Booking, ButtonKind, Carousel, CarouselCard, CodeApp, CodeApps, LimitedOffer, ProductCarousel,
     TemplateKind,
 };
+pub use language::{LANGUAGES, language_called, language_code};
 pub use message::Content;
 pub use money::Money;
 pub use news::{GroupNews, SystemNews};
