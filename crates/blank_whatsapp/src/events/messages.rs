@@ -149,6 +149,10 @@ impl Said {
                 "customer_identity_changed" => Said::CodeChanged,
                 _ => return None,
             },
+            "text" => match content::about_product(&message["context"], &inside["body"]) {
+                Some(said) => said,
+                None => return Some(content::read(kind, inside)),
+            },
             _ => return Some(content::read(kind, inside)),
         }])
     }

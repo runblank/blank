@@ -121,6 +121,21 @@ fn an_order_is_added_up() {
 }
 
 #[test]
+fn a_question_about_a_product_names_it() {
+    let asked = json!({
+        "type": "text", "text": { "body": "Is it still there?" },
+        "context": { "referred_product": { "catalog_id": "1", "product_retailer_id": "a" } },
+    });
+    let Some((Content::Product { product, text, .. }, ..)) = content(asked) else {
+        panic!("a product");
+    };
+    assert_eq!(
+        (product.code, text),
+        ("a".into(), "Is it still there?".into())
+    );
+}
+
+#[test]
 fn old_chats_know_who_wrote() {
     let message = |from: Value, status: &str| {
         json!({

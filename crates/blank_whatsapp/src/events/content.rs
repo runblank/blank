@@ -180,6 +180,27 @@ fn order(inside: &Value) -> Option<Order> {
     })
 }
 
+/// What somebody wrote about a product of the catalog, who wrote it while looking at that
+/// product. Meta gives only its code, so the code stands as its name.
+pub(super) fn about_product(context: &Value, words: &Value) -> Option<Said> {
+    let code = text(&context["referred_product"]["product_retailer_id"])?;
+    Some(Said::Message {
+        content: Content::Product {
+            product: Product {
+                code: code.to_string(),
+                name: code.to_string(),
+                price: None,
+                description: String::new(),
+                picture: None,
+            },
+            text: text(words)?.to_string(),
+            footer: String::new(),
+        },
+        file: None,
+        known: true,
+    })
+}
+
 /// A product somebody asks about. Meta gives its price in thousandths.
 fn product(given: &Value) -> Option<Product> {
     let amount = [&given["sale_price_amount"], &given["price_amount"]];
