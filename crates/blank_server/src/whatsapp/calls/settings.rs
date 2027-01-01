@@ -4,7 +4,8 @@
 use blank_db::WhatsAppNumber;
 use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, PhoneSystem};
 use blank_whatsapp::{
-    Clock, SetCalls, SetVoicemail, SpecialDay, Weekday, country_name, rules::numbers::minutes,
+    Clock, RecordedAs, SetCalls, SetRecording, SetVoicemail, SpecialDay, Weekday, country_name,
+    rules::numbers::minutes,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -16,7 +17,7 @@ pub(super) const TRUSTED_FROM: i32 = 2_000;
 const APART: [&str; 2] = ["phone_system", "voicemail_forced_at"];
 
 /// How a number takes calls, without the special days that are over.
-pub(super) fn known(number: &WhatsAppNumber, clock: &Clock, now: i64) -> CallSettings {
+pub(in crate::whatsapp) fn known(number: &WhatsAppNumber, clock: &Clock, now: i64) -> CallSettings {
     let kept = Value::Object(number.calls.0.clone());
     let mut known: CallSettings = serde_json::from_value(kept).unwrap_or_default();
     let today = clock.day(now);
@@ -49,7 +50,7 @@ pub(super) fn put(number: &mut WhatsAppNumber, settings: &CallSettings) {
 }
 
 /// Whether a call from Blank can go out.
-fn can_call(number: &WhatsAppNumber, settings: &CallSettings) -> bool {
+pub(super) fn can_call(number: &WhatsAppNumber, settings: &CallSettings) -> bool {
     settings.on
         && !number.on_phone
         && number.phone_system.is_none()
@@ -97,6 +98,22 @@ pub(super) fn as_given(name: &str, settings: &CallSettings) -> SetCalls {
             ..SetVoicemail::default()
         },
     };
+    let record = match &settings.record {
+        Some(record) => SetRecording {
+            on: Some(true),
+            reason: Some(record.reason.clone()),
+            language: Some(record.language.clone()),
+            keep: Some(match (record.sound, record.text) {
+                (true, true) => RecordedAs::SoundAndText,
+                (false, true) => RecordedAs::Text,
+                _ => RecordedAs::Sound,
+            }),
+        },
+        None => SetRecording {
+            on: Some(false),
+            ..SetRecording::default()
+        },
+    };
     SetCalls {
         number: name.to_string(),
         on: Some(settings.on),
@@ -112,7 +129,8 @@ pub(super) fn as_given(name: &str, settings: &CallSettings) -> SetCalls {
         }),
         voicemail: Some(voicemail),
         offer_call_back: Some(settings.offer_call_back),
-        ..SetCalls::default()
+        record: Some(record),
+        only_these_days: false,
     }
 }
 

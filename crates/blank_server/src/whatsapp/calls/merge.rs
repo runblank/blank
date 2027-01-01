@@ -1,9 +1,11 @@
 //! What a change makes of the settings for calls.
 
-use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, SpecialDay, Voicemail};
+use blank_protocol::whatsapp::{
+    ButtonFor, CallSettings, Greeting, Recording, SpecialDay, Voicemail,
+};
 use blank_whatsapp::{
-    CALL_LANGUAGES, Clock, FileRef, GREETINGS, Refusal, SetCalls, SetVoicemail, Weekday,
-    call_language, country_code, greeting, rules::numbers::RINGS_FOR,
+    CALL_LANGUAGES, Clock, FileRef, GREETINGS, RecordedAs, Refusal, SetCalls, SetRecording,
+    SetVoicemail, Weekday, call_language, country_code, greeting, rules::numbers::RINGS_FOR,
 };
 
 use super::moment;
@@ -67,6 +69,12 @@ pub(super) fn merged(
         now.voicemail = match set.on {
             Some(false) => None,
             _ => Some(voicemail(known.voicemail.clone(), set, wrong)),
+        };
+    }
+    if let Some(set) = &with.record {
+        now.record = match set.on {
+            Some(false) => None,
+            _ => Some(record(known.record.clone(), set, wrong)),
         };
     }
     now
@@ -137,6 +145,26 @@ fn voicemail(known: Option<Voicemail>, set: &SetVoicemail, wrong: &mut Vec<Refus
             wrong.push(why.next(format!("one of: {all}")));
         }
         now.after_seconds = after;
+    }
+    now
+}
+
+fn record(known: Option<Recording>, set: &SetRecording, wrong: &mut Vec<Refusal>) -> Recording {
+    let mut now = known.unwrap_or_else(|| Recording {
+        sound: true,
+        text: false,
+        reason: String::new(),
+        language: CALL_LANGUAGES[0].0.to_string(),
+    });
+    if let Some(keep) = set.keep {
+        now.sound = keep != RecordedAs::Text;
+        now.text = keep != RecordedAs::Sound;
+    }
+    if let Some(reason) = &set.reason {
+        now.reason = reason.trim().to_string();
+    }
+    if let Some(named) = language(&set.language, "record.language", wrong) {
+        now.language = named;
     }
     now
 }
