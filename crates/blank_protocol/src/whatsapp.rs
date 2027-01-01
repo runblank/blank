@@ -6,6 +6,8 @@
 
 mod news;
 mod page;
+mod standing;
 
 pub use news::{Part, WhatsAppNews};
 pub use page::{ListName, ListOf, Listed, MOST_ROWS, ValuesOf};
+pub use standing::{Counts, Number, NumberState, Problem, Ringing, Standing};
