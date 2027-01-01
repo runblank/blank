@@ -5,6 +5,7 @@
 //! `Debug`, so that none of them is printed by accident.
 
 mod calls;
+mod chats;
 mod messages;
 mod news;
 mod page;
@@ -12,6 +13,7 @@ mod selling;
 mod standing;
 
 pub use calls::{Call, CallKind, CallsOf, Said};
+pub use chats::{Chat, ChatLine, ChatOf, FromAd, LastLine, MayCall, PersonFound, Pinned};
 pub use messages::{
     Line, Message, MessagePage, MessageState, MessagesOf, PaymentNow, Place, Quoted, Reason, WhyNot,
 };

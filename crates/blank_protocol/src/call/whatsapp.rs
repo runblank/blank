@@ -5,8 +5,9 @@ use super::Method;
 use crate::{
     Nothing,
     whatsapp::{
-        BusinessDetails, Call, CallsOf, CatalogSetup, ListOf, Listed, MessagePage, MessagesOf,
-        PaymentAccounts, PaymentLine, ProductLine, Standing, ValuesOf,
+        BusinessDetails, Call, CallsOf, CatalogSetup, Chat, ChatLine, ChatOf, ListOf, Listed,
+        MessagePage, MessagesOf, PaymentAccounts, PaymentLine, PersonFound, ProductLine, Standing,
+        ValuesOf,
     },
 };
 
@@ -90,4 +91,31 @@ impl Method for WhatsAppMessages {
     const NAME: &'static str = "whatsapp_messages";
     type Params = MessagesOf;
     type Answer = MessagePage;
+}
+
+/// A part of the list of chats, the newest first.
+pub struct WhatsAppChats;
+
+impl Method for WhatsAppChats {
+    const NAME: &'static str = "whatsapp_chats";
+    type Params = ListOf;
+    type Answer = Listed<ChatLine>;
+}
+
+/// What stands around one chat, or nothing when there is none the person may see.
+pub struct WhatsAppChat;
+
+impl Method for WhatsAppChat {
+    const NAME: &'static str = "whatsapp_chat";
+    type Params = ChatOf;
+    type Answer = Option<Chat>;
+}
+
+/// A part of the people with a phone number in the owner's lists, each once.
+pub struct WhatsAppPeople;
+
+impl Method for WhatsAppPeople {
+    const NAME: &'static str = "whatsapp_people";
+    type Params = ListOf;
+    type Answer = Listed<PersonFound>;
 }
