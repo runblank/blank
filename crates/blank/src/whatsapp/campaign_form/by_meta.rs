@@ -1,7 +1,9 @@
 //! A campaign where Meta chooses who of the audience gets it: what the form knows about it, and
 //! what is wrong with it.
 
-use blank_protocol::whatsapp::{CampaignLine, CampaignState, Prices};
+use blank_protocol::whatsapp::{
+    CampaignLine, CampaignState, LooksFor as AtMeta, MetaChooses as SetAtMeta, Prices,
+};
 use blank_whatsapp::{
     BudgetIs, Category, Clock, LooksFor, MetaChooses, Money, Refusal, ValueFrom,
     rules::{
@@ -78,6 +80,29 @@ pub fn first_begin() -> GoesOut {
         later: true,
         day: days_after(When::now().day(), BEGINS.0),
         time: BEGINS.1.to_string(),
+    }
+}
+
+/// What Meta was told about a campaign, as the form writes it. A copy gets an end of its own.
+pub fn written_by(set: &SetAtMeta, copy: bool) -> MetaChooses {
+    let unit = Money::of(1.0, &set.budget.currency).map_or(1, |unit| unit.amount.max(1));
+    let ends = set.ends.and_then(|ends| GoesOut::on(ends).written());
+    MetaChooses {
+        looks_for: match set.looks_for {
+            AtMeta::MostDeliveries => LooksFor::Deliveries,
+            AtMeta::MostLinkTaps => LooksFor::LinkTaps,
+        },
+        budget: set.budget.amount as f64 / unit as f64,
+        budget_is: match set.each_day {
+            true => BudgetIs::EachDay,
+            false => BudgetIs::InTotal,
+        },
+        ends: if copy && ends.is_some() {
+            Some(first_end())
+        } else {
+            ends
+        },
+        leave_out_campaign: set.leave_out.clone(),
     }
 }
 

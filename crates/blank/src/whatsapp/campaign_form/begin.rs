@@ -17,6 +17,7 @@ use gpui::{App, AsyncApp, Context, Entity, SharedString};
 use super::{
     CampaignForm,
     audience::picked,
+    by_meta::{first_begin, written_by},
     chosen::{Chosen, Narrowed, Ticks},
     columns::Columns,
     when::GoesOut,
@@ -193,6 +194,7 @@ impl Begun {
         let Campaign {
             line,
             audience: saved,
+            meta_chooses,
             ..
         } = campaign;
         let is = becomes.is_none().then_some(line.state);
@@ -201,11 +203,18 @@ impl Begun {
             None => line.name,
         };
         let at = line.at.filter(|_| is == Some(CampaignState::Scheduled));
+        let submitted = is.is_some_and(|is| is != CampaignState::Draft);
+        let goes_out = match &meta_chooses {
+            Some(chooses) if submitted => GoesOut::on(chooses.starts),
+            Some(_) => first_begin(),
+            None => at.map(GoesOut::on).unwrap_or_default(),
+        };
         let mut written = Written {
             name,
             from: line.number,
             audience,
             template,
+            meta_chooses: meta_chooses.map(|chooses| written_by(&chooses, is.is_none())),
             highest_price: saved.as_ref().and_then(|saved| saved.highest_price),
             ..Written::default()
         };
@@ -219,7 +228,7 @@ impl Begun {
         }
         Self {
             written,
-            goes_out: at.map(GoesOut::on).unwrap_or_default(),
+            goes_out,
             is,
         }
     }
@@ -294,7 +303,12 @@ impl CampaignForm {
         if is.is_some() {
             self.draft.is_kept(written.save(None));
         }
-        self.scheduled = is == Some(CampaignState::Scheduled);
+        let submitted = is.filter(|is| {
+            let by_meta = written.meta_chooses.is_some();
+            by_meta && *is != CampaignState::Draft
+        });
+        self.scheduled = is == Some(CampaignState::Scheduled) || submitted.is_some();
+        self.by_meta.submitted = submitted.map(|is| (is, goes_out.clone()));
         self.goes_out = goes_out;
         self.begun = written.clone();
         self.written = written;
