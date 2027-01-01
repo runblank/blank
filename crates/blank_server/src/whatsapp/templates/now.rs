@@ -27,6 +27,12 @@ pub(super) struct Now {
     pub(super) at_meta: i64,
 }
 
+/// The calling code for phone numbers that a business writes without one.
+pub(in crate::whatsapp) fn country(account: &WhatsAppAccount) -> &'static str {
+    let country = account.country.as_deref();
+    country.and_then(calling_code).unwrap_or_default()
+}
+
 impl Now {
     pub(super) async fn of(work: &Work) -> Result<Now, Vec<Refusal>> {
         // The account is Blank's own to know: whoever writes templates may not see all of it.
@@ -41,9 +47,7 @@ impl Now {
 
     /// The calling code for phone numbers written without one.
     pub(super) fn country(&self) -> &'static str {
-        let account = self.account.as_ref();
-        let country = account.and_then(|account| account.country.as_deref());
-        country.and_then(calling_code).unwrap_or_default()
+        self.account.as_ref().map(country).unwrap_or_default()
     }
 
     /// Everything wrong with a template that goes to Meta under this name. `taken` is whether
