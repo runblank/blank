@@ -39,7 +39,8 @@ pub fn call_bubble(
         let play = press(pressed, Pressed::Play(file));
         Voice::new(u64::from(call.seconds), play).played(played)
     });
-    let words = (!call.said.is_empty()).then(|| {
+    let words = call.said.iter().any(|said| !said.text.is_empty());
+    let words = words.then(|| {
         let lines = call.said.iter().filter(|_| shows_words).map(line_said);
         what_was_said(lines.collect(), press(pressed, Pressed::Tell), cx)
     });
