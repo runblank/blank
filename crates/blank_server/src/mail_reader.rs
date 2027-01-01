@@ -372,16 +372,9 @@ pub(crate) async fn read(shared: &Arc<Shared>, work: ReadingWork) -> ReadingEnd 
         return ReadingEnd::Later;
     }
     let agent = shared.agent();
-    let choice = match person_db.ai_choice(&agent).await {
-        Ok(choice) => choice,
-        Err(_) => return ReadingEnd::Later,
-    };
     let prompt = match build_prompt(&person_db, &work).await {
         Ok(Some(prompt)) => prompt,
         Ok(None) | Err(_) => return ReadingEnd::Failed,
-    };
-    let Some(url) = shared.tools_url() else {
-        return ReadingEnd::Later;
     };
     let pass = shared.open_reading_tools(
         &work.person,
@@ -390,70 +383,85 @@ pub(crate) async fn read(shared: &Arc<Shared>, work: ReadingWork) -> ReadingEnd 
         work.fingerprints.clone(),
     );
     let state = pass.info.clone();
+    let briefing = manual::reader();
+    let over = session(shared, &person_db, &agent, &pass.secret, briefing, prompt).await;
+    shared.close_tools(&pass.secret);
+    let (outcome, tell) = state.outcome();
+    notify_changed(shared, &tell).await;
+    match (outcome, over) {
+        (_, SessionOver::TooLong) => ReadingEnd::Failed,
+        (ReadingOutcome::Suggested(id), _) => ReadingEnd::Suggested(id),
+        (ReadingOutcome::Nothing, _) => ReadingEnd::Nothing,
+        // The AI itself was not to be had: the reading waits for it. Anything else counts
+        // as a try, so that one thread cannot be read over and over.
+        (ReadingOutcome::Open, SessionOver::NoAi) => ReadingEnd::Later,
+        (ReadingOutcome::Open, _) => ReadingEnd::Failed,
+    }
+}
+
+/// How the session of a reading came to its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionOver {
+    Completed,
+    /// The AI itself was not to be had: it is missing, signed out or at its limit.
+    NoAi,
+    /// It was stopped because it took too long.
+    TooLong,
+    Broke,
+}
+
+/// Lets the AI read one thing in a session of its own, which has this pass to Blank's tools,
+/// and waits until it is done.
+pub(crate) async fn session(
+    shared: &Shared,
+    db: &Database,
+    agent: &str,
+    secret: &str,
+    briefing: &str,
+    prompt: String,
+) -> SessionOver {
+    let (Some(url), Ok(choice)) = (shared.tools_url(), db.ai_choice(agent).await) else {
+        return SessionOver::NoAi;
+    };
     let start = Start {
         session: None,
         tools: Some(Tools {
             url,
-            secret: pass.secret.clone(),
+            secret: secret.to_string(),
         }),
-        folder: reading_folder(shared, &agent),
-        briefing: manual::reader().to_string(),
+        folder: reading_folder(shared, agent),
+        briefing: briefing.to_string(),
         program: None,
         model: choice.model,
         effort: choice.effort,
     };
-    let Some(mut session) = blank_agent::open(&agent, start) else {
-        shared.close_tools(&pass.secret);
-        return ReadingEnd::Later;
+    let Some(mut session) = blank_agent::open(agent, start) else {
+        return SessionOver::NoAi;
     };
     let handed = session.turn(TurnInput {
         said: prompt,
         context: "[]".to_string(),
         view: String::new(),
     });
-    let (timed_out, ending) = if handed {
-        let waited = tokio::time::timeout(READING_WAIT, async {
-            loop {
-                match session.next().await {
-                    Some(Event::Ended(ending)) => return Some(ending),
-                    Some(_) => {}
-                    None => return None,
-                }
-            }
-        })
-        .await;
-        match waited {
-            Ok(ending) => (false, ending),
-            Err(_) => (true, None),
-        }
-    } else {
-        (false, None)
-    };
-    drop(session);
-    shared.close_tools(&pass.secret);
-    let (outcome, tell) = state.outcome();
-    notify_changed(shared, &tell).await;
-    if timed_out {
-        return ReadingEnd::Failed;
+    if !handed {
+        return SessionOver::Broke;
     }
-    match outcome {
-        ReadingOutcome::Suggested(id) => ReadingEnd::Suggested(id),
-        ReadingOutcome::Nothing => ReadingEnd::Nothing,
-        ReadingOutcome::Open => match ending {
-            // The AI itself was not to be had: the reading waits for it. Anything else counts
-            // as a try, so that one thread cannot be read over and over.
-            Some(ending)
-                if matches!(
-                    ending.how,
-                    How::Failed(
-                        TurnFailure::NotInstalled | TurnFailure::NotSignedIn | TurnFailure::Limit
-                    )
-                ) =>
-            {
-                ReadingEnd::Later
+    let waited = tokio::time::timeout(READING_WAIT, async {
+        loop {
+            match session.next().await {
+                Some(Event::Ended(ending)) => return Some(ending.how),
+                Some(_) => {}
+                None => return None,
             }
-            _ => ReadingEnd::Failed,
-        },
+        }
+    });
+    match waited.await {
+        Err(_) => SessionOver::TooLong,
+        Ok(Some(How::Completed)) => SessionOver::Completed,
+        Ok(Some(How::Failed(
+            TurnFailure::NotInstalled | TurnFailure::NotSignedIn | TurnFailure::Limit,
+        ))) => SessionOver::NoAi,
+        Ok(_) => SessionOver::Broke,
     }
 }
 
