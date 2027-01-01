@@ -119,3 +119,88 @@ fn ask_at(payment: &WhatsAppPayment, now: i64) -> Option<i64> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    const ASKED: i64 = 1_800_000_000;
+
+    /// An order of 168 rupees that can be paid for a day.
+    fn order() -> WhatsAppPayment {
+        WhatsAppPayment {
+            order_number: "1090".to_string(),
+            reference: "1090".to_string(),
+            state: "waiting".to_string(),
+            amount: 16_800,
+            currency: "INR".to_string(),
+            at: ASKED,
+            state_at: ASKED,
+            pay_until: Some(ASKED + DAY),
+            ..WhatsAppPayment::default()
+        }
+    }
+
+    fn says(status: &str, tried: Value) -> Answer {
+        let all = json!({ "payments": [{
+            "reference_id": "1090", "status": status, "currency": "INR",
+            "amount": { "value": 16_800, "offset": 100 }, "transactions": tried,
+        }] });
+        Answer::Stands(PaymentAtMeta::read(&all, "1090").unwrap())
+    }
+
+    fn tried(status: &str, at: i64, refunds: Value) -> Value {
+        json!([{
+            "id": "T1", "pg_transaction_id": "P1", "status": status, "updated_timestamp": at,
+            "method": { "type": "upi" }, "error": { "reason": "incorrect_pin" },
+            "refunds": refunds,
+        }])
+    }
+
+    #[test]
+    fn a_payment_that_fails_then_runs_out_and_is_paid_all_the_same() {
+        let mut order = order();
+        let failed = says("pending", tried("failed", ASKED + 60, json!([])));
+        failed.settle(&mut order, ASKED + 90);
+        assert_eq!(
+            (&*order.state, order.why.as_deref(), order.state_at),
+            ("failed", Some("incorrect pin"), ASKED + 60)
+        );
+
+        // As long as Meta can't say it, it isn't over.
+        let late = ASKED + DAY + 90;
+        Answer::None.settle(&mut order, late);
+        assert_eq!(order.state, "failed");
+        Answer::Unknown.settle(&mut order, late);
+        assert_eq!(
+            (&*order.state, order.why.take()),
+            ("not paid in time", None)
+        );
+        assert_eq!(order.ask_at, Some(ASKED + DAY + HOUR));
+
+        let paid = says("captured", tried("success", late + 5, json!([])));
+        paid.settle(&mut order, late + 9);
+        assert_eq!((&*order.state, order.paid_at), ("paid", Some(late + 5)));
+        assert_eq!(order.paid_with.as_deref(), Some("UPI"));
+        assert_eq!(order.ask_at, None);
+        // The same once more, and old news after it.
+        let before = order.clone();
+        paid.settle(&mut order, late + 500);
+        failed.settle(&mut order, late + 600);
+        Answer::Unknown.settle(&mut order, late + 700);
+        assert!(order == before);
+    }
+
+    #[test]
+    fn another_amount_is_not_this_order() {
+        let mut order = WhatsAppPayment {
+            amount: 16_900,
+            ..order()
+        };
+        let paid = says("captured", tried("success", ASKED + 5, json!([])));
+        paid.settle(&mut order, ASKED + 9);
+        assert_eq!(order.state, "waiting");
+    }
+}
