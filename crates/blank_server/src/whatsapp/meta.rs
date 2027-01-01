@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use blank_whatsapp::Refusal;
+use blank_whatsapp::{Refusal, failures::NotDelivered};
 use reqwest::{Client, Method, RequestBuilder, Response, Url, redirect::Policy};
 use serde_json::Value;
 
@@ -118,8 +118,11 @@ pub(super) struct MetaNo {
 }
 
 impl MetaNo {
-    /// Why, in Meta's own words: the exact ones when it gave them.
+    /// Why, in Blank's words when it has some for this, and otherwise in Meta's own.
     pub(super) fn why(&self) -> String {
+        if let Some(why) = NotDelivered::of(self.number).words() {
+            return why.to_string();
+        }
         let exact = !self.detail.is_empty();
         if exact { &self.detail } else { &self.words }.clone()
     }
