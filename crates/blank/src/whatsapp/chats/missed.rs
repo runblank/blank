@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     cloud_file::now_secs,
-    whatsapp::{Frame, Place, PlaceView, parts::amount::count},
+    whatsapp::{CampaignStart, Frame, Place, PlaceView, parts::amount::count},
 };
 
 /// The people one campaign did not reach for one reason, each with their chat.
@@ -75,8 +75,12 @@ impl MissedView {
             ListEvent::Open(chat) => self.show(chat.clone(), cx),
             ListEvent::Changed => self.reading.clear(),
             ListEvent::Read(from) => self.read(*from, cx),
-            ListEvent::SendAgain => {}
             ListEvent::Back => self.frame.open(Place::Campaign { campaign }, cx),
+            ListEvent::SendAgain => {
+                let why = self.why.clone();
+                let start = CampaignStart::Again { campaign, why };
+                self.frame.open(Place::CampaignForm { start }, cx);
+            }
         }
     }
 
