@@ -93,6 +93,10 @@ pub struct WhatsAppAudience {
     pub charged: Vec<(String, u64)>,
     /// Why others don't get it, in one word, and how many.
     pub left_out: Vec<(String, u64)>,
+    /// The names and phone numbers picked by hand that nobody in the list has.
+    pub nobody: Vec<String>,
+    /// The phone numbers of whoever was left out by a name or a number.
+    pub gone: Vec<String>,
     /// How many rows the search leaves, and how many the whole list has.
     pub found: u64,
     pub all: u64,
@@ -201,29 +205,70 @@ impl Ready {
     }
 }
 
-/// Whether a row is one of these picked by hand, by its key, its name or its phone number.
+/// The digits of a phone number with those of its country, as `digits`, and nothing when it can't
+/// be one. Without a country it is one of the country of the number that a campaign goes out from.
+fn digits_of(written: &str) -> String {
+    format!(
+        r"LATERAL (
+            SELECT CASE WHEN length(whole) BETWEEN 7 AND 15 THEN whole END AS digits
+              FROM (SELECT CASE
+                       WHEN {written} !~ '^[\s\d+().-]+$' THEN NULL
+                       WHEN {written} ~ '^\s*(\+|00)' THEN bare
+                       WHEN length(bare) BETWEEN $8 AND $9 THEN $7 || bare
+                       WHEN starts_with(bare, $7)
+                        AND length(bare) - length($7) BETWEEN $8 AND $9 THEN bare
+                   END AS whole
+                      FROM (SELECT ltrim(regexp_replace({written}, '\D', '', 'g'), '0')) b (bare)
+                   ) w)"
+    )
+}
+
+/// The names and numbers among these picked by hand, each with its digits.
+fn texts_of(picked: &str) -> String {
+    let digits = digits_of("one #>> '{}'");
+    format!(
+        "jsonb_array_elements({picked}::jsonb) e (one) CROSS JOIN {digits} d \
+          WHERE jsonb_typeof(one) <> 'object'"
+    )
+}
+
+/// Whether a row is one of these picked by hand, by its name or its phone number.
+fn is_named(picked: &str) -> String {
+    let texts = texts_of(picked);
+    format!(
+        "(coalesce(lower(btrim(person)) IN (SELECT lower(btrim(one #>> '{{}}')) FROM {texts}), \
+            false) OR coalesce(digits IN (SELECT d.digits FROM {texts}), false))"
+    )
+}
+
+/// The same, also by its key.
 fn is_among(picked: &str) -> String {
-    let of = |what: &str, kind: &str| {
+    format!(
+        "(coalesce(key IN (SELECT one FROM jsonb_array_elements({picked}::jsonb) e (one) \
+            WHERE jsonb_typeof(one) = 'object'), false) OR {})",
+        is_named(picked)
+    )
+}
+
+/// The names and numbers picked by hand that nobody in the list has.
+fn nobody() -> String {
+    let of = |picked: &str| {
+        let texts = texts_of(picked);
         format!(
-            "(SELECT {what} FROM jsonb_array_elements({picked}::jsonb) e (one) \
-               WHERE jsonb_typeof(one) {kind} 'object')"
+            "SELECT one #>> '{{}}' AS asked FROM {texts} \
+                AND lower(btrim(one #>> '{{}}')) NOT IN \
+                    (SELECT lower(btrim(person)) FROM everyone WHERE person IS NOT NULL) \
+                AND (d.digits IS NULL OR d.digits NOT IN \
+                    (SELECT digits FROM everyone WHERE digits IS NOT NULL))"
         )
     };
-    format!(
-        "(coalesce(key IN {}, false) OR coalesce(lower(btrim(person)) IN {}, false) \
-          OR coalesce(digits IN {}, false))",
-        of("one", "="),
-        of("lower(btrim(one #>> '{}'))", "<>"),
-        of(
-            "ltrim(regexp_replace(one #>> '{}', '\\D', '', 'g'), '0')",
-            "<>"
-        ),
-    )
+    format!("{} UNION {}", of("$11"), of("$12"))
 }
 
 /// Everybody the filters leave, in the order of the list, with why they don't get it. Nobody
 /// gets it twice: of the rows with the same phone number, the first one that can be filled in
-/// counts.
+/// counts. Whoever is left out is left out with every row that has their phone number, whichever
+/// of them was meant.
 fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str, searched: &str) -> String {
     let (view, person, phone) = (
         quote_identifier(&list.view),
@@ -231,29 +276,30 @@ fn people_sql(list: &PhoneList, key: &str, cells: &str, filtered: &str, searched
         quote_identifier(&list.phone),
     );
     let (only, left_out) = (is_among("$11"), is_among("$12"));
+    let (in_row, in_list) = (
+        digits_of("r.written"),
+        digits_of(&format!("t.{phone}::text")),
+    );
     format!(
         r"WITH rows AS (
             SELECT row_number() OVER () AS n, {key} AS key, t.{person}::text AS person,
                    t.{phone}::text AS written, ARRAY[{cells}]::text[] AS cells,
                    true{searched} AS looked
               FROM org.{view} t{filtered}
-        ), phones AS (
-            SELECT r.*, CASE
-                       WHEN r.written !~ '^[\s\d+().-]+$' THEN NULL
-                       WHEN r.written ~ '^\s*(\+|00)' THEN d.digits
-                       WHEN length(d.digits) BETWEEN $8 AND $9 THEN $7 || d.digits
-                       WHEN starts_with(d.digits, $7)
-                        AND length(d.digits) - length($7) BETWEEN $8 AND $9 THEN d.digits
-                   END AS phone
-              FROM rows r CROSS JOIN LATERAL
-                   (SELECT ltrim(regexp_replace(r.written, '\D', '', 'g'), '0') AS digits) d
         ), whole AS (
-            SELECT p.*, CASE WHEN length(p.phone) BETWEEN 7 AND 15 THEN p.phone END AS digits,
+            SELECT r.*, d.digits,
                    EXISTS (SELECT 1 FROM unnest($10::int[]) needed (place)
-                            WHERE coalesce(btrim(p.cells[needed.place]), '') = '') AS empty
-              FROM phones p
+                            WHERE coalesce(btrim(r.cells[needed.place]), '') = '') AS empty
+              FROM rows r CROSS JOIN {in_row} d
+        ), everyone AS (
+            SELECT {key} AS key, t.{person}::text AS person, d.digits
+              FROM org.{view} t CROSS JOIN {in_list} d
+             WHERE jsonb_array_length($11::jsonb) + jsonb_array_length($12::jsonb) > 0
+        ), gone AS (
+            SELECT digits FROM everyone WHERE digits IS NOT NULL AND {left_out}
         ), picked AS (
             SELECT w.*, jsonb_array_length($11::jsonb) > 0 AND NOT {only} OR {left_out}
+                   OR coalesce(w.digits IN (SELECT digits FROM gone), false)
                    OR EXISTS (SELECT 1 FROM whatsapp.campaign_people e
                                WHERE e.campaign = ANY ($13) AND e.phone = '+' || w.digits
                                  AND e.sent_at IS NOT NULL) AS unticked
@@ -317,10 +363,15 @@ async fn read_audience(
                   FROM (SELECT why, count(*) AS many FROM people
                          WHERE why IS NOT NULL AND NOT unticked GROUP BY why) w) AS left_out,
                (SELECT coalesce(jsonb_agg(to_jsonb(part) ORDER BY n), '[]') FROM part) AS rows,
+               (SELECT coalesce(jsonb_agg(asked ORDER BY asked), '[]') FROM ({}) n) AS nobody,
+               (SELECT coalesce(jsonb_agg(DISTINCT '+' || digits), '[]') FROM everyone
+                 WHERE digits IS NOT NULL AND {}) AS gone,
                CASE WHEN $15 THEN (SELECT coalesce(jsonb_agg(key ORDER BY n), '[]') FROM shown
                                     WHERE key IS NOT NULL) ELSE '[]' END AS keys",
         ready.people,
         quote_identifier(&ready.view),
+        nobody(),
+        is_named("$12"),
     );
     let row = ready
         .bind(sqlx::query(AssertSqlSafe(sql)))
@@ -334,6 +385,8 @@ async fn read_audience(
     let count = |name: &str| row.try_get::<i64, _>(name).map(i64::unsigned_abs);
     let Stored(charged) = row.try_get("charged")?;
     let Stored(left_out) = row.try_get("left_out")?;
+    let Stored(nobody) = row.try_get("nobody")?;
+    let Stored(gone) = row.try_get("gone")?;
     let Stored(keys) = row.try_get("keys")?;
     let Stored(rows): Stored<Vec<Found>> = row.try_get("rows")?;
     let rows = rows.into_iter().map(|found| {
@@ -353,6 +406,8 @@ async fn read_audience(
         first: count("first")?,
         charged,
         left_out,
+        nobody,
+        gone,
         found: count("found")?,
         all: count("whole")?,
         rows: rows.collect(),
