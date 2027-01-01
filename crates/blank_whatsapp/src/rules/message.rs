@@ -292,3 +292,112 @@ fn check_cards(cards: &[Card], wrong: &mut Vec<Refusal>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    #[track_caller]
+    fn has(content: Value, at: &str, why: &str) {
+        let wrong = check(&serde_json::from_value(content).unwrap());
+        let found = wrong
+            .iter()
+            .any(|refusal| refusal.at.as_deref() == Some(at) && refusal.why.contains(why));
+        assert!(found, "{at}: {why}, among {wrong:#?}");
+    }
+
+    #[track_caller]
+    fn fine(content: Value) {
+        assert_eq!(check(&serde_json::from_value(content).unwrap()), []);
+    }
+
+    fn file(name: &str, size: u64) -> Value {
+        json!({ "name": name, "mime": "", "size": size })
+    }
+
+    #[test]
+    fn texts_and_files() {
+        fine(json!({ "kind": "text", "text": "x".repeat(4096) }));
+        has(
+            json!({ "kind": "text", "text": "x".repeat(4097) }),
+            "text",
+            "Up to 4,096 characters.",
+        );
+        fine(json!({ "kind": "video", "file": file("a.mp4", 16_000_000) }));
+        has(
+            json!({ "kind": "video", "file": file("a.mp4", 24_000_000) }),
+            "file",
+            "This video is 24 MB. Meta's limit for videos is 16 MB.",
+        );
+        has(
+            json!({ "kind": "sticker", "file": file("a.webp", 620_000) }),
+            "file",
+            "This sticker is 0.6 MB.",
+        );
+        has(
+            json!({ "kind": "document", "file": file("a.zip", 1) }),
+            "file",
+            "a.zip won't work here.",
+        );
+    }
+
+    #[test]
+    fn buttons_and_lists() {
+        let buttons =
+            |buttons: &[&str]| json!({ "kind": "buttons", "text": "a", "buttons": buttons });
+        fine(buttons(&["Yes", "No"]));
+        has(buttons(&["Yes", "yes "]), "buttons.1", "the same text");
+        has(buttons(&["Yes", ""]), "buttons.1", "Enter the button text");
+        has(buttons(&["a", "b", "c", "d"]), "buttons", "1 to 3 answers");
+
+        let list = |title: &str, options: usize| {
+            let options: Vec<Value> = (0..options)
+                .map(|option| json!({ "name": option.to_string() }))
+                .collect();
+            json!({ "kind": "list", "text": "a", "button": "b", "sections": [
+                { "title": title, "options": options },
+                { "title": "Second", "options": [{ "name": "x" }] },
+            ]})
+        };
+        fine(list("First", 9));
+        has(list("First", 10), "sections", "Up to 10 options");
+        has(list("", 1), "sections.0.title", "Give every section");
+    }
+
+    #[test]
+    fn cards_links_and_contacts() {
+        let card = |address: &str| {
+            json!({
+                "file": file("a.jpg", 1), "label": "Look", "address": address,
+            })
+        };
+        let cards = |second: Value| {
+            json!({
+                "kind": "cards", "text": "a", "cards": [card("https://a.co"), second],
+            })
+        };
+        fine(cards(card("https://a.co/x")));
+        has(
+            cards(card("a.co")),
+            "cards.1.address",
+            "Enter the full address",
+        );
+        has(
+            cards(json!({ "file": file("a.jpg", 1), "answers": ["Yes"] })),
+            "cards.1",
+            "Card 2 isn't finished.",
+        );
+        has(
+            json!({ "kind": "link", "text": "a", "label": "b", "address": "a.co" }),
+            "address",
+            "Enter the full address, starting with https://.",
+        );
+        has(
+            json!({ "kind": "contact", "name": "Leo", "phone": "90000 12345" }),
+            "phone",
+            "country code",
+        );
+    }
+}
