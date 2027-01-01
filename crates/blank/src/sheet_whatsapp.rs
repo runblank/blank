@@ -53,7 +53,7 @@ pub(crate) fn write_to(whom: &ActionWhatsApp, frame: &Frame, cx: &mut App) {
         number,
     };
     let dialog = cx.new(|cx| {
-        ChooseTemplate::new(phone.clone(), frame.clone(), cx)
+        ChooseTemplate::new(phone.clone(), frame.for_dialog(), cx)
             .writing_to(Some(somebody))
             .starting_with(TemplateOf { name, language }, values)
     });

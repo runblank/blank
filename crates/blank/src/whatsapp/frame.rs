@@ -1,14 +1,16 @@
 //! What a place of WhatsApp tells the frame around it, and what the frame does for a place.
 
+use std::{cell::Cell, rc::Rc};
+
 use blank_core::{Json, SheetRef};
 use blank_protocol::whatsapp::WhatsAppNews;
 use blank_ui::Button;
 use gpui::{
-    AnyElement, AnyView, App, Context, Entity, FocusHandle, Render, SharedString, WeakEntity,
-    Window,
+    AnyElement, AnyView, App, Context, Entity, FocusHandle, Render, SharedString, Subscription,
+    WeakEntity, Window,
 };
 
-use super::{Place, WhatsAppEvent, WhatsAppView};
+use super::{Place, WhatsAppEvent, WhatsAppView, leaving};
 use crate::store::Store;
 
 /// A place of WhatsApp as its frame sees it. Every method has an answer that suits a place
@@ -60,6 +62,17 @@ pub trait PlaceView: Render + Sized {
     fn open_chat(&self, _cx: &App) -> Option<String> {
         None
     }
+
+    /// Its frame, while something that was sent from here has no answer yet. When the place is
+    /// closed meanwhile it goes on until the answer is there.
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        None
+    }
+
+    /// What stood in the way of what was sent from here last, in words.
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        None
+    }
 }
 
 /// Any place's view, so that the frame can hold one of each.
@@ -75,6 +88,11 @@ pub(super) trait AnyPlace {
     fn keeps_bar(&self, cx: &App) -> bool;
     fn keyboard(&self, cx: &App) -> Option<FocusHandle>;
     fn open_chat(&self, cx: &App) -> Option<String>;
+    /// What [`Frame::gone`] gives, while the place waits for an answer.
+    fn waits(&self, cx: &App) -> Option<Rc<Cell<bool>>>;
+    fn refused(&self, cx: &App) -> Option<SharedString>;
+    /// Does `look` after each change of the place.
+    fn watch(&self, look: Box<dyn Fn(&mut App)>, cx: &mut App) -> Subscription;
 }
 
 impl<V: PlaceView> AnyPlace for Entity<V> {
@@ -121,6 +139,18 @@ impl<V: PlaceView> AnyPlace for Entity<V> {
     fn open_chat(&self, cx: &App) -> Option<String> {
         self.read(cx).open_chat(cx)
     }
+
+    fn waits(&self, cx: &App) -> Option<Rc<Cell<bool>>> {
+        Some(self.read(cx).waits(cx)?.gone.clone())
+    }
+
+    fn refused(&self, cx: &App) -> Option<SharedString> {
+        self.read(cx).refused(cx)
+    }
+
+    fn watch(&self, look: Box<dyn Fn(&mut App)>, cx: &mut App) -> Subscription {
+        cx.observe(self, move |_, cx| look(cx))
+    }
 }
 
 /// What a place holds of the frame around it: the store, and the way to other places. What
@@ -129,11 +159,20 @@ impl<V: PlaceView> AnyPlace for Entity<V> {
 pub struct Frame {
     view: WeakEntity<WhatsAppView>,
     store: Option<Entity<Store>>,
+    /// The place was closed, so what it still does changes nothing in the window.
+    gone: Rc<Cell<bool>>,
 }
 
 impl Frame {
     pub(super) fn new(view: WeakEntity<WhatsAppView>, store: Option<Entity<Store>>) -> Self {
-        Self { view, store }
+        let gone = Rc::default();
+        Self { view, store, gone }
+    }
+
+    /// The same frame for a dialog that a place makes itself, which can be closed before the
+    /// place is.
+    pub fn for_dialog(&self) -> Self {
+        Self::new(self.view.clone(), self.store.clone())
     }
 
     /// The frame of something that reads the workspace and opens no places.
@@ -204,6 +243,12 @@ impl Frame {
         cx: &mut App,
         act: impl FnOnce(&mut WhatsAppView, &mut Context<WhatsAppView>) + 'static,
     ) {
+        if self.gone.get() {
+            if let Some(store) = self.store.clone() {
+                cx.defer(move |cx| leaving::look(&store, cx));
+            }
+            return;
+        }
         let view = self.view.clone();
         cx.defer(move |cx| {
             view.update(cx, act).ok();

@@ -291,14 +291,14 @@ impl WriteBox {
 
     /// Opens the window for one kind of message. It answers what the box would answer.
     fn say(&mut self, chat: String, what: Say, cx: &mut Context<Self>) {
-        let (frame, to, answers) = (self.frame.clone(), chat.clone(), self.answers());
+        let (frame, to, answers) = (self.frame.for_dialog(), chat.clone(), self.answers());
         let dialog = cx.new(|cx| SayDialog::new(to, what, frame, cx).answering(answers));
         self.open_over(Place::Say { chat, what }, dialog, cx);
     }
 
     /// Opens the window that sends a flow. It answers what the box would answer.
     fn send_flow(&mut self, chat: String, cx: &mut Context<Self>) {
-        let (frame, to, answers) = (self.frame.clone(), chat.clone(), self.answers());
+        let (frame, to, answers) = (self.frame.for_dialog(), chat.clone(), self.answers());
         let dialog = cx.new(|cx| SendFlow::new(to, frame, cx).answering(answers));
         self.open_over(Place::SendFlow { chat }, dialog, cx);
     }

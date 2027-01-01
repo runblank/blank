@@ -797,7 +797,8 @@ impl OpenChat {
         };
         match event {
             OrderEvent::Update(state) => {
-                let (frame, chat, number) = (self.frame.clone(), chat.id.clone(), order.clone());
+                let (frame, chat) = (self.frame.for_dialog(), chat.id.clone());
+                let number = order.clone();
                 let dialog = cx.new(|cx| UpdateOrder::in_chat(chat, number, now, state, frame, cx));
                 let place = whatsapp::Place::UpdateOrder { order };
                 self.frame.open_dialog(place, dialog, cx);

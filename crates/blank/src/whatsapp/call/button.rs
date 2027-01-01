@@ -225,7 +225,7 @@ fn choose_template(frame: &Frame, whom: &Whom, cx: &mut App) {
         Whom::New(new) => (new.phone.clone(), Some(new.clone())),
     };
     let place = Place::ChooseTemplate { chat: chat.clone() };
-    let here = frame.clone();
+    let here = frame.for_dialog();
     let dialog = cx.new(|cx| {
         ChooseTemplate::new(chat, here, cx)
             .writing_to(new)

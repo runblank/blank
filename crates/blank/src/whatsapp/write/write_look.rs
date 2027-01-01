@@ -93,7 +93,7 @@ impl WriteBox {
         let Some(chat) = self.to() else {
             return;
         };
-        let (to, frame, new) = (chat.clone(), self.frame.clone(), self.new.clone());
+        let (to, frame, new) = (chat.clone(), self.frame.for_dialog(), self.new.clone());
         let dialog = cx.new(|cx| ChooseTemplate::new(to, frame, cx).writing_to(new));
         self.frame
             .open_dialog(Place::ChooseTemplate { chat }, dialog, cx);

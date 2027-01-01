@@ -14,6 +14,7 @@ mod frame;
 pub mod groups;
 mod in_settings;
 pub mod insights;
+mod leaving;
 pub mod links;
 mod logo;
 pub mod offers;

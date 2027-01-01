@@ -107,7 +107,7 @@ impl TemplateForm {
 
     /// Opens the dialog with the highest price, which goes into the draft with everything else.
     fn open_price(&mut self, cx: &mut Context<Self>) {
-        let (price, frame) = (self.template.highest_price.clone(), self.frame.clone());
+        let (price, frame) = (self.template.highest_price.clone(), self.frame.for_dialog());
         let dialog = cx.new(|cx| HighestPrice::new(None, frame, cx).with_price(price));
         let chosen = |this: &mut Self, _, chosen: &PriceChosen, cx: &mut Context<Self>| {
             this.template.highest_price.clone_from(&chosen.0);

@@ -1,18 +1,19 @@
 //! The frame of WhatsApp: the title row with its tabs, the place that shows, and what lies
 //! over it or stands beside it.
 
-use std::collections::HashMap;
-use std::mem::discriminant;
+use std::collections::{HashMap, HashSet};
+use std::mem::{self, discriminant};
 use std::rc::Rc;
 
 use blank_core::{Json, SheetRef};
 use blank_protocol::whatsapp::{Standing, WhatsAppNews};
 use gpui::{
-    AnyView, App, Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription, Window,
+    AnyView, App, Context, Entity, EntityId, EventEmitter, FocusHandle, SharedString, Subscription,
+    Window,
 };
 
 use super::frame::AnyPlace;
-use super::{Frame, Kind, Place, PlaceView, Tab, open::view_of};
+use super::{Frame, Kind, Place, PlaceView, Tab, leaving, open::view_of};
 use crate::store::{Store, StoreEvent};
 
 /// What WhatsApp asks of the window around it.
@@ -76,6 +77,9 @@ pub struct WhatsAppView {
     trail: Vec<Opened>,
     /// The dialog over the window.
     dialog: Option<(Place, Rc<dyn AnyPlace>)>,
+    /// Everything that was open when something was opened or closed last.
+    were_open: Vec<(Place, Rc<dyn AnyPlace>)>,
+    _closed: [Subscription; 2],
     pub(super) focus_handle: FocusHandle,
     /// Whether what was opened last still has to take the keyboard.
     keyboard_due: bool,
@@ -85,6 +89,17 @@ impl EventEmitter<WhatsAppEvent> for WhatsAppView {}
 
 impl WhatsAppView {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let (this, here) = (cx.weak_entity(), cx.entity());
+        let changed = App::observe(cx, &here, move |_, cx| {
+            this.update(cx, Self::let_go_on).ok();
+        });
+        let closed = cx.on_release(|this, cx| {
+            if let Some(store) = &this.store {
+                for open in this.all_open() {
+                    leaving::leave(open, store, cx);
+                }
+            }
+        });
         Self {
             store: None,
             _heard: Vec::new(),
@@ -93,6 +108,8 @@ impl WhatsAppView {
             resting: HashMap::new(),
             trail: Vec::new(),
             dialog: None,
+            were_open: Vec::new(),
+            _closed: [changed, closed],
             focus_handle: cx.focus_handle(),
             keyboard_due: false,
         }
@@ -112,7 +129,43 @@ impl WhatsAppView {
         self.resting.clear();
         self.trail.clear();
         self.dialog = None;
+        self.were_open.clear();
+        if let Some(store) = &self.store {
+            leaving::forget_others(store, cx);
+        }
         cx.notify();
+    }
+
+    /// Everything that is open, also what lies under something else.
+    fn all_open(&self) -> Vec<(Place, Rc<dyn AnyPlace>)> {
+        let mut all = Vec::new();
+        for open in self
+            .trail
+            .iter()
+            .chain(&self.tab)
+            .chain(self.resting.values())
+        {
+            all.push((open.place.clone(), open.view.clone()));
+            all.extend(open.side.clone());
+        }
+        all.extend(self.dialog.clone());
+        all
+    }
+
+    /// Lets the places go on that were closed since the last time and wait for an answer.
+    fn let_go_on(&mut self, cx: &mut Context<Self>) {
+        let open = self.all_open();
+        let id = |view: &Rc<dyn AnyPlace>| view.view().entity_id();
+        let here: HashSet<EntityId> = open.iter().map(|(_, view)| id(view)).collect();
+        for closed in mem::replace(&mut self.were_open, open) {
+            if let Some(store) = self
+                .store
+                .as_ref()
+                .filter(|_| !here.contains(&id(&closed.1)))
+            {
+                leaving::leave(closed, store, cx);
+            }
+        }
     }
 
     /// The workspace's store, when the window has one.
@@ -232,7 +285,9 @@ impl WhatsAppView {
                 let under = self.trail.last_mut().or(self.tab.as_mut());
                 let old = under.and_then(|under| under.side.take());
                 let same = old.filter(|(old, view)| {
-                    discriminant(old) == discriminant(&place) && view.turn(&place, cx)
+                    discriminant(old) == discriminant(&place)
+                        && view.waits(cx).is_none()
+                        && view.turn(&place, cx)
                 });
                 let view = same.map_or_else(|| self.make(&place, cx), |(_, view)| view);
                 if let Some(under) = self.trail.last_mut().or(self.tab.as_mut()) {
@@ -481,7 +536,7 @@ impl WhatsAppView {
 impl WhatsAppView {
     /// Gives the keyboard to what was opened last.
     pub fn give_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.keyboard_due) {
+        if !mem::take(&mut self.keyboard_due) {
             return;
         }
         let view = match (&self.dialog, self.trail.last().or(self.tab.as_ref())) {
