@@ -58,6 +58,8 @@ pub const CODE: &[u8] = include_bytes!("../assets/icons/code.svg");
 pub const CONTACT_ROUND: &[u8] = include_bytes!("../assets/icons/contact-round.svg");
 /// Two sheets, one over the other.
 pub const COPY: &[u8] = include_bytes!("../assets/icons/copy.svg");
+/// An arrow down into a tray.
+pub const DOWNLOAD: &[u8] = include_bytes!("../assets/icons/download.svg");
 /// Three dots in a row.
 pub const ELLIPSIS: &[u8] = include_bytes!("../assets/icons/ellipsis.svg");
 /// Three dots in a column.
@@ -258,6 +260,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "copy",
         svg: COPY,
+    },
+    Icon {
+        name: "download",
+        svg: DOWNLOAD,
     },
     Icon {
         name: "ellipsis",
