@@ -123,6 +123,14 @@ pub fn message(found: server::Message, person: &str, now: i64) -> ChatMessage {
         played: found.played_at,
         wrong,
     };
+    let of_products = matches!(
+        found.content,
+        Content::Products { .. } | Content::ProductCards { .. }
+    );
+    let went_out = reached.is_some_and(|state| state <= MessageState::Read);
+    let note = found
+        .why
+        .filter(|_| of_products && went_out && way.wrong.is_none());
     ChatMessage {
         id: found.id.into(),
         mine,
@@ -133,6 +141,7 @@ pub fn message(found: server::Message, person: &str, now: i64) -> ChatMessage {
         transcript: found.transcript.map(Into::into),
         quoted,
         reactions: found.reactions,
+        note: note.map(Into::into),
         way,
     }
 }

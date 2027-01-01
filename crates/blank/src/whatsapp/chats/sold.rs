@@ -101,6 +101,29 @@ pub fn asked_about(asked: &Product, around: &Around, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Says in red that a product of the message was missing when it went out.
+pub fn left_out(words: SharedString, cx: &App) -> AnyElement {
+    let colors = cx.theme().colors;
+    div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(5.0))
+        .mt(px(2.0))
+        .text_size(px(11.0))
+        .line_height(px(14.0))
+        .text_color(colors.bad)
+        .child(
+            svg()
+                .data(icons::CIRCLE_ALERT)
+                .flex_none()
+                .size(px(13.0))
+                .text_color(colors.bad),
+        )
+        .child(div().min_w_0().child(words))
+        .into_any_element()
+}
+
 /// The products somebody ordered, and what they cost together.
 pub fn order(order: &Order, around: &Around, cx: &App) -> AnyElement {
     let colors = cx.theme().colors;

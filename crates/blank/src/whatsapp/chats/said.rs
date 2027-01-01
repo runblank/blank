@@ -64,6 +64,8 @@ pub struct Around<'a> {
     pub transcript: Option<(SharedString, bool)>,
     /// What the chat knows of the catalog.
     pub shop: &'a Shop,
+    /// Why something of the message is missing, though it went out.
+    pub note: Option<SharedString>,
     /// The picture of a file, once it is here.
     pub picture: &'a dyn Fn(&FileRef) -> Option<ImageSource>,
     pub pressed: OnPressed,
@@ -262,6 +264,7 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
         Content::Unsupported => pieces.push(instead(CANT_SHOW, cx)),
         _ => {}
     }
+    pieces.extend(around.note.clone().map(|note| sold::left_out(note, cx)));
     pieces
 }
 

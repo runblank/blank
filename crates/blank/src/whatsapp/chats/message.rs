@@ -23,6 +23,8 @@ pub struct ChatMessage {
     /// The message it answers.
     pub quoted: Option<Quoted>,
     pub reactions: Vec<Reaction>,
+    /// What was left out of a message that went out without it.
+    pub note: Option<SharedString>,
     /// How far a message of the business came.
     pub way: Way,
 }
