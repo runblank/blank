@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::Function;
+use crate::{Function, Shape};
 
 use super::*;
 
@@ -108,4 +108,31 @@ fn examples_of_the_library() {
     reads::<AskPerson>(
         json!({"step": "add money", "about": "Shop", "why": "Shop can't send anything until you add money at Meta."}),
     );
+}
+
+/// What a field of a function may hold, and whether it is needed.
+#[track_caller]
+fn field(name: &str, without: &[&str], path: &str) -> (bool, Shape) {
+    let mut shape = (function(name).unwrap().takes)(without);
+    let mut needed = true;
+    for name in path.split('.') {
+        let field = shape.fields().iter().find(|field| field.name == name);
+        let field = field
+            .unwrap_or_else(|| panic!("no {name} of {path}"))
+            .clone();
+        (needed, shape) = (field.needed, field.shape);
+    }
+    (needed, shape)
+}
+
+#[test]
+fn what_a_function_takes_is_read_off_its_type() {
+    let form = ["content"];
+    assert_eq!(field("send_message", &form, "to"), (true, Shape::Text));
+    assert!(!field("send_message", &form, "text").0);
+    let options = field("send_message", &form, "add.list.sections.options");
+    assert!(options.0 && matches!(options.1, Shape::List(_)));
+    assert!(!field("send_message", &form, "add.list").0);
+    let (needed, what) = field("mark_message", &[], "do");
+    assert!(needed && matches!(what, Shape::OneOf(words) if words.contains(&"react")));
 }

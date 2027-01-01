@@ -1,4 +1,5 @@
-//! What a function takes, read off its type: its fields, and what each may hold. An agent is told this, so it is written down nowhere else.
+//! What a function takes, read off its type: its fields, which of them are needed, and what
+//! each may hold. An agent is told this, so it is written down nowhere else.
 
 use std::fmt;
 
@@ -28,16 +29,25 @@ pub enum Shape {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
     pub name: &'static str,
+    pub needed: bool,
     pub shape: Shape,
 }
 
 impl Shape {
-    /// The shape of a type.
-    pub fn of<T: DeserializeOwned>() -> Shape {
-        let mut found = Shape::Free;
-        // A type that can't be made out of nothing has still said what it asks for.
-        let _ = T::deserialize(Look { found: &mut found });
-        found
+    /// The shape of a type, leaving out some of its fields. A field inside another is named
+    /// with both: `add.list`.
+    pub fn of<T: DeserializeOwned>(without: &[&str]) -> Shape {
+        let (mut shape, _) = look::<T>(without);
+        for path in shape.paths() {
+            // What can be left out is not needed.
+            let without: Vec<&str> = without.iter().copied().chain([path.as_str()]).collect();
+            if look::<T>(&without).1.is_err()
+                && let Some(field) = shape.field(&path)
+            {
+                field.needed = true;
+            }
+        }
+        shape
     }
 
     /// The fields here, also those of each thing in a list.
@@ -48,6 +58,46 @@ impl Shape {
             _ => &[],
         }
     }
+
+    /// The names of all fields, each with those it stands in.
+    pub fn paths(&self) -> Vec<String> {
+        let mut paths = Vec::new();
+        for field in self.fields() {
+            paths.push(field.name.to_string());
+            let inner = field.shape.paths().into_iter();
+            paths.extend(inner.map(|path| inside(field.name, &path)));
+        }
+        paths
+    }
+
+    fn field(&mut self, path: &str) -> Option<&mut Field> {
+        let (name, rest) = match path.split_once('.') {
+            Some((name, rest)) => (name, Some(rest)),
+            None => (path, None),
+        };
+        let fields = match self {
+            Shape::Fields(fields) => fields,
+            Shape::List(inner) => return inner.field(path),
+            _ => return None,
+        };
+        let field = fields.iter_mut().find(|field| field.name == name)?;
+        match rest {
+            Some(rest) => field.shape.field(rest),
+            None => Some(field),
+        }
+    }
+}
+
+/// Makes a value of the type out of nothing and sees what it asks for. It fails when a field
+/// is missing that the type needs.
+fn look<T: DeserializeOwned>(without: &[&str]) -> (Shape, Result<(), Unread>) {
+    let mut found = Shape::Free;
+    let read = T::deserialize(Look {
+        found: &mut found,
+        at: String::new(),
+        without,
+    });
+    (found, read.map(drop))
 }
 
 /// A type could not be made out of nothing.
@@ -71,6 +121,9 @@ impl de::Error for Unread {
 /// Gives a type whatever it asks for, and writes down what that was.
 struct Look<'a> {
     found: &'a mut Shape,
+    /// The names of the fields this stands in.
+    at: String,
+    without: &'a [&'a str],
 }
 
 impl Look<'_> {
@@ -80,6 +133,8 @@ impl Look<'_> {
         let value = visitor.visit_seq(Things {
             left: many,
             found: &mut inner,
+            at: self.at,
+            without: self.without,
         });
         *self.found = Shape::List(Box::new(inner));
         value
@@ -157,6 +212,8 @@ impl<'de> Deserializer<'de> for Look<'_> {
         let value = visitor.visit_map(Fields {
             names: names.iter(),
             fields: &mut fields,
+            at: self.at,
+            without: self.without,
         });
         *self.found = Shape::Fields(fields);
         value
@@ -190,6 +247,8 @@ impl<'de> Deserializer<'de> for Look<'_> {
 struct Things<'a> {
     left: usize,
     found: &'a mut Shape,
+    at: String,
+    without: &'a [&'a str],
 }
 
 impl<'de> SeqAccess<'de> for Things<'_> {
@@ -203,7 +262,12 @@ impl<'de> SeqAccess<'de> for Things<'_> {
             return Ok(None);
         };
         self.left = left;
-        seed.deserialize(Look { found: self.found }).map(Some)
+        let inner = Look {
+            found: self.found,
+            at: self.at.clone(),
+            without: self.without,
+        };
+        seed.deserialize(inner).map(Some)
     }
 }
 
@@ -211,6 +275,8 @@ impl<'de> SeqAccess<'de> for Things<'_> {
 struct Fields<'a> {
     names: std::slice::Iter<'static, &'static str>,
     fields: &'a mut Vec<Field>,
+    at: String,
+    without: &'a [&'a str],
 }
 
 impl<'de> MapAccess<'de> for Fields<'_> {
@@ -220,14 +286,18 @@ impl<'de> MapAccess<'de> for Fields<'_> {
         &mut self,
         seed: K,
     ) -> Result<Option<K::Value>, Unread> {
-        let Some(name) = self.names.next() else {
-            return Ok(None);
-        };
-        self.fields.push(Field {
-            name,
-            shape: Shape::Free,
-        });
-        seed.deserialize(name.into_deserializer()).map(Some)
+        for name in self.names.by_ref().copied() {
+            if self.without.contains(&inside(&self.at, name).as_str()) {
+                continue;
+            }
+            self.fields.push(Field {
+                name,
+                needed: false,
+                shape: Shape::Free,
+            });
+            return seed.deserialize(name.into_deserializer()).map(Some);
+        }
+        Ok(None)
     }
 
     fn next_value_seed<S: DeserializeSeed<'de>>(&mut self, seed: S) -> Result<S::Value, Unread> {
@@ -236,6 +306,16 @@ impl<'de> MapAccess<'de> for Fields<'_> {
         };
         seed.deserialize(Look {
             found: &mut field.shape,
+            at: inside(&self.at, field.name),
+            without: self.without,
         })
+    }
+}
+
+/// The name of a field with those it stands in.
+fn inside(at: &str, name: &str) -> String {
+    match at {
+        "" => name.to_string(),
+        at => format!("{at}.{name}"),
     }
 }

@@ -1,15 +1,17 @@
 //! All functions of the library in one list.
 
-use crate::{Function, Reach, Right};
+use crate::{Function, Reach, Right, Shape};
 
 use super::*;
 
 /// One function as the list knows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Listed {
     pub name: &'static str,
     pub reach: Reach,
     pub needs: (&'static str, Right),
+    /// What it takes, without the fields that are named.
+    pub takes: fn(&[&str]) -> Shape,
 }
 
 const fn listed<F: Function>() -> Listed {
@@ -17,6 +19,7 @@ const fn listed<F: Function>() -> Listed {
         name: F::NAME,
         reach: F::REACH,
         needs: F::NEEDS,
+        takes: Shape::of::<F::With>,
     }
 }
 
