@@ -3,10 +3,11 @@ use std::{ops::Range, time::Duration};
 use blank_theme::ActiveTheme;
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ScrollEvent, SharedString, Style, Subscription, Task, TextAlign, TextRun, UTF16Selection,
-    UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
+    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    Pixels, Point, ScrollEvent, SharedString, Style, Subscription, Task, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px,
+    relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -109,6 +110,8 @@ pub struct LongTextInput {
     max_length: Option<usize>,
     /// The least height of a field without a box of its own. `None` draws the box.
     unboxed: Option<Pixels>,
+    /// The color of the text and the caret, where it isn't Blank's own.
+    ink: Option<Hsla>,
     disabled: bool,
     /// Whether Enter sends the text instead of making a new line. Shift+Enter still makes
     /// a new line.
@@ -159,6 +162,7 @@ impl LongTextInput {
             line_height: LINE_HEIGHT,
             max_length: None,
             unboxed: None,
+            ink: None,
             disabled: false,
             submit_on_enter: false,
             read_only: false,
@@ -238,6 +242,12 @@ impl LongTextInput {
     /// Builder: draws the text without a box, on what is behind it, at least this high.
     pub fn unboxed(mut self, min_height: Pixels) -> Self {
         self.unboxed = Some(min_height);
+        self
+    }
+
+    /// Builder: another color for the text and the caret, on a ground that isn't Blank's.
+    pub fn with_ink(mut self, ink: Hsla) -> Self {
+        self.ink = Some(ink);
         self
     }
 
@@ -1528,6 +1538,7 @@ impl Element for LongTextElement {
             old_scroll,
             caret_needs_view,
             spoken_pending,
+            own_ink,
         ) = {
             let input = self.input.read(cx);
             (
@@ -1544,12 +1555,14 @@ impl Element for LongTextElement {
                 input.spoken.and_then(|run| {
                     (run.settled_end < run.end).then_some(run.settled_end..run.end)
                 }),
+                input.ink,
             )
         };
         let style = window.text_style();
         let colors = cx.theme().colors;
 
-        let ink = if disabled { colors.off } else { colors.ink };
+        let own_ink = own_ink.unwrap_or(colors.ink);
+        let ink = if disabled { colors.off } else { own_ink };
         let soft = if disabled { colors.off } else { colors.soft };
         let (shaped_text, text_color) = if content.is_empty() {
             (placeholder, if disabled { colors.off } else { colors.hint })
@@ -1694,7 +1707,7 @@ impl Element for LongTextElement {
                     point(bounds.left(), bounds.top() + px(1.0)),
                     size(px(1.0), px(line_height - 2.0)),
                 ),
-                colors.ink,
+                own_ink,
             ));
         } else if selected_range.is_empty()
             && let Some(place) = caret_place(&lines, shaped_text.as_ref(), cursor_offset, wrap_side)
@@ -1705,7 +1718,7 @@ impl Element for LongTextElement {
                     point(bounds.left() + place.x, top + px(1.0)),
                     size(px(1.0), px(line_height - 2.0)),
                 ),
-                colors.ink,
+                own_ink,
             ));
         }
 
