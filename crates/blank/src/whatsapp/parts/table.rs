@@ -22,7 +22,8 @@ pub enum TableEvent {
     Ordered(TableOrder),
     /// A row was clicked, or reached with the keys. Counted from 0 on the page shown.
     Picked(usize),
-    /// The tick box of a row was clicked, or the row itself. Only with [`Table::ticked`].
+    /// The tick box of a row was clicked, or the row itself. Only with [`Table::ticked`] and
+    /// [`Table::set_picks`].
     Ticked(usize),
     /// The tick box over the rows was clicked.
     AllTicked,
@@ -45,6 +46,8 @@ pub struct Table {
     order: Option<TableOrder>,
     cells: DrawCells,
     ticks: Option<RowTick>,
+    /// Rows are being picked. The owner draws their tick boxes in the cells.
+    picks: Option<RowTick>,
     /// How the tick box over the rows stands.
     all: Tick,
     /// How many rows the page has. Nothing is said about them until they were read.
@@ -71,6 +74,7 @@ impl Table {
             order: None,
             cells: Rc::new(cells),
             ticks: None,
+            picks: None,
             all: Tick::Empty,
             rows: None,
             marked: None,
@@ -109,6 +113,14 @@ impl Table {
     pub fn ticked(mut self, tick: impl Fn(usize, &App) -> Tick + 'static) -> Self {
         self.ticks = Some(Rc::new(tick));
         self
+    }
+
+    /// Lets rows be picked for a while, or marked again with `None`. A click on a row tells
+    /// [`TableEvent::Ticked`], a picked row is filled, and the owner draws the tick boxes.
+    pub fn set_picks(&mut self, picks: Option<RowTick>, cx: &mut Context<Self>) {
+        self.picks = picks;
+        self.marked = None;
+        cx.notify();
     }
 
     /// Keeps the rows from being marked, for a list where only a button in each row does
@@ -203,7 +215,7 @@ impl Table {
         if self.still {
             return;
         }
-        if let Some(tick) = &self.ticks {
+        if let Some(tick) = self.ticks.as_ref().or(self.picks.as_ref()) {
             if tick(row, cx) != Tick::Off {
                 cx.emit(TableEvent::Ticked(row));
             }
@@ -215,7 +227,7 @@ impl Table {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.ticks.is_some() || self.still {
+        if self.ticks.is_some() || self.picks.is_some() || self.still {
             return;
         }
         let rows = self.rows.unwrap_or(0);
@@ -258,7 +270,8 @@ impl Table {
 
     fn row(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
-        let marked = self.marked == Some(at);
+        let picked = self.picks.as_ref().map(|tick| tick(at, cx));
+        let marked = self.marked == Some(at) || picked == Some(Tick::Ticked);
         let tick = self.ticks.as_ref().map(|tick| tick(at, cx));
         let off = tick == Some(Tick::Off);
         let cells = (self.cells)(at, window, cx);

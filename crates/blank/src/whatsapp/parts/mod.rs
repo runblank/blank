@@ -61,7 +61,7 @@ pub use phone_number::written_phone;
 pub use popup::{popup_frame, popup_under, pressed_at};
 pub use side_panel::{SIDE_PANEL_WIDTH, SidePanel, reason_box};
 pub use state_mark::{StateMark, StateTone};
-pub use table::{Table, TableEvent};
+pub use table::{RowTick, Table, TableEvent};
 pub use template_chooser::{
     ChooseFor, ChooserEvent, Judge, Reading, SendingTo, TakenTemplate, TemplateChooser,
     TemplateSource, greet, template_slots, template_with, wrong_values,
