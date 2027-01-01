@@ -12,6 +12,7 @@ use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{AccountNews, AccountSaid, Held, Stop, Stopped, WhyLeft, digits};
 
 use super::{
+    account::without_template,
     calls, links, look,
     meta::{Meta, MetaError},
     news, offers, profile, set_up,
@@ -50,6 +51,10 @@ pub(super) async fn hear(shared: &Arc<Shared>, told: AccountNews) -> anyhow::Res
         AccountSaid::Stopped(stops) => {
             held(shared, &db, account, &told).await?;
             calls_stopped(&db, &told.account, stops).await?;
+        }
+        AccountSaid::WithoutTemplate(said) => {
+            without_template::heard(&db, &told.account, told.at, *said).await?;
+            news::changed(shared, &[Part::Chats], None);
         }
         AccountSaid::OfferTerms => {
             let at = told.at;

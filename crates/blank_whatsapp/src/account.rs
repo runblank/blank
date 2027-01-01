@@ -42,6 +42,8 @@ pub enum AccountSaid {
     /// Meta decided about the name customers see. An approved one only counts once the number
     /// is registered again.
     NameDecided { phone: String, approved: bool },
+    /// Whether the business may go on writing without a template once the 24 hours are over.
+    WithoutTemplate(WithoutTemplate),
     /// The business accepted Meta's terms for offers.
     OfferTerms,
     /// How the number with this id at Meta takes calls is different now. Meta also tells it
@@ -93,6 +95,36 @@ impl WhyLeft {
         let all = [WhyLeft::PhoneUnused, WhyLeft::OnItsPhone];
         let found = all.into_iter().find(|why| why.words() == words);
         found.unwrap_or_default()
+    }
+}
+
+/// What Meta says about writing without a template. It is only for what is no offer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WithoutTemplate {
+    /// Meta read messages as offers. The next ones can end it.
+    Warned,
+    /// It is over until this moment. The largest number when it is for good.
+    Stopped {
+        until: i64,
+    },
+    Allowed,
+}
+
+impl WithoutTemplate {
+    /// Reads what Meta calls the misuse, and until when it restricts the business for it.
+    fn read(value: &Value) -> Option<WithoutTemplate> {
+        let kind = value["violation_info"]["violation_type"].as_str()?;
+        let kind = kind.strip_prefix("DIRECT_SEND_UTILITY_")?;
+        let restrictions = value["restriction_info"].as_array();
+        let ends = restrictions.into_iter().flatten();
+        let until = ends.filter_map(|one| moment(&one["expiration"])).max();
+        Some(match (kind.trim_start_matches("CATEGORY_ABUSE_"), until) {
+            ("UNBAN" | "RATE_LIMIT_RECOVERY", _) => WithoutTemplate::Allowed,
+            ("OFFBOARD", _) => WithoutTemplate::Stopped { until: i64::MAX },
+            // Some still go through. Meta refuses the ones that are too many.
+            ("RATE_LIMIT", _) | (_, None) => WithoutTemplate::Warned,
+            (_, Some(until)) => WithoutTemplate::Stopped { until },
+        })
     }
 }
 
@@ -220,6 +252,9 @@ fn update(value: &Value) -> AccountSaid {
 }
 
 fn stopped(value: &Value) -> AccountSaid {
+    if let Some(said) = WithoutTemplate::read(value) {
+        return AccountSaid::WithoutTemplate(said);
+    }
     let phone = value["phone_number"].as_str().map(digits);
     let mut stops = Vec::new();
     for restriction in value["restriction_info"].as_array().into_iter().flatten() {
@@ -337,6 +372,37 @@ mod tests {
                     stopped(Stopped::CallsIn { phone: phone() }, 1_800_000_003),
                 ]))
         );
+    }
+
+    #[test]
+    fn writing_without_a_template_ends_and_comes_back() {
+        let told = |kind: &str, until: Option<i64>| {
+            let kind = format!("DIRECT_SEND_UTILITY_{kind}");
+            let mut value = json!({
+                "event": "ACCOUNT_RESTRICTION",
+                "violation_info": { "violation_type": kind },
+            });
+            if let Some(until) = until {
+                let what = "RESTRICTED_DIRECT_SEND_UTILITY_TEMPLATES";
+                let stop = json!({ "restriction_type": what, "expiration": until });
+                value["restriction_info"] = json!([stop]);
+            }
+            match said(value) {
+                Some(AccountSaid::WithoutTemplate(said)) => Some(said),
+                _ => None,
+            }
+        };
+        let (until, warned) = (1_800_000_000, Some(WithoutTemplate::Warned));
+        assert_eq!(told("CATEGORY_ABUSE_WARN", None), warned);
+        assert_eq!(told("TEMPLATE_ABUSE", None), warned);
+        assert_eq!(told("CATEGORY_ABUSE_RATE_LIMIT", Some(until)), warned);
+        let stopped = Some(WithoutTemplate::Stopped { until });
+        assert_eq!(told("CATEGORY_ABUSE_STRIKE_1", Some(until)), stopped);
+        let stopped = Some(WithoutTemplate::Stopped { until: i64::MAX });
+        assert_eq!(told("CATEGORY_ABUSE_OFFBOARD", Some(until)), stopped);
+        let allowed = Some(WithoutTemplate::Allowed);
+        assert_eq!(told("CATEGORY_ABUSE_UNBAN", None), allowed);
+        assert_eq!(told("CATEGORY_ABUSE_RATE_LIMIT_RECOVERY", None), allowed);
     }
 
     #[test]
