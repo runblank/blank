@@ -82,7 +82,7 @@ pub(in crate::whatsapp) async fn all(shared: &Arc<Shared>) -> anyhow::Result<()>
         changed |= not_at_meta(&db, &name).await?;
     }
     for flow in found {
-        changed |= take_in(shared, &db, &meta, flow).await?;
+        changed |= take_in(shared, &db, &meta, flow, false).await?;
     }
     if changed {
         news::changed(shared, &[Part::Flows, Part::Standing], None);
@@ -150,7 +150,11 @@ pub(in crate::whatsapp) async fn hear(shared: &Arc<Shared>, said: FlowNews) -> a
     let by = WhatsAppBy::Blank;
     let known = async || db.whatsapp_row_of_meta::<WhatsAppFlow>(by, &said.id).await;
     let mut changed = match at_meta(&meta, &said.id).await.map_err(why)? {
-        Some(flow) => take_in(shared, &db, &meta, flow).await?,
+        Some(flow) => {
+            // It can have been changed there and published again.
+            let moved = matches!(said.said, FlowSaid::Stands(_));
+            take_in(shared, &db, &meta, flow, moved).await?
+        }
         None => match known().await? {
             Some(row) => not_at_meta(&db, &row.name).await?,
             None => false,
@@ -179,12 +183,14 @@ async fn not_at_meta(db: &Database, name: &str) -> anyhow::Result<bool> {
     Ok(changed.await?.is_some())
 }
 
-/// Takes in one flow as Meta has it. Gives whether something is different now.
+/// Takes in one flow as Meta has it, and what is in it when that can be different. Gives
+/// whether something is different now.
 async fn take_in(
     shared: &Shared,
     db: &Database,
     meta: &Meta<'_>,
     found: FlowAtMeta,
+    moved: bool,
 ) -> anyhow::Result<bool> {
     let by = WhatsAppBy::Blank;
     let mut row = db
@@ -196,9 +202,9 @@ async fn take_in(
         row = same.filter(|row| row.meta_id.is_none());
     }
     let changed_there = |row: &WhatsAppFlow| {
-        let published = found.stands == FlowStands::Published && row.state != found.stands.name();
+        let moved = moved || row.state != found.stands.name();
         let unknown = row.asked.is_empty() && found.stands != FlowStands::Draft;
-        unknown || published && !row.edited_here
+        unknown || moved && found.stands == FlowStands::Published && !row.edited_here
     };
     let read = match row.as_ref().is_none_or(changed_there) {
         true => inside(shared, meta, &found.id).await?,
@@ -278,15 +284,19 @@ fn asks_the_same(here: &Flow, there: &FlowInside) -> bool {
         })
 }
 
+/// Adds what Blank didn't know yet of what the flow asks.
 fn add_asked(row: &mut WhatsAppFlow, inside: &FlowInside) {
-    let asked = inside.asked.iter();
-    row.asked
-        .extend(asked.map(|(name, asked)| (name.clone(), json!(asked))));
+    for (name, asked) in &inside.asked {
+        let known = row.asked.entry(name.clone());
+        known.or_insert_with(|| json!(asked));
+    }
 }
 
 /// Takes over what is in the flow at Meta.
 fn put_in(row: &mut WhatsAppFlow, inside: FlowInside) {
-    add_asked(row, &inside);
+    let asked = inside.asked.iter();
+    let asked = asked.map(|(name, asked)| (name.clone(), json!(asked)));
+    row.asked.extend(asked);
     let screens = inside.screens.iter().map(|screen| json!(screen));
     row.screens = Stored(screens.collect());
     row.fixed = inside.more;
