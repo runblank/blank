@@ -53,7 +53,7 @@ pub use list_view::{ChatLine, ChatList, LIST_WIDTH, ListEvent, Missed, Wanted};
 pub use lock::Lock;
 pub use map::map;
 pub use message::{ChatMessage, Way, Wrong};
-pub use news::news_line;
+pub use news::{group_line, news_line};
 pub(crate) use open_chat::chats_with;
 pub use open_chat::{OpenChat, OpenChatEvent, Who};
 pub use people::{People, PeopleEvent, Person};

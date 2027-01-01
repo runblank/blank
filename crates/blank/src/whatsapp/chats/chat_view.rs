@@ -18,6 +18,7 @@ use super::{
     call::call_bubble,
     filled::added_to,
     floats::{REACTIONS, reaction_button, way_popup},
+    group_line,
     head::{ChatHead, Head, HeadEvent},
     item::ChatItem,
     lock::{Lock, lock_box},
@@ -413,8 +414,14 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Content::System(news) = &message.content {
-            return match news_line(news, When::at(message.at)) {
+        let at = When::at(message.at);
+        let news = match &message.content {
+            Content::System(news) => Some(news_line(news, at)),
+            Content::GroupNews(news) => Some(group_line(news, at)),
+            _ => None,
+        };
+        if let Some(line) = news {
+            return match line {
                 Some(line) => line.into_any_element(),
                 None => div().into_any_element(),
             };

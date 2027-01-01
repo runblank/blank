@@ -1,10 +1,10 @@
 //! The words for what happened to a chat itself.
 
 use blank_ui::icons;
-use blank_whatsapp::SystemNews;
+use blank_whatsapp::{GroupNews, SystemNews};
 
 use super::NewsLine;
-use crate::whatsapp::parts::{When, written_phone};
+use crate::whatsapp::parts::{When, amount::count, written_phone};
 
 /// The line for `news`, which came `at`. Missing for what the chat shows elsewhere: a changed
 /// security code stands at the box for writing until somebody has looked at it.
@@ -51,4 +51,22 @@ pub fn news_line(news: &SystemNews, at: When) -> Option<NewsLine> {
         SystemNews::CodeChanged | SystemNews::OffersResumed => return None,
     };
     Some(NewsLine::new(icon, words))
+}
+
+/// The line for `news` of a group, which came `at`. Missing for the end of a group, which the
+/// box for writing tells, and for somebody who left by themselves.
+pub fn group_line(news: &GroupNews, at: When) -> Option<NewsLine> {
+    let at = at.full_date_and_time();
+    let words = match news {
+        GroupNews::Made => format!("You made this group on {at}"),
+        GroupNews::Joined { person } => format!("{person} joined on {at}"),
+        GroupNews::Removed { person } => format!("You removed {person} on {at}"),
+        GroupNews::LinkSent { people: 1 } => format!("You sent the link to 1 person on {at}"),
+        GroupNews::LinkSent { people } => {
+            let people = count(u64::from(*people));
+            format!("You sent the link to {people} people on {at}")
+        }
+        GroupNews::Left { .. } | GroupNews::Deleted | GroupNews::Closed => return None,
+    };
+    Some(NewsLine::new(icons::USERS, words))
 }
