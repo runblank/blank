@@ -203,7 +203,10 @@ fn message(content: &Content, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
             text,
             footer,
             sections,
-        } => return vec![products(header, sections, text, footer, brush)],
+        } => {
+            let opens = "Start Shopping";
+            return vec![products(header, sections, text, footer, opens, brush)];
+        }
         Content::ProductCards {
             text,
             products: all,

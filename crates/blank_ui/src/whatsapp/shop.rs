@@ -228,12 +228,13 @@ pub(super) fn product_sheet(product: &Product, brush: &Brush) -> AnyElement {
         .draw()
 }
 
-/// A message about several products.
+/// A message about several products, which `opens` shows.
 pub(super) fn products(
     header: &str,
     sections: &[ProductSection],
     text: &str,
     footer: &str,
+    opens: &str,
     brush: &Brush,
 ) -> AnyElement {
     let all = || sections.iter().flat_map(|section| &section.products);
@@ -244,7 +245,7 @@ pub(super) fn products(
         .part(brush.picture_box(picture, title.to_owned(), [items(all().count())]))
         .text(&Formatted::new(text))
         .footer(footer)
-        .button(brush.opens(0, button(None, "View items", brush.zoom)))
+        .button(brush.opens(0, button(None, opens, brush.zoom)))
         .draw()
 }
 

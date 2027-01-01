@@ -69,7 +69,8 @@ pub(super) fn template(sent: &SentTemplate, brush: &Brush, cx: &mut App) -> Vec<
         }
         Some(SentSpecial::Products { sections }) => {
             let title = header_words(&sent.header);
-            vec![products(title, sections, &sent.body, &sent.footer, brush)]
+            let (body, footer) = (&sent.body, &sent.footer);
+            vec![products(title, sections, body, footer, "View items", brush)]
         }
         Some(SentSpecial::ProductCards { products, label }) => {
             product_cards(products, label.as_deref(), &sent.body, brush, cx)
