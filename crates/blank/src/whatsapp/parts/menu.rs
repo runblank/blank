@@ -11,7 +11,7 @@ use gpui::{
 use super::{
     find_field::find_box,
     menu_line::MenuLine,
-    popup::{popup_frame, popup_under, pressed_at},
+    popup::{popup_frame, popup_under, popup_under_right, pressed_at},
 };
 
 /// A menu with more choices than this gets a search line.
@@ -37,6 +37,8 @@ pub struct Menu {
     asks: bool,
     lit: Option<usize>,
     under: f32,
+    /// How wide the button is at whose right edge the menu ends.
+    ends_with: Option<f32>,
     min_width: f32,
     focus: FocusHandle,
     search: Entity<TextInput>,
@@ -63,12 +65,20 @@ impl Menu {
             asks: false,
             lit: None,
             under,
+            ends_with: None,
             min_width: 0.0,
             focus: cx.focus_handle(),
             search,
             closed_by: None,
             _typed: typed,
         }
+    }
+
+    /// Lets the menu end at the right edge of its button, which is `width` wide, for a button
+    /// at the right of a page.
+    pub fn ends_with(mut self, width: f32) -> Self {
+        self.ends_with = Some(width);
+        self
     }
 
     /// Makes the menu at least this wide, such as the field it belongs to.
@@ -258,6 +268,9 @@ impl Render for Menu {
                     .when(long, |this| this.max_h(px(LONG_HEIGHT)).overflow_y_scroll())
                     .children(lines),
             );
-        popup_under(self.under, frame).into_any_element()
+        match self.ends_with {
+            Some(width) => popup_under_right(width, self.under, frame).into_any_element(),
+            None => popup_under(self.under, frame).into_any_element(),
+        }
     }
 }

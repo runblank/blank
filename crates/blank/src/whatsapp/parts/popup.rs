@@ -5,7 +5,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::{TextStyles, sizes::CORNER_CONTAINER};
 use gpui::{
     Anchor, AnchoredPositionMode, App, Bounds, BoxShadow, ClickEvent, Div, IntoElement, Pixels,
-    Point, anchored, deferred, div, point, prelude::*, px, size,
+    Point, Size, anchored, deferred, div, point, prelude::*, px, size,
 };
 
 /// The room between a floating frame and what it belongs to.
@@ -30,12 +30,28 @@ pub fn popup_frame(cx: &App) -> Div {
 /// Floats `popup` under a thing that is `height` high, over everything else. Make it the last
 /// child of that thing, with nothing beside it that takes room below.
 pub fn popup_under(height: f32, popup: impl IntoElement) -> impl IntoElement {
-    let thing = Bounds::new(point(px(0.0), px(0.0)), size(px(0.0), px(height)));
+    let corners = (Anchor::BottomLeft, Anchor::TopLeft);
+    popup_at(size(px(0.0), px(height)), corners, popup)
+}
+
+/// The same under a thing that is `width` wide, at whose right edge `popup` ends.
+pub fn popup_under_right(width: f32, height: f32, popup: impl IntoElement) -> impl IntoElement {
+    let corners = (Anchor::BottomRight, Anchor::TopRight);
+    popup_at(size(px(width), px(height)), corners, popup)
+}
+
+/// Floats the second corner of `popup` under the first one of a thing of this size.
+fn popup_at(
+    thing: Size<Pixels>,
+    (under, corner): (Anchor, Anchor),
+    popup: impl IntoElement,
+) -> impl IntoElement {
+    let thing = Bounds::new(point(px(0.0), px(0.0)), thing);
     div().absolute().top_0().left_0().child(
         deferred(
             anchored()
-                .attach(thing, Anchor::BottomLeft)
-                .anchor(Anchor::TopLeft)
+                .attach(thing, under)
+                .anchor(corner)
                 .position_mode(AnchoredPositionMode::Local)
                 .offset(point(px(0.0), px(GAP)))
                 .snap_to_window_with_margin(px(8.0))
