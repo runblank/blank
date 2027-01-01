@@ -4,6 +4,7 @@
 //! A field that only a form fills in says so; an agent never needs it.
 
 mod chats;
+mod draft;
 mod links;
 mod templates;
 
