@@ -11,7 +11,8 @@ pub fn stopped_from(standing: &Standing, number: &str) -> Option<String> {
     let from = from?;
     Some(match to {
         Some(to) => {
-            let until = When::at(from.max(to)).full_date();
+            // From the earlier day on, only one of the two is still stopped.
+            let until = When::at(from.min(to)).full_date();
             format!("Meta has stopped all calls to and from {number} until {until}.")
         }
         None => calls_stopped(number, from, &Clock::of(None)).why,
