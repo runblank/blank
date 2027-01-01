@@ -19,6 +19,9 @@ const EDGE: f32 = 7.0;
 /// The height of the chat, from the head down to the bottom of the screen.
 const CHAT_HEIGHT: f32 = 414.0;
 
+/// WhatsApp's pattern behind a chat, already in the size and with the corners of the screen.
+const WALLPAPER: &[u8] = include_bytes!("../../assets/whatsapp/wallpaper.svg");
+
 /// A customer's phone with the chat of a business open in it. It fills the room it is given:
 /// it stands in the middle at the top, at its full size or as much smaller as the height
 /// asks for.
@@ -171,13 +174,63 @@ fn status_bar(zoom: Zoom) -> Div {
         )
 }
 
-/// The chat on its ground.
+/// The chat on its wallpaper, with the box for writing over its lower end.
 fn chat(zoom: Zoom) -> Div {
     div()
+        .relative()
         .flex_none()
         .h(zoom.px(CHAT_HEIGHT))
         .rounded_b(zoom.px(31.0))
         .bg(colors::wallpaper())
+        .child(
+            svg()
+                .data(WALLPAPER)
+                .absolute()
+                .inset_0()
+                .size_full()
+                .text_color(colors::paper().opacity(0.48)),
+        )
+        .child(writing_box(zoom))
+}
+
+/// The box for writing and the round button that records.
+fn writing_box(zoom: Zoom) -> Div {
+    div()
+        .absolute()
+        .left(zoom.px(7.0))
+        .right(zoom.px(7.0))
+        .bottom(zoom.px(12.0))
+        .flex()
+        .items_center()
+        .gap(zoom.px(6.0))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .gap(zoom.px(8.0))
+                .h(zoom.px(36.0))
+                .px(zoom.px(11.0))
+                .rounded(zoom.px(18.0))
+                .bg(colors::paper())
+                .text_size(zoom.px(13.5))
+                .text_color(colors::hint())
+                .child(icon(icons::SMILE, 17.0, colors::icon(), zoom))
+                .child(div().flex_1().child("Message"))
+                .child(icon(icons::PAPERCLIP, 17.0, colors::icon(), zoom))
+                .child(icon(icons::CAMERA, 17.0, colors::icon(), zoom)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(zoom.px(36.0))
+                .rounded_full()
+                .bg(colors::green())
+                .child(icon(icons::MIC, 17.0, colors::paper(), zoom)),
+        )
 }
 
 /// A business's letters in their round, `size` across, in letters of `text`.

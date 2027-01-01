@@ -32,14 +32,29 @@ pub(super) fn ink() -> Hsla {
     rgb(0x111b21).into()
 }
 
+/// The text in the box for writing while it is empty.
+pub(super) fn hint() -> Hsla {
+    rgb(0x8696a0).into()
+}
+
 /// Icons in the head of the chat.
 pub(super) fn head_icon() -> Hsla {
     rgb(0x3b4a54).into()
 }
 
+/// Icons in the box for writing and on a sheet.
+pub(super) fn icon() -> Hsla {
+    rgb(0x54656f).into()
+}
+
 /// The line under the head of the chat and above a button.
 pub(super) fn line() -> Hsla {
     rgb(0xe9edef).into()
+}
+
+/// The round button that records.
+pub(super) fn green() -> Hsla {
+    rgb(0x1daa61).into()
 }
 
 /// The ground behind a business's letters.
