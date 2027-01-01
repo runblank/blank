@@ -146,8 +146,12 @@ impl CampaignForm {
         card.on_click(cx.listener(|this, _, window, cx| this.choose_template(window, cx)))
     }
 
-    /// Opens the window that chooses people.
+    /// Opens the window that chooses people. Not before those of the campaign are here, or the
+    /// window would begin with everybody.
     fn choose_audience(&mut self, cx: &mut Context<Self>) {
+        if self.beginning.is_some() {
+            return;
+        }
         let why = AudienceFor {
             number: self.written.from.clone(),
             template: self.written.template.as_ref().map(template_of),
@@ -175,6 +179,9 @@ impl CampaignForm {
 
     /// Opens the chooser of templates.
     fn choose_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.beginning.is_some() {
+            return;
+        }
         let Some(store) = self.frame.store().cloned() else {
             return;
         };

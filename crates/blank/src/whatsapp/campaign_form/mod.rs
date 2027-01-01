@@ -59,8 +59,10 @@ pub struct CampaignForm {
     written: Written,
     /// What stood in the form before anybody changed something.
     begun: Written,
-    /// What it begins with is being read, or what somebody else changed since.
+    /// What it begins with is being read.
     beginning: Option<Task<()>>,
+    /// What somebody else changed since is being read.
+    reading_again: Option<Task<()>>,
     goes_out: GoesOut,
     /// The campaign is scheduled, and stays so until one of the buttons is clicked.
     scheduled: bool,
@@ -106,6 +108,7 @@ impl CampaignForm {
             frame,
             begun: written.clone(),
             beginning: None,
+            reading_again: None,
             written,
             goes_out: GoesOut::default(),
             scheduled: false,

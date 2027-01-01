@@ -339,10 +339,10 @@ impl CampaignForm {
             return;
         };
         let kept = self.draft.kept.clone();
-        self.beginning = Some(cx.spawn(async move |this, cx| {
+        self.reading_again = Some(cx.spawn(async move |this, cx| {
             let found = Begun::read(&store, CampaignStart::Edit(name), cx).await;
             this.update(cx, |this, cx| {
-                this.beginning = None;
+                this.reading_again = None;
                 // Once it is kept again there is news of that too.
                 let busy = this.finishing.is_some() || this.draft.is_busy();
                 if let Ok(Some(found)) = found
