@@ -5,6 +5,7 @@ pub mod changed;
 pub mod estimates;
 pub mod example;
 pub mod highest_price;
+pub mod price_fields;
 pub mod results;
 pub mod sign_up;
 pub mod sign_up_fields;
