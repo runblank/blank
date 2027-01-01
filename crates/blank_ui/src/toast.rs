@@ -17,6 +17,9 @@ use crate::{Button, Mark, MarkKind, TextStyles};
 const STAY: Duration = Duration::from_millis(4000);
 /// How long a toast with an action stays before it fades away.
 const STAY_WITH_ACTION: Duration = Duration::from_millis(8000);
+/// How long a toast that says what went wrong stays at least, and how long for each letter.
+const STAY_WITH_REASON: Duration = Duration::from_millis(8000);
+const STAY_FOR_LETTER: Duration = Duration::from_millis(60);
 /// How long a toast takes to fade away.
 const FADE: Duration = Duration::from_millis(200);
 /// How many toasts stand in the stack at once.
@@ -25,9 +28,11 @@ const MAX_SHOWN: usize = 3;
 const MAX_WIDTH: f32 = 480.0;
 /// How far apart the toasts in the stack stand.
 const STACK_GAP: f32 = 8.0;
+/// How many lines the reason in a toast has at most.
+const MAX_LINES: usize = 4;
 /// The room the stack keeps, so its top stays still and older toasts glide up from their
-/// places when a new one comes in under them.
-const STACK_ROOM: f32 = 136.0;
+/// places when a new one comes in under them. It holds the most toasts with the most lines.
+const STACK_ROOM: f32 = 286.0;
 /// How far a tone mark stands from the words.
 const MARK_GAP: f32 = 9.0;
 /// How large the check or mark in front of the words is.
@@ -100,25 +105,38 @@ impl ShownToast {
     }
 }
 
-/// A toast in the queue, with the moment it came in.
-struct QueuedToast {
-    toast: Toast,
-    added: Duration,
-}
-
-impl QueuedToast {
+impl Toast {
     /// How long the toast stays before it starts to fade.
     fn stays(&self) -> Duration {
-        if self.toast.action.is_some() {
+        if self.tone == ToastTone::Bad {
+            let letters = self.words.chars().count() as u32;
+            STAY_WITH_REASON.max(STAY_FOR_LETTER * letters)
+        } else if self.action.is_some() {
             STAY_WITH_ACTION
         } else {
             STAY
         }
     }
+}
 
-    /// The moment the toast starts to fade.
-    fn expires_at(&self) -> Duration {
-        self.added + self.stays()
+/// A toast in the queue, with the moment it starts to fade.
+struct QueuedToast {
+    toast: Toast,
+    leaves: Duration,
+    /// The mouse is over it, so it stays.
+    held: bool,
+}
+
+impl QueuedToast {
+    /// The moment the toast starts to fade. `None` while it is held.
+    fn expires_at(&self) -> Option<Duration> {
+        (!self.held).then_some(self.leaves)
+    }
+
+    /// Whether the toast is gone at `now`, once `fade` is over too.
+    fn is_gone(&self, now: Duration, fade: Duration) -> bool {
+        self.expires_at()
+            .is_some_and(|expires| now >= expires + fade)
     }
 }
 
@@ -132,8 +150,12 @@ pub struct ToastQueue {
 impl ToastQueue {
     /// Adds a toast at `now`, dropping the oldest when a fourth arrives.
     pub fn push(&mut self, toast: Toast, now: Duration) {
-        self.entries.retain(|entry| now < entry.expires_at() + FADE);
-        self.entries.push(QueuedToast { toast, added: now });
+        self.entries.retain(|entry| !entry.is_gone(now, FADE));
+        self.entries.push(QueuedToast {
+            leaves: now + toast.stays(),
+            toast,
+            held: false,
+        });
         while self.entries.len() > MAX_SHOWN {
             self.entries.remove(0);
         }
@@ -144,35 +166,40 @@ impl ToastQueue {
         self.entries.retain(|entry| entry.toast.id != id);
     }
 
+    /// Keeps the toast with `id` while the mouse is `over` it. Once the mouse moves on it
+    /// leaves, when its time is over.
+    pub fn hold(&mut self, id: u64, over: bool, now: Duration) {
+        let mut entries = self.entries.iter_mut();
+        if let Some(entry) = entries.find(|entry| entry.toast.id == id && entry.held != over) {
+            entry.held = over;
+            entry.leaves = entry.leaves.max(now);
+        }
+    }
+
+    /// Lets the toast with `id` leave now.
+    pub fn let_go(&mut self, id: u64, now: Duration) {
+        let mut entries = self.entries.iter_mut();
+        if let Some(entry) = entries.find(|entry| entry.toast.id == id) {
+            entry.held = false;
+            entry.leaves = entry.leaves.min(now);
+        }
+    }
+
     /// Drops the toasts that are gone by `now`.
     pub fn prune(&mut self, now: Duration, reduce_motion: bool) {
-        self.entries.retain(|entry| {
-            let expires = entry.expires_at();
-            if reduce_motion {
-                now < expires
-            } else {
-                now < expires + FADE
-            }
-        });
+        let fade = if reduce_motion { Duration::ZERO } else { FADE };
+        self.entries.retain(|entry| !entry.is_gone(now, fade));
     }
 
     /// The toasts that stand at `now`, oldest first.
     pub fn shown(&self, now: Duration, reduce_motion: bool) -> Vec<ShownToast> {
         let mut shown = Vec::new();
-        for entry in &self.entries {
-            let expires = entry.expires_at();
-            if reduce_motion {
-                if now >= expires {
-                    continue;
-                }
-            } else if now >= expires + FADE {
-                continue;
-            }
-            let fade = if reduce_motion || now < expires {
-                None
-            } else {
-                Some(((now - expires).as_secs_f32() / FADE.as_secs_f32()).clamp(0.0, 1.0))
-            };
+        let takes = if reduce_motion { Duration::ZERO } else { FADE };
+        for entry in self.entries.iter().filter(|it| !it.is_gone(now, takes)) {
+            let fading = entry.expires_at().filter(|expires| now >= *expires);
+            let fade = fading.map(|expires| {
+                ((now - expires).as_secs_f32() / FADE.as_secs_f32()).clamp(0.0, 1.0)
+            });
             shown.push(ShownToast {
                 toast: entry.toast.clone(),
                 fade,
@@ -186,7 +213,7 @@ impl ToastQueue {
         self.entries
             .iter()
             .filter_map(|entry| {
-                let expires = entry.expires_at();
+                let expires = entry.expires_at()?;
                 if reduce_motion {
                     (now < expires).then_some(expires)
                 } else if now < expires {
@@ -231,9 +258,7 @@ impl ToastHolder {
     pub fn push(&mut self, toast: Toast, cx: &mut Context<Self>) {
         let now = self.elapsed();
         self.queue.push(toast, now);
-        self.timer = None;
-        self.ensure_timer(cx);
-        cx.notify();
+        self.look_again(cx);
     }
 
     /// The time since the holder was made.
@@ -245,6 +270,27 @@ impl ToastHolder {
     fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
         self.queue.dismiss(id);
         cx.emit(ToastEvent::Action(id));
+        cx.notify();
+    }
+
+    /// The mouse came over the toast with this id, or moved on.
+    fn hold(&mut self, id: u64, over: bool, cx: &mut Context<Self>) {
+        let now = self.elapsed();
+        self.queue.hold(id, over, now);
+        self.look_again(cx);
+    }
+
+    /// Somebody pressed the toast with this id away.
+    fn let_go(&mut self, id: u64, cx: &mut Context<Self>) {
+        let now = self.elapsed();
+        self.queue.let_go(id, now);
+        self.look_again(cx);
+    }
+
+    /// The toasts leave at other moments than the timer waits for.
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        self.timer = None;
+        self.ensure_timer(cx);
         cx.notify();
     }
 
@@ -314,9 +360,16 @@ impl Render for ToastHolder {
                     ToastTone::Bad => Some(MarkKind::Fail),
                 };
 
+                // What went wrong has to be read to its end.
+                let reason = tone == ToastTone::Bad;
                 let mut words_row = div().flex().items_center().gap(px(MARK_GAP)).min_w_0();
                 if let Some(kind) = mark {
-                    words_row = words_row.child(Mark::new(kind).size(MARK_SIZE));
+                    let mark = Mark::new(kind).size(MARK_SIZE);
+                    let beside_first_line = div().flex_none().mt(px(1.0)).mb(px(1.0));
+                    words_row = match reason {
+                        true => words_row.items_start().child(beside_first_line.child(mark)),
+                        false => words_row.child(mark),
+                    };
                 }
                 let mut hasher = DefaultHasher::new();
                 (id, words.as_ref()).hash(&mut hasher);
@@ -325,7 +378,10 @@ impl Render for ToastHolder {
                     ("toast-words", words_key),
                     div()
                         .min_w_0()
-                        .truncate()
+                        .map(|this| match reason {
+                            true => this.text_ellipsis().line_clamp(MAX_LINES),
+                            false => this.truncate(),
+                        })
                         .text_body()
                         .text_color(colors.ink)
                         .child(words),
@@ -338,7 +394,10 @@ impl Render for ToastHolder {
                     .justify_between()
                     .gap(px(ACTION_GAP))
                     .max_w(px(MAX_WIDTH))
-                    .h(px(36.0))
+                    .map(|this| match reason {
+                        true => this.min_h(px(36.0)).py(px(8.0)),
+                        false => this.h(px(36.0)),
+                    })
                     .pl(px(11.0))
                     .pr(if has_action { px(4.0) } else { px(11.0) })
                     .rounded(px(8.0))
@@ -372,7 +431,12 @@ impl Render for ToastHolder {
                         .into_any_element(),
                     _ => toast.into_any_element(),
                 };
-                let appear = Appear::new(("toast-appear", id), div().child(body))
+                let body = div().id(("toast", id)).child(body).when(reason, |this| {
+                    this.occlude()
+                        .on_hover(cx.listener(move |this, over, _, cx| this.hold(id, *over, cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.let_go(id, cx)))
+                });
+                let appear = Appear::new(("toast-appear", id), body)
                     .from(Side::Below)
                     .distance(8.0)
                     .duration(OPEN);
@@ -451,6 +515,15 @@ mod tests {
 
         queue.push(Toast::new(5, "Five."), at(0));
         assert_eq!(queue.shown(at(4_000), true).len(), 0);
+
+        queue.push(Toast::new(7, "Why.").tone(ToastTone::Bad), at(0));
+        queue.hold(7, true, at(1_000));
+        assert_eq!(queue.shown(at(60_000), false).len(), 1);
+        assert_eq!(queue.next_wake(at(4_200), false), None);
+        queue.hold(7, false, at(2_000));
+        assert_eq!(queue.next_wake(at(4_200), false), Some(at(8_000)));
+        queue.let_go(7, at(5_000));
+        assert!(queue.shown(at(5_200), false).is_empty());
 
         let mut queue = ToastQueue::default();
         queue.push(Toast::new(6, "Six."), at(0));
