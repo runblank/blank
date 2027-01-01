@@ -1,6 +1,9 @@
 //! The products as the owner's list has them now, beside what is kept of them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 use blank_db::{
     Database, Stored, WhatsAppInCatalog, WhatsAppProduct, WhatsAppProductColumns,
@@ -8,6 +11,9 @@ use blank_db::{
 };
 use blank_whatsapp::catalog::{LONGEST_CODE, ListedProduct, Shop, left_in, price_in};
 use serde_json::Value;
+
+use super::pictures;
+use crate::shared::Shared;
 
 /// A row of the list as a product. Its picture is as the list has it written.
 pub(super) struct Row {
@@ -55,7 +61,8 @@ pub(super) async fn products(
 
 /// What is different in the list from what is kept: the products as they are now, and the codes
 /// of those that are gone.
-pub(super) fn changes(
+pub(super) async fn changes(
+    shared: &Arc<Shared>,
     rows: Vec<Row>,
     kept: Vec<WhatsAppInCatalog>,
     shop: &Shop,
@@ -66,7 +73,12 @@ pub(super) fn changes(
     let mut changed = Vec::new();
     for row in rows {
         let before = kept.remove(&row.product.code);
-        let now = now(row, None, before.as_ref(), shop);
+        let known = before.as_ref().and_then(|before| before.picture.as_ref());
+        let picture = match &row.product.picture {
+            Some(written) => pictures::named(shared, written, known).await,
+            None => None,
+        };
+        let now = now(row, picture, before.as_ref(), shop);
         if before.as_ref() != Some(&now) {
             changed.push(now);
         }

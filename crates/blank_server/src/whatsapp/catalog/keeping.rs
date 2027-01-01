@@ -131,7 +131,7 @@ async fn take_over(
         return Ok(false);
     };
     let kept = db.whatsapp_in_catalog().await?;
-    let (changed, gone) = list::changes(products.rows, kept, &shop);
+    let (changed, gone) = list::changes(shared, products.rows, kept, &shop).await;
     if !changed.is_empty() || !gone.is_empty() {
         db.whatsapp_catalog_changed(changed, gone).await?;
         news::changed(shared, &[Part::Catalog], None);
