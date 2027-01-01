@@ -5,24 +5,34 @@ use std::collections::BTreeMap;
 use blank_theme::ActiveTheme;
 use blank_ui::icons;
 use blank_whatsapp::{
-    Product,
-    rules::message::{FEWEST_CARDS, MOST_CARDS},
+    Product, ProductSection,
+    rules::{
+        message::{FEWEST_CARDS, MOST_CARDS},
+        values::{read_sections, write_sections},
+    },
 };
 use gpui::{
-    App, ClickEvent, Context, Entity, EventEmitter, Render, Subscription, Task, Window, div,
-    prelude::*, px, svg,
+    App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, Subscription,
+    Task, Window, div, prelude::*, px, svg,
 };
 
 use super::{
     picker::{Many, ProductPicker, ProductsChosen},
     picture::{SMALL, product_files},
     read_products::{read_products, shown},
+    sections::{SectionsEvent, SectionsWindow},
 };
 use crate::{
     store::Store,
     whatsapp::{
         Frame,
-        parts::{FieldLook, amount::count, form_frame, sample_products::ON_CARDS},
+        chats::Files,
+        parts::{
+            FieldLook,
+            amount::count,
+            form_frame,
+            sample_products::{IN_A_LIST, ON_CARDS},
+        },
     },
 };
 
@@ -36,6 +46,8 @@ pub enum ProductsOf {
     One,
     /// The products on cards to slide through.
     Cards,
+    /// Products in sections with titles.
+    Sections,
 }
 
 /// Other products were chosen.
@@ -45,8 +57,13 @@ pub struct ProductsChanged;
 pub struct ProductsField {
     frame: Frame,
     of: ProductsOf,
-    chosen: Vec<Product>,
+    /// The chosen products. Only sections have more than one of these, or a title.
+    sections: Vec<ProductSection>,
+    files: Entity<Files>,
     picker: Entity<ProductPicker>,
+    window: Option<(Entity<SectionsWindow>, Subscription)>,
+    /// What held the keys before the window opened.
+    before: Option<FocusHandle>,
     bad: bool,
     reading: Option<Task<()>>,
     _heard: Subscription,
@@ -59,16 +76,23 @@ impl ProductsField {
     pub fn new(of: ProductsOf, value: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let frame = Frame::of_store(Store::shared(cx));
         let files = product_files(&frame, SMALL, SMALL, cx);
-        let of_picker = frame.clone();
-        let picker = cx.new(|cx| ProductPicker::new(of_picker, files, FIELD, window, cx));
+        let (of_picker, small) = (frame.clone(), files.clone());
+        let picker = cx.new(|cx| ProductPicker::new(of_picker, small, FIELD, window, cx));
         let heard = cx.subscribe(&picker, |this, _, event: &ProductsChosen, cx| {
-            this.take(event.0.clone(), cx);
+            let chosen = ProductSection {
+                title: String::new(),
+                products: event.0.clone(),
+            };
+            this.take(vec![chosen], cx);
         });
         let mut this = Self {
             frame,
             of,
-            chosen: Vec::new(),
+            sections: Vec::new(),
+            files,
             picker,
+            window: None,
+            before: None,
             bad: false,
             reading: None,
             _heard: heard,
@@ -77,27 +101,41 @@ impl ProductsField {
         this
     }
 
-    fn take(&mut self, chosen: Vec<Product>, cx: &mut Context<Self>) {
-        self.chosen = chosen;
+    fn take(&mut self, sections: Vec<ProductSection>, cx: &mut Context<Self>) {
+        self.sections = sections;
         cx.emit(ProductsChanged);
         cx.notify();
     }
 
     /// Puts other products in, and reads what they are called.
     pub fn set(&mut self, value: &str, cx: &mut Context<Self>) {
-        let codes = value.split(',').map(str::trim);
-        let codes = codes.filter(|code| !code.is_empty());
-        let codes: Vec<String> = codes.map(str::to_string).collect();
-        let order = codes.clone();
+        let sections = match self.of {
+            _ if value.is_empty() => Vec::new(),
+            ProductsOf::Sections => read_sections(value),
+            _ => {
+                let codes = value.split(',').map(|code| code.trim().to_string());
+                vec![(String::new(), codes.collect())]
+            }
+        };
+        let codes: Vec<String> = sections
+            .iter()
+            .flat_map(|(_, codes)| codes.clone())
+            .collect();
         let came = move |this: &mut Self, read: Vec<_>, cx: &mut Context<Self>| {
             let read: BTreeMap<String, Product> = read
                 .iter()
                 .map(|line| (shown(line).code, shown(line)))
                 .collect();
-            let products = order.iter().filter_map(|code| read.get(code).cloned());
-            this.take(products.collect(), cx);
+            let sections = sections.into_iter().map(|(title, codes)| ProductSection {
+                title,
+                products: codes
+                    .iter()
+                    .filter_map(|code| read.get(code).cloned())
+                    .collect(),
+            });
+            this.take(sections.collect(), cx);
         };
-        self.chosen.clear();
+        self.sections.clear();
         self.reading = match codes.is_empty() {
             true => None,
             false => read_products(&self.frame, codes, cx, came),
@@ -107,13 +145,23 @@ impl ProductsField {
 
     /// The codes of the chosen products, as the functions take them.
     pub fn value(&self) -> String {
-        let codes = self.chosen.iter().map(|product| product.code.clone());
-        codes.collect::<Vec<_>>().join(",")
+        let codes = |section: &ProductSection| -> Vec<String> {
+            let products = section.products.iter();
+            products.map(|product| product.code.clone()).collect()
+        };
+        let sections = self.sections.iter();
+        match self.of {
+            ProductsOf::Sections => {
+                let sections = sections.map(|section| (section.title.clone(), codes(section)));
+                write_sections(&sections.collect::<Vec<_>>())
+            }
+            _ => sections.flat_map(codes).collect::<Vec<_>>().join(","),
+        }
     }
 
     /// The chosen products.
     pub fn products(&self) -> impl Iterator<Item = &Product> {
-        self.chosen.iter()
+        self.sections.iter().flat_map(|section| &section.products)
     }
 
     pub fn set_bad(&mut self, bad: bool, cx: &mut Context<Self>) {
@@ -123,14 +171,19 @@ impl ProductsField {
         }
     }
 
-    /// What the field says about so many products, the first of which is `first`.
-    fn words(&self, products: usize, first: &Product) -> String {
+    /// What the field says about so many products in so many sections, the first of which is
+    /// `first`.
+    fn words(&self, sections: usize, products: usize, first: &Product) -> String {
+        let of = |many: usize, one: &str| match many {
+            1 => format!("1 {one}"),
+            many => format!("{} {one}s", count(many as u64)),
+        };
         match self.of {
             ProductsOf::One => first.name.clone(),
-            ProductsOf::Cards => match products {
-                1 => "1 product".to_string(),
-                many => format!("{} products", count(many as u64)),
-            },
+            ProductsOf::Cards => of(products, "product"),
+            ProductsOf::Sections => {
+                format!("{}, {}", of(sections, "section"), of(products, "product"))
+            }
         }
     }
 
@@ -138,12 +191,40 @@ impl ProductsField {
     fn hint(&self, cx: &App) -> String {
         let store = self.frame.store().map(|store| store.read(cx));
         let products = store.map_or(&[][..], |store| store.whatsapp_products());
+        let most = match self.of {
+            ProductsOf::Cards => ON_CARDS,
+            _ => IN_A_LIST,
+        };
         let first = products.first();
-        let words = first.map(|first| self.words(products.len().min(ON_CARDS), first));
+        let words = first.map(|first| self.words(1, products.len().min(most), first));
         words.unwrap_or_else(|| "None".to_string())
     }
 
     fn open(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.of == ProductsOf::Sections {
+            let (frame, files) = (self.frame.clone(), self.files.clone());
+            let sections = self.sections.clone();
+            let shown = cx.new(|cx| SectionsWindow::new(frame, files, sections, window, cx));
+            let heard = cx.subscribe_in(
+                &shown,
+                window,
+                |this, _, event: &SectionsEvent, window, cx| {
+                    this.window = None;
+                    if let Some(before) = this.before.take() {
+                        window.focus(&before, cx);
+                    }
+                    if let SectionsEvent::Done(sections) = event {
+                        this.take(sections.clone(), cx);
+                    }
+                    cx.notify();
+                },
+            );
+            self.before = window.focused(cx);
+            window.focus(&shown.focus_handle(cx), cx);
+            self.window = Some((shown, heard));
+            cx.notify();
+            return;
+        }
         let many = (self.of == ProductsOf::Cards).then_some(Many {
             least: FEWEST_CARDS,
             most: MOST_CARDS,
@@ -161,7 +242,7 @@ impl Render for ProductsField {
         let colors = cx.theme().colors;
         let count = self.products().count();
         let first = self.products().next();
-        let words = first.map(|first| self.words(count, first));
+        let words = first.map(|first| self.words(self.sections.len(), count, first));
         let (ink, words) = match words {
             Some(words) => (colors.ink, words),
             None => (colors.hint, self.hint(cx)),
@@ -198,5 +279,6 @@ impl Render for ProductsField {
             .w_full()
             .child(field)
             .child(self.picker.clone())
+            .children(self.window.as_ref().map(|(window, _)| window.clone()))
     }
 }
