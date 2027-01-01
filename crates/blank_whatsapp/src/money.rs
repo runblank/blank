@@ -73,6 +73,11 @@ impl Money {
         Money::of((units * unit).round() / unit, currency)
     }
 
+    /// The sign of its currency, or the code of one without a sign.
+    pub fn sign(&self) -> &str {
+        sign(&self.currency).unwrap_or(&self.currency)
+    }
+
     /// As a program reads it, with nothing but digits and a point: `3200.00`.
     pub fn plain(&self) -> String {
         let decimals = decimals(&self.currency) as usize;

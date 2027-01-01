@@ -82,7 +82,7 @@ pub use refusal::{Fix, Refusal, stops};
 pub use said::{CALL_LANGUAGES, GREETINGS, before_recording, call_language, greeting};
 pub use selling::{
     DeliverTo, Order, OrderItem, OrderState, OrderStatus, PayButton, Payment, Product,
-    ProductSection,
+    ProductSection, SavedRow,
 };
 pub use send::MetaIds;
 pub use sent::{SentBooking, SentButton, SentCard, SentSpecial, SentTemplate};

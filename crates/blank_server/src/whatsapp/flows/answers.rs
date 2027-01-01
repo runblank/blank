@@ -157,18 +157,8 @@ async fn into_list(
     let Some(list) = db.whatsapp_answer_list(id, called).await? else {
         return Ok(());
     };
-    let by = WhatsAppBy::Blank;
-    let chat = db.whatsapp_row::<WhatsAppChat>(by, &[&message.chat]);
-    let Some(chat) = chat.await? else {
+    let Some((who, is_theirs)) = behind(db, message).await? else {
         return Ok(());
-    };
-    let number = db.whatsapp_row::<WhatsAppNumber>(by, &[&message.number]);
-    let own = number.await?.map(|number| number.phone).unwrap_or_default();
-    let theirs = chat.phone.clone();
-    let is_theirs = move |written: &str| theirs.is_some() && full_phone(written, &own) == theirs;
-    let who = WhatsAppAnswering {
-        person: chat.person,
-        phone: chat.phone,
     };
     let there = db.whatsapp_answers_into_list(&message.id, &list.id, who, values, is_theirs);
     if !there.await? {
@@ -178,11 +168,39 @@ async fn into_list(
         let content = &mut message.content.0;
         content.insert("saved_in".to_string(), list.name.into());
     };
-    db.change_whatsapp_row(by, &[&message.id], saved).await?;
+    db.change_whatsapp_row(WhatsAppBy::Blank, &[&message.id], saved)
+        .await?;
     // Everybody sees the new row in the list.
     shared.recheck_people().await;
     shared.tell(Notice::Changed);
     Ok(())
+}
+
+/// Who wrote a message, and what tells whether a phone number in a list is theirs. Nothing when
+/// the chat is gone.
+pub(in crate::whatsapp) async fn behind(
+    db: &Database,
+    message: &WhatsAppMessage,
+) -> anyhow::Result<
+    Option<(
+        WhatsAppAnswering,
+        impl Fn(&str) -> bool + Send + Sync + use<>,
+    )>,
+> {
+    let by = WhatsAppBy::Blank;
+    let chat = db.whatsapp_row::<WhatsAppChat>(by, &[&message.chat]);
+    let Some(chat) = chat.await? else {
+        return Ok(None);
+    };
+    let number = db.whatsapp_row::<WhatsAppNumber>(by, &[&message.number]);
+    let own = number.await?.map(|number| number.phone).unwrap_or_default();
+    let theirs = chat.phone.clone();
+    let is_theirs = move |written: &str| theirs.is_some() && full_phone(written, &own) == theirs;
+    let who = WhatsAppAnswering {
+        person: chat.person,
+        phone: chat.phone,
+    };
+    Ok(Some((who, is_theirs)))
 }
 
 /// The answers that have a column, in the shape a list takes them.

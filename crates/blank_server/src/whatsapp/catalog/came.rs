@@ -1,22 +1,40 @@
 //! Orders and questions about products that come in. Meta gives only the codes of the products,
 //! so their names and pictures are put in from the catalog.
 
+use std::sync::Arc;
+
 use blank_db::{Database, WhatsAppBy, WhatsAppMessage};
 use blank_whatsapp::{Content, OrderItem, Product};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::whatsapp::send;
+use super::orders;
+use crate::{shared::Shared, whatsapp::send};
 
-/// Writes into a message what the products in it are called and look like.
-pub(in crate::whatsapp) async fn named(
+/// Takes in an order or a question about a product. Meta can tell the same message twice, and
+/// then nothing is written again.
+pub(in crate::whatsapp) async fn take(
+    shared: &Arc<Shared>,
     db: &Database,
     message: &WhatsAppMessage,
 ) -> anyhow::Result<()> {
     let Some(mut content) = content(message) else {
         return Ok(());
     };
-    let codes = match &content {
+    named(db, message, &mut content).await?;
+    match content {
+        Content::Order(order) => orders::into_list(shared, db, message, order).await,
+        _ => Ok(()),
+    }
+}
+
+/// Writes into a message what the products in it are called and look like.
+async fn named(
+    db: &Database,
+    message: &WhatsAppMessage,
+    content: &mut Content,
+) -> anyhow::Result<()> {
+    let codes = match &*content {
         Content::Order(order) => {
             let items = order.items.iter().filter(|item| is_bare(item));
             items.filter_map(|item| item.code.clone()).collect()
@@ -30,7 +48,7 @@ pub(in crate::whatsapp) async fn named(
     if known.is_empty() {
         return Ok(());
     }
-    match &mut content {
+    match content {
         Content::Order(order) => {
             for item in order.items.iter_mut().filter(|item| is_bare(item)) {
                 let product = item.code.as_ref().and_then(|code| known.get(code));

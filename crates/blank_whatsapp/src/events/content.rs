@@ -178,6 +178,7 @@ fn order(inside: &Value) -> Option<Order> {
         items,
         total,
         saved_in: None,
+        row: None,
     })
 }
 

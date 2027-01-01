@@ -1,6 +1,7 @@
 //! Products, orders and payments as they stand in a message.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{FileRef, Money};
 
@@ -49,6 +50,17 @@ pub struct Order {
     /// The list of the owner's that it became a row of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_in: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<SavedRow>,
+}
+
+/// A row of one of the owner's lists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedRow {
+    /// The id of the list, which stays when the list gets another name.
+    pub list: String,
+    /// What names the row in the list's table.
+    pub key: Value,
 }
 
 /// An order with its sums, to be paid in the chat. How the payment stands is not in here.

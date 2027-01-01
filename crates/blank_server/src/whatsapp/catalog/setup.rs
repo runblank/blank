@@ -27,6 +27,9 @@ pub(super) struct Setup {
     /// The id of the list orders are saved in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) orders_go_to: Option<String>,
+    /// The column of its table that says what was ordered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) products_in: Option<String>,
 }
 
 impl Setup {
