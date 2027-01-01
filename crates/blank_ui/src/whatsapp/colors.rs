@@ -187,6 +187,16 @@ pub(super) fn tick() -> Hsla {
     rgb(0x1d9bf0).into()
 }
 
+/// The dark screen of a call.
+pub(super) fn call_ground() -> Hsla {
+    rgb(0x0b141a).into()
+}
+
+/// The button that mutes a call.
+pub(super) fn call_button() -> Hsla {
+    rgb(0x26343d).into()
+}
+
 /// The chat behind the invite of a group.
 pub(super) fn lighter_dim() -> Hsla {
     rgba(0x0b141a6b).into()

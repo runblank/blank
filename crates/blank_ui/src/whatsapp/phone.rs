@@ -211,6 +211,7 @@ impl Phone {
             self.said.get(message)?.sheet(card, &brush)
         });
         let sheet = sheet.or_else(|| self.own_sheet(&brush, cx));
+        let calls = self.page == Some(Page::Calling);
         let shown = match &self.page {
             Some(shown) => vec![page(shown, &self.name, &self.letters, &brush)],
             None => vec![
@@ -250,7 +251,7 @@ impl Phone {
                     .inset(zoom.px(EDGE))
                     .flex()
                     .flex_col()
-                    .child(status_bar(zoom))
+                    .child(status_bar(calls, zoom))
                     .children(shown)
                     .children(sheet)
                     .children(screen),
@@ -371,8 +372,14 @@ impl RenderOnce for Phone {
     }
 }
 
-/// The time and the battery at the top of the screen, beside the camera.
-fn status_bar(zoom: Zoom) -> Div {
+/// The time and the battery at the top of the screen, beside the camera. It is dark during a
+/// call.
+fn status_bar(calls: bool, zoom: Zoom) -> Div {
+    let (ground, ink) = if calls {
+        (colors::call_ground(), colors::paper())
+    } else {
+        (colors::paper(), colors::ink())
+    };
     div()
         .relative()
         .flex_none()
@@ -383,7 +390,8 @@ fn status_bar(zoom: Zoom) -> Div {
         .pt(zoom.px(3.0))
         .px(zoom.px(20.0))
         .rounded_t(zoom.px(31.0))
-        .bg(colors::paper())
+        .bg(ground)
+        .text_color(ink)
         .text_size(zoom.px(11.0))
         .font_weight(FontWeight::SEMIBOLD)
         .child("11:59")

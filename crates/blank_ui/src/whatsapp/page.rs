@@ -30,6 +30,8 @@ pub enum Page {
     },
     /// What a business that sells online says about itself.
     Details(Details),
+    /// A call to the business that nobody has taken yet.
+    Calling,
 }
 
 /// What stands on the page of a business, beside its name.
@@ -75,6 +77,7 @@ pub(super) fn page(page: &Page, name: &str, round: &SharedString, brush: &Brush)
         Page::Profile(profile) => profile_page(profile, name, round, brush),
         Page::Catalog { cart, sold_out } => catalog_page(*cart, sold_out, round, brush),
         Page::Details(details) => details_page(details, brush),
+        Page::Calling => calling(round, brush),
     };
     drawn
         .flex_1()
@@ -388,4 +391,48 @@ fn details_page(details: &Details, brush: &Brush) -> Div {
             reached("Customer care", &details.care),
         ]))
         .child(corners(zoom))
+}
+
+/// The dark screen of a call.
+fn calling(round: &SharedString, brush: &Brush) -> Div {
+    let zoom = brush.zoom;
+    let button = |drawing: &[u8], ground| {
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(zoom.px(52.0))
+            .rounded_full()
+            .bg(ground)
+            .child(icon(drawing, 21.0, colors::paper(), zoom))
+    };
+    sheet(colors::call_ground(), zoom)
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(zoom.px(6.0))
+                .child(letters(round.clone(), 96.0, 30.0, zoom).mb(zoom.px(8.0)))
+                .child(
+                    div()
+                        .text_size(zoom.px(17.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors::paper())
+                        .child(brush.business.clone()),
+                )
+                .child(div().text_color(colors::field_line()).child("Calling")),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .justify_center()
+                .gap(zoom.px(28.0))
+                .pb(zoom.px(34.0))
+                .child(button(icons::MIC, colors::call_button()))
+                .child(button(icons::PHONE_OFF, colors::pin())),
+        )
 }
