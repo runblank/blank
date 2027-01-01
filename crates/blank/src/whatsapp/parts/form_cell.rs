@@ -7,8 +7,8 @@ use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use blank_whatsapp::{Fix, Refusal};
 use gpui::{
-    AnyElement, App, Div, FontWeight, HighlightStyle, InteractiveText, IntoElement, RenderOnce,
-    SharedString, Stateful, StyledText, Window, div, prelude::*, px,
+    AnyElement, App, Div, FontWeight, IntoElement, RenderOnce, SharedString, Stateful, Window, div,
+    prelude::*, px,
 };
 
 /// The room at both sides of a form.
@@ -148,18 +148,21 @@ impl FormCell {
         let Some((fix, take)) = mistake.fix.zip(self.fix.clone()) else {
             return line.child(mistake.why.clone());
         };
-        let text = format!("{} \u{a0}{}", mistake.why, fix_words(fix));
-        let link = text.len() - fix_words(fix).len()..text.len();
-        let look = HighlightStyle {
-            color: Some(colors.wait),
-            font_weight: Some(FontWeight::MEDIUM),
-            ..Default::default()
-        };
-        let words = StyledText::new(text).with_highlights([(link.clone(), look)]);
-        line.child(
-            InteractiveText::new(("fix", at), words)
-                .on_click(vec![link], move |_, window, cx| take(fix, window, cx)),
-        )
+        let place = mistake.at.as_deref().unwrap_or_default();
+        line.flex()
+            .flex_wrap()
+            .gap_x(px(7.0))
+            .child(div().min_w_0().child(mistake.why.clone()))
+            .child(
+                div()
+                    .id(SharedString::from(format!("fix-{place}-{at}")))
+                    .cursor_pointer()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.wait)
+                    .hover(|link| link.underline())
+                    .on_click(move |_, window, cx| take(fix, window, cx))
+                    .child(fix_words(fix)),
+            )
     }
 }
 
