@@ -3,7 +3,7 @@
 use blank_whatsapp::{
     AskForPayment, AskedItem, DeliverTo, Delivery, Extra, Money, OrderItem, PayButton, Payment,
     Refusal,
-    rules::selling::{check_payment, pay_within},
+    rules::selling::{MOST_BY_UPI, above_upi, check_payment, pay_within},
 };
 
 use super::CURRENCY;
@@ -27,6 +27,8 @@ pub struct Asked {
     pub discount: String,
     /// Goods are delivered somewhere. Services and what is digital are not.
     pub goods: bool,
+    /// The name of the payment account.
+    pub through: String,
     pub deliver_to: DeliverTo,
     pub button: PayButton,
     pub footer: String,
@@ -67,6 +69,7 @@ impl Asked {
             delivery: String::new(),
             discount: String::new(),
             goods: true,
+            through: String::new(),
             deliver_to: DeliverTo::default(),
             button: PayButton::default(),
             footer: String::new(),
@@ -128,7 +131,7 @@ impl Asked {
                 discount: amount(&self.discount),
             }),
             pay_within: Some(self.pay_within.clone()),
-            through: None,
+            through: Some(self.through.clone()),
             deliver_to: self.goods.then_some(Delivery::Parts(to)),
             footer: self.footer.trim().to_string(),
             button: Some(self.button),
@@ -141,9 +144,14 @@ impl Asked {
         Some(rupees(sums.total))
     }
 
-    /// Everything wrong with it.
-    pub fn mistakes(&self) -> Vec<Refusal> {
-        check_payment(&self.filled(""), CURRENCY)
+    /// Everything wrong with it. `to_upi` says that the money goes to a UPI ID.
+    pub fn mistakes(&self, to_upi: bool) -> Vec<Refusal> {
+        let mut wrong = check_payment(&self.filled(""), CURRENCY);
+        let total = self.total().map_or(0, |total| total.amount);
+        if to_upi && total > MOST_BY_UPI {
+            wrong.push(above_upi());
+        }
+        wrong
     }
 
     /// The message as the phone shows it, for somebody who asks at the moment `now`.
@@ -170,7 +178,7 @@ impl Asked {
             discount: sums.discount,
             total: rupees(sums.total),
             pay_before: limit.map(|limit| now + limit),
-            through: String::new(),
+            through: self.through.clone(),
             button: self.button,
             deliver_to: None,
         }

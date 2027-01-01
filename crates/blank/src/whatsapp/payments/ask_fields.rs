@@ -33,6 +33,9 @@ use crate::whatsapp::{
 /// The field with the message.
 pub(super) const TEXT: &str = "text";
 
+/// The field with the account the money goes to.
+pub(super) const THROUGH: &str = "through";
+
 /// The room between two cells.
 const GAP: f32 = 16.0;
 
@@ -78,9 +81,10 @@ impl Look {
 /// The fields with a few choices.
 pub(super) struct Picks {
     within: Entity<PickList>,
+    pub(super) through: Entity<PickList>,
     button: Entity<PickList>,
     sold: Entity<Segmented>,
-    _heard: [Subscription; 3],
+    _heard: [Subscription; 4],
 }
 
 fn same(words: &'static str) -> PickChoice {
@@ -105,6 +109,7 @@ impl AskForPayment {
         let button = chosen.map_or("", |(_, words)| words).to_string();
         let button = list(&buttons, button, cx);
         let within = list(&PAY_WITHIN, self.asked.pay_within.clone(), cx);
+        let through = list(&[], self.asked.through.clone(), cx);
         let sold = cx.new(|cx| {
             Segmented::new(cx)
                 .with_choices(vec![same(GOODS), same(SERVICE)])
@@ -116,6 +121,9 @@ impl AskForPayment {
         let heard = [
             cx.subscribe(&within, |this, _, event, cx| {
                 this.picked(event, cx, |asked, words| asked.pay_within = words);
+            }),
+            cx.subscribe(&through, |this, _, event, cx| {
+                this.picked(event, cx, |asked, words| asked.through = words);
             }),
             cx.subscribe(&button, |this, _, event, cx| {
                 this.picked(event, cx, |asked, words| {
@@ -131,10 +139,12 @@ impl AskForPayment {
         ];
         self.picks = Some(Picks {
             within,
+            through,
             button,
             sold,
             _heard: heard,
         });
+        self.show_accounts(cx);
     }
 
     fn picked(
@@ -287,7 +297,7 @@ impl AskForPayment {
             return Vec::new();
         };
         let (within, button) = (picks.within.clone(), picks.button.clone());
-        let sold = picks.sold.clone();
+        let (through, sold) = (picks.through.clone(), picks.sold.clone());
         let pick = |label, field: AnyElement| FormCell::new(label).close().child(field);
         let order = self.cell(
             "Order number",
@@ -296,12 +306,14 @@ impl AskForPayment {
             window,
             cx,
         );
+        let account = pick("Paid through", through.into_any_element());
+        let account = account.mistakes(self.mistakes.at(THROUGH));
         let mut rows = vec![
             beside([order, pick("Pay within", within.into_any_element())]).into_any_element(),
             self.message(window, cx).into_any_element(),
             self.items(window, cx).into_any_element(),
             self.sums(window, cx).into_any_element(),
-            pick("What you sell", sold.into_any_element()).into_any_element(),
+            beside([pick("What you sell", sold.into_any_element()), account]).into_any_element(),
         ];
         if self.asked.goods {
             let delivery = self.delivery(window, cx);

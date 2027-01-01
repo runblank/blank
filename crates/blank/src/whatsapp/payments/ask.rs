@@ -2,23 +2,36 @@
 
 use std::collections::BTreeMap;
 
-use blank_ui::whatsapp::Said;
-use blank_whatsapp::Content;
-use gpui::{App, Context, EventEmitter, FocusHandle, IntoElement, Render, Subscription, Window};
+use blank_protocol::{
+    Nothing, call,
+    whatsapp::{Part, PaymentAccount, PaymentAccounts, WhatsAppNews},
+};
+use blank_ui::{PickChoice, whatsapp::Said};
+use blank_whatsapp::{BY_UPI, Content};
+use gpui::{
+    AnyElement, App, Context, EventEmitter, FocusHandle, IntoElement, Render, SharedString,
+    Subscription, Task, Window,
+};
 
 use super::{
-    ask_fields::Picks,
+    ask_fields::{Picks, THROUGH},
     asked::{Asked, Item, is_right},
     outgoing::{AboutOrder, Outgoing},
 };
 use crate::whatsapp::{
     Frame, PlaceView,
-    parts::{FormFieldEvent, Mistakes, phone, when::unix_now},
+    parts::{FormFieldEvent, Mistakes, Notice, ask, phone, when::unix_now},
     write::{fields::Shape, say::Sent},
 };
 
 /// How wide the window is.
 const WIDTH: f32 = 860.0;
+
+/// What is being read for the window.
+#[derive(Default)]
+struct Reading {
+    accounts: Option<Task<()>>,
+}
 
 /// The window that asks one person for a payment.
 pub struct AskForPayment {
@@ -29,6 +42,9 @@ pub struct AskForPayment {
     pub(super) fields: BTreeMap<String, (Shape, Subscription)>,
     /// They need a window, so they are made when it is first drawn.
     pub(super) picks: Option<Picks>,
+    /// The accounts that take payments. Missing until they are read.
+    accounts: Option<Vec<PaymentAccount>>,
+    reading: Reading,
 }
 
 impl EventEmitter<Sent> for AskForPayment {}
@@ -48,15 +64,57 @@ impl AskForPayment {
             mistakes: Mistakes::default(),
             fields: BTreeMap::new(),
             picks: None,
+            accounts: None,
+            reading: Reading::default(),
         };
+        // What is too much for the account comes from the amounts, not from this field.
+        this.mistakes.reached(THROUGH);
+        this.read_accounts(cx);
         this.write_to(chat, cx);
         this
+    }
+
+    fn read_accounts(&mut self, cx: &mut Context<Self>) {
+        let came = |this: &mut Self, told: PaymentAccounts, cx: &mut Context<Self>| {
+            let active = told.accounts.into_iter().filter(|account| account.active);
+            this.accounts = Some(active.collect());
+            this.show_accounts(cx);
+        };
+        let frame = &self.out.frame;
+        self.reading.accounts =
+            ask::<call::WhatsAppPaymentAccounts, _>(frame, Nothing {}, cx, came);
+    }
+
+    /// Lets somebody choose among the accounts there are. The first one is chosen at first.
+    pub(super) fn show_accounts(&mut self, cx: &mut Context<Self>) {
+        let Some(accounts) = &self.accounts else {
+            return;
+        };
+        let names = accounts.iter().map(|account| account.name.clone());
+        let names: Vec<String> = names.collect();
+        if !names.contains(&self.asked.through) {
+            self.asked.through = names.first().cloned().unwrap_or_default();
+        }
+        if let Some(picks) = &self.picks {
+            let choices = names
+                .into_iter()
+                .map(|name| PickChoice::new(name.clone(), name));
+            let chosen = Some(self.asked.through.clone()).filter(|name| !name.is_empty());
+            picks.through.update(cx, |list, cx| {
+                list.set_choices(choices.collect(), cx);
+                list.set_chosen(chosen.map(SharedString::from), cx);
+            });
+        }
+        self.changed(cx);
     }
 
     /// Something in the order changed.
     pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
         self.out.changed();
-        self.mistakes.set(self.asked.mistakes());
+        let accounts = self.accounts.iter().flatten();
+        let mut chosen = accounts.filter(|account| account.name == self.asked.through);
+        let to_upi = chosen.any(|account| account.service == BY_UPI);
+        self.mistakes.set(self.asked.mistakes(to_upi));
         self.mark(cx);
         cx.notify();
     }
@@ -67,6 +125,10 @@ impl AskForPayment {
             let bad = self.mistakes.is_bad(mistakes_of(at));
             let bad = bad && !is_right(at, &shape.text(cx));
             shape.set_bad(bad, cx);
+        }
+        if let Some(picks) = &self.picks {
+            let bad = self.mistakes.is_bad(THROUGH);
+            picks.through.update(cx, |list, cx| list.set_bad(bad, cx));
         }
     }
 
@@ -122,6 +184,12 @@ impl AskForPayment {
             self.fill_again(cx);
         }
     }
+
+    /// Says that nobody can pay yet, once that is known.
+    fn not_connected(&self) -> Option<Notice> {
+        let none = self.accounts.as_ref().is_some_and(Vec::is_empty);
+        none.then(|| Notice::new("You haven't connected a way to take payments yet."))
+    }
 }
 
 /// The name that the mistakes of the field `at` have: how many and what one costs share the one
@@ -149,6 +217,12 @@ impl PlaceView for AskForPayment {
     fn keyboard(&self, _cx: &App) -> Option<FocusHandle> {
         Some(self.out.focus.clone())
     }
+
+    fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        if news.parts.contains(&Part::Payments) {
+            self.read_accounts(cx);
+        }
+    }
 }
 
 impl Render for AskForPayment {
@@ -156,7 +230,9 @@ impl Render for AskForPayment {
         if self.picks.is_none() {
             self.make_picks(window, cx);
         }
-        let form = self.form(window, cx);
+        let notice = self.not_connected().map(IntoElement::into_any_element);
+        let mut form: Vec<AnyElement> = notice.into_iter().collect();
+        form.extend(self.form(window, cx));
         let says = Said::from(Content::Payment(Box::new(self.asked.payment(unix_now()))));
         let phone = phone("payment-phone", self.out.business()).says([says]);
         let send = self.out.send_button(false);
