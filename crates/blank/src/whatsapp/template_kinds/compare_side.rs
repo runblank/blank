@@ -22,7 +22,9 @@ impl CompareTemplates {
             None => "Choose",
         };
         let change = Button::new(("change-template", at), words).plain();
-        let change = change.on_click(cx.listener(move |this, _, _, cx| this.choose(at, cx)));
+        let change = change.on_click(cx.listener(move |this, _, window, cx| {
+            this.choose(at, window, cx);
+        }));
         let top = div()
             .flex()
             .flex_none()

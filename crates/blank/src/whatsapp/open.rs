@@ -6,8 +6,7 @@ use gpui::{App, prelude::*};
 
 use super::{
     Frame, Place, account, call, calls, campaign_form, campaigns, catalog, chats, flows, groups,
-    insights, links, offers, parts, payments, settings, template_form, template_kinds, templates,
-    write,
+    insights, links, offers, payments, settings, template_form, template_kinds, templates, write,
 };
 use super::{
     frame::AnyPlace,
@@ -27,10 +26,6 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
         Place::ChooseTemplate { chat } => Rc::new(
             cx.new(|cx| write::choose_template::ChooseTemplate::new(chat.clone(), frame, cx)),
         ),
-        Place::PickTemplate => {
-            let why = parts::ChooseFor::default();
-            Rc::new(cx.new(|cx| template_kinds::pick::PickTemplate::new(why, frame, cx)))
-        }
         Place::Say { chat, what } => {
             Rc::new(cx.new(|cx| write::say::SayDialog::new(chat.clone(), *what, frame, cx)))
         }

@@ -5,5 +5,5 @@ mod compare_side;
 pub mod group;
 pub mod group_form;
 pub mod groups;
-pub mod pick;
+mod pick;
 mod shown;

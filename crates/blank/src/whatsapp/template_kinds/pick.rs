@@ -1,98 +1,49 @@
-//! Choosing a template for a form that lies under the dialog.
+//! Choosing a template for a page that lies under the chooser.
 
-use std::rc::Rc;
-
-use blank_whatsapp::Template;
-use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription,
-    Window, prelude::*,
-};
+use blank_core::Filter;
+use gpui::{Context, SharedString, Subscription, Window, prelude::*};
 
 use crate::whatsapp::{
-    Frame, Place, PlaceView,
-    parts::{ChooseFor, ChooserEvent, Dialog, TemplateChooser},
+    Frame, Place, TemplateKey,
+    parts::{ChooseFor, ChooserEvent, Pictures, TemplateChooser},
 };
 
-/// Takes the template that was chosen.
-type Take = Rc<dyn Fn(Template, &mut App)>;
-
-/// The dialog in which one template is chosen and not sent.
-pub struct PickTemplate {
-    frame: Frame,
-    why: ChooseFor,
-    take: Option<Take>,
-    /// Made when it is first drawn, because it belongs to a window.
-    chooser: Option<(Entity<TemplateChooser>, Subscription)>,
-    focus: FocusHandle,
-}
-
-impl PickTemplate {
-    pub fn new(why: ChooseFor, frame: Frame, cx: &mut Context<Self>) -> Self {
-        Self {
-            frame,
-            why,
-            take: None,
-            chooser: None,
-            focus: cx.focus_handle(),
+/// Opens the chooser without the templates called `others_than`. `take` hears which one was
+/// taken, as long as the subscription is kept.
+pub fn pick_template<V: 'static>(
+    frame: &Frame,
+    (business, pictures): (SharedString, Pictures),
+    others_than: Vec<String>,
+    take: impl Fn(&mut V, TemplateKey, &mut Context<V>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Option<Subscription> {
+    let store = frame.store()?.clone();
+    let others = Filter {
+        column: "other_than".to_string(),
+        keep: others_than,
+        from: None,
+        to: None,
+    };
+    let why = ChooseFor {
+        business,
+        pictures: Some(pictures),
+        only: vec![others],
+        ..ChooseFor::default()
+    };
+    let chooser = cx.new(|cx| TemplateChooser::of_store(why, &store, window, cx));
+    let under = frame.clone();
+    let heard = cx.subscribe(&chooser, move |this, _, event, cx| {
+        under.close_dialog(cx);
+        if let ChooserEvent::Taken(taken) = event {
+            let template = TemplateKey {
+                name: taken.template.name.clone(),
+                language: taken.template.language.clone(),
+            };
+            take(this, template, cx);
         }
-    }
-
-    /// Opens the dialog. `take` hears which template was taken.
-    pub fn open(
-        why: ChooseFor,
-        frame: &Frame,
-        take: impl Fn(Template, &mut App) + 'static,
-        cx: &mut App,
-    ) {
-        let dialog = cx.new(|cx| Self {
-            take: Some(Rc::new(take)),
-            ..Self::new(why, frame.clone(), cx)
-        });
-        frame.open_dialog(Place::PickTemplate, dialog, cx);
-    }
-
-    fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(store) = self.frame.store().cloned() else {
-            return;
-        };
-        let why = self.why.clone();
-        let chooser = cx.new(|cx| TemplateChooser::of_store(why, &store, window, cx));
-        let heard = cx.subscribe(&chooser, |this, _, event, cx| {
-            this.frame.close_dialog(cx);
-            if let (ChooserEvent::Taken(taken), Some(take)) = (event, this.take.clone()) {
-                let template = taken.template.clone();
-                cx.defer(move |cx| take(template, cx));
-            }
-        });
-        if self.focus.is_focused(window) {
-            let focus = chooser.focus_handle(cx);
-            window.focus(&focus, cx);
-        }
-        self.chooser = Some((chooser, heard));
-    }
-}
-
-impl PlaceView for PickTemplate {
-    fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
-        let chooser = self.chooser.as_ref();
-        let inside = chooser.map(|(chooser, _)| chooser.focus_handle(cx));
-        Some(inside.unwrap_or_else(|| self.focus.clone()))
-    }
-}
-
-impl Render for PickTemplate {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.chooser.is_none() {
-            self.make(window, cx);
-        }
-        let drawn: AnyElement = match &self.chooser {
-            Some((chooser, _)) => chooser.clone().into_any_element(),
-            None => {
-                let frame = self.frame.clone();
-                let close = move |_: &mut Window, cx: &mut App| frame.close_dialog(cx);
-                Dialog::new("Choose a template", &self.focus, close).into_any_element()
-            }
-        };
-        drawn
-    }
+    });
+    let chat = String::new();
+    frame.open_dialog(Place::ChooseTemplate { chat }, chooser, cx);
+    Some(heard)
 }

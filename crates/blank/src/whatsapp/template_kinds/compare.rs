@@ -1,22 +1,21 @@
 //! Comparing two templates.
 
-use blank_core::Filter;
 use blank_protocol::{
     call,
     whatsapp::{Part, TemplateOf, TemplateResults, TemplateResultsOf, WhatsAppNews},
 };
 use blank_ui::{PickChoice, Segmented, SegmentedEvent};
-use blank_whatsapp::{CompareTemplates as Compare, Refusal, Template, TemplateFigures, stops};
+use blank_whatsapp::{CompareTemplates as Compare, Refusal, TemplateFigures, stops};
 use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, Context, Entity, IntoElement, Render, SharedString, Subscription, Task, Window,
+    div, prelude::*, px,
 };
 
-use super::{pick::PickTemplate, shown::ShownTemplate};
+use super::{pick::pick_template, shown::ShownTemplate};
 use crate::whatsapp::{
     Frame, PlaceView, TemplateKey,
     links::one::read_shown_name,
-    parts::{ChooseFor, Notice, ask},
+    parts::{Notice, ask},
     write::send::did_not_work,
 };
 
@@ -49,6 +48,7 @@ pub struct CompareTemplates {
     /// The name customers see above a chat.
     pub(super) business: SharedString,
     comparing: Option<Task<()>>,
+    choosing: Option<Subscription>,
     _naming: Option<Task<()>>,
     _heard: Subscription,
 }
@@ -94,6 +94,7 @@ impl CompareTemplates {
             refused: Vec::new(),
             business: SharedString::default(),
             comparing: None,
+            choosing: None,
             _naming: naming,
             _heard: heard,
         };
@@ -175,33 +176,20 @@ impl CompareTemplates {
     }
 
     /// Lets the person choose another template for this side. The one on the other is left out.
-    pub(super) fn choose(&self, at: usize, cx: &mut Context<Self>) {
-        let other = self.sides[1 - at].template.as_ref();
-        let others = other.map(|other| Filter {
-            column: "other_than".to_string(),
-            keep: vec![other.name.clone()],
-            from: None,
-            to: None,
-        });
-        let why = ChooseFor {
-            business: self.business.clone(),
-            pictures: Some(self.sides[at].shown.pictures.clone()),
-            only: others.into_iter().collect(),
-            ..ChooseFor::default()
-        };
-        let this = cx.weak_entity();
-        let take = move |template: Template, cx: &mut App| {
-            let key = TemplateKey {
-                name: template.name,
-                language: template.language,
-            };
-            this.update(cx, |this, cx| {
-                this.show(at, Some(key), cx);
+    pub(super) fn choose(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let other = self.sides[1 - at].template.iter();
+        let phone = (self.business.clone(), self.sides[at].shown.pictures.clone());
+        self.choosing = pick_template(
+            &self.frame,
+            phone,
+            other.map(|other| other.name.clone()).collect(),
+            move |this: &mut Self, template, cx| {
+                this.show(at, Some(template), cx);
                 this.count(cx);
-            })
-            .ok();
-        };
-        PickTemplate::open(why, &self.frame, take, cx);
+            },
+            window,
+            cx,
+        );
     }
 }
 
