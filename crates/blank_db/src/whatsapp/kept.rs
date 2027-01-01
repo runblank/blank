@@ -331,10 +331,12 @@ impl Database {
     pub fn change_whatsapp_rows<T: WhatsAppRow + Clone>(
         &self,
         by: WhatsAppBy,
-        keys: Vec<Vec<String>>,
+        mut keys: Vec<Vec<String>>,
         change: impl Fn(&mut T) + Send + Sync + 'static,
     ) -> impl Future<Output = anyhow::Result<Vec<T>>> + Send + 'static {
         let db = self.clone();
+        // Two people who change the same ones wait for each other, and never both at once.
+        keys.sort_unstable();
         self.run(async move {
             write(&db, by, async |conn| {
                 let mut changed = Vec::with_capacity(keys.len());
