@@ -7,8 +7,8 @@ use blank_protocol::whatsapp::WhatsAppNews;
 use blank_ui::Button;
 use blank_whatsapp::Refusal;
 use gpui::{
-    AnyElement, AnyView, App, Context, Entity, FocusHandle, Render, SharedString, Subscription,
-    WeakEntity, Window,
+    AnyElement, AnyView, App, Context, Entity, EntityId, FocusHandle, Render, SharedString,
+    Subscription, WeakEntity, Window,
 };
 
 use super::{Place, WhatsAppEvent, WhatsAppView, leaving};
@@ -190,12 +190,24 @@ pub struct Frame {
     store: Option<Entity<Store>>,
     /// The place was closed, so what it still does changes nothing in the window.
     gone: Rc<Cell<bool>>,
+    /// The view of its place. `None` for a dialog that a place made, and outside of WhatsApp.
+    of: Rc<Cell<Option<EntityId>>>,
 }
 
 impl Frame {
     pub(super) fn new(view: WeakEntity<WhatsAppView>, store: Option<Entity<Store>>) -> Self {
-        let gone = Rc::default();
-        Self { view, store, gone }
+        let (gone, of) = (Rc::default(), Rc::default());
+        Self {
+            view,
+            store,
+            gone,
+            of,
+        }
+    }
+
+    /// Lets the frame know the view of its place, once that is made.
+    pub(super) fn is_of(&self, view: EntityId) {
+        self.of.set(Some(view));
     }
 
     /// The same frame for a dialog that a place makes itself, which can be closed before the
@@ -243,7 +255,7 @@ impl Frame {
 
     /// Leaves WhatsApp for the sheet of something.
     pub fn open_sheet(&self, at: SheetRef, cx: &mut App) {
-        self.after(cx, |_, cx| cx.emit(WhatsAppEvent::OpenSheet(at)));
+        self.after(cx, |view, cx| view.tell(WhatsAppEvent::OpenSheet(at), cx));
     }
 
     /// Opens one of the owner's lists, which is known by its id, in place of WhatsApp. The
@@ -254,7 +266,7 @@ impl Frame {
 
     /// Scrolls a page in Settings to its end, where something has come in.
     pub fn show_end(&self, cx: &mut App) {
-        self.after(cx, |_, cx| cx.emit(WhatsAppEvent::Grew));
+        self.after(cx, |view, cx| view.tell(WhatsAppEvent::Grew, cx));
     }
 
     /// Goes back from a page to what it lies over.
@@ -283,9 +295,9 @@ impl Frame {
             }
             return;
         }
-        let view = self.view.clone();
+        let (view, of) = (self.view.clone(), self.of.get());
         cx.defer(move |cx| {
-            view.update(cx, act).ok();
+            view.update(cx, |view, cx| view.act(of, act, cx)).ok();
         });
     }
 }

@@ -62,6 +62,15 @@ impl Opened {
     }
 }
 
+/// Where a place stands that asks for something.
+#[derive(Clone, Copy)]
+enum Stands {
+    /// Somebody looks at it.
+    InFront,
+    /// Somebody went elsewhere, with this many pages over it.
+    Under(usize),
+}
+
 /// WhatsApp in a window.
 pub struct WhatsAppView {
     store: Option<Entity<Store>>,
@@ -83,6 +92,12 @@ pub struct WhatsAppView {
     pub(super) focus_handle: FocusHandle,
     /// Whether what was opened last still has to take the keyboard.
     keyboard_due: bool,
+    /// Whether the window shows WhatsApp, in its view or in Settings.
+    in_sight: bool,
+    /// Something changes that nobody looks at, so the window stays where it is.
+    out_of_sight: bool,
+    /// The place that asked for something just now, and where it stood.
+    asked: Option<(EntityId, Stands)>,
 }
 
 impl EventEmitter<WhatsAppEvent> for WhatsAppView {}
@@ -112,6 +127,9 @@ impl WhatsAppView {
             _closed: [changed, closed],
             focus_handle: cx.focus_handle(),
             keyboard_due: false,
+            in_sight: false,
+            out_of_sight: false,
+            asked: None,
         }
     }
 
@@ -233,11 +251,10 @@ impl WhatsAppView {
         if let Some(view) = leaving::come_back(place, cx.entity_id(), cx) {
             return view;
         }
-        view_of(
-            place,
-            Frame::new(cx.weak_entity(), self.store.clone()),
-            &mut *cx,
-        )
+        let frame = Frame::new(cx.weak_entity(), self.store.clone());
+        let view = view_of(place, frame.clone(), &mut *cx);
+        frame.is_of(view.view().entity_id());
+        view
     }
 
     fn opened(&self, place: Place, cx: &mut Context<Self>) -> Opened {
@@ -261,7 +278,7 @@ impl WhatsAppView {
             return;
         }
         self.keyboard_due = true;
-        cx.emit(WhatsAppEvent::Opened);
+        self.tell(WhatsAppEvent::Opened, cx);
         cx.notify();
     }
 
@@ -308,7 +325,7 @@ impl WhatsAppView {
             }
         }
         self.keyboard_due = true;
-        cx.emit(WhatsAppEvent::Opened);
+        self.tell(WhatsAppEvent::Opened, cx);
         cx.notify();
     }
 
@@ -376,6 +393,70 @@ impl WhatsAppView {
 }
 
 impl WhatsAppView {
+    /// Whether the window shows WhatsApp now.
+    pub fn set_in_sight(&mut self, in_sight: bool) {
+        self.in_sight = in_sight;
+    }
+
+    /// Lets the window know, unless nobody looks at what changes.
+    pub(super) fn tell(&self, event: WhatsAppEvent, cx: &mut Context<Self>) {
+        if !self.out_of_sight {
+            cx.emit(event);
+        }
+    }
+
+    /// Where the place with this view stands. `None` when it was closed or its tab rests.
+    fn stands(&self, of: EntityId) -> Option<Stands> {
+        let is = |view: &Rc<dyn AnyPlace>| view.view().entity_id() == of;
+        if self.dialog.as_ref().is_some_and(|(_, dialog)| is(dialog)) {
+            return Some(Stands::InFront);
+        }
+        let mut open = self.trail.iter().rev().chain(&self.tab);
+        let over = open.position(|open| {
+            let side = open.side.as_ref();
+            is(&open.view) || side.is_some_and(|(_, side)| is(side))
+        });
+        match over {
+            Some(0) if self.in_sight => Some(Stands::InFront),
+            Some(over) => Some(Stands::Under(over)),
+            // What it asked for right before may have closed it.
+            None => self.asked.filter(|(asked, _)| *asked == of).map(|it| it.1),
+        }
+    }
+
+    /// Does what the place with the view `of` asks for. When somebody went elsewhere since,
+    /// it happens under what they look at now, and the window stays there.
+    pub(super) fn act(
+        &mut self,
+        of: Option<EntityId>,
+        act: impl FnOnce(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(of) = of else {
+            return act(self, cx);
+        };
+        let Some(stands) = self.stands(of) else {
+            return;
+        };
+        self.asked = Some((of, stands));
+        let here = cx.weak_entity();
+        cx.defer(move |cx| {
+            here.update(cx, |this, _| this.asked = None).ok();
+        });
+        let Stands::Under(over) = stands else {
+            return act(self, cx);
+        };
+        let under = self.trail.len().saturating_sub(over);
+        let over = self.trail.split_off(under);
+        let (dialog, keyboard_due) = (self.dialog.clone(), self.keyboard_due);
+        self.out_of_sight = true;
+        act(self, cx);
+        self.out_of_sight = false;
+        self.trail.extend(over);
+        self.dialog = dialog;
+        self.keyboard_due = keyboard_due;
+    }
+
     /// Lays a page over what shows. A page of Settings lies over the list of numbers, where
     /// its way back leads.
     fn lay_over(&mut self, place: Place, cx: &mut Context<Self>) {
@@ -405,14 +486,14 @@ impl WhatsAppView {
             self.open(Tab::Chats.place(), cx);
         }
         self.keyboard_due = true;
-        cx.emit(WhatsAppEvent::Opened);
+        self.tell(WhatsAppEvent::Opened, cx);
         cx.notify();
     }
 
     /// Leaves WhatsApp for one of the owner's lists.
     pub(super) fn open_list(&mut self, list: String, row: Option<Json>, cx: &mut Context<Self>) {
         self.dialog = None;
-        cx.emit(WhatsAppEvent::List { list, row });
+        self.tell(WhatsAppEvent::List { list, row }, cx);
         cx.notify();
     }
 

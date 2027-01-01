@@ -6273,6 +6273,7 @@ impl Render for BlankWindow {
             && !mail_open
             && (!settings_open || self.whatsapp.is_open() || self.whatsapp_in_settings(cx));
         let whatsapp_open = self.whatsapp.is_open();
+        self.whatsapp_in_sight(cx);
         let keeps_bar = self.whatsapp_keeps_bar(cx);
         let whatsapp_view = self.whatsapp.draw();
         let call_row = self.call_row(bar_showing, cx);

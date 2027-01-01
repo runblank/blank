@@ -278,6 +278,14 @@ impl BlankWindow {
                 .is_some_and(|open| open.view.read(cx).shows(SettingsPart::WhatsApp))
     }
 
+    /// Lets WhatsApp know whether the window shows it, so that what goes on there by itself
+    /// takes the window only from where somebody waits for it.
+    pub(super) fn whatsapp_in_sight(&self, cx: &mut Context<Self>) {
+        let in_sight = self.whatsapp.is_open() || self.whatsapp_in_settings(cx);
+        let view = self.whatsapp.view.clone();
+        view.update(cx, |view, _| view.set_in_sight(in_sight));
+    }
+
     /// Whether what is open takes the keys that would go to the bar.
     pub(super) fn bar_is_covered(&self, cx: &App) -> bool {
         let settings =
