@@ -3,18 +3,20 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Button, TextStyles, icons,
+    long_text::Paste,
     sizes::{CONTROL_HEIGHT, CORNER_CONTAINER},
 };
-use blank_whatsapp::rules::files::Attached;
+use blank_whatsapp::{FileRef, rules::files::Attached};
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, IntoElement, Render, Window, div, prelude::*,
-    px, svg,
+    AnyElement, ClipboardEntry, Context, Div, ExternalPaths, Focusable, FontWeight, ImageFormat,
+    IntoElement, Render, Window, div, prelude::*, px, svg,
 };
 
 use super::{
     attached::{Attachment, Kind, answers_row, file_row},
     choose_template::ChooseTemplate,
     recording::{NoSound, Recording, recording_row},
+    upload::{keep_to_send, local_file},
     write_box::WriteBox,
 };
 use crate::{
@@ -180,6 +182,37 @@ impl WriteBox {
             .child(microphone)
     }
 
+    /// Takes a picture or a file from the clipboard. Words go the usual way.
+    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(copied) = cx.read_from_clipboard() else {
+            return;
+        };
+        let file = copied.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(paths) => {
+                Some(Attachment::of(local_file(paths.paths().first()?)?))
+            }
+            ClipboardEntry::Image(picture) => {
+                let ending = match picture.format {
+                    ImageFormat::Png => "png",
+                    ImageFormat::Jpeg => "jpg",
+                    ImageFormat::Webp => "webp",
+                    _ => return None,
+                };
+                let kept = keep_to_send(ending, &picture.bytes).ok()?;
+                let name = format!("image.{ending}");
+                Some(Attachment::of(FileRef {
+                    name,
+                    ..local_file(&kept)?
+                }))
+            }
+            ClipboardEntry::String(_) => None,
+        });
+        if let Some(file) = file {
+            cx.stop_propagation();
+            self.attach(file, cx);
+        }
+    }
+
     /// The box while anything can be written.
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let field = self.field(window, cx);
@@ -246,6 +279,13 @@ impl WriteBox {
         };
         let file = self.file(cx);
         self.frame(cx)
+            .capture_action(cx.listener(Self::paste))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                cx.stop_propagation();
+                if let Some(path) = paths.paths().first() {
+                    this.take_file(path.clone(), None, cx);
+                }
+            }))
             .children(answers)
             .children(file)
             .children(recording)
