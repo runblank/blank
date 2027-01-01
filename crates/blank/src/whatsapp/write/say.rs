@@ -4,16 +4,20 @@ use std::collections::BTreeMap;
 
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, whatsapp::Said};
+use blank_whatsapp::{Refusal, SendMessage, stops};
 use gpui::{
-    App, Context, Div, FocusHandle, FontWeight, IntoElement, Render, Task, Window, div, prelude::*,
-    px,
+    App, Context, Div, EventEmitter, FocusHandle, FontWeight, IntoElement, Render, Task, Window,
+    div, prelude::*, px,
 };
 
-use super::{fields::Field, to_whom::ToWhom, written::Written};
+use super::{fields::Field, send::run, to_whom::ToWhom, written::Written};
 use crate::whatsapp::{
     Frame, PlaceView, Say,
-    parts::{Dialog, FormFieldEvent, Mistakes, phone},
+    parts::{Dialog, FormFieldEvent, Mistakes, Notice, phone},
 };
+
+/// The message went out.
+pub struct Sent;
 
 /// The window that writes one such message.
 pub struct SayDialog {
@@ -26,8 +30,15 @@ pub struct SayDialog {
     pub(super) mistakes: Mistakes,
     /// The fields that were shown so far, by the name of what stands in them.
     pub(super) fields: BTreeMap<String, Field>,
+    /// The id of the message this one answers.
+    answers: Option<String>,
+    /// What stood in the way when it was sent.
+    refused: Vec<Refusal>,
     reading: Option<Task<()>>,
+    sending: Option<Task<()>>,
 }
+
+impl EventEmitter<Sent> for SayDialog {}
 
 impl SayDialog {
     pub fn new(chat: String, what: Say, frame: Frame, cx: &mut Context<Self>) -> Self {
@@ -40,11 +51,20 @@ impl SayDialog {
             written: Written::new(what),
             mistakes: Mistakes::default(),
             fields: BTreeMap::new(),
+            answers: None,
+            refused: Vec::new(),
             reading: None,
+            sending: None,
         };
         this.mistakes.set(this.written.mistakes());
         this.read(cx);
         this
+    }
+
+    /// Answers the message with this id.
+    pub fn answering(mut self, message: Option<String>) -> Self {
+        self.answers = message;
+        self
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -64,6 +84,7 @@ impl SayDialog {
 
     /// Something in the message changed.
     pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
+        self.refused.clear();
         self.mistakes.set(self.written.mistakes());
         self.mark(cx);
         cx.notify();
@@ -99,6 +120,42 @@ impl SayDialog {
         cx.notify();
     }
 
+    /// Whether nothing is missing.
+    fn can_send(&self) -> bool {
+        let free = self.sending.is_none() && self.to.is_some();
+        free && !stops(&self.written.mistakes())
+    }
+
+    fn send(&mut self, cx: &mut Context<Self>) {
+        if !self.can_send() {
+            return;
+        }
+        let (Some(store), Some(to)) = (self.frame.store(), &self.to) else {
+            return;
+        };
+        let message = SendMessage {
+            to: to.chat.id.clone(),
+            from: Some(to.chat.number.clone()),
+            reply_to: self.answers.clone(),
+            ..self.written.outgoing()
+        };
+        let sent = run::<SendMessage>(store, &message, cx);
+        self.sending = Some(cx.spawn(async move |this, cx| {
+            let refused = sent.await;
+            this.update(cx, |this, cx| {
+                this.sending = None;
+                if refused.is_empty() {
+                    cx.emit(Sent);
+                    this.frame.close_dialog(cx);
+                }
+                this.refused = refused;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     fn phone(&self, cx: &App) -> Div {
         let colors = cx.theme().colors;
         let business = self.to.as_ref().map(ToWhom::business_name);
@@ -127,6 +184,8 @@ impl Render for SayDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let wide = matches!(self.what, Say::List | Say::Cards);
+        let refused = self.refused.iter().map(|refusal| &refusal.why);
+        let refused: Vec<Notice> = refused.map(|why| Notice::new(why.clone())).collect();
         let fields = self.draw_fields(window, cx);
         let form = div()
             .id("say-form")
@@ -140,6 +199,7 @@ impl Render for SayDialog {
             .px(px(20.0))
             .pb(px(20.0))
             .gap(px(16.0))
+            .children(refused)
             .children(fields);
         let from = self.to.as_ref().map(|to| {
             let number = div().font_weight(FontWeight::SEMIBOLD);
@@ -170,6 +230,12 @@ impl Render for SayDialog {
             Button::new("say-cancel", "Cancel")
                 .plain()
                 .on_click(move |_, _, cx| cancel.close_dialog(cx)),
+        )
+        .footer(
+            Button::new("say-send", "Send")
+                .working(self.sending.is_some())
+                .disabled(!self.can_send())
+                .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
         )
     }
 }
