@@ -1,6 +1,7 @@
 //! The parts that many WhatsApp screens share. Each is made once, here.
 
 pub mod amount;
+pub mod asked;
 pub mod column;
 pub mod dialog;
 pub mod emoji;
@@ -32,6 +33,7 @@ pub mod value_fields;
 pub mod variables;
 pub mod when;
 
+pub use asked::{list_asked, query_asked, values_asked, values_offered};
 pub use column::{ColumnWidth, TableColumn, TableOrder};
 pub use dialog::{Close, Dialog};
 pub use emoji::{EmojiMenu, EmojiPicked};

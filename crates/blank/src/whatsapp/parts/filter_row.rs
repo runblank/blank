@@ -67,6 +67,11 @@ impl FilterRow {
         picked.map(|(_, picked)| picked)
     }
 
+    /// Every filter that is set, by its key.
+    pub fn all_picked(&self) -> impl Iterator<Item = (&SharedString, &Picked)> {
+        self.picked.iter().map(|(key, picked)| (key, picked))
+    }
+
     /// The keys of the values the filter `key` is set to. None means that every value counts.
     pub fn values(&self, key: &str) -> Vec<SharedString> {
         match self.picked(key) {
