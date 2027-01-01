@@ -66,10 +66,8 @@ impl GoesOut {
     }
 
     /// Goes out on `day`, or today when that day has passed.
-    fn choose_day(&mut self, day: LocalDay) {
-        let today = When::now().day();
-        let passed = day_number(day) < day_number(today);
-        self.day = if passed { today } else { day };
+    pub fn choose_day(&mut self, day: LocalDay) {
+        self.day = from_today(day);
     }
 
     /// The day in words, for the button: `Jan 2, 2027`.
@@ -81,6 +79,13 @@ impl GoesOut {
     pub fn wrong(&self) -> Option<Refusal> {
         (self.later && self.at() <= now_secs() as i64).then(in_the_past)
     }
+}
+
+/// The day itself, or today when it has passed.
+pub fn from_today(day: LocalDay) -> LocalDay {
+    let today = When::now().day();
+    let passed = day_number(day) < day_number(today);
+    if passed { today } else { day }
 }
 
 /// The fields of the section "When".

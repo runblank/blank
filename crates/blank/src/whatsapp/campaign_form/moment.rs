@@ -25,6 +25,7 @@ pub struct MomentFields {
     pub day: Entity<DayMenu>,
     time: Entity<PickList>,
     times: &'static [&'static str],
+    disabled: bool,
     _heard: [Subscription; 2],
 }
 
@@ -57,7 +58,17 @@ impl MomentFields {
             day,
             time,
             times,
+            disabled: false,
             _heard: heard,
+        }
+    }
+
+    /// Shows the moment without letting it be changed.
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut App) {
+        if self.disabled != disabled {
+            self.disabled = disabled;
+            self.time
+                .update(cx, |list, cx| list.set_disabled(disabled, cx));
         }
     }
 
@@ -92,21 +103,19 @@ impl MomentFields {
         cx: &App,
     ) -> Div {
         let menu = self.day.clone();
-        let look = FieldLook {
-            bad,
-            disabled: false,
-        };
+        let disabled = self.disabled;
+        let look = FieldLook { bad, disabled };
         let field = form_frame(look, menu.read(cx).is_open(), cx)
             .id(id)
             .h(px(FIELD))
             .gap(px(5.0))
             .px(px(9.0))
-            .cursor_pointer()
-            .on_click({
+            .when(!disabled, |field| {
                 let menu = menu.clone();
-                move |click: &ClickEvent, window, cx| {
+                let open = move |click: &ClickEvent, window: &mut Window, cx: &mut App| {
                     menu.update(cx, |menu, cx| menu.toggle(chosen, click, window, cx));
-                }
+                };
+                field.cursor_pointer().on_click(open)
             })
             .child(div().flex_1().min_w_0().truncate().child(words))
             .child(

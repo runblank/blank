@@ -107,6 +107,15 @@ impl FormText {
         self
     }
 
+    /// Shows another start, such as once the currency is known. An empty one shows nothing.
+    pub fn set_start(&mut self, start: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let start = Some(start.into()).filter(|start| !start.is_empty());
+        if self.start != start {
+            self.start = start;
+            cx.notify();
+        }
+    }
+
     /// Has "Add variable" at its right.
     pub fn with_variable(mut self) -> Self {
         self.variable = Some(true);
