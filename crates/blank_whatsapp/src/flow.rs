@@ -47,7 +47,7 @@ pub struct FlowPart {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<String>,
     /// What a short answer may be.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "AnswerKind::is_text")]
     pub takes: AnswerKind,
     /// How many photos or documents they can add.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,6 +93,13 @@ pub enum AnswerKind {
     Phone,
     Password,
     Passcode,
+}
+
+impl AnswerKind {
+    /// Nothing else was asked for, so it needn't be said.
+    fn is_text(&self) -> bool {
+        *self == AnswerKind::Text
+    }
 }
 
 /// What somebody filled in in a flow.
