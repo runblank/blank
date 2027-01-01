@@ -8,8 +8,10 @@ pub(crate) mod keeping;
 mod list;
 pub(super) mod parts;
 pub(super) mod pictures;
+mod review;
 mod set;
 mod setup;
 
 pub(super) use details::set_business_details;
+pub(super) use review::ask_product_review;
 pub(super) use set::set_catalog;
