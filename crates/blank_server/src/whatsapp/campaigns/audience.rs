@@ -45,6 +45,13 @@ pub(super) struct Reach {
     pub(super) at_most: bool,
 }
 
+impl Reach {
+    /// The moment the last of them gets it, when it goes out at this one.
+    pub(super) fn last_day(&self, at: i64) -> i64 {
+        at + 86_400 * self.days.len().saturating_sub(1) as i64
+    }
+}
+
 impl Asked {
     pub(super) fn is_offer(&self) -> bool {
         let template = self.template.as_ref();
@@ -114,7 +121,7 @@ impl Asked {
     }
 
     /// What it costs, and whether that is the most it can be.
-    fn cost(
+    pub(super) fn cost(
         &self,
         found: &blank_db::WhatsAppAudience,
         currency: Option<&str>,

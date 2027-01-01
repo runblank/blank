@@ -168,7 +168,7 @@ pub(super) fn no_chat(at: &str) -> Refusal {
     Refusal::at(at, "There is no chat with this id.")
 }
 
-fn which_number(numbers: &[WhatsAppNumber]) -> Refusal {
+pub(in crate::whatsapp) fn which_number(numbers: &[WhatsAppNumber]) -> Refusal {
     let names: Vec<&str> = numbers.iter().map(|number| number.name.as_str()).collect();
     Refusal::at("from", format!("from is one of {}.", names.join(", ")))
 }
