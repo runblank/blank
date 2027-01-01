@@ -63,6 +63,6 @@ pub use template::{
 };
 pub use templates::{
     ARCHIVED_FOR, MOST_EDITS, NAME_TAKEN_FOR, ReadyAtMeta, TEMPLATE_FIELDS, TemplateAtMeta,
-    TemplateIds, TemplateNews, TemplateSaid, TemplateStands, TemplateState, best_ready,
-    editable_again,
+    TemplateDayAtMeta, TemplateIds, TemplateNews, TemplateSaid, TemplateStands, TemplateState,
+    best_ready, editable_again,
 };
