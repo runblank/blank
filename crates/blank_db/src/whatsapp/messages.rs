@@ -303,4 +303,29 @@ impl Database {
             .await
         })
     }
+
+    /// The messages that are pinned in a chat now, the last pinned first.
+    pub fn whatsapp_pinned(
+        &self,
+        chat: &str,
+    ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppMessage>>> + Send + 'static {
+        let (db, chat) = (self.clone(), chat.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.messages t \
+                      WHERE t.chat = $1 AND t.pinned_at IS NOT NULL AND t.deleted_at IS NULL \
+                        AND coalesce(t.pinned_until > now(), true) \
+                      ORDER BY t.pinned_at DESC",
+                    select("t", WhatsAppMessage::COLUMNS)
+                );
+                sqlx::query_as(AssertSqlSafe(sql))
+                    .bind(&chat)
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("read the pinned messages of a chat")
+            })
+            .await
+        })
+    }
 }
