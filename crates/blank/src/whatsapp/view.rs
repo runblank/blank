@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::mem::discriminant;
 use std::rc::Rc;
 
-use gpui::{AnyView, App, Context, Entity, EventEmitter, FocusHandle, SharedString};
+use gpui::{AnyView, App, Context, Entity, EventEmitter, FocusHandle, SharedString, Window};
 
 use super::frame::AnyPlace;
 use super::{Frame, Kind, Place, PlaceView, Tab, open::view_of};
@@ -55,6 +55,8 @@ pub struct WhatsAppView {
     /// The dialog over the window.
     dialog: Option<(Place, Rc<dyn AnyPlace>)>,
     pub(super) focus_handle: FocusHandle,
+    /// Whether what was opened last still has to take the keyboard.
+    keyboard_due: bool,
 }
 
 impl EventEmitter<WhatsAppEvent> for WhatsAppView {}
@@ -68,6 +70,7 @@ impl WhatsAppView {
             trail: Vec::new(),
             dialog: None,
             focus_handle: cx.focus_handle(),
+            keyboard_due: false,
         }
     }
 
@@ -104,6 +107,7 @@ impl WhatsAppView {
             self.open(Tab::Chats.place(), cx);
             return;
         }
+        self.keyboard_due = true;
         cx.emit(WhatsAppEvent::Opened);
         cx.notify();
     }
@@ -135,6 +139,7 @@ impl WhatsAppView {
                 self.dialog = Some((place, view));
             }
         }
+        self.keyboard_due = true;
         cx.emit(WhatsAppEvent::Opened);
         cx.notify();
     }
@@ -147,6 +152,7 @@ impl WhatsAppView {
         cx: &mut Context<Self>,
     ) {
         self.dialog = Some((place, Rc::new(dialog)));
+        self.keyboard_due = true;
         cx.notify();
     }
 
@@ -219,6 +225,7 @@ impl WhatsAppView {
         if self.trail.is_empty() && self.tab.is_none() {
             self.open(Tab::Chats.place(), cx);
         }
+        self.keyboard_due = true;
         cx.emit(WhatsAppEvent::Opened);
         cx.notify();
     }
@@ -235,6 +242,7 @@ impl WhatsAppView {
     /// Closes the dialog.
     pub(super) fn close_dialog(&mut self, cx: &mut Context<Self>) {
         if self.dialog.take().is_some() {
+            self.keyboard_due = true;
             cx.notify();
         }
     }
@@ -341,5 +349,23 @@ impl WhatsAppView {
             self.back(cx);
         }
         goes_back
+    }
+}
+
+impl WhatsAppView {
+    /// Gives the keyboard to what was opened last.
+    pub(super) fn give_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.keyboard_due) {
+            return;
+        }
+        let view = match (&self.dialog, self.trail.last().or(self.tab.as_ref())) {
+            (Some((_, dialog)), _) => Some(dialog),
+            (None, Some(open)) => Some(&open.view),
+            (None, None) => None,
+        };
+        let handle = view
+            .and_then(|view| view.keyboard(cx))
+            .unwrap_or_else(|| self.focus_handle.clone());
+        window.focus(&handle, cx);
     }
 }

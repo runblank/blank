@@ -1,6 +1,9 @@
 //! What a place of WhatsApp tells the frame around it, and what the frame does for a place.
 
-use gpui::{AnyElement, AnyView, App, Context, Entity, Render, SharedString, WeakEntity, Window};
+use gpui::{
+    AnyElement, AnyView, App, Context, Entity, FocusHandle, Render, SharedString, WeakEntity,
+    Window,
+};
 
 use super::{Place, WhatsAppView};
 use crate::store::Store;
@@ -31,6 +34,11 @@ pub trait PlaceView: Render + Sized {
     fn keeps_bar(&self, _cx: &App) -> bool {
         false
     }
+
+    /// What takes the keyboard when the place opens.
+    fn keyboard(&self, _cx: &App) -> Option<FocusHandle> {
+        None
+    }
 }
 
 /// Any place's view, so that the frame can hold one of each.
@@ -41,6 +49,7 @@ pub(super) trait AnyPlace {
     fn go(&self, place: &Place, cx: &mut App);
     fn dismiss(&self, cx: &mut App) -> bool;
     fn keeps_bar(&self, cx: &App) -> bool;
+    fn keyboard(&self, cx: &App) -> Option<FocusHandle>;
 }
 
 impl<V: PlaceView> AnyPlace for Entity<V> {
@@ -66,6 +75,10 @@ impl<V: PlaceView> AnyPlace for Entity<V> {
 
     fn keeps_bar(&self, cx: &App) -> bool {
         self.read(cx).keeps_bar(cx)
+    }
+
+    fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
+        self.read(cx).keyboard(cx)
     }
 }
 

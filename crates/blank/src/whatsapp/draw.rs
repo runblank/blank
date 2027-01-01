@@ -185,8 +185,9 @@ impl WhatsAppView {
 }
 
 impl Render for WhatsAppView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        self.give_keyboard(window, cx);
         let root = div()
             .flex()
             .flex_col()
