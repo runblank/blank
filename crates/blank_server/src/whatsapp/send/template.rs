@@ -136,7 +136,11 @@ fn wrong_template(
     let account = stands.account.as_ref();
     match (row.state.as_str(), row.sendable_again_at) {
         ("active", _) => {}
-        ("paused", Some(again)) => wrong.push(templates::paused(row.state_at, again, clock)),
+        ("paused", Some(again)) => {
+            // Once the pause is over, Meta takes it before Blank hears of that.
+            let again = stands.ahead(Some(again));
+            wrong.extend(again.map(|again| templates::paused(row.state_at, again, clock)));
+        }
         ("disabled", _) => wrong.push(templates::disabled(row.state_at, clock)),
         (state, _) => {
             let why = format!("{} is {state}.", row.name);
