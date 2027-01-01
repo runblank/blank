@@ -20,6 +20,7 @@ pub struct EmojiPicked(pub &'static str);
 /// The open part under an emoji button. Put it beside the button, in a box that is
 /// `relative()`, and call [`EmojiMenu::toggle`] from the button.
 pub struct EmojiMenu {
+    emoji: [[&'static str; 6]; 2],
     under: f32,
     open: bool,
     focus: FocusHandle,
@@ -30,11 +31,18 @@ impl EmojiMenu {
     /// A closed menu under a button `under` high.
     pub fn new(under: f32, cx: &mut Context<Self>) -> Self {
         Self {
+            emoji: EMOJI,
             under,
             open: false,
             focus: cx.focus_handle(),
             closed_by: None,
         }
+    }
+
+    /// Offers these instead.
+    pub fn with(mut self, emoji: [[&'static str; 6]; 2]) -> Self {
+        self.emoji = emoji;
+        self
     }
 
     /// Opens the menu, or closes it when it is open.
@@ -62,7 +70,7 @@ impl Render for EmojiMenu {
             return div().into_any_element();
         }
         let hover = cx.theme().colors.hover;
-        let rows = EMOJI.map(|row| {
+        let rows = self.emoji.map(|row| {
             div().flex().children(row.map(|emoji| {
                 div()
                     .id(emoji)
