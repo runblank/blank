@@ -8,9 +8,11 @@ mod button_row;
 mod buttons;
 mod by_meta;
 mod choice_box;
+mod draft;
 mod fields;
 pub mod library;
 mod login;
+mod merge;
 mod message;
 pub mod ready;
 mod special;
@@ -33,6 +35,7 @@ use gpui::{
 
 use self::{
     beside::Beside,
+    draft::Draft,
     fields::{Field, Pick},
 };
 use crate::whatsapp::{
@@ -51,6 +54,9 @@ pub struct TemplateForm {
     frame: Frame,
     start: TemplateStart,
     template: Template,
+    draft: Draft,
+    /// Meta has approved the template, so its category stays.
+    active: bool,
     /// The text at the top, for when somebody chooses a text there again.
     header_text: String,
     /// The footer that comes back once no button brings its own.
@@ -76,8 +82,10 @@ impl TemplateForm {
         };
         let mut this = Self {
             frame,
-            start,
+            start: start.clone(),
+            draft: Draft::new(template.clone()),
             template,
+            active: false,
             header_text: String::new(),
             own_footer: None,
             beside: Beside::default(),
@@ -94,6 +102,7 @@ impl TemplateForm {
         this.read_business(cx);
         this.read_offers(cx);
         this.read_flows(cx);
+        this.begin(&start, cx);
         this
     }
 
@@ -162,6 +171,7 @@ impl PlaceView for TemplateForm {
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
         for part in &news.parts {
             match part {
+                Part::Templates => self.read_again(cx),
                 Part::Offers => self.read_offers(cx),
                 Part::Flows => self.read_flows(cx),
                 Part::Number => self.read_business(cx),

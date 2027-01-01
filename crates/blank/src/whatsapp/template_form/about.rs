@@ -108,6 +108,13 @@ impl TemplateForm {
         });
         field.update(cx, |field, cx| {
             field.set_chosen(Some(chosen.into()), cx);
+            let locked = match self.active {
+                true => CATEGORIES
+                    .map(|(category, _)| category.name().into())
+                    .to_vec(),
+                false => Vec::new(),
+            };
+            field.set_off(locked, cx);
         });
         field.clone()
     }
