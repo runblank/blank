@@ -1,6 +1,6 @@
 //! What a place of WhatsApp tells the frame around it, and what the frame does for a place.
 
-use gpui::{AnyElement, AnyView, App, Context, Entity, Render, WeakEntity, Window};
+use gpui::{AnyElement, AnyView, App, Context, Entity, Render, SharedString, WeakEntity, Window};
 
 use super::{Place, WhatsAppView};
 use crate::store::Store;
@@ -8,6 +8,11 @@ use crate::store::Store;
 /// A place of WhatsApp as its frame sees it. Every method has an answer that suits a place
 /// with nothing of its own to say.
 pub trait PlaceView: Render + Sized {
+    /// The name at the top, when it has to be read first. `None` shows [`Place::title`].
+    fn title(&self, _cx: &App) -> Option<SharedString> {
+        None
+    }
+
     /// The buttons at the right end of the title row, from left to right.
     fn buttons(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<AnyElement> {
         Vec::new()
@@ -20,6 +25,7 @@ pub trait PlaceView: Render + Sized {
 /// Any place's view, so that the frame can hold one of each.
 pub(super) trait AnyPlace {
     fn view(&self) -> AnyView;
+    fn title(&self, cx: &App) -> Option<SharedString>;
     fn buttons(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement>;
     fn go(&self, place: &Place, cx: &mut App);
 }
@@ -27,6 +33,10 @@ pub(super) trait AnyPlace {
 impl<V: PlaceView> AnyPlace for Entity<V> {
     fn view(&self) -> AnyView {
         self.clone().into()
+    }
+
+    fn title(&self, cx: &App) -> Option<SharedString> {
+        self.read(cx).title(cx)
     }
 
     fn buttons(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
@@ -60,6 +70,11 @@ impl Frame {
     /// stands beside its tab or page, and a dialog lies over the window.
     pub fn open(&self, place: Place, cx: &mut App) {
         self.after(cx, |view, cx| view.open(place, cx));
+    }
+
+    /// Goes back from a page to what it lies over.
+    pub fn back(&self, cx: &mut App) {
+        self.after(cx, WhatsAppView::back);
     }
 
     fn after(

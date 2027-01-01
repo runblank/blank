@@ -3,15 +3,15 @@
 use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
-use gpui::{App, Context, Div, IntoElement, Render, RenderOnce, Window, div, prelude::*, px};
+use blank_ui::{TextStyles, icons, sizes};
+use gpui::{App, Context, Div, IntoElement, Render, RenderOnce, Window, div, prelude::*, px, svg};
 
 use super::frame::AnyPlace;
 use super::logo::logo;
 use super::view::Opened;
 use super::{Kind, Tab, WhatsAppView};
 
-/// The height of the title row.
+/// The height of the title row, and of the top of a page.
 const TOP_HEIGHT: f32 = 56.0;
 
 /// The buttons a place has at the right end of the row, drawn after the frame itself so that
@@ -31,6 +31,28 @@ impl RenderOnce for PlaceButtons {
             .gap(px(self.gap))
             .children(self.view.buttons(window, cx))
     }
+}
+
+/// The arrow that leads back, as a quiet square of 28.
+fn back_arrow(cx: &mut Context<WhatsAppView>) -> impl IntoElement {
+    let colors = cx.theme().colors;
+    div()
+        .id("whatsapp-back")
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(sizes::CONTROL_HEIGHT))
+        .rounded(px(sizes::CORNER_CONTROL))
+        .cursor_pointer()
+        .hover(move |style| style.bg(colors.fill))
+        .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
+        .child(
+            svg()
+                .data(icons::ARROW_LEFT)
+                .size(px(16.0))
+                .text_color(colors.soft),
+        )
 }
 
 impl WhatsAppView {
@@ -103,6 +125,36 @@ impl WhatsAppView {
                 gap: 20.0,
             })
     }
+
+    /// The top of a page: the way back, its name and its buttons.
+    fn page_row(&self, open: &Opened, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(TOP_HEIGHT))
+            .pl(px(18.0))
+            .pr(px(20.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .child(back_arrow(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .ml(px(-2.0))
+                    .text_title()
+                    .text_color(colors.ink)
+                    .truncate()
+                    .child(open.title(cx)),
+            )
+            .child(PlaceButtons {
+                view: open.view.clone(),
+                gap: 8.0,
+            })
+    }
 }
 
 impl Render for WhatsAppView {
@@ -115,10 +167,13 @@ impl Render for WhatsAppView {
             .min_h_0()
             .bg(colors.bg)
             .track_focus(&self.focus_handle);
-        let Some(open) = &self.tab else {
+        let Some(open) = self.in_window() else {
             return root;
         };
-        let top = self.title_row(open, cx);
+        let top = match open.place.kind() {
+            Kind::Page => self.page_row(open, cx),
+            _ => self.title_row(open, cx),
+        };
         root.child(top).child(
             div().flex().flex_1().min_h_0().child(
                 div()

@@ -1,10 +1,11 @@
-//! The frame of WhatsApp: the title row with its tabs, and the place that shows.
+//! The frame of WhatsApp: the title row with its tabs, the place that shows, and what lies
+//! over it or stands beside it.
 
 use std::collections::HashMap;
 use std::mem::discriminant;
 use std::rc::Rc;
 
-use gpui::{Context, Entity, FocusHandle};
+use gpui::{App, Context, Entity, FocusHandle, SharedString};
 
 use super::frame::AnyPlace;
 use super::{Frame, Kind, Place, Tab, open::view_of};
@@ -16,6 +17,13 @@ pub(super) struct Opened {
     pub(super) view: Rc<dyn AnyPlace>,
 }
 
+impl Opened {
+    /// The name at the top.
+    pub(super) fn title(&self, cx: &App) -> SharedString {
+        self.view.title(cx).unwrap_or_else(|| self.place.title())
+    }
+}
+
 /// WhatsApp in a window.
 pub struct WhatsAppView {
     store: Option<Entity<Store>>,
@@ -23,6 +31,8 @@ pub struct WhatsAppView {
     pub(super) tab: Option<Opened>,
     /// The other tabs opened before. They keep what was looked for and how far it was read.
     resting: HashMap<Tab, Opened>,
+    /// The pages over the tab, the one on top last.
+    trail: Vec<Opened>,
     pub(super) focus_handle: FocusHandle,
 }
 
@@ -32,6 +42,7 @@ impl WhatsAppView {
             store: None,
             tab: None,
             resting: HashMap::new(),
+            trail: Vec::new(),
             focus_handle: cx.focus_handle(),
         }
     }
@@ -41,6 +52,7 @@ impl WhatsAppView {
         self.store = store;
         self.tab = None;
         self.resting.clear();
+        self.trail.clear();
         cx.notify();
     }
 
@@ -63,9 +75,10 @@ impl WhatsAppView {
     pub fn open(&mut self, place: Place, cx: &mut Context<Self>) {
         match place.kind() {
             Kind::Tab(tab) => {
+                self.trail.clear();
                 self.show_tab(tab, place, cx);
             }
-            _ => self.tab = Some(self.opened(place, cx)),
+            _ => self.lay_over(place, cx),
         }
         cx.notify();
     }
@@ -96,5 +109,29 @@ impl WhatsAppView {
                 self.opened(place, cx)
             }
         });
+    }
+}
+
+impl WhatsAppView {
+    /// Lays a page over what shows.
+    fn lay_over(&mut self, place: Place, cx: &mut Context<Self>) {
+        if self.trail.last().is_none_or(|top| top.place != place) {
+            let page = self.opened(place, cx);
+            self.trail.push(page);
+        }
+    }
+
+    /// Goes back from a page to what it lies over.
+    pub(super) fn back(&mut self, cx: &mut Context<Self>) {
+        self.trail.pop();
+        if self.trail.is_empty() && self.tab.is_none() {
+            self.open(Tab::Chats.place(), cx);
+        }
+        cx.notify();
+    }
+
+    /// What the WhatsApp view draws.
+    pub(super) fn in_window(&self) -> Option<&Opened> {
+        self.trail.last().or(self.tab.as_ref())
     }
 }
