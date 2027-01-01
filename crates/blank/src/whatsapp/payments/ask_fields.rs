@@ -1,5 +1,6 @@
 //! The fields of the window that asks for a payment.
 
+use blank_theme::ActiveTheme;
 use blank_ui::{Button, PickChoice, PickList, PickListEvent, PickListSize, TextInput, icons};
 use blank_whatsapp::{
     PayButton,
@@ -8,7 +9,9 @@ use blank_whatsapp::{
         selling::{LONGEST_ITEM, LONGEST_ORDER},
     },
 };
-use gpui::{AnyElement, Context, Div, Entity, Subscription, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Div, Entity, FontWeight, Subscription, Window, div, prelude::*, px,
+};
 
 use super::{
     CURRENCY,
@@ -213,6 +216,26 @@ impl AskForPayment {
         FormCell::new("Products").close().child(all)
     }
 
+    /// What comes on top of the products or off it, and what it all comes to.
+    fn sums(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let mut amount = |label, at| self.cell(label, at, Look::Amount("0"), window, cx);
+        let cells = [
+            amount("Tax", "extra.tax"),
+            amount("Delivery", "extra.delivery"),
+            amount("Discount", "extra.discount"),
+        ];
+        let total = self.asked.total().map(|total| total.to_string());
+        let total = div()
+            .h(px(32.0))
+            .text_size(px(17.0))
+            .line_height(px(32.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(cx.theme().colors.ink)
+            .child(total.unwrap_or_default());
+        let total = FormCell::new("Total").close().child(total);
+        beside(cells.into_iter().chain([total]))
+    }
+
     /// All fields, from top to bottom.
     pub(super) fn form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(picks) = &self.picks else {
@@ -231,6 +254,7 @@ impl AskForPayment {
             beside([order, pick("Pay within", within.into_any_element())]).into_any_element(),
             self.message(window, cx).into_any_element(),
             self.items(window, cx).into_any_element(),
+            self.sums(window, cx).into_any_element(),
         ];
         let footer = self.cell(
             "Footer",

@@ -1,7 +1,7 @@
 //! What somebody writes down to ask for a payment: the order, its sums and where it goes.
 
 use blank_whatsapp::{
-    AskForPayment, AskedItem, Money, OrderItem, PayButton, Payment, Refusal,
+    AskForPayment, AskedItem, Extra, Money, OrderItem, PayButton, Payment, Refusal,
     rules::selling::{check_payment, pay_within},
 };
 
@@ -18,6 +18,9 @@ pub struct Asked {
     pub pay_within: String,
     pub text: String,
     pub items: Vec<Item>,
+    pub tax: String,
+    pub delivery: String,
+    pub discount: String,
     pub button: PayButton,
     pub footer: String,
 }
@@ -53,6 +56,9 @@ impl Asked {
             pay_within: PAY_WITHIN[2].to_string(),
             text: text.to_string(),
             items: vec![Item::other()],
+            tax: String::new(),
+            delivery: String::new(),
+            discount: String::new(),
             button: PayButton::default(),
             footer: String::new(),
         }
@@ -64,6 +70,9 @@ impl Asked {
             "order" => &mut self.order,
             "text" => &mut self.text,
             "footer" => &mut self.footer,
+            "extra.tax" => &mut self.tax,
+            "extra.delivery" => &mut self.delivery,
+            "extra.discount" => &mut self.discount,
             _ => {
                 let (place, what) = at.strip_prefix("items.")?.split_once('.')?;
                 let item = self.items.get_mut(place.parse::<usize>().ok()?)?;
@@ -90,13 +99,23 @@ impl Asked {
             text: self.text.trim().to_string(),
             order: self.order.trim().to_string(),
             items: items.collect(),
-            extra: None,
+            extra: Some(Extra {
+                tax: amount(&self.tax),
+                delivery: amount(&self.delivery),
+                discount: amount(&self.discount),
+            }),
             pay_within: Some(self.pay_within.clone()),
             through: None,
             deliver_to: None,
             footer: self.footer.trim().to_string(),
             button: Some(self.button),
         }
+    }
+
+    /// What it comes to. Nothing while something in it is no amount.
+    pub fn total(&self) -> Option<Money> {
+        let sums = self.filled("").sums(CURRENCY)?;
+        Some(rupees(sums.total))
     }
 
     /// Everything wrong with it.
