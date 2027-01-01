@@ -3,7 +3,7 @@
 use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     call,
-    whatsapp::{FlowLine, ListOf, Listed},
+    whatsapp::{ByName, FlowLine, ListOf, Listed},
 };
 use gpui::Context;
 
@@ -32,7 +32,7 @@ impl SendFlow {
         self.read(cx);
     }
 
-    /// Reads the page shown. What is chosen stays.
+    /// Reads the page shown. What is chosen and what was written stays.
     pub(super) fn read(&mut self, cx: &mut Context<Self>) {
         let words = self.words(cx);
         let plain = words.is_empty();
@@ -83,6 +83,8 @@ impl SendFlow {
     fn choose_from_page(&mut self, cx: &mut Context<Self>) {
         let Some(last) = self.rows.len().checked_sub(1) else {
             self.chosen = None;
+            self.open = None;
+            self.flow_read = None;
             return;
         };
         let stays = self.chosen.as_ref().is_some_and(|chosen| {
@@ -96,5 +98,16 @@ impl SendFlow {
         };
         self.scroll.scroll_to_item(at);
         self.choose(self.rows[at].name.clone(), cx);
+    }
+
+    /// Reads the whole of one flow. The one before it stays until this one is there.
+    pub(super) fn read_flow(&mut self, name: String, cx: &mut Context<Self>) {
+        let frame = self.frame.clone();
+        let asked = ByName { name };
+        self.flow_read = ask::<call::WhatsAppFlow, _>(&frame, asked, cx, |this, found, cx| {
+            this.open = found.map(|found| found.flow);
+            this.fill_in(cx);
+            cx.notify();
+        });
     }
 }

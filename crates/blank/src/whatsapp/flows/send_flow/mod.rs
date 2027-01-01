@@ -1,9 +1,11 @@
-//! Sending a flow in a chat: the published ones.
+//! Sending a flow in a chat: the published ones, and the message that goes with the chosen one.
 
 mod draw;
 mod reading;
 
 use blank_protocol::whatsapp::{FlowLine, Part, WhatsAppNews};
+use blank_ui::TextInput;
+use blank_whatsapp::{Flow, rules::flow::LONGEST_LABEL};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, ScrollHandle, Subscription, Task, Window,
     prelude::*,
@@ -11,13 +13,19 @@ use gpui::{
 
 use crate::whatsapp::{
     Frame, PlaceView,
-    parts::{FindEvent, FindField, FindKey, Pages, PagesEvent},
+    parts::{FindEvent, FindField, FindKey, FormArea, FormFieldEvent, FormText, Pages, PagesEvent},
 };
+
+/// How high the field of the message is, and how much Meta takes in it.
+const MESSAGE_HEIGHT: f32 = 118.0;
+const LONGEST_MESSAGE: usize = 1024;
 
 /// The fields. They need a window, so they are made when the dialog is first drawn.
 struct Fields {
     find: Entity<FindField>,
-    _heard: Subscription,
+    text: Entity<FormArea>,
+    label: Entity<FormText>,
+    _heard: [Subscription; 3],
 }
 
 /// The window that chooses a flow for one chat.
@@ -33,12 +41,15 @@ pub struct SendFlow {
     published: Option<u64>,
     total: Option<u64>,
     chosen: Option<String>,
+    /// The chosen flow with the words it goes out with, or the one before it until it is read.
+    open: Option<Flow>,
     /// The next page was reached with the keys: whether its first row is chosen, or its last.
     toward: Option<bool>,
     /// The page that is being read is shown from its top.
     from_top: bool,
     scroll: ScrollHandle,
     list_read: Option<Task<()>>,
+    flow_read: Option<Task<()>>,
 }
 
 impl SendFlow {
@@ -56,10 +67,12 @@ impl SendFlow {
             published: None,
             total: None,
             chosen: None,
+            open: None,
             toward: None,
             from_top: false,
             scroll: ScrollHandle::new(),
             list_read: None,
+            flow_read: None,
         };
         this.read_page(cx);
         this
@@ -67,24 +80,68 @@ impl SendFlow {
 
     fn make_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let find = cx.new(|cx| FindField::new("Search flows", window, cx).width(292.0));
-        let heard = cx.subscribe(&find, |this, _, event, cx| match event {
-            FindEvent::Changed => this.search(cx),
-            FindEvent::Key(key) => this.key(*key, cx),
-        });
+        let text = cx.new(|cx| FormArea::in_dialog(MESSAGE_HEIGHT, LONGEST_MESSAGE, window, cx));
+        let set_up = |input: TextInput| input.with_max_length(LONGEST_LABEL);
+        let label = cx.new(|cx| FormText::with_input(window, cx, set_up));
+        let heard = [
+            cx.subscribe(&find, |this, _, event, cx| match event {
+                FindEvent::Changed => this.search(cx),
+                FindEvent::Key(key) => this.key(*key, cx),
+            }),
+            cx.subscribe(&text, |this, text, event, cx| {
+                let words = text.read(cx).text(cx).to_string();
+                this.typed(event, |flow| &mut flow.text, words, cx);
+            }),
+            cx.subscribe(&label, |this, label, event, cx| {
+                let words = label.read(cx).text(cx).to_string();
+                this.typed(event, |flow| &mut flow.label, words, cx);
+            }),
+        ];
         if self.focus.is_focused(window) {
             let focus = find.focus_handle(cx);
             window.focus(&focus, cx);
         }
         self.fields = Some(Fields {
             find,
+            text,
+            label,
             _heard: heard,
         });
+        self.fill_in(cx);
     }
 
-    /// Chooses the flow of this name.
+    /// Takes what somebody wrote to go with the flow.
+    fn typed(
+        &mut self,
+        event: &FormFieldEvent,
+        place: fn(&mut Flow) -> &mut String,
+        words: String,
+        cx: &mut Context<Self>,
+    ) {
+        if *event == FormFieldEvent::Changed
+            && let Some(written) = self.open.as_mut().map(place)
+            && *written != words
+        {
+            *written = words;
+            cx.notify();
+        }
+    }
+
+    /// Writes the words of the flow into the fields.
+    fn fill_in(&self, cx: &mut Context<Self>) {
+        if let (Some(fields), Some(flow)) = (&self.fields, &self.open) {
+            let (text, label) = (&flow.text, &flow.label);
+            fields.text.update(cx, |field, cx| field.set_text(text, cx));
+            let field = &fields.label;
+            field.update(cx, |field, cx| field.set_text(label, cx));
+        }
+    }
+
+    /// Chooses the flow of this name and reads the rest of it.
     fn choose(&mut self, name: String, cx: &mut Context<Self>) {
         if self.chosen.as_ref() != Some(&name) {
-            self.chosen = Some(name);
+            self.chosen = Some(name.clone());
+            self.read_flow(name, cx);
             cx.notify();
         }
     }

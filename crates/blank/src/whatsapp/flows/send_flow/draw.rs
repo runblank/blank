@@ -8,11 +8,11 @@ use gpui::{
     Stateful, Window, div, prelude::*, px,
 };
 
-use super::SendFlow;
+use super::{Fields, SendFlow};
 use crate::whatsapp::{
     flows::rows::ONLY_IN_CHAT,
     links::rows::in_one_line,
-    parts::{Dialog, FindKey, amount::count, found, list_count},
+    parts::{Dialog, FindKey, FormCell, amount::count, found, list_count},
 };
 
 impl SendFlow {
@@ -81,6 +81,38 @@ impl SendFlow {
             }))
             .children(lines)
     }
+
+    /// The name of the chosen flow, and the words it goes out with.
+    fn middle(&self, cx: &App) -> Stateful<Div> {
+        let fields = |fields: &Fields| {
+            let cell = |label| FormCell::new(label).quiet().columns(1);
+            [
+                cell("Message").child(fields.text.clone()),
+                cell("Button text").child(fields.label.clone()),
+            ]
+        };
+        let open = self.open.as_ref();
+        div()
+            .id("flow-words")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(14.0))
+            .w(px(216.0))
+            .px(px(18.0))
+            .py(px(16.0))
+            .border_l_1()
+            .border_color(cx.theme().colors.line)
+            .overflow_y_scroll()
+            .children(open.map(|flow| {
+                div()
+                    .flex_none()
+                    .line_height(px(20.0))
+                    .font_weight(FontWeight(550.0))
+                    .child(flow.name.clone())
+            }))
+            .children(open.and(self.fields.as_ref()).into_iter().flat_map(fields))
+    }
 }
 
 /// The name of a flow with the list its answers go to, and its message in one line under them.
@@ -144,7 +176,8 @@ impl Render for SendFlow {
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .child(list.child(self.list(cx)).child(self.pages.clone())),
+                .child(list.child(self.list(cx)).child(self.pages.clone()))
+                .child(self.middle(cx)),
         )
         .footer(div().flex_1())
         .footer(
