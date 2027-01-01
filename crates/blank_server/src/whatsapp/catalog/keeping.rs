@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::Context;
-use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppProductAtMeta};
+use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppNumber, WhatsAppProductAtMeta};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{catalog::Shop, digits};
 use tokio::sync::Notify;
@@ -220,7 +220,7 @@ async fn take_over(
 
 /// What customers know the business as, and where they open its catalog. Nothing while it has no
 /// number.
-async fn shop(db: &Database, account: &WhatsAppAccount) -> anyhow::Result<Option<Shop>> {
+pub(super) async fn shop(db: &Database, account: &WhatsAppAccount) -> anyhow::Result<Option<Shop>> {
     let numbers = db.whatsapp_numbers(WhatsAppBy::Blank).await?;
     let shows = numbers.iter().find(|number| number.show_catalog);
     Ok(shows.or(numbers.first()).map(|number| Shop {
@@ -235,6 +235,13 @@ async fn shop(db: &Database, account: &WhatsAppAccount) -> anyhow::Result<Option
 /// The address that opens the catalog in a chat with a number.
 fn catalog_link(phone: &str) -> String {
     format!("https://wa.me/c/{}", digits(phone))
+}
+
+/// Keeps what customers see of the catalog in a chat with a number.
+pub(super) fn shows(number: &mut WhatsAppNumber, catalog: bool, cart: bool) {
+    number.show_catalog = catalog;
+    number.show_cart = cart;
+    number.catalog_link = catalog.then(|| catalog_link(&number.phone));
 }
 
 /// Hands over everything that is different from what Meta was given. Gives whether there was

@@ -1,17 +1,22 @@
-//! What a person or an agent sets for the catalog: where the products come from and where the
-//! orders go.
+//! What a person or an agent sets for the catalog: where the products come from, where the
+//! orders go, and what each number shows.
 
 use std::collections::HashSet;
 
-use blank_db::{WhatsAppAccount, WhatsAppBy, WhatsAppProductColumns, WhatsAppProductList};
+use blank_db::{
+    WhatsAppAccount, WhatsAppBy, WhatsAppNumber, WhatsAppProductColumns, WhatsAppProductList,
+};
 use blank_protocol::whatsapp::{Part, ProductColumns};
 use blank_whatsapp::{
-    CatalogColumns, CatalogStands, Refusal, SetCatalog, rules::selling::check_columns,
+    CatalogColumns, CatalogStands, Refusal, SetCatalog,
+    refusals::selling::details_first,
+    rules::selling::{check_columns, check_details},
 };
+use reqwest::Method;
 use serde_json::json;
 
 use super::{
-    at_meta,
+    at_meta, details, keeping,
     list::{self, Products},
     parts,
     setup::Setup,
@@ -45,8 +50,11 @@ pub(in crate::whatsapp) async fn set_catalog(
     let account = work.db.whatsapp_account(WhatsAppBy::Blank).await;
     let account = account.map_err(broke)?;
     let account = account.ok_or_else(|| vec![MetaError::NoKey.refusal()])?;
+    let numbers = work.db.whatsapp_numbers(WhatsAppBy::Person).await;
+    let numbers = numbers.map_err(broke)?;
     let mut wrong = Vec::new();
     let chosen = chosen(work, &with, &mut wrong).await.map_err(broke)?;
+    wrong.extend(check_numbers(&with, &account, &numbers));
     let warned = nothing_stops(wrong)?;
     let products = match &chosen.list {
         Some((list, columns)) => {
@@ -63,8 +71,11 @@ pub(in crate::whatsapp) async fn set_catalog(
     }
 
     keep(work, &account, chosen, products).await?;
+    for number in &numbers {
+        show(work, &account, &with, number).await?;
+    }
     work.shared.whatsapp.catalog.ask_soon();
-    let parts = [Part::Catalog, Part::Standing];
+    let parts = [Part::Catalog, Part::Number, Part::Standing];
     news::changed(&work.shared, &parts, None);
     Ok((Came::Done(stands), warned))
 }
@@ -154,6 +165,33 @@ fn columns(
     }
 }
 
+/// What is wrong with the numbers that are to show the catalog.
+fn check_numbers(
+    with: &SetCatalog,
+    account: &WhatsAppAccount,
+    numbers: &[WhatsAppNumber],
+) -> Vec<Refusal> {
+    let mut wrong = Vec::new();
+    for (field, named) in [("show_on", &with.show_on), ("cart_on", &with.cart_on)] {
+        let unknown = named.iter().flatten();
+        let unknown = unknown.filter(|name| !numbers.iter().any(|number| number.name == **name));
+        wrong.extend(unknown.map(|name| wont_work(field, name)));
+    }
+    let shows = |number: &&WhatsAppNumber| match &with.show_on {
+        Some(on) => on.contains(&number.name),
+        None => number.show_catalog,
+    };
+    let has_details = || {
+        let known = details::known(account);
+        known.is_some_and(|details| check_details(&details).is_empty())
+    };
+    let mut shown = numbers.iter().filter(shows);
+    if shown.any(details::needs_details) && !has_details() {
+        wrong.push(details_first());
+    }
+    wrong
+}
+
 /// Keeps where the products come from, and sees that Meta has a catalog for them.
 async fn keep(
     work: &Work,
@@ -227,4 +265,40 @@ async fn there_already(
     let found: Result<_, MetaError> = found.await;
     let found = found.map_err(|no| vec![no.refusal()])?;
     found.ok_or_else(|| vec![wont_work("list", AT_META)])
+}
+
+/// Tells Meta what one number shows of the catalog, and keeps it.
+async fn show(
+    work: &Work,
+    account: &WhatsAppAccount,
+    with: &SetCatalog,
+    number: &WhatsAppNumber,
+) -> Result<(), Vec<Refusal>> {
+    let Some(id) = number
+        .meta_id
+        .as_ref()
+        .filter(|_| number.state != "disconnected")
+    else {
+        return Ok(());
+    };
+    let on = |named: &Option<Vec<String>>| Some(named.as_ref()?.contains(&number.name));
+    let shows = on(&with.show_on);
+    let cart = on(&with.cart_on).or(shows);
+    if shows.is_none() && cart.is_none() {
+        return Ok(());
+    }
+    let shows = shows.unwrap_or(number.show_catalog);
+    let cart = cart.unwrap_or(number.show_cart);
+    let told = async {
+        let meta = Meta::of(&work.shared, &account.id)?;
+        let path = format!("{id}/whatsapp_commerce_settings");
+        let with = json!({ "is_catalog_visible": shows, "is_cart_enabled": cart });
+        meta.ask(Method::POST, &path, &with).await
+    };
+    told.await.map_err(|no| vec![no.refusal()])?;
+    let keep = move |row: &mut WhatsAppNumber| keeping::shows(row, shows, cart);
+    let kept = work
+        .db
+        .change_whatsapp_row(WhatsAppBy::Blank, &[&number.name], keep);
+    kept.await.map(drop).map_err(broke)
 }

@@ -70,6 +70,15 @@ pub fn refunded() -> Refusal {
     Refusal::new("Done").next("nothing")
 }
 
+/// A catalog on an Indian number needs the details of the business first.
+pub fn details_first() -> Refusal {
+    Refusal::at(
+        "business_details",
+        "Fill these in first. Indian law requires them if you sell online.",
+    )
+    .next("set_business_details")
+}
+
 pub fn product_not_rejected() -> Refusal {
     Refusal::new("Meta hasn't rejected this product.").next("nothing")
 }
