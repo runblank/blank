@@ -23,7 +23,8 @@ pub trait WhatsAppRow:
 {
     const TABLE: &'static str;
     /// Its columns, apart by spaces. `@` stands before a moment, `!` before one that is now
-    /// when it isn't given, `$` before a cost and `=` before what Postgres fills in.
+    /// when it isn't given, `*` before many moments, `~` before a day, `$` before a cost and
+    /// `=` before what Postgres fills in.
     const COLUMNS: &'static str;
     /// Which row is meant, with `{}` where each part of the key goes.
     const KEY: &'static str;
@@ -81,6 +82,11 @@ pub(crate) fn select(alias: &str, columns: &str) -> String {
             ("@" | "!", name) => {
                 format!("{} AS {name}", super::seconds(&format!("{alias}.{name}")))
             }
+            ("*", name) => format!(
+                "ARRAY(SELECT {} FROM unnest({alias}.{name}) m) AS {name}",
+                super::seconds("m")
+            ),
+            ("~", name) => format!("{alias}.{name}::text AS {name}"),
             ("$", name) => format!("({alias}.{name} * 10000)::bigint AS {name}"),
             ("=", name) => format!("{alias}.{name}"),
             _ => format!("{alias}.{column}"),
@@ -107,6 +113,15 @@ fn push<T: WhatsAppRow>(sql: &mut QueryBuilder<Postgres>, row: &T, column: &str)
             row.push(name, sql);
             sql.push("::bigint)) AS given (m))");
         }
+        ("*", name) => {
+            sql.push("ARRAY(SELECT to_timestamp(m) FROM unnest(");
+            row.push(name, sql);
+            sql.push("::bigint[]) m)");
+        }
+        ("~", name) => {
+            row.push(name, sql);
+            sql.push("::text::date");
+        }
         ("$", name) => {
             row.push(name, sql);
             sql.push("::bigint / 10000.0");
@@ -120,7 +135,7 @@ fn written<T: WhatsAppRow>() -> impl Iterator<Item = (&'static str, &'static str
     T::COLUMNS
         .split_whitespace()
         .filter(|column| !column.starts_with('='))
-        .map(|column| (column, column.trim_start_matches(['@', '!', '$'])))
+        .map(|column| (column, column.trim_start_matches(['@', '!', '*', '~', '$'])))
 }
 
 fn push_key<T: WhatsAppRow>(sql: &mut QueryBuilder<Postgres>, key: &[String]) {

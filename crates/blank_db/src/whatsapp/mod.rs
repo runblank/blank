@@ -17,6 +17,7 @@ mod find;
 mod kept;
 mod messages;
 mod numbers;
+mod templates;
 
 pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
 pub use chats::{WhatsAppChat, WhatsAppChatLine, WhatsAppChats};
@@ -24,6 +25,7 @@ pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
 pub use kept::{WhatsAppBy, WhatsAppRow};
 pub use messages::{WhatsAppLine, WhatsAppLines, WhatsAppMessage, WhatsAppPlace};
 pub use numbers::{WhatsAppAccount, WhatsAppNumber};
+pub use templates::WhatsAppTemplate;
 
 /// Any JSON object, such as the settings of a number.
 pub type StoredObject = Stored<serde_json::Map<String, serde_json::Value>>;
