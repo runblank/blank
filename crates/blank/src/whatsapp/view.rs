@@ -25,6 +25,8 @@ pub enum WhatsAppEvent {
     /// The owner's list with this id is to be shown in place of WhatsApp, with the row of
     /// this key marked.
     List { list: String, row: Option<Json> },
+    /// The page in Settings has grown at its end, and that is to be seen.
+    Grew,
 }
 
 /// Where the window shows the place that is open.

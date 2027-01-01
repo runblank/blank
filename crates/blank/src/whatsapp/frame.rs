@@ -169,6 +169,11 @@ impl Frame {
         self.after(cx, |view, cx| view.open_list(list, row, cx));
     }
 
+    /// Scrolls a page in Settings to its end, where something has come in.
+    pub fn show_end(&self, cx: &mut App) {
+        self.after(cx, |_, cx| cx.emit(WhatsAppEvent::Grew));
+    }
+
     /// Goes back from a page to what it lies over.
     pub fn back(&self, cx: &mut App) {
         self.after(cx, WhatsAppView::back);

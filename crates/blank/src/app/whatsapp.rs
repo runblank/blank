@@ -45,6 +45,11 @@ impl WindowWhatsApp {
                 this.open_sheet(at.clone(), cx);
             }
             WhatsAppEvent::List { list, row } => this.open_list_at(list, row.clone(), cx),
+            WhatsAppEvent::Grew => {
+                if let Some(shown) = this.settings.get() {
+                    shown.view.update(cx, |view, cx| view.show_end(cx));
+                }
+            }
         });
         // The window draws its dialog, so it has to hear when one opens or closes.
         let changes = cx.observe(&view, |this, view, cx| {

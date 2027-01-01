@@ -885,6 +885,12 @@ impl SettingsView {
         self.whatsapp = Some(pane);
     }
 
+    /// Scrolls the part shown to its end.
+    pub fn show_end(&mut self, cx: &mut Context<Self>) {
+        self.part_scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
     /// Whether `part` is the one that shows.
     pub fn shows(&self, part: SettingsPart) -> bool {
         self.shown_part == part
