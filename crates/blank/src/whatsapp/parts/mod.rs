@@ -76,7 +76,7 @@ pub use phone::{
     Pictures, phone, phone_side, phone_side_over, pictures_of, sent_phone, template_phone,
 };
 pub use phone_number::written_phone;
-pub use popup::{popup_frame, popup_under, pressed_at};
+pub use popup::{popup_frame, popup_under, popup_words, pressed_at};
 pub use side_panel::{SIDE_PANEL_WIDTH, SidePanel, reason_box};
 pub use state_mark::{StateMark, StateTone};
 pub use steps::numbered_steps;

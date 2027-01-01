@@ -17,7 +17,7 @@ use crate::{
     whatsapp::{
         Frame, Place, Somebody,
         call_sound::CallSound,
-        parts::{When, amount::price, popup_frame, popup_under, pressed_at},
+        parts::{When, amount::price, popup_under, popup_words, pressed_at},
         write::{choose_template::ChooseTemplate, send::did_not_work},
     },
 };
@@ -123,7 +123,7 @@ impl CallButton {
     /// What stands in the small window.
     fn window(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let words = match next(&self.frame, self.whom.as_ref()?, cx) {
-            Next::Wait(why) => window_frame(cx).child(why),
+            Next::Wait(why) => popup_words(cx).child(why),
             Next::Call(chat) => {
                 let person = name(&chat.person, chat.phone.as_deref());
                 let about = about(&chat);
@@ -131,7 +131,7 @@ impl CallButton {
                     .icon(icons::PHONE)
                     .full()
                     .on_click(cx.listener(move |this, _, _, cx| this.call(&chat, cx)));
-                window_frame(cx).children(about).child(call)
+                popup_words(cx).children(about).child(call)
             }
             Next::Ask(_) | Next::AskWithTemplate => return None,
         };
@@ -227,17 +227,6 @@ fn choose_template(frame: &Frame, whom: &Whom, cx: &mut App) {
             .asking_to_call()
     });
     frame.open_dialog(place, dialog, cx);
-}
-
-fn window_frame(cx: &App) -> Div {
-    popup_frame(cx)
-        .flex()
-        .flex_col()
-        .w(px(252.0))
-        .pt(px(8.0))
-        .px(px(10.0))
-        .pb(px(10.0))
-        .line_height(px(19.0))
 }
 
 /// What to know before a call: what it costs, how long they allow it, and whether they

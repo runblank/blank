@@ -27,6 +27,18 @@ pub fn popup_frame(cx: &App) -> Div {
         .text_color(colors.ink)
 }
 
+/// The same frame around a few words, with what can be done about them below.
+pub fn popup_words(cx: &App) -> Div {
+    popup_frame(cx)
+        .flex()
+        .flex_col()
+        .w(px(262.0))
+        .pt(px(12.0))
+        .px(px(14.0))
+        .pb(px(14.0))
+        .line_height(px(19.0))
+}
+
 /// Floats `popup` under a thing that is `height` high, over everything else. Make it the last
 /// child of that thing, with nothing beside it that takes room below.
 pub fn popup_under(height: f32, popup: impl IntoElement) -> impl IntoElement {

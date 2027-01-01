@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::whatsapp::{
     call::button::CallButton,
-    parts::{Menu, MenuChoice, MenuEvent, MenuLine, popup_frame, popup_under, pressed_at},
+    parts::{Menu, MenuChoice, MenuEvent, MenuLine, popup_under, popup_words, pressed_at},
 };
 
 const BLOCK: &str = "block";
@@ -136,14 +136,7 @@ impl ChatHead {
             ..Default::default()
         };
         let words = StyledText::new(words).with_highlights([(at..at + number.len(), strong)]);
-        popup_frame(cx)
-            .flex()
-            .flex_col()
-            .w(px(252.0))
-            .pt(px(8.0))
-            .px(px(10.0))
-            .pb(px(10.0))
-            .line_height(px(19.0))
+        popup_words(cx)
             .child(div().mb(px(9.0)).child(words))
             .child(
                 Button::new("block", "Block")
