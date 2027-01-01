@@ -1,0 +1,58 @@
+//! WhatsApp: the connected numbers, their chats, messages and calls, and everything else
+//! that stands in the schema `whatsapp`.
+//!
+//! What a screen shows or a person does runs as that person, so Postgres decides what they
+//! see and may do. What Meta reports is written by Blank's own role.
+
+use anyhow::Context;
+use sqlx::PgConnection;
+/// A JSON value with a known shape, as a column keeps it.
+pub use sqlx::types::Json as Stored;
+
+use crate::Database;
+
+mod kept;
+mod numbers;
+
+pub use kept::{WhatsAppBy, WhatsAppRow};
+pub use numbers::WhatsAppNumber;
+
+/// Any JSON object, such as the settings of a number.
+pub type StoredObject = Stored<serde_json::Map<String, serde_json::Value>>;
+
+/// Reads as the person asking, or as Blank. Somebody without the right to what is read
+/// gets nothing, and no error that says it is there.
+async fn read<T: Default>(
+    db: &Database,
+    by: WhatsAppBy,
+    work: impl AsyncFnOnce(&mut PgConnection) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    if by == WhatsAppBy::Blank {
+        let mut conn = db.core().acquire().await.context("take a connection")?;
+        return work(&mut conn).await;
+    }
+    match crate::lists::read_only(db, work).await {
+        Err(error) if not_allowed(&error) => Ok(T::default()),
+        read => read,
+    }
+}
+
+/// Whether Postgres refused this because the person has no right to it.
+fn not_allowed(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<sqlx::Error>(),
+            Some(sqlx::Error::Database(refused)) if refused.code().as_deref() == Some("42501")
+        )
+    })
+}
+
+/// A moment as seconds since 1970 (UTC). One without an end, such as a permission for
+/// good, is the largest number.
+fn seconds(column: &str) -> String {
+    format!(
+        "CASE WHEN {column} = 'infinity' THEN {} \
+              ELSE floor(extract(epoch FROM {column}))::bigint END",
+        i64::MAX
+    )
+}

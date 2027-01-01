@@ -39,6 +39,7 @@ mod proposals;
 mod settings;
 mod sheets;
 mod turns;
+mod whatsapp;
 mod workspace;
 
 pub use acts::ActChanged;
@@ -71,6 +72,7 @@ pub use views::{
     BoardColumnAsk, BoardColumnMore, BoardNarrow, CalendarDayAsk, CalendarDayMore, CalendarNarrow,
     ListNarrow,
 };
+pub use whatsapp::{Stored, StoredObject, WhatsAppBy, WhatsAppNumber, WhatsAppRow};
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 
 /// The newest PostgreSQL 17 release available from the server archive.
