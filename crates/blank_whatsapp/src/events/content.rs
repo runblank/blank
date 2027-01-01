@@ -2,8 +2,8 @@
 
 use serde_json::Value;
 
-use super::{Said, text, written};
-use crate::{Contact, Content, FileRef, Location};
+use super::{Said, form, text, written};
+use crate::{Contact, Content, FileRef, Location, Money, Order, OrderItem, Product};
 
 /// Reads what a message of this kind holds. A kind Blank doesn't know, or one that isn't as
 /// Meta describes it, is shown as not supported.
@@ -59,6 +59,8 @@ fn one(kind: &str, inside: &Value) -> Option<(Content, Option<String>)> {
             longitude: inside["longitude"].as_f64()?,
         }),
         "button" => tapped(&inside["text"], &Value::Null)?,
+        "order" => Content::Order(order(inside)?),
+        "interactive" => interactive(inside)?,
         _ => return None,
     };
     Some((content, None))
@@ -69,6 +71,22 @@ fn tapped(words: &Value, note: &Value) -> Option<Content> {
         text: text(words)?.to_string(),
         note: written(note),
         to: None,
+    })
+}
+
+fn interactive(inside: &Value) -> Option<Content> {
+    let kind = text(&inside["type"])?;
+    let answer = &inside[kind];
+    Some(match kind {
+        "button_reply" | "list_reply" => tapped(&answer["title"], &answer["description"])?,
+        "nfm_reply" => form::filled_in(answer)?,
+        "call_permission_reply" => form::may_call(answer)?,
+        "product" => Content::Product {
+            product: product(answer)?,
+            text: String::new(),
+            footer: String::new(),
+        },
+        _ => return None,
     })
 }
 
@@ -123,5 +141,53 @@ fn contact(person: &Value) -> Option<Contact> {
             .unwrap_or_default(),
         email: written(&person["emails"][0]["email"]),
         company: written(&person["org"]["company"]),
+    })
+}
+
+/// What was ordered. Meta gives no names of the products, so their codes stand there.
+fn order(inside: &Value) -> Option<Order> {
+    let items = inside["product_items"].as_array()?.iter().map(|item| {
+        let code = text(&item["product_retailer_id"])?;
+        let price = item["item_price"]
+            .as_f64()
+            .or_else(|| item["item_price"].as_str()?.parse().ok())?;
+        let quantity = item["quantity"]
+            .as_u64()
+            .or_else(|| item["quantity"].as_str()?.parse().ok())?;
+        Some(OrderItem {
+            code: Some(code.to_string()),
+            name: code.to_string(),
+            quantity: u32::try_from(quantity).ok()?,
+            price: Money::of(price, text(&item["currency"])?)?,
+            picture: None,
+        })
+    });
+    let items: Vec<OrderItem> = items.collect::<Option<_>>()?;
+    let mut total = Money {
+        amount: 0,
+        currency: items.first()?.price.currency.clone(),
+    };
+    for item in &items {
+        let sum = item.price.amount.checked_mul(i64::from(item.quantity))?;
+        total.amount = total.amount.checked_add(sum)?;
+    }
+    Some(Order {
+        text: written(&inside["text"]),
+        items,
+        total,
+    })
+}
+
+/// A product somebody asks about. Meta gives its price in thousandths.
+fn product(given: &Value) -> Option<Product> {
+    let amount = [&given["sale_price_amount"], &given["price_amount"]];
+    let amount = amount.iter().find_map(|amount| amount.as_f64());
+    Some(Product {
+        code: text(&given["retailer_id"])?.to_string(),
+        name: text(&given["title"])?.to_string(),
+        price: amount
+            .and_then(|amount| Money::of(amount / 1000., given["currency_code"].as_str()?)),
+        description: written(&given["description"]),
+        picture: None,
     })
 }

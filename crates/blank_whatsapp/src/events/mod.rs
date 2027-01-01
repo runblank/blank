@@ -3,6 +3,7 @@
 //! words of a message are never printed by accident.
 
 mod content;
+mod form;
 mod messages;
 mod people;
 mod statuses;

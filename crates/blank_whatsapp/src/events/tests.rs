@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::Content;
+use crate::{Content, Money};
 
 fn value(messages: Value) -> Value {
     json!({
@@ -100,4 +100,22 @@ fn files_and_contacts_keep_what_was_sent() {
         .map(|c| c.id)
         .collect();
     assert_eq!(ids, ["wamid.1", "wamid.1#2"]);
+}
+
+#[test]
+fn an_order_is_added_up() {
+    let item = |code: &str, quantity: u32, price: f64| {
+        json!({
+            "product_retailer_id": code, "quantity": quantity,
+            "item_price": price, "currency": "INR",
+        })
+    };
+    let order = json!({
+        "type": "order",
+        "order": { "product_items": [item("a", 2, 199.5), item("b", 1, 1000.)] },
+    });
+    let Some((Content::Order(order), ..)) = content(order) else {
+        panic!("an order");
+    };
+    assert_eq!(Some(order.total), Money::of(1399., "INR"));
 }
