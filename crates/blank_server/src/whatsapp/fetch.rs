@@ -1,7 +1,13 @@
 //! Files that came in: fetched from Meta in the background and kept with the workspace, each
 //! tried again until it is here. Meta keeps one for a week.
 
-use std::{fs, io::Write, path::Path, sync::Arc, time::Duration};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use blank_db::{Database, WhatsAppBy, WhatsAppFile, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
@@ -111,8 +117,8 @@ async fn fetch(
                 Some("image/jpeg".to_string())
             }
         };
-        let known = about(&at, &name, format!("{path}/{name}"), mime);
-        db.whatsapp_file_came(file.place, known, None)
+        let (known, seconds) = about(&at, &name, format!("{path}/{name}"), mime);
+        db.whatsapp_file_came(file.place, known, seconds)
             .await
             .map_err(|_| "its message could not be changed")
     };
@@ -133,8 +139,13 @@ async fn fetch(
     }
 }
 
-/// What is known of a file once it is here.
-fn about(at: &Path, name: &str, path: String, mime: Option<String>) -> Map<String, Value> {
+/// What is known of a file once it is here, and how long it lasts when it is sound.
+fn about(
+    at: &Path,
+    name: &str,
+    path: String,
+    mime: Option<String>,
+) -> (Map<String, Value>, Option<u32>) {
     let mut known = Map::new();
     known.insert("path".to_string(), path.into());
     known.insert("name".to_string(), name.into());
@@ -148,7 +159,39 @@ fn about(at: &Path, name: &str, path: String, mime: Option<String>) -> Map<Strin
         known.insert("width".to_string(), width.into());
         known.insert("height".to_string(), height.into());
     }
-    known
+    (known, seconds(at).ok().flatten())
+}
+
+/// How long a voice message lasts. Its last part says how many samples came until then, of
+/// which Opus always has 48,000 in a second.
+fn seconds(at: &Path) -> io::Result<Option<u32>> {
+    let sound = fs::File::open(at)?;
+    lasts(sound)
+}
+
+fn lasts(mut sound: impl io::Read + io::Seek) -> io::Result<Option<u32>> {
+    const LAST: u64 = 128 * 1024;
+    let mut head = [0; 64];
+    let length = sound.seek(io::SeekFrom::End(0))?;
+    sound.rewind()?;
+    if sound.read(&mut head)? < head.len() || !head.starts_with(b"OggS") {
+        return Ok(None);
+    }
+    let Some(opus) = head.windows(8).position(|part| part == b"OpusHead") else {
+        return Ok(None);
+    };
+    let before = head.get(opus + 10..opus + 12);
+    let before = before.and_then(|two| two.try_into().ok());
+    let before = before.map(u16::from_le_bytes).unwrap_or_default();
+    sound.seek(io::SeekFrom::Start(length.saturating_sub(LAST)))?;
+    let mut end = Vec::new();
+    sound.read_to_end(&mut end)?;
+    let last = end.windows(14).rposition(|part| part.starts_with(b"OggS"));
+    let samples = last.and_then(|at| end[at + 6..at + 14].try_into().ok());
+    let samples = samples.map(u64::from_le_bytes).unwrap_or_default();
+    let samples = samples.saturating_sub(u64::from(before));
+    // Less than a second still shows as one.
+    Ok(u32::try_from(samples.div_ceil(48_000)).ok())
 }
 
 /// A name for the file that every computer can keep and that stays in its folder.
@@ -185,5 +228,22 @@ mod tests {
         assert_eq!(safe("C:\\a\\b?.pdf"), "b_.pdf");
         assert_eq!(safe(".."), "file");
         assert_eq!(safe(&"é".repeat(400)).len(), MOST_NAME);
+    }
+
+    #[test]
+    fn the_last_part_says_how_long_sound_lasts() {
+        let part = |samples: u64| {
+            let mut part = b"OggS\0\0".to_vec();
+            part.extend(samples.to_le_bytes());
+            part.extend([0; 14]);
+            part
+        };
+        let mut sound = part(0);
+        sound.extend(b"OpusHead\x01\x01\x38\x01");
+        sound.extend([0; 40]);
+        sound.extend(part(48_000));
+        sound.extend(part(48_000 * 14 + 312));
+        assert_eq!(lasts(io::Cursor::new(sound)).ok(), Some(Some(14)));
+        assert_eq!(lasts(io::Cursor::new(vec![0; 500])).ok(), Some(None));
     }
 }
