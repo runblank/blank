@@ -8,9 +8,25 @@ use blank_protocol::{
 use gpui::Context;
 
 use super::SendFlow;
-use crate::whatsapp::parts::ask;
+use crate::whatsapp::{parts::ask, write::to_whom::ToWhom};
 
 impl SendFlow {
+    /// Reads who gets it.
+    pub(super) fn read_chat(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.frame.store() else {
+            return;
+        };
+        let to = ToWhom::read(store, &self.chat, cx);
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let to = to.await;
+            this.update(cx, |this, cx| {
+                this.to = to;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// What is looked for. Empty when nothing is.
     fn words(&self, cx: &Context<Self>) -> String {
         let fields = self.fields.as_ref();

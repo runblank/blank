@@ -1,7 +1,10 @@
-//! Sending a flow in a chat: the published ones, and the message that goes with the chosen one.
+//! Sending a flow in a chat: the published ones, the message that goes with the chosen one, and
+//! a phone that plays it.
 
 mod draw;
 mod reading;
+
+use std::rc::Rc;
 
 use blank_protocol::whatsapp::{FlowLine, Part, WhatsAppNews};
 use blank_ui::TextInput;
@@ -13,7 +16,12 @@ use gpui::{
 
 use crate::whatsapp::{
     Frame, PlaceView,
-    parts::{FindEvent, FindField, FindKey, FormArea, FormFieldEvent, FormText, Pages, PagesEvent},
+    chats::Files,
+    parts::{
+        FindEvent, FindField, FindKey, FormArea, FormFieldEvent, FormText, Pages, PagesEvent,
+        Pictures,
+    },
+    write::to_whom::{ToWhom, once_known},
 };
 
 /// How high the field of the message is, and how much Meta takes in it.
@@ -33,6 +41,8 @@ pub struct SendFlow {
     frame: Frame,
     focus: FocusHandle,
     list_focus: FocusHandle,
+    chat: String,
+    to: Option<ToWhom>,
     fields: Option<Fields>,
     pages: Entity<Pages>,
     rows: Vec<FlowLine>,
@@ -43,24 +53,31 @@ pub struct SendFlow {
     chosen: Option<String>,
     /// The chosen flow with the words it goes out with, or the one before it until it is read.
     open: Option<Flow>,
+    pictures: Pictures,
     /// The next page was reached with the keys: whether its first row is chosen, or its last.
     toward: Option<bool>,
     /// The page that is being read is shown from its top.
     from_top: bool,
     scroll: ScrollHandle,
+    known: Option<Subscription>,
+    reading: Option<Task<()>>,
     list_read: Option<Task<()>>,
     flow_read: Option<Task<()>>,
 }
 
 impl SendFlow {
-    pub fn new(_chat: String, frame: Frame, cx: &mut Context<Self>) -> Self {
+    pub fn new(chat: String, frame: Frame, cx: &mut Context<Self>) -> Self {
         let pages = cx.new(|_| Pages::narrow());
         cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.read_page(cx))
             .detach();
+        let files = cx.new(|_| Files::new(frame.store().cloned()));
+        cx.observe(&files, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             frame,
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
+            chat,
+            to: None,
             fields: None,
             pages,
             rows: Vec::new(),
@@ -68,12 +85,16 @@ impl SendFlow {
             total: None,
             chosen: None,
             open: None,
+            pictures: Rc::new(move |file, cx| Files::picture(&files, file, cx)),
             toward: None,
             from_top: false,
             scroll: ScrollHandle::new(),
+            known: None,
+            reading: None,
             list_read: None,
             flow_read: None,
         };
+        this.known = once_known(this.frame.store().cloned(), &mut this, cx, Self::read_chat);
         this.read_page(cx);
         this
     }

@@ -3,16 +3,18 @@
 use blank_protocol::whatsapp::FlowLine;
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles};
+use blank_whatsapp::Content;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, IntoElement, KeyDownEvent, Render,
-    Stateful, Window, div, prelude::*, px,
+    SharedString, Stateful, Window, div, prelude::*, px,
 };
 
 use super::{Fields, SendFlow};
 use crate::whatsapp::{
     flows::rows::ONLY_IN_CHAT,
     links::rows::in_one_line,
-    parts::{Dialog, FindKey, FormCell, amount::count, found, list_count},
+    parts::{Dialog, FindKey, FormCell, amount::count, found, list_count, phone, pictures_of},
+    write::to_whom::ToWhom,
 };
 
 impl SendFlow {
@@ -113,6 +115,34 @@ impl SendFlow {
             }))
             .children(open.and(self.fields.as_ref()).into_iter().flat_map(fields))
     }
+
+    /// The flow as it will arrive. Its button plays it.
+    fn phone(&self, cx: &App) -> Div {
+        let colors = cx.theme().colors;
+        let business = self.to.as_ref().map(ToWhom::business_name);
+        let phone = self.open.as_ref().map(|flow| {
+            let message = Content::Flow {
+                text: flow.text.clone(),
+                label: flow.label.clone(),
+                flow: flow.name.clone(),
+            };
+            // Another flow starts in the chat again.
+            let id = format!("phone-of-{}", flow.name);
+            phone(SharedString::from(id), business.unwrap_or_default())
+                .pictures(pictures_of(flow, &self.pictures, cx))
+                .flow(flow.clone())
+                .says([message])
+        });
+        div()
+            .flex_none()
+            .w(px(292.0))
+            .py(px(12.0))
+            .border_l_1()
+            .border_color(colors.line)
+            .bg(colors.band)
+            .overflow_hidden()
+            .children(phone)
+    }
 }
 
 /// The name of a flow with the list its answers go to, and its message in one line under them.
@@ -165,6 +195,16 @@ impl Render for SendFlow {
         if self.fields.is_none() {
             self.make_fields(window, cx);
         }
+        let colors = cx.theme().colors;
+        let from = self.to.as_ref().map(|to| {
+            let number = div().font_weight(FontWeight::SEMIBOLD);
+            div()
+                .flex()
+                .gap(px(4.0))
+                .text_color(colors.soft)
+                .child("From")
+                .child(number.child(to.chat.number.clone()))
+        });
         let (frame, cancel) = (self.frame.clone(), self.frame.clone());
         let list = div().flex().flex_col().flex_1().min_w_0();
         Dialog::new("Send a flow", &self.focus, move |_, cx| {
@@ -177,9 +217,10 @@ impl Render for SendFlow {
                 .flex_1()
                 .min_h_0()
                 .child(list.child(self.list(cx)).child(self.pages.clone()))
-                .child(self.middle(cx)),
+                .child(self.middle(cx))
+                .child(self.phone(cx)),
         )
-        .footer(div().flex_1())
+        .footer(div().flex_1().children(from))
         .footer(
             Button::new("flow-cancel", "Cancel")
                 .plain()
