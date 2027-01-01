@@ -6,6 +6,7 @@ mod before;
 mod calls;
 mod content;
 mod form;
+mod groups;
 mod messages;
 mod people;
 mod statuses;
@@ -17,6 +18,7 @@ use serde_json::Value;
 
 pub use before::{Before, OldChats, OldMessage};
 pub use calls::{CallCame, CallSaid, Spoken, spoken};
+pub use groups::{GROUP_FIELDS, GroupCame, GroupSaid};
 pub use messages::{Ad, MessageCame, Said};
 pub use people::{ContactCame, OffersSaid};
 pub use statuses::{Price, Status, Trouble};
