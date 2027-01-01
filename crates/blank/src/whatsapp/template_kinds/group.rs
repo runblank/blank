@@ -18,8 +18,8 @@ use gpui::{
 use crate::whatsapp::{
     Frame, Place, PlaceView, TemplateKey,
     parts::{
-        Menu, MenuChoice, MenuEvent, Notice, SidePanel, amount::count, ask, popup_frame,
-        popup_under,
+        Menu, MenuChoice, MenuEvent, Notice, SidePanel, amount::count, ask, popup_under,
+        popup_words,
     },
     write::send::run,
 };
@@ -132,12 +132,7 @@ impl TemplateGroup {
 
     fn question(&self, cx: &mut Context<Self>) -> Div {
         let delete = Button::new("delete-group", "Delete group").plain().full();
-        popup_frame(cx)
-            .w(px(252.0))
-            .pt(px(8.0))
-            .px(px(10.0))
-            .pb(px(10.0))
-            .line_height(px(19.0))
+        popup_words(cx)
             .child(
                 div()
                     .mb(px(9.0))

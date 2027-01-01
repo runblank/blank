@@ -9,12 +9,12 @@ use blank_protocol::{
 use blank_ui::{Button, icons, sizes::CONTROL_HEIGHT};
 use gpui::{
     App, ClickEvent, ClipboardItem, Context, Entity, IntoElement, MouseDownEvent, Pixels, Point,
-    Render, Subscription, Task, Window, div, prelude::*, px,
+    Render, Subscription, Task, Window, div, prelude::*,
 };
 
 use crate::whatsapp::{
     Frame,
-    parts::{Menu, MenuChoice, MenuEvent, ask, popup_frame, popup_under, pressed_at},
+    parts::{Menu, MenuChoice, MenuEvent, ask, popup_under, popup_words, pressed_at},
 };
 
 /// How long the button says that the address was copied.
@@ -139,13 +139,8 @@ impl CopyLink {
     /// What opens under the button when no number shows the catalog.
     fn none(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let words = "None of your numbers shows the catalog. You can turn it on in Set up.";
-        let words = popup_frame(cx)
+        let words = popup_words(cx)
             .id("no-catalog-link")
-            .w(px(252.0))
-            .pt(px(8.0))
-            .px(px(10.0))
-            .pb(px(10.0))
-            .line_height(px(19.0))
             .on_mouse_down_out(cx.listener(Self::pressed_outside))
             .child(words);
         popup_under(CONTROL_HEIGHT, words)
