@@ -25,7 +25,7 @@ pub const NAME: &str = "name";
 pub const PHOTO: &str = "photo";
 
 /// How high the field of the description is.
-const ABOUT_HEIGHT: f32 = 130.0;
+const ABOUT_HEIGHT: f32 = 128.0;
 
 /// The fields of a group.
 pub struct GroupFields {
