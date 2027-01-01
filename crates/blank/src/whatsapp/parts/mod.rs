@@ -3,6 +3,7 @@
 pub mod amount;
 pub mod ask;
 pub mod asked;
+pub mod card_chips;
 pub mod column;
 pub mod day_menu;
 pub mod dialog;
@@ -43,6 +44,7 @@ pub mod when;
 
 pub use ask::ask;
 pub use asked::{day_written, filter_asked, list_asked, query_asked, values_asked, values_offered};
+pub use card_chips::{CardChips, CardClick};
 pub use column::{ColumnWidth, TableColumn, TableOrder};
 pub use day_menu::{DayChosen, DayMenu};
 pub use dialog::{Close, Dialog};
