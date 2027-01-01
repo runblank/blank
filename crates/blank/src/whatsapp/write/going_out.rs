@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use blank_whatsapp::{Content, FileRef, Refusal, SendMessage, rules::files::Attached};
-use gpui::{AppContext, Context, Entity};
+use gpui::{AppContext, Context, Entity, Task};
 
 use super::{
     attached::{Attachment, Kind},
@@ -29,9 +29,13 @@ pub(super) struct GoingOut {
 }
 
 impl WriteBox {
-    /// Sends what stands in the box.
+    /// Sends what stands in the box, or what is being recorded.
     pub(super) fn send(&mut self, cx: &mut Context<Self>) {
         if !self.can_send(cx) {
+            return;
+        }
+        if self.recording.is_some() {
+            self.send_recording(cx);
             return;
         }
         let text = self.text(cx).trim().to_string();
@@ -53,6 +57,63 @@ impl WriteBox {
             text,
             beside,
         })
+    }
+
+    /// Ends the recording and writes it into a file that a message can take.
+    fn recorded(&mut self, cx: &mut Context<Self>) -> Option<Task<Option<Attachment>>> {
+        let recording = self.recording.take()?;
+        let recording = recording.read(cx);
+        let seconds = u32::try_from(recording.seconds().max(1)).unwrap_or(u32::MAX);
+        let saved = recording.save(cx);
+        Some(cx.background_spawn(async move {
+            let file = local_file(&saved.await.ok()?)?;
+            let kind = Kind::Voice(seconds);
+            Some(Attachment { kind, file })
+        }))
+    }
+
+    /// Ends the recording and sends it as a voice message.
+    fn send_recording(&mut self, cx: &mut Context<Self>) {
+        let Some(recorded) = self.recorded(cx) else {
+            return;
+        };
+        let beside = Beside {
+            answers: self.beside.answers.take(),
+            file: None,
+        };
+        let Some(mut going) = self.going_out(String::new(), beside) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let recorded = recorded.await;
+            this.update(cx, |this, cx| {
+                if recorded.is_none() {
+                    return this.take_back(going, vec![did_not_work()], cx);
+                }
+                going.beside.file = recorded;
+                this.hand_out(going, cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Ends the recording and leaves it in the box of its chat, to be sent from there later.
+    pub(super) fn keep_recording(&mut self, key: String, cx: &mut Context<Self>) {
+        let Some(recorded) = self.recorded(cx) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let recorded = recorded.await;
+            this.update(cx, |this, cx| {
+                let here = this.beside_of(&key);
+                here.file = here.file.take().or(recorded);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Sends a message, or hands its file over first.

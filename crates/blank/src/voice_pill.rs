@@ -26,10 +26,10 @@ const BAR_WIDTH: f32 = 2.0;
 
 /// The words an off microphone message shows on the Mac.
 #[cfg(target_os = "macos")]
-const SETTINGS_LABEL: &str = "Open System Settings";
+pub const SETTINGS_LABEL: &str = "Open System Settings";
 /// The words an off microphone message shows off the Mac.
 #[cfg(not(target_os = "macos"))]
-const SETTINGS_LABEL: &str = "Open Settings";
+pub const SETTINGS_LABEL: &str = "Open Settings";
 
 /// What the pill shows.
 #[derive(Clone, PartialEq)]

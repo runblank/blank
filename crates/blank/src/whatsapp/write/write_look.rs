@@ -14,11 +14,15 @@ use gpui::{
 use super::{
     attached::{Attachment, Kind, answers_row, file_row},
     choose_template::ChooseTemplate,
+    recording::{NoSound, Recording, recording_row},
     write_box::WriteBox,
 };
-use crate::whatsapp::{
-    Place,
-    parts::{Notice, NoticeSign, amount::count},
+use crate::{
+    voice_pill::SETTINGS_LABEL,
+    whatsapp::{
+        Place,
+        parts::{Notice, NoticeSign, amount::count},
+    },
 };
 
 impl WriteBox {
@@ -113,6 +117,9 @@ impl WriteBox {
             return Vec::new();
         };
         let off = cx.listener(|this, _, _, cx| this.remove_file(cx));
+        if let Kind::Voice(seconds) = file.kind {
+            return vec![recording_row(u64::from(seconds), false, off, cx).into_any_element()];
+        }
         let picture = self.uploads.read(cx).picture(&file.file);
         let mut rows = vec![file_row(file, picture, off, cx).into_any_element()];
         rows.extend(self.file_refused(cx).map(|refusal| {
@@ -125,6 +132,25 @@ impl WriteBox {
             over(Notice::new(refusal.why).button(another)).into_any_element()
         }));
         rows
+    }
+
+    fn start_recording(&mut self, cx: &mut Context<Self>) {
+        self.no_microphone = false;
+        self.refused.clear();
+        let recording = cx.new(Recording::start);
+        cx.observe(&recording, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&recording, |this, recording, NoSound(problem), cx| {
+            // What was heard before the microphone went away can still be sent.
+            if recording.read(cx).is_empty() {
+                this.recording = None;
+                this.no_microphone = true;
+                tracing::warn!(?problem, "the microphone is not available");
+            }
+            cx.notify();
+        })
+        .detach();
+        self.recording = Some(recording);
+        cx.notify();
     }
 
     /// A button with only an icon at the bottom of the box.
@@ -143,12 +169,15 @@ impl WriteBox {
                 menu.update(cx, |menu, cx| menu.toggle(offers, click, window, cx));
             },
         ));
+        let microphone = Self::tool("record", icons::MIC)
+            .on_click(cx.listener(|this, _, _, cx| this.start_recording(cx)));
         div()
             .flex()
             .items_center()
             .gap(px(6.0))
             .child(div().relative().child(smile).child(self.emoji.clone()))
             .child(div().relative().child(clip).child(self.menu.clone()))
+            .child(microphone)
     }
 
     /// The box while anything can be written.
@@ -165,6 +194,15 @@ impl WriteBox {
             None => "Write a message",
         };
         field.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
+        let recording = self.recording.as_ref().map(|recording| {
+            let seconds = recording.read(cx).seconds();
+            let delete = cx.listener(|this, _, _, cx| {
+                this.recording = None;
+                this.hold = true;
+                cx.notify();
+            });
+            recording_row(seconds, true, delete, cx)
+        });
         let answers = self.beside.answers.as_ref().map(|(_, quoted)| {
             let off = cx.listener(|this, _, _, cx| {
                 this.beside.answers = None;
@@ -172,10 +210,16 @@ impl WriteBox {
             });
             answers_row(quoted, off, cx)
         });
-        let words = takes_words.then(|| div().pt(px(10.0)).px(px(12.0)).pb(px(8.0)).child(field));
+        let words = (recording.is_none() && takes_words)
+            .then(|| div().pt(px(10.0)).px(px(12.0)).pb(px(8.0)).child(field));
         let refused = self.refused.iter();
         let refused = refused.map(|refusal| over(Notice::new(refusal.why.clone())));
         let refused: Vec<Div> = refused.collect();
+        let no_microphone = self.no_microphone.then(|| {
+            let settings = Button::new("microphone-settings", SETTINGS_LABEL)
+                .on_click(|_, _, _| blank_mic::open_privacy_page());
+            over(Notice::new("The microphone is off for Blank.").button(settings))
+        });
         let too_long = self.too_long(cx).map(|(letters, most)| {
             div()
                 .text_size(px(12.0))
@@ -195,12 +239,18 @@ impl WriteBox {
                     window.focus(&focus, cx);
                 }
             }));
-        let bottom = self.bottom(cx).child(self.tools(cx));
+        let bottom = self.bottom(cx);
+        let bottom = match &recording {
+            Some(_) => bottom,
+            None => bottom.child(self.tools(cx)),
+        };
         let file = self.file(cx);
         self.frame(cx)
             .children(answers)
             .children(file)
+            .children(recording)
             .children(refused)
+            .children(no_microphone)
             .children(words)
             .child(bottom.children(too_long).child(send))
     }

@@ -24,6 +24,7 @@ use super::{
     attached::Attachment,
     drafts::Drafts,
     plus_menu::{Offers, PlusMenu},
+    recording::Recording,
     upload::Uploads,
 };
 use crate::{
@@ -59,6 +60,7 @@ pub struct WriteBox {
     pub(super) beside: Beside,
     /// The same for the other chats.
     others: HashMap<String, Beside>,
+    pub(super) recording: Option<Entity<Recording>>,
     pub(super) uploads: Entity<Uploads>,
     pub(super) emoji: Entity<EmojiMenu>,
     pub(super) menu: Entity<PlusMenu>,
@@ -66,6 +68,8 @@ pub struct WriteBox {
     pub(super) waiting: Vec<super::going_out::GoingOut>,
     /// Why the last message didn't go out.
     pub(super) refused: Vec<Refusal>,
+    /// The microphone can't be used.
+    pub(super) no_microphone: bool,
     /// The field gets the keys with the next picture of the box.
     pub(super) hold: bool,
     pub(super) choosing: Option<Task<()>>,
@@ -90,11 +94,13 @@ impl WriteBox {
             words: None,
             beside: Beside::default(),
             others: HashMap::new(),
+            recording: None,
             uploads,
             emoji,
             menu,
             waiting: Vec::new(),
             refused: Vec::new(),
+            no_microphone: false,
             hold: false,
             choosing: None,
             typing_told: None,
@@ -127,10 +133,13 @@ impl WriteBox {
         } else {
             let beside = std::mem::take(&mut self.beside);
             if let Some(before) = before {
-                self.others.insert(before, beside);
+                self.others.insert(before.clone(), beside);
+                self.keep_recording(before, cx);
             }
             let kept = key.as_ref().and_then(|key| self.others.remove(key));
             self.beside = kept.unwrap_or_default();
+            self.recording = None;
+            self.no_microphone = false;
             self.refused.clear();
             self.choosing = None;
             self.typing_told = None;
@@ -300,6 +309,9 @@ impl WriteBox {
     }
 
     pub(super) fn can_send(&self, cx: &App) -> bool {
+        if let Some(recording) = &self.recording {
+            return !recording.read(cx).is_empty();
+        }
         self.too_long(cx).is_none() && !stops(&check(&self.content(cx)))
     }
 
