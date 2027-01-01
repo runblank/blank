@@ -644,6 +644,7 @@ async fn read(
         None => None,
     };
     let limit = asked.limit.unwrap_or(USUAL_ROWS).clamp(1, MOST_READ_ROWS);
+    let from_whatsapp = asked.sql.to_lowercase().contains("whatsapp");
     let outcome = match asked.tried {
         Some(number) => {
             let Some(kept) = person.tried().get(number) else {
@@ -685,6 +686,9 @@ async fn read(
             }
             if read.cut {
                 text.push_str("\n(A row was too long and was cut, so it is not whole JSON.)");
+            }
+            if from_whatsapp {
+                text = library::as_customers_words(&text);
             }
             Said::yes(text)
         }
