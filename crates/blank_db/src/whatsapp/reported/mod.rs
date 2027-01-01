@@ -3,11 +3,13 @@
 
 mod messages;
 mod people;
+mod statuses;
 
 use anyhow::Context;
 use sqlx::{AssertSqlSafe, PgConnection};
 
 pub use people::WhatsAppContact;
+pub use statuses::WhatsAppStatus;
 
 use super::came::chat_of;
 use super::kept::{save, select};
@@ -36,6 +38,8 @@ pub struct WhatsAppReport {
 pub enum WhatsAppReported {
     /// A message, with Meta's id of the file in it. What it answers is Meta's id too.
     Message(Box<WhatsAppMessage>, Option<String>),
+    /// How far a message of the business got.
+    Status(Box<WhatsAppStatus>),
     /// A reaction to a message, or none any more.
     Reaction {
         to: String,
@@ -61,6 +65,8 @@ pub enum WhatsAppTaken {
     Came(Box<WhatsAppMessage>),
     /// A message that had come in before, as it is kept.
     Again(Box<WhatsAppMessage>),
+    /// A message of the business got further, or Meta said what it counts as.
+    Moved(Box<WhatsAppMessage>),
     /// A message in the chat with this id was taken back, and this file of it isn't needed
     /// any more.
     TakenBack(String, Option<String>),
@@ -103,6 +109,7 @@ async fn take(conn: &mut PgConnection, report: &WhatsAppReport) -> anyhow::Resul
         WhatsAppReported::Message(message, file) => {
             messages::came(conn, report, message, file.as_deref()).await
         }
+        WhatsAppReported::Status(status) => statuses::came(conn, report, status).await,
         WhatsAppReported::Reaction {
             to,
             emoji,

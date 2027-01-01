@@ -43,7 +43,7 @@ fn moves(from: Option<&str>, to: &str) -> bool {
 }
 
 /// Takes in how far a message got at this moment, and gives whether it got further.
-fn move_on(message: &mut WhatsAppMessage, state: &str, at: i64) -> bool {
+pub(super) fn move_on(message: &mut WhatsAppMessage, state: &str, at: i64) -> bool {
     let before = message.state.as_deref();
     let moved = moves(before, state);
     // A read message was delivered, also when Meta tells that later.

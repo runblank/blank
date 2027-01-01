@@ -132,3 +132,14 @@ pub(super) async fn member(
         name: name.unwrap_or_default(),
     }))
 }
+
+/// How many people are in the group with this chat.
+pub(super) async fn members(conn: &mut PgConnection, chat: &str) -> anyhow::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM whatsapp.group_members WHERE group_id = $1 AND state = 'in'",
+    )
+    .bind(chat)
+    .fetch_one(conn)
+    .await
+    .context("count the members of a group")
+}

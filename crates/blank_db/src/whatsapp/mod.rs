@@ -50,7 +50,9 @@ pub use links::{WhatsAppLink, WhatsAppLinks};
 pub use messages::{WhatsAppLine, WhatsAppLines, WhatsAppMessage, WhatsAppPlace};
 pub use numbers::{WhatsAppAccount, WhatsAppNumber};
 pub use people::WhatsAppPerson;
-pub use reported::{WhatsAppContact, WhatsAppReport, WhatsAppReported, WhatsAppTaken};
+pub use reported::{
+    WhatsAppContact, WhatsAppReport, WhatsAppReported, WhatsAppStatus, WhatsAppTaken,
+};
 pub use selling::{WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppProduct};
 pub use standing::WhatsAppCounts;
 pub use template_days::WhatsAppTemplateAtMeta;
