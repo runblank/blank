@@ -5,5 +5,7 @@
 //! `Debug`, so that none of them is printed by accident.
 
 mod news;
+mod page;
 
 pub use news::{Part, WhatsAppNews};
+pub use page::{ListName, ListOf, Listed, MOST_ROWS, ValuesOf};

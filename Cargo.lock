@@ -880,6 +880,7 @@ name = "blank_protocol"
 version = "0.3.0-beta.1"
 dependencies = [
  "blank_core",
+ "blank_whatsapp",
  "serde",
  "serde_json",
 ]
