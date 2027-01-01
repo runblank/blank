@@ -5,15 +5,23 @@ use blank_protocol::{
     whatsapp::{Part, TemplateGroup as Group, TemplateOf, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{TextStyles, sizes::CORNER_CONTAINER};
+use blank_ui::{
+    Button, TextStyles, icons,
+    sizes::{CONTROL_HEIGHT, CORNER_CONTAINER},
+};
+use blank_whatsapp::DeleteTemplateGroup;
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, IntoElement, Render, Stateful, Task, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, MouseDownEvent, Render,
+    SharedString, Stateful, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use crate::whatsapp::{
     Frame, Place, PlaceView, TemplateKey,
-    parts::{SidePanel, amount::count, ask},
+    parts::{
+        Menu, MenuChoice, MenuEvent, Notice, SidePanel, amount::count, ask, popup_frame,
+        popup_under,
+    },
+    write::send::run,
 };
 
 /// The side panel of one group.
@@ -22,7 +30,14 @@ pub struct TemplateGroup {
     frame: Frame,
     /// The group of this name. The one before it shows until this one was read.
     found: Option<Group>,
+    /// The menu under the dots. It needs a window, so it is made when it is first drawn.
+    menu: Option<(Entity<Menu>, Subscription)>,
+    /// The question before the group is deleted is open.
+    asks: bool,
     reading: Option<Task<()>>,
+    deleting: Option<Task<()>>,
+    /// Why it wasn't deleted.
+    refused: Option<SharedString>,
 }
 
 impl TemplateGroup {
@@ -31,7 +46,11 @@ impl TemplateGroup {
             name,
             frame,
             found: None,
+            menu: None,
+            asks: false,
             reading: None,
+            deleting: None,
+            refused: None,
         };
         this.read(cx);
         this
@@ -48,6 +67,87 @@ impl TemplateGroup {
             cx.notify();
         };
         self.reading = ask::<call::WhatsAppTemplateGroups, _>(&frame, Nothing {}, cx, came);
+    }
+
+    fn delete(&mut self, cx: &mut Context<Self>) {
+        self.asks = false;
+        let Some(store) = self.frame.store() else {
+            return;
+        };
+        let asked = self.name.clone();
+        let with = DeleteTemplateGroup {
+            name: asked.clone(),
+        };
+        let run = run::<DeleteTemplateGroup>(store, &with, cx);
+        self.refused = None;
+        self.deleting = Some(cx.spawn(async move |this, cx| {
+            let refused = run.await.into_iter().next();
+            this.update(cx, |this, cx| {
+                this.deleting = None;
+                cx.notify();
+                // Another group may show by now.
+                if this.name == asked {
+                    match refused {
+                        None => this.frame.close_side(cx),
+                        Some(refusal) => this.refused = Some(refusal.why.into()),
+                    }
+                }
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Menu> {
+        let (menu, _) = self.menu.get_or_insert_with(|| {
+            let menu = cx.new(|cx| Menu::new(CONTROL_HEIGHT, window, cx));
+            let heard = cx.subscribe(&menu, |this, _, MenuEvent::Taken(_), cx| {
+                this.asks = true;
+                cx.notify();
+            });
+            (menu, heard)
+        });
+        menu.clone()
+    }
+
+    /// The dots with what opens under them: the menu, and then the question.
+    fn more(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let menu = self.menu(window, cx);
+        let toggle = menu.clone();
+        let dots = Button::new("group-more", "")
+            .quiet()
+            .icon_only(icons::ELLIPSIS)
+            .disabled(self.deleting.is_some())
+            .on_click(move |click, window, cx| {
+                let delete = MenuChoice::new("delete", "Delete group").dangerous();
+                toggle.update(cx, |menu, cx| {
+                    menu.toggle(vec![delete.into()], click, window, cx);
+                });
+            });
+        let question = self
+            .asks
+            .then(|| popup_under(CONTROL_HEIGHT, self.question(cx)));
+        div().relative().child(dots).child(menu).children(question)
+    }
+
+    fn question(&self, cx: &mut Context<Self>) -> Div {
+        let delete = Button::new("delete-group", "Delete group").plain().full();
+        popup_frame(cx)
+            .w(px(252.0))
+            .pt(px(8.0))
+            .px(px(10.0))
+            .pb(px(10.0))
+            .line_height(px(19.0))
+            .child(
+                div()
+                    .mb(px(9.0))
+                    .child("This deletes only the group. You keep the templates."),
+            )
+            .child(delete.on_click(cx.listener(|this, _, _, cx| this.delete(cx))))
+            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.asks = false;
+                cx.notify();
+            }))
     }
 
     /// The templates of the group, each with how many of it were delivered.
@@ -132,22 +232,35 @@ impl PlaceView for TemplateGroup {
         };
         if self.name != *name {
             self.name = name.clone();
+            self.refused = None;
+            self.asks = false;
             self.read(cx);
         }
         true
     }
 
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
-        if news.parts.contains(&Part::Templates) {
+        if news.parts.contains(&Part::Templates) && self.deleting.is_none() {
             self.read(cx);
         }
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        let menu = self.menu.as_ref().map(|(menu, _)| menu.clone());
+        if let Some(menu) = menu.filter(|menu| menu.read(cx).is_open()) {
+            menu.update(cx, |menu, cx| menu.close(cx));
+            return true;
+        }
+        std::mem::take(&mut self.asks)
     }
 }
 
 impl Render for TemplateGroup {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = self.frame.clone();
         let close = move |_: &mut Window, cx: &mut App| frame.close_side(cx);
+        let more = self.more(window, cx);
         let Some(group) = &self.found else {
             return SidePanel::new(self.name.clone(), close);
         };
@@ -155,11 +268,15 @@ impl Render for TemplateGroup {
         if !group.about.is_empty() {
             panel = panel.about(group.about.clone());
         }
+        if let Some(why) = &self.refused {
+            panel = panel.notice(Notice::new(why.clone()));
+        }
         let form = Place::TemplateGroupForm {
             group: Some(group.name.clone()),
         };
         panel
             .action(self.frame.opens("edit-group", "Edit", form).plain())
+            .action(more)
             .child(figures(group, cx))
             .child(self.templates(group, cx))
     }
