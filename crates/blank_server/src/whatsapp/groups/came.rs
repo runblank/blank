@@ -5,16 +5,13 @@ use std::sync::Arc;
 use blank_db::{
     Database, WhatsAppGroup, WhatsAppGroupReport, WhatsAppGroupSaid as Said, WhatsAppMember,
 };
-use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
     events::{GroupCame, GroupSaid, Trouble, Who},
     refusals::groups::of_meta,
 };
 
-use crate::{
-    shared::Shared,
-    whatsapp::{news, send::name_in_lists},
-};
+use super::told;
+use crate::{shared::Shared, whatsapp::send::name_in_lists};
 
 /// Takes in one thing Meta told about a group on this number. Gives false when Blank doesn't
 /// know the group yet.
@@ -31,12 +28,11 @@ pub(in crate::whatsapp) async fn came(
         at: came.at,
         what: said(db, came.said).await?,
     };
-    let told = db.whatsapp_group_told(report).await?;
-    if let Some(told) = told.as_ref().filter(|told| told.changed) {
-        let parts = [Part::Groups, Part::Chats, Part::Messages];
-        news::changed(shared, &parts, Some(&told.group.id));
+    let now = db.whatsapp_group_told(report).await?;
+    if let Some(now) = now.as_ref().filter(|now| now.changed) {
+        told(shared, &now.group.id);
     }
-    Ok(told.is_some())
+    Ok(now.is_some())
 }
 
 /// The same as the workspace takes it in.
