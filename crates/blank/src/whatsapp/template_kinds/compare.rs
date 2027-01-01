@@ -163,11 +163,11 @@ impl CompareTemplates {
             let done = asked.await.ok();
             this.update(cx, |this, cx| {
                 match done {
-                    Some(done) if done.gave.is_some() => {
-                        let gave = done.gave.map(|gave| [gave.first, gave.second]);
-                        this.figures = gave;
+                    // The figures can come with the reason why Meta didn't compare them.
+                    Some(done) if done.gave.is_some() || stops(&done.refused) => {
+                        this.figures = done.gave.map(|gave| [gave.first, gave.second]);
+                        this.refused = done.refused;
                     }
-                    Some(done) if stops(&done.refused) => this.refused = done.refused,
                     _ => this.refused = vec![did_not_work()],
                 }
                 cx.notify();
