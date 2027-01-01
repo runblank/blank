@@ -5,7 +5,9 @@ use blank_theme::ActiveTheme;
 use gpui::{AnyElement, App, Div, FontWeight, div, prelude::*};
 
 use super::list::FlowList;
-use crate::whatsapp::parts::{ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count};
+use crate::whatsapp::parts::{
+    ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count, found,
+};
 
 /// The column the list is in the order of at first, the newest first.
 pub(super) const EDITED: &str = "edited_at";
@@ -67,10 +69,12 @@ impl FlowList {
         let quiet = |words: String| div().text_color(soft).child(words);
         // A flow that never went out has no numbers yet.
         let number = |words: String| if line.sent > 0 { words } else { String::new() };
-        let name = div()
-            .truncate()
-            .font_weight(FontWeight(550.0))
-            .child(line.name.clone());
+        let search = self.find.read(cx).words(cx);
+        let name = div().truncate().font_weight(FontWeight(550.0)).child(found(
+            line.name.clone(),
+            search,
+            cx,
+        ));
         let saved_in = line.answers_go_to.as_deref().unwrap_or(ONLY_IN_CHAT);
         let saved_in = div().truncate().child(saved_in.to_string());
         let sent = words(number(count(line.sent)));

@@ -3,9 +3,11 @@
 pub mod flow_form;
 mod list;
 pub mod panel;
+mod reading;
 mod rows;
 pub mod send_flow;
 
+use blank_protocol::whatsapp::{Part, WhatsAppNews};
 use blank_ui::icons;
 use gpui::{AnyElement, App, Context, Entity, FocusHandle, Focusable, Render, Window, prelude::*};
 
@@ -30,7 +32,7 @@ impl FlowsView {
             return list.clone();
         }
         let frame = self.frame.clone();
-        let list = cx.new(|cx| FlowList::new(frame, cx));
+        let list = cx.new(|cx| FlowList::new(frame, window, cx));
         // The keys go through the rows from the start.
         window.focus(&list.focus_handle(cx), cx);
         self.list = Some(list.clone());
@@ -43,6 +45,14 @@ impl PlaceView for FlowsView {
         let form = Place::FlowForm { flow: None };
         let create = self.frame.opens("create-flow", "Create flow", form);
         vec![create.icon(icons::PLUS).into_any_element()]
+    }
+
+    fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        if news.parts.contains(&Part::Flows)
+            && let Some(list) = &self.list
+        {
+            list.update(cx, |list, cx| list.read(false, cx));
+        }
     }
 
     fn keyboard(&self, cx: &App) -> Option<FocusHandle> {

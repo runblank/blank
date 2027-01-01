@@ -1,32 +1,45 @@
 //! The list of flows: what it holds, and what a click or a key does in it.
 
-use blank_core::{ListQuery, SortBy};
-use blank_protocol::{
-    call,
-    whatsapp::{FlowLine, ListOf, Listed, MOST_ROWS},
-};
+use blank_protocol::whatsapp::{FlowLine, Listed};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window, prelude::*,
+    App, Context, Div, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 
 use super::rows::{EDITED, columns};
 use crate::whatsapp::{
     Frame, Place,
-    parts::{Table, TableEvent, ask},
+    parts::{
+        FindEvent, FindField, Pages, PagesEvent, Table, TableEvent, amount::count, list_bar,
+        list_count,
+    },
 };
 
-/// The list.
+/// How wide the search field is.
+const FIND_WIDTH: f32 = 252.0;
+
+/// The list with its search field and pages.
 pub(super) struct FlowList {
-    frame: Frame,
-    table: Entity<Table>,
-    /// The flows shown.
+    pub(super) frame: Frame,
+    pub(super) find: Entity<FindField>,
+    pub(super) pages: Entity<Pages>,
+    pub(super) table: Entity<Table>,
+    /// The flows of the page shown.
     pub(super) rows: Vec<FlowLine>,
-    reading: Option<Task<()>>,
-    _heard: Subscription,
+    /// How many the search leaves. Missing until the first page was read.
+    total: Option<u64>,
+    /// The next page was reached with the keys: whether its first row is marked, or its last.
+    pub(super) toward: Option<bool>,
+    /// The page that is being read is shown from its top.
+    pub(super) from_top: bool,
+    pub(super) reading: Option<Task<()>>,
+    _heard: [Subscription; 3],
 }
 
 impl FlowList {
-    pub(super) fn new(frame: Frame, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(frame: Frame, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let find = cx.new(|cx| FindField::new("Search flows", window, cx).width(FIND_WIDTH));
+        let pages = cx.new(|cx| Pages::new(window, cx));
         let list = cx.weak_entity();
         let table = cx.new(|cx| {
             let cells = move |row: usize, _: &mut Window, cx: &mut App| {
@@ -36,27 +49,45 @@ impl FlowList {
             };
             Table::new(columns(), cells, cx).ordered_by(EDITED, true)
         });
-        let heard = cx.subscribe(&table, |this, _, event, cx| this.asked(event, cx));
+        let heard = [
+            cx.subscribe(&find, |this, _, event, cx| {
+                if *event == FindEvent::Changed {
+                    this.search(cx);
+                }
+            }),
+            cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.read(true, cx)),
+            cx.subscribe(&table, |this, _, event, cx| this.asked(event, cx)),
+        ];
         let mut this = Self {
             frame,
+            find,
+            pages,
             table,
             rows: Vec::new(),
+            total: None,
+            toward: None,
+            from_top: false,
             reading: None,
             _heard: heard,
         };
-        this.read(cx);
+        this.read(true, cx);
         this
     }
 
     /// What the table asks for.
     fn asked(&mut self, event: &TableEvent, cx: &mut Context<Self>) {
         match event {
-            TableEvent::Ordered(_) => self.read(cx),
+            TableEvent::Ordered(_) => self.search(cx),
             TableEvent::Picked(row) => self.open_row(*row, cx),
-            TableEvent::PastEnd(_)
-            | TableEvent::Unmarked
-            | TableEvent::Ticked(_)
-            | TableEvent::AllTicked => {}
+            TableEvent::PastEnd(down) => {
+                let before = self.pages.read(cx).offset();
+                let down = *down;
+                self.pages.update(cx, |pages, cx| pages.turn(down, cx));
+                if self.pages.read(cx).offset() != before {
+                    self.toward = Some(down);
+                }
+            }
+            TableEvent::Unmarked | TableEvent::Ticked(_) | TableEvent::AllTicked => {}
         }
     }
 
@@ -68,36 +99,47 @@ impl FlowList {
         }
     }
 
-    /// Reads the flows in the order of the table.
-    fn read(&mut self, cx: &mut Context<Self>) {
-        let order = self.table.read(cx).order();
-        let sort = order.map(|order| SortBy {
-            column: order.key.to_string(),
-            descending: order.falls,
-        });
-        let asked = ListOf {
-            find: ListQuery {
-                sort,
-                ..ListQuery::default()
-            },
-            count: MOST_ROWS,
-            ..ListOf::default()
+    /// Takes the page that was read.
+    pub(super) fn came(&mut self, page: Listed<FlowLine>, cx: &mut Context<Self>) {
+        let Listed {
+            rows, total, all, ..
+        } = page;
+        let pages = &self.pages;
+        if pages.update(cx, |pages, cx| pages.set_total(total, cx)) {
+            return self.read(true, cx);
+        }
+        self.rows = rows;
+        self.total = Some(total);
+        let (rows, from_top) = (self.rows.len(), std::mem::take(&mut self.from_top));
+        let empty = match all {
+            0 => "No flows yet.",
+            _ => "Nothing found.",
         };
-        let frame = self.frame.clone();
-        self.reading = ask::<call::WhatsAppFlows, _>(&frame, asked, cx, |this, page, cx| {
-            this.came(page, cx);
+        self.table.update(cx, |table, cx| {
+            table.say_when_empty(empty);
+            table.set_rows(rows, None, from_top, cx);
         });
+        if let Some(down) = self.toward.take()
+            && let Some(last) = rows.checked_sub(1)
+        {
+            let row = if down { 0 } else { last };
+            self.table.update(cx, |table, cx| table.mark(Some(row), cx));
+            self.open_row(row, cx);
+        }
+        cx.notify();
     }
 
-    /// Takes the flows that were read.
-    fn came(&mut self, page: Listed<FlowLine>, cx: &mut Context<Self>) {
-        self.rows = page.rows;
-        let rows = self.rows.len();
-        self.table.update(cx, |table, cx| {
-            table.say_when_empty("No flows yet.");
-            table.set_rows(rows, None, true, cx);
+    /// The line over the list: the search field and how many there are.
+    fn bar(&self, cx: &Context<Self>) -> Div {
+        // The line with the pages says it too.
+        let shown = self.pages.read(cx).is_shown();
+        let words = self.total.filter(|_| !shown).map(|total| match total {
+            1 => "1 flow".to_string(),
+            total => format!("{} flows", count(total)),
         });
-        cx.notify();
+        list_bar()
+            .child(self.find.clone())
+            .children(words.map(|words| list_count(words, cx)))
     }
 }
 
@@ -108,7 +150,15 @@ impl Focusable for FlowList {
 }
 
 impl Render for FlowList {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        self.table.clone()
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .min_h(px(0.0))
+            .child(self.bar(cx))
+            .child(self.table.clone())
+            .child(self.pages.clone())
     }
 }
