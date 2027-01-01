@@ -14,7 +14,7 @@ use crate::{
     shared::unix_secs,
     whatsapp::{
         functions::{Answer, Came, Step, Work, broke, nothing_stops},
-        links,
+        links, may,
         meta::{Meta, MetaError},
         news,
         reading::ahead,
@@ -84,6 +84,18 @@ pub(in crate::whatsapp) async fn set_username(
     }
 
     let _alone = work.shared.whatsapp.alone.lock().await;
+    let new = wanted.clone();
+    let keep = move |row: &mut WhatsAppNumber| {
+        row.username.clone_from(&new);
+        if new.is_some() {
+            counts(row, unix_secs() as i64);
+        }
+    };
+    may::change(&work.db, &[&number.name], keep).await?;
+    if let Some(other) = &other {
+        let keep = |row: &mut WhatsAppNumber| row.username = None;
+        may::change(&work.db, &[&other.name], keep).await?;
+    }
     let (meta, id) = at_meta(work, &number).map_err(|no| vec![no.refusal()])?;
     let row = match &wanted {
         Some(name) => take(work, &meta, id, &number, name, with.move_here).await?,
