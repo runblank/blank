@@ -1,6 +1,8 @@
 //! How WhatsApp stands for one person: the numbers, the counts, who is calling, and what has
 //! to be known or fixed.
 
+use std::sync::Arc;
+
 use blank_db::{
     Database, WhatsAppAccount, WhatsAppBy, WhatsAppCall, WhatsAppCalls, WhatsAppCounts,
     WhatsAppFind, WhatsAppNumber, WhatsAppWith,
@@ -18,7 +20,7 @@ use crate::{
 };
 
 pub(in crate::whatsapp) async fn standing(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     db: &Database,
 ) -> Result<Standing, Failure> {
     let by = WhatsAppBy::Person;
@@ -47,7 +49,11 @@ pub(in crate::whatsapp) async fn standing(
     if let Some(account) = &account {
         of_account(account, &mut problems);
         let (clock, now) = (Clock::of(Some(db.time_zone())), unix_secs() as i64);
-        problems.extend(paying::problems(account, &clock, now));
+        let unpaid = paying::problems(account, &clock, now);
+        if !unpaid.is_empty() {
+            paying::watch(shared);
+        }
+        problems.extend(unpaid);
         if account.verified_at.is_none() {
             problems.push(Problem::NotVerified);
         }
