@@ -464,7 +464,7 @@ impl ChatView {
         let (now, asked) = (message.order.clone()?, order_in(&message.content)?);
         let id = message.id.clone();
         let (menu, _) = self.orders.entry(id.clone()).or_insert_with(|| {
-            let menu = OrderMenu::new(&asked.order, now.clone());
+            let menu = OrderMenu::new(&asked.order, asked.total.clone(), now.clone());
             let menu = cx.new(|_| menu);
             let heard = cx.subscribe(&menu, move |_, _, event, cx| {
                 cx.emit(ChatEvent::Order(id.clone(), *event));

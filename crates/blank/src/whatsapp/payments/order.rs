@@ -8,6 +8,9 @@ use blank_whatsapp::{Content, OrderState, Payment, SentSpecial};
 
 use crate::whatsapp::parts::{MenuChoice, MenuLine, StateTone, When};
 
+/// The key of the line in the menu that gives the money back.
+pub const REFUND: &str = "refund";
+
 /// The order that a message asks to be paid, when it is such a message.
 pub fn order_in(content: &Content) -> Option<&Payment> {
     match content {
@@ -150,13 +153,21 @@ impl OrderNow {
     /// Everything that can be done with the order.
     pub fn menu(&self) -> Vec<MenuLine> {
         let steps = self.steps();
-        if steps.is_empty() {
-            let nothing = MenuChoice::new("nothing", "Nothing more to do");
-            return vec![MenuLine::from(nothing.disabled(true))];
+        let mut lines = Vec::new();
+        if !steps.is_empty() {
+            lines.push(MenuLine::Heading("Update the order".into()));
+            lines.extend(steps.into_iter().map(MenuLine::from));
         }
-        let heading = MenuLine::Heading("Update the order".into());
-        let steps = steps.into_iter().map(MenuLine::from);
-        [heading].into_iter().chain(steps).collect()
+        if self.was_paid() {
+            if !lines.is_empty() {
+                lines.push(MenuLine::Separator);
+            }
+            lines.push(MenuLine::from(MenuChoice::new(REFUND, "Refund")));
+        } else if lines.is_empty() {
+            let nothing = MenuChoice::new("nothing", "Nothing more to do");
+            lines.push(MenuLine::from(nothing.disabled(true)));
+        }
+        lines
     }
 }
 

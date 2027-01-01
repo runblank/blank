@@ -1,14 +1,17 @@
-//! The button at an order in a chat: what can be done with the order.
+//! The button at an order in a chat: what can be done with the order, and giving money back.
 
 use blank_ui::{Button, icons};
-use blank_whatsapp::OrderState;
+use blank_whatsapp::{Money, OrderState};
 use gpui::{
-    ClickEvent, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription,
-    Window, div, prelude::*,
+    ClickEvent, Context, Entity, EventEmitter, Focusable, IntoElement, Pixels, Point, Render,
+    SharedString, Subscription, Window, div, prelude::*,
 };
 
-use super::order::OrderNow;
-use crate::whatsapp::parts::{Menu, MenuEvent};
+use super::{
+    order::{OrderNow, REFUND},
+    refund::{RefundAsked, RefundEvent},
+};
+use crate::whatsapp::parts::{Menu, MenuEvent, popup_under, pressed_at};
 
 /// The height of the button.
 const BUTTON: f32 = 28.0;
@@ -18,24 +21,33 @@ const BUTTON: f32 = 28.0;
 pub enum OrderEvent {
     /// Tell the customer that the order is this far.
     Update(OrderState),
+    /// Give this much back, in the whole unit of the currency.
+    Refund(f64),
 }
 
 /// The button of one order.
 pub struct OrderMenu {
     /// What the button is called for somebody who can't see it.
     name: SharedString,
+    paid: Money,
     now: OrderNow,
     menu: Option<(Entity<Menu>, Subscription)>,
+    refund: Option<(Entity<RefundAsked>, Subscription)>,
+    /// Where the press was that closed the question about the refund.
+    closed_by: Option<Point<Pixels>>,
 }
 
 impl EventEmitter<OrderEvent> for OrderMenu {}
 
 impl OrderMenu {
-    pub fn new(order: &str, now: OrderNow) -> Self {
+    pub fn new(order: &str, paid: Money, now: OrderNow) -> Self {
         Self {
             name: format!("Order {order}").into(),
+            paid,
             now,
             menu: None,
+            refund: None,
+            closed_by: None,
         }
     }
 
@@ -49,6 +61,9 @@ impl OrderMenu {
     /// Closes what is open here. Returns whether there was anything.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
         cx.notify();
+        if self.refund.take().is_some() {
+            return true;
+        }
         let menu = self.menu.as_ref().map(|(menu, _)| menu);
         let menu = menu.filter(|menu| menu.read(cx).is_open()).cloned();
         menu.map(|menu| menu.update(cx, |menu, cx| menu.close(cx)))
@@ -56,19 +71,49 @@ impl OrderMenu {
     }
 
     fn press(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let closed = self.closed_by.take();
+        if closed.is_some_and(|place| pressed_at(click) == Some(place)) {
+            return;
+        }
         let (menu, _) = self.menu.get_or_insert_with(|| {
             let menu = cx.new(|cx| Menu::new(BUTTON, window, cx));
-            let taken = cx.subscribe(&menu, |_, _, event, cx| {
+            let taken = cx.subscribe_in(&menu, window, |this, _, event, window, cx| {
                 let MenuEvent::Taken(key) = event;
-                let mut states = OrderState::ALL.into_iter();
-                if let Some(state) = states.find(|state| state.name() == key.as_ref()) {
-                    cx.emit(OrderEvent::Update(state));
-                }
+                this.take(key, window, cx);
             });
             (menu, taken)
         });
         let (menu, lines) = (menu.clone(), self.now.menu());
         menu.update(cx, |menu, cx| menu.toggle(lines, click, window, cx));
+        cx.notify();
+    }
+
+    fn take(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if key == REFUND {
+            self.ask_refund(window, cx);
+            return;
+        }
+        let mut states = OrderState::ALL.into_iter();
+        if let Some(state) = states.find(|state| state.name() == key) {
+            cx.emit(OrderEvent::Update(state));
+        }
+    }
+
+    fn ask_refund(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paid = self.paid.clone();
+        let asked = cx.new(|cx| RefundAsked::new(paid, window, cx));
+        window.focus(&asked.focus_handle(cx), cx);
+        let heard = cx.subscribe(&asked, |this, _, event, cx| {
+            this.refund = None;
+            match event {
+                RefundEvent::Refund(amount) => {
+                    cx.emit(OrderEvent::Refund(*amount));
+                }
+                RefundEvent::Left(place) => this.closed_by = Some(*place),
+            }
+            cx.notify();
+        });
+        self.refund = Some((asked, heard));
         cx.notify();
     }
 }
@@ -80,6 +125,11 @@ impl Render for OrderMenu {
             .icon_only(icons::ELLIPSIS)
             .on_click(cx.listener(Self::press));
         let menu = self.menu.as_ref().map(|(menu, _)| menu.clone());
-        div().relative().child(button).children(menu)
+        let refund = self.refund.as_ref().map(|(asked, _)| asked.clone());
+        div()
+            .relative()
+            .child(button)
+            .children(menu)
+            .children(refund.map(|refund| popup_under(BUTTON, refund)))
     }
 }

@@ -13,7 +13,7 @@ use blank_protocol::{
 };
 use blank_ui::{Toast, ToastHolder, ToastTone};
 use blank_whatsapp::{
-    ChangePerson, FileRef, Function, MarkAction, MarkMessage, PersonAction, SendAgain,
+    ChangePerson, FileRef, Function, MarkAction, MarkMessage, PersonAction, Refund, SendAgain,
 };
 use gpui::{
     App, Context, Entity, EventEmitter, IntoElement, Pixels, Render, SharedString, Subscription,
@@ -793,11 +793,22 @@ impl OpenChat {
         let (Some((order, now)), Some(chat)) = (self.order_of(id, cx), &self.chat) else {
             return;
         };
-        let OrderEvent::Update(state) = event;
-        let (frame, chat, number) = (self.frame.clone(), chat.id.clone(), order.clone());
-        let dialog = cx.new(|cx| UpdateOrder::in_chat(chat, number, now, state, frame, cx));
-        let place = whatsapp::Place::UpdateOrder { order };
-        self.frame.open_dialog(place, dialog, cx);
+        match event {
+            OrderEvent::Update(state) => {
+                let (frame, chat, number) = (self.frame.clone(), chat.id.clone(), order.clone());
+                let dialog = cx.new(|cx| UpdateOrder::in_chat(chat, number, now, state, frame, cx));
+                let place = whatsapp::Place::UpdateOrder { order };
+                self.frame.open_dialog(place, dialog, cx);
+            }
+            OrderEvent::Refund(amount) => {
+                let refund = Refund {
+                    order,
+                    amount: Some(amount),
+                    speed: None,
+                };
+                self.run::<Refund>(&refund, cx);
+            }
+        }
     }
 
     /// Hands the message to the box for writing, to answer it.

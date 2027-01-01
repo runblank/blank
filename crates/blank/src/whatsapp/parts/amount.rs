@@ -1,5 +1,7 @@
 //! Amounts of money, counts and file sizes in the words of the WhatsApp screens.
 
+use blank_whatsapp::Money;
+
 /// How one currency is written: its code, its sign, how many digits follow the point, and what
 /// its money is called.
 struct Currency {
@@ -95,6 +97,18 @@ pub fn sign(code: &str) -> String {
 /// What the money of a currency is called in a sentence, such as `US dollars`, or else its code.
 pub fn currency_name(code: &str) -> String {
     known(code).map_or_else(|| code.to_ascii_uppercase(), |known| known.name.to_string())
+}
+
+/// An amount as it stands in a field, behind the sign of its currency: `18,400`.
+pub fn in_field(amount: &Money) -> String {
+    let written = money(amount.amount, &amount.currency);
+    let start = sign(&amount.currency);
+    written.replacen(&start, "", 1).trim().to_string()
+}
+
+/// An amount in the whole unit of its currency, as the functions take it: 18400.5 rupees.
+pub fn units(amount: &Money) -> f64 {
+    amount.plain().parse().unwrap_or_default()
 }
 
 fn known(code: &str) -> Option<&'static Currency> {
