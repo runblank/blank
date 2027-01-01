@@ -1,6 +1,6 @@
 //! What the screens of WhatsApp show, read from its tables as the person who asks.
 
-use blank_db::{WhatsAppFind, WhatsAppPart};
+use blank_db::{Database, WhatsAppFind, WhatsAppPart};
 use blank_protocol::{
     Failure, code,
     whatsapp::{ListOf, Listed},
@@ -9,6 +9,7 @@ use blank_whatsapp::FileRef;
 
 pub(super) mod calls;
 pub(super) mod numbers;
+pub(super) mod selling;
 pub(super) mod standing;
 
 pub(super) fn failed(error: anyhow::Error) -> Failure {
@@ -47,4 +48,17 @@ fn file_at(path: &str) -> FileRef {
         name: path.rsplit('/').next().unwrap_or_default().to_string(),
         ..FileRef::default()
     }
+}
+
+/// The owner's list with this name or id, as its id and its name.
+async fn list_called(db: &Database, called: &str) -> Result<(String, String), Failure> {
+    let lists = db.lists().await.map_err(failed)?;
+    let list = lists
+        .into_iter()
+        .find(|list| list.name == called || list.id == called);
+    // A list that the person doesn't see is still named as it was written down.
+    Ok(match list {
+        Some(list) => (list.id, list.name),
+        None => (called.to_string(), called.to_string()),
+    })
 }
