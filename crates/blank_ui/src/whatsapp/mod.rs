@@ -15,6 +15,7 @@ mod place;
 mod said;
 mod samples;
 mod sheet;
+mod shop;
 mod template;
 mod touched;
 mod zoom;

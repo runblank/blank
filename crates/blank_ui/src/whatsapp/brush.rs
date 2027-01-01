@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use blank_whatsapp::FileRef;
+use blank_whatsapp::{FileRef, Product};
 use gpui::{
     App, Div, Entity, ImageSource, ObjectFit, SharedString, Stateful, Svg, Window, div, img,
     prelude::*,
@@ -16,6 +16,8 @@ pub(super) type Pictures = Rc<dyn Fn(&FileRef) -> Option<ImageSource>>;
 /// phone asks it for the words.
 #[derive(Clone, Copy)]
 pub struct Words {
+    /// An amount in the smallest unit of the currency with this code: `₹18,400`.
+    pub money: fn(i64, &str) -> String,
     /// The day of a moment in seconds since 1970: `January 5, 2027`.
     pub date: fn(i64) -> String,
     /// The time of that moment: `11:30 am`.
@@ -32,6 +34,8 @@ pub(super) struct Brush {
     pub(super) business: SharedString,
     pub(super) words: Option<Words>,
     pub(super) pictures: Option<Pictures>,
+    /// What a person sees who opens the catalog.
+    pub(super) catalog: Rc<[Product]>,
     pub(super) touched: Entity<Touched>,
     /// Which message of the chat is drawn, counted from the top.
     pub(super) message: usize,

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
-use blank_whatsapp::FileRef;
+use blank_whatsapp::{FileRef, Product};
 use gpui::{
     App, BoxShadow, Div, ElementId, FontWeight, Hsla, ImageSource, IntoElement, RenderOnce,
     SharedString, Stateful, Svg, Window, container_query, div, prelude::*, px, svg,
@@ -39,6 +39,7 @@ pub struct Phone {
     said: Vec<Said>,
     words: Option<Words>,
     pictures: Option<Pictures>,
+    catalog: Rc<[Product]>,
 }
 
 impl Phone {
@@ -55,6 +56,7 @@ impl Phone {
             said: Vec::new(),
             words: None,
             pictures: None,
+            catalog: Rc::new([]),
         }
     }
 
@@ -76,6 +78,12 @@ impl Phone {
         pictures: impl Fn(&FileRef) -> Option<ImageSource> + 'static,
     ) -> Self {
         self.pictures = Some(Rc::new(pictures));
+        self
+    }
+
+    /// The first products of the catalog, for a message that opens it.
+    pub fn catalog(mut self, products: impl Into<Rc<[Product]>>) -> Self {
+        self.catalog = products.into();
         self
     }
 
@@ -212,6 +220,7 @@ impl RenderOnce for Phone {
                 business: self.name.clone(),
                 words: self.words,
                 pictures: self.pictures.clone(),
+                catalog: self.catalog.clone(),
                 touched: touched.clone(),
                 message: 0,
             };

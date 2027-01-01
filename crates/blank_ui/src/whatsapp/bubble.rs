@@ -25,6 +25,8 @@ pub(super) struct Bubble {
     card: bool,
     /// Without the time under its words.
     timeless: bool,
+    /// How much lower than others it stands.
+    lower: f32,
     /// The last part is a title, so the words stand close under it.
     titled: bool,
     parts: Vec<AnyElement>,
@@ -38,6 +40,7 @@ impl Bubble {
             wide: false,
             card: false,
             timeless: false,
+            lower: 0.0,
             titled: false,
             parts: Vec::new(),
             buttons: Vec::new(),
@@ -60,6 +63,12 @@ impl Bubble {
     /// Leaves out the time.
     pub(super) fn timeless(mut self) -> Self {
         self.timeless = true;
+        self
+    }
+
+    /// Stands `lower` than others, as a message does that starts with a box of its own.
+    pub(super) fn lower(mut self, lower: f32) -> Self {
+        self.lower = lower;
         self
     }
 
@@ -131,6 +140,7 @@ impl Bubble {
             .flex_none()
             .flex()
             .flex_col()
+            .mt(zoom.px(self.lower))
             .map(|bubble| match (self.card, self.wide) {
                 (true, _) => bubble.w(zoom.px(CARD)),
                 (false, true) => bubble.ml(zoom.px(6.0)).w(zoom.px(WIDE)),

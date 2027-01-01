@@ -6,7 +6,10 @@ use blank_ui::whatsapp::{Phone, Said, Words, first_letters, with_samples};
 use blank_whatsapp::{FileRef, SentSpecial, Template};
 use gpui::{App, ElementId, ImageSource, SharedString};
 
-use super::when::{When, day_begins};
+use super::{
+    amount::money,
+    when::{When, day_begins},
+};
 
 /// Gives the picture behind a file, when it is there.
 pub type Pictures = Rc<dyn Fn(&FileRef, &App) -> Option<ImageSource>>;
@@ -17,6 +20,7 @@ pub fn phone(id: impl Into<ElementId>, business: impl Into<SharedString>) -> Pho
     let business = business.into();
     let letters = first_letters(&business);
     Phone::new(id, business, letters).words(Words {
+        money,
         date: |at| When::at(at).full_date(),
         time: |at| When::at(at).time(),
         days_until: |at| {

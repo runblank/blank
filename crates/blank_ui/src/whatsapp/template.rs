@@ -11,6 +11,7 @@ use super::{
     phone::icon,
     said::top,
     sheet::Sheet,
+    shop::{catalog, catalog_sheet},
 };
 use crate::icons;
 
@@ -56,6 +57,9 @@ pub(super) fn template(sent: &SentTemplate, brush: &Brush, cx: &mut App) -> Vec<
                 .footer(&sent.footer)
                 .button(brush.opens(0, details));
             vec![bubble.draw()]
+        }
+        Some(SentSpecial::Catalog { product }) => {
+            vec![catalog(product.as_ref(), &sent.body, &sent.footer, brush)]
         }
         _ => plain(sent, brush, cx),
     }
@@ -110,6 +114,7 @@ fn asks_to_call(sent: &SentTemplate) -> bool {
 pub(super) fn template_sheet(sent: &SentTemplate, brush: &Brush) -> Option<AnyElement> {
     Some(match &sent.special {
         Some(SentSpecial::Booking(booking)) => booking_sheet(booking, &sent.header, brush),
+        Some(SentSpecial::Catalog { .. }) => catalog_sheet(brush),
         None if asks_to_call(sent) => permission_sheet(brush),
         None => sent
             .buttons
