@@ -1,6 +1,7 @@
 //! The parts that many WhatsApp screens share. Each is made once, here.
 
 pub mod amount;
+pub mod column;
 pub mod filter;
 pub mod filter_chip;
 pub mod filter_menu;
@@ -18,6 +19,7 @@ pub mod state_mark;
 pub mod tick;
 pub mod when;
 
+pub use column::{ColumnWidth, TableColumn, TableOrder};
 pub use filter::{DaySpan, Filter, FilterValue, Picked, SpanChoice};
 pub use filter_row::{FilterEvent, FilterRow};
 pub use find_field::{FindEvent, FindField, FindKey, find_box};
