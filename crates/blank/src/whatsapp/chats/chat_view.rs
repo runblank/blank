@@ -1,6 +1,6 @@
 //! The chat at the right: who it is with, its messages, and what stands at the bottom.
 
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 
 use blank_ui::Button;
 use blank_whatsapp::{Contact, Content, FileRef};
@@ -78,6 +78,8 @@ pub struct ChatView {
     list: ListState,
     /// The messages have been read.
     read: bool,
+    /// The voice messages whose words show.
+    told: HashSet<SharedString>,
     /// Older messages are on their way.
     asked_older: bool,
     /// Messages can be answered and reacted to now.
@@ -109,6 +111,7 @@ impl ChatView {
             messages: Loaded::default(),
             list: ListState::new(0, ListAlignment::Bottom, px(OVERDRAW)),
             read: false,
+            told: HashSet::new(),
             asked_older: false,
             free: false,
             bottom: Bottom::Nothing,
@@ -137,6 +140,7 @@ impl ChatView {
         self.messages = Loaded::default();
         self.list.reset(0);
         self.read = false;
+        self.told.clear();
         self.asked_older = false;
         self.floating = None;
         self.playing = None;
@@ -230,6 +234,18 @@ impl ChatView {
             .into_any_element()
     }
 
+    /// Shows what was said in a voice message, or hides it again.
+    fn tell(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        if !self.told.remove(id) {
+            self.told.insert(id.clone());
+        }
+        let mut rows = self.messages.rows().iter();
+        if let Some(at) = rows.position(|message| message.id == *id) {
+            self.list.remeasure_items(at..at + 1);
+        }
+        cx.notify();
+    }
+
     fn pressed(&self, id: SharedString, cx: &mut Context<Self>) -> OnPressed {
         let this = cx.weak_entity();
         Rc::new(move |pressed, _, cx| {
@@ -237,6 +253,10 @@ impl ChatView {
                 Pressed::Open(file) => ChatEvent::Open(file),
                 Pressed::WriteTo(person) => ChatEvent::WriteTo(person),
                 Pressed::Play(file) => ChatEvent::Play(id.clone(), file),
+                Pressed::Tell => {
+                    this.update(cx, |this, cx| this.tell(&id, cx)).ok();
+                    return;
+                }
             };
             this.update(cx, |_, cx| cx.emit(event)).ok();
         })
@@ -309,6 +329,10 @@ impl ChatView {
             mine: message.mine,
             quoted: message.quoted.clone(),
             played: playing.map(|(_, share)| *share),
+            transcript: message
+                .transcript
+                .clone()
+                .map(|words| (words, self.told.contains(&id))),
             picture: &|file| (self.pictures)(file, cx),
             pressed,
         };

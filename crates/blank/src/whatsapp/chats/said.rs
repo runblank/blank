@@ -6,15 +6,15 @@ use blank_theme::ActiveTheme;
 use blank_ui::{icons, whatsapp::Formatted};
 use blank_whatsapp::{AskedFor, Card, Contact, Content, FileRef, Header, ListSection};
 use gpui::{
-    AnyElement, App, FontWeight, ImageSource, InteractiveText, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClickEvent, FontWeight, ImageSource, InteractiveText, SharedString, Window,
+    div, prelude::*, px,
 };
 
 use super::{
     filled::{address, filled_in},
     map::place,
     pieces::{PICTURE_WIDTH, button_line, contact, file, footer, link_line, picture, quote, video},
-    voice::Voice,
+    voice::{Voice, what_was_said},
 };
 use crate::whatsapp::parts::amount::file_size;
 
@@ -27,6 +27,8 @@ pub enum Pressed {
     WriteTo(Contact),
     /// Play this voice message, or stop it while it plays.
     Play(FileRef),
+    /// Show what was said in this voice message, or hide it again.
+    Tell,
 }
 
 /// What happens then.
@@ -48,6 +50,8 @@ pub struct Around<'a> {
     pub quoted: Option<Quoted>,
     /// The share of a voice message that has been heard, while it plays.
     pub played: Option<f32>,
+    /// What was said in a voice message, and whether it shows.
+    pub transcript: Option<(SharedString, bool)>,
     /// The picture of a file, once it is here.
     pub picture: &'a dyn Fn(&FileRef) -> Option<ImageSource>,
     pub pressed: OnPressed,
@@ -90,6 +94,13 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
                 pressed(Pressed::Play(file.clone()), window, cx);
             });
             pieces.push(play.played(around.played).into_any_element());
+            if let Some((words, shows)) = &around.transcript {
+                let pressed = around.pressed.clone();
+                let press = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    pressed(Pressed::Tell, window, cx);
+                };
+                pieces.push(what_was_said(words, *shows, press, cx).into_any_element());
+            }
         }
         Content::Location(spot) => {
             pieces.push(place(&spot.name, &spot.address, cx).into_any_element());

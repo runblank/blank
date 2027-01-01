@@ -18,6 +18,8 @@ pub struct ChatMessage {
     pub at: i64,
     pub edited: bool,
     pub content: Content,
+    /// The words of a voice message, once they are known.
+    pub transcript: Option<SharedString>,
     /// The message it answers.
     pub quoted: Option<Quoted>,
     pub reactions: Vec<Reaction>,
