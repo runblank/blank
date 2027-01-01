@@ -16,6 +16,7 @@ mod campaigns;
 mod chats;
 mod find;
 mod flows;
+mod groups;
 mod kept;
 mod links;
 mod messages;
@@ -28,6 +29,7 @@ pub use campaigns::{WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns}
 pub use chats::{WhatsAppChat, WhatsAppChatLine, WhatsAppChats};
 pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
 pub use flows::{WhatsAppFlow, WhatsAppFlowAnswer};
+pub use groups::{WhatsAppGroup, WhatsAppMember};
 pub use kept::{WhatsAppBy, WhatsAppRow};
 pub use links::{WhatsAppLink, WhatsAppLinks};
 pub use messages::{WhatsAppLine, WhatsAppLines, WhatsAppMessage, WhatsAppPlace};

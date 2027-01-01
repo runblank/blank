@@ -75,11 +75,11 @@ pub use views::{
 pub use whatsapp::{
     Stored, StoredObject, WhatsAppAccount, WhatsAppBy, WhatsAppCall, WhatsAppCalls,
     WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns, WhatsAppChat, WhatsAppChatLine,
-    WhatsAppChats, WhatsAppFind, WhatsAppFlow, WhatsAppFlowAnswer, WhatsAppLine, WhatsAppLines,
-    WhatsAppLink, WhatsAppLinks, WhatsAppList, WhatsAppListed, WhatsAppMessage, WhatsAppNotAllowed,
-    WhatsAppNumber, WhatsAppPart, WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppPlace,
-    WhatsAppProduct, WhatsAppRow, WhatsAppTemplate, WhatsAppTemplateDay, WhatsAppTemplateGroup,
-    WhatsAppWith,
+    WhatsAppChats, WhatsAppFind, WhatsAppFlow, WhatsAppFlowAnswer, WhatsAppGroup, WhatsAppLine,
+    WhatsAppLines, WhatsAppLink, WhatsAppLinks, WhatsAppList, WhatsAppListed, WhatsAppMember,
+    WhatsAppMessage, WhatsAppNotAllowed, WhatsAppNumber, WhatsAppPart, WhatsAppPayment,
+    WhatsAppPaymentAccount, WhatsAppPlace, WhatsAppProduct, WhatsAppRow, WhatsAppTemplate,
+    WhatsAppTemplateDay, WhatsAppTemplateGroup, WhatsAppWith,
 };
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};
 
