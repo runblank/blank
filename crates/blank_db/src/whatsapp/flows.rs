@@ -13,7 +13,7 @@ kept! {
     "whatsapp.flows",
     "name = {}",
     "name state screens answers_go_to sent answered meta_id why text button !edited_at !state_at \
-     list asked state_at_meta fixed",
+     list asked state_at_meta fixed edited_here",
     /// One flow. Moments are seconds since 1970 (UTC).
     #[derive(Debug)]
     pub struct WhatsAppFlow {
@@ -41,6 +41,8 @@ kept! {
         pub state_at_meta: Option<String>,
         /// It has more in it than Blank knows, so it can be sent and not changed.
         pub fixed: bool,
+        /// It was changed here since Meta got it last.
+        pub edited_here: bool,
     }
 }
 
