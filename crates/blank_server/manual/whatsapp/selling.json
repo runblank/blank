@@ -16,7 +16,7 @@
     "form": ["cart_on"],
     "example": {"list": "Products", "columns": {"name": "name", "price": "price", "picture": "photo", "stock": "in_stock"}, "orders_go_to": "Orders", "show_on": ["Sales"]},
     "gives": "How many products go to Meta and which can't, with the reason.",
-    "later": "approved or rejected, in whatsapp.products"
+    "later": "shown or rejected, as its state in whatsapp.products"
   },
   "ask_for_payment": {
     "does": "Sends somebody an order they can pay inside WhatsApp. India only, in rupees. Read the names and prices from the records.",
@@ -72,7 +72,7 @@
     },
     "example": {"product": "HK-121"},
     "gives": "In review.",
-    "later": "approved or rejected, in whatsapp.products"
+    "later": "shown or rejected, as its state in whatsapp.products"
   },
   "remove_payment_account": {
     "does": "Removes an account that payments in chats go to. People can't pay new orders that way any more. Paid orders stay as they are.",
