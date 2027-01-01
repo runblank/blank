@@ -789,6 +789,7 @@ version = "0.3.0-beta.1"
 dependencies = [
  "blank_mic",
  "cpal",
+ "opus-pure",
  "tracing",
 ]
 

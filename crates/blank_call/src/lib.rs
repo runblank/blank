@@ -2,11 +2,13 @@
 //! Meta. They never go through the workspace's server, which only passes on how each side can
 //! be reached.
 
+mod player;
 mod speaker;
 mod tone;
 
 use std::sync::{Mutex, MutexGuard};
 
+pub use player::Player;
 pub use tone::Ringing;
 
 /// How many samples a second everything in here has.

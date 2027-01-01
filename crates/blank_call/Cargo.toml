@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 blank_mic = { path = "../blank_mic" }
 cpal = { workspace = true }
+opus-pure = { workspace = true }
 tracing = { workspace = true }
 
 [lints]
