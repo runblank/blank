@@ -3,7 +3,7 @@
 
 use blank_db::WhatsAppNumber;
 use blank_protocol::whatsapp::{CallSettings, PhoneSystem};
-use blank_whatsapp::{Clock, SetCalls, rules::numbers::minutes};
+use blank_whatsapp::{Clock, SetCalls, SpecialDay, Weekday, rules::numbers::minutes};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
@@ -72,9 +72,16 @@ pub(super) fn open_at(settings: &CallSettings, clock: &Clock, at: i64) -> bool {
 
 /// The settings as the function takes and gives them.
 pub(super) fn as_given(name: &str, settings: &CallSettings) -> SetCalls {
+    let hours = settings.hours.iter().flatten().cloned();
+    let special = settings.special_days.iter().map(|special| SpecialDay {
+        day: special.day.clone(),
+        hours: special.hours.clone(),
+    });
     SetCalls {
         number: name.to_string(),
         on: Some(settings.on),
+        hours: Some(Weekday::ALL.into_iter().zip(hours).collect()),
+        special_days: Some(special.collect()),
         offer_call_back: Some(settings.offer_call_back),
         ..SetCalls::default()
     }

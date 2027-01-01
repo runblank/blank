@@ -3,7 +3,8 @@
 use blank_db::WhatsAppNumber;
 use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, Hours, Voicemail};
 use blank_whatsapp::{
-    CALL_LANGUAGES, FileRef, Weekday, call_language, greeting, rules::numbers::RINGS_FOR,
+    CALL_LANGUAGES, Clock, FileRef, Weekday, call_language, greeting,
+    rules::numbers::{RINGS_FOR, minutes},
 };
 use serde_json::{Map, Value, json};
 
@@ -12,12 +13,21 @@ use super::settings::{field, put};
 /// Under these words the number keeps Meta's id of its own greeting, and the hours that Meta
 /// has. They can be others than the ones Blank goes by.
 const GREETING_ID: &str = "greeting_id";
-const HOURS_AT_META: &str = "hours_at_meta";
+pub(super) const HOURS_AT_META: &str = "hours_at_meta";
 
 /// The settings as Meta takes them, each under Meta's name.
-pub(super) fn for_meta(settings: &CallSettings) -> Map<String, Value> {
+pub(super) fn for_meta(settings: &CallSettings, clock: &Clock, zone: &str) -> Map<String, Value> {
+    let hours = match hours_for_meta(settings, clock) {
+        Some(week) => json!({
+            "status": "ENABLED",
+            "timezone_id": zone,
+            "weekly_operating_hours": written(week),
+        }),
+        None => json!({ "status": "DISABLED" }),
+    };
     let all = [
         ("status", json!(on_or_off(settings.on))),
+        ("call_hours", hours),
         (
             "callback_permission_status",
             json!(on_or_off(settings.offer_call_back)),
@@ -49,6 +59,43 @@ pub(super) fn recorded(settings: &CallSettings) -> Map<String, Value> {
     let kept = kept.into_iter().filter(|(_, kept)| *kept);
     kept.map(|(name, _)| (name.to_string(), with.clone()))
         .collect()
+}
+
+/// The hours of the week that Meta can keep. Blank looks at every call itself, so Meta only
+/// gets hours that never turn anybody away whom Blank would let through: none while a
+/// voicemail has to work outside of them, or while a special day is open longer.
+fn hours_for_meta<'a>(settings: &'a CallSettings, clock: &Clock) -> Option<&'a [Hours]> {
+    let week = settings.hours.as_deref()?;
+    let inside = |(from, to): &(String, String), day: &Hours| {
+        day.iter().any(|(opens, closes)| {
+            minutes(opens) <= minutes(from) && minutes(to) <= minutes(closes)
+        })
+    };
+    let fits = settings.special_days.iter().all(|special| {
+        let day = clock.read(&special.day);
+        let day = day.and_then(|at| week.get(clock.in_week(at).0));
+        day.is_some_and(|day| special.hours.iter().all(|times| inside(times, day)))
+    });
+    let opens = week.iter().any(|day| !day.is_empty());
+    (settings.voicemail.is_none() && opens && fits).then_some(week)
+}
+
+/// The hours of a week as Meta writes them. Its day ends a minute before midnight.
+fn written(week: &[Hours]) -> Vec<Value> {
+    let time = |time: &str| {
+        let at = minutes(time).unwrap_or_default().min(24 * 60 - 1);
+        format!("{:02}{:02}", at / 60, at % 60)
+    };
+    let days = Weekday::ALL.into_iter().zip(week);
+    let times = days.flat_map(|(day, hours)| hours.iter().map(move |times| (day, times)));
+    let times = times.map(|(day, (from, to))| {
+        json!({
+            "day_of_week": day.name().to_uppercase(),
+            "open_time": time(from),
+            "close_time": time(to),
+        })
+    });
+    times.collect()
 }
 
 /// Takes over what Meta has, and leaves what only Blank knows: what is recorded, the special
@@ -134,7 +181,7 @@ fn voicemail(said: &Value, known: Option<Voicemail>, same_greeting: bool) -> Opt
 }
 
 /// The hours of a week out of Meta's, and nothing when Meta keeps none.
-fn read_week(hours: &Value) -> Option<Vec<Hours>> {
+pub(super) fn read_week(hours: &Value) -> Option<Vec<Hours>> {
     if hours["status"] != "ENABLED" {
         return None;
     }

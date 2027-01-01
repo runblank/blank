@@ -11,7 +11,7 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use super::{
-    at_meta::for_meta,
+    at_meta::{HOURS_AT_META, for_meta, read_week},
     merge::merged,
     moment,
     settings::{TRUSTED_FROM, as_given, known, put},
@@ -37,21 +37,26 @@ pub(in crate::whatsapp) async fn set_calls(
     if let (Some(true), false, Some(most)) = (with.on, before.on, few) {
         wrong.push(chats::no_calls_yet(most.try_into().unwrap_or_default()));
     }
-    let after = merged(&before, &with);
+    let after = merged(work, &before, &with, &clock, &mut wrong);
     wrong.extend(check_calls(&as_given(&number.name, &after)));
     let warned = nothing_stops(wrong)?;
     if step == Step::Check {
         return Ok((Came::Would(json!(with)), warned));
     }
 
-    let told = for_meta(&after);
+    let zone = work.db.time_zone();
+    let told = for_meta(&after, &clock, zone);
     // A number that Meta wasn't asked about yet may have anything set there.
     let had = match number.calls.is_empty() {
         true => Map::new(),
-        false => for_meta(&before),
+        false => for_meta(&before, &clock, zone),
     };
     let new = after.clone();
-    let keep = move |row: &mut WhatsAppNumber| put(row, &new);
+    let hours = read_week(&told["call_hours"]);
+    let keep = move |row: &mut WhatsAppNumber| {
+        put(row, &new);
+        row.calls.insert(HOURS_AT_META.to_string(), json!(hours));
+    };
     let row = change(work, &number.name, keep).await?;
     let mut changes = told;
     changes.retain(|name, value| had.get(name) != Some(value));
