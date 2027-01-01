@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use blank_db::{Database, WhatsAppCall, WhatsAppChat};
+use blank_db::{Database, WhatsAppCall, WhatsAppChat, WhatsAppFileOf};
 use blank_whatsapp::events::{CallCame, CallSaid};
 
 use super::{ENDED, RINGING, TALKING, moment, over, told};
@@ -46,6 +46,19 @@ pub(in crate::whatsapp) async fn came(
         return Ok(false);
     };
     let call = called.call;
+    let file = match &came.said {
+        CallSaid::Recorded { file } if call.recording.is_none() => {
+            Some((WhatsAppFileOf::Recording, file))
+        }
+        CallSaid::Written { file } if call.lines.is_empty() => {
+            Some((WhatsAppFileOf::Transcript, file))
+        }
+        _ => None,
+    };
+    if let Some((of, file)) = file {
+        db.whatsapp_call_file(&call.id, of, file).await?;
+        shared.whatsapp.files.notify_one();
+    }
     let mut new = called.changed;
     if call.state == ENDED {
         calls.sounds().remove(&call.id);
