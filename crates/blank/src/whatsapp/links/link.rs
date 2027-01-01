@@ -4,29 +4,56 @@ use blank_protocol::whatsapp::{LinkLine, Opens, Part, WhatsAppNews};
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use blank_whatsapp::QrCode;
-use gpui::{App, Context, Div, Entity, IntoElement, Render, Task, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div,
+    prelude::*, px,
+};
 
-use super::{address::Address, code::code_box, one::read_one, rows::Links};
-use crate::whatsapp::{Frame, Place, PlaceView, parts::SidePanel};
+use super::{
+    address::Address,
+    code::code_box,
+    one::read_one,
+    question::{Confirmed, Question},
+    rows::Links,
+};
+use crate::whatsapp::{
+    Frame, Place, PlaceView,
+    parts::{Menu, Notice, SidePanel},
+};
 
 /// The side panel of one link.
 pub struct LinkPanel {
-    name: String,
-    frame: Frame,
+    pub(super) name: String,
+    pub(super) frame: Frame,
     /// The link, and the code of its address.
-    link: Option<(LinkLine, Option<QrCode>)>,
+    pub(super) link: Option<(LinkLine, Option<QrCode>)>,
     reading: Option<Task<()>>,
+    /// What is under way: deleting it, or saving its code.
+    pub(super) doing: Option<Task<()>>,
+    /// Why the last of these wasn't done.
+    pub(super) refused: Option<SharedString>,
     address: Entity<Address>,
+    pub(super) question: Entity<Question>,
+    /// Made when it is drawn first, because it belongs to a window.
+    pub(super) menu: Option<(Entity<Menu>, Subscription)>,
+    _confirmed: Subscription,
 }
 
 impl LinkPanel {
     pub fn new(name: String, frame: Frame, cx: &mut Context<Self>) -> Self {
+        let question = cx.new(Question::new);
+        let delete = |this: &mut Self, _, _: &Confirmed, cx: &mut Context<Self>| this.delete(cx);
         let mut this = Self {
             name,
             frame,
             link: None,
             reading: None,
+            doing: None,
+            refused: None,
             address: cx.new(|_| Address::default()),
+            _confirmed: cx.subscribe(&question, delete),
+            question,
+            menu: None,
         };
         this.read(cx);
         this
@@ -55,20 +82,26 @@ impl PlaceView for LinkPanel {
         };
         if self.name != *name {
             self.name = name.clone();
+            self.refused = None;
+            self.question.update(cx, |question, cx| question.close(cx));
             self.read(cx);
         }
         true
     }
 
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
-        if news.parts.contains(&Part::Links) {
+        if news.parts.contains(&Part::Links) && self.doing.is_none() {
             self.read(cx);
         }
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        self.question.update(cx, |question, cx| question.close(cx))
     }
 }
 
 impl Render for LinkPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = self.frame.clone();
         let close = move |_: &mut Window, cx: &mut App| frame.close_side(cx);
         let Some((link, code)) = self.link.clone() else {
@@ -78,7 +111,10 @@ impl Render for LinkPanel {
             Opens::Chat => format!("Opens a chat with {}", link.number),
             Opens::Call => format!("Calls {}", link.number),
         };
-        let panel = SidePanel::new(link.name, close).more(opens);
+        let mut panel = SidePanel::new(link.name, close).more(opens);
+        if let Some(why) = &self.refused {
+            panel = panel.notice(Notice::new(why.clone()));
+        }
         let code = code.map(|code| code_box(&code, cx));
         let code = code.map(|code| div().flex().justify_center().mb(px(14.0)).child(code));
         let body = div()
@@ -91,7 +127,7 @@ impl Render for LinkPanel {
             .children(code)
             .child(self.address.clone())
             .children((!link.text.is_empty()).then(|| first_message(link.text, cx)));
-        panel.child(body)
+        self.actions(panel, window, cx).child(body)
     }
 }
 
