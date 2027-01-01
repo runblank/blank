@@ -1,17 +1,17 @@
 //! Links that open a chat or a call. Meta makes the ones that open a chat, so that their first
 //! message can change while what is printed stays. The others carry the number itself.
 
-use blank_db::{WhatsAppLink, WhatsAppLinks, WhatsAppNumber};
+use blank_db::{WhatsAppBy, WhatsAppLink, WhatsAppLinks, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
-    LinkOpens, Refusal, SaveLink, digits,
+    Done, LinkKind, LinkOpens, Refusal, RemoveLink, SaveLink, digits,
     refusals::chats::calls_on_the_phone,
     rules::links::{MOST_LINKS, check_link, too_many_links},
 };
 use reqwest::Method;
 use serde_json::json;
 
-use super::{Found, add, change, code, now, number};
+use super::{Found, add, change, code, greetings, named, now, number};
 use crate::whatsapp::{
     functions::{Answer, Came, Step, Work, broke, nothing_stops},
     meta::MetaError,
@@ -154,4 +154,46 @@ async fn forget(work: &Work, number: &WhatsAppNumber, row: &WhatsAppLink) -> Res
         Ok(Some(left)) if left.is_empty() => Ok(()),
         _ => Err(no),
     }
+}
+
+pub(in crate::whatsapp) async fn remove_link(
+    work: &Work,
+    with: RemoveLink,
+    step: Step,
+) -> Answer<RemoveLink> {
+    let (by, name) = (WhatsAppBy::Person, with.name.as_str());
+    let (of, what) = match with.kind {
+        LinkKind::Link => (WhatsAppLinks::Open, "link"),
+        LinkKind::AdGreeting => (WhatsAppLinks::AdGreetings, "ad greeting"),
+    };
+    let Some(row) = named(work, by, of, name).await? else {
+        let no = Refusal::at("name", format!("There is no {what} {name}."));
+        let signup = named(work, by, WhatsAppLinks::SignUp, name).await?;
+        return Err(vec![match signup {
+            Some(_) => no.next("turn a sign-up link off with save_signup_link"),
+            None => no,
+        }]);
+    };
+    let place = row.place.to_string();
+    if with.kind == LinkKind::AdGreeting {
+        greetings::remove(work, &row, step).await?;
+    }
+    if step == Step::Check {
+        return Ok((Came::Would(json!(with)), Vec::new()));
+    }
+    if with.kind == LinkKind::Link
+        && let Some(name) = &row.number
+    {
+        let number = number(work, name).await?;
+        // Blank can no longer speak to Meta about a number that was disconnected.
+        if number.state != "disconnected" {
+            let gone = forget(work, &number, &row).await;
+            gone.map_err(|no| vec![no.refusal()])?;
+        }
+    }
+    let removed = work.db.remove_whatsapp_row::<WhatsAppLink>(by, &[&place]);
+    removed.await.map_err(broke)?;
+    code::remove(work, &row);
+    news::changed(&work.shared, &[Part::Links, Part::Standing], None);
+    Ok((Came::Done(Done {}), Vec::new()))
 }

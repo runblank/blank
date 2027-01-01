@@ -10,7 +10,7 @@ use anyhow::Context;
 use blank_db::{WhatsAppBy, WhatsAppLink, WhatsAppLinks};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
-    SaveAdGreeting, refusals::numbers::greeting_in_use, rules::links::check_ad_greeting,
+    Refusal, SaveAdGreeting, refusals::numbers::greeting_in_use, rules::links::check_ad_greeting,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -200,6 +200,23 @@ async fn forget(work: &Work, account: &str, row: &WhatsAppLink) -> Result<(), Me
     let meta = Meta::of(&work.shared, account)?;
     let (path, with) = (path(account), json!({ "sequence_id": id }));
     meta.ask(Method::DELETE, &path, &with).await.map(drop)
+}
+
+/// Removes a greeting at Meta, or says what it would do.
+pub(super) async fn remove(
+    work: &Work,
+    row: &WhatsAppLink,
+    step: Step,
+) -> Result<(), Vec<Refusal>> {
+    let account = account(work).await?.id;
+    match stands(work, &account, row).await {
+        Stands::InUse => Err(vec![greeting_in_use()]),
+        Stands::Free if step == Step::Do => {
+            let gone = forget(work, &account, row).await;
+            gone.map_err(|no| vec![no.refusal()])
+        }
+        Stands::Free | Stands::Gone => Ok(()),
+    }
 }
 
 /// When Blank last asked which greetings are in use.

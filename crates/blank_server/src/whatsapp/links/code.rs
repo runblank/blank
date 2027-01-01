@@ -73,6 +73,20 @@ async fn write(work: &Work, row: &WhatsAppLink, address: &str) -> anyhow::Result
     Ok(folder)
 }
 
+/// Removes the files of a link that is gone.
+pub(super) fn remove(work: &Work, row: &WhatsAppLink) {
+    let at = work
+        .shared
+        .folder()
+        .zip(folder_of(row))
+        .and_then(|(workspace, folder)| path_in(workspace, folder));
+    if let Some(at) = at {
+        empty(&at);
+        // It stays when something else lies in it.
+        let _ = fs::remove_dir(at);
+    }
+}
+
 fn folder_of(row: &WhatsAppLink) -> Option<&str> {
     let folder = row.content.get(FOLDER)?.as_str()?;
     folder.starts_with("whatsapp/").then_some(folder)
