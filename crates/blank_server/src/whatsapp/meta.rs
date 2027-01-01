@@ -306,6 +306,23 @@ impl<'a> Meta<'a> {
         id.ok_or(MetaError::NoAnswer)
     }
 
+    /// Changes the name of a group and what it is for, by Meta's id of it. Meta answers later
+    /// how it went.
+    pub(super) async fn change_group(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        about: Option<&str>,
+    ) -> Result<Value, MetaError> {
+        let mut with = json!({ "messaging_product": "whatsapp" });
+        for (part, words) in [("subject", name), ("description", about)] {
+            if let Some(words) = words {
+                with[part] = words.into();
+            }
+        }
+        self.ask(Method::POST, id, &with).await
+    }
+
     /// Hands over what is in a flow, by Meta's id of it, and gives what Meta says about it.
     pub(super) async fn put_in_flow(&self, id: &str, inside: &Value) -> Result<Value, MetaError> {
         let edge = format!("blank-{:032x}", rand::random::<u128>());

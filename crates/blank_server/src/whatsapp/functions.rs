@@ -122,6 +122,7 @@ functions! {
     blank_whatsapp::SaveAdGreeting => super::links::save_ad_greeting,
     blank_whatsapp::SaveCampaign => super::campaigns::save_campaign,
     blank_whatsapp::SaveFlow => super::flows::save::save_flow,
+    blank_whatsapp::SaveGroup => super::groups::save_group,
     blank_whatsapp::SaveLink => super::links::save_link,
     blank_whatsapp::SaveNumber => super::save_number::save_number,
     blank_whatsapp::SaveSignupLink => super::links::save_signup_link,
