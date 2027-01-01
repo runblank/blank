@@ -74,7 +74,7 @@ impl TemplatePanel {
             name: group.name.clone(),
             note: group.about.clone(),
             templates,
-            was: None,
+            was: Some(group.name.clone()),
         };
         let name = group.name.clone();
         self.run::<SaveTemplateGroup>(with, cx, |this, cx| {
