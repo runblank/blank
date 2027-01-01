@@ -12,6 +12,7 @@ use gpui::{
     actions, anchored, canvas, deferred, div, point, prelude::*, px, size, svg, uniform_list,
 };
 
+use crate::field::TALL_HEIGHT;
 use crate::motion::{Leave, QUICK, Side};
 use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTAINER, CORNER_CONTROL, CORNER_SMALL};
 use crate::{TextInput, TextInputEvent, TextStyles, icons};
@@ -52,6 +53,9 @@ impl PickChoice {
     }
 }
 
+/// Height of a field in the line under a long list.
+const LOW_HEIGHT: f32 = 26.0;
+
 /// The height of a [`PickList`] field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PickListSize {
@@ -60,6 +64,10 @@ pub enum PickListSize {
     Regular,
     /// 28 px high, for use inside a sheet's field row.
     Compact,
+    /// 30 px high, for a form with sections.
+    Tall,
+    /// 26 px high, for the line under a long list.
+    Low,
 }
 
 /// Events emitted by a [`PickList`].
@@ -342,6 +350,8 @@ impl PickList {
     fn height(&self) -> gpui::Pixels {
         match self.size {
             PickListSize::Regular | PickListSize::Compact => px(CONTROL_HEIGHT),
+            PickListSize::Tall => px(TALL_HEIGHT),
+            PickListSize::Low => px(LOW_HEIGHT),
         }
     }
 

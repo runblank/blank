@@ -4,6 +4,9 @@ use gpui::{App, BoxShadow, Div, Pixels, Styled, div, px};
 use crate::TextStyles;
 use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
 
+/// Height of a field in a form with sections.
+pub(crate) const TALL_HEIGHT: f32 = 30.0;
+
 /// The height of a single-line field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FieldSize {
@@ -12,6 +15,8 @@ pub enum FieldSize {
     Regular,
     /// A field 28 px high, for a sheet's field row.
     Compact,
+    /// A field 30 px high, for a form with sections.
+    Tall,
 }
 
 impl FieldSize {
@@ -19,6 +24,7 @@ impl FieldSize {
     pub(crate) fn height(self) -> Pixels {
         match self {
             Self::Regular | Self::Compact => px(CONTROL_HEIGHT),
+            Self::Tall => px(TALL_HEIGHT),
         }
     }
 }
