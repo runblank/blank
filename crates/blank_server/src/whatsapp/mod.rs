@@ -28,6 +28,7 @@ mod mark;
 mod meta;
 mod news;
 pub(crate) mod outbox;
+mod parts;
 mod photo;
 mod profile;
 mod reading;
@@ -98,6 +99,7 @@ pub(crate) fn changes(method: &str) -> bool {
     [
         call::WhatsAppDo::NAME,
         call::WhatsAppSeen::NAME,
+        call::WhatsAppFilePut::NAME,
         call::WhatsAppConnectBegin::NAME,
         call::WhatsAppDisconnect::NAME,
     ]
@@ -141,6 +143,12 @@ pub(crate) async fn answer(
                 Ok(Nothing {})
             })
             .await
+        }
+        call::WhatsAppFile::NAME => {
+            reply::<call::WhatsAppFile, _>(params, |asked| parts::give(shared, db, asked)).await
+        }
+        call::WhatsAppFilePut::NAME => {
+            reply::<call::WhatsAppFilePut, _>(params, |asked| parts::take(shared, db, asked)).await
         }
         call::WhatsAppStanding::NAME => {
             reply::<call::WhatsAppStanding, _>(params, |_| standing::standing(shared, db)).await
