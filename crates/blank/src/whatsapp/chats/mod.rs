@@ -27,7 +27,7 @@ pub use bubble::{Bubble, Tick};
 pub use chat_view::{Bottom, ChatEvent, ChatView};
 pub use head::{ChatHead, Head, HeadEvent};
 pub use lines::{DayLine, NewsLine};
-pub use list_view::{ChatLine, ChatList, LIST_WIDTH, ListEvent, Wanted};
+pub use list_view::{ChatLine, ChatList, LIST_WIDTH, ListEvent, Missed, Wanted};
 pub use lock::Lock;
 pub use map::map;
 pub use message::{ChatMessage, Way, Wrong};

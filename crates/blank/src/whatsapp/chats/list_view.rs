@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use blank_theme::ActiveTheme;
-use blank_ui::{TextStyles, icons};
+use blank_ui::{Button, TextStyles, icons};
 use gpui::{
     Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, SharedString, Stateful,
     Subscription, UniformListScrollHandle, Window, div, prelude::*, px, svg, uniform_list,
@@ -49,6 +49,19 @@ pub struct Wanted {
     pub only_groups: bool,
 }
 
+/// The people a campaign did not reach for one reason, shown instead of all chats.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Missed {
+    /// The name of the campaign.
+    pub campaign: SharedString,
+    /// How many there are and why, such as the ones Meta held back.
+    pub why: SharedString,
+    /// How many of them it can be sent to again.
+    pub again: u64,
+    /// Why it can't be sent again yet.
+    pub later: Option<SharedString>,
+}
+
 /// What the list tells its owner.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListEvent {
@@ -58,6 +71,10 @@ pub enum ListEvent {
     Changed,
     /// The end of what is here comes near: read the next part.
     More,
+    /// Back to the campaign.
+    Back,
+    /// Send the campaign again to the people it did not reach.
+    SendAgain,
 }
 
 /// The list of chats.
@@ -65,6 +82,7 @@ pub struct ChatList {
     find: Entity<FindField>,
     menu: Entity<Menu>,
     wanted: Wanted,
+    missed: Option<Missed>,
     rows: Vec<ChatLine>,
     /// How many chats there are in all with what is wanted, once it has been read.
     total: Option<u64>,
@@ -83,7 +101,18 @@ impl EventEmitter<ListEvent> for ChatList {}
 impl ChatList {
     /// All chats.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let find = cx.new(|cx| FindField::new("Search chats and messages", window, cx));
+        Self::with_search("Search chats and messages", window, cx)
+    }
+
+    /// The people a campaign did not reach.
+    pub fn of_missed(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut list = Self::with_search("Search name or number", window, cx);
+        list.missed = Some(Missed::default());
+        list
+    }
+
+    fn with_search(words: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let find = cx.new(|cx| FindField::new(words, window, cx));
         let menu = cx.new(|cx| Menu::new(20.0, window, cx));
         let heard = [
             cx.subscribe(&find, Self::searched),
@@ -93,6 +122,7 @@ impl ChatList {
             find,
             menu,
             wanted: Wanted::default(),
+            missed: None,
             rows: Vec::new(),
             total: None,
             not_answered: 0,
@@ -139,6 +169,12 @@ impl ChatList {
         self.not_answered = not_answered;
         self.numbers = numbers;
         self.has_groups = has_groups;
+        cx.notify();
+    }
+
+    /// Which campaign did not reach these people, and why.
+    pub fn set_missed(&mut self, missed: Missed, cx: &mut Context<Self>) {
+        self.missed = Some(missed);
         cx.notify();
     }
 
@@ -232,6 +268,68 @@ impl ChatList {
             lines.push(MenuLine::Choice(groups));
         }
         lines
+    }
+
+    /// The way back to the campaign, its name and why it did not reach these people.
+    fn campaign(missed: &Missed, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.0))
+            .pt(px(10.0))
+            .pl(px(12.0))
+            .pr(px(14.0))
+            .child(
+                Button::new("back", "Back to the campaign")
+                    .quiet()
+                    .icon_only(icons::ARROW_LEFT)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ListEvent::Back))),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(missed.campaign.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .line_height(px(16.0))
+                            .text_color(cx.theme().colors.soft)
+                            .child(missed.why.clone()),
+                    ),
+            )
+    }
+
+    /// The button that sends the campaign again, and since when it can.
+    fn send_again(missed: &Missed, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let part = div().flex_none().border_b_1().border_color(colors.line);
+        if missed.again == 0 {
+            return part.h(px(5.0));
+        }
+        part.flex()
+            .flex_col()
+            .pl(px(20.0))
+            .pr(px(12.0))
+            .pb(px(10.0))
+            .child(
+                Button::new("again", format!("Send again to {}", count(missed.again)))
+                    .plain()
+                    .disabled(missed.later.is_some())
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ListEvent::SendAgain))),
+            )
+            .children(missed.later.clone().map(|later| {
+                div()
+                    .mt(px(7.0))
+                    .line_height(px(17.0))
+                    .text_color(colors.soft)
+                    .child(later)
+            }))
     }
 
     /// All or only what nobody has answered, and the number at the right.
@@ -365,6 +463,7 @@ impl Render for ChatList {
             cx.processor(|this, range, _, cx| this.draw_rows(range, cx)),
         );
         let nothing = self.total == Some(0);
+        let missed = self.missed.clone();
         div()
             .flex()
             .flex_col()
@@ -374,16 +473,20 @@ impl Render for ChatList {
             .min_h_0()
             .border_r_1()
             .border_color(colors.line)
+            .children(missed.as_ref().map(|missed| Self::campaign(missed, cx)))
             .child(
                 div()
                     .flex_none()
-                    .pt(px(12.0))
+                    .pt(px(if missed.is_some() { 10.0 } else { 12.0 }))
                     .pb(px(8.0))
                     .pl(px(20.0))
                     .pr(px(12.0))
                     .child(self.find.clone()),
             )
-            .child(self.tabs(cx))
+            .child(match &missed {
+                Some(missed) => Self::send_again(missed, cx),
+                None => self.tabs(cx),
+            })
             .map(|this| {
                 if nothing {
                     this.child(
