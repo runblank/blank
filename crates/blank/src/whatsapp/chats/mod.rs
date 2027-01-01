@@ -3,6 +3,7 @@
 mod bubble;
 mod chat_view;
 mod filled;
+mod floats;
 mod head;
 mod lines;
 pub mod long_list;

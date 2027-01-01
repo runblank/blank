@@ -4,18 +4,23 @@ use std::rc::Rc;
 
 use blank_whatsapp::{Contact, Content, FileRef};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, ImageSource, IntoElement, ListAlignment, ListState,
-    Render, SharedString, Subscription, Window, div, list, prelude::*, px,
+    AnyElement, ClickEvent, Context, Entity, EventEmitter, ImageSource, IntoElement, ListAlignment,
+    ListState, MouseDownEvent, Pixels, Point, Render, SharedString, Subscription, Window, div,
+    list, prelude::*, px,
 };
 
 use super::{
     Around, Bubble, DayLine, OnPressed, Pressed,
+    floats::{REACTIONS, reaction_button, way_popup},
     head::{ChatHead, Head, HeadEvent},
     long_list::{Change, Loaded},
     message::ChatMessage,
     news_line, said,
 };
-use crate::{cloud_file::now_secs, whatsapp::parts::When};
+use crate::{
+    cloud_file::now_secs,
+    whatsapp::parts::{When, popup_frame, pressed_at},
+};
 
 /// Older messages are asked for when fewer than this are left above.
 const ROWS_AHEAD: usize = 20;
@@ -32,9 +37,21 @@ pub enum ChatEvent {
     Unblock,
     /// Send this message again.
     Again(SharedString),
+    /// Put this reaction on the message, or take the one there is away when it is empty.
+    React(SharedString, String),
+    /// Answer this message.
+    Reply(SharedString),
     Open(FileRef),
     WriteTo(Contact),
     Play(SharedString, FileRef),
+}
+
+/// What floats at a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Floating {
+    /// How far it came.
+    Way(SharedString),
+    Reactions(SharedString),
 }
 
 type Pictures = Rc<dyn Fn(&FileRef) -> Option<ImageSource>>;
@@ -46,9 +63,14 @@ pub struct ChatView {
     list: ListState,
     /// Older messages are on their way.
     asked_older: bool,
+    /// Messages can be answered and reacted to now.
+    free: bool,
     pictures: Pictures,
     /// The voice message that plays and the share of it that has been heard.
     playing: Option<(SharedString, f32)>,
+    floating: Option<Floating>,
+    /// What the last press outside closed, and where that press was.
+    closed: Option<(Floating, Point<Pixels>)>,
     _head: Subscription,
 }
 
@@ -69,8 +91,11 @@ impl ChatView {
             messages: Loaded::default(),
             list: ListState::new(0, ListAlignment::Bottom, px(OVERDRAW)),
             asked_older: false,
+            free: false,
             pictures,
             playing: None,
+            floating: None,
+            closed: None,
             _head: heard,
         }
     }
@@ -79,15 +104,11 @@ impl ChatView {
         self.messages.rows()
     }
 
-    /// Who the chat is with.
-    pub fn set_chat(&mut self, head: Head, cx: &mut Context<Self>) {
+    /// Who the chat is with, and whether its messages can be answered.
+    pub fn set_chat(&mut self, head: Head, free: bool, cx: &mut Context<Self>) {
         self.head.update(cx, |this, cx| this.set_head(head, cx));
+        self.free = free;
         cx.notify();
-    }
-
-    /// Closes what is open over the chat. Returns whether there was anything.
-    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
-        self.head.update(cx, |head, cx| head.dismiss(cx))
     }
 
     /// Forgets the messages, for another chat.
@@ -95,6 +116,7 @@ impl ChatView {
         self.messages = Loaded::default();
         self.list.reset(0);
         self.asked_older = false;
+        self.floating = None;
         self.playing = None;
         cx.notify();
     }
@@ -136,6 +158,13 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Closes what floats over the chat. Returns whether there was anything.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let floating = self.floating.take().is_some();
+        cx.notify();
+        floating || self.head.update(cx, |head, cx| head.dismiss(cx))
+    }
+
     fn apply(&mut self, change: &Change) {
         self.list.splice(change.rows.clone(), change.count);
         // A day line may come or go above the message that follows.
@@ -143,6 +172,39 @@ impl ChatView {
         if next < self.list.item_count() {
             self.list.remeasure_items(next..next + 1);
         }
+    }
+
+    fn float(&mut self, floating: Floating, click: &ClickEvent, cx: &mut Context<Self>) {
+        let closed = self.closed.take();
+        let same_press = closed
+            .is_some_and(|(closed, place)| closed == floating && pressed_at(click) == Some(place));
+        self.floating = (!same_press).then_some(floating);
+        cx.notify();
+    }
+
+    fn close_floating(&mut self, press: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.closed = self.floating.take().map(|closed| (closed, press.position));
+        cx.notify();
+    }
+
+    fn reactions(&self, message: &ChatMessage, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = message.our_reaction();
+        popup_frame(cx)
+            .flex()
+            .p(px(6.0))
+            .children(REACTIONS.iter().enumerate().map(|(index, emoji)| {
+                let (id, on) = (message.id.clone(), chosen == Some(*emoji));
+                reaction_button(index, emoji, on, cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.floating = None;
+                        let emoji = if on { String::new() } else { emoji.to_string() };
+                        cx.emit(ChatEvent::React(id.clone(), emoji));
+                        cx.notify();
+                    },
+                ))
+            }))
+            .on_mouse_down_out(cx.listener(Self::close_floating))
+            .into_any_element()
     }
 
     fn pressed(&self, id: SharedString, cx: &mut Context<Self>) -> OnPressed {
@@ -222,10 +284,31 @@ impl ChatView {
             pressed: self.pressed(id.clone(), cx),
         };
         let inside = said(&message.content, &around, window, cx);
+        let way = Floating::Way(id.clone());
+        let reactions = Floating::Reactions(id.clone());
+        let way_open = (self.floating.as_ref() == Some(&way)).then(|| {
+            way_popup(
+                &message.way,
+                matches!(message.content, Content::Voice { .. }),
+                cx,
+            )
+            .on_mouse_down_out(cx.listener(Self::close_floating))
+            .into_any_element()
+        });
+        let reactions_open =
+            (self.floating.as_ref() == Some(&reactions)).then(|| self.reactions(message, cx));
+        let free = self.free && message.is_here();
         Bubble::new(id.clone(), message.mine, message.time())
             .bare(matches!(message.content, Content::Sticker { .. }))
             .tick(message.tick())
             .reaction(message.reaction())
+            .under_time(way_open)
+            .under_react(reactions_open)
+            .when(message.tick().is_some(), |this| {
+                this.on_ticks(
+                    cx.listener(move |this, click, _, cx| this.float(way.clone(), click, cx)),
+                )
+            })
             .when_some(message.way.wrong.clone(), |this, wrong| {
                 let id = id.clone();
                 let this = this.wrong(wrong.words);
@@ -240,6 +323,14 @@ impl ChatView {
                     Some(later) => this.later(later),
                     None => this,
                 }
+            })
+            .when(free && !message.mine, |this| {
+                this.on_react(cx.listener(move |this, click, _, cx| {
+                    this.float(reactions.clone(), click, cx);
+                }))
+            })
+            .when(free, |this| {
+                this.on_reply(cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::Reply(id.clone()))))
             })
             .children(inside)
             .into_any_element()
