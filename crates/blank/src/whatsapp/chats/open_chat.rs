@@ -1,7 +1,7 @@
 //! The open chat with its messages as the server has them: read in parts, read again when
 //! something changed, and everything somebody does in it.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use blank_protocol::{
     call,
@@ -43,6 +43,8 @@ pub struct OpenChat {
     reading: Option<Task<()>>,
     /// Something changed while it was read, so it has to be read once more.
     stale: bool,
+    /// Waits until they can no longer be written to.
+    closes: Option<Task<()>>,
     _heard: Vec<Subscription>,
 }
 
@@ -72,6 +74,7 @@ impl OpenChat {
             only_looks,
             reading: None,
             stale: false,
+            closes: None,
             _heard: heard,
         }
     }
@@ -218,6 +221,13 @@ impl OpenChat {
         let free = open.is_some() && !is_group && matches!(bottom, Bottom::Write(_));
         self.view
             .update(cx, |view, cx| view.set_chat(head, free, bottom, cx));
+        self.closes = open.map(|until| {
+            cx.spawn(async move |this, cx| {
+                let left = Duration::from_secs((until - now).unsigned_abs() + 1);
+                cx.background_executor().timer(left).await;
+                this.update(cx, |this, cx| this.show(cx)).ok();
+            })
+        });
     }
 
     /// Whether Blank can call from the number of the business with this name.
