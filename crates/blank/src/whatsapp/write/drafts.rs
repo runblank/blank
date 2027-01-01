@@ -33,7 +33,7 @@ pub struct Draft {
     pub words: String,
     /// The message that is answered: its id, and what stands over the box for it.
     pub answers: Option<(SharedString, Quoted)>,
-    /// The file that goes out with the words.
+    /// The file that goes out with the words. [`Uploads`] holds it for the draft.
     pub file: Option<Attachment>,
     /// Why it didn't go out, when it came back.
     pub refused: Vec<Refusal>,
@@ -60,12 +60,21 @@ impl Draft {
     fn is_empty(&self) -> bool {
         self.words.trim().is_empty() && self.answers.is_none() && self.file.is_none()
     }
+
+    /// Whether the other one has something that there is only one place for.
+    fn clashes(&self, other: &Self) -> bool {
+        let answers = self.answers.as_ref().zip(other.answers.as_ref());
+        self.file.is_some() && other.file.is_some() || answers.is_some_and(|(a, b)| a.0 != b.0)
+    }
 }
 
 /// Everything that was not sent yet, for the boxes of all windows.
 pub struct Drafts {
     drafts: BTreeMap<Key, Draft>,
-    /// What hands the files over.
+    /// Messages that came back while something stood in the box that they can't stand beside.
+    /// Each goes into the box once that is empty.
+    behind: Vec<(Key, Draft)>,
+    /// What hands the files over, those in the boxes and those of messages on their way.
     uploads: Option<Entity<Uploads>>,
     file: Option<PathBuf>,
     writing: Option<Task<()>>,
@@ -97,6 +106,7 @@ impl Default for Drafts {
         }
         Self {
             drafts,
+            behind: Vec::new(),
             uploads: None,
             file,
             writing: None,
@@ -128,6 +138,11 @@ impl Drafts {
         let mut draft = drafts.drafts.remove(key).unwrap_or_default();
         let before = draft.words.clone();
         change(&mut draft);
+        if draft.is_empty()
+            && let Some(at) = drafts.behind.iter().position(|(of, _)| of == key)
+        {
+            draft = drafts.behind.remove(at).1;
+        }
         let same = draft.words == before;
         if !draft.is_empty() || !draft.refused.is_empty() {
             drafts.drafts.insert(key.clone(), draft);
@@ -153,6 +168,11 @@ impl Drafts {
 
     /// Puts something that was written there back, in front of what was written since.
     pub fn give_back(key: &Key, back: Draft, cx: &mut App) {
+        if Self::of(key, cx).is_some_and(|draft| draft.clashes(&back)) {
+            let drafts = cx.default_global::<Self>();
+            drafts.behind.push((key.clone(), back));
+            return;
+        }
         Self::change(key, cx, |draft| {
             let since = mem::replace(draft, back);
             let words = [mem::take(&mut draft.words), since.words];
@@ -171,6 +191,9 @@ impl Drafts {
         if cx.has_global::<Self>() {
             let drafts = cx.global_mut::<Self>();
             drafts.drafts.retain(|key, _| !key.whose.starts_with(HERE));
+            drafts
+                .behind
+                .retain(|(key, _)| !key.whose.starts_with(HERE));
             Self::write(cx);
         }
     }
@@ -182,6 +205,7 @@ impl Drafts {
             return;
         };
         let all = drafts.drafts.iter();
+        let all = all.chain(drafts.behind.iter().map(|(key, draft)| (key, draft)));
         let words = all.filter(|(_, draft)| !draft.words.trim().is_empty());
         let words: Vec<(Key, String)> = words
             .map(|(key, draft)| (key.clone(), draft.words.clone()))
@@ -189,14 +213,22 @@ impl Drafts {
         let pause = cx.background_executor().timer(PAUSE);
         let writing = cx.background_spawn(async move {
             pause.await;
-            let mut kept: BTreeMap<String, BTreeMap<String, Json>> = BTreeMap::new();
+            let mut kept: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
             for (Key { whose, chat }, text) in words {
                 let chats = kept.entry(whose).or_default();
-                chats.insert(chat, Json::from(text));
+                let words = chats.entry(chat).or_default();
+                if !words.is_empty() {
+                    words.push('\n');
+                }
+                words.push_str(&text);
             }
             let kept = kept.into_iter();
             let kept: Json = kept
-                .map(|(whose, chats)| (whose, chats.into_iter().collect::<Json>()))
+                .map(|(whose, chats)| {
+                    let chats = chats.into_iter();
+                    let chats = chats.map(|(chat, words)| (chat, Json::from(words)));
+                    (whose, chats.collect::<Json>())
+                })
                 .collect();
             let written = file
                 .parent()
