@@ -9,6 +9,7 @@ mod calls;
 mod campaigns;
 mod chats;
 mod flows;
+mod groups;
 mod links;
 mod messages;
 mod news;
@@ -25,6 +26,7 @@ pub use campaigns::{
 };
 pub use chats::{Chat, ChatLine, ChatOf, FromAd, LastLine, MayCall, PersonFound, Pinned};
 pub use flows::{FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, FlowState, SavedRow};
+pub use groups::{Group, GroupLine, GroupOf, GroupState, Member};
 pub use links::{AdGreeting, LinkLine, Opens, SignupLink};
 pub use messages::{
     Line, Message, MessagePage, MessageState, MessagesOf, PaymentNow, Place, Quoted, Reason, WhyNot,

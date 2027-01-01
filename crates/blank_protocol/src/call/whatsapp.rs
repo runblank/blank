@@ -7,10 +7,10 @@ use crate::{
     whatsapp::{
         AdGreeting, Audience, AudienceList, AudienceOf, BusinessDetails, Call, CallsOf, Campaign,
         CampaignLine, CampaignPeople, CampaignPeopleOf, CampaignsOf, CatalogSetup, Chat, ChatLine,
-        ChatOf, FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, LinkLine, ListOf, Listed,
-        MessagePage, MessagesOf, PaymentAccounts, PaymentLine, PersonFound, ProductLine,
-        ReadyTemplate, SignupLink, Standing, TemplateFound, TemplateGroup, TemplateOf,
-        TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
+        ChatOf, FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, Group, GroupLine, GroupOf,
+        LinkLine, ListOf, Listed, MessagePage, MessagesOf, PaymentAccounts, PaymentLine,
+        PersonFound, ProductLine, ReadyTemplate, SignupLink, Standing, TemplateFound,
+        TemplateGroup, TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -265,4 +265,22 @@ impl Method for WhatsAppSignupLinks {
     const NAME: &'static str = "whatsapp_signup_links";
     type Params = ListOf;
     type Answer = Listed<SignupLink>;
+}
+
+/// A part of the list of groups.
+pub struct WhatsAppGroups;
+
+impl Method for WhatsAppGroups {
+    const NAME: &'static str = "whatsapp_groups";
+    type Params = ListOf;
+    type Answer = Listed<GroupLine>;
+}
+
+/// One group by its id, with its people.
+pub struct WhatsAppGroup;
+
+impl Method for WhatsAppGroup {
+    const NAME: &'static str = "whatsapp_group";
+    type Params = GroupOf;
+    type Answer = Option<Group>;
 }
