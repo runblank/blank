@@ -189,7 +189,7 @@ pub(crate) async fn part<T: WhatsAppListed>(
     if let Some(sort) = &find.sort {
         let (read, _) = column(&list, &sort.column)?;
         let way = if sort.descending { "DESC" } else { "ASC" };
-        sql.push(format!("{read} {way} NULLS LAST, "));
+        sql.push(format!("{read} {way}, "));
     }
     sql.push(list.order)
         .push(" LIMIT ")
