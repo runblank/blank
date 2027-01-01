@@ -35,7 +35,7 @@ pub fn with_samples(template: &Template) -> SentTemplate {
             .iter()
             .map(|button| one_button(button.kind, &button.text, &button.value))
             .collect(),
-        special: None,
+        ..SentTemplate::default()
     };
     match &template.kind {
         TemplateKind::Carousel(carousel) => sent.special = Some(slides(carousel)),

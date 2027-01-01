@@ -1,5 +1,7 @@
 //! A template as it was sent, with the values in it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{ButtonKind, Category, FileRef, Header, OrderStatus, Payment, Product, ProductSection};
@@ -17,6 +19,10 @@ pub struct SentTemplate {
     pub buttons: Vec<SentButton>,
     /// What only a special kind shows.
     pub special: Option<SentSpecial>,
+    /// What was put in, under the names that `rules::values` has for it. Meta takes the values
+    /// and not the finished text, so they are needed to send the message again.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
