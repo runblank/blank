@@ -2,6 +2,7 @@
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
+use blank_protocol::whatsapp::TemplateOf;
 use blank_whatsapp::{
     Category, Refusal, SendTemplate, Template,
     refusals::chats::{no_offers_to_us, stopped_offers},
@@ -37,6 +38,8 @@ pub struct ChooseTemplate {
     chat: String,
     /// Who it is when there is no chat with them yet.
     new: Option<Somebody>,
+    /// The template that is chosen at first.
+    first: Option<TemplateOf>,
     to: Option<ToWhom>,
     /// What their phone shows above the chat.
     business: String,
@@ -56,6 +59,7 @@ impl ChooseTemplate {
             focus: cx.focus_handle(),
             chat,
             new: None,
+            first: None,
             to: None,
             business: String::new(),
             looked: false,
@@ -72,6 +76,12 @@ impl ChooseTemplate {
     /// Says who gets it when there is no chat with them yet.
     pub fn writing_to(mut self, new: Option<Somebody>) -> Self {
         self.new = new;
+        self
+    }
+
+    /// Chooses a template at first, in place of the first of the list.
+    pub fn starting_with(mut self, template: TemplateOf) -> Self {
+        self.first = Some(template);
         self
     }
 
@@ -140,6 +150,7 @@ impl ChooseTemplate {
         };
         let why = ChooseFor {
             business: self.business.clone().into(),
+            chosen: self.first.clone(),
             sending: Some(sending),
             ..ChooseFor::default()
         };
