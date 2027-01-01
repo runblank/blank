@@ -10,7 +10,7 @@ use super::{
     words::{read, write},
 };
 use crate::whatsapp::{
-    parts::{FormCell, FormFieldEvent, FormText},
+    parts::{FormArea, FormCell, FormFieldEvent, FormText},
     template_form::fields::Field,
 };
 
@@ -39,6 +39,32 @@ impl FlowForm {
         });
         self.show_field(at, cx);
         line
+    }
+
+    /// The field of several lines for the words at `at`, made by `make` when it is new.
+    pub(super) fn area(
+        &mut self,
+        at: &str,
+        make: impl FnOnce(&mut Window, &mut Context<FormArea>) -> FormArea,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FormArea> {
+        let known = self.fields.get(at).and_then(|(field, _)| match field {
+            Field::Area(area) => Some(area.clone()),
+            Field::Line(_) => None,
+        });
+        let area = known.unwrap_or_else(|| {
+            let area = cx.new(|cx| make(window, cx));
+            let name = at.to_string();
+            let heard = cx.subscribe(&area, move |this, _, event, cx| {
+                this.field_said(&name, *event, cx);
+            });
+            let field = Field::Area(area.clone());
+            self.fields.insert(at.to_string(), (field, heard));
+            area
+        });
+        self.show_field(at, cx);
+        area
     }
 
     fn show_field(&self, at: &str, cx: &mut Context<Self>) {
@@ -98,5 +124,11 @@ impl FlowForm {
     /// Where the field at `at` was drawn last.
     pub(super) fn place(&self, at: &str) -> Option<Bounds<Pixels>> {
         self.places.borrow().get(at).copied()
+    }
+
+    /// Forgets the fields of the parts, when other parts stand in their places.
+    pub(super) fn forget_parts(&mut self) {
+        let of_a_part = |at: &str| at.contains(".parts.");
+        self.fields.retain(|at, _| !of_a_part(at));
     }
 }

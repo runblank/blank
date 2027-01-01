@@ -141,6 +141,7 @@ impl FlowForm {
     fn parts_moved(&mut self, cx: &mut Context<Self>) {
         self.mistakes
             .forget(&format!("screens.{}.parts.", self.screen));
+        self.forget_parts();
         self.changed(cx);
     }
 }

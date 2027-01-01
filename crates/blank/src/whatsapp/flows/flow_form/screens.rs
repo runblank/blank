@@ -174,6 +174,7 @@ impl FlowForm {
             None => return,
         }
         self.mistakes.forget("screens.");
+        self.forget_parts();
         self.show_screen(to.unwrap_or(now.saturating_sub(1)), cx);
         self.changed(cx);
     }

@@ -1,5 +1,5 @@
 //! Where the words of each field stand in a flow. A field is known by the name that the rules
-//! have for it, such as `name` or `screens.0.title`.
+//! have for it, such as `name` or `screens.0.parts.1.ask`.
 
 use blank_whatsapp::Flow;
 
@@ -17,6 +17,7 @@ pub fn of_part(screen: usize, part: usize, field: &str) -> String {
 enum Spot<'a> {
     Name,
     Screen(usize, &'a str),
+    Part(usize, usize, &'a str),
 }
 
 fn spot(at: &str) -> Option<Spot<'_>> {
@@ -25,6 +26,9 @@ fn spot(at: &str) -> Option<Spot<'_>> {
     Some(match pieces.as_slice() {
         ["name"] => Spot::Name,
         ["screens", screen, field] => Spot::Screen(number(screen)?, field),
+        ["screens", screen, "parts", part, field] => {
+            Spot::Part(number(screen)?, number(part)?, field)
+        }
         _ => return None,
     })
 }
@@ -35,6 +39,14 @@ pub fn read(flow: &Flow, at: &str) -> Option<String> {
         Spot::Name => &flow.name,
         Spot::Screen(screen, "title") => &flow.screens.get(screen)?.title,
         Spot::Screen(screen, "button") => &flow.screens.get(screen)?.button,
+        Spot::Part(screen, part, field) => {
+            let part = flow.screens.get(screen)?.parts.get(part)?;
+            match field {
+                "ask" => &part.ask,
+                "helper" => &part.helper,
+                _ => return None,
+            }
+        }
         Spot::Screen(..) => return None,
     };
     Some(words.clone())
@@ -52,6 +64,14 @@ fn field<'a>(flow: &'a mut Flow, at: &str) -> Option<&'a mut String> {
         Spot::Name => &mut flow.name,
         Spot::Screen(screen, "title") => &mut flow.screens.get_mut(screen)?.title,
         Spot::Screen(screen, "button") => &mut flow.screens.get_mut(screen)?.button,
+        Spot::Part(screen, part, field) => {
+            let part = flow.screens.get_mut(screen)?.parts.get_mut(part)?;
+            match field {
+                "ask" => &mut part.ask,
+                "helper" => &mut part.helper,
+                _ => return None,
+            }
+        }
         Spot::Screen(..) => return None,
     })
 }
