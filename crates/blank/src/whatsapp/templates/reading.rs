@@ -20,6 +20,7 @@ impl TemplateList {
 
     /// Reads the first page for other words, filters or another order.
     pub(super) fn search(&mut self, cx: &mut Context<Self>) {
+        self.toward = None;
         self.pages.update(cx, |pages, cx| pages.restart(cx));
         self.read(true, cx);
     }
@@ -60,9 +61,17 @@ impl TemplateList {
             most: page.most,
         });
         self.note_used(cx);
+        let marked = self.marked();
         let (rows, from_top) = (self.rows.len(), std::mem::take(&mut self.from_top));
         self.table
-            .update(cx, |table, cx| table.set_rows(rows, None, from_top, cx));
+            .update(cx, |table, cx| table.set_rows(rows, marked, from_top, cx));
+        if let Some(down) = self.toward.take()
+            && let Some(last) = rows.checked_sub(1)
+        {
+            let row = if down { 0 } else { last };
+            self.table.update(cx, |table, cx| table.mark(Some(row), cx));
+            self.open_row(row, cx);
+        }
         cx.notify();
     }
 

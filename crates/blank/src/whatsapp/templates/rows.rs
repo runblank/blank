@@ -10,12 +10,21 @@ use crate::whatsapp::parts::{
     ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count, found,
 };
 
-/// The columns.
-pub(super) fn columns() -> Vec<TableColumn> {
+/// The columns. With a side panel beside the list there is only room for some.
+pub(super) fn columns(beside: bool) -> Vec<TableColumn> {
     use ColumnWidth::{Fixed, Share};
     let edited = TableColumn::new("edited_at", "Last edited", Fixed(88.0)).number();
     let category = TableColumn::new("category", "Category", Fixed(88.0));
     let language = TableColumn::new("language", "Language", Fixed(58.0));
+    if beside {
+        return vec![
+            TableColumn::new("name", "Template name", Share(1.0)),
+            category,
+            language,
+            TableColumn::new("state", "Status", Fixed(86.0)),
+            edited,
+        ];
+    }
     vec![
         TableColumn::new("name", "Template name", Fixed(250.0)),
         TableColumn::new("text", "Message", Share(1.0)),
@@ -87,26 +96,30 @@ impl TemplateList {
         let edited = quiet(When::at(line.edited_at).date());
         let category = div().child(line.category.name());
         let language = div().child(SharedString::from(line.language.clone()));
-        let text = div().truncate().text_color(soft);
-        let text = text.child(found(in_one_line(&line.text), search, cx));
-        let went_out = line.delivered > 0;
-        let number = |words: String| if went_out { words } else { String::new() };
-        let cells = vec![
-            name,
-            text,
-            category,
-            language,
-            state(line, cx),
-            div().child(number(count(line.delivered))),
-            quiet(number(percent(line.read, line.delivered))),
-            edited,
-        ];
+        let cells = if self.beside.is_some() {
+            vec![name, category, language, state(line, false, cx), edited]
+        } else {
+            let text = div().truncate().text_color(soft);
+            let text = text.child(found(in_one_line(&line.text), search, cx));
+            let went_out = line.delivered > 0;
+            let number = |words: String| if went_out { words } else { String::new() };
+            vec![
+                name,
+                text,
+                category,
+                language,
+                state(line, true, cx),
+                div().child(number(count(line.delivered))),
+                quiet(number(percent(line.read, line.delivered))),
+                edited,
+            ]
+        };
         cells.into_iter().map(Div::into_any_element).collect()
     }
 }
 
-fn state(line: &TemplateLine, cx: &App) -> Div {
-    let quality = quality_name(line.state, line.quality);
+fn state(line: &TemplateLine, with_quality: bool, cx: &App) -> Div {
+    let quality = quality_name(line.state, line.quality).filter(|_| with_quality);
     div()
         .flex()
         .items_center()
