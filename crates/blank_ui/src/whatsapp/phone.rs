@@ -13,7 +13,7 @@ use super::{
     colors,
     flow::{flow_screen, response_sent},
     touched::Touched,
-    writing::{questions, writing_box},
+    writing::{commands, questions, writing_box},
     zoom::{PHONE_HEIGHT, Zoom},
 };
 use crate::icons;
@@ -44,6 +44,8 @@ pub struct Phone {
     catalog: Rc<[Product]>,
     typed: SharedString,
     questions: Vec<SharedString>,
+    /// The commands of the business and what each does.
+    commands: Vec<(SharedString, SharedString)>,
     flow: Option<Rc<Flow>>,
     /// The open screen of the flow and who is told to change it, when the phone doesn't
     /// decide itself.
@@ -67,6 +69,7 @@ impl Phone {
             catalog: Rc::new([]),
             typed: SharedString::default(),
             questions: Vec::new(),
+            commands: Vec::new(),
             flow: None,
             screen: None,
         }
@@ -112,6 +115,19 @@ impl Phone {
     ) -> Self {
         self.questions = questions.into_iter().map(Into::into).collect();
         self
+    }
+
+    /// Shows the commands of the business, as names without the slash and what each does.
+    /// A slash stands in the box for writing.
+    pub fn commands<S: Into<SharedString>>(
+        mut self,
+        commands: impl IntoIterator<Item = (S, S)>,
+    ) -> Self {
+        let commands = commands.into_iter();
+        self.commands = commands
+            .map(|(name, note)| (name.into(), note.into()))
+            .collect();
+        self.typed("/")
     }
 
     /// The flow that opens from a button in the chat.
@@ -243,6 +259,9 @@ impl Phone {
         }
         if !self.questions.is_empty() {
             said.push(questions(&self.questions, zoom).into_any_element());
+        }
+        if !self.commands.is_empty() {
+            said.push(commands(&self.commands, zoom).into_any_element());
         }
         div()
             .relative()

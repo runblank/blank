@@ -87,3 +87,34 @@ pub(super) fn questions(questions: &[SharedString], zoom: Zoom) -> Div {
                 .child(question.clone())
         }))
 }
+
+/// The commands a person sees who typed a slash, each with what it does.
+pub(super) fn commands(commands: &[(SharedString, SharedString)], zoom: Zoom) -> Div {
+    div()
+        .flex_none()
+        .mt_auto()
+        .mx(zoom.px(-10.0))
+        .mb(zoom.px(-8.0))
+        .w(zoom.px(254.0))
+        .rounded_t(zoom.px(10.0))
+        .bg(colors::paper())
+        .children(commands.iter().map(|(name, note)| {
+            div()
+                .py(zoom.px(8.0))
+                .px(zoom.px(14.0))
+                .border_b(zoom.px(1.0))
+                .border_color(colors::row_line())
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("/{name}")),
+                )
+                .child(
+                    div()
+                        .text_size(zoom.px(12.0))
+                        .line_height(zoom.px(15.0))
+                        .text_color(colors::soft())
+                        .child(note.clone()),
+                )
+        }))
+}
