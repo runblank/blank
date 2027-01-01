@@ -11,8 +11,9 @@ use super::{
     ChooserEvent, TemplateChooser,
     keys::{is, named},
     row::template_row,
+    template_with,
 };
-use crate::whatsapp::parts::{Dialog, FindKey, Notice, amount::count, list_count};
+use crate::whatsapp::parts::{Dialog, FindKey, Notice, amount::count, list_count, template_phone};
 
 impl TemplateChooser {
     /// The search field and the filters, and at the right how many there are.
@@ -127,6 +128,25 @@ impl TemplateChooser {
                 this.child(self.values.clone())
             })
     }
+
+    /// The template as it will arrive.
+    fn phone(&self, cx: &App) -> Div {
+        let colors = cx.theme().colors;
+        let phone = self.open.as_ref().map(|template| {
+            let template = template_with(template, &self.values.read(cx).values(cx));
+            let (business, pictures) = (self.why.business.clone(), self.why.pictures.as_ref());
+            template_phone("chosen-template", business, &template, pictures, cx)
+        });
+        div()
+            .flex_none()
+            .w(px(292.0))
+            .py(px(12.0))
+            .border_l_1()
+            .border_color(colors.line)
+            .bg(colors.band)
+            .overflow_hidden()
+            .children(phone)
+    }
 }
 
 impl Render for TemplateChooser {
@@ -161,7 +181,8 @@ impl Render for TemplateChooser {
                             .child(self.list(cx))
                             .child(self.pages.clone()),
                     )
-                    .when(sending, |this| this.child(self.middle(cx))),
+                    .when(sending, |this| this.child(self.middle(cx)))
+                    .child(self.phone(cx)),
             )
             .footer(div().flex_1())
             .footer(

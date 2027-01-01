@@ -20,13 +20,13 @@ use blank_protocol::whatsapp::{TemplateLine, TemplateOf};
 use blank_ui::{PickChoice, PickList};
 use blank_whatsapp::{Refusal, Template};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Task,
-    Window, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, SharedString,
+    Subscription, Task, Window, prelude::*,
 };
 
 use super::{
     Filter, FilterEvent, FilterRow, FindEvent, FindField, FormFieldEvent, Pages, PagesEvent,
-    ValueEvent, ValueFields,
+    Pictures, ValueEvent, ValueFields,
 };
 
 pub use sending::{Judge, SendingTo};
@@ -36,6 +36,9 @@ pub use source::{Reading, TemplateSource};
 /// What a template is chosen for.
 #[derive(Clone, Default)]
 pub struct ChooseFor {
+    /// The name at the top of the phone, and where the pictures in it come from.
+    pub business: SharedString,
+    pub pictures: Option<Pictures>,
     /// What a template has to be besides active. Nothing says that others were left out.
     pub only: Vec<Asked>,
     /// The template that is chosen at first. Without one it is the first of the list.
