@@ -32,6 +32,7 @@ pub mod state_mark;
 pub mod table;
 pub mod template_chooser;
 pub mod tick;
+pub mod trouble;
 pub mod value_fields;
 pub mod variables;
 pub mod when;
@@ -66,6 +67,7 @@ pub use template_chooser::{
     TemplateSource, greet, missing_values, template_slots, template_with,
 };
 pub use tick::{Tick, popup_line, tick_box, tick_mark};
+pub use trouble::{Help, Trouble};
 pub use value_fields::{ValueEvent, ValueFields, ValueSlot};
 pub use variables::{next_variable, variable_name};
 pub use when::When;
