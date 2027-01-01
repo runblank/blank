@@ -48,9 +48,43 @@ impl Formatted {
         read
     }
 
+    /// The same words with their web addresses as links.
+    pub fn with_links(mut self) -> Self {
+        let links = links(&self.text);
+        let mut looks = Vec::with_capacity(self.looks.len());
+        for (range, look) in self.looks {
+            let mut at = range.start;
+            for link in links
+                .iter()
+                .filter(|link| link.start < range.end && link.end > range.start && !look.code)
+            {
+                let (start, end) = (link.start.max(range.start), link.end.min(range.end));
+                looks.push((at..start, look));
+                looks.push((start..end, Look { link: true, ..look }));
+                at = end;
+            }
+            looks.push((at..range.end, look));
+        }
+        looks.retain(|(range, _)| !range.is_empty());
+        self.looks = looks;
+        self
+    }
+
     /// The words without any marks.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The web addresses in it, as they stand in [`Self::text`], once they are links.
+    pub fn link_ranges(&self) -> Vec<Range<usize>> {
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        for (range, _) in self.looks.iter().filter(|(_, look)| look.link) {
+            match ranges.last_mut() {
+                Some(last) if last.end == range.start => last.end = range.end,
+                _ => ranges.push(range.clone()),
+            }
+        }
+        ranges
     }
 
     /// The words ready to draw, with bold words in `bold` and links in `link`.
@@ -147,6 +181,27 @@ fn code_block(text: &str) -> Option<(&str, &str, &str)> {
     (!code.is_empty() && !code.contains('`')).then_some((before, code, after))
 }
 
+/// Where web addresses stand in `text`.
+fn links(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(next) = text[at..].find("http") {
+        let start = at + next;
+        let end = text[start..]
+            .find(char::is_whitespace)
+            .map_or(text.len(), |length| start + length);
+        let address = text[start..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+        let host = address
+            .strip_prefix("https://")
+            .or_else(|| address.strip_prefix("http://"));
+        if host.is_some_and(|host| !host.is_empty()) {
+            found.push(start..start + address.len());
+        }
+        at = end;
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +244,12 @@ mod tests {
         ] {
             assert_eq!(read(Formatted::new(text)), shown);
         }
+    }
+
+    #[test]
+    fn links_end_before_the_full_stop() {
+        let text = "See https://a.example/x_y_z. Or *http://b.example*, https:// no";
+        let shown = "See <a:https://a.example/x_y_z>. Or <ba:http://b.example>, https:// no";
+        assert_eq!(read(Formatted::new(text).with_links()), shown);
     }
 }
