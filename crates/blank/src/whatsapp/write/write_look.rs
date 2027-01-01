@@ -133,18 +133,22 @@ impl WriteBox {
     }
 
     fn tools(&self, cx: &mut Context<Self>) -> Div {
-        let emoji = self.emoji.clone();
+        let (emoji, menu) = (self.emoji.clone(), self.menu.clone());
         let smile = Self::tool("emoji", icons::SMILE).on_click(move |click, window, cx| {
             emoji.update(cx, |emoji, cx| emoji.toggle(click, window, cx));
         });
-        let clip = Self::tool("attach", icons::PAPERCLIP)
-            .on_click(cx.listener(|this, _, _, cx| this.choose(None, cx)));
+        let clip = Self::tool("attach", icons::PAPERCLIP).on_click(cx.listener(
+            move |this, click, window, cx| {
+                let offers = this.offers(cx);
+                menu.update(cx, |menu, cx| menu.toggle(offers, click, window, cx));
+            },
+        ));
         div()
             .flex()
             .items_center()
             .gap(px(6.0))
             .child(div().relative().child(smile).child(self.emoji.clone()))
-            .child(clip)
+            .child(div().relative().child(clip).child(self.menu.clone()))
     }
 
     /// The box while anything can be written.

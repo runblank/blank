@@ -8,7 +8,7 @@ use std::{
 
 use blank_protocol::{
     call,
-    whatsapp::{Chat, InChat},
+    whatsapp::{Chat, InChat, Number},
 };
 use blank_ui::{LongTextInput, LongTextInputEvent};
 use blank_whatsapp::{
@@ -20,7 +20,12 @@ use gpui::{
     App, AppContext, Context, Entity, Focusable, SharedString, Subscription, Task, Window, px,
 };
 
-use super::{attached::Attachment, drafts::Drafts, upload::Uploads};
+use super::{
+    attached::Attachment,
+    drafts::Drafts,
+    plus_menu::{Offers, PlusMenu},
+    upload::Uploads,
+};
 use crate::{
     cloud_file::now_secs,
     whatsapp::{Frame, Somebody, chats::Quoted, parts::EmojiMenu},
@@ -56,6 +61,7 @@ pub struct WriteBox {
     others: HashMap<String, Beside>,
     pub(super) uploads: Entity<Uploads>,
     pub(super) emoji: Entity<EmojiMenu>,
+    pub(super) menu: Entity<PlusMenu>,
     /// Messages whose file the workspace doesn't have yet.
     pub(super) waiting: Vec<super::going_out::GoingOut>,
     /// Why the last message didn't go out.
@@ -71,9 +77,11 @@ impl WriteBox {
     pub fn new(frame: Frame, cx: &mut Context<Self>) -> Self {
         let uploads = cx.new(|_| Uploads::new(frame.store().cloned()));
         let emoji = cx.new(|cx| EmojiMenu::new(28.0, cx).with(EMOJI));
+        let menu = cx.new(PlusMenu::new);
         let heard = vec![
             cx.subscribe(&uploads, Self::uploaded),
             cx.observe(&uploads, |_, _, cx| cx.notify()),
+            cx.subscribe(&menu, Self::add),
         ];
         Self {
             frame,
@@ -84,6 +92,7 @@ impl WriteBox {
             others: HashMap::new(),
             uploads,
             emoji,
+            menu,
             waiting: Vec::new(),
             refused: Vec::new(),
             hold: false,
@@ -161,6 +170,23 @@ impl WriteBox {
     pub(super) fn is_open(&self) -> bool {
         let until = self.chat.as_ref().and_then(|chat| chat.can_write_until);
         until.is_some_and(|until| until > now_secs() as i64)
+    }
+
+    /// What the menu of the paper clip offers in this chat.
+    pub(super) fn offers(&self, cx: &App) -> Offers {
+        let from = self.from();
+        let standing = self
+            .frame
+            .store()
+            .and_then(|store| store.read(cx).whatsapp());
+        let mut numbers = standing.into_iter().flat_map(|standing| &standing.numbers);
+        let number: Option<&Number> = numbers.find(|number| number.name == from);
+        Offers {
+            few: false,
+            call_button: number.is_some_and(|number| number.can_call),
+            asks_number: self.chat.as_ref().is_some_and(|chat| chat.phone.is_none()),
+            payment: number.is_some_and(|number| number.phone.starts_with("+91")),
+        }
     }
 
     /// The field for the words, made when it is needed first.

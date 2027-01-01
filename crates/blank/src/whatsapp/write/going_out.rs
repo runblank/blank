@@ -4,15 +4,18 @@
 use std::path::PathBuf;
 
 use blank_whatsapp::{Content, FileRef, Refusal, SendMessage, rules::files::Attached};
-use gpui::{Context, Entity};
+use gpui::{AppContext, Context, Entity};
 
 use super::{
     attached::{Attachment, Kind},
     drafts::Drafts,
+    plus_menu::{Add, PlusMenu},
+    say::{SayDialog, Sent},
     send::{did_not_work, run},
     upload::{UploadEvent, Uploads, choose_file, local_file},
     write_box::{Beside, WriteBox},
 };
+use crate::whatsapp::{Place, Say};
 
 /// A message that left the box.
 #[derive(Clone)]
@@ -205,6 +208,40 @@ impl WriteBox {
             })
             .ok();
         }));
+    }
+
+    /// Takes what was chosen in the menu of the paper clip.
+    pub(super) fn add(&mut self, _: Entity<PlusMenu>, add: &Add, cx: &mut Context<Self>) {
+        let Some(chat) = self.to() else {
+            return;
+        };
+        let place = match *add {
+            Add::PhotoOrVideo => return self.choose(None, cx),
+            Add::Document => return self.choose(Some(Attached::Document), cx),
+            Add::Sticker => return self.choose(Some(Attached::Sticker), cx),
+            Add::Say(what) => return self.say(chat, what, cx),
+            Add::Flow => Place::SendFlow { chat },
+            Add::Show(what) => Place::Show { chat, what },
+            Add::Payment => Place::AskForPayment { chat, order: None },
+        };
+        self.frame.open(place, cx);
+    }
+
+    /// Opens the window for one kind of message. It answers what the box would answer.
+    fn say(&mut self, chat: String, what: Say, cx: &mut Context<Self>) {
+        let answers = self.beside.answers.as_ref().map(|(id, _)| id.to_string());
+        let (frame, to) = (self.frame.clone(), chat.clone());
+        let dialog = cx.new(|cx| SayDialog::new(to, what, frame, cx).answering(answers));
+        let key = self.key();
+        cx.subscribe(&dialog, move |this, _, _: &Sent, cx| {
+            if let Some(key) = &key {
+                this.beside_of(key).answers = None;
+            }
+            cx.notify();
+        })
+        .detach();
+        self.frame
+            .open_dialog(Place::Say { chat, what }, dialog, cx);
     }
 }
 
