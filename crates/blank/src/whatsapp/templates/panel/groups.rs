@@ -4,7 +4,7 @@ use blank_protocol::{Nothing, call, whatsapp::TemplateGroup};
 use blank_whatsapp::SaveTemplateGroup;
 use gpui::{ClickEvent, Context, Window};
 
-use super::TemplatePanel;
+use super::{TemplatePanel, actions::key_of};
 use crate::whatsapp::{
     Place,
     parts::{MenuChoice, MenuLine},
@@ -51,7 +51,10 @@ impl TemplatePanel {
     /// Puts the template into the group that was taken, and shows that group.
     pub(super) fn add_to_group(&mut self, key: &str, cx: &mut Context<Self>) {
         if key == NEW {
-            let place = Place::TemplateGroupForm { group: None };
+            let place = Place::TemplateGroupForm {
+                group: None,
+                templates: self.found.iter().map(key_of).collect(),
+            };
             self.frame.open(place, cx);
             return;
         }

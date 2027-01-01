@@ -51,8 +51,9 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
         Place::TemplateGroup { name } => {
             Rc::new(cx.new(|cx| template_kinds::group::TemplateGroup::new(name.clone(), frame, cx)))
         }
-        Place::TemplateGroupForm { group } => Rc::new(cx.new(|cx| {
-            template_kinds::group_form::TemplateGroupForm::new(group.clone(), frame, cx)
+        Place::TemplateGroupForm { group, templates } => Rc::new(cx.new(|cx| {
+            let (group, templates) = (group.clone(), templates.clone());
+            template_kinds::group_form::TemplateGroupForm::new(group, templates, frame, cx)
         })),
         Place::CompareTemplates { first, second } => Rc::new(cx.new(|cx| {
             template_kinds::compare::CompareTemplates::new(first.clone(), second.clone(), frame, cx)

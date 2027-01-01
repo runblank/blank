@@ -283,6 +283,8 @@ pub enum Place {
     TemplateGroups,
     TemplateGroupForm {
         group: Option<String>,
+        /// The templates a new group begins with.
+        templates: Vec<TemplateKey>,
     },
     CompareTemplates {
         first: Option<TemplateKey>,
@@ -525,7 +527,7 @@ impl Place {
             ),
             Self::TemplateLibrary => "Template library".into(),
             Self::TemplateGroups => "Template groups".into(),
-            Self::TemplateGroupForm { group } | Self::GroupForm { group } => {
+            Self::TemplateGroupForm { group, .. } | Self::GroupForm { group } => {
                 form(group.is_some(), "Edit group", "New group")
             }
             Self::CompareTemplates { .. } => "Compare templates".into(),

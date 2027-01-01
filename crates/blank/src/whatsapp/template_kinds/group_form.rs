@@ -51,14 +51,19 @@ pub struct TemplateGroupForm {
 }
 
 impl TemplateGroupForm {
-    /// A form for the group of this name, or for a new one.
-    pub fn new(group: Option<String>, frame: Frame, cx: &mut Context<Self>) -> Self {
+    /// A form for the group of this name, or for a new one with `templates` in it.
+    pub fn new(
+        group: Option<String>,
+        templates: Vec<TemplateKey>,
+        frame: Frame,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut this = Self {
             shown: ShownTemplate::new(&frame, cx),
             frame,
             was: group,
             groups: None,
-            templates: Vec::new(),
+            templates,
             fields: None,
             progress: Progress::default(),
             reading: None,
@@ -71,6 +76,7 @@ impl TemplateGroupForm {
             cx.notify();
         });
         this.read(cx);
+        this.show(this.templates.first().cloned(), cx);
         this
     }
 

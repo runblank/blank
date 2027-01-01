@@ -273,6 +273,7 @@ impl Render for TemplateGroup {
         }
         let form = Place::TemplateGroupForm {
             group: Some(group.name.clone()),
+            templates: Vec::new(),
         };
         panel
             .action(self.frame.opens("edit-group", "Edit", form).plain())

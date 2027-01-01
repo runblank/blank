@@ -118,7 +118,10 @@ fn columns() -> Vec<TableColumn> {
 
 impl PlaceView for TemplateGroups {
     fn buttons(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let form = Place::TemplateGroupForm { group: None };
+        let form = Place::TemplateGroupForm {
+            group: None,
+            templates: Vec::new(),
+        };
         let new: Button = self.frame.opens("new-group", "New group", form);
         vec![new.icon(icons::PLUS).into_any_element()]
     }
