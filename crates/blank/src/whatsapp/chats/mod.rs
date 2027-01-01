@@ -5,6 +5,7 @@ mod chat_view;
 mod filled;
 mod floats;
 mod head;
+mod in_short;
 mod kept;
 mod lines;
 mod list_view;
@@ -19,6 +20,7 @@ mod people;
 mod pieces;
 mod row;
 mod said;
+pub mod shown;
 mod voice;
 
 use blank_ui::icons;

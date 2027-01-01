@@ -102,37 +102,4 @@ impl ChatMessage {
     pub fn is_here(&self) -> bool {
         !matches!(self.content, Content::Deleted | Content::Unsupported)
     }
-
-    /// Its words on one line, for the answer to it.
-    pub fn in_short(&self) -> SharedString {
-        let words = match &self.content {
-            Content::Text { text }
-            | Content::Buttons { text, .. }
-            | Content::List { text, .. }
-            | Content::Link { text, .. }
-            | Content::CallButton { text, .. }
-            | Content::Cards { text, .. }
-            | Content::AskFor { text, .. }
-            | Content::Flow { text, .. }
-            | Content::Answer { text, .. } => text.clone(),
-            Content::Photo { text, .. } | Content::Video { text, .. } if !text.is_empty() => {
-                text.clone()
-            }
-            Content::Template(sent) => sent.body.clone(),
-            Content::Video { .. } => "Video".to_string(),
-            Content::Sticker { .. } => "Sticker".to_string(),
-            Content::Voice { .. } => "Voice message".to_string(),
-            Content::Location(_) => "Location".to_string(),
-            Content::Document { file, text } if text.is_empty() => file.name.clone(),
-            Content::Document { text, .. } => text.clone(),
-            Content::Contact(person) => person.name.clone(),
-            Content::FlowAnswer(filled) => filled.flow.clone(),
-            _ => "Photo".to_string(),
-        };
-        words
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .into()
-    }
 }
