@@ -4,6 +4,7 @@ pub mod agreement;
 pub mod highest_price;
 pub mod results;
 pub mod sign_up;
+pub mod sign_up_fields;
 pub mod sign_up_form;
 pub mod sign_ups;
 
