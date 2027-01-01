@@ -1,10 +1,11 @@
 //! The fields of a group, and what a person sees who gets its link.
 
-use blank_protocol::whatsapp::Group;
+use blank_protocol::whatsapp::{Group, Number};
 use blank_theme::ActiveTheme;
 use blank_ui::{PickChoice, PickList, PickListSize, whatsapp::Phone};
 use blank_whatsapp::{
     Content, FileRef, Joining, SaveGroup,
+    refusals::groups::number_has_none,
     rules::groups::{LONGEST_ABOUT, LONGEST_NAME},
 };
 use gpui::{
@@ -12,8 +13,11 @@ use gpui::{
 };
 
 use super::group_form::GroupForm;
-use crate::whatsapp::parts::{
-    FileField, FormArea, FormCell, FormText, Mistakes, choice_card, form_section, phone,
+use crate::whatsapp::{
+    Frame, Place,
+    parts::{
+        FileField, FormArea, FormCell, FormText, Mistakes, Notice, choice_card, form_section, phone,
+    },
 };
 
 /// The fields by the names their mistakes go by.
@@ -197,4 +201,25 @@ pub fn group_phone(
         .says([invite])
         .pictures(move |_| photo.clone())
         .joins(about.to_string())
+}
+
+/// Why there can't be a group yet, and what helps.
+pub fn no_number(frame: &Frame, numbers: &[Number], cx: &App) -> Div {
+    let in_blank = numbers.iter().find(|number| !number.on_phone);
+    let notice = match in_blank.or(numbers.first()) {
+        // One with the blue tick is on a phone, so asking for the blue tick wouldn't help.
+        Some(_) if numbers.iter().any(|number| number.blue_tick) => {
+            Notice::new(number_has_none().why)
+        }
+        Some(number) => {
+            let place = Place::BlueTick {
+                number: number.name.clone(),
+            };
+            let words =
+                "Only numbers with the blue tick can have groups. None of yours has it yet.";
+            Notice::new(words).button(frame.opens("ask-blue-tick", "Ask for the blue tick", place))
+        }
+        None => return div(),
+    };
+    form_section(true, cx).child(div().col_span(4).child(notice))
 }

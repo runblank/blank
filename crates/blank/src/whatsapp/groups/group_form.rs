@@ -15,7 +15,7 @@ use gpui::{
     div, prelude::*,
 };
 
-use super::group_fields::{GroupFields, NAME, PHOTO};
+use super::group_fields::{GroupFields, NAME, PHOTO, group_phone, no_number};
 use crate::whatsapp::{
     Frame, Place, PlaceView,
     chats::Files,
@@ -110,6 +110,12 @@ impl GroupForm {
         let store = self.frame.store().map(|store| store.read(cx));
         let standing = store.and_then(|store| store.whatsapp());
         standing.map_or(&[], |standing| &standing.numbers)
+    }
+
+    /// A new group needs a number that can have one, and there is none.
+    fn has_no_number(&self, cx: &App) -> bool {
+        let numbers = self.numbers(cx);
+        self.was.is_none() && !numbers.is_empty() && !numbers.iter().any(can_have)
     }
 
     fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -314,6 +320,9 @@ impl Form for GroupForm {
 
 impl PlaceView for GroupForm {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.has_no_number(cx) {
+            return Vec::new();
+        }
         let words = match self.was {
             Some(_) => "Save",
             None => "Make group",
@@ -325,6 +334,12 @@ impl PlaceView for GroupForm {
 impl Render for GroupForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row = div().flex().flex_1().min_w_0().min_h_0();
+        if self.has_no_number(cx) {
+            let phone = group_phone(&self.business, "", "", None, false);
+            return row
+                .child(form_page().child(no_number(&self.frame, self.numbers(cx), cx)))
+                .child(phone_side(phone, cx));
+        }
         if self.fields.is_none() {
             self.make(window, cx);
         }
