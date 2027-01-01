@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 
 use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize, icons};
 use blank_whatsapp::{
-    Refusal, ValueFrom,
+    Product, Refusal, ValueFrom,
     rules::values::{Slot, Takes, slots},
 };
-use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, prelude::*, px,
+};
 
 use super::{
     CampaignForm,
@@ -68,6 +70,19 @@ impl VariableFields {
             }
         }
         false
+    }
+
+    /// The products that are chosen, by their codes.
+    pub fn products(&self, cx: &App) -> BTreeMap<String, Product> {
+        let fields = self.fields.values();
+        let fields = fields.filter_map(|(_, fields, _)| match fields {
+            Fields::Products(field, _) => Some(field.read(cx)),
+            _ => None,
+        });
+        let products = fields.flat_map(ProductsField::products);
+        products
+            .map(|product| (product.code.clone(), product.clone()))
+            .collect()
     }
 }
 
@@ -312,6 +327,8 @@ fn products_field(
     let heard = cx.subscribe(&field, move |this, field, _: &ProductsChanged, cx| {
         let codes = field.read(cx).value();
         this.set_value(&key, ValueFrom::Text(codes), cx);
+        // The phone shows what they are called, which is read after the codes.
+        cx.notify();
     });
     (Fields::Products(field, String::new()), Some(heard))
 }

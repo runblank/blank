@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use blank_protocol::whatsapp::AudiencePerson;
 use blank_whatsapp::{
-    Clock, Found, Refusal, SentTemplate, Template, ValueFrom,
+    Clock, Found, Product, Refusal, SentTemplate, Template, ValueFrom,
     rules::values::{Sending, Slot, Takes, check, slots},
 };
 
@@ -114,17 +114,18 @@ fn sending(at: i64, clock: &Clock) -> Sending<'_> {
     }
 }
 
-/// The message as `person` gets it.
+/// The message as `person` gets it, with the chosen `products` by their codes.
 pub fn message_for(
     template: &Template,
     values: &BTreeMap<String, ValueFrom>,
+    products: &BTreeMap<String, Product>,
     person: Option<&AudiencePerson>,
     at: i64,
 ) -> SentTemplate {
     let clock = Clock::of(None);
     let found = Found {
         sending: sending(at, &clock),
-        products: &BTreeMap::new(),
+        products,
     };
     template.filled(&values_of(values, person), &found)
 }

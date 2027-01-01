@@ -160,10 +160,10 @@ impl CampaignForm {
             return phone_side_over(phone(ID, business), self.pager(false, cx), cx);
         };
         let person = self.reached.shown.as_ref();
-        let mut sent = message_for(template, &self.written.values, person, self.goes_out.at());
-        let picks = self.meta_chooses() && self.picks().is_some();
-        if let Some(store) = Store::shared(cx).filter(|_| picks) {
-            // Some that Meta could pick.
+        let (values, chosen) = (&self.written.values, self.variables.products(cx));
+        let mut sent = message_for(template, values, &chosen, person, self.goes_out.at());
+        if let Some(store) = Store::shared(cx).filter(|_| chosen.is_empty()) {
+            // Some that could be chosen, by somebody or by Meta.
             let products = store.read(cx).whatsapp_products();
             show_products(&mut sent, &template.kind, products);
         }
