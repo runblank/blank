@@ -9,8 +9,10 @@ use super::{
     CHOICE, CallSettings, FIELD,
     choices::Pick,
     draft::{Button, Draft, Part},
-    row,
+    mistake, row,
+    saving::GREETING,
 };
+use crate::whatsapp::parts::FileField;
 
 /// How wide the fields under a setting are, and those of a voicemail.
 const WIDE: f32 = 300.0;
@@ -74,19 +76,44 @@ impl CallSettings {
     ) -> Vec<AnyElement> {
         let choice = self.pick(Pick::Voicemail, CHOICE, draft, window, cx);
         let mut rows = vec![row("If nobody answers", choice, cx).into_any_element()];
-        rows.extend(self.refusal(Part::Voicemail, cx).map(Div::into_any_element));
+        let mut refused = self.refused.iter();
+        let refused = refused.find(|(part, _)| *part == Part::Voicemail);
+        let of_file = |at: Option<&str>| at == Some(GREETING) && draft.own_greeting;
+        let wrong = refused.filter(|(_, refused)| of_file(refused.at.as_deref()));
+        let wrong = wrong.map(|(_, refused)| refused.why.clone());
+        if wrong.is_none() {
+            rows.extend(self.refusal(Part::Voicemail, cx).map(Div::into_any_element));
+        }
         if !draft.voicemail {
             return rows;
         }
         let greeting = self.pick(Pick::Greeting, WIDER, draft, window, cx);
         let after = self.pick(Pick::StartsAfter, WIDER, draft, window, cx);
-        let said = (!draft.own_greeting).then(|| {
-            let language = self.pick(Pick::GreetingLanguage, WIDER, draft, window, cx);
-            field("Language", language, cx)
+        let said = match draft.own_greeting {
+            true => {
+                let choose = cx.listener(|this, _, _, cx| this.choose_greeting(cx));
+                let here = draft.recording.as_ref().map(|(file, _)| file);
+                let file = self.arriving.as_ref().or(here);
+                let file = FileField::new("greeting", choose)
+                    .empty("No file yet")
+                    .name(file.map(|file| file.name.clone()))
+                    .bad(wrong.is_some())
+                    .high(FIELD);
+                field("File", div().flex_none().w(px(WIDER)).child(file), cx)
+            }
+            false => {
+                let language = self.pick(Pick::GreetingLanguage, WIDER, draft, window, cx);
+                field("Language", language, cx)
+            }
+        };
+        let wrong = wrong.map(|why| {
+            let wrong = mistake(why, cx).mt(px(2.0)).mb(px(4.0));
+            div().flex().justify_end().child(wrong.w(px(WIDER)))
         });
         let fields = fields()
             .child(field("Greeting", greeting, cx))
-            .children(said)
+            .child(said)
+            .children(wrong)
             .child(field("Starts after", after, cx));
         rows.push(fields.into_any_element());
         rows

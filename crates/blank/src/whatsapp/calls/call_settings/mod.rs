@@ -14,7 +14,7 @@ use blank_protocol::{
 };
 use blank_theme::ActiveTheme;
 use blank_ui::{PickList, TextStyles, icons};
-use blank_whatsapp::{Refusal, refusals::chats::no_calls_yet};
+use blank_whatsapp::{FileRef, Refusal, refusals::chats::no_calls_yet};
 use gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task,
     Window, div, prelude::*, px,
@@ -25,6 +25,7 @@ use crate::whatsapp::{
     call::stopped::stopped,
     parts::{Help, Notice, Switch, Switched, When, ask},
     settings::setting_row,
+    write::upload::Uploads,
 };
 
 use choices::Pick;
@@ -57,6 +58,9 @@ pub struct CallSettings {
     /// The fields with choices, each made when it is first drawn.
     picks: HashMap<Pick, (Entity<PickList>, Subscription)>,
     countries: Entity<CountryMenu>,
+    uploads: Entity<Uploads>,
+    /// A greeting that is on its way to the workspace.
+    arriving: Option<FileRef>,
     _heard: Vec<Subscription>,
 }
 
@@ -65,6 +69,7 @@ impl CallSettings {
         let on = cx.new(|cx| Switch::new(false, cx));
         let call_back = cx.new(|cx| Switch::new(false, cx));
         let countries = cx.new(|_| CountryMenu::new());
+        let uploads = cx.new(|_| Uploads::new(frame.store().cloned()));
         let mut heard = vec![
             cx.subscribe(&on, |this, switch, _: &Switched, cx| {
                 let on = switch.read(cx).is_on();
@@ -77,6 +82,7 @@ impl CallSettings {
             cx.subscribe(&countries, |this, _, CountryTurned(code), cx| {
                 this.change(Part::Button, cx, |draft| draft.turn_country(code));
             }),
+            cx.subscribe(&uploads, |this, _, event, cx| this.greeting_came(event, cx)),
             cx.on_release(Self::left),
         ];
         // What Meta has stopped stands in the store.
@@ -95,6 +101,8 @@ impl CallSettings {
             call_back,
             picks: HashMap::new(),
             countries,
+            uploads,
+            arriving: None,
             _heard: heard,
         };
         this.read(cx);
