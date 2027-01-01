@@ -7,6 +7,7 @@
 pub mod accounts;
 pub mod address;
 pub mod campaigns;
+mod deliver;
 pub mod emoji;
 pub mod files;
 pub mod flow;

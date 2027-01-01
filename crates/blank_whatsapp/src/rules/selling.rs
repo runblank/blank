@@ -14,6 +14,9 @@ use crate::{
 pub const LONGEST_ORDER: usize = 35;
 pub const LONGEST_ITEM: usize = 60;
 pub const LONGEST_REASON: usize = 120;
+/// Who gets the goods, and where.
+pub const LONGEST_RECEIVER: usize = 200;
+pub const LONGEST_ADDRESS: usize = 100;
 pub const LONGEST_LEGAL_NAME: usize = 128;
 pub const LONGEST_EMAIL: usize = 128;
 /// The most one payment to a UPI ID may be, in paise.
@@ -118,6 +121,12 @@ fn check_delivery(place: &DeliverTo, wrong: &mut Vec<Refusal>) {
             wrong.push(Refusal::empty(format!("deliver_to.{field}"), EMPTY));
         }
     }
+    wrong.extend(too_long("deliver_to.name", &place.name, LONGEST_RECEIVER));
+    wrong.extend(too_long(
+        "deliver_to.address",
+        &place.address,
+        LONGEST_ADDRESS,
+    ));
     let pin = place.pin.trim();
     if !pin.is_empty() && !(pin.len() == 6 && pin.bytes().all(|byte| byte.is_ascii_digit())) {
         wrong.push(Refusal::at("deliver_to.pin", "A pin code has 6 digits."));

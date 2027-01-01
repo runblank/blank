@@ -365,6 +365,31 @@ fn payments() {
 }
 
 #[test]
+fn an_address_in_one_line() {
+    let read = |line: &str| {
+        let to = crate::DeliverTo::of_line(line, "Dana Wells");
+        [to.address, to.city, to.state, to.pin]
+    };
+    let whole = ["14 Lake View Road", "Bengaluru", "Karnataka", "560042"];
+    assert_eq!(
+        read("14 Lake View Road, Bengaluru, Karnataka 560042"),
+        whole
+    );
+    assert_eq!(
+        read("Dana Wells, 14 Lake View Road, Bengaluru - 560 042, karnataka, India"),
+        whole
+    );
+    assert_eq!(
+        read("14 Lake View Road\nBengaluru Karnataka\n560042"),
+        whole
+    );
+    let delhi = ["Flat 2, 7 Ring Road", "Delhi", "Delhi", "110001"];
+    assert_eq!(read("Flat 2, 7 Ring Road, Delhi, Delhi 110001"), delhi);
+    let known = ["14 Lake View Road, 9000000032", "", "", ""];
+    assert_eq!(read("14 Lake View Road, 9000000032"), known);
+}
+
+#[test]
 fn accounts_and_details() {
     let account = accounts::NewAccount {
         name: "Online orders",
