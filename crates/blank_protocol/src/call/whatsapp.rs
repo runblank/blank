@@ -3,12 +3,13 @@
 
 use super::Method;
 use crate::{
-    Nothing,
+    Named, Nothing,
     whatsapp::{
-        BusinessDetails, Call, CallsOf, CatalogSetup, Chat, ChatLine, ChatOf, ListOf, Listed,
-        MessagePage, MessagesOf, PaymentAccounts, PaymentLine, PersonFound, ProductLine,
-        ReadyTemplate, Standing, TemplateFound, TemplateGroup, TemplateOf, TemplatePage,
-        TemplateResults, TemplateResultsOf, ValuesOf,
+        BusinessDetails, Call, CallsOf, CatalogSetup, Chat, ChatLine, ChatOf, FlowAnswerLine,
+        FlowAnswersOf, FlowFound, FlowLine, ListOf, Listed, MessagePage, MessagesOf,
+        PaymentAccounts, PaymentLine, PersonFound, ProductLine, ReadyTemplate, Standing,
+        TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf,
+        ValuesOf,
     },
 };
 
@@ -164,4 +165,31 @@ impl Method for WhatsAppReadyTemplates {
     const NAME: &'static str = "whatsapp_ready_templates";
     type Params = ListOf;
     type Answer = Listed<ReadyTemplate>;
+}
+
+/// A part of the list of flows.
+pub struct WhatsAppFlows;
+
+impl Method for WhatsAppFlows {
+    const NAME: &'static str = "whatsapp_flows";
+    type Params = ListOf;
+    type Answer = Listed<FlowLine>;
+}
+
+/// One flow by its name.
+pub struct WhatsAppFlow;
+
+impl Method for WhatsAppFlow {
+    const NAME: &'static str = "whatsapp_flow";
+    type Params = Named;
+    type Answer = Option<FlowFound>;
+}
+
+/// A part of what people filled in in one flow, the newest first.
+pub struct WhatsAppFlowAnswers;
+
+impl Method for WhatsAppFlowAnswers {
+    const NAME: &'static str = "whatsapp_flow_answers";
+    type Params = FlowAnswersOf;
+    type Answer = Listed<FlowAnswerLine>;
 }

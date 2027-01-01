@@ -6,6 +6,7 @@
 
 mod calls;
 mod chats;
+mod flows;
 mod messages;
 mod news;
 mod page;
@@ -15,6 +16,7 @@ mod templates;
 
 pub use calls::{Call, CallKind, CallsOf, Said};
 pub use chats::{Chat, ChatLine, ChatOf, FromAd, LastLine, MayCall, PersonFound, Pinned};
+pub use flows::{FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, FlowState, SavedRow};
 pub use messages::{
     Line, Message, MessagePage, MessageState, MessagesOf, PaymentNow, Place, Quoted, Reason, WhyNot,
 };
