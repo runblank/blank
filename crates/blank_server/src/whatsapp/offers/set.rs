@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use super::{CHANGES, SHARES_TAPS, prices, shares_taps, takes_prices, usual};
 use crate::whatsapp::{
     files::wont_work,
-    functions::{Answer, Came, Step, Work, broke, nothing_stops},
+    functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
     meta::{Meta, MetaError},
     news,
     templates::offer::{OfferSetting, offer_of, offers_named, set_offer},
@@ -189,11 +189,11 @@ async fn keep(
             };
         }
     };
-    let by = WhatsAppBy::Blank;
+    let by = WhatsAppBy::Person;
     let kept = work
         .db
         .change_whatsapp_row(by, &[&account.id], put(Some(value)));
-    kept.await.map_err(broke)?;
+    kept.await.map_err(broke)?.ok_or_else(not_allowed)?;
     let Some(with) = tell else {
         return Ok(());
     };
@@ -203,6 +203,7 @@ async fn keep(
     };
     if let Err(no) = told.await {
         let before = account.offers.get(name).cloned();
+        let by = WhatsAppBy::Blank;
         let back = work.db.change_whatsapp_row(by, &[&account.id], put(before));
         back.await.map_err(broke)?;
         return Err(vec![no.refusal()]);

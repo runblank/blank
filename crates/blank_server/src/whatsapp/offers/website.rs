@@ -34,9 +34,8 @@ pub(in crate::whatsapp) async fn count_website(
     db: &Database,
     asked: CountWebsite,
 ) -> Result<Offers, Failure> {
-    let may = db.whatsapp_allows("whatsapp.templates", "UPDATE").await;
-    let account = db.whatsapp_account(WhatsAppBy::Blank).await;
-    let (true, Some(account)) = (may.map_err(failed)?, account.map_err(failed)?) else {
+    let account = db.whatsapp_account(WhatsAppBy::Person).await;
+    let Some(account) = account.map_err(failed)? else {
         return standing::offers(db).await;
     };
     let website = match asked.on && is_heard(shared, &account).await.unwrap_or(false) {
@@ -49,8 +48,9 @@ pub(in crate::whatsapp) async fn count_website(
             None => row.offers.remove(WEBSITE),
         };
     };
-    let kept = db.change_whatsapp_row(WhatsAppBy::Blank, &[&account.id], keep);
-    kept.await.map_err(failed)?;
+    let kept = db.change_whatsapp_row(WhatsAppBy::Person, &[&account.id], keep);
+    let kept = kept.await.map_err(failed)?;
+    kept.ok_or_else(|| failed(blank_db::WhatsAppNotAllowed.into()))?;
     news::changed(shared, &[Part::Offers], None);
     standing::offers(db).await
 }

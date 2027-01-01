@@ -21,6 +21,7 @@ use super::{
 use crate::{
     shared::{Shared, unix_secs},
     whatsapp::{
+        may,
         meta::{Meta, MetaError},
         news,
         reading::failed,
@@ -37,10 +38,6 @@ pub(in crate::whatsapp) async fn send_agreement(
         refused,
         ..DoneOr::default()
     };
-    let may = db.whatsapp_allows("whatsapp.templates", "UPDATE").await;
-    if !may.map_err(failed)? {
-        return Ok(refused(vec![Refusal::new(blank_db::NOT_ALLOWED)]));
-    }
     let account = db.whatsapp_account(WhatsAppBy::Blank).await;
     let Some(account) = account.map_err(failed)? else {
         return Ok(refused(vec![MetaError::NoKey.refusal()]));
@@ -53,12 +50,24 @@ pub(in crate::whatsapp) async fn send_agreement(
     if stops(&wrong) {
         return Ok(refused(wrong));
     }
+    let now = unix_secs() as i64;
+    let waits = json!(Agreement::Waiting {
+        name: name.to_string(),
+        email: email.to_string(),
+        sent_at: now,
+        again_at: now,
+    });
+    let keep = move |row: &mut WhatsAppAccount| {
+        row.offers.insert(AGREEMENT.to_string(), waits.clone());
+    };
+    if let Err(no) = may::change(db, &[&account.id], keep).await {
+        return Ok(refused(no));
+    }
     let with = json!({ "signer_name": name, "signer_email": email });
     let said = match ask(shared, &account, &with).await {
         Ok(said) => said,
         Err(no) => return Ok(refused(vec![no.refusal()])),
     };
-    let now = unix_secs() as i64;
     let keep = move |row: &mut WhatsAppAccount| {
         // The moments count anew with each email.
         let agreement = stands(&said, Agreement::None, now);
