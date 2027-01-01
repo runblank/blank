@@ -1,15 +1,17 @@
 //! Leading a number's calls to the owner's phone system.
 
+use std::time::Duration;
+
 use blank_protocol::{
     call,
     whatsapp::{ByName, Part, PhoneSystem as Connected, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles};
+use blank_ui::{Button, TextStyles, icons};
 use blank_whatsapp::{PhoneSystemStands, Refusal, SetPhoneSystem, rules::numbers::is_phone_system};
 use gpui::{
-    App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div,
-    prelude::*, px,
+    App, ClipboardItem, Context, Div, Entity, IntoElement, Render, SharedString, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 
 use crate::whatsapp::{
@@ -26,7 +28,20 @@ const FIELD: f32 = 32.0;
 /// The port that phone systems mostly have for TLS.
 const PORT: &str = "5061";
 
-/// The phone system of one number.
+/// The server at Meta that calls the phone system.
+const META: &str = "wa.meta.vc";
+
+/// How long a button says that something was copied.
+const COPIED: Duration = Duration::from_millis(1400);
+
+/// What can be copied for the phone system.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Copy {
+    Password,
+    Server,
+}
+
+/// The phone system of one number. It has no `Debug`, because of the password.
 pub struct PhoneSystem {
     frame: Frame,
     number: String,
@@ -35,6 +50,11 @@ pub struct PhoneSystem {
     /// The fields, once the server has said what stands in them.
     fields: Option<Fields>,
     was_read: bool,
+    /// The password Meta made, which is asked for anew each time.
+    password: Option<String>,
+    /// It is copied as soon as it comes.
+    copy_it: bool,
+    copied: Option<(Copy, Task<()>)>,
     refused: Option<SharedString>,
     /// The server that was entered is being tried.
     checking: bool,
@@ -56,6 +76,9 @@ impl PhoneSystem {
             now: None,
             fields: None,
             was_read: false,
+            password: None,
+            copy_it: false,
+            copied: None,
             refused: None,
             checking: false,
             leaving: false,
@@ -78,8 +101,10 @@ impl PhoneSystem {
             let now = found.calls.phone_system;
             if first || this.now != now {
                 this.now = now;
+                this.password = None;
                 // What somebody else has connected stands in the fields too.
                 this.fields = None;
+                this.ask_password(cx);
             }
             cx.notify();
         });
@@ -166,6 +191,29 @@ impl PhoneSystem {
         cx.notify();
     }
 
+    /// Asks Meta for the password of the phone system that is connected.
+    fn ask_password(&mut self, cx: &mut Context<Self>) {
+        let Some(now) = &self.now else {
+            return;
+        };
+        let with = SetPhoneSystem {
+            number: self.number.clone(),
+            server: Some(now.server.clone()),
+            port: Some(now.port.into()),
+        };
+        self.set(&with, cx, |this, stands, cx| {
+            let copy_it = std::mem::take(&mut this.copy_it);
+            match stands {
+                Ok(stands) => this.password = stands.password,
+                Err(refused) if copy_it => this.refused = Some(refused.why.into()),
+                Err(_) => {}
+            }
+            if copy_it && this.password.is_some() {
+                this.copy(Copy::Password, cx);
+            }
+        });
+    }
+
     fn connect(&mut self, cx: &mut Context<Self>) {
         let Some(with) = self.entered(cx).filter(is_phone_system) else {
             return;
@@ -176,7 +224,8 @@ impl PhoneSystem {
         self.set(&with, cx, move |this, stands, _| {
             this.checking = false;
             match stands {
-                Ok(_) => {
+                Ok(stands) => {
+                    this.password = stands.password;
                     let port = entered
                         .as_ref()
                         .and_then(|(_, port)| u16::try_from(*port).ok());
@@ -208,6 +257,29 @@ impl PhoneSystem {
             }
         });
     }
+
+    fn copy(&mut self, what: Copy, cx: &mut Context<Self>) {
+        let text = match (what, &self.password) {
+            (Copy::Server, _) => META.to_string(),
+            (Copy::Password, Some(password)) => password.clone(),
+            (Copy::Password, None) => {
+                self.copy_it = true;
+                self.ask_password(cx);
+                return;
+            }
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let passes = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED).await;
+            this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.copied = Some((what, passes));
+        cx.notify();
+    }
 }
 
 /// The name of a server without what stands before it in an address.
@@ -217,11 +289,52 @@ fn without_start(server: &str) -> &str {
     found.next().unwrap_or(server)
 }
 
+/// A password of which only the first and the last letters are seen.
+fn hidden(password: Option<&str>) -> String {
+    let dots = "\u{b7}".repeat(23);
+    let letters: Vec<char> = password.unwrap_or_default().chars().collect();
+    // Too short a password would be seen nearly whole.
+    if letters.len() < 12 {
+        return dots;
+    }
+    let (first, last) = (&letters[..3], &letters[letters.len() - 2..]);
+    format!(
+        "{}{dots}{}",
+        String::from_iter(first),
+        String::from_iter(last)
+    )
+}
+
 impl PlaceView for PhoneSystem {
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
         if news.parts.contains(&Part::Number) && !self.checking && !self.leaving {
             self.read(cx);
         }
+    }
+}
+
+impl PhoneSystem {
+    /// Something to enter in the phone system, with the button that copies it.
+    fn to_copy(&self, name: &'static str, shown: String, what: Copy, cx: &Context<Self>) -> Div {
+        let copied = matches!(&self.copied, Some((copied, _)) if *copied == what);
+        let (words, icon) = match copied {
+            true => ("Copied", icons::CHECK),
+            false => ("Copy", icons::COPY),
+        };
+        let button = Button::new(name, words)
+            .plain()
+            .icon(icon)
+            .on_click(cx.listener(move |this, _, _, cx| this.copy(what, cx)));
+        let named = div().flex_1().min_w_0().child(label(name).mb(px(2.0)));
+        let named = named.child(
+            div()
+                .text_body()
+                .line_height(px(20.0))
+                .truncate()
+                .child(shown),
+        );
+        let line = div().flex().items_center().gap(px(12.0)).mt(px(16.0));
+        line.child(named).child(div().flex_none().child(button))
     }
 }
 
@@ -279,13 +392,23 @@ impl Render for PhoneSystem {
             let line = div().mt(px(8.0)).text_meta().text_color(colors.bad);
             line.child(why)
         });
-        page.child(entry).children(refused).child(
-            div()
-                .flex()
-                .gap(px(8.0))
-                .mt(px(20.0))
-                .child(connect)
-                .children(disconnect),
-        )
+        let to_copy = connected.then(|| {
+            let password = hidden(self.password.as_deref());
+            [
+                self.to_copy("Password from Meta", password, Copy::Password, cx),
+                self.to_copy("Meta's server", META.to_string(), Copy::Server, cx),
+            ]
+        });
+        page.child(entry)
+            .children(refused)
+            .children(to_copy.into_iter().flatten())
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.0))
+                    .mt(px(20.0))
+                    .child(connect)
+                    .children(disconnect),
+            )
     }
 }
