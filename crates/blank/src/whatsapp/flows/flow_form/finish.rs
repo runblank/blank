@@ -1,12 +1,12 @@
 //! Saving a flow as a draft, publishing it, and leading to what is still wrong in it.
 
 use blank_whatsapp::{PublishFlow, rules::flow::LONGEST_LABEL, stops};
-use gpui::{Context, Pixels, Task, Window, point, px};
+use gpui::{Bounds, Context, Pixels, Task, Window, point, px};
 
 use super::{
     FlowForm,
     draft::{Kept, keep_as},
-    words::{in_rules, place_of, read},
+    words::{in_rules, of_part, place_of, read},
 };
 use crate::whatsapp::{
     Place,
@@ -17,6 +17,8 @@ use crate::whatsapp::{
 const NO_NAME: &str = "No name";
 /// What its message says until somebody writes something else.
 const MESSAGE: &str = "Please fill in this form.";
+/// The room kept under a part that is brought into sight.
+const ROOM_UNDER: f32 = 12.0;
 
 /// The flow is being saved, and published after that.
 pub struct Finishing {
@@ -28,6 +30,8 @@ pub struct Finishing {
 /// A field that is to be brought into sight and held, once it is drawn.
 pub struct Wanted {
     at: String,
+    /// It is put in the middle. Otherwise only so much is scrolled that its part can be seen.
+    centered: bool,
 }
 
 impl FlowForm {
@@ -153,7 +157,14 @@ impl FlowForm {
             self.show_screen(screen, cx);
             self.part = part;
         }
-        self.wanted = Some(Wanted { at });
+        self.wanted = Some(Wanted { at, centered: true });
+    }
+
+    /// Holds the field at `at` once it is drawn, with its part in sight.
+    pub(super) fn go_to(&mut self, at: String, cx: &mut Context<Self>) {
+        let centered = false;
+        self.wanted = Some(Wanted { at, centered });
+        cx.notify();
     }
 
     /// Call it while the form is drawn: what is wanted has its place in the next frame.
@@ -168,9 +179,15 @@ impl FlowForm {
 
     fn hold(&mut self, wanted: &Wanted, window: &mut Window, cx: &mut Context<Self>) {
         let at = &wanted.at;
-        if let Some(place) = self.place(in_rules(at)) {
-            let middle = self.scroll.bounds().center().y;
-            self.scroll_by(place.center().y - middle);
+        if wanted.centered {
+            if let Some(place) = self.place(in_rules(at)) {
+                let middle = self.scroll.bounds().center().y;
+                self.scroll_by(place.center().y - middle);
+            }
+        } else if let Some((screen, Some(part))) = place_of(at)
+            && let Some(block) = self.place(&of_part(screen, part, ""))
+        {
+            self.bring(block);
         }
         // The options of a question are one place, and each is a field.
         let mut empty = (0..).map(|option| format!("{at}.{option}"));
@@ -182,6 +199,18 @@ impl FlowForm {
             window.focus(&focus, cx);
         }
         cx.notify();
+    }
+
+    /// Scrolls only so far that the whole of `block` can be seen.
+    fn bring(&self, block: Bounds<Pixels>) {
+        let view = self.scroll.bounds();
+        let under = block.bottom() + px(ROOM_UNDER) - view.bottom();
+        let over = block.top() - view.top();
+        if over < px(0.0) {
+            self.scroll_by(over);
+        } else if under > px(0.0) {
+            self.scroll_by(under.min(over));
+        }
     }
 
     fn scroll_by(&self, way: Pixels) {

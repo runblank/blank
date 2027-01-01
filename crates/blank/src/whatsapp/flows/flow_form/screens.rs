@@ -190,5 +190,6 @@ impl FlowForm {
         let place = self.flow.screens.len() - 1;
         self.show_screen(place, cx);
         self.changed(cx);
+        self.go_to(of_screen(place, "title"), cx);
     }
 }

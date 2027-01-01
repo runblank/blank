@@ -4,7 +4,7 @@ use blank_ui::{Button, icons, sizes::CONTROL_HEIGHT};
 use blank_whatsapp::{AnswerKind, FlowPart, FlowPartKind, rules::flow::MOST_PARTS};
 use gpui::{Context, Div, Window, div, prelude::*, px};
 
-use super::FlowForm;
+use super::{FlowForm, words::of_part};
 use crate::whatsapp::parts::{MenuChoice, MenuLine};
 
 /// The kinds in the groups they are offered in.
@@ -122,5 +122,6 @@ impl FlowForm {
         let place = screen.parts.len() - 1;
         self.part = Some(place);
         self.changed(cx);
+        self.go_to(of_part(self.screen, place, "ask"), cx);
     }
 }

@@ -306,7 +306,9 @@ impl FlowForm {
             return;
         };
         part.options.push(String::new());
+        let last = part.options.len() - 1;
         self.changed(cx);
+        self.go_to(of_part(screen, place, &format!("options.{last}")), cx);
     }
 
     /// Takes the option away whose field is called `at`.
