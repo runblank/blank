@@ -5,7 +5,9 @@ use blank_ui::{
     Button, TextStyles, icons,
     sizes::{CONTROL_HEIGHT, CORNER_CONTAINER},
 };
-use gpui::{Context, Div, FontWeight, IntoElement, Render, Window, div, prelude::*, px, svg};
+use gpui::{
+    Context, Div, Focusable, FontWeight, IntoElement, Render, Window, div, prelude::*, px, svg,
+};
 
 use super::{choose_template::ChooseTemplate, write_box::WriteBox};
 use crate::whatsapp::{
@@ -104,6 +106,9 @@ impl WriteBox {
         let field = self.field(window, cx);
         field.update(cx, |field, cx| field.set_placeholder("Write a message", cx));
         let words = div().pt(px(10.0)).px(px(12.0)).pb(px(8.0)).child(field);
+        let refused = self.refused.iter();
+        let refused = refused.map(|refusal| over(Notice::new(refusal.why.clone())));
+        let refused: Vec<Div> = refused.collect();
         let too_long = self.too_long(cx).map(|(letters, most)| {
             div()
                 .text_size(px(12.0))
@@ -114,8 +119,20 @@ impl WriteBox {
                     count(most as u64)
                 ))
         });
+        let send = Button::new("send-message", "Send")
+            .disabled(!self.can_send(cx))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.send(cx);
+                if let Some(words) = &this.words {
+                    let focus = words.focus_handle(cx);
+                    window.focus(&focus, cx);
+                }
+            }));
         let bottom = self.bottom(cx);
-        self.frame(cx).child(words).child(bottom.children(too_long))
+        self.frame(cx)
+            .children(refused)
+            .child(words)
+            .child(bottom.children(too_long).child(send))
     }
 }
 

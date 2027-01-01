@@ -6,6 +6,7 @@ pub mod choose_template;
 pub mod drafts;
 pub mod fields;
 pub mod files;
+pub mod going_out;
 pub mod people;
 pub mod plus_menu;
 pub mod recording;

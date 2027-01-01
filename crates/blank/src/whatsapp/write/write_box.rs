@@ -3,7 +3,11 @@
 
 use blank_protocol::whatsapp::Chat;
 use blank_ui::{LongTextInput, LongTextInputEvent};
-use blank_whatsapp::rules::message::LONGEST_TEXT;
+use blank_whatsapp::{
+    Content, Refusal,
+    rules::message::{LONGEST_TEXT, check},
+    stops,
+};
 use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Window, px};
 
 use super::drafts::Drafts;
@@ -21,6 +25,8 @@ pub struct WriteBox {
     pub(super) new: Option<Somebody>,
     /// The field for the words. It is made with the first picture of the box.
     pub(super) words: Option<Entity<LongTextInput>>,
+    /// Why the last message didn't go out.
+    pub(super) refused: Vec<Refusal>,
     _heard: Vec<Subscription>,
 }
 
@@ -31,6 +37,7 @@ impl WriteBox {
             chat: None,
             new: None,
             words: None,
+            refused: Vec::new(),
             _heard: Vec::new(),
         }
     }
@@ -57,6 +64,8 @@ impl WriteBox {
             if Drafts::of(key, cx).is_empty() {
                 Drafts::keep(key, &words, cx);
             }
+        } else {
+            self.refused.clear();
         }
         self.show_draft(cx);
         cx.notify();
@@ -110,7 +119,8 @@ impl WriteBox {
         });
         let heard = cx.subscribe(&words, |this, _, event, cx| match event {
             LongTextInputEvent::Changed => this.typed(cx),
-            LongTextInputEvent::Submitted(_) | LongTextInputEvent::Cancelled => {}
+            LongTextInputEvent::Submitted(_) => this.send(cx),
+            LongTextInputEvent::Cancelled => {}
         });
         self._heard.push(heard);
         self.words = Some(words.clone());
@@ -135,9 +145,18 @@ impl WriteBox {
     fn typed(&mut self, cx: &mut Context<Self>) {
         let text = self.text(cx);
         if let Some(key) = self.key() {
+            if Drafts::of(&key, cx) != text {
+                self.refused.clear();
+            }
             Drafts::keep(&key, &text, cx);
         }
         cx.notify();
+    }
+
+    /// The message as it stands in the box.
+    pub(super) fn content(&self, cx: &App) -> Content {
+        let text = self.text(cx).trim().to_string();
+        Content::Text { text }
     }
 
     /// How many letters are too many, when it is another number than everywhere else.
@@ -145,5 +164,9 @@ impl WriteBox {
         let most = LONGEST_TEXT;
         let letters = self.text(cx).trim().chars().count();
         (letters > most).then_some((letters, most))
+    }
+
+    pub(super) fn can_send(&self, cx: &App) -> bool {
+        self.too_long(cx).is_none() && !stops(&check(&self.content(cx)))
     }
 }
