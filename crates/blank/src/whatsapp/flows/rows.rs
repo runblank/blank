@@ -35,7 +35,7 @@ pub(super) fn columns(beside: bool) -> Vec<TableColumn> {
             saved_in(Fixed(112.0)),
             number("sent", "Sent", 56.0),
             number("answered", "Answered", 66.0),
-            number(EDITED, "Last edited", 84.0),
+            number(EDITED, "Last edited", 88.0),
         ];
     }
     vec![
