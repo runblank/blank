@@ -1,0 +1,64 @@
+//! Dates and times as a sentence says them, such as `January 1, 2027 at 11:30 am`.
+
+use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
+
+/// The clock that dates are written and read by: the one of the workspace or of a number.
+#[derive(Clone, Debug)]
+pub struct Clock(TimeZone);
+
+impl Clock {
+    /// The clock of a zone like `Asia/Kolkata`, or this computer's own when there is none with
+    /// that name.
+    pub fn of(zone: Option<&str>) -> Clock {
+        let zone = zone.and_then(|name| TimeZone::get(name).ok());
+        Clock(zone.unwrap_or_else(TimeZone::system))
+    }
+
+    /// `January 1, 2027`. Times are in seconds since 1970 (UTC).
+    pub fn date(&self, at: i64) -> String {
+        self.write(at, "%B %-d, %Y")
+    }
+
+    /// `January 1, 2027 at 11:30 am`.
+    pub fn date_and_time(&self, at: i64) -> String {
+        self.write(at, "%B %-d, %Y at %-I:%M %P")
+    }
+
+    /// `December 2026`.
+    pub fn month(&self, at: i64) -> String {
+        self.write(at, "%B %Y")
+    }
+
+    /// Reads a moment written like `2027-01-31 20:00`, or a day like `2027-01-31`.
+    pub fn read(&self, written: &str) -> Option<i64> {
+        let moment: DateTime = written.trim().parse().ok()?;
+        Some(
+            moment
+                .to_zoned(self.0.clone())
+                .ok()?
+                .timestamp()
+                .as_second(),
+        )
+    }
+
+    fn write(&self, at: i64, form: &str) -> String {
+        let at = Timestamp::from_second(at).unwrap_or_default();
+        at.to_zoned(self.0.clone()).strftime(form).to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moments_are_written_and_read() {
+        let clock = Clock::of(Some("Asia/Kolkata"));
+        let at = clock.read("2027-01-01 11:30").unwrap();
+        assert_eq!(at, 1_798_783_200);
+        assert_eq!(clock.date_and_time(at), "January 1, 2027 at 11:30 am");
+        assert_eq!(clock.date(at), "January 1, 2027");
+        assert_eq!(clock.read("2027-01-01"), Some(at - 11 * 3_600 - 1_800));
+        assert_eq!(clock.read("next week"), None);
+    }
+}
