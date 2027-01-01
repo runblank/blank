@@ -77,6 +77,10 @@ impl WhatsAppListed for WhatsAppTemplate {
             ("text", "t.text"),
             ("kind", "t.kind"),
             ("group_name", "t.group_name"),
+            (
+                "asks_to_call",
+                r#"(t.content->'buttons' @> '[{"kind": "may we call you"}]')"#,
+            ),
             ("#sent", "t.sent"),
             ("#delivered", "t.delivered"),
             ("#read", "t.read"),

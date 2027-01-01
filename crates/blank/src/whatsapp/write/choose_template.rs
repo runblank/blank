@@ -2,6 +2,7 @@
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
+use blank_core::Filter;
 use blank_protocol::whatsapp::TemplateOf;
 use blank_whatsapp::{
     Category, Refusal, SendTemplate, Template,
@@ -41,6 +42,8 @@ pub struct ChooseTemplate {
     new: Option<Somebody>,
     /// The template that is chosen at first.
     first: Option<TemplateOf>,
+    /// Only templates that ask whether the business may call.
+    asks_to_call: bool,
     to: Option<ToWhom>,
     /// What their phone shows above the chat.
     business: String,
@@ -66,6 +69,7 @@ impl ChooseTemplate {
             chat,
             new: None,
             first: None,
+            asks_to_call: false,
             to: None,
             business: String::new(),
             looked: false,
@@ -90,6 +94,12 @@ impl ChooseTemplate {
     /// Chooses a template at first, in place of the first of the list.
     pub fn starting_with(mut self, template: TemplateOf) -> Self {
         self.first = Some(template);
+        self
+    }
+
+    /// Offers only the templates that ask whether the business may call.
+    pub fn asking_to_call(mut self) -> Self {
+        self.asks_to_call = true;
         self
     }
 
@@ -157,12 +167,18 @@ impl ChooseTemplate {
             judge: Some(self.judge()),
         };
         let files = self.files.clone();
+        let asks = self.asks_to_call.then(|| Filter {
+            column: "asks_to_call".to_string(),
+            keep: vec![true.to_string()],
+            from: None,
+            to: None,
+        });
         let why = ChooseFor {
+            only: asks.into_iter().collect(),
             business: self.business.clone().into(),
             pictures: Some(Rc::new(move |file, cx| Files::picture(&files, file, cx))),
             chosen: self.first.clone(),
             sending: Some(sending),
-            ..ChooseFor::default()
         };
         let chooser = cx.new(|cx| TemplateChooser::of_store(why, &store, window, cx));
         let heard = cx.subscribe(&chooser, |this, _, event, cx| match event {
