@@ -82,6 +82,11 @@ impl WhatsAppListed for WhatsAppTemplate {
                 "(t.kind = 'Default' AND t.category <> 'Authentication' \
                  AND coalesce(t.parts->'buttons', '[]') = '[]')",
             ),
+            // Meta's own template that only carries the link of a group.
+            (
+                "takes_group",
+                r#"coalesce((t.content->'ready_types')::text LIKE '%"GROUP_ID"%', false)"#,
+            ),
             ("group_name", "t.group_name"),
             (
                 "asks_to_call",

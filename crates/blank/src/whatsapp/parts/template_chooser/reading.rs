@@ -13,13 +13,17 @@ const RECENT: u64 = 4;
 impl TemplateChooser {
     /// The active templates this chooser may offer, before anybody narrows them.
     fn offered(&self) -> Vec<Filter> {
-        let active = Filter {
-            column: "state".to_string(),
-            keep: vec!["active".to_string()],
+        let only = |column: &str, keep: String| Filter {
+            column: column.to_string(),
+            keep: vec![keep],
             from: None,
             to: None,
         };
-        let mut offered = vec![active];
+        // The one that takes a group is filled in where its link is sent.
+        let mut offered = vec![
+            only("state", "active".to_string()),
+            only("takes_group", false.to_string()),
+        ];
         offered.extend(self.why.only.iter().cloned());
         offered
     }
