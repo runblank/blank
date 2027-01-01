@@ -18,6 +18,7 @@ mod language;
 mod message;
 mod money;
 mod news;
+mod offers;
 mod parts;
 mod profile;
 mod qr;
