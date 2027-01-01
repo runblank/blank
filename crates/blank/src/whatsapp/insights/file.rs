@@ -72,7 +72,8 @@ fn written(part: InsightsPart, insights: &Insights) -> String {
         lines.push(cells.join(","));
     }
     lines.push(String::new());
-    lines.join("\n")
+    // Without this mark Excel reads names in other letters wrong.
+    format!("\u{feff}{}", lines.join("\n"))
 }
 
 /// Words as one cell of a line, in quotes when something in them would end it.
