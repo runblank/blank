@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use blank_whatsapp::{
-    Category, FileRef, Header, Refusal, SaveTemplate, Template, TemplateKind, VariableKind,
-    language_called, language_code,
+    Category, FileRef, Header, Refusal, SampleFile, SaveTemplate, Template, TemplateKind,
+    VariableKind, language_called, language_code,
     rules::{files::Attached, template::settle, text::variables},
 };
 
@@ -13,15 +13,15 @@ use super::{
     library,
 };
 use crate::whatsapp::{
-    files::{self, Found, Goes, wont_work},
+    files::{self, Found, wont_work},
     functions::{By, Work},
 };
 
 /// A template, before it is checked.
 pub(super) struct Written {
     pub(super) template: Template,
-    /// The file at its top, as it was found.
-    pub(super) file: Option<Found>,
+    /// Its sample files, as they were found.
+    pub(super) files: Vec<SampleFile<Found>>,
     /// What can't even be put into a template.
     pub(super) wrong: Vec<Refusal>,
 }
@@ -30,13 +30,12 @@ impl Written {
     pub(super) async fn read(work: &Work, with: SaveTemplate) -> Written {
         let mut made = Written {
             template: Template::default(),
-            file: None,
+            files: Vec::new(),
             wrong: Vec::new(),
         };
         match with.form {
             Some(form) => {
                 made.template = *form;
-                made.find_file(work);
             }
             None => made.fill(work, with).await,
         }
@@ -50,6 +49,7 @@ impl Written {
             made.wrong.push(why);
         }
         settle(template);
+        made.find_files(work);
         made.still_ready(work).await;
         made
     }
@@ -69,7 +69,7 @@ impl Written {
             samples,
             ..Template::default()
         };
-        self.top(work, parts.header.trim());
+        self.template.header = top(parts.header.trim());
         let template = &mut self.template;
         template.footer = parts.footer;
         let buttons = parts.buttons.into_iter().enumerate();
@@ -91,56 +91,31 @@ impl Written {
         }
     }
 
-    /// What an agent puts at the top: words, or the path of a file.
-    fn top(&mut self, work: &Work, given: &str) {
-        let is_path = given.starts_with('/') || Attached::of(given).is_some();
-        self.template.header = match (given, is_path) {
-            ("", _) => Header::None,
-            (text, false) => Header::Text {
-                text: text.to_string(),
-            },
-            (path, true) => {
-                let file = FileRef {
-                    path: Some(path.to_string()),
-                    name: path.rsplit('/').next().unwrap_or(path).to_string(),
-                    ..FileRef::default()
-                };
-                match Attached::of(path) {
-                    Some(Attached::Photo) => Header::Image { file: Some(file) },
-                    Some(Attached::Video) => Header::Video { file: Some(file) },
-                    _ => Header::Document { file: Some(file) },
-                }
-            }
-        };
-        self.find_file(work);
-    }
-
-    /// Looks for the file at the top: where a form handed it over, or in the folders of an agent.
-    fn find_file(&mut self, work: &Work) {
-        let Some(file) = self.template.header.file_mut() else {
-            return;
-        };
+    /// Looks for the sample files: where a form handed them over, or in the folders of an agent.
+    fn find_files(&mut self, work: &Work) {
         let workspace = workspace(work);
-        self.file = match work.by {
-            By::Hand => files::handed_over(&workspace, file),
-            By::Agent { turn } => file.path.as_deref().and_then(|path| {
-                let turn = work.shared.file_turn(turn)?;
-                files::named(&workspace, &turn.folders(), path)
-            }),
-        };
-        match &self.file {
-            Some(found) => *file = found.file.clone(),
-            None => {
-                let wrong = match (work.by, &file.path) {
-                    (By::Agent { .. }, Some(path)) => {
-                        let why = format!("There is no file {path} in the folders you may use.");
-                        Refusal::at("header.file", why)
-                    }
-                    _ => wont_work("header.file", &file.name),
-                };
-                file.path = None;
-                self.wrong.push(wrong);
+        for SampleFile { at, goes, file } in self.template.files_mut() {
+            let found = match work.by {
+                By::Hand => files::handed_over(&workspace, file),
+                By::Agent { turn } => file.path.as_deref().and_then(|path| {
+                    let turn = work.shared.file_turn(turn)?;
+                    files::named(&workspace, &turn.folders(), path)
+                }),
+            };
+            if let Some(found) = found {
+                *file = found.file.clone();
+                let file = found;
+                self.files.push(SampleFile { at, goes, file });
+                continue;
             }
+            self.wrong.push(match (work.by, &file.path) {
+                (By::Agent { .. }, Some(path)) => {
+                    let why = format!("There is no file {path} in the folders you may use.");
+                    Refusal::at(at, why)
+                }
+                _ => wont_work(&at, &file.name),
+            });
+            file.path = None;
         }
     }
 
@@ -197,11 +172,29 @@ pub(super) fn workspace(work: &Work) -> PathBuf {
     work.shared.folder().map(PathBuf::from).unwrap_or_default()
 }
 
-/// What a file at the top goes out as.
-pub(super) fn goes(header: &Header) -> Goes {
-    Goes::As(match header {
-        Header::Image { .. } => Attached::Photo,
-        Header::Video { .. } | Header::Gif { .. } => Attached::Video,
-        _ => Attached::Document,
-    })
+/// What an agent puts at the top: words, or the path of a file.
+fn top(given: &str) -> Header {
+    let is_path = given.starts_with('/') || Attached::of(given).is_some();
+    if given.is_empty() {
+        return Header::None;
+    }
+    if !is_path {
+        let text = given.to_string();
+        return Header::Text { text };
+    }
+    let file = Some(by_path(given));
+    match Attached::of(given) {
+        Some(Attached::Photo) => Header::Image { file },
+        Some(Attached::Video) => Header::Video { file },
+        _ => Header::Document { file },
+    }
+}
+
+/// A file that an agent names, before anybody looked for it.
+pub(super) fn by_path(path: &str) -> FileRef {
+    FileRef {
+        path: Some(path.to_string()),
+        name: path.rsplit('/').next().unwrap_or(path).to_string(),
+        ..FileRef::default()
+    }
 }

@@ -1,9 +1,11 @@
 //! Saving a template: a draft, or beside a template that Meta has already what replaces it
 //! once that is submitted.
 
+use std::collections::HashMap;
+
 use blank_db::{WhatsAppBy, WhatsAppTemplate};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::{Refusal, SaveTemplate, SavedTemplate, Template, TemplateState};
+use blank_whatsapp::{Refusal, SampleFile, SaveTemplate, SavedTemplate, Template, TemplateState};
 use serde_json::json;
 
 use super::{
@@ -11,11 +13,11 @@ use super::{
     given::as_given,
     now::Now,
     row,
-    written::{Written, goes, workspace},
+    written::{Written, workspace},
 };
 use crate::whatsapp::{
-    files::{self, wont_work},
-    functions::{Answer, By, Came, Step, Work, broke, not_allowed},
+    files::{self, Goes, wont_work},
+    functions::{Answer, Came, Step, Work, broke, not_allowed},
     news,
 };
 
@@ -45,6 +47,7 @@ pub(in crate::whatsapp) async fn save_template(
     let mut wrong = found.await?;
     wrong.splice(0..0, made.wrong);
     let (warned, mut mistakes): (Vec<_>, Vec<_>) = wrong.into_iter().partition(|no| no.warns);
+    let bad_fields: Vec<String> = mistakes.iter().filter_map(|no| no.at.clone()).collect();
     if !by_form {
         mistakes.iter_mut().for_each(as_given);
     }
@@ -70,20 +73,31 @@ pub(in crate::whatsapp) async fn save_template(
         ));
     }
 
-    let bad_file = |no: &Refusal| no.at.as_deref().is_some_and(|at| at.contains("header"));
-    if let Some(found) = made.file.take().filter(|_| !mistakes.iter().any(bad_file)) {
-        let (workspace, goes) = (workspace(work), goes(&made.template.header));
-        let kept = files::keep(&workspace, found, goes).await;
-        match (kept.map_err(broke)?, made.template.header.file_mut()) {
-            (Some(kept), Some(file)) => *file = kept.file,
-            (_, file) => {
-                let name = file.map(|file| file.name.clone()).unwrap_or_default();
-                mistakes.push(wont_work("header.file", &name));
+    let (workspace, mut kept) = (workspace(work), HashMap::new());
+    for SampleFile { at, goes, file } in made.files {
+        if bad_fields.contains(&at) {
+            continue;
+        }
+        let name = file.file.name.clone();
+        let file = files::keep(&workspace, file, Goes::As(goes)).await;
+        match file.map_err(broke)? {
+            Some(file) => drop(kept.insert(at, file.file)),
+            None => {
+                let mut wrong = wont_work(&at, &name);
+                if !by_form {
+                    as_given(&mut wrong);
+                }
+                mistakes.push(wrong);
             }
         }
-    } else if let (By::Agent { .. }, Some(file)) = (work.by, made.template.header.file_mut()) {
-        // It doesn't lie with the files of WhatsApp.
-        file.path = None;
+    }
+    for SampleFile { at, file, .. } in made.template.files_mut() {
+        match kept.remove(&at) {
+            Some(kept) => *file = kept,
+            // It doesn't lie with the files of WhatsApp.
+            None if !by_form => file.path = None,
+            None => {}
+        }
     }
     put(work, before, &made.template, now.at).await?;
     news::changed(&work.shared, &[Part::Templates], None);
