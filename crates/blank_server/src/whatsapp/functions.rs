@@ -89,6 +89,7 @@ macro_rules! functions {
 
 functions! {
     blank_whatsapp::AskPerson => super::ask_person::ask_person,
+    blank_whatsapp::ChangeTemplate => super::templates::change::change_template,
     blank_whatsapp::FindReadyTemplate => super::templates::library::find_ready_template,
     blank_whatsapp::SendMessage => super::send::send_message,
     blank_whatsapp::SendTemplate => super::send::send_template,
