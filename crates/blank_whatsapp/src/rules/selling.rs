@@ -311,7 +311,7 @@ pub fn check_details(details: &SetBusinessDetails) -> Vec<Refusal> {
         &details.legal_name,
         LONGEST_LEGAL_NAME,
     ));
-    if details.kind.trim() == "Other" {
+    if matches!(details.kind.trim(), "" | "Other") {
         wrong.push(Refusal::empty("kind", "Enter what kind of business it is."));
     }
     for (who, reached) in [("grievance_officer", officer), ("care", care)] {
