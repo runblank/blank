@@ -291,6 +291,8 @@ pub(crate) struct Shared {
     pub(crate) mail: crate::mail::Runners,
     /// The one worker that reads threads for the AI.
     pub(crate) mail_readings: crate::mail_readings::Worker,
+    /// What WhatsApp keeps while the server runs.
+    pub(crate) whatsapp: crate::whatsapp::WhatsApp,
     /// Where a session with an AI reaches Blank's tools, once the server listens.
     tools_url: Mutex<Option<String>>,
     /// Whether this server opens a throwaway setup preview workspace.
@@ -362,6 +364,7 @@ impl Shared {
             copy_problem: Mutex::new(None),
             mail: crate::mail::Runners::new(),
             mail_readings: crate::mail_readings::Worker::new(),
+            whatsapp: crate::whatsapp::WhatsApp::new(),
             tools_url: Mutex::new(None),
             preview: AtomicBool::new(false),
         }

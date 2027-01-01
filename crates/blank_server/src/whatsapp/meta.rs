@@ -1,9 +1,17 @@
 //! Talking to Meta. Nothing else in Blank does. No key, phone number or word of a message
 //! gets into a log from here.
 
-use std::time::Duration;
+use std::{
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
-use reqwest::{Client, Url, redirect::Policy};
+use blank_whatsapp::Refusal;
+use reqwest::{Client, Method, Url, redirect::Policy};
+use serde_json::Value;
+
+use super::key;
+use crate::shared::{Shared, unix_secs};
 
 /// Meta's address, with the version of it that Blank speaks.
 const ADDRESS: &str = "https://graph.facebook.com/v25.0";
@@ -14,10 +22,15 @@ const ADDRESS_ENV: &str = "BLANK_META_URL";
 /// How long Meta has for one answer.
 const TIME_LIMIT: Duration = Duration::from_secs(30);
 
+/// The most bytes one answer may have.
+const MOST_ANSWER_BYTES: usize = 32 * 1024 * 1024;
+
 /// The line to Meta that every account uses.
 pub(super) struct Line {
     http: Option<Client>,
     address: Option<Url>,
+    /// When Meta last answered, and whether it was out of reach after that.
+    reached: Mutex<(Option<i64>, bool)>,
 }
 
 impl Line {
@@ -37,6 +50,23 @@ impl Line {
         Line {
             http: http.ok(),
             address,
+            reached: Mutex::default(),
+        }
+    }
+
+    /// Since when Meta is out of reach, and nothing while it isn't. `known` is from when
+    /// what Blank holds of Meta's is, for when Meta hasn't answered since Blank started.
+    pub(super) fn out_since(&self, known: Option<i64>) -> Option<i64> {
+        let (last, out) = *self.reached.lock().unwrap_or_else(PoisonError::into_inner);
+        if out { last.or(known) } else { None }
+    }
+
+    /// Keeps whether Meta answered.
+    fn note(&self, answered: bool) {
+        let mut reached = self.reached.lock().unwrap_or_else(PoisonError::into_inner);
+        reached.1 = !answered;
+        if answered {
+            reached.0 = i64::try_from(unix_secs()).ok();
         }
     }
 }
@@ -46,6 +76,144 @@ fn allowed(replaced: Option<&str>) -> Option<Url> {
     let url = Url::parse(replaced.unwrap_or(ADDRESS)).ok()?;
     let here = matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
     (url.scheme() == "https" || replaced.is_some() && url.scheme() == "http" && here).then_some(url)
+}
+
+/// Why Meta gave nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum MetaError {
+    /// Blank has no key for the account.
+    NoKey,
+    /// Meta wasn't reached, so it knows nothing of what was asked.
+    NotReached,
+    /// Meta was reached and gave no answer that can be read. It may have done it.
+    NoAnswer,
+    /// Meta says no.
+    No(MetaNo),
+}
+
+/// Meta's no. Its words are for a person who looks for the reason, never for a log.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct MetaNo {
+    pub(super) number: i64,
+    pub(super) sub: Option<i64>,
+    pub(super) words: String,
+    pub(super) detail: String,
+}
+
+impl MetaNo {
+    /// Why, in Meta's own words: the exact ones when it gave them.
+    pub(super) fn why(&self) -> String {
+        let exact = !self.detail.is_empty();
+        if exact { &self.detail } else { &self.words }.clone()
+    }
+}
+
+impl MetaError {
+    /// The same for the person whose function Meta didn't do.
+    pub(super) fn refusal(&self) -> Refusal {
+        Refusal::new(match self {
+            MetaError::No(no) => no.why(),
+            _ => "Blank can't reach Meta.".to_string(),
+        })
+    }
+}
+
+/// Meta, spoken to for one account.
+pub(super) struct Meta<'a> {
+    line: &'a Line,
+    http: &'a Client,
+    address: &'a Url,
+    key: key::Key,
+}
+
+impl<'a> Meta<'a> {
+    /// Speaks for the account with this id at Meta.
+    pub(super) fn of(shared: &'a Shared, account: &str) -> Result<Meta<'a>, MetaError> {
+        let line = &shared.whatsapp.meta;
+        let (Some(http), Some(address)) = (&line.http, &line.address) else {
+            return Err(MetaError::NotReached);
+        };
+        let key = shared
+            .folder()
+            .and_then(|folder| key::read(folder, account))
+            .ok_or(MetaError::NoKey)?;
+        Ok(Meta {
+            line,
+            http,
+            address,
+            key,
+        })
+    }
+
+    /// Asks Meta for one thing. `path` goes on after the version, such as `1234/messages`.
+    /// What is asked with goes into the address of a `GET` or `DELETE` and into the body
+    /// otherwise.
+    pub(super) async fn ask(
+        &self,
+        method: Method,
+        path: &str,
+        with: &Value,
+    ) -> Result<Value, MetaError> {
+        let mut url = self.address.clone();
+        url.path_segments_mut()
+            .map_err(|()| MetaError::NotReached)?
+            .pop_if_empty()
+            .extend(path.split('/'));
+        let in_address = method == Method::GET || method == Method::DELETE;
+        if in_address && let Some(with) = with.as_object().filter(|with| !with.is_empty()) {
+            url.query_pairs_mut()
+                .extend_pairs(with.iter().map(|(name, value)| match value {
+                    Value::String(text) => (name, text.clone()),
+                    other => (name, other.to_string()),
+                }));
+        }
+        let mut asked = self.http.request(method, url).bearer_auth(&self.key.token);
+        if !in_address {
+            asked = asked.json(with);
+        }
+        let answer = asked.send().await;
+        self.line.note(answer.is_ok());
+        let mut answer = answer.map_err(|error| {
+            if error.is_connect() {
+                MetaError::NotReached
+            } else {
+                MetaError::NoAnswer
+            }
+        })?;
+        let went_well = answer.status().is_success();
+        let mut bytes = Vec::new();
+        while let Some(part) = answer.chunk().await.map_err(|_| MetaError::NoAnswer)? {
+            if bytes.len() + part.len() > MOST_ANSWER_BYTES {
+                return Err(MetaError::NoAnswer);
+            }
+            bytes.extend_from_slice(&part);
+        }
+        let said: Value = serde_json::from_slice(&bytes).map_err(|_| MetaError::NoAnswer)?;
+        match no_in(&said) {
+            Some(no) => {
+                tracing::info!(number = no.number, sub = no.sub, "Meta said no");
+                Err(MetaError::No(no))
+            }
+            None if went_well => Ok(said),
+            None => Err(MetaError::NoAnswer),
+        }
+    }
+}
+
+/// The no in an answer of Meta, when it holds one.
+fn no_in(said: &Value) -> Option<MetaNo> {
+    let error = said.get("error")?;
+    let words = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    let detail = match &error["error_data"]["details"] {
+        Value::String(detail) => detail.clone(),
+        _ => words(&error["error_user_msg"]),
+    };
+    Some(MetaNo {
+        number: error["code"].as_i64().unwrap_or_default(),
+        sub: error["error_subcode"].as_i64(),
+        words: words(&error["message"]),
+        detail,
+    })
 }
 
 #[cfg(test)]
