@@ -1,6 +1,6 @@
 //! What can be read off any message, whatever its kind: its words and its files.
 
-use crate::{Content, FileRef, SentSpecial};
+use crate::{Content, FileRef, Header, SentSpecial};
 
 impl Content {
     /// The name of its kind, as it is kept beside the message.
@@ -102,6 +102,29 @@ impl Content {
                 };
                 let cards = cards.iter().filter_map(|card| card.file.as_ref());
                 template.header.file().into_iter().chain(cards).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The same files, to put others in their place. Those of a template stay as they are.
+    pub fn files_mut(&mut self) -> Vec<&mut FileRef> {
+        match self {
+            Content::Photo { file, .. }
+            | Content::Video { file, .. }
+            | Content::Document { file, .. }
+            | Content::Sticker { file }
+            | Content::Voice { file, .. } => vec![file],
+            Content::Buttons { header, .. } | Content::Link { header, .. } => match header {
+                Header::Image { file }
+                | Header::Video { file }
+                | Header::Gif { file }
+                | Header::Document { file } => file.iter_mut().collect(),
+                _ => Vec::new(),
+            },
+            Content::Cards { cards, .. } => {
+                let files = cards.iter_mut().filter_map(|card| card.file.as_mut());
+                files.collect()
             }
             _ => Vec::new(),
         }
