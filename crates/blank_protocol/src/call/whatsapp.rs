@@ -5,8 +5,8 @@ use super::Method;
 use crate::{
     Nothing,
     whatsapp::{
-        BusinessDetails, Call, CallsOf, CatalogSetup, ListOf, Listed, PaymentAccounts, PaymentLine,
-        ProductLine, Standing, ValuesOf,
+        BusinessDetails, Call, CallsOf, CatalogSetup, ListOf, Listed, MessagePage, MessagesOf,
+        PaymentAccounts, PaymentLine, ProductLine, Standing, ValuesOf,
     },
 };
 
@@ -81,4 +81,13 @@ impl Method for WhatsAppBusinessDetails {
     const NAME: &'static str = "whatsapp_business_details";
     type Params = Nothing;
     type Answer = Option<BusinessDetails>;
+}
+
+/// A part of what was written in one chat, with its calls.
+pub struct WhatsAppMessages;
+
+impl Method for WhatsAppMessages {
+    const NAME: &'static str = "whatsapp_messages";
+    type Params = MessagesOf;
+    type Answer = MessagePage;
 }

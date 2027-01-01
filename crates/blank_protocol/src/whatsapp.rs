@@ -5,12 +5,16 @@
 //! `Debug`, so that none of them is printed by accident.
 
 mod calls;
+mod messages;
 mod news;
 mod page;
 mod selling;
 mod standing;
 
 pub use calls::{Call, CallKind, CallsOf, Said};
+pub use messages::{
+    Line, Message, MessagePage, MessageState, MessagesOf, PaymentNow, Place, Quoted, Reason, WhyNot,
+};
 pub use news::{Part, WhatsAppNews};
 pub use page::{ListName, ListOf, Listed, MOST_ROWS, ValuesOf};
 pub use selling::{
