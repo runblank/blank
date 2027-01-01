@@ -5042,6 +5042,7 @@ impl BlankWindow {
         match event {
             TodayEvent::Opened(at) => self.open_sheet(at.clone(), cx),
             TodayEvent::OpenEmail(thread) => self.open_mail_to(*thread, cx),
+            TodayEvent::Step(step) => self.open_persons_step(step, cx),
             TodayEvent::Approved(id) => {
                 let Some(store) = self.store.clone() else {
                     return;

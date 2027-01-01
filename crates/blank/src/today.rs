@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use blank_core::{ItemState, Proof, SheetRef, TodayEmail, TodayItem, keep_places};
+use blank_core::{ItemState, PersonsStep, Proof, SheetRef, TodayEmail, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
 use blank_ui::motion::{Appear, GlideSpace, LIT, Leave, Lit, QUICK, Side, Tint};
 use blank_ui::sizes::CORNER_CONTROL;
@@ -16,6 +16,7 @@ use crate::mail_beside::changes_of;
 use crate::mail_thread_format::time_text;
 use crate::quote::quoted;
 use crate::room::Room;
+use crate::whatsapp::step_button;
 
 /// Which group on Today's list a row belongs to, in the order the groups show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -102,7 +103,12 @@ pub struct Today {
 /// The buttons in Today's action row for the picked row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ActionKind {
-    Approve { label: String, email: bool },
+    Approve {
+        label: String,
+        email: bool,
+    },
+    /// Opens what only a person can do.
+    Step(&'static str),
     Undo,
 }
 
@@ -119,6 +125,9 @@ fn old_action_view(old: &ActionOld) -> Div {
     match &old.kind {
         ActionKind::Undo => {
             row = row.child(Button::new(("today-old-undo", old.id as u64), "Undo").quiet());
+        }
+        ActionKind::Step(label) => {
+            row = row.child(Button::new(("today-old-step", old.id as u64), *label));
         }
         ActionKind::Approve { label, email } => {
             let approve = Button::new(("today-old-approve", old.id as u64), label.clone());
@@ -175,6 +184,8 @@ pub enum TodayEvent {
     Opened(SheetRef),
     /// Open the email thread the row came from.
     OpenEmail(i64),
+    /// Open the place where a person does what the row asks for.
+    Step(PersonsStep),
 }
 
 impl EventEmitter<TodayEvent> for Today {}
@@ -926,7 +937,11 @@ impl Render for Today {
             (plan_text, plan_skip, plan_color_now)
         });
         let action = picked.as_ref().map(|picked| {
+            let step = picked.step.as_ref();
             let kind = match picked.state {
+                ItemState::Waiting | ItemState::NeedsLook if step.is_some() => {
+                    step.and_then(step_button).map(ActionKind::Step)
+                }
                 ItemState::Waiting | ItemState::NeedsLook => {
                     let label = match picked.count {
                         Some(count) if count > 1 => format!("Approve {count}"),
@@ -1219,6 +1234,19 @@ impl Render for Today {
                 } else {
                     Some(approve.into_any_element())
                 }
+            }
+            Some(ActionKind::Step(label)) => {
+                let step = picked.step.clone();
+                Some(
+                    Button::new(("today-step", picked.id as u64), *label)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(step) = step.clone() {
+                                cx.emit(TodayEvent::Step(step));
+                            }
+                        }))
+                        .into_any_element(),
+                )
             }
             Some(ActionKind::Undo) => {
                 let id = picked.id;

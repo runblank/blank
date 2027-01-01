@@ -3,6 +3,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
+use blank_core::PersonsStep;
 use blank_theme::ActiveTheme;
 use blank_ui::motion::{Leave, OPEN, Side};
 use gpui::{
@@ -15,7 +16,7 @@ use crate::bar::BarGround;
 use crate::settings::SettingsPart;
 use crate::store::Store;
 use crate::whatsapp::{
-    Frame, Place, SettingsPane, ShownIn, WhatsAppEvent, WhatsAppView, call::bar::CallBar,
+    Frame, Place, SettingsPane, ShownIn, WhatsAppEvent, WhatsAppView, call::bar::CallBar, open_step,
 };
 
 /// WhatsApp as one window has it. It keeps its tabs and pages while it is closed.
@@ -118,6 +119,12 @@ impl BlankWindow {
         self.whatsapp
             .view
             .update(cx, |view, cx| view.open(place, cx));
+    }
+
+    /// Opens the place where a person does what a row on Today asks for.
+    pub(super) fn open_persons_step(&mut self, step: &PersonsStep, cx: &mut Context<Self>) {
+        let frame = Frame::of(&self.whatsapp.view, cx);
+        open_step(step, &frame, cx);
     }
 
     /// Shows the place WhatsApp has open where it belongs: in its view or in Settings.
