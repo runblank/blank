@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 
 use crate::{
-    ButtonKind, Clock, Header, SentCard, SentSpecial, SentTemplate, Template, TemplateKind,
-    VariableKind, language_code, rules::text::variables,
+    ButtonKind, Clock, Header, SentCard, SentSpecial, SentTemplate, TAKES_GROUP, Template,
+    TemplateKind, VariableKind, language_code, rules::text::variables,
 };
 
 use super::{
@@ -22,7 +22,7 @@ impl SentTemplate {
                 vec![json!({ "type": "product", "product": of_catalog(product, ids)? })]
             }
             (_, Header::Text { .. }) => match &of.header {
-                Header::Text { text } => self.texts(text, "header.", of.variables),
+                Header::Text { text } => self.texts(text, "header.", of),
                 _ => Vec::new(),
             },
             (_, Header::Location { place }) => {
@@ -41,7 +41,7 @@ impl SentTemplate {
         if !header.is_empty() {
             parts.push(json!({ "type": "header", "parameters": header }));
         }
-        let body = self.texts(&of.body, "", of.variables);
+        let body = self.texts(&of.body, "", of);
         if !body.is_empty() {
             parts.push(json!({ "type": "body", "parameters": body }));
         }
@@ -62,17 +62,22 @@ impl SentTemplate {
     }
 
     /// The values of the variables in a text. Numbers go by their order, names by their names.
-    fn texts(&self, text: &str, before: &str, kind: VariableKind) -> Vec<Value> {
+    fn texts(&self, text: &str, before: &str, of: &Template) -> Vec<Value> {
         let mut names = variables(text);
-        if kind == VariableKind::Number {
+        if of.variables == VariableKind::Number {
             names.sort_by_key(|name| name.parse::<u32>().unwrap_or(u32::MAX));
         }
         let names = names.iter();
         names
             .map(|name| {
                 let value = self.value(&format!("{before}{name}"));
-                let mut all = json!({ "type": "text", "text": value });
-                if kind == VariableKind::Name {
+                let takes = of.ready_types.get(name).filter(|_| before.is_empty());
+                let mut all = match takes.map(String::as_str) {
+                    // Meta puts the link of the group there itself.
+                    Some(TAKES_GROUP) => json!({ "type": "group_id", "group_id": value }),
+                    _ => json!({ "type": "text", "text": value }),
+                };
+                if of.variables == VariableKind::Name {
                     all["parameter_name"] = name.as_str().into();
                 }
                 all
