@@ -5330,6 +5330,9 @@ impl BlankWindow {
     /// Moves the keyboard's row in the view that is showing. A sheet that takes the whole
     /// view and Settings have none.
     fn move_cursor(&mut self, by: isize, window: &Window, cx: &mut Context<Self>) {
+        if self.key_goes_to_whatsapp(cx) {
+            return;
+        }
         if self.sheet_takes_whole_view(window)
             || self.settings.is_open()
             || self.moving.is_some()
@@ -5349,6 +5352,9 @@ impl BlankWindow {
     /// Moves the keyboard's row a screenful in the view that is showing. A sheet that takes
     /// the whole view and Settings have none.
     fn move_cursor_page(&mut self, down: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.key_goes_to_whatsapp(cx) {
+            return;
+        }
         if self.sheet_takes_whole_view(window)
             || self.settings.is_open()
             || self.moving.is_some()
@@ -5372,6 +5378,9 @@ impl BlankWindow {
     /// Puts the keyboard on the first or the last row of the view that is showing. A sheet
     /// that takes the whole view and Settings have none.
     fn move_cursor_to_end(&mut self, last: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.key_goes_to_whatsapp(cx) {
+            return;
+        }
         if self.sheet_takes_whole_view(window)
             || self.settings.is_open()
             || self.moving.is_some()
@@ -5398,6 +5407,9 @@ impl BlankWindow {
         if let Some(row) = self.bar.read(cx).review_row() {
             self.bar.update(cx, |bar, cx| bar.dismiss(window, cx));
             self.reveal_today_row(row, cx);
+            return;
+        }
+        if self.key_goes_to_whatsapp(cx) {
             return;
         }
         if self.sheet_takes_whole_view(window)

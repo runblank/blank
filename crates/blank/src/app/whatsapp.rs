@@ -229,11 +229,27 @@ impl BlankWindow {
 
     /// Escape inside WhatsApp: closes the topmost thing there. Returns whether there was one.
     pub(super) fn dismiss_in_whatsapp(&mut self, cx: &mut Context<Self>) -> bool {
+        let here = self.whatsapp_shows(cx);
         let view = self.whatsapp.view.clone();
+        here && view.update(cx, |view, cx| view.dismiss(cx))
+    }
+
+    /// Whether WhatsApp is what one sees: its view, its page in Settings or a dialog of it.
+    fn whatsapp_shows(&self, cx: &App) -> bool {
         let here = self.whatsapp.is_open()
             || self.whatsapp_in_settings(cx)
-            || view.read(cx).dialog().is_some();
-        here && !self.upgrade.is_open() && view.update(cx, |view, cx| view.dismiss(cx))
+            || self.whatsapp.view.read(cx).dialog().is_some();
+        here && !self.upgrade.is_open()
+    }
+
+    /// Leaves an arrow key or Enter to WhatsApp while it shows: its menus and tables take
+    /// them where they have the keyboard. Returns whether it shows.
+    pub(super) fn key_goes_to_whatsapp(&self, cx: &mut Context<Self>) -> bool {
+        let shows = self.whatsapp_shows(cx);
+        if shows {
+            cx.propagate();
+        }
+        shows
     }
 
     /// The row of a call above the bar, with what the bar stands on then.
