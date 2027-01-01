@@ -26,6 +26,9 @@ pub(super) const SENT_AGAIN_AFTER: i64 = 5 * 60;
 /// How Meta says that a business may let it choose the people.
 const CHOOSES: &str = "campaign_api_onboarding_status";
 
+/// Meta's number for something that it doesn't have for this business.
+const NOT_FOR_YOU: i64 = 100;
+
 /// Asks Meta what is set for offers, and keeps it. An error means that Meta wasn't reached.
 pub(in crate::whatsapp) async fn look(
     shared: &Arc<Shared>,
@@ -40,8 +43,10 @@ pub(in crate::whatsapp) async fn look(
     };
     let changes = field(meta, account, OfferChanges::AT_META).await?;
     let changes = changes.and_then(|said| usual(&found).read(&said));
-    let chooses = field(meta, account, CHOOSES).await?;
-    let chooses = chooses.is_some_and(|said| said["status"] == "ONBOARDED");
+    let chooses = meta
+        .ask(Method::GET, account, &json!({ "fields": CHOOSES }))
+        .await;
+    let chooses = can_choose(chooses)?;
     let agreement = match &found.business_id {
         Some(business) => {
             let path = format!("{business}/{AGREEMENTS}");
@@ -58,7 +63,9 @@ pub(in crate::whatsapp) async fn look(
             let agreement = stands(said, kept(row, AGREEMENT).unwrap_or_default(), now);
             row.offers.insert(AGREEMENT.to_string(), json!(agreement));
         }
-        row.offers.insert(META_CHOOSES.to_string(), chooses.into());
+        if let Some(chooses) = chooses {
+            row.offers.insert(META_CHOOSES.to_string(), chooses.into());
+        }
     };
     let kept = db.change_whatsapp_row(by, &[account], keep).await;
     let kept = kept.map_err(|_| MetaError::NotReached)?;
@@ -73,6 +80,15 @@ async fn field(meta: &Meta<'_>, account: &str, name: &str) -> Result<Option<Valu
     let with = json!({ "fields": name });
     let mut said = said(meta.ask(Method::GET, account, &with).await)?;
     Ok(said.as_mut().map(|said| said[name].take()))
+}
+
+/// Whether Meta can choose the people. Nothing when it only doesn't say so now.
+fn can_choose(asked: Result<Value, MetaError>) -> Result<Option<bool>, MetaError> {
+    match asked {
+        Ok(said) => Ok(Some(said[CHOOSES]["status"] == "ONBOARDED")),
+        Err(MetaError::No(no)) => Ok((no.number == NOT_FOR_YOU).then_some(false)),
+        Err(error) => Err(error),
+    }
 }
 
 /// What Meta says, and nothing when it says no.
@@ -117,6 +133,22 @@ pub(super) fn stands(said: &Value, before: Agreement, now: i64) -> Agreement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::whatsapp::meta::MetaNo;
+
+    #[test]
+    fn a_passing_no_says_nothing_about_choosing() {
+        let no = |number| {
+            Err(MetaError::No(MetaNo {
+                number,
+                ..MetaNo::default()
+            }))
+        };
+        let said = |status: &str| Ok(json!({ CHOOSES: { "status": status } }));
+        assert_eq!(can_choose(said("ONBOARDED")).ok(), Some(Some(true)));
+        assert_eq!(can_choose(said("ELIGIBLE")).ok(), Some(Some(false)));
+        assert_eq!(can_choose(no(NOT_FOR_YOU)).ok(), Some(Some(false)));
+        assert_eq!(can_choose(no(2)).ok(), Some(None));
+    }
 
     #[test]
     fn an_agreement_keeps_its_moments() {
