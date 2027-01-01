@@ -73,6 +73,9 @@ impl Audience {
                 if store.read(cx).lists() != this.seen {
                     this.read(cx);
                 }
+                if this.why.number.is_empty() {
+                    cx.notify();
+                }
             })
         });
         let mut this = Self {
@@ -110,7 +113,14 @@ impl Audience {
         if let Some((people, _)) = &self.people {
             return Some(people.clone());
         }
-        let lists = self.lists.as_ref()?;
+        if self.why.number.is_empty() {
+            // Who gets it is only known for a number.
+            self.why.number = first_number(&self.frame, cx);
+        }
+        let lists = self
+            .lists
+            .as_ref()
+            .filter(|_| !self.why.number.is_empty())?;
         let chosen = self.why.chosen.as_ref();
         let chosen = chosen.and_then(|chosen| lists.iter().find(|list| list.list == chosen.list));
         let list = chosen.or(lists.first())?.clone();
