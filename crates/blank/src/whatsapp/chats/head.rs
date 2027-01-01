@@ -1,0 +1,221 @@
+//! The top of a chat: who it is with, and what can be done with the chat itself.
+
+use blank_theme::ActiveTheme;
+use blank_ui::{Button, icons};
+use gpui::{
+    AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, HighlightStyle, IntoElement,
+    MouseDownEvent, Pixels, Point, Render, SharedString, StyledText, Subscription, Window, div,
+    prelude::*, px,
+};
+
+use crate::whatsapp::parts::{
+    Menu, MenuChoice, MenuEvent, MenuLine, popup_frame, popup_under, pressed_at,
+};
+
+const BLOCK: &str = "block";
+const UNBLOCK: &str = "unblock";
+
+/// Who a chat is with and what can be done with it now.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Head {
+    pub name: SharedString,
+    /// The phone number, or the username when they don't show it.
+    pub phone: SharedString,
+    /// The number of the business the chat is on.
+    pub number: SharedString,
+    /// The number is only in Blank, so Blank can call.
+    pub can_call: bool,
+    /// Whether the chat itself has a menu.
+    pub has_menu: bool,
+    pub blocked: bool,
+    /// They wrote in the last 24 hours. Meta only then lets a business block somebody.
+    pub wrote_lately: bool,
+    /// They have written at some time.
+    pub wrote_ever: bool,
+}
+
+/// What somebody asked for at the top of a chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadEvent {
+    Call,
+    Block,
+    Unblock,
+}
+
+/// The top of a chat.
+pub struct ChatHead {
+    head: Head,
+    menu: Entity<Menu>,
+    /// The question before a block is open.
+    asks: bool,
+    /// Where the press was that closed the question.
+    closed_by: Option<Point<Pixels>>,
+    _taken: Subscription,
+}
+
+impl EventEmitter<HeadEvent> for ChatHead {}
+
+impl ChatHead {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let menu = cx.new(|cx| Menu::new(28.0, window, cx));
+        let taken = cx.subscribe(&menu, |this, _, event, cx| {
+            let MenuEvent::Taken(key) = event;
+            if key == UNBLOCK {
+                cx.emit(HeadEvent::Unblock);
+            } else {
+                this.asks = true;
+            }
+            cx.notify();
+        });
+        Self {
+            head: Head::default(),
+            menu,
+            asks: false,
+            closed_by: None,
+            _taken: taken,
+        }
+    }
+
+    pub fn head(&self) -> &Head {
+        &self.head
+    }
+
+    pub fn set_head(&mut self, head: Head, cx: &mut Context<Self>) {
+        if self.head != head {
+            self.head = head;
+            cx.notify();
+        }
+    }
+
+    /// Closes what is open here. Returns whether there was anything.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let menu = self.menu.read(cx).is_open();
+        if menu {
+            self.menu.update(cx, |menu, cx| menu.close(cx));
+        }
+        let open = menu || self.asks;
+        self.asks = false;
+        cx.notify();
+        open
+    }
+
+    fn press_more(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let closed = self.closed_by.take();
+        if closed.is_some_and(|place| pressed_at(click) == Some(place)) {
+            return;
+        }
+        let choice = if self.head.blocked {
+            MenuChoice::new(UNBLOCK, "Unblock").icon(icons::BAN)
+        } else {
+            let block = MenuChoice::new(BLOCK, "Block").icon(icons::BAN).dangerous();
+            if self.head.wrote_lately {
+                block
+            } else if self.head.wrote_ever {
+                block
+                    .disabled(true)
+                    .more("Only within 24 hours of their last message")
+            } else {
+                block.disabled(true)
+            }
+        };
+        let lines = vec![MenuLine::Choice(choice)];
+        self.menu
+            .update(cx, |menu, cx| menu.toggle(lines, click, window, cx));
+    }
+
+    /// The question before somebody is blocked.
+    fn question(&self, cx: &mut Context<Self>) -> AnyElement {
+        let number = self.head.number.clone();
+        let words = format!("They can't message or call {number}, and you can't message them.");
+        let at = words.find(number.as_ref()).unwrap_or_default();
+        let strong = HighlightStyle {
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..Default::default()
+        };
+        let words = StyledText::new(words).with_highlights([(at..at + number.len(), strong)]);
+        popup_frame(cx)
+            .flex()
+            .flex_col()
+            .w(px(252.0))
+            .pt(px(8.0))
+            .px(px(10.0))
+            .pb(px(10.0))
+            .line_height(px(19.0))
+            .child(div().mb(px(9.0)).child(words))
+            .child(
+                Button::new("block", "Block")
+                    .plain()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.asks = false;
+                        cx.emit(HeadEvent::Block);
+                        cx.notify();
+                    })),
+            )
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.asks = false;
+                this.closed_by = Some(event.position);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+}
+
+impl Render for ChatHead {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let question = self.asks.then(|| popup_under(28.0, self.question(cx)));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(10.0))
+            .h(px(56.0))
+            .pl(px(22.0))
+            .pr(px(14.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(17.0))
+                            .line_height(px(21.0))
+                            .font_weight(FontWeight(650.0))
+                            .child(self.head.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .line_height(px(16.0))
+                            .text_color(colors.soft)
+                            .child(self.head.phone.clone()),
+                    ),
+            )
+            .when(self.head.can_call && !self.head.blocked, |this| {
+                this.child(
+                    Button::new("call", "Call")
+                        .plain()
+                        .icon(icons::PHONE)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(HeadEvent::Call))),
+                )
+            })
+            .when(self.head.has_menu, |this| {
+                this.child(
+                    div()
+                        .relative()
+                        .child(
+                            Button::new("more", "More")
+                                .quiet()
+                                .icon_only(icons::ELLIPSIS)
+                                .on_click(cx.listener(Self::press_more)),
+                        )
+                        .child(self.menu.clone())
+                        .children(question),
+                )
+            })
+    }
+}

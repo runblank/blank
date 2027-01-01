@@ -2,6 +2,7 @@
 
 mod bubble;
 mod filled;
+mod head;
 mod lines;
 pub mod long_list;
 mod map;
@@ -19,6 +20,7 @@ use gpui::{Context, Empty, IntoElement, Render, Window};
 use crate::whatsapp::{Frame, PlaceView};
 
 pub use bubble::{Bubble, Tick};
+pub use head::{ChatHead, Head, HeadEvent};
 pub use lines::{DayLine, NewsLine};
 pub use map::map;
 pub use message::{ChatMessage, Way, Wrong};
