@@ -1,0 +1,245 @@
+//! A long list as a table: columns that sort, one marked row, and only the rows of one page.
+
+use std::rc::Rc;
+
+use blank_theme::ActiveTheme;
+use blank_ui::TextStyles;
+use gpui::{
+    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, Render, ScrollStrategy,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+};
+
+use super::column::{TableColumn, TableOrder, cell, cells_line, column_name};
+
+/// What a [`Table`] tells its owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TableEvent {
+    /// The rows are wanted in this order: read the first page again.
+    Ordered(TableOrder),
+    /// A row was clicked. Counted from 0 on the page shown.
+    Picked(usize),
+    /// Nothing is marked anymore: the marked row was clicked again.
+    Unmarked,
+}
+
+/// Draws the cells of one row, one for each column. It is asked only for rows on screen.
+pub type DrawCells = Rc<dyn Fn(usize, &mut Window, &mut App) -> Vec<AnyElement>>;
+
+/// A table over the rows its owner holds. The owner keeps the rows of one page and draws
+/// their cells; the table draws the rest.
+pub struct Table {
+    columns: Vec<TableColumn>,
+    order: Option<TableOrder>,
+    cells: DrawCells,
+    /// How many rows the page has. Nothing is said about them until they were read.
+    rows: Option<usize>,
+    marked: Option<usize>,
+    row_height: f32,
+    side: f32,
+    focus: FocusHandle,
+    scroll: UniformListScrollHandle,
+}
+
+impl Table {
+    pub fn new(
+        columns: Vec<TableColumn>,
+        cells: impl Fn(usize, &mut Window, &mut App) -> Vec<AnyElement> + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            columns,
+            order: None,
+            cells: Rc::new(cells),
+            rows: None,
+            marked: None,
+            row_height: 33.0,
+            side: 26.0,
+            focus: cx.focus_handle(),
+            scroll: UniformListScrollHandle::new(),
+        }
+    }
+
+    /// The order the rows come in at first.
+    pub fn ordered_by(mut self, key: &'static str, falls: bool) -> Self {
+        self.order = Some(TableOrder {
+            key: key.into(),
+            falls,
+        });
+        self
+    }
+
+    /// How high a row is, when it isn't 33 px, such as 41 with a picture in it.
+    pub fn row_height(mut self, height: f32) -> Self {
+        self.row_height = height;
+        self
+    }
+
+    /// The room at both sides, when it isn't 26 px, such as 20 in a dialog.
+    pub fn side(mut self, side: f32) -> Self {
+        self.side = side;
+        self
+    }
+
+    /// Shows other columns, such as fewer while a side panel is open.
+    pub fn set_columns(&mut self, columns: Vec<TableColumn>, cx: &mut Context<Self>) {
+        if self.columns != columns {
+            self.columns = columns;
+            cx.notify();
+        }
+    }
+
+    pub fn order(&self) -> Option<&TableOrder> {
+        self.order.as_ref()
+    }
+
+    /// Takes how many rows the page has, after they were read, and which one is marked.
+    /// `from_top` shows the first row, for another page or another search.
+    pub fn set_rows(
+        &mut self,
+        rows: usize,
+        marked: Option<usize>,
+        from_top: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.rows = Some(rows);
+        self.marked = marked.filter(|at| *at < rows);
+        if from_top {
+            self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+        }
+        cx.notify();
+    }
+
+    /// Marks a row and brings it into sight, without telling the owner.
+    pub fn mark(&mut self, row: Option<usize>, cx: &mut Context<Self>) {
+        self.marked = row;
+        if let Some(row) = row {
+            self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+        }
+        cx.notify();
+    }
+
+    fn sort(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(column) = self.columns.iter().find(|column| column.key == key) else {
+            return;
+        };
+        let falls = match &self.order {
+            Some(order) if order.key == column.key => !order.falls,
+            _ => column.falls_first,
+        };
+        let order = TableOrder {
+            key: column.key.clone(),
+            falls,
+        };
+        self.order = Some(order.clone());
+        cx.emit(TableEvent::Ordered(order));
+        cx.notify();
+    }
+
+    fn pick(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.mark(Some(row), cx);
+        cx.emit(TableEvent::Picked(row));
+    }
+
+    fn unmark(&mut self, cx: &mut Context<Self>) {
+        self.mark(None, cx);
+        cx.emit(TableEvent::Unmarked);
+    }
+
+    fn click(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        if self.marked == Some(row) {
+            self.unmark(cx);
+        } else {
+            self.pick(row, cx);
+        }
+    }
+
+    fn head(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let names = self.columns.iter().enumerate().map(|(at, column)| {
+            let name = column_name(column, self.order.as_ref(), cx);
+            let box_ = cell(column).id(("column", at));
+            if !column.sorts {
+                return box_.child(name);
+            }
+            let key = column.key.clone();
+            box_.cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.sort(&key, cx)))
+                .child(name.hover(move |style| style.text_color(colors.ink)))
+        });
+        cells_line(self.side)
+            .flex_none()
+            .h(px(28.0))
+            .border_b_1()
+            .border_color(colors.edge)
+            .children(names)
+    }
+
+    fn row(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let marked = self.marked == Some(at);
+        let cells = (self.cells)(at, window, cx);
+        let cells = self
+            .columns
+            .iter()
+            .zip(cells)
+            .map(|(column, content)| cell(column).child(content));
+        cells_line(self.side)
+            .id(("row", at))
+            .h(px(self.row_height))
+            .border_b_1()
+            .border_color(colors.line)
+            .text_body()
+            .text_color(colors.ink)
+            .cursor_pointer()
+            .when(marked, |this| this.bg(colors.pick))
+            .when(!marked, |this| {
+                this.hover(move |style| style.bg(colors.hover))
+            })
+            .on_click(cx.listener(move |this, _, window, cx| this.click(at, window, cx)))
+            .children(cells)
+            .into_any_element()
+    }
+}
+
+impl EventEmitter<TableEvent> for Table {}
+
+impl Focusable for Table {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Table {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let rows = self.rows.unwrap_or(0);
+        let list = uniform_list(
+            "rows",
+            rows,
+            cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
+                range.map(|at| this.row(at, window, cx)).collect()
+            }),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .track_focus(&self.focus)
+            .child(self.head(cx))
+            .when(self.rows == Some(0), |this| {
+                let words = "Nothing found.";
+                this.child(
+                    div()
+                        .p(px(26.0))
+                        .text_body()
+                        .text_color(colors.soft)
+                        .child(words),
+                )
+            })
+            .when(rows > 0, |this| {
+                this.child(list.track_scroll(&self.scroll).flex_1().min_h_0())
+            })
+    }
+}
