@@ -48,7 +48,7 @@ pub use dry_run::{
     ChangeKind, CheckOutcome, CheckResult, DryRun, DryRunCheck, DryRunFailure, DryRunStep,
     SchemaChange, Screen, ScreenContent, ScreenProblem, ScreenView, ScreenWorkspace,
 };
-pub use edits::{HandChanged, LinkChoice, LinkOptions};
+pub use edits::{HandChanged, LinkChoice, LinkOptions, NOT_ALLOWED, NOT_SAVED};
 pub use facts::{Fact, FactOutcome, FactStatus, NewFact};
 pub use finds::{ColumnValues, FindError, ListFind};
 pub use looks::LookArranged;

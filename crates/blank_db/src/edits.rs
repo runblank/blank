@@ -11,6 +11,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::Database;
 
+/// What a person reads when Postgres says that they may not change something.
+pub const NOT_ALLOWED: &str = "You are not allowed to change this. Nothing was saved.";
+
+/// What a person reads when a change could not be kept for a reason that says them nothing.
+pub const NOT_SAVED: &str = "This could not be saved, and nothing was changed.";
+
 /// How a hand change or an undo of one went. It has no `Debug`, so a refusal's words are
 /// never printed by accident.
 #[derive(Clone, PartialEq, Eq)]
@@ -110,10 +116,7 @@ fn refusal_from_database(
                 "The thing it points to is no longer there. Nothing was saved.",
                 "foreign_key",
             ),
-            "BK104" | "42501" => (
-                "You are not allowed to change this. Nothing was saved.",
-                "not_allowed",
-            ),
+            "BK104" | "42501" => (NOT_ALLOWED, "not_allowed"),
             "23502" => (
                 "A value that is needed was left empty. Nothing was saved.",
                 "missing",
@@ -130,7 +133,7 @@ fn refusal_from_database(
                 "That value is not allowed here. Nothing was saved.",
                 "value",
             ),
-            _ => ("This could not be saved, and nothing was changed.", "other"),
+            _ => (NOT_SAVED, "other"),
         }
     };
     HandRefusal {
