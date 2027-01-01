@@ -1,5 +1,7 @@
 //! A number and the account it is in, as Meta describes them when it is asked.
 
+use std::cmp::Reverse;
+
 use serde_json::Value;
 
 use crate::digits;
@@ -21,6 +23,8 @@ pub struct NumberAtMeta {
     pub blue_tick: bool,
     /// Missing when Meta doesn't say.
     pub people_a_day: Option<PeopleADay>,
+    /// When it last joined, as Meta writes it: the year first, so a later one sorts later.
+    pub joined: String,
 }
 
 /// How good Meta finds what a number sends.
@@ -71,7 +75,7 @@ impl NumberAtMeta {
     /// What Meta has to be asked for, so that a number can be read.
     pub const FIELDS: &'static str = "id,display_phone_number,verified_name,status,\
          platform_type,is_on_biz_app,quality_rating,is_official_business_account,\
-         whatsapp_business_manager_messaging_limit";
+         whatsapp_business_manager_messaging_limit,last_onboarded_time";
 
     pub fn read(said: &Value) -> Option<NumberAtMeta> {
         let text = |name: &str| said[name].as_str().unwrap_or_default();
@@ -98,6 +102,7 @@ impl NumberAtMeta {
             },
             blue_tick: said["is_official_business_account"] == true,
             people_a_day: PeopleADay::read(text("whatsapp_business_manager_messaging_limit")),
+            joined: text("last_onboarded_time").to_string(),
         })
     }
 
@@ -155,8 +160,8 @@ impl AccountAtMeta {
     }
 }
 
-/// Which number somebody has just connected, out of those in the account with the one that
-/// joined last first. Meta doesn't always say it. `known` are the numbers that already work
+/// Which number somebody has just connected, out of those in the account. Meta doesn't always
+/// say it, so the one that joined last goes first. `known` are the numbers that already work
 /// in Blank by Meta's ids, `wanted` is the phone number when one was to be connected again.
 pub fn just_connected<'a>(
     numbers: &'a [NumberAtMeta],
@@ -168,17 +173,17 @@ pub fn just_connected<'a>(
     let as_chosen =
         |number: &&NumberAtMeta| number.on_phone == on_phone && (number.works || !on_phone);
     let asked_for = wanted.and_then(|phone| numbers.iter().find(|number| number.has_phone(phone)));
-    let fresh: Vec<&NumberAtMeta> = numbers
-        .iter()
-        .filter(|number| !known.contains(&number.id))
-        .collect();
+    let mut latest: Vec<&NumberAtMeta> = numbers.iter().collect();
+    latest.sort_by_key(|number| {
+        let new = !known.contains(&number.id);
+        // A new number without a time has only just joined.
+        Reverse((new && number.joined.is_empty(), &number.joined, new))
+    });
     asked_for
         .filter(as_chosen)
-        .or_else(|| fresh.iter().copied().find(as_chosen))
+        .or_else(|| latest.iter().copied().find(as_chosen))
         .or(asked_for)
-        .or(fresh.first().copied())
-        // Somebody connected a number once more that already works here.
-        .or_else(|| numbers.iter().find(as_chosen))
+        .or(latest.first().copied())
 }
 
 #[cfg(test)]
@@ -190,6 +195,7 @@ mod tests {
     fn number(id: &str, phone: &str, on_phone: bool) -> NumberAtMeta {
         let said = json!({
             "id": id,
+            "last_onboarded_time": format!("2027-01-0{id}T10:00:00+0000"),
             "display_phone_number": phone,
             "verified_name": "Name",
             "status": "CONNECTED",
@@ -222,9 +228,9 @@ mod tests {
     #[test]
     fn the_number_that_was_connected() {
         let numbers = [
-            number("3", "+91 90000 00003", false),
-            number("2", "+91 90000 00002", true),
             number("1", "+91 90000 00001", true),
+            number("2", "+91 90000 00002", true),
+            number("3", "+91 90000 00003", false),
         ];
         let known = ["1".to_string()];
         let found = |wanted, on_phone| {
@@ -232,6 +238,10 @@ mod tests {
         };
         assert_eq!(found(None, true), Some("2"));
         assert_eq!(found(None, false), Some("3"));
+        // One that works here already was connected once more.
+        let known = ["2".to_string()];
+        let again = just_connected(&numbers, &known, None, true);
+        assert!(again.is_some_and(|number| number.id == "2"));
         // The one that was to be connected again goes first, however it is written.
         assert_eq!(found(Some("919000000001"), true), Some("1"));
         // Another number than the wanted one is a new number.
