@@ -1,10 +1,14 @@
 //! Where the products come from and where orders go.
 
-use blank_protocol::{Nothing, call, whatsapp::CatalogSetup as Setup};
+use blank_protocol::{
+    Nothing, call,
+    whatsapp::{BusinessDetails, CatalogSetup as Setup, Part, WhatsAppNews},
+};
+use blank_theme::ActiveTheme;
 use blank_whatsapp::{Refusal, SetCatalog, rules::selling::check_columns};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, IntoElement, Render, Subscription, Task, Window, div,
-    prelude::*,
+    AnyElement, App, Context, Div, FocusHandle, FontWeight, IntoElement, Render, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -14,18 +18,25 @@ use super::{
 use crate::whatsapp::{
     Frame, Place, PlaceView,
     links::form::{Form, Progress},
-    parts::{FormFieldEvent, Switched, ask, form_page},
+    parts::{FormCell, FormFieldEvent, Switched, ask, form_page, form_section},
 };
+
+/// The row of the business details, by the name its mistake goes by.
+const DETAILS: &str = "business_details";
 
 /// The form of the catalog.
 pub struct CatalogSetup {
     frame: Frame,
     /// How the catalog is set up, once that is read.
     setup: Option<Option<Setup>>,
+    /// What the business says about itself, once that is read.
+    details: Option<Option<BusinessDetails>>,
     progress: Progress,
     /// Made when the window first draws how the catalog is set up.
     fields: Option<(SetupFields, Vec<Subscription>)>,
+    to_details: FocusHandle,
     _reading: Option<Task<()>>,
+    reading_details: Option<Task<()>>,
     reading_columns: Option<Task<()>>,
 }
 
@@ -40,14 +51,28 @@ impl CatalogSetup {
                 cx.notify();
             },
         );
-        Self {
+        let mut this = Self {
             frame,
             setup: None,
+            details: None,
             progress: Progress::default(),
             fields: None,
+            to_details: cx.focus_handle(),
             _reading: setup,
+            reading_details: None,
             reading_columns: None,
-        }
+        };
+        this.read_details(cx);
+        this
+    }
+
+    fn read_details(&mut self, cx: &mut Context<Self>) {
+        let came = |this: &mut Self, details, cx: &mut Context<Self>| {
+            this.details = Some(details);
+            this.check(cx);
+        };
+        let asked = ask::<call::WhatsAppBusinessDetails, _>(&self.frame, Nothing {}, cx, came);
+        self.reading_details = asked;
     }
 
     fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -115,6 +140,50 @@ impl CatalogSetup {
         }
         self.check(cx);
     }
+
+    /// Whether the law asks the business to say more about itself before it sells.
+    fn needs_details(&self, cx: &App) -> bool {
+        let store = self.frame.store().map(|store| store.read(cx));
+        let standing = store.and_then(|store| store.whatsapp());
+        let mut numbers = standing.iter().flat_map(|standing| &standing.numbers);
+        self.details == Some(None) && numbers.any(|number| number.phone.starts_with("+91"))
+    }
+
+    /// The row that leads to what the business says about itself.
+    fn details_row(&self, cx: &App) -> Div {
+        let details = self.details.as_ref();
+        let named = details.and_then(|details| details.as_ref());
+        let words = match details {
+            Some(None) => "Fill in",
+            _ => "Edit",
+        };
+        let legal_name = named.map(|details| {
+            let name = div().truncate().child(details.legal_name.clone());
+            name.text_color(cx.theme().colors.soft)
+        });
+        let title = div().font_weight(FontWeight::MEDIUM);
+        let row = div()
+            .track_focus(&self.to_details)
+            .flex()
+            .items_center()
+            .min_h(px(30.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .line_height(px(20.0))
+                    .child(title.child("Business details"))
+                    .children(legal_name),
+            )
+            .child(
+                self.frame
+                    .opens("business-details", words, Place::BusinessDetails)
+                    .plain(),
+            );
+        let cell = FormCell::new("").columns(4);
+        let cell = cell.mistakes(self.progress.mistakes.at(DETAILS));
+        form_section(false, cx).child(cell.child(row))
+    }
 }
 
 impl Form for CatalogSetup {
@@ -136,13 +205,21 @@ impl Form for CatalogSetup {
         let Some((fields, _)) = &self.fields else {
             return Vec::new();
         };
-        if fields.is_at_meta(cx) {
-            return Vec::new();
+        let mut wrong = Vec::new();
+        if !fields.is_at_meta(cx) {
+            wrong = check_columns(&fields.filled(cx).columns);
         }
-        check_columns(&fields.filled(cx).columns)
+        if self.needs_details(cx) {
+            let why = "Fill these in first. Indian law requires them if you sell online.";
+            wrong.push(Refusal::empty(DETAILS, why));
+        }
+        wrong
     }
 
     fn field(&self, name: &str, cx: &App) -> Option<FocusHandle> {
+        if name == DETAILS {
+            return Some(self.to_details.clone());
+        }
         self.fields.as_ref()?.0.focus(name, cx)
     }
 
@@ -168,6 +245,12 @@ impl PlaceView for CatalogSetup {
         self.save_button("Save", off, cx)
     }
 
+    fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        if news.parts.contains(&Part::Catalog) {
+            self.read_details(cx);
+        }
+    }
+
     fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
         let fields = self.fields.as_ref();
         fields.is_some_and(|(fields, _)| fields.close(cx))
@@ -187,7 +270,8 @@ impl Render for CatalogSetup {
         let form = form_page()
             .child(fields.lists(cx))
             .children(columns)
-            .child(fields.numbers(cx));
+            .child(fields.numbers(cx))
+            .child(self.details_row(cx));
         row.child(form)
     }
 }
