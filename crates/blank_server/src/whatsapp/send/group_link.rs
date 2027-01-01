@@ -84,6 +84,7 @@ pub(in crate::whatsapp) async fn send_group_link(
         let would = json!({
             "group": link.group.row.name,
             "to": names,
+            "people": to.len(),
             "number": link.group.number.name,
             "cost": link.cost(work, &to).await?,
         });

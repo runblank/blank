@@ -224,7 +224,7 @@ async fn run(
     if let Some(chat) = only {
         chat.may(&work.db, function, &call.with).await?;
     }
-    let waits = today::waits(function);
+    let waits = today::waits(function, &call.with);
     let now = if waits { Step::Check } else { step };
     // What the row will be about stays as it was checked until the row is written.
     let _stays = match waits && step == Step::Do {

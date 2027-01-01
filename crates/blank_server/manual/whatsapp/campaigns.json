@@ -38,13 +38,17 @@
     }}}
   },
   "change_campaign": {
-    "does": "Duplicates a campaign, or moves a scheduled one back to drafts. A campaign where Meta chooses can also be paused and resumed while it runs. Any other campaign can't be stopped once it goes out. To change a draft or a scheduled one, use save_campaign with the same name.",
+    "does": "Duplicates a campaign, or moves a scheduled one back to drafts. A campaign where Meta chooses can also be paused and resumed while it runs: resumed, more people get it, so that waits for the person's yes. Any other campaign can't be stopped once it goes out. To change a draft or a scheduled one, use save_campaign with the same name.",
     "fields": {
       "campaign": "Its name.",
       "do": "What to do."
     },
     "example": {"campaign": "New year kitchens", "do": "move to drafts"},
-    "gives": "How the campaign stands now."
+    "gives": "How the campaign stands now.",
+    "today": {"name": "{campaign}", "plan": ["Send to {people}.", "Meta charges about {cost}."], "when": {"charges": {
+      "each day until its end": ["Send to {people}.", "Meta charges about {cost} a day until {until}."],
+      "each day until it is stopped": ["Send to {people}.", "Meta charges about {cost} a day until you stop it."]
+    }}}
   },
   "end_campaign": {
     "does": "Ends a campaign where Meta chooses while it runs, or cancels one that hasn't started. Nobody else gets the message and it can't be started again. To go on later, pause it with change_campaign.",

@@ -14,7 +14,7 @@
     "later": "made or refused, in whatsapp.groups"
   },
   "send_group_link": {
-    "does": "Sends the link that lets people join. In the last 24 hours it goes as a message, otherwise as a template that Meta charges for.",
+    "does": "Sends the link that lets people join. In the last 24 hours it goes as a message, otherwise as a template that Meta charges for. To several people at once it waits for the person's yes.",
     "fields": {
       "group": "The group's id.",
       "to": "Chats or phone numbers.",
@@ -22,7 +22,8 @@
     },
     "example": {"group": "Harbor Cafe, new kitchen", "to": ["Ella Moore"]},
     "gives": "The messages' ids.",
-    "later": "who joined or asked to join, in whatsapp.group_members"
+    "later": "who joined or asked to join, in whatsapp.group_members",
+    "today": {"name": "{group}", "plan": ["Send to {people}.", "Meta charges about {cost}."]}
   },
   "change_members": {
     "does": "Says yes or no to people who asked to join, or removes somebody. Somebody who was removed can't come back by link.",

@@ -7,7 +7,9 @@ use std::sync::Arc;
 use blank_db::{
     Database, DecisionOutcome, WHATSAPP_ABOUT, WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting,
 };
-use blank_whatsapp::{Listed, Money, Reach, Refusal, function};
+use blank_whatsapp::{
+    ChangeCampaign, Function, Listed, Money, Reach, Refusal, SendGroupLink, function,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -38,11 +40,24 @@ struct Undo {
     with: Value,
 }
 
-/// Whether a function waits for a yes when an agent asks for it.
-pub(super) fn waits(function: &Listed) -> bool {
+/// Whether a function waits for a yes when an agent asks for it with these fields.
+pub(super) fn waits(function: &Listed, with: &Value) -> bool {
     match function.reach {
-        Reach::Looks | Reach::Inside | Reach::Person => false,
         Reach::Many | Reach::Money | Reach::Final => true,
+        Reach::Looks | Reach::Inside | Reach::Person => match function.name {
+            // It goes to everybody who hasn't got it yet.
+            ChangeCampaign::NAME => with["do"] == "resume",
+            SendGroupLink::NAME => with["to"].as_array().is_some_and(|to| to.len() > 1),
+            _ => false,
+        },
+    }
+}
+
+/// The table with what a function is about.
+fn table(function: &Listed) -> &'static str {
+    match function.name {
+        SendGroupLink::NAME => "whatsapp.groups",
+        _ => function.needs.0,
     }
 }
 
@@ -81,8 +96,8 @@ fn undo(name: &str, with: &Value) -> Option<Undo> {
 
 /// What the function with these fields is about now, in full.
 async fn about(work: &Work, function: &Listed, with: &Value) -> Result<Value, Vec<Refusal>> {
-    let (table, _) = function.needs;
-    let about = work.db.whatsapp_about(table, with).await.map_err(broke)?;
+    let about = work.db.whatsapp_about(table(function), with).await;
+    let about = about.map_err(broke)?;
     about.ok_or_else(|| {
         tracing::error!(function = function.name, "what a row is about wasn't found");
         vec![Refusal::new(blank_db::NOT_SAVED)]
@@ -281,6 +296,15 @@ fn said(refusals: Vec<Refusal>) -> WhatsAppRefused {
     WhatsAppRefused::Because(why.join(" "))
 }
 
+/// Whether a function waits for a yes with some fields at least.
+#[cfg(test)]
+pub(super) fn can_wait(function: &Listed) -> bool {
+    waits(
+        function,
+        &json!({ "do": "resume", "to": ["one", "another"] }),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use blank_whatsapp::FUNCTIONS;
@@ -353,9 +377,22 @@ mod tests {
     }
 
     #[test]
+    fn what_reaches_many_waits() {
+        let waits = |name: &str, with: Value| waits(function(name).unwrap(), &with);
+        assert!(waits("change_campaign", json!({ "do": "resume" })));
+        assert!(!waits("change_campaign", json!({ "do": "pause" })));
+        assert!(waits(
+            "send_group_link",
+            json!({ "to": ["one", "another"] })
+        ));
+        assert!(!waits("send_group_link", json!({ "to": ["one"] })));
+        assert!(!waits("send_message", json!({ "to": "one" })));
+    }
+
+    #[test]
     fn every_row_knows_what_it_is_about() {
-        for function in FUNCTIONS.iter().filter(|function| waits(function)) {
-            let (table, _) = function.needs;
+        for function in FUNCTIONS.iter().filter(|function| can_wait(function)) {
+            let table = table(function);
             let known = WHATSAPP_ABOUT.iter().any(|(of, _)| *of == table);
             assert!(known, "{}", function.name);
         }

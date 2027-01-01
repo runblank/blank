@@ -161,7 +161,7 @@ fn fields(said: &mut String, here: &[Field], inside: &str, words: &Words) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::whatsapp::library::today::waits;
+    use crate::whatsapp::library::today::can_wait;
 
     #[test]
     fn every_field_has_its_words_and_no_words_are_left_over() {
@@ -179,7 +179,7 @@ mod tests {
             wrong.extend(without.map(|path| format!("{name}: {path} has no words")));
             let left = words.fields.keys().filter(|path| !takes.contains(path));
             wrong.extend(left.map(|path| format!("{name}: there is no {path}")));
-            if words.today.plan.is_empty() == waits(function) {
+            if words.today.plan.is_empty() == can_wait(function) {
                 wrong.push(format!(
                     "{name}: a row on Today needs its words, and no other does"
                 ));

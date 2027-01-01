@@ -154,7 +154,16 @@ pub(in crate::whatsapp::campaigns) async fn change(
         state: state.to_string(),
     };
     if step == Step::Check {
-        return Ok((Came::Would(json!(gives)), Vec::new()));
+        let mut says = json!(gives);
+        if !pause && let Some(mut asked) = asked_of(&row) {
+            if !asked.each_day {
+                asked.budget.amount = (asked.budget.amount - asked.spent.amount).max(0);
+            }
+            let clock = Stands::now(work).await?.clock;
+            says = would(row.people.into(), row.left_out.into(), &asked, &clock);
+            says["state"] = json!(gives.state);
+        }
+        return Ok((Came::Would(says), Vec::new()));
     }
     let (turns, state) = (
         if pause { Turns::Off } else { Turns::On },
