@@ -1,6 +1,9 @@
-//! Making a group.
+//! Making and changing a group.
 
-use blank_protocol::whatsapp::Number;
+use blank_protocol::{
+    call,
+    whatsapp::{Group, GroupOf, Number},
+};
 use blank_ui::PickListEvent;
 use blank_whatsapp::{
     FileRef, Refusal, SaveGroup,
@@ -15,11 +18,12 @@ use gpui::{
 use super::group_fields::{GroupFields, NAME, PHOTO};
 use crate::whatsapp::{
     Frame, Place, PlaceView,
+    chats::Files,
     links::{
         form::{Form, Progress},
         one::read_shown_name,
     },
-    parts::{form_page, phone_side},
+    parts::{ask, form_page, phone_side},
     write::{
         send::did_not_work,
         upload::{UploadEvent, Uploads, choose_file, local_file, measured},
@@ -29,6 +33,10 @@ use crate::whatsapp::{
 /// The form of a group.
 pub struct GroupForm {
     frame: Frame,
+    /// The id of the group that is changed. Missing for a new one.
+    was: Option<String>,
+    /// That group, once it is read.
+    group: Option<Group>,
     progress: Progress,
     /// Made when the window first draws what the group holds.
     pub(super) fields: Option<(GroupFields, [Subscription; 3])>,
@@ -41,21 +49,37 @@ pub struct GroupForm {
     waits_for_photo: bool,
     choosing: Option<Task<()>>,
     uploads: Entity<Uploads>,
+    /// Where the photo of the group that is changed comes from.
+    files: Entity<Files>,
     /// The name customers see above the chat.
     business: String,
+    _reading: Option<Task<()>>,
     reading_name: Option<Task<()>>,
-    _heard: [Subscription; 2],
+    _heard: [Subscription; 3],
 }
 
 impl GroupForm {
-    pub fn new(_group: Option<String>, frame: Frame, cx: &mut Context<Self>) -> Self {
+    pub fn new(group: Option<String>, frame: Frame, cx: &mut Context<Self>) -> Self {
+        let came = |this: &mut Self, group: Option<Group>, cx: &mut Context<Self>| {
+            if group.is_none() {
+                this.frame.back(cx);
+            }
+            this.group = group;
+            cx.notify();
+        };
+        let was = group.clone().map(|id| GroupOf { id });
+        let reading = was.and_then(|was| ask::<call::WhatsAppGroup, _>(&frame, was, cx, came));
         let uploads = cx.new(|_| Uploads::new(frame.store().cloned()));
+        let files = cx.new(|_| Files::new(frame.store().cloned()).filling(60.0, 60.0));
         let heard = [
             cx.subscribe(&uploads, |this, _, event, cx| this.photo_came(event, cx)),
             cx.observe(&uploads, |_, _, cx| cx.notify()),
+            cx.observe(&files, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
             frame,
+            was: group,
+            group: None,
             progress: Progress::default(),
             fields: None,
             photo: None,
@@ -63,7 +87,9 @@ impl GroupForm {
             waits_for_photo: false,
             choosing: None,
             uploads,
+            files,
             business: String::new(),
+            _reading: reading,
             reading_name: None,
             _heard: heard,
         };
@@ -89,10 +115,11 @@ impl GroupForm {
     fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let numbers = self.numbers(cx).iter().filter(|number| can_have(number));
         let numbers: Vec<String> = numbers.map(|number| number.name.clone()).collect();
-        if numbers.is_empty() {
+        let waits = self.was.is_some() && self.group.is_none();
+        if waits || (self.was.is_none() && numbers.is_empty()) {
             return;
         }
-        let fields = GroupFields::new(numbers, window, cx);
+        let fields = GroupFields::new(self.group.as_ref(), numbers, window, cx);
         let heard = [
             cx.subscribe(&fields.name, |this, field, event, cx| {
                 let filled = !field.read(cx).text(cx).is_empty();
@@ -201,11 +228,7 @@ impl GroupForm {
                 this.progress.saving = None;
                 this.progress.refused = match done {
                     Some(done) => match done.gave {
-                        Some(saved) => {
-                            // Its chat opens, with who is in it beside it.
-                            let group = saved.group;
-                            return this.frame.open(Place::GroupInfo { group }, cx);
-                        }
+                        Some(saved) => return this.made_group(saved.group, cx),
                         None if stops(&done.refused) => {
                             let refused = done.refused.into_iter();
                             refused.filter(|refused| !refused.warns).collect()
@@ -218,6 +241,14 @@ impl GroupForm {
             })
             .ok();
         }));
+    }
+
+    /// Goes on to the chat of a new group, with who is in it beside it.
+    fn made_group(&mut self, group: String, cx: &mut Context<Self>) {
+        match self.was {
+            Some(_) => self.saved(cx),
+            None => self.frame.open(Place::GroupInfo { group }, cx),
+        }
     }
 }
 
@@ -259,6 +290,7 @@ impl Form for GroupForm {
         let uploads = self.uploads.read(cx);
         let photo = self.photo.as_ref().filter(|photo| uploads.has(photo));
         SaveGroup {
+            group: self.was.clone(),
             photo: photo.and_then(|photo| photo.path.clone()),
             ..fields.filled(cx)
         }
@@ -282,7 +314,11 @@ impl Form for GroupForm {
 
 impl PlaceView for GroupForm {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        self.save_button("Make group", false, cx)
+        let words = match self.was {
+            Some(_) => "Save",
+            None => "Make group",
+        };
+        self.save_button(words, false, cx)
     }
 }
 
@@ -295,12 +331,17 @@ impl Render for GroupForm {
         let Some((fields, _)) = &self.fields else {
             return row;
         };
+        let old = self.group.as_ref().and_then(|group| group.photo.as_ref());
         let chosen = self.photo.as_ref();
         let picture = chosen.and_then(|photo| self.uploads.read(cx).picture(photo));
+        let picture = picture.or_else(|| {
+            let old = old.filter(|_| chosen.is_none())?;
+            Files::picture(&self.files, old, cx)
+        });
         let phone = fields.phone(&self.business, picture, cx);
-        let name = chosen.map(|photo| photo.name.clone());
+        let name = chosen.or(old).map(|photo| photo.name.clone());
         let mistakes = &self.progress.mistakes;
-        let sections = fields.sections(mistakes, name, cx);
+        let sections = fields.sections(mistakes, name, self.was.is_some(), cx);
         row.child(form_page().children(sections))
             .child(phone_side(phone, cx))
     }

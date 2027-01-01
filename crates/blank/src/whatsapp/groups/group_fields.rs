@@ -1,5 +1,6 @@
 //! The fields of a group, and what a person sees who gets its link.
 
+use blank_protocol::whatsapp::Group;
 use blank_theme::ActiveTheme;
 use blank_ui::{PickChoice, PickList, PickListSize, whatsapp::Phone};
 use blank_whatsapp::{
@@ -32,8 +33,17 @@ pub struct GroupFields {
 }
 
 impl GroupFields {
-    /// Empty fields for a group on the first of `numbers`.
-    pub fn new(numbers: Vec<String>, window: &mut Window, cx: &mut App) -> Self {
+    /// The fields with what `group` holds, or empty ones for a new group on the first of
+    /// `numbers`. The number of a group stays.
+    pub fn new(
+        group: Option<&Group>,
+        mut numbers: Vec<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        if let Some(group) = group {
+            numbers = vec![group.line.number.clone()];
+        }
         let number = cx.new(|cx| {
             let chosen = numbers.first().cloned();
             let choices = numbers.into_iter();
@@ -43,14 +53,23 @@ impl GroupFields {
                 .with_no_none()
                 .with_choices(choices.collect())
                 .with_chosen(chosen.unwrap_or_default())
+                .with_disabled(group.is_some())
         });
-        let name = cx.new(|cx| FormText::counted(LONGEST_NAME, window, cx));
-        let about = cx.new(|cx| FormArea::new(ABOUT_HEIGHT, LONGEST_ABOUT, window, cx));
+        let name = cx.new(|cx| {
+            let mut field = FormText::counted(LONGEST_NAME, window, cx);
+            field.set_text(group.map_or("", |group| &group.line.name), cx);
+            field
+        });
+        let about = cx.new(|cx| {
+            let mut area = FormArea::new(ABOUT_HEIGHT, LONGEST_ABOUT, window, cx);
+            area.set_text(group.map_or("", |group| &group.about), cx);
+            area
+        });
         Self {
             number,
             name,
             about,
-            approved: false,
+            approved: group.is_some_and(|group| group.approved),
         }
     }
 
@@ -86,11 +105,13 @@ impl GroupFields {
         }
     }
 
-    /// The fields under each other. `photo` is what the photo is called.
+    /// The fields under each other. `photo` is what the photo is called, and a group that is
+    /// `made` keeps who can join it.
     pub fn sections(
         &self,
         mistakes: &Mistakes,
         photo: Option<String>,
+        made: bool,
         cx: &mut Context<GroupForm>,
     ) -> [Div; 2] {
         let choose = cx.listener(|this, _, _, cx| this.choose_photo(cx));
@@ -113,8 +134,8 @@ impl GroupFields {
         let joining = div()
             .flex()
             .gap(px(8.0))
-            .child(self.joining(false, cx))
-            .child(self.joining(true, cx));
+            .child(self.joining(false, made, cx))
+            .child(self.joining(true, made, cx));
         let joining = FormCell::new("Who can join").columns(4).child(joining);
         [
             form_section(true, cx)
@@ -127,20 +148,24 @@ impl GroupFields {
     }
 
     /// One of the two ways to join.
-    fn joining(&self, approved: bool, cx: &mut Context<GroupForm>) -> Div {
+    fn joining(&self, approved: bool, made: bool, cx: &mut Context<GroupForm>) -> Div {
         let (id, words) = match approved {
             true => ("join-approved", "People you approve"),
             false => ("join-anyone", "Anyone with the link"),
         };
         let chosen = self.approved == approved;
         let card = choice_card(id, words, None, chosen, cx);
-        let over = cx.theme().colors.edge_over;
-        let card = card
-            .cursor_pointer()
-            .when(!chosen, |this| {
-                this.hover(move |style| style.border_color(over))
-            })
-            .on_click(cx.listener(move |this, _, _, cx| this.set_joining(approved, cx)));
+        let card = match made {
+            true => card.opacity(0.7),
+            false => {
+                let over = cx.theme().colors.edge_over;
+                card.cursor_pointer()
+                    .when(!chosen, |this| {
+                        this.hover(move |style| style.border_color(over))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_joining(approved, cx)))
+            }
+        };
         div().flex_1().min_w_0().child(card)
     }
 
