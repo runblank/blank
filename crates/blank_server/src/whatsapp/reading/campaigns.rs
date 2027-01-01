@@ -134,7 +134,7 @@ pub(in crate::whatsapp) async fn people(
     asked: CampaignPeopleOf,
 ) -> Result<CampaignPeople, Failure> {
     let mut find = find(asked.list);
-    find.find.filters.push(only("reason", &[reason(asked.why)]));
+    find.find.filters.push(only("reason", &[&word(asked.why)]));
     let mut again = find.clone();
     let part = db.whatsapp_list::<WhatsAppCampaignPerson>(asked.campaign.clone(), find);
     let people = part.await.map_err(failed)?;
@@ -159,24 +159,13 @@ pub(in crate::whatsapp) async fn people(
     })
 }
 
-/// The word a reason is kept and counted by.
-fn reason(why: WhyNot) -> &'static str {
-    match why {
-        WhyNot::NotOnWhatsApp => "not on WhatsApp",
-        WhyNot::HeldBack => "held back",
-        WhyNot::OffersStopped => "offers stopped",
-        WhyNot::Price => "price",
-        WhyNot::Other => "other",
-    }
+/// The word a reason is kept and counted by, which is its own.
+fn word(why: WhyNot) -> String {
+    let word = serde_json::to_value(why).unwrap_or_default();
+    word.as_str().unwrap_or_default().to_string()
 }
 
 fn why_not(word: Option<&str>) -> WhyNot {
-    let all = [
-        WhyNot::NotOnWhatsApp,
-        WhyNot::HeldBack,
-        WhyNot::OffersStopped,
-        WhyNot::Price,
-    ];
-    let known = all.into_iter().find(|why| word == Some(reason(*why)));
-    known.unwrap_or(WhyNot::Other)
+    let why = word.map(|word| WhyNot::deserialize(Value::from(word)));
+    why.and_then(Result::ok).unwrap_or(WhyNot::Other)
 }
