@@ -1,0 +1,87 @@
+//! The columns of the list of flows, and what stands in them.
+
+use blank_protocol::whatsapp::{FlowLine, FlowState};
+use blank_theme::ActiveTheme;
+use gpui::{AnyElement, App, Div, FontWeight, div, prelude::*};
+
+use super::list::FlowList;
+use crate::whatsapp::parts::{ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count};
+
+/// The column the list is in the order of at first, the newest first.
+pub(super) const EDITED: &str = "edited_at";
+
+/// What stands in place of a list when the answers are saved in none.
+const ONLY_IN_CHAT: &str = "Only in the chat";
+
+/// The columns.
+pub(super) fn columns() -> Vec<TableColumn> {
+    use ColumnWidth::{Fixed, Share};
+    let number = |key, title, width| TableColumn::new(key, title, Fixed(width)).number();
+    vec![
+        TableColumn::new("name", "Flow name", Share(1.4)),
+        TableColumn::new("state", "Status", Fixed(104.0)),
+        number("questions", "Questions", 72.0),
+        TableColumn::new("answers_go_to", "Answers saved in", Share(1.0)),
+        number("sent", "Sent", 62.0),
+        number("answered", "Answered", 72.0),
+        number("rate", "Rate", 48.0),
+        number(EDITED, "Last edited", 88.0),
+    ]
+}
+
+/// How a flow stands, as a mark.
+pub(super) fn state_mark(state: FlowState) -> StateMark {
+    let tone = match state {
+        FlowState::Published => StateTone::Good,
+        FlowState::SlowedDown => StateTone::Attention,
+        FlowState::Stopped => StateTone::Bad,
+        FlowState::Draft | FlowState::Deprecated => StateTone::Still,
+    };
+    StateMark::new(tone, state_name(state))
+}
+
+fn state_name(state: FlowState) -> &'static str {
+    match state {
+        FlowState::Published => "Published",
+        FlowState::SlowedDown => "Slowed down",
+        FlowState::Stopped => "Stopped",
+        FlowState::Draft => "Draft",
+        FlowState::Deprecated => "Deprecated",
+    }
+}
+
+/// How many of a hundred answered.
+fn rate(line: &FlowLine) -> u64 {
+    let sent = line.sent.max(1);
+    (line.answered * 100 + sent / 2) / sent
+}
+
+impl FlowList {
+    /// The cells of a row, one for each of the [`columns`].
+    pub(super) fn cells(&self, row: usize, cx: &App) -> Vec<AnyElement> {
+        let Some(line) = self.rows.get(row) else {
+            return Vec::new();
+        };
+        let soft = cx.theme().colors.soft;
+        let words = |words: String| div().child(words);
+        let quiet = |words: String| div().text_color(soft).child(words);
+        // A flow that never went out has no numbers yet.
+        let number = |words: String| if line.sent > 0 { words } else { String::new() };
+        let name = div()
+            .truncate()
+            .font_weight(FontWeight(550.0))
+            .child(line.name.clone());
+        let saved_in = line.answers_go_to.as_deref().unwrap_or(ONLY_IN_CHAT);
+        let saved_in = div().truncate().child(saved_in.to_string());
+        let sent = words(number(count(line.sent)));
+        let answered = words(number(count(line.answered)));
+        let edited = quiet(When::at(line.edited_at).date());
+        let state = div().child(state_mark(line.state));
+        let questions = words(line.questions.to_string());
+        let rate = quiet(number(format!("{}%", rate(line))));
+        let cells = [
+            name, state, questions, saved_in, sent, answered, rate, edited,
+        ];
+        cells.into_iter().map(Div::into_any_element).collect()
+    }
+}
