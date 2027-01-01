@@ -48,8 +48,7 @@ pub struct CallSound {
 
 /// The call that goes on.
 struct Current {
-    /// The call that is taken.
-    wish: String,
+    wish: Wish,
     sound: Call,
     /// How it stands by the server. Missing until it has said.
     now: Option<CallNow>,
@@ -61,11 +60,20 @@ struct Current {
     _listening: Task<()>,
 }
 
+/// What the person wants.
+#[derive(Clone)]
+enum Wish {
+    Take(String),
+    Make(String),
+}
+
 /// How far the call of this computer is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
     /// It is being connected.
     Connecting,
+    /// It rings at the other person.
+    Ringing,
     /// The two hear each other since this moment.
     Talking { since: i64 },
 }
@@ -114,11 +122,12 @@ impl CallSound {
         let current = self.current.as_ref()?;
         Some(match current.now.as_ref().map(|now| now.state) {
             Some(CallState::Talking { since }) => Stage::Talking { since },
+            Some(CallState::Ringing) if matches!(current.wish, Wish::Make(_)) => Stage::Ringing,
             _ => Stage::Connecting,
         })
     }
 
-    /// The call as the server knows it, once it has said.
+    /// The call as the server knows it. A call that is made is missing until it has one.
     pub fn now(&self) -> Option<&CallNow> {
         self.current.as_ref()?.now.as_ref()
     }
@@ -130,7 +139,12 @@ impl CallSound {
 
     /// Takes a call that rings.
     pub fn take(&mut self, call: String, cx: &mut Context<Self>) {
-        self.begin(call, cx);
+        self.begin(Wish::Take(call), cx);
+    }
+
+    /// Calls the person of a chat.
+    pub fn make(&mut self, chat: String, cx: &mut Context<Self>) {
+        self.begin(Wish::Make(chat), cx);
     }
 
     /// Ends the call of this computer.
@@ -145,11 +159,13 @@ impl CallSound {
         self.end(call, cx);
     }
 
-    fn begin(&mut self, wish: String, cx: &mut Context<Self>) {
+    fn begin(&mut self, wish: Wish, cx: &mut Context<Self>) {
         if self.current.is_some() {
             return;
         }
-        self.quiet.insert(wish.clone());
+        if let Wish::Take(call) = &wish {
+            self.quiet.insert(call.clone());
+        }
         self.trouble = None;
         self.number += 1;
         let (tell, told) = mpsc::channel();
@@ -174,16 +190,30 @@ impl CallSound {
             return;
         };
         let begun = current.now.is_some();
-        let call = current.wish.clone();
-        match event {
-            Event::Ready => self.step(CallStep::Take { call }, cx),
-            Event::Ours(sound) => self.step(CallStep::Answer { call, sound }, cx),
-            Event::Connected => self.step(CallStep::Connected { call }, cx),
-            Event::Problem(None) => {
+        match (event, &current.wish) {
+            (Event::Ready, Wish::Take(call)) => {
+                let call = call.clone();
+                self.step(CallStep::Take { call }, cx);
+            }
+            (Event::Ready, Wish::Make(_)) => current.sound.make(),
+            (Event::Ours(sound), Wish::Make(chat)) => {
+                let chat = chat.clone();
+                self.step(CallStep::Make { chat, sound }, cx);
+            }
+            (Event::Ours(sound), Wish::Take(call)) => {
+                let call = call.clone();
+                self.step(CallStep::Answer { call, sound }, cx);
+            }
+            (Event::Connected, Wish::Take(call)) => {
+                let call = call.clone();
+                self.step(CallStep::Connected { call }, cx);
+            }
+            (Event::Connected, Wish::Make(_)) => {}
+            (Event::Problem(None), _) => {
                 self.trouble = None;
                 cx.notify();
             }
-            Event::Problem(Some(problem)) => {
+            (Event::Problem(Some(problem)), _) => {
                 let trouble = Some(Trouble::Sound(problem));
                 match problem {
                     Problem::Lost => self.end_soon(trouble, cx),
@@ -250,6 +280,8 @@ impl CallSound {
             self.over(Some(Trouble::Refused(stepped.refused)), cx);
         } else {
             self.stands(stepped.call, cx);
+            // Meta's answer can have come before the call had a name to ask for it.
+            self.ask_how_it_stands(cx);
             self.ask_next(cx);
         }
     }
@@ -259,13 +291,14 @@ impl CallSound {
         let Some(current) = &mut self.current else {
             return;
         };
+        let takes = matches!(current.wish, Wish::Take(_));
         match now.as_ref().map(|now| now.state) {
             None | Some(CallState::Ended) => return self.over(None, cx),
             Some(CallState::Elsewhere) => return self.over(Some(Trouble::Elsewhere), cx),
             // It was given back, and rings again for everybody.
-            Some(CallState::Ringing) => return self.over(None, cx),
+            Some(CallState::Ringing) if takes => return self.over(None, cx),
             Some(CallState::Talking { .. }) => current.sound.speak(),
-            Some(CallState::Taken) => {
+            Some(CallState::Taken | CallState::Ringing) => {
                 let before = current.now.as_ref().map(|now| now.state);
                 // What was asked earlier can be answered later.
                 if matches!(before, Some(CallState::Talking { .. })) {
@@ -276,7 +309,10 @@ impl CallSound {
         let theirs = now.as_ref().and_then(|now| now.sound.clone());
         if let Some(theirs) = theirs.filter(|_| !current.met) {
             current.met = true;
-            current.sound.take(theirs);
+            match takes {
+                true => current.sound.take(theirs),
+                false => current.sound.answered(theirs),
+            }
         }
         current.now = now;
         cx.notify();
