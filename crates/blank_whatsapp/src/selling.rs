@@ -46,6 +46,9 @@ pub struct Order {
     pub text: String,
     pub items: Vec<OrderItem>,
     pub total: Money,
+    /// The list of the owner's that it became a row of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_in: Option<String>,
 }
 
 /// An order with its sums, to be paid in the chat. How the payment stands is not in here.
