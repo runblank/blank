@@ -17,6 +17,7 @@ pub(super) mod groups;
 pub(super) mod library;
 mod meta_groups;
 mod now;
+pub(super) mod offer;
 mod row;
 pub(super) mod save;
 mod special;
