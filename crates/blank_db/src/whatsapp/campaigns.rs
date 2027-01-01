@@ -191,4 +191,29 @@ impl Database {
             .await
         })
     }
+
+    /// How many of the people whom a campaign missed for this reason can get it again, and from
+    /// when the first of them can.
+    pub fn whatsapp_campaign_again(
+        &self,
+        campaign: &str,
+        reason: &str,
+    ) -> impl Future<Output = anyhow::Result<(i64, Option<i64>)>> + Send + 'static {
+        let (db, campaign, reason) = (self.clone(), campaign.to_string(), reason.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                sqlx::query_as(
+                    "SELECT count(*), extract(epoch FROM min(try_again_at))::bigint \
+                       FROM whatsapp.campaign_people \
+                      WHERE campaign = $1 AND reason = $2 AND try_again_at IS NOT NULL",
+                )
+                .bind(&campaign)
+                .bind(&reason)
+                .fetch_one(&mut *conn)
+                .await
+                .context("count who can get a campaign again")
+            })
+            .await
+        })
+    }
 }

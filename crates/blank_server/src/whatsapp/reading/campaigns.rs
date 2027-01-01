@@ -133,23 +133,15 @@ pub(in crate::whatsapp) async fn people(
     db: &Database,
     asked: CampaignPeopleOf,
 ) -> Result<CampaignPeople, Failure> {
+    let (name, why) = (asked.campaign, word(asked.why));
     let mut find = find(asked.list);
-    find.find.filters.push(only("reason", &[&word(asked.why)]));
-    let mut again = find.clone();
-    let part = db.whatsapp_list::<WhatsAppCampaignPerson>(asked.campaign.clone(), find);
-    let people = part.await.map_err(failed)?;
-    // Only what Meta held back can be sent again, each a day after it was tried.
-    again.find.filters.push(only("state", &["held"]));
-    (again.from, again.count) = (0, 1);
-    again.find.sort = Some(blank_core::SortBy {
-        column: "try_again_at".to_string(),
-        descending: false,
-    });
-    let again = db.whatsapp_list::<WhatsAppCampaignPerson>(asked.campaign, again);
-    let again = again.await.map_err(failed)?;
+    find.find.filters.push(only("reason", &[&why]));
+    let people = db.whatsapp_list::<WhatsAppCampaignPerson>(name.clone(), find);
+    let people = people.await.map_err(failed)?;
+    let (again, again_at) = (db.whatsapp_campaign_again(&name, &why).await).map_err(failed)?;
     Ok(CampaignPeople {
-        can_get_again: again.total,
-        again_at: again.rows.first().and_then(|person| person.try_again_at),
+        can_get_again: whole(again),
+        again_at,
         people: listed(people, |person| CampaignPerson {
             sent_again: !matches!(person.state.as_str(), "failed" | "held"),
             chat: person.chat.unwrap_or_default(),
