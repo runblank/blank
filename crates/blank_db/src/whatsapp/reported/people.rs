@@ -1,8 +1,9 @@
-//! What people are called in the phone book of a number's phone.
+//! What people are called: in the phone book of a number's phone, and in a group.
 
 use anyhow::Context;
 use sqlx::PgConnection;
 
+use super::WhatsAppReport;
 use crate::Database;
 use crate::whatsapp::{WhatsAppBy, WhatsAppChat, quickly, write};
 
@@ -17,6 +18,13 @@ pub struct WhatsAppContact {
     pub name: Option<String>,
     /// When that was, in seconds since 1970 (UTC).
     pub at: i64,
+}
+
+/// A member of a group, by what Meta names them with, and what they are called.
+pub(super) struct Named {
+    #[allow(dead_code)]
+    pub who: String,
+    pub name: String,
 }
 
 impl Database {
@@ -92,4 +100,36 @@ pub(super) async fn in_phone_book(
     .fetch_optional(conn)
     .await
     .context("look for a name in a phone book")
+}
+
+/// Who of a group did this, called as the group has them, or else as Meta says.
+pub(super) async fn member(
+    conn: &mut PgConnection,
+    report: &WhatsAppReport,
+) -> anyhow::Result<Option<Named>> {
+    let Some(member) = &report.member else {
+        return Ok(None);
+    };
+    let Some(who) = member.meta_id.as_ref().or(member.phone.as_ref()) else {
+        return Ok(None);
+    };
+    let known: Option<String> = sqlx::query_scalar(
+        "SELECT m.person FROM whatsapp.group_members m \
+           JOIN whatsapp.chats c ON c.id = m.group_id \
+          WHERE c.number = $1 AND c.meta_id = $2 AND (m.meta_id = $3 OR m.phone = $4) \
+            AND m.person <> '' LIMIT 1",
+    )
+    .bind(&report.who.number)
+    .bind(&report.who.meta_id)
+    .bind(&member.meta_id)
+    .bind(&member.phone)
+    .fetch_optional(conn)
+    .await
+    .context("look for a member of a group")?;
+    let said = Some(&member.person).filter(|name| !name.is_empty());
+    let name = known.or_else(|| said.or(member.phone.as_ref()).cloned());
+    Ok(Some(Named {
+        who: who.clone(),
+        name: name.unwrap_or_default(),
+    }))
 }

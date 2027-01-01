@@ -11,7 +11,9 @@ pub use people::WhatsAppContact;
 
 use super::came::chat_of;
 use super::kept::{save, select};
-use super::{WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppRow, quickly, write};
+use super::{
+    WhatsAppBy, WhatsAppChat, WhatsAppMember, WhatsAppMessage, WhatsAppRow, quickly, write,
+};
 use crate::Database;
 
 /// One thing Meta reports about a chat. Other messages are named by Meta's ids of them. It
@@ -21,6 +23,8 @@ pub struct WhatsAppReport {
     /// Whose chat it is, as far as Meta says: the number, and what is known of the person or
     /// group on it. A person gets a chat when they have none.
     pub who: WhatsAppChat,
+    /// In a group: who of it did this.
+    pub member: Option<WhatsAppMember>,
     /// The address of the picture of the ad that brought them here.
     pub ad_picture: Option<String>,
     /// In seconds since 1970 (UTC).

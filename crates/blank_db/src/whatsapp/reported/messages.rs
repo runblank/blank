@@ -3,6 +3,7 @@
 use anyhow::Context;
 use sqlx::PgConnection;
 
+use super::people;
 use super::{WhatsAppReport, WhatsAppTaken, chat};
 use crate::whatsapp::WhatsAppMessage;
 use crate::whatsapp::kept::{add_many, by_meta_id, save};
@@ -27,6 +28,9 @@ pub(super) async fn came(
         at: report.at,
         ..message.clone()
     };
+    if let Some(member) = people::member(&mut *conn, report).await? {
+        row.sent_by = Some(member.name);
+    }
     if let Some(answers) = &message.answers {
         let known = by_meta_id::<WhatsAppMessage>(&mut *conn, answers, false).await?;
         row.answers = known.map(|known| known.id).or(row.answers);
