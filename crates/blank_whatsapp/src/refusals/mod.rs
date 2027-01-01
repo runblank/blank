@@ -10,6 +10,7 @@ pub mod business;
 pub mod campaigns;
 pub mod chats;
 pub mod groups;
+pub mod selling;
 pub mod templates;
 
 use crate::{Refusal, rules::text::thousands};
