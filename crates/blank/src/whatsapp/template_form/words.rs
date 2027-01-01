@@ -3,6 +3,9 @@
 
 use blank_whatsapp::{Header, Template, TemplateButton};
 
+/// The field for the minutes after which a login code expires.
+pub const MINUTES: &str = "code.expires_minutes";
+
 /// The name of a field of the button at `place`.
 pub fn of_button(place: usize, field: &str) -> String {
     format!("buttons.{place}.{field}")
@@ -14,10 +17,18 @@ pub fn read(template: &Template, at: &str) -> Option<String> {
         "name" => &template.name,
         "body" => &template.body,
         "footer" => &template.footer,
+        "code.button" => &template.code.button,
         "header.text" => match &template.header {
             Header::Text { text } => text,
             _ => return None,
         },
+        MINUTES => {
+            let minutes = template.code.expires_minutes?;
+            return Some(match minutes {
+                0 => String::new(),
+                minutes => minutes.to_string(),
+            });
+        }
         _ => {
             let (place, field) = button_field(at)?;
             let button = template.buttons.get(place)?;
@@ -38,10 +49,16 @@ pub fn write(template: &mut Template, at: &str, words: String) {
         "name" => &mut template.name,
         "body" => &mut template.body,
         "footer" => &mut template.footer,
+        "code.button" => &mut template.code.button,
         "header.text" => match &mut template.header {
             Header::Text { text } => text,
             _ => return,
         },
+        MINUTES => {
+            let digits: String = words.chars().filter(char::is_ascii_digit).collect();
+            template.code.expires_minutes = Some(digits.parse().unwrap_or(0));
+            return;
+        }
         _ => {
             let found = button_field(at)
                 .and_then(|(place, field)| Some((template.buttons.get_mut(place)?, field)));

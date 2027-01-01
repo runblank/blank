@@ -9,6 +9,7 @@ mod buttons;
 mod choice_box;
 mod fields;
 pub mod library;
+mod login;
 mod message;
 pub mod ready;
 mod special;
@@ -177,7 +178,7 @@ impl Render for TemplateForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let about = self.about(window, cx);
         let rest = match self.template.category {
-            Category::Authentication => Vec::new(),
+            Category::Authentication => vec![self.login(window, cx)],
             _ => vec![self.message(window, cx), self.buttons_section(window, cx)],
         };
         div()
