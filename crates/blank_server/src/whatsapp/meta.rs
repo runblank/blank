@@ -41,6 +41,9 @@ const FILE_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// Where Meta's files lie.
 const FILE_HOSTS: [&str; 3] = [".fbsbx.com", ".facebook.com", ".whatsapp.net"];
 
+/// How many addresses are asked for one picture, when each says that it moved to another.
+const MOST_MOVES: usize = 5;
+
 /// The most bytes one answer may have.
 const MOST_ANSWER_BYTES: usize = 32 * 1024 * 1024;
 
@@ -80,21 +83,26 @@ impl Line {
         if out { last.or(known) } else { None }
     }
 
-    /// Fetches a photo from an address that Meta gave. Anybody may see it, so no key goes
-    /// along.
+    /// Fetches a photo from an address that Meta gave or that stands in a list. Anybody may see
+    /// it, so no key goes along.
     pub(super) async fn fetch(&self, address: &str, most: usize) -> Option<Vec<u8>> {
         let (http, meta) = (self.http.as_ref()?, self.address.as_ref()?);
-        let url = Url::parse(address).ok()?;
-        // Plain `http` is only for the same stand-in that answers as Meta.
-        let as_meta = url.scheme() == meta.scheme() && url.host_str() == meta.host_str();
-        if url.scheme() != "https" && !as_meta {
-            return None;
+        let mut url = Url::parse(address).ok()?;
+        for _ in 0..MOST_MOVES {
+            // Plain `http` is only for the same stand-in that answers as Meta.
+            let as_meta = url.scheme() == meta.scheme() && url.host_str() == meta.host_str();
+            if url.scheme() != "https" && !as_meta {
+                return None;
+            }
+            let answer = http.get(url.clone()).send().await.ok()?;
+            if answer.status().is_success() {
+                return whole(answer, most).await.ok();
+            }
+            // A picture on the web can have moved. No key goes along, so it can be followed.
+            let moved = answer.headers().get(header::LOCATION)?;
+            url = url.join(moved.to_str().ok()?).ok()?;
         }
-        let answer = http.get(url).send().await.ok()?;
-        if !answer.status().is_success() {
-            return None;
-        }
-        whole(answer, most).await.ok()
+        None
     }
 
     /// Keeps whether Meta answered.
