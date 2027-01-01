@@ -287,10 +287,16 @@ impl FlowForm {
     fn kept(&mut self, sent: Flow, kept: Kept, cx: &mut Context<Self>) {
         self.draft.keeping = None;
         self.draft.lost = false;
-        self.saved(sent, &kept, cx);
-        if matches!(kept, Kept::Refused(_)) {
-            self.draft.lost = true;
-            self.keep_after(AGAIN, cx);
+        self.saved(sent.clone(), &kept, cx);
+        if let Kept::Refused(refused) = kept {
+            let placed: Vec<_> = refused.into_iter().filter(|one| one.at.is_some()).collect();
+            if placed.is_empty() {
+                self.draft.lost = true;
+                self.keep_after(AGAIN, cx);
+            } else {
+                self.draft.take_wrong(&sent, placed);
+                self.check();
+            }
         } else if std::mem::take(&mut self.draft.again) {
             self.keep(cx);
         }
