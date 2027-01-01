@@ -5,7 +5,7 @@ use std::rc::Rc;
 use blank_ui::Button;
 use blank_whatsapp::{Contact, Content, FileRef};
 use gpui::{
-    AnyElement, AnyView, ClickEvent, Context, Entity, EventEmitter, ImageSource, IntoElement,
+    AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, ImageSource, IntoElement,
     ListAlignment, ListState, MouseDownEvent, Pixels, Point, Render, SharedString, Subscription,
     Window, div, list, prelude::*, px,
 };
@@ -69,7 +69,7 @@ pub enum Bottom {
     Lock(Lock),
 }
 
-type Pictures = Rc<dyn Fn(&FileRef) -> Option<ImageSource>>;
+type Pictures = Rc<dyn Fn(&FileRef, &App) -> Option<ImageSource>>;
 
 /// One open chat.
 pub struct ChatView {
@@ -294,12 +294,13 @@ impl ChatView {
         }
         let id = message.id.clone();
         let playing = self.playing.as_ref().filter(|(playing, _)| *playing == id);
+        let pressed = self.pressed(id.clone(), cx);
         let around = Around {
             mine: message.mine,
             quoted: message.quoted.clone(),
             played: playing.map(|(_, share)| *share),
-            picture: &*self.pictures,
-            pressed: self.pressed(id.clone(), cx),
+            picture: &|file| (self.pictures)(file, cx),
+            pressed,
         };
         let inside = said(&message.content, &around, window, cx);
         let way = Floating::Way(id.clone());
