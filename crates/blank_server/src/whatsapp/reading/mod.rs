@@ -18,6 +18,7 @@ pub(super) mod campaigns;
 pub(super) mod chats;
 pub(super) mod flows;
 pub(super) mod groups;
+pub(super) mod insights;
 pub(super) mod links;
 pub(super) mod numbers;
 pub(super) mod selling;

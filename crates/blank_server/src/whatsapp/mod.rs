@@ -394,6 +394,12 @@ pub(crate) async fn answer(
             })
             .await
         }
+        call::WhatsAppInsights::NAME => {
+            reply::<call::WhatsAppInsights, _>(params, |asked| {
+                reading::insights::insights(shared, db, asked)
+            })
+            .await
+        }
         call::WhatsAppPrices::NAME => {
             reply::<call::WhatsAppPrices, _>(params, |asked| offers::prices(shared, db, asked))
                 .await
