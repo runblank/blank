@@ -1,16 +1,11 @@
 //! Submitting a template to Meta's review, and throwing it away.
 
-use blank_protocol::{call, whatsapp::TemplateState};
 use blank_whatsapp::{
     DeleteTemplate, Function, Refusal, SaveTemplate, SavedTemplate, SubmitTemplate, Template, stops,
 };
 use gpui::{App, AsyncApp, Context, Entity, Pixels, Task, Window, point, prelude::*, px};
 
-use super::{
-    TemplateForm,
-    draft::{key_of, named},
-    words::of_button,
-};
+use super::{TemplateForm, draft::key_of, words::of_button};
 use crate::{
     store::Store,
     whatsapp::{Place, TemplateKey},
@@ -281,26 +276,8 @@ async fn put_back(store: &Entity<Store>, now: TemplateKey, before: Template, cx:
     saved.await.ok();
 }
 
-/// Deletes a draft. Templates are deleted by their name alone, in all their languages, so it
-/// stays when there is another one of its name.
+/// Deletes a draft.
 async fn throw_away(store: &Entity<Store>, draft: TemplateKey, cx: &mut AsyncApp) {
-    let same = named(&draft.name);
-    let found = store.update(cx, |store, cx| {
-        store.whatsapp_ask::<call::WhatsAppTemplates>(same, cx)
-    });
-    let found = match found {
-        Some(found) => found.await.ok(),
-        None => None,
-    };
-    let Some(found) = found.map(|page| page.list) else {
-        return;
-    };
-    let mut same = found.rows.iter().filter(|row| row.name == draft.name);
-    let all_read = found.total <= found.rows.len() as u64;
-    let only = same.all(|row| row.language == draft.language && row.state == TemplateState::Draft);
-    if !all_read || !only {
-        return;
-    }
     let delete = DeleteTemplate {
         names: vec![draft.name],
         language: Some(draft.language),
