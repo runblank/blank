@@ -4,13 +4,16 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{icons, sizes::CORNER_SMALL};
 use gpui::{
-    ClickEvent, Context, Div, EventEmitter, FocusHandle, KeyDownEvent, MouseDownEvent, Pixels,
-    Point, Render, Stateful, Window, div, prelude::*, px, svg,
+    ClickEvent, Context, Div, EventEmitter, FocusHandle, MouseDownEvent, Pixels, Point, Render,
+    Stateful, Window, div, prelude::*, px, svg,
 };
 
-use crate::whatsapp::{
-    Say, Show,
-    parts::{MenuLine, popup_frame, popup_under, pressed_at},
+use crate::{
+    actions::Dismiss,
+    whatsapp::{
+        Say, Show,
+        parts::{MenuLine, popup_frame, popup_under, pressed_at},
+    },
 };
 
 /// What can be sent from the menu.
@@ -204,12 +207,7 @@ impl Render for PlusMenu {
         let frame = popup_frame(cx)
             .id("plus-menu")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    this.close(cx);
-                    cx.stop_propagation();
-                }
-            }))
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.close(cx)))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 this.closed_by = Some(event.position);
                 this.close(cx);
