@@ -600,6 +600,7 @@ impl ChatView {
             shop: &self.shop,
             call_answer: message.call_answer(),
             order,
+            page: message.page.as_ref(),
             note: message.note.clone(),
             picture: &|file| (self.pictures)(file, cx),
             pressed,

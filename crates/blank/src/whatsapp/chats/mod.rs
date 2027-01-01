@@ -24,6 +24,7 @@ pub mod missed;
 pub mod new_chat;
 mod news;
 mod open_chat;
+mod page_card;
 mod people;
 mod permission;
 mod pieces;

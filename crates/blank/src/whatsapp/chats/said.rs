@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use blank_protocol::whatsapp::WebPage;
 use blank_theme::ActiveTheme;
 use blank_ui::{
     icons,
@@ -21,6 +22,7 @@ use super::{
     filled::{address, filled_in},
     in_short::CANT_SHOW,
     map::place,
+    page_card::page_card,
     permission::{asks_to_call, permission},
     pieces::{PICTURE_WIDTH, button_line, contact, file, footer, link_line, picture, quote, video},
     sold,
@@ -82,6 +84,8 @@ pub struct Around<'a> {
     pub call_answer: Option<CallAnswer>,
     /// The order the message asks to be paid, as it stands now.
     pub order: Option<OrderHere>,
+    /// The web page behind its first link.
+    pub page: Option<&'a WebPage>,
     /// Why something of the message is missing, though it went out.
     pub note: Option<SharedString>,
     /// The picture of a file, once it is here.
@@ -99,7 +103,10 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
         pieces.push(quote(quoted.who.clone(), quoted.words.clone(), cx).into_any_element());
     }
     match content {
-        Content::Text { text } => pieces.push(words(text, cx)),
+        Content::Text { text } => {
+            pieces.push(words(text, cx));
+            pieces.extend(around.page.map(|page| page_card(page, around, cx)));
+        }
         Content::Photo { file, text } => {
             pieces.push(photo(file, around, cx));
             pieces.extend(written(text, cx));

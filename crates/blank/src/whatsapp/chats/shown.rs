@@ -164,6 +164,7 @@ pub fn message(found: server::Message, person: &str, group: bool, now: i64) -> C
         reactions: found.reactions,
         call_answer: None,
         order,
+        page: found.page,
         note: note.map(Into::into),
         way,
         reached: members,

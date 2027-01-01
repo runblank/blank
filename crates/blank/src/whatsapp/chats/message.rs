@@ -1,5 +1,6 @@
 //! One message as the chat shows it, and how it is drawn.
 
+use blank_protocol::whatsapp::WebPage;
 use blank_whatsapp::{CallAnswer, Content, Reaction};
 use gpui::SharedString;
 
@@ -29,6 +30,8 @@ pub struct ChatMessage {
     pub call_answer: Option<CallAnswer>,
     /// How the order stands that it asks to be paid.
     pub order: Option<OrderNow>,
+    /// The web page behind the first link of what the business sent.
+    pub page: Option<WebPage>,
     /// What was left out of a message that went out without it.
     pub note: Option<SharedString>,
     /// How far a message of the business came.
