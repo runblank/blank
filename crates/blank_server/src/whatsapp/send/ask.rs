@@ -1,8 +1,8 @@
 //! What Meta is asked with to send a message, and at which address.
 
 use blank_db::{
-    Database, WhatsAppAccount, WhatsAppBy, WhatsAppChat, WhatsAppFlow, WhatsAppMessage,
-    WhatsAppNumber, WhatsAppPaymentAccount, WhatsAppTemplate,
+    Database, WhatsAppAccount, WhatsAppBy, WhatsAppChat, WhatsAppFlow, WhatsAppGroup,
+    WhatsAppMessage, WhatsAppNumber, WhatsAppPaymentAccount, WhatsAppTemplate,
 };
 use blank_whatsapp::{Clock, Content, MetaIds, SentSpecial, SentTemplate, Template};
 use serde_json::{Map, Value, json};
@@ -13,7 +13,7 @@ use crate::{
     whatsapp::{
         catalog::parts,
         meta::{Meta, MetaError, MetaNo},
-        offers,
+        offers, templates,
         uploads::{self, lost},
     },
 };
@@ -89,6 +89,11 @@ impl Going {
                 self.template(shared, db, body, sent, &ids, account.as_ref())
                     .await?
             }
+            Content::GroupLink { id, .. } if self.message.template.is_some() => {
+                let sent = self.group_link(db, id).await?;
+                self.template(shared, db, body, &sent, &ids, account.as_ref())
+                    .await?
+            }
             _ => {
                 let (kind, holds) = content.for_meta(&ids).ok_or(MetaError::NotReached)?;
                 put(&mut body, kind, holds);
@@ -96,6 +101,25 @@ impl Going {
             }
         };
         Ok((said, files.from_before))
+    }
+
+    /// The link to a group as the template that carries it. Meta puts the link itself in there.
+    async fn group_link(&self, db: &Database, group: &str) -> Result<SentTemplate, MetaError> {
+        let by = WhatsAppBy::Blank;
+        let (Some(name), Some(language)) = (&self.message.template, &self.message.language) else {
+            return Err(MetaError::NotReached);
+        };
+        let row = db.whatsapp_row::<WhatsAppTemplate>(by, &[name, language]);
+        let row = row.await.map_err(lost)?.ok_or(MetaError::NotReached)?;
+        let group = db.whatsapp_row::<WhatsAppGroup>(by, &[group]);
+        let group = group.await.map_err(lost)?.and_then(|group| group.meta_id);
+        let group = group.ok_or(MetaError::NotReached)?;
+        Ok(SentTemplate {
+            values: templates::template(&row).group_values(&self.chat.person, &group),
+            name: row.name,
+            language: row.language,
+            ..SentTemplate::default()
+        })
     }
 
     /// Hands a template in. Offers have an address of their own, and Meta sends them the normal
