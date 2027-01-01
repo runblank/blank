@@ -3,9 +3,21 @@
 pub mod filters;
 pub mod rows;
 
+use blank_protocol::whatsapp::TemplateOf;
 use gpui::{App, Context, FocusHandle, IntoElement, Render, Window};
 
+use super::chosen::Chosen;
 use crate::whatsapp::{Frame, Place, PlaceView, parts::Dialog};
+
+/// What people are chosen for.
+#[derive(Clone, Default)]
+pub struct AudienceFor {
+    /// The name of the number it goes out from, and the template. Both decide who is left out.
+    pub number: String,
+    pub template: Option<TemplateOf>,
+    /// Who is chosen already.
+    pub chosen: Option<Chosen>,
+}
 
 /// The window that chooses people from the lists.
 pub struct Audience {
