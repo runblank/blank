@@ -29,7 +29,8 @@ impl FlowPanel {
             panel = panel.action(opens("flow-template", "Create template", template));
         }
         let deprecated = found.state == FlowState::Deprecated;
-        if !deprecated {
+        // One that was made elsewhere can have more in it than Blank knows.
+        if !deprecated && !found.fixed && found.state != FlowState::Stopped {
             let flow = Some(name.clone());
             panel = panel.action(opens("flow-edit", "Edit", Place::FlowForm { flow }));
         }
