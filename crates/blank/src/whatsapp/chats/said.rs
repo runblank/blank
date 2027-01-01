@@ -5,7 +5,8 @@ use std::rc::Rc;
 use blank_theme::ActiveTheme;
 use blank_ui::{icons, whatsapp::Formatted};
 use blank_whatsapp::{
-    AskedFor, CallAnswer, Contact, Content, FileRef, FlowAnswers, Header, ListSection,
+    AskedFor, CallAnswer, Contact, Content, FileRef, FlowAnswers, Header, ListSection, OrderStatus,
+    SentSpecial,
 };
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, ImageSource, InteractiveText, SharedString, Window,
@@ -195,7 +196,15 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
             pieces.push(one_button(icons::FILE_TEXT, label.clone(), cx));
         }
         Content::FlowAnswer(filled) => pieces.extend(filled_in(filled, around, window, cx)),
+        Content::OrderStatus(status) => {
+            pieces.push(order_step(status, cx));
+            pieces.push(words(&status.text, cx));
+            pieces.extend(small_words(&status.footer, cx));
+        }
         Content::Template(sent) => {
+            if let Some(SentSpecial::OrderStatus(status)) = &sent.special {
+                pieces.push(order_step(status, cx));
+            }
             pieces.push(words(&sent.body, cx));
             pieces.extend(small_words(&sent.footer, cx));
             if asks_to_call(content) {
@@ -288,6 +297,12 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
     }
     pieces.extend(around.note.clone().map(|note| sold::left_out(note, cx)));
     pieces
+}
+
+/// How far an order is, at the top of a message about it.
+fn order_step(status: &OrderStatus, cx: &App) -> AnyElement {
+    let order = format!("Order {}", status.order).into();
+    quote(order, status.state.name().into(), cx).into_any_element()
 }
 
 /// What somebody wrote, as WhatsApp shows it, with links that open.
