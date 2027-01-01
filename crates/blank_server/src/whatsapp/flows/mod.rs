@@ -14,6 +14,7 @@ use crate::shared::unix_secs;
 pub(super) mod copy;
 mod pictures;
 pub(super) mod publish;
+pub(super) mod remove;
 pub(super) mod save;
 
 /// A flow as the form holds it.

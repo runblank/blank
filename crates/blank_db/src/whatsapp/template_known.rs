@@ -96,6 +96,29 @@ impl Database {
         })
     }
 
+    /// The name of a template with a button that opens this flow.
+    pub fn whatsapp_template_opens(
+        &self,
+        flow: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<String>>> + Send + 'static {
+        let (db, flow) = (self.clone(), flow.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Blank, async |conn| {
+                sqlx::query_scalar(
+                    "SELECT name FROM whatsapp.templates \
+                      WHERE parts->'buttons' @> \
+                            jsonb_build_array(jsonb_build_object('kind', 'open flow', 'value', $1)) \
+                      ORDER BY state <> 'active', name LIMIT 1",
+                )
+                .bind(&flow)
+                .fetch_optional(&mut *conn)
+                .await
+                .context("look for a template that opens a flow")
+            })
+            .await
+        })
+    }
+
     /// The templates with these names, each in the language that stands at the same place. One
     /// that isn't there is left out.
     pub fn whatsapp_templates_picked(
