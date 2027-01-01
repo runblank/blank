@@ -4,7 +4,13 @@ use blank_db::WhatsAppNumber;
 use blank_protocol::whatsapp::{CallSettings, PhoneSystem};
 use blank_whatsapp::{Clock, rules::numbers::minutes};
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+
+/// How many people a number can write to in a day before Meta turns on its calls.
+pub(super) const TRUSTED_FROM: i32 = 2_000;
+
+/// What the number keeps in a column of its own.
+const APART: [&str; 2] = ["phone_system", "voicemail_forced_at"];
 
 /// How a number takes calls, without the special days that are over.
 pub(super) fn known(number: &WhatsAppNumber, clock: &Clock, now: i64) -> CallSettings {
@@ -26,8 +32,25 @@ fn phone_system(number: &WhatsAppNumber) -> Option<PhoneSystem> {
 }
 
 /// One field of what a number keeps, when it is there and can be read.
-fn field<T: DeserializeOwned>(kept: &Map<String, Value>, name: &str) -> Option<T> {
+pub(super) fn field<T: DeserializeOwned>(kept: &Map<String, Value>, name: &str) -> Option<T> {
     serde_json::from_value(kept.get(name)?.clone()).ok()
+}
+
+/// Puts the settings into what the number keeps, and leaves what else is there.
+pub(super) fn put(number: &mut WhatsAppNumber, settings: &CallSettings) {
+    if let Value::Object(mut new) = json!(settings) {
+        new.retain(|name, _| !APART.contains(&name.as_str()));
+        number.calls.extend(new);
+    }
+    number.can_call = can_call(number, settings);
+}
+
+/// Whether a call from Blank can go out.
+fn can_call(number: &WhatsAppNumber, settings: &CallSettings) -> bool {
+    settings.on
+        && !number.on_phone
+        && number.phone_system.is_none()
+        && number.people_a_day.is_none_or(|most| most >= TRUSTED_FROM)
 }
 
 /// Whether the business takes calls at this moment.

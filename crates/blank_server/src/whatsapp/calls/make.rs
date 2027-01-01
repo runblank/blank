@@ -7,15 +7,19 @@ use blank_whatsapp::{
 };
 use serde_json::{Value, json};
 
-use super::{RINGING, ask, at_meta::recorded, moment, settings::known, step::not_on_a_call, told};
+use super::{
+    RINGING, ask,
+    at_meta::recorded,
+    moment,
+    settings::{TRUSTED_FROM, known},
+    step::not_on_a_call,
+    told,
+};
 use crate::whatsapp::{
     functions::{Work, broke, not_allowed},
     meta::MetaError,
     send,
 };
-
-/// How many people a number can write to in a day before Meta turns on its calls.
-const TRUSTED_FROM: i32 = 2_000;
 
 /// Meta doesn't know of a permission to call them.
 const NOT_ALLOWED_TO_CALL: i64 = 138_006;

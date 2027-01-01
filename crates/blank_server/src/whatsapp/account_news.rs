@@ -12,7 +12,7 @@ use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{AccountNews, AccountSaid, Held, Stop, Stopped, digits};
 
 use super::{
-    links, look,
+    calls, links, look,
     meta::{Meta, MetaError},
     news, offers, profile, set_up,
 };
@@ -288,6 +288,7 @@ pub(super) async fn look_again(
             continue;
         };
         links::new_chat::look(shared, &row).await;
+        calls::look(shared, &row).await;
         // The profile of a number on a phone stays on the phone.
         if !row.on_phone {
             profile::look(shared.clone(), row).await;
