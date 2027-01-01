@@ -68,6 +68,17 @@ pub(crate) fn is_call(method: &str) -> bool {
     method.starts_with("whatsapp_")
 }
 
+/// Whether `method` changes something, so that it has to wait while the business moves.
+pub(crate) fn changes(method: &str) -> bool {
+    [
+        call::WhatsAppDo::NAME,
+        call::WhatsAppSeen::NAME,
+        call::WhatsAppConnectBegin::NAME,
+        call::WhatsAppDisconnect::NAME,
+    ]
+    .contains(&method)
+}
+
 /// Answers one of WhatsApp's calls.
 pub(crate) async fn answer(
     shared: &Arc<Shared>,

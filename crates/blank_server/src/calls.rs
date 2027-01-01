@@ -786,6 +786,7 @@ fn changes_business(method: &str) -> bool {
         call::SetBackupHour::NAME,
     ]
     .contains(&method)
+        || crate::whatsapp::changes(method)
 }
 
 /// The copy job a machine runs. The app's own server has none and does not know these calls.
