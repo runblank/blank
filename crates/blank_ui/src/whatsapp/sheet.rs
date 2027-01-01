@@ -15,6 +15,8 @@ pub(super) struct Sheet {
     brush: Brush,
     title: SharedString,
     parts: Vec<AnyElement>,
+    /// A tap anywhere on it closes it, because nothing on it can be chosen.
+    only_shows: bool,
 }
 
 impl Sheet {
@@ -23,7 +25,14 @@ impl Sheet {
             brush: brush.clone(),
             title: title.into(),
             parts: Vec::new(),
+            only_shows: false,
         }
+    }
+
+    /// Lets a tap anywhere on it close it.
+    pub(super) fn only_shows(mut self) -> Self {
+        self.only_shows = true;
+        self
     }
 
     /// A part under the ones it already has.
@@ -117,8 +126,11 @@ impl Sheet {
             .rounded_b(zoom.px(31.0))
             .bg(colors::paper())
             .child(rows);
-        // Nothing on it can be chosen, so a tap anywhere closes it.
-        let paper = self.closing("sheet", paper);
+        let paper = if self.only_shows {
+            self.closing("sheet", paper)
+        } else {
+            paper.id("sheet")
+        };
         div()
             .absolute()
             .inset_0()
@@ -132,6 +144,20 @@ impl Sheet {
             .child(paper)
             .into_any_element()
     }
+}
+
+/// A row of one line with something small before its words.
+pub(super) fn line(before: Option<impl IntoElement>, words: &str, zoom: Zoom) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(zoom.px(12.0))
+        .h(zoom.px(40.0))
+        .px(zoom.px(16.0))
+        .text_size(zoom.px(13.5))
+        .children(before)
+        .child(div().min_w_0().child(words.to_owned()))
 }
 
 /// The ring beside something that can be chosen.

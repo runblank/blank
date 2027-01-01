@@ -201,6 +201,7 @@ impl RenderOnce for Phone {
         container_query(move |room, _window, cx| {
             let brush = Brush {
                 zoom: Zoom::to_fit(room.height),
+                business: self.name.clone(),
                 pictures: self.pictures.clone(),
                 touched: touched.clone(),
                 message: 0,

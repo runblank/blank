@@ -25,7 +25,7 @@ const ADDRESS: [&str; 11] = [
 
 /// The opened list of a message, with its options under their titles.
 pub(super) fn list_sheet(button: &str, sections: &[ListSection], brush: &Brush) -> AnyElement {
-    let sheet = Sheet::new(button.to_owned(), brush);
+    let sheet = Sheet::new(button.to_owned(), brush).only_shows();
     sections
         .iter()
         .fold(sheet, |sheet, section| {
@@ -97,6 +97,7 @@ pub(super) fn address_sheet(brush: &Brush) -> AnyElement {
                 .child(name)
         }));
     Sheet::new("Address", brush)
+        .only_shows()
         .part(fields)
         .button("Send address", 0.0)
         .draw()

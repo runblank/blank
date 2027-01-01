@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use blank_whatsapp::FileRef;
 use gpui::{
-    Div, Entity, ImageSource, ObjectFit, SharedString, Stateful, Svg, div, img, prelude::*,
+    App, Div, Entity, ImageSource, ObjectFit, SharedString, Stateful, Svg, Window, div, img,
+    prelude::*,
 };
 
 use super::{Zoom, colors, phone::icon, touched::Touched};
@@ -15,6 +16,7 @@ pub(super) type Pictures = Rc<dyn Fn(&FileRef) -> Option<ImageSource>>;
 #[derive(Clone)]
 pub(super) struct Brush {
     pub(super) zoom: Zoom,
+    pub(super) business: SharedString,
     pub(super) pictures: Option<Pictures>,
     pub(super) touched: Entity<Touched>,
     /// Which message of the chat is drawn, counted from the top.
@@ -26,9 +28,21 @@ impl Brush {
     pub(super) fn opens(&self, card: usize, button: Div) -> Stateful<Div> {
         let (touched, message) = (self.touched.clone(), self.message);
         let id = SharedString::from(format!("opens-{message}-{card}"));
-        button.id(id).cursor_pointer().on_click(move |_, _, cx| {
+        self.taps(id, button, move |_, cx| {
             touched.update(cx, |touched, cx| touched.open(message, card, cx));
         })
+    }
+
+    /// Makes a part do something when it is tapped.
+    pub(super) fn taps(
+        &self,
+        id: impl Into<SharedString>,
+        part: Div,
+        act: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        part.id(id.into())
+            .cursor_pointer()
+            .on_click(move |_, window, cx| act(window, cx))
     }
 
     /// The picture behind a file, when it is there.

@@ -57,6 +57,12 @@ impl Bubble {
         self
     }
 
+    /// Leaves out the time.
+    pub(super) fn timeless(mut self) -> Self {
+        self.timeless = true;
+        self
+    }
+
     /// A part under the ones it already has.
     pub(super) fn part(mut self, part: impl IntoElement) -> Self {
         self.parts.push(part.into_any_element());

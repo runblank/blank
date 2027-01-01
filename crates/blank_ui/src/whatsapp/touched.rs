@@ -11,6 +11,8 @@ pub(super) struct Touched {
     said: Vec<Said>,
     /// The message whose sheet is open, and which button or card of it.
     open: Option<(usize, usize)>,
+    /// What was chosen on a sheet, by message.
+    chosen: HashMap<usize, usize>,
     /// How far the cards of a message are pushed aside.
     cards: HashMap<usize, ScrollHandle>,
 }
@@ -21,6 +23,7 @@ impl Touched {
         if self.said != said {
             self.said = said.to_vec();
             self.open = None;
+            self.chosen.clear();
         }
     }
 
@@ -36,6 +39,18 @@ impl Touched {
     pub(super) fn close(&mut self, cx: &mut Context<Self>) {
         self.open = None;
         cx.notify();
+    }
+
+    /// Chooses one of the rows of the open sheet, which closes it.
+    pub(super) fn choose(&mut self, row: usize, cx: &mut Context<Self>) {
+        if let Some((message, _)) = self.open.take() {
+            self.chosen.insert(message, row);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn chosen(&self, message: usize) -> Option<usize> {
+        self.chosen.get(&message).copied()
     }
 
     pub(super) fn cards(&mut self, message: usize) -> ScrollHandle {

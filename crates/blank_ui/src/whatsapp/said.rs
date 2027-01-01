@@ -7,6 +7,7 @@ use super::{
     bubble::{Bubble, button},
     cards::{card, cards},
     list::{address_sheet, list_sheet},
+    permission::{permission, permission_sheet},
     place::{contact, place, place_words},
 };
 use crate::icons;
@@ -43,6 +44,7 @@ impl Said {
                 what: AskedFor::Address,
                 ..
             } => address_sheet(brush),
+            Content::CallPermission { .. } => permission_sheet(brush),
             _ => return None,
         })
     }
@@ -137,6 +139,11 @@ fn message(content: &Content, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
                     zoom,
                 )),
             }
+        }
+        Content::CallPermission { text, .. } => {
+            let before =
+                (!text.trim().is_empty()).then(|| bubble.text(&Formatted::new(text)).draw());
+            return before.into_iter().chain([permission(brush, cx)]).collect();
         }
         _ => return Vec::new(),
     };

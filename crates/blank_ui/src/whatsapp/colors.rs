@@ -117,6 +117,16 @@ pub(super) fn person_fill() -> Hsla {
     rgb(0xdfe5e7).into()
 }
 
+/// The ground behind the phone of a question about calls.
+pub(super) fn call_fill() -> Hsla {
+    rgb(0xe7f6ee).into()
+}
+
+/// The phone of a question about calls.
+pub(super) fn call_icon() -> Hsla {
+    rgb(0x1f7a4d).into()
+}
+
 /// The ground where a picture, a video or a file stands.
 pub(super) fn media() -> Hsla {
     rgb(0xdfe3e6).into()
@@ -140,4 +150,9 @@ pub(super) fn map(dark: bool) -> [Hsla; 3] {
 /// The pin on a small map.
 pub(super) fn pin() -> Hsla {
     rgb(0xd33b2c).into()
+}
+
+/// The answer to a question about calls, before and after it is chosen.
+pub(super) fn answer() -> Hsla {
+    rgb(0x5c6674).into()
 }
