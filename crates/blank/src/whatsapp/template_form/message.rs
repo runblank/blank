@@ -114,7 +114,7 @@ impl TemplateForm {
             Some(HeaderKind::Location) => Header::Location { place: None },
             Some(HeaderKind::None) | None => Header::None,
         };
-        self.stop_upload(cx);
+        self.stop_uploads(cx);
         self.mistakes.forget("header.file");
         self.changed(cx);
     }

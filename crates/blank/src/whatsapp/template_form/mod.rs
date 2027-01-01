@@ -28,7 +28,7 @@ mod words;
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     rc::Rc,
 };
 
@@ -86,12 +86,12 @@ pub struct TemplateForm {
     /// What stood in the way of submitting it, when that belongs to no field.
     refused: Vec<Refusal>,
     submitting: Option<Task<()>>,
-    /// It is submitted as soon as its file is in the workspace.
+    /// It is submitted as soon as its files are in the workspace.
     submit_due: bool,
     /// The person is choosing a file.
     choosing: Option<Task<()>>,
-    /// Where the file lies on this computer that the workspace doesn't have yet.
-    on_its_way: Option<String>,
+    /// Where the files lie on this computer that the workspace doesn't have yet.
+    on_its_way: BTreeSet<String>,
     uploads: Option<(Entity<Uploads>, Subscription)>,
     /// The pictures of the files the workspace has.
     files: Entity<Files>,
@@ -134,7 +134,7 @@ impl TemplateForm {
             submitting: None,
             submit_due: false,
             choosing: None,
-            on_its_way: None,
+            on_its_way: BTreeSet::new(),
             uploads: None,
             files,
             fields: HashMap::new(),
@@ -212,7 +212,7 @@ impl TemplateForm {
     /// The template as the workspace can keep it.
     fn to_send(&self) -> Template {
         let mut template = self.finished();
-        template.header = self.header_to_send(template.header);
+        self.without_uploads(&mut template);
         template
     }
 

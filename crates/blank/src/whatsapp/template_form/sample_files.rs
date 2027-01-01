@@ -1,10 +1,10 @@
-//! The picture, the video or the document above the message of a template. It is handed over
-//! to the workspace as soon as it is chosen.
+//! The pictures, videos and documents in a template: the one above the message and those of its
+//! cards. Each is handed over to the workspace as soon as it is chosen.
 
-use std::rc::Rc;
+use std::{collections::BTreeSet, rc::Rc};
 
-use blank_whatsapp::{FileRef, Header, rules::files::FileRule};
-use gpui::{Context, Entity, Window, prelude::*};
+use blank_whatsapp::{FileRef, Header, Template, TemplateKind, rules::files::FileRule};
+use gpui::{Context, Entity, SharedString, Window, prelude::*};
 
 use super::{TemplateForm, submit::did_not_work};
 use crate::whatsapp::{
@@ -13,17 +13,32 @@ use crate::whatsapp::{
     write::upload::{UploadEvent, Uploads, choose_file, local_file},
 };
 
-/// What the rules call the field for the file.
-const AT: &str = "header.file";
+/// What the rules call the field for the file above the message.
+const ABOVE: &str = "header.file";
 
-/// The place for the file, when one stands above the message.
-fn place(header: &mut Header) -> Option<&mut Option<FileRef>> {
-    match header {
+/// Every place for a file in a template, with what the rules call its field.
+fn places(template: &mut Template) -> Vec<(String, &mut Option<FileRef>)> {
+    let above = match &mut template.header {
         Header::Image { file }
         | Header::Video { file }
         | Header::Gif { file }
-        | Header::Document { file } => Some(file),
+        | Header::Document { file } => Some((ABOVE.to_string(), file)),
         Header::None | Header::Text { .. } | Header::Location { .. } => None,
+    };
+    let cards = match &mut template.kind {
+        TemplateKind::Carousel(carousel) => carousel.cards.as_mut_slice(),
+        _ => &mut [],
+    };
+    let cards = cards.iter_mut().enumerate();
+    let cards = cards.map(|(place, card)| (format!("kind.cards.{place}.file"), &mut card.file));
+    above.into_iter().chain(cards).collect()
+}
+
+/// What Meta takes in the field `at`.
+fn rule(template: &Template, at: &str) -> Option<&'static FileRule> {
+    match &template.kind {
+        TemplateKind::Carousel(carousel) if at != ABOVE => Some(FileRule::card(carousel.video)),
+        _ => FileRule::header(&template.header),
     }
 }
 
@@ -37,36 +52,55 @@ impl TemplateForm {
             Header::Document { .. } => "Sample document",
             Header::None | Header::Text { .. } | Header::Location { .. } => return None,
         };
-        let name = self.template.header.file().map(|file| file.name.clone());
-        let choose = cx.listener(|this, _, window, cx| this.choose_file(window, cx));
-        let field = FileField::new("template-file", choose)
-            .name(name)
-            .bad(self.mistakes.is_bad(AT));
-        Some(self.cell(label, AT, cx).child(field))
+        Some(self.file_cell(label, ABOVE.to_string(), cx))
     }
 
-    fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The field for the file at `at`.
+    pub(super) fn file_cell(
+        &mut self,
+        label: &'static str,
+        at: String,
+        cx: &mut Context<Self>,
+    ) -> FormCell {
+        let name = places(&mut self.template)
+            .into_iter()
+            .find(|(known, _)| *known == at)
+            .and_then(|(_, file)| Some(file.as_ref()?.name.clone()));
+        let place = at.clone();
+        let choose = cx.listener(move |this, _, window, cx| {
+            this.choose_file(place.clone(), window, cx);
+        });
+        let field = FileField::new(SharedString::from(format!("choose-{at}")), choose)
+            .name(name)
+            .bad(self.mistakes.is_bad(&at));
+        self.cell(label, &at, cx).child(field)
+    }
+
+    fn choose_file(&mut self, at: String, window: &mut Window, cx: &mut Context<Self>) {
         let asked = choose_file(cx);
         self.choosing = Some(cx.spawn_in(window, async move |this, cx| {
             let Some(file) = asked.await.and_then(|path| local_file(&path)) else {
                 return;
             };
-            this.update_in(cx, |this, window, cx| this.take_file(file, window, cx))
+            this.update_in(cx, |this, window, cx| this.take_file(&at, file, window, cx))
                 .ok();
         }));
     }
 
-    /// Puts a file of this computer above the message, and hands it over when Meta takes it.
-    fn take_file(&mut self, file: FileRef, window: &mut Window, cx: &mut Context<Self>) {
-        let rule = FileRule::header(&self.template.header);
-        let Some((place, rule)) = place(&mut self.template.header).zip(rule) else {
+    /// Puts a file of this computer into the template, and hands it over when Meta takes it.
+    fn take_file(&mut self, at: &str, file: FileRef, window: &mut Window, cx: &mut Context<Self>) {
+        let rule = rule(&self.template, at);
+        let mut all = places(&mut self.template).into_iter();
+        let place = all.find(|(known, _)| known == at);
+        let Some(((_, place), rule)) = place.zip(rule) else {
             return;
         };
         *place = Some(file.clone());
-        self.stop_upload(cx);
-        self.mistakes.reached(AT);
+        drop(all);
+        self.mistakes.reached(at);
         // The workspace doesn't have it yet, so the draft is not kept with it.
-        self.on_its_way.clone_from(&file.path);
+        self.on_its_way.extend(file.path.clone());
+        self.stop_uploads(cx);
         self.check();
         cx.notify();
         if rule.wrong(&file).is_some() {
@@ -94,54 +128,68 @@ impl TemplateForm {
             UploadEvent::Arrived(local, file) => (local, Some(file.clone())),
             UploadEvent::Failed(local) => (local, None),
         };
-        if self.on_its_way.as_ref() != Some(local) {
+        if !self.on_its_way.remove(local) {
             return;
         }
-        self.on_its_way = None;
         let arrived = file.is_some();
-        if let Some(place) = place(&mut self.template.header) {
-            *place = file;
+        for (_, place) in places(&mut self.template) {
+            if path_of(place) == Some(local) {
+                place.clone_from(&file);
+            }
         }
         self.changed(cx);
-        let waits = std::mem::take(&mut self.submit_due);
         if !arrived {
+            self.submit_due = false;
             self.refused = did_not_work();
-        } else if waits {
+        } else if self.submit_due && self.on_its_way.is_empty() {
+            self.submit_due = false;
             self.submit(window, cx);
         }
     }
 
-    /// Forgets a file that is still on its way.
-    pub(super) fn stop_upload(&mut self, cx: &mut Context<Self>) {
+    /// Forgets the files on their way that are in the template no more.
+    pub(super) fn stop_uploads(&mut self, cx: &mut Context<Self>) {
         self.submit_due = false;
-        let Some(path) = self.on_its_way.take() else {
+        let all = places(&mut self.template);
+        let (stay, gone) = std::mem::take(&mut self.on_its_way)
+            .into_iter()
+            .partition(|path| all.iter().any(|(_, file)| path_of(file) == Some(path)));
+        self.on_its_way = stay;
+        let Some((uploads, _)) = &self.uploads else {
             return;
         };
-        let file = FileRef {
-            path: Some(path),
-            ..FileRef::default()
-        };
-        if let Some((uploads, _)) = &self.uploads {
+        let gone: BTreeSet<String> = gone;
+        for path in gone {
+            let file = FileRef {
+                path: Some(path),
+                ..FileRef::default()
+            };
             uploads.update(cx, |uploads, _| uploads.stop(&file));
         }
     }
 
-    /// The header as the workspace can keep it: without a file it doesn't have.
-    pub(super) fn header_to_send(&self, mut header: Header) -> Header {
-        if self.on_its_way.is_some()
-            && let Some(place) = place(&mut header)
-        {
-            *place = None;
+    /// Takes the files out of `template` that the workspace doesn't have yet.
+    pub(super) fn without_uploads(&self, template: &mut Template) {
+        for (_, file) in places(template) {
+            file.take_if(|file| {
+                let path = file.path.as_ref();
+                path.is_some_and(|path| self.on_its_way.contains(path))
+            });
         }
-        header
     }
 
     /// The pictures of the files that the workspace has.
     pub(super) fn pictures(&self) -> Pictures {
         let (files, on_its_way) = (self.files.clone(), self.on_its_way.clone());
         Rc::new(move |file, cx| {
-            let here = file.path != on_its_way;
-            here.then(|| Files::picture(&files, file, cx)).flatten()
+            let path = file.path.as_ref();
+            let waits = path.is_some_and(|path| on_its_way.contains(path));
+            (!waits).then(|| Files::picture(&files, file, cx)).flatten()
         })
     }
+}
+
+/// Where a file lies.
+fn path_of(file: &Option<FileRef>) -> Option<&String> {
+    file.as_ref()?.path.as_ref()
 }

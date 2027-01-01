@@ -94,7 +94,7 @@ impl TemplateForm {
             self.show_first(window, cx);
             return;
         }
-        if self.on_its_way.is_some() {
+        if !self.on_its_way.is_empty() {
             self.submit_due = true;
             cx.notify();
             return;
