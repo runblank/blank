@@ -10,6 +10,7 @@ mod draft;
 mod flows;
 mod groups;
 mod links;
+mod selling;
 mod templates;
 
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,7 @@ pub use chats::*;
 pub use flows::*;
 pub use groups::*;
 pub use links::*;
+pub use selling::*;
 pub use templates::*;
 
 /// Makes a type one function of the library: what it is called, how far it reaches, which right
