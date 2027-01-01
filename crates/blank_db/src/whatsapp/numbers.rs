@@ -13,7 +13,7 @@ kept! {
     "name phone on_phone state !state_at @stopped_until stopped_why can_call blue_tick \
      username people_a_day people_left_today catalog_link problem meta_id account_id \
      shown_name quality !connected_at history_percent @calls_stopped_until \
-     calls_stopped_why @voicemail_forced_at show_catalog show_cart profile calls new_chat \
+     calls_stopped_why @calls_in_stopped_until @voicemail_forced_at show_catalog show_cart profile calls new_chat \
      phone_system hold_on_new_code @blue_tick_asked_at @pin_set_at storage",
     /// One connected number. It has no `Debug`, so that its phone number is never printed
     /// by accident. Moments are seconds since 1970 (UTC).
@@ -48,6 +48,8 @@ kept! {
         pub history_percent: Option<i16>,
         pub calls_stopped_until: Option<i64>,
         pub calls_stopped_why: Option<String>,
+        /// The same for the calls of customers.
+        pub calls_in_stopped_until: Option<i64>,
         pub voicemail_forced_at: Option<i64>,
         pub show_catalog: bool,
         pub show_cart: bool,

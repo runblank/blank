@@ -120,6 +120,12 @@ fn of_number(number: &WhatsAppNumber, problems: &mut Vec<Problem>) {
             until,
         });
     }
+    if let Some(until) = ahead(number.calls_in_stopped_until) {
+        problems.push(Problem::CallsInStopped {
+            number: name(),
+            until,
+        });
+    }
     if number.profile.contains_key("name_in_review") {
         problems.push(Problem::NameInReview { number: name() });
     }

@@ -67,6 +67,8 @@ pub enum Stopped {
     Messages,
     /// The calls one number makes. People can still call it.
     Calls { phone: String },
+    /// The calls of people to one number.
+    CallsIn { phone: String },
 }
 
 impl AccountNews {
@@ -134,7 +136,7 @@ impl Held {
                     let until = match stop.what {
                         Stopped::Templates => &mut self.templates_until,
                         Stopped::Messages => &mut self.messages_until,
-                        Stopped::Calls { .. } => continue,
+                        Stopped::Calls { .. } | Stopped::CallsIn { .. } => continue,
                     };
                     *until = (*until).max(Some(stop.until));
                     self.stopped_at = self.stopped_at.max(Some(at));
@@ -166,25 +168,25 @@ fn update(value: &Value) -> AccountSaid {
 }
 
 fn stopped(value: &Value) -> AccountSaid {
-    let phone = value["phone_number"].as_str();
-    let stops: Vec<Stop> = value["restriction_info"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|restriction| {
-            let what = match restriction["restriction_type"].as_str()? {
-                "RESTRICTED_BIZ_INITIATED_MESSAGING" => Stopped::Templates,
-                "RESTRICTED_CUSTOMER_INITIATED_MESSAGING" => Stopped::Messages,
-                "RESTRICTED_BUSINESS_INITIATED_CALLING"
-                | "RESTRICTED_BIZ_INITIATED_AND_USER_INITIATED_CALLING" => Stopped::Calls {
-                    phone: digits(phone?),
-                },
-                _ => return None,
-            };
-            let until = moment(&restriction["expiration"])?;
-            Some(Stop { what, until })
-        })
-        .collect();
+    let phone = value["phone_number"].as_str().map(digits);
+    let mut stops = Vec::new();
+    for restriction in value["restriction_info"].as_array().into_iter().flatten() {
+        let Some(until) = moment(&restriction["expiration"]) else {
+            continue;
+        };
+        let kind = restriction["restriction_type"].as_str().unwrap_or_default();
+        let calls = phone.clone().map(|phone| Stopped::Calls { phone });
+        let calls_in = phone.clone().map(|phone| Stopped::CallsIn { phone });
+        let what = match kind {
+            "RESTRICTED_BIZ_INITIATED_MESSAGING" => [Some(Stopped::Templates), None],
+            "RESTRICTED_CUSTOMER_INITIATED_MESSAGING" => [Some(Stopped::Messages), None],
+            "RESTRICTED_BUSINESS_INITIATED_CALLING" => [calls, None],
+            "RESTRICTED_USER_INITIATED_CALLING" => [None, calls_in],
+            "RESTRICTED_BIZ_INITIATED_AND_USER_INITIATED_CALLING" => [calls, calls_in],
+            _ => continue,
+        };
+        stops.extend(what.into_iter().flatten().map(|what| Stop { what, until }));
+    }
     match stops.is_empty() {
         true => AccountSaid::Nothing,
         false => AccountSaid::Stopped(stops),
@@ -201,7 +203,6 @@ fn name_decided(value: &Value) -> AccountSaid {
     }
 }
 
-/// A moment, which Meta writes as a number or as a text with one.
 /// A moment as Meta gives it, in seconds since 1970 (UTC), as a number or as text.
 pub(crate) fn moment(value: &Value) -> Option<i64> {
     value
@@ -261,14 +262,19 @@ mod tests {
                 stop("RESTRICTED_BIZ_INITIATED_MESSAGING", json!(1_800_000_000)),
                 stop("RESTRICTED_CUSTOMER_INITIATED_MESSAGING", json!("1800000001")),
                 stop("RESTRICTED_ADD_PHONE_NUMBER_ACTION", json!(1_800_000_002)),
+                stop("RESTRICTED_BIZ_INITIATED_AND_USER_INITIATED_CALLING", json!(1_800_000_003)),
             ],
+            "phone_number": "+91 90000 00002",
         });
         let stopped = |what, until| Stop { what, until };
+        let phone = || "919000000002".to_string();
         assert!(
             said(value)
                 == Some(AccountSaid::Stopped(vec![
                     stopped(Stopped::Templates, 1_800_000_000),
                     stopped(Stopped::Messages, 1_800_000_001),
+                    stopped(Stopped::Calls { phone: phone() }, 1_800_000_003),
+                    stopped(Stopped::CallsIn { phone: phone() }, 1_800_000_003),
                 ]))
         );
     }

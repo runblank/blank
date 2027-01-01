@@ -162,16 +162,22 @@ fn stands(row: &mut WhatsAppNumber, account: &WhatsAppAccount, now: i64) {
 /// Keeps until when Meta holds back the calls of a number.
 async fn calls_stopped(db: &Database, account: &str, stops: &[Stop]) -> anyhow::Result<()> {
     for stop in stops {
-        let Stopped::Calls { phone } = &stop.what else {
-            continue;
+        let (phone, by_us) = match &stop.what {
+            Stopped::Calls { phone } => (phone, true),
+            Stopped::CallsIn { phone } => (phone, false),
+            Stopped::Templates | Stopped::Messages => continue,
         };
         if let Some(number) = number_with(db, account, phone).await? {
             let until = stop.until;
             let by = WhatsAppBy::Blank;
             let changed =
                 db.change_whatsapp_row::<WhatsAppNumber>(by, &[&number.name], move |row| {
-                    row.calls_stopped_until = row.calls_stopped_until.max(Some(until));
-                    row.calls_stopped_why = Some(BLOCKED.to_string());
+                    if by_us {
+                        row.calls_stopped_until = row.calls_stopped_until.max(Some(until));
+                        row.calls_stopped_why = Some(BLOCKED.to_string());
+                    } else {
+                        row.calls_in_stopped_until = row.calls_in_stopped_until.max(Some(until));
+                    }
                 });
             changed.await?;
         }

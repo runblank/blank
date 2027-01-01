@@ -114,6 +114,8 @@ pub enum Problem {
     },
     /// Meta has stopped the calls of a number. People can still call it.
     CallsStopped { number: String, until: i64 },
+    /// Meta has stopped the calls of people to a number.
+    CallsInStopped { number: String, until: i64 },
     /// Meta has no card to charge.
     NoCard,
     /// The card at Meta could not be charged.
