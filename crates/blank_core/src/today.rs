@@ -8,6 +8,10 @@ use crate::{Place, SheetRef};
 /// the workspace's own rules raised. The rest of the reason is that rule's message.
 const RULE_REFUSAL_PREFIX: &str = "A rule of the workspace refused it: ";
 
+/// The opening words before any other reason that a person can read as it is, such as
+/// Meta's for a message it doesn't take.
+pub const PLAIN_REFUSAL_PREFIX: &str = "It was refused: ";
+
 /// Where a Today row stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -264,11 +268,14 @@ pub struct Moment {
 /// The plain words Today shows when an approval or an undo could not be done.
 ///
 /// `undo` is true when taking an approval back was refused. A reason marked as a rule's
-/// own message is shown as it is after "Not done." or "Not taken back."; a technical
+/// own message or as plain is shown as it is after "Not done." or "Not taken back."; a technical
 /// reason that says the change is out of date gives the out-of-date sentence; anything
 /// else gives the sentence for an unknown failure.
 fn refusal_sentence(reason: Option<&str>, undo: bool) -> String {
-    if let Some(message) = reason.and_then(|reason| reason.strip_prefix(RULE_REFUSAL_PREFIX)) {
+    let in_words = [RULE_REFUSAL_PREFIX, PLAIN_REFUSAL_PREFIX]
+        .into_iter()
+        .find_map(|prefix| reason?.strip_prefix(prefix));
+    if let Some(message) = in_words {
         let opening = if undo { "Not taken back." } else { "Not done." };
         return format!("{opening} {message}");
     }
@@ -630,6 +637,8 @@ mod tests {
         let rule = format!("{RULE_REFUSAL_PREFIX}Stock of soy wax would go below zero.");
         let other =
             r#"null value in column "name" of relation "customers" violates not-null constraint"#;
+        let meta = format!("{PLAIN_REFUSAL_PREFIX}Meta paused this template.");
+        assert_eq!(failed(&meta), "Not done. Meta paused this template.");
 
         let shown = vec![
             failed(out_of_date),

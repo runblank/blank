@@ -4,8 +4,9 @@
 use std::future::Future;
 
 use anyhow::Context;
+use blank_core::PLAIN_REFUSAL_PREFIX;
 
-use crate::{Database, DecisionOutcome, audit, dry_run::RULE_REFUSAL_PREFIX};
+use crate::{Database, DecisionOutcome, audit};
 
 /// What a person decides about a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,11 +123,18 @@ impl Database {
                 (WhatsAppDecision::Undo, None) => ("waiting", "proposal.undone"),
                 (WhatsAppDecision::Undo, Some(_)) => ("approved", "proposal.undo_failed"),
             };
-            let why = refused.map(|why| match why {
-                // Said the way a rule of the workspace is, so that Today shows it word for word.
-                WhatsAppRefused::Because(why) => format!("{RULE_REFUSAL_PREFIX}{why}"),
-                WhatsAppRefused::OutOfDate => "what the row says has changed since".to_string(),
-            });
+            // What the row keeps is marked, so that Today shows the words as they are.
+            let (why, kept) = match refused {
+                None => (None, None),
+                Some(WhatsAppRefused::Because(why)) => {
+                    let kept = format!("{PLAIN_REFUSAL_PREFIX}{why}");
+                    (Some(why), Some(kept))
+                }
+                Some(WhatsAppRefused::OutOfDate) => {
+                    let why = "what the row says has changed since".to_string();
+                    (Some(why.clone()), Some(why))
+                }
+            };
             let person = db.person().to_string();
             let mut tx = db.core().begin().await.context("begin a decision")?;
             sqlx::query(
@@ -138,7 +146,7 @@ impl Database {
             )
             .bind(id)
             .bind(status)
-            .bind(&why)
+            .bind(&kept)
             .execute(&mut *tx)
             .await
             .context("keep a decision about a function of WhatsApp")?;
