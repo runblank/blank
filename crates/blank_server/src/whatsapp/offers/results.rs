@@ -224,10 +224,13 @@ pub(in crate::whatsapp) async fn count_campaigns(
             purchases: counted.purchases.unsigned_abs().into(),
             sales: cost(counted.sales, &currency),
         };
+        // Nothing is no result of a campaign from before Meta was asked about the website.
+        let asked = found.started_at.is_some_and(|at| at >= now - BACK * DAY);
+        let known = asked || did.added_to_cart > 0 || did.purchases > 0;
         let brought = (
             tapped,
             counted.cost.filter(|cost| *cost > 0).unwrap_or(found.cost),
-            match website && tapped > 0 {
+            match website && counted.offer && tapped > 0 && known {
                 true => object(did),
                 false => found.website.clone(),
             },
