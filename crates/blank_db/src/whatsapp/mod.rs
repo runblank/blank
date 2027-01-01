@@ -35,6 +35,7 @@ mod numbers;
 mod people;
 pub(crate) mod records;
 mod reported;
+pub(crate) mod rest;
 mod selling;
 mod standing;
 pub(crate) mod standing_still;

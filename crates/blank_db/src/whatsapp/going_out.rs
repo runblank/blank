@@ -21,6 +21,8 @@ pub struct WhatsAppTurn {
     pub phone: String,
     /// What their message says, by the names of its variables.
     pub values: StoredObject,
+    /// The message that goes to them once more.
+    message: Option<String>,
     /// Whether they count for how many people can be written to first in a day.
     counts: bool,
     blocked: bool,
@@ -28,15 +30,25 @@ pub struct WhatsAppTurn {
 }
 
 /// The same as Postgres gives it.
-type Turn = (i32, String, String, StoredObject, bool, bool, bool);
+type Turn = (
+    i32,
+    String,
+    String,
+    StoredObject,
+    Option<String>,
+    bool,
+    bool,
+    bool,
+);
 
 impl From<Turn> for WhatsAppTurn {
-    fn from((place, person, phone, values, blocked, stopped, counts): Turn) -> Self {
+    fn from((place, person, phone, values, message, blocked, stopped, counts): Turn) -> Self {
         WhatsAppTurn {
             place,
             person,
             phone,
             values,
+            message,
             counts,
             blocked,
             stopped,
@@ -70,7 +82,7 @@ async fn next_people(
     room: WhatsAppRoom,
 ) -> anyhow::Result<Vec<WhatsAppTurn>> {
     let turns: Vec<Turn> = sqlx::query_as(
-        "SELECT p.place, p.person, p.phone, p.values, \
+        "SELECT p.place, p.person, p.phone, p.values, p.message, \
                 coalesce(c.blocked_at IS NOT NULL, false) AS blocked, \
                 EXISTS (SELECT 1 FROM whatsapp.chats o \
                          WHERE o.phone = p.phone AND o.offers_stopped_at IS NOT NULL) AS stopped, \
@@ -151,6 +163,30 @@ async fn chats_with(
     Ok(chats.into_iter().collect())
 }
 
+/// Makes a message that Meta held back wait to be sent once more, with what it says now.
+async fn again(
+    conn: &mut PgConnection,
+    id: &str,
+    now: &WhatsAppMessage,
+) -> anyhow::Result<Option<(String, String)>> {
+    sqlx::query_as(
+        "UPDATE whatsapp.messages \
+            SET state = 'sending', at = now(), content = $2, text = $3, sent_by = $4, \
+                login = $5, by_agent = $6, meta_id = NULL, error = NULL, why = NULL, \
+                failed_at = NULL, try_again_at = NULL, handed_at = NULL \
+          WHERE id = $1 AND state = 'failed' RETURNING id, chat",
+    )
+    .bind(id)
+    .bind(&now.content)
+    .bind(&now.text)
+    .bind(&now.sent_by)
+    .bind(&now.login)
+    .bind(now.by_agent)
+    .fetch_optional(conn)
+    .await
+    .context("send a message of a campaign again")
+}
+
 /// Takes the next people of a campaign and writes their messages.
 async fn take(
     conn: &mut PgConnection,
@@ -183,19 +219,27 @@ async fn take(
     }
     leave_out(&mut *conn, &campaign.name, &out).await?;
     let chats = chats_with(&mut *conn, &campaign.number, &people).await?;
-    let (mut places, mut messages) = (Vec::new(), Vec::new());
+    let (mut new, mut taken) = (Vec::new(), Vec::new());
     for (turn, mut message) in people {
-        if let Some(chat) = chats.get(&turn.phone) {
-            message.chat.clone_from(chat);
-            places.push(turn.place);
-            messages.push(message);
+        let Some(chat) = chats.get(&turn.phone) else {
+            continue;
+        };
+        let known = match &turn.message {
+            Some(id) => again(&mut *conn, id, &message).await?,
+            None => None,
+        };
+        match known {
+            Some((id, chat)) => taken.push((turn.place, chat, id)),
+            None => {
+                message.chat.clone_from(chat);
+                new.push((turn.place, message));
+            }
         }
     }
+    let (places, messages): (Vec<i32>, Vec<WhatsAppMessage>) = new.into_iter().unzip();
     let added = add_many(&mut *conn, &messages, false).await?;
     let added = places.into_iter().zip(added);
-    let taken: Vec<_> = added
-        .map(|(place, message)| (place, message.chat, message.id))
-        .collect();
+    taken.extend(added.map(|(place, message)| (place, message.chat, message.id)));
     note_taken(conn, &campaign.name, &taken).await?;
     Ok(WhatsAppTurns {
         messages: taken.into_iter().map(|(_, chat, id)| (id, chat)).collect(),

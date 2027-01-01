@@ -77,6 +77,7 @@ pub use whatsapp::begins::WhatsAppBegins;
 pub use whatsapp::chat_readings::WhatsAppReadingEnd;
 pub use whatsapp::going_out::{WhatsAppRoom, WhatsAppTurn, WhatsAppTurns};
 pub use whatsapp::records::{WhatsAppRecord, WhatsAppRecordValue};
+pub use whatsapp::rest::WhatsAppRest;
 pub use whatsapp::standing_still::WhatsAppGoing;
 pub use whatsapp::today::{WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting};
 pub use whatsapp::{

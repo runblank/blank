@@ -1,0 +1,91 @@
+//! Who could still get a campaign that didn't reach them.
+
+use anyhow::Context;
+use sqlx::AssertSqlSafe;
+
+use super::standing_still::HALTS;
+use super::{WhatsAppBy, read, write};
+use crate::Database;
+
+/// Whom a campaign didn't reach that could still get it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WhatsAppRest {
+    /// How many never had their turn.
+    pub wait: i64,
+    /// How many Meta held back that can be tried again now, and when the others can.
+    pub again: i64,
+    pub again_at: Option<i64>,
+    /// How many of both have a phone number of another country than the one given.
+    pub elsewhere: i64,
+}
+
+impl Database {
+    /// Whom a campaign didn't reach. `country` is a calling code such as `91`.
+    pub fn whatsapp_rest(
+        &self,
+        campaign: &str,
+        country: &str,
+    ) -> impl Future<Output = anyhow::Result<WhatsAppRest>> + Send + 'static {
+        let (db, campaign) = (self.clone(), campaign.to_string());
+        let country = format!("+{country}");
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                let sql = format!(
+                    "SELECT count(*) FILTER (WHERE waits) AS wait, \
+                            count(*) FILTER (WHERE again) AS again, \
+                            floor(extract(epoch FROM min(try_again_at) \
+                                                     FILTER (WHERE NOT waits AND NOT again))) \
+                                ::bigint AS again_at, \
+                            count(*) FILTER (WHERE (waits OR again) \
+                                               AND NOT starts_with(phone, $2)) AS elsewhere \
+                       FROM (SELECT p.phone, p.try_again_at, \
+                                    p.state = 'waiting' OR p.reason IN {HALTS} AS waits, \
+                                    p.reason = 'held_back' AND p.try_again_at <= now() AS again \
+                               FROM whatsapp.campaign_people p \
+                              WHERE p.campaign = $1 \
+                                AND (p.state = 'waiting' OR p.reason IN {HALTS} \
+                                     OR p.state = 'failed' AND p.reason = 'held_back' \
+                                        AND p.try_again_at IS NOT NULL)) left_over"
+                );
+                let (wait, again, again_at, elsewhere) = sqlx::query_as(AssertSqlSafe(sql))
+                    .bind(&campaign)
+                    .bind(&country)
+                    .fetch_one(conn)
+                    .await
+                    .context("count whom a campaign didn't reach")?;
+                Ok(WhatsAppRest {
+                    wait,
+                    again,
+                    again_at,
+                    elsewhere,
+                })
+            })
+            .await
+        })
+    }
+
+    /// Lets the ones get it again that Meta held back, as far as it may be tried again now.
+    pub fn whatsapp_held_back_again(
+        &self,
+        campaign: &str,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let (db, campaign) = (self.clone(), campaign.to_string());
+        self.run(async move {
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                sqlx::query(
+                    "UPDATE whatsapp.campaign_people \
+                        SET state = 'waiting', why = NULL, taken_at = NULL, \
+                            sent_at = NULL, failed_at = NULL, try_again_at = NULL \
+                      WHERE campaign = $1 AND state = 'failed' AND reason = 'held_back' \
+                        AND try_again_at <= now()",
+                )
+                .bind(&campaign)
+                .execute(conn)
+                .await
+                .context("let people get a campaign again")?;
+                Ok(())
+            })
+            .await
+        })
+    }
+}
