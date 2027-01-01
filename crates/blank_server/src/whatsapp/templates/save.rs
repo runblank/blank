@@ -99,8 +99,13 @@ pub(in crate::whatsapp) async fn save_template(
             None => {}
         }
     }
+    // The drafts of campaigns that use it follow its new name.
+    let renamed = before
+        .as_ref()
+        .is_some_and(|row| (&row.name, &row.language) != (&name, &language));
     put(work, before, &made.template, now.at).await?;
-    news::changed(&work.shared, &[Part::Templates], None);
+    let follow: &[Part] = if renamed { &[Part::Campaigns] } else { &[] };
+    news::changed(&work.shared, &[&[Part::Templates], follow].concat(), None);
     let draft = made.template;
     Ok((Came::Done(SavedTemplate { draft, mistakes }), warned))
 }
