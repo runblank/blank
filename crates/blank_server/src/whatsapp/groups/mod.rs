@@ -118,7 +118,7 @@ fn the_one(named: &str, mut found: Vec<WhatsAppGroup>) -> Result<WhatsAppGroup, 
 }
 
 /// Whether Meta allows groups for a number: one with the blue tick that is not on a phone.
-fn can_have(number: &WhatsAppNumber) -> bool {
+pub(super) fn can_have(number: &WhatsAppNumber) -> bool {
     number.blue_tick && !number.on_phone
 }
 
@@ -130,7 +130,7 @@ fn of_number(number: &WhatsAppNumber, stands: &Stands) -> Vec<Refusal> {
 }
 
 /// Meta's no about a group, in Blank's words when it has some for this.
-fn refusal(no: &MetaError) -> Refusal {
+pub(super) fn refusal(no: &MetaError) -> Refusal {
     let known = match no {
         MetaError::No(no) => of_meta(no.number),
         _ => None,
