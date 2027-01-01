@@ -250,6 +250,11 @@ pub fn check(
             }
             continue;
         }
+        if !on_one_line(value) {
+            let why = "This can't have line breaks, tabs or more than 4 spaces in a row.";
+            wrong.push(Refusal::at(at, why).next(RIGHT));
+            continue;
+        }
         let of_type = template.ready_types.get(&slot.key);
         if let Some(why) = of_type.and_then(|kind| wrong_ready(kind, value)) {
             wrong.push(Refusal::at(at, why).next(RIGHT));
@@ -268,6 +273,11 @@ pub fn check(
         wrong.push(Refusal::empty("values.place", why));
     }
     wrong
+}
+
+/// Meta takes nothing else inside a template.
+fn on_one_line(value: &str) -> bool {
+    !value.contains(['\n', '\r', '\t']) && !value.contains("     ")
 }
 
 fn wrong_value(

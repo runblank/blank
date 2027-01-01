@@ -240,9 +240,9 @@ fn values_of_a_template() {
     };
     assert!(check(&template, json!({"1": "Alex", "2": "₹18,400"})).is_empty());
     assert_eq!(
-        check(&template, json!({"2": "a lot"})),
+        check(&template, json!({"1": "Alex\nReed", "2": "a lot"})),
         [
-            "values.1: This can't be empty.",
+            "values.1: This can't have line breaks, tabs or more than 4 spaces in a row.",
             "values.2: This has to be an amount, like ₹18,400.",
         ]
     );
