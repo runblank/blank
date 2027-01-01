@@ -1,6 +1,7 @@
 //! An order that was asked to be paid in a chat, as it stands now.
 
-use blank_protocol::whatsapp::{PaymentNow, PaymentState, RefundNow, RefundState};
+use blank_core::{Filter, ListQuery};
+use blank_protocol::whatsapp::{ListOf, PaymentNow, PaymentState, RefundNow, RefundState};
 use blank_whatsapp::{Content, OrderState, Payment, SentSpecial};
 
 use crate::whatsapp::parts::{StateTone, When};
@@ -14,6 +15,24 @@ pub fn order_in(content: &Content) -> Option<&Payment> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Asks for the order with this number.
+pub fn of_order(number: &str) -> ListOf {
+    let filter = Filter {
+        column: "order_number".to_string(),
+        keep: vec![number.to_string()],
+        from: None,
+        to: None,
+    };
+    ListOf {
+        find: ListQuery {
+            filters: vec![filter],
+            ..ListQuery::default()
+        },
+        from: 0,
+        count: 1,
     }
 }
 
