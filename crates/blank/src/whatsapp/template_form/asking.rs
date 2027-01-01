@@ -15,6 +15,22 @@ pub fn ask<M: Method, V: 'static>(
 ) where
     M::Answer: Send + 'static,
 {
+    try_to_ask::<M, V>(frame, with, cx, |this, answer, cx| {
+        if let Some(answer) = answer {
+            then(this, answer, cx);
+        }
+    });
+}
+
+/// Asks like [`ask`]. `then` hears also that it couldn't be answered, as `None`.
+pub fn try_to_ask<M: Method, V: 'static>(
+    frame: &Frame,
+    with: M::Params,
+    cx: &mut Context<V>,
+    then: impl FnOnce(&mut V, Option<M::Answer>, &mut Context<V>) + 'static,
+) where
+    M::Answer: Send + 'static,
+{
     let asked = frame
         .store()
         .and_then(|store| store.read(cx).whatsapp_ask::<M>(with, cx));
@@ -22,9 +38,8 @@ pub fn ask<M: Method, V: 'static>(
         return;
     };
     cx.spawn(async move |this, cx| {
-        if let Ok(answer) = asked.await {
-            this.update(cx, |this, cx| then(this, answer, cx)).ok();
-        }
+        let answer = asked.await.ok();
+        this.update(cx, |this, cx| then(this, answer, cx)).ok();
     })
     .detach();
 }

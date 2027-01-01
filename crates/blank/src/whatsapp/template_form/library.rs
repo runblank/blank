@@ -1,5 +1,7 @@
 //! Meta's library of ready templates.
 
+use std::time::Duration;
+
 use blank_protocol::{
     call,
     whatsapp::{ListName, Listed, ReadyTemplate},
@@ -7,11 +9,11 @@ use blank_protocol::{
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Window,
-    div, prelude::*,
+    AnyElement, App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
-use super::asking::ask;
+use super::asking::{ask, try_to_ask};
 use crate::{
     list_choices::grouped,
     whatsapp::{
@@ -29,6 +31,9 @@ use crate::{
 const FIND_WIDTH: f32 = 252.0;
 const FIND_WIDTH_BESIDE: f32 = 204.0;
 
+/// How long after a try that failed Meta is asked again.
+const TRY_AGAIN: Duration = Duration::from_secs(15);
+
 /// All ready templates.
 pub struct TemplateLibrary {
     frame: Frame,
@@ -37,6 +42,8 @@ pub struct TemplateLibrary {
     read: Option<Listed<ReadyTemplate>>,
     /// Counts what was asked, so that an older answer doesn't replace a newer one.
     asked: usize,
+    /// Waits to ask again, while Meta can't be reached.
+    again: Option<Task<()>>,
     /// The ready template whose side panel is open.
     beside: Option<String>,
 }
@@ -57,6 +64,7 @@ impl TemplateLibrary {
             parts: None,
             read: None,
             asked: 0,
+            again: None,
             beside: None,
         }
     }
@@ -143,11 +151,30 @@ impl TemplateLibrary {
         let asked = list_asked(query, Some(&by_name), &parts.pages, cx);
         self.asked += 1;
         let turn = self.asked;
-        ask::<call::WhatsAppReadyTemplates, _>(&self.frame, asked, cx, move |this, read, cx| {
-            if this.asked == turn {
-                this.came(read, cx);
-            }
-        });
+        try_to_ask::<call::WhatsAppReadyTemplates, _>(
+            &self.frame,
+            asked,
+            cx,
+            move |this, read, cx| {
+                if this.asked != turn {
+                    return;
+                }
+                this.again = None;
+                match read {
+                    Some(read) => this.came(read, cx),
+                    None => this.wait_for_meta(cx),
+                }
+            },
+        );
+    }
+
+    /// Asks again in a while. What was read before stays.
+    fn wait_for_meta(&mut self, cx: &mut Context<Self>) {
+        self.again = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TRY_AGAIN).await;
+            this.update(cx, |this, cx| this.read_page(cx)).ok();
+        }));
+        cx.notify();
     }
 
     fn came(&mut self, read: Listed<ReadyTemplate>, cx: &mut Context<Self>) {
@@ -289,6 +316,15 @@ impl Render for TemplateLibrary {
                     .child(parts.find.clone())
                     .child(parts.filters.clone())
                     .children(self.count(parts, cx))
+            }))
+            .children(self.again.as_ref().map(|_| {
+                div()
+                    .flex_none()
+                    .px(px(26.0))
+                    .pb(px(8.0))
+                    .text_meta()
+                    .text_color(cx.theme().colors.soft)
+                    .child("Can't reach Meta. Trying again.")
             }))
             .children(self.parts.as_ref().map(|parts| parts.table.clone()))
             .children(self.parts.as_ref().map(|parts| parts.pages.clone()))
