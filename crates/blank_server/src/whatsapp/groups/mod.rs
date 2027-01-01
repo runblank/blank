@@ -31,7 +31,7 @@ pub(super) use came::came;
 use came::words;
 pub(super) use delete::delete_group;
 pub(super) use look::look;
-pub(super) use members::change_members;
+pub(super) use members::{change_members, who_are};
 pub(super) use save::save_group;
 
 /// What an agent can name a group by.

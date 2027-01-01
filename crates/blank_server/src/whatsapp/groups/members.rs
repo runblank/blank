@@ -28,6 +28,9 @@ use crate::{
 pub(super) const IN: &str = "in";
 pub(super) const ASKED: &str = "asked to join";
 
+/// How many people are read at once.
+const AT_ONCE: u64 = 200;
+
 /// Meta's own words for somebody who isn't there.
 const NOT_IN: &str = "Participant is not a part of the group.";
 const NOT_ASKED: &str = "Group join request does not exist.";
@@ -44,7 +47,7 @@ pub(in crate::whatsapp) async fn change_members(
         MemberAction::Remove => (IN, NOT_IN),
         MemberAction::Approve | MemberAction::Reject => (ASKED, NOT_ASKED),
     };
-    let mut there = everybody(work, &group.row).await?;
+    let mut there = who_are(work, &group.row, &[IN, ASKED]).await?;
     there.retain(|member| member.state == state);
     let mut people: Vec<WhatsAppMember> = Vec::new();
     for (place, named) in with.people.iter().enumerate() {
@@ -147,23 +150,33 @@ fn is_called(member: &WhatsAppMember, named: &str) -> bool {
         || member.person == named
 }
 
-/// Everybody who is in a group or wants to be.
-async fn everybody(
+/// Everybody of a group who stands like one of these, however many they are.
+pub(in crate::whatsapp) async fn who_are(
     work: &Work,
     group: &WhatsAppGroup,
+    states: &[&str],
 ) -> Result<Vec<WhatsAppMember>, Vec<Refusal>> {
     let mut find = WhatsAppFind {
-        count: 200,
+        count: AT_ONCE,
         ..WhatsAppFind::default()
     };
     find.find.filters.push(Filter {
         column: "state".to_string(),
-        keep: vec![IN.to_string(), ASKED.to_string()],
+        keep: states.iter().map(|state| state.to_string()).collect(),
         from: None,
         to: None,
     });
-    let found = work.db.whatsapp_list(group.id.clone(), find).await;
-    Ok(found.map_err(broke)?.rows)
+    let mut all = Vec::new();
+    loop {
+        find.from = all.len() as u64;
+        let part = work.db.whatsapp_list(group.id.clone(), find.clone()).await;
+        let part = part.map_err(broke)?;
+        let last = part.rows.is_empty();
+        all.extend(part.rows);
+        if last || all.len() as u64 >= part.total {
+            return Ok(all);
+        }
+    }
 }
 
 async fn ask(
@@ -258,7 +271,7 @@ async fn settled(
 ) -> Result<Vec<WhatsAppMember>, Vec<Refusal>> {
     let begun = tokio::time::Instant::now();
     loop {
-        let now = everybody(work, group).await?;
+        let now = who_are(work, group, &[IN, ASKED]).await?;
         let waits = now
             .iter()
             .any(|one| one.waits.is_some() && people.iter().any(|asked| asked.place == one.place));

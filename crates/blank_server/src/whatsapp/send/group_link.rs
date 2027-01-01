@@ -1,10 +1,7 @@
 //! Sends people the link that lets them join a group: as a message to whoever wrote in the last
 //! 24 hours, and to the others with Meta's own template for it.
 
-use blank_core::Filter;
-use blank_db::{
-    WhatsAppBy, WhatsAppFind, WhatsAppGroup, WhatsAppMember, WhatsAppMessage, WhatsAppTemplate,
-};
+use blank_db::{WhatsAppBy, WhatsAppGroup, WhatsAppMessage, WhatsAppTemplate};
 use blank_whatsapp::{
     Charge, Content, GroupNews, Money, Refusal, SendGroupLink, SentLinks, TAKES_GROUP, Template,
     group_link_text,
@@ -23,7 +20,7 @@ use super::{
 };
 use crate::whatsapp::{
     functions::{Answer, By, Came, Step, Work, broke, not_allowed, nothing_stops},
-    groups::{Group, refusal, told},
+    groups::{Group, refusal, told, who_are},
     meta::MetaError,
     prices::PriceList,
     reading,
@@ -115,7 +112,8 @@ impl Link {
         named: &[String],
     ) -> Result<(Vec<To>, Vec<Refusal>), Vec<Refusal>> {
         let (mut all, mut wrong): (Vec<To>, _) = (Vec::new(), Vec::new());
-        let removed = removed(work, &self.group.row).await?;
+        // Nobody comes back by the link once they were removed.
+        let removed = who_are(work, &self.group.row, &["removed"]).await?;
         for (place, named) in named.iter().enumerate() {
             let at = |no: Refusal| Refusal {
                 at: Some(format!("to.{place}")),
@@ -263,20 +261,4 @@ impl Link {
         }
         Ok(sent)
     }
-}
-
-/// Who was removed from a group and can't come back by its link.
-async fn removed(work: &Work, group: &WhatsAppGroup) -> Result<Vec<WhatsAppMember>, Vec<Refusal>> {
-    let mut find = WhatsAppFind {
-        count: 200,
-        ..WhatsAppFind::default()
-    };
-    find.find.filters.push(Filter {
-        column: "state".to_string(),
-        keep: vec!["removed".to_string()],
-        from: None,
-        to: None,
-    });
-    let found = work.db.whatsapp_list(group.id.clone(), find).await;
-    Ok(found.map_err(broke)?.rows)
 }
