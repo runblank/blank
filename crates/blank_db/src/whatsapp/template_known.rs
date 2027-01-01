@@ -78,19 +78,20 @@ impl Database {
         })
     }
 
-    /// The names of the flows that a button can open.
-    pub fn whatsapp_published_flows(
+    /// The names of all flows in this state, such as `published`.
+    pub fn whatsapp_flows_in(
         &self,
+        by: WhatsAppBy,
+        state: &'static str,
     ) -> impl Future<Output = anyhow::Result<Vec<String>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
-            read(&db, WhatsAppBy::Person, async |conn| {
-                sqlx::query_scalar(
-                    "SELECT name FROM whatsapp.flows WHERE state = 'published' ORDER BY name",
-                )
-                .fetch_all(&mut *conn)
-                .await
-                .context("read the published flows")
+            read(&db, by, async |conn| {
+                sqlx::query_scalar("SELECT name FROM whatsapp.flows WHERE state = $1 ORDER BY name")
+                    .bind(state)
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("read the flows in a state")
             })
             .await
         })

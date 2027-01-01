@@ -13,7 +13,7 @@ use blank_db::{
     WhatsAppTemplate,
 };
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::{Clock, refusals::ONE_DAY};
+use blank_whatsapp::refusals::ONE_DAY;
 use tokio::sync::Notify;
 
 use super::{
@@ -143,12 +143,7 @@ async fn look_after(
         return Ok(LOOKS_EVERY);
     }
     let going = db.whatsapp_going(&campaign.name).await?;
-    let account = db.whatsapp_account(WhatsAppBy::Blank).await?;
-    let stands = Stands {
-        account,
-        clock: Clock::of(Some(db.time_zone())),
-        now: unix_secs() as i64,
-    };
+    let stands = Stands::read(db, WhatsAppBy::Blank).await?;
     if let Some(why) = going.stops.as_deref() {
         if refused(shared, db, campaign, &stands, why).await? {
             shared.whatsapp.campaigns.rest(&campaign.number);

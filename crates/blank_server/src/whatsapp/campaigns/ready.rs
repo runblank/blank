@@ -45,7 +45,9 @@ pub(super) fn called(stops: Stops) -> Option<&'static str> {
         Stops::NoMoney => "ACCOUNT_PREPAY_LIMIT_REACHED",
         Stops::TemplatePaused => "TEMPLATE_PAUSED",
         Stops::TemplateDisabled => "TEMPLATE_DISABLED",
-        Stops::Disconnected | Stops::TemplateNotActive | Stops::NoTerms => return None,
+        Stops::Disconnected | Stops::TemplateNotActive | Stops::FlowStopped | Stops::NoTerms => {
+            return None;
+        }
     })
 }
 

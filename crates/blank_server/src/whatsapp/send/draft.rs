@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use blank_db::{WhatsAppBy, WhatsAppFlow};
 use blank_whatsapp::{
     Content, FileRef, Header, Location, Refusal,
+    refusals::business::flow_stopped,
     rules::{
         files::Attached,
         message::check,
@@ -207,6 +208,13 @@ async fn find_flow(
         .db
         .whatsapp_row::<WhatsAppFlow>(WhatsAppBy::Person, &[name]);
     let row = row.await.map_err(broke)?;
+    if row.as_ref().is_some_and(|flow| flow.state == "stopped") {
+        let why = flow_stopped(name);
+        return Ok(Some(Refusal {
+            at: Some("flow".to_string()),
+            ..why
+        }));
+    }
     let goes = row.filter(|flow| matches!(&*flow.state, "published" | "slowed down"));
     let Some(flow) = goes else {
         let why = format!("{name} isn't published.");

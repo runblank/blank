@@ -3,13 +3,10 @@
 use std::collections::BTreeMap;
 
 use blank_db::{Database, WhatsAppAudiencePage, WhatsAppBy, WhatsAppCampaign};
-use blank_whatsapp::{Clock, SentTemplate};
+use blank_whatsapp::SentTemplate;
 
 use super::{audience::Asked, values::Writes};
-use crate::{
-    shared::{Shared, unix_secs},
-    whatsapp::send::Stands,
-};
+use crate::{shared::Shared, whatsapp::send::Stands};
 
 /// The message of the first person in its list. Nothing while something of it is missing.
 pub(in crate::whatsapp) async fn first_message(
@@ -37,11 +34,7 @@ pub(in crate::whatsapp) async fn first_message(
     }
     let own = shared.database();
     let own = own.as_ref().unwrap_or(db);
-    let stands = Stands {
-        account: own.whatsapp_account(WhatsAppBy::Blank).await?,
-        clock: Clock::of(Some(db.time_zone())),
-        now: unix_secs() as i64,
-    };
+    let stands = Stands::read(own, WhatsAppBy::Blank).await?;
     let writes = Writes::new(own, campaign, &template, &stands).await?;
     Ok(writes.sent(&values, &first.phone))
 }

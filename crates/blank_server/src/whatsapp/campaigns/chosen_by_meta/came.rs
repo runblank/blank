@@ -4,11 +4,11 @@
 use std::collections::BTreeMap;
 
 use blank_db::{Database, WhatsAppBy, WhatsAppCampaign, WhatsAppSentByMeta, WhatsAppTemplate};
-use blank_whatsapp::{Clock, events::Status};
+use blank_whatsapp::events::Status;
 use serde_json::Value;
 
 use crate::{
-    shared::{Shared, unix_secs},
+    shared::Shared,
     whatsapp::{campaigns::values::Writes, send::Stands},
 };
 
@@ -45,11 +45,7 @@ pub(in crate::whatsapp) async fn were_chosen(
         let Some(template) = db.whatsapp_row::<WhatsAppTemplate>(by, &key).await? else {
             continue;
         };
-        let stands = Stands {
-            account: db.whatsapp_account(by).await?,
-            clock: Clock::of(Some(db.time_zone())),
-            now: unix_secs() as i64,
-        };
+        let stands = Stands::read(db, by).await?;
         let writes = Writes::new(db, &campaign, &template, &stands).await?;
         let write = move |turn: &_| writes.message(turn).ok();
         db.whatsapp_were_chosen(&campaign.name, &campaign.number, sent, write)

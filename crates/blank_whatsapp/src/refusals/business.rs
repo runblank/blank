@@ -98,6 +98,12 @@ pub fn flows_need_verifying() -> Refusal {
     .next("ask_person with verify business")
 }
 
+/// Meta lets nobody open this flow any more.
+pub fn flow_stopped(flow: &str) -> Refusal {
+    Refusal::new(format!("Meta stopped {flow}. Choose another flow."))
+        .next("another published flow")
+}
+
 /// A template still opens the flow that should go.
 pub fn flow_in_use(template: &str) -> Refusal {
     Refusal::new(format!("{template} opens this flow.")).next("change that template first")

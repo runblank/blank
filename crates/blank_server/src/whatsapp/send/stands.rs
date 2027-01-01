@@ -2,10 +2,11 @@
 //! account, its money, the template, and the chat itself.
 
 use blank_db::{
-    WhatsAppAccount, WhatsAppBy, WhatsAppChat, WhatsAppGroup, WhatsAppNumber, WhatsAppTemplate,
+    Database, WhatsAppAccount, WhatsAppBy, WhatsAppChat, WhatsAppGroup, WhatsAppNumber,
+    WhatsAppTemplate,
 };
 use blank_whatsapp::{
-    Clock, Content, Refusal,
+    ButtonKind, Clock, Content, Refusal,
     refusals::{business, chats, groups, templates},
 };
 
@@ -15,6 +16,7 @@ use crate::{
     whatsapp::{
         account::{self, without_template},
         functions::{Work, broke},
+        templates::template,
     },
 };
 
@@ -28,6 +30,8 @@ pub(in crate::whatsapp) struct Stands {
     pub(in crate::whatsapp) account: Option<WhatsAppAccount>,
     pub(in crate::whatsapp) clock: Clock,
     pub(in crate::whatsapp) now: i64,
+    /// The names of the flows that Meta stopped.
+    pub(in crate::whatsapp) stopped_flows: Vec<String>,
 }
 
 /// What stops everything a number sends, or everything that goes out with a template.
@@ -42,21 +46,28 @@ pub(in crate::whatsapp) enum Stops {
     TemplateDisabled,
     /// It is no template that can be sent, such as a rejected one.
     TemplateNotActive,
+    /// A button of the template opens a flow that Meta stopped.
+    FlowStopped,
     NoTerms,
 }
 
 impl Stands {
-    pub(in crate::whatsapp) async fn now(work: &Work) -> Result<Stands, Vec<Refusal>> {
-        // The account is Blank's own to know: whoever sends may not see all of it.
-        let account = match work.shared.database() {
-            Some(db) => db.whatsapp_account(WhatsAppBy::Blank).await,
-            None => work.db.whatsapp_account(WhatsAppBy::Person).await,
-        };
+    pub(in crate::whatsapp) async fn read(db: &Database, by: WhatsAppBy) -> anyhow::Result<Stands> {
         Ok(Stands {
-            account: account.map_err(broke)?,
-            clock: Clock::of(Some(work.db.time_zone())),
+            account: db.whatsapp_account(by).await?,
+            stopped_flows: db.whatsapp_flows_in(by, "stopped").await?,
+            clock: Clock::of(Some(db.time_zone())),
             now: unix_secs() as i64,
         })
+    }
+
+    pub(in crate::whatsapp) async fn now(work: &Work) -> Result<Stands, Vec<Refusal>> {
+        // The account is Blank's own to know: whoever sends may not see all of it.
+        let (db, by) = match work.shared.database() {
+            Some(db) => (db, WhatsAppBy::Blank),
+            None => (work.db.clone(), WhatsAppBy::Person),
+        };
+        Stands::read(&db, by).await.map_err(broke)
     }
 
     /// The currency the account pays in. Empty when it isn't known.
@@ -117,6 +128,10 @@ impl Stands {
                 found.push((stops, why.next(ANOTHER)));
             }
         }
+        found.extend(
+            self.flow_of(row)
+                .map(|flow| (Stops::FlowStopped, business::flow_stopped(&flow))),
+        );
         let stopped = account.and_then(|account| account.templates_stopped_until);
         if let Some(until) = self.ahead(stopped) {
             found.push((Stops::Stopped, business::templates_stopped(until, clock)));
@@ -126,6 +141,18 @@ impl Stands {
             found.push((Stops::NoTerms, business::offer_terms()));
         }
         found
+    }
+
+    /// The flow behind a button of a template, when Meta stopped it.
+    fn flow_of(&self, row: &WhatsAppTemplate) -> Option<String> {
+        if self.stopped_flows.is_empty() {
+            return None;
+        }
+        let buttons = template(row).buttons.into_iter();
+        let mut flows = buttons.filter(|button| button.kind == ButtonKind::Flow);
+        flows
+            .find(|button| self.stopped_flows.contains(&button.value))
+            .map(|button| button.value)
     }
 
     /// What stops every message to them, whatever it is.
