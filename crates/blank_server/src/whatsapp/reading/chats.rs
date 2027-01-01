@@ -10,7 +10,7 @@ use blank_protocol::{
     Failure,
     whatsapp::{
         Call, Chat, ChatLine, ChatOf, FromAd, LastLine, Line, ListOf, Listed, MayCall, Message,
-        MessagePage, MessageState, MessagesOf, PaymentNow, Pinned, Place, Quoted,
+        MessagePage, MessageState, MessagesOf, PaymentNow, PersonFound, Pinned, Place, Quoted,
     },
 };
 use blank_whatsapp::{Content, digits};
@@ -59,6 +59,20 @@ fn chat_line(WhatsAppChatLine { chat, line }: WhatsAppChatLine) -> ChatLine {
         at: chat.last_at,
         last,
     }
+}
+
+/// A part of the people with a phone number in the owner's lists.
+pub(in crate::whatsapp) async fn people(
+    db: &Database,
+    asked: ListOf,
+) -> Result<Listed<PersonFound>, Failure> {
+    let ListOf { find, from, count } = asked;
+    let part = db.whatsapp_people(find.search.as_deref(), from, count);
+    Ok(listed(part.await.map_err(failed)?, |found| PersonFound {
+        person: found.person,
+        phone: found.phone,
+        lists: found.lists,
+    }))
 }
 
 /// What stands around one chat, or nothing when the person doesn't see one.
