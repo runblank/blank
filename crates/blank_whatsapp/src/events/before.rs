@@ -20,6 +20,14 @@ pub struct OldChats<'a> {
     own: String,
 }
 
+/// One old message as Meta sends it, and the chat it stands in.
+pub struct OldMessage<'a> {
+    pub whole: &'a Value,
+    pub chat: &'a Value,
+    /// Missing when it can't be read.
+    pub read: Option<Vec<Before>>,
+}
+
 /// An old message.
 pub struct Before {
     pub came: MessageCame,
@@ -45,13 +53,14 @@ impl<'a> OldChats<'a> {
         pieces.collect()
     }
 
-    /// The messages in this piece, and nothing for each that can't be read.
-    pub fn messages(&self) -> impl Iterator<Item = Option<Before>> {
+    /// The messages in this piece.
+    pub fn messages(&self) -> impl Iterator<Item = OldMessage<'a>> {
         self.chats.iter().flat_map(|(who, chat)| {
             let messages = chat["messages"].as_array().into_iter().flatten();
-            messages.flat_map(|message| match self.read(who, message) {
-                Some(came) => came.into_iter().map(Some).collect(),
-                None => vec![None],
+            messages.map(|whole| OldMessage {
+                whole,
+                chat,
+                read: self.read(who, whole),
             })
         })
     }

@@ -145,12 +145,15 @@ fn old_chats_know_who_wrote() {
     });
     let pieces = OldChats::all(&value);
     assert!(pieces[0].percent == 55 && !pieces[0].declined);
-    let read: Vec<_> = pieces[0]
+    let who = |old: Before| (old.came.from_customer, old.state);
+    let read: Vec<Option<_>> = pieces[0]
         .messages()
-        .map(|message| message.map(|old| (old.came.from_customer, old.state)))
+        .map(|message| {
+            message
+                .read
+                .map(|old| old.into_iter().map(who).collect::<Vec<_>>())
+        })
         .collect();
-    assert_eq!(
-        read,
-        [Some((false, Some("read"))), Some((true, None)), None]
-    );
+    let (ours, theirs) = (vec![(false, Some("read"))], vec![(true, None)]);
+    assert_eq!(read, [Some(ours), Some(theirs), None]);
 }
