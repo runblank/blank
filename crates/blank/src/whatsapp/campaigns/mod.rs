@@ -1,12 +1,19 @@
 //! The Campaigns tab: every campaign, with search and filters.
 
+mod list;
 pub mod panel;
+mod reading;
+mod rows;
 mod stopped;
 
 use blank_protocol::whatsapp::{Part, WhatsAppNews};
 use blank_ui::icons;
-use gpui::{AnyElement, Context, IntoElement, Render, Subscription, Task, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription,
+    Task, Window, div, prelude::*, px,
+};
 
+use list::CampaignList;
 use stopped::Held;
 
 use crate::whatsapp::{CampaignStart, Frame, Place, PlaceView};
@@ -14,6 +21,8 @@ use crate::whatsapp::{CampaignStart, Frame, Place, PlaceView};
 /// All campaigns.
 pub struct CampaignsView {
     frame: Frame,
+    /// It needs a window, so it is made when it is first drawn.
+    list: Option<Entity<CampaignList>>,
     /// Until when Meta has stopped every campaign, and the scheduled ones this keeps back.
     stopped_until: Option<i64>,
     held: Option<Held>,
@@ -27,6 +36,7 @@ impl CampaignsView {
         let standing = store.map(|store| cx.observe(store, |this, _, cx| this.meet_standing(cx)));
         let mut this = Self {
             frame,
+            list: None,
             stopped_until: None,
             held: None,
             reading: None,
@@ -34,6 +44,18 @@ impl CampaignsView {
         };
         this.meet_standing(cx);
         this
+    }
+
+    fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<CampaignList> {
+        if let Some(list) = &self.list {
+            return list.clone();
+        }
+        let frame = self.frame.clone();
+        let list = cx.new(|cx| CampaignList::new(frame, window, cx));
+        // The keys go through the rows from the start.
+        window.focus(&list.focus_handle(cx), cx);
+        self.list = Some(list.clone());
+        list
     }
 }
 
@@ -59,10 +81,20 @@ impl PlaceView for CampaignsView {
             self.read_held(cx);
         }
     }
+
+    fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
+        self.list.as_ref().map(|list| list.focus_handle(cx))
+    }
 }
 
 impl Render for CampaignsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().children(self.stopped(cx))
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = self.list(window, cx);
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .children(self.stopped(cx))
+            .child(div().flex_1().min_h(px(0.0)).child(list))
     }
 }
