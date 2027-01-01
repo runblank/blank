@@ -13,6 +13,7 @@ use super::{
     menu_line::MenuLine,
     popup::{popup_frame, popup_under, popup_under_right, pressed_at},
 };
+use crate::actions::Dismiss;
 
 /// A menu with more choices than this gets a search line.
 const SEARCH_FROM: usize = 15;
@@ -191,7 +192,6 @@ impl Menu {
             .lit
             .and_then(|lit| places.iter().position(|at| *at == lit));
         match event.keystroke.key.as_str() {
-            "escape" => self.close(cx),
             "down" => {
                 let next = now.map_or(0, |now| (now + 1).min(places.len().saturating_sub(1)));
                 self.lit = places.get(next).copied();
@@ -250,6 +250,7 @@ impl Render for Menu {
         let frame = popup_frame(cx)
             .id("menu")
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.close(cx)))
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down_out(cx.listener(Self::pressed_outside))
             .flex()

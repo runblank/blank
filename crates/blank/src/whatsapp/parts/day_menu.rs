@@ -1,8 +1,8 @@
 //! A calendar that opens under a field, to choose one day.
 
 use gpui::{
-    ClickEvent, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseDownEvent,
-    Pixels, Point, Render, Window, div, prelude::*,
+    ClickEvent, Context, EventEmitter, FocusHandle, Focusable, MouseDownEvent, Pixels, Point,
+    Render, Window, div, prelude::*,
 };
 
 use super::{
@@ -10,7 +10,7 @@ use super::{
     popup::{popup_frame, popup_under, pressed_at},
     when::When,
 };
-use crate::cloud_time::LocalDay;
+use crate::{actions::Dismiss, cloud_time::LocalDay};
 
 /// What a [`DayMenu`] tells its owner: the day that was chosen. The calendar is closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,13 +86,6 @@ impl DayMenu {
         cx.notify();
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" {
-            cx.stop_propagation();
-            self.close(cx);
-        }
-    }
-
     fn pressed_outside(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.closed_by = Some(event.position);
         self.close(cx);
@@ -128,7 +121,7 @@ impl Render for DayMenu {
         let frame = popup_frame(cx)
             .id("day-menu")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.close(cx)))
             .on_mouse_down_out(cx.listener(Self::pressed_outside))
             .child(month);
         popup_under(self.under, frame).into_any_element()
