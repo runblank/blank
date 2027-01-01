@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use blank_core::FieldKind;
-use blank_db::{Database, WhatsAppMessage, WhatsAppNewColumn, WhatsAppOrdered};
+use blank_db::{
+    Database, WhatsAppBy, WhatsAppMessage, WhatsAppNewColumn, WhatsAppOrderRow, WhatsAppOrdered,
+};
 use blank_protocol::Notice;
 use blank_whatsapp::Order;
 
@@ -55,8 +57,8 @@ pub(super) async fn has_column(shared: &Arc<Shared>, db: &Database) -> anyhow::R
     setup::change(db, &account.id, |setup| setup.products_in = found).await
 }
 
-/// Writes it into the list. When there is none, or it doesn't take the order, the order stays in
-/// the chat alone.
+/// Writes it into the list. When there is none, the order stays in the chat alone, and when the
+/// list doesn't take it, the chat says so too.
 pub(super) async fn into_list(
     shared: &Arc<Shared>,
     db: &Database,
@@ -69,10 +71,10 @@ pub(super) async fn into_list(
         return Ok(());
     };
     let Some(list) = db.whatsapp_answer_list(Some(&goes_to), &goes_to).await? else {
-        return Ok(());
+        return not_in(db, message, goes_to).await;
     };
     let Some((who, is_theirs)) = behind(db, message).await? else {
-        return Ok(());
+        return not_in(db, message, list.name).await;
     };
     let ordered = WhatsAppOrdered {
         products: products(&order),
@@ -81,11 +83,32 @@ pub(super) async fn into_list(
         sign: order.total.sign().to_string(),
     };
     let new = db.whatsapp_order_into_list(&message.id, &list.id, ordered, who, is_theirs);
-    if new.await? {
-        // Everybody sees the new row in the list.
-        shared.recheck_people().await;
-        shared.tell(Notice::Changed);
+    match new.await {
+        Ok(WhatsAppOrderRow::Nothing) => {}
+        Ok(WhatsAppOrderRow::Written) => {
+            // Everybody sees the new row in the list.
+            shared.recheck_people().await;
+            shared.tell(Notice::Changed);
+        }
+        Ok(WhatsAppOrderRow::Refused) => not_in(db, message, list.name).await?,
+        Err(error) => {
+            // It is tried again. Until that works, the chat says how it stands.
+            not_in(db, message, list.name).await?;
+            return Err(error);
+        }
     }
+    Ok(())
+}
+
+/// Keeps in the message that the order is missing in this list.
+async fn not_in(db: &Database, message: &WhatsAppMessage, list: String) -> anyhow::Result<()> {
+    let change = move |message: &mut WhatsAppMessage| {
+        if !message.content.0.contains_key("saved_in") {
+            message.content.0.insert("not_in".to_string(), list.into());
+        }
+    };
+    db.change_whatsapp_row(WhatsAppBy::Blank, &[&message.id], change)
+        .await?;
     Ok(())
 }
 

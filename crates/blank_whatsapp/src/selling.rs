@@ -52,6 +52,9 @@ pub struct Order {
     pub saved_in: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row: Option<SavedRow>,
+    /// The list that it should be a row of and that didn't take it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_in: Option<String>,
 }
 
 /// A row of one of the owner's lists.

@@ -27,6 +27,16 @@ pub struct WhatsAppOrdered {
 /// When an order came, as a column for days and one for moments hold it.
 type Came = (String, String);
 
+/// What became of an order that should be a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhatsAppOrderRow {
+    Written,
+    /// It is a row already, or the message is gone.
+    Nothing,
+    /// The list doesn't take it.
+    Refused,
+}
+
 impl Database {
     /// Whether a list can hold any number of orders of the same person.
     pub fn whatsapp_takes_orders(
@@ -46,7 +56,7 @@ impl Database {
     }
 
     /// Writes the order in a message into a list, once. `is_theirs` says whether a phone
-    /// number is that of the person, as a row has it. Gives whether it was written now.
+    /// number is that of the person, as a row has it.
     pub fn whatsapp_order_into_list(
         &self,
         message: &str,
@@ -54,7 +64,7 @@ impl Database {
         order: WhatsAppOrdered,
         who: WhatsAppAnswering,
         is_theirs: impl Fn(&str) -> bool + Send + Sync + 'static,
-    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+    ) -> impl Future<Output = anyhow::Result<WhatsAppOrderRow>> + Send + 'static {
         let (db, message, list) = (self.clone(), message.to_string(), list.to_string());
         self.run(async move {
             let _guard = db.inner.org_writes.lock().await;
@@ -68,7 +78,7 @@ impl Database {
             .await
             .context("read an order that isn't in a list yet")?;
             let Some(came) = came else {
-                return Ok(false);
+                return Ok(WhatsAppOrderRow::Nothing);
             };
             let planned = crate::lists::read_only(&db, async |conn| {
                 let Some(known) = answer_list(&mut *conn, Some(&list), "").await? else {
@@ -83,7 +93,7 @@ impl Database {
             });
             // Where everybody has only one row, a second order would write over the first.
             let Some((name, Plan { changes, key: None })) = planned.await? else {
-                return Ok(false);
+                return Ok(WhatsAppOrderRow::Refused);
             };
             // The row and where it is are kept together, or a second try would add another.
             let done = apply_hand_changes_with(&db, changes, async |conn, undo| {
@@ -91,7 +101,7 @@ impl Database {
                 let key = made.map(|made| made["key"].clone());
                 let saved = json!({ "saved_in": name, "row": { "list": list, "key": key } });
                 let kept = sqlx::query(
-                    "UPDATE whatsapp.messages SET content = content || $2 \
+                    "UPDATE whatsapp.messages SET content = content - 'not_in' || $2 \
                       WHERE id = $1 AND content ->> 'saved_in' IS NULL",
                 )
                 .bind(&message)
@@ -102,7 +112,10 @@ impl Database {
                 ensure!(kept.rows_affected() == 1, "the order is not there any more");
                 Ok(())
             });
-            Ok(done.await?.done)
+            Ok(match done.await?.done {
+                true => WhatsAppOrderRow::Written,
+                false => WhatsAppOrderRow::Refused,
+            })
         })
     }
 }

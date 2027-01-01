@@ -320,6 +320,9 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
             pieces.push(sold::order(order, around, cx));
             pieces.extend(written(&order.text, cx));
             pieces.extend(sold::order_buttons(order, around, cx));
+            let not_in = order.not_in.as_ref();
+            let not_in = not_in.map(|list| format!("Blank couldn't add this order to {list}."));
+            pieces.extend(not_in.map(|words| sold::left_out(words.into(), cx)));
         }
         Content::Deleted => pieces.push(instead("They deleted this message.", cx)),
         Content::Unsupported => pieces.push(instead(CANT_SHOW, cx)),
