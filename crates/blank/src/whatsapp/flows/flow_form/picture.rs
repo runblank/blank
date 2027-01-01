@@ -8,7 +8,7 @@ use std::{
 };
 
 use blank_whatsapp::{FileRef, Flow, FlowPartKind};
-use gpui::{App, Context, Entity, Subscription, Task, prelude::*};
+use gpui::{App, Context, Entity, Subscription, Task, point, prelude::*, px};
 
 use super::{FlowForm, words::of_part};
 use crate::{
@@ -168,6 +168,10 @@ impl FlowForm {
             self.pictures.names.insert(path.clone(), file.name.clone());
         } else {
             self.refused = did_not_work();
+            // The flow isn't saved without its picture before somebody saw that.
+            if self.finishing.take().is_some() {
+                self.scroll.set_offset(point(px(0.0), px(0.0)));
+            }
         }
         for ask in pictures_in(&mut self.flow) {
             if ask == local {
