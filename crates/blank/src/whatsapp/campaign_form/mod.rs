@@ -240,6 +240,10 @@ impl PlaceView for CampaignForm {
             day.update(cx, |day, cx| day.close(cx));
             return true;
         }
+        let of_meta = self.by_meta.fields.as_ref();
+        if of_meta.is_some_and(|fields| fields.close_days(cx)) {
+            return true;
+        }
         self.variables.dismiss(cx)
     }
 }
@@ -254,8 +258,8 @@ impl Render for CampaignForm {
         }
         let about = self.about(window, cx);
         let middle = self.what_and_who(window, cx);
-        let who = self.who_gets_it(cx);
-        let when = self.when(window, cx);
+        let who = self.who_gets_it(window, cx);
+        let when = (!self.meta_chooses()).then(|| self.when(window, cx));
         div()
             .flex()
             .flex_1()
@@ -266,7 +270,7 @@ impl Render for CampaignForm {
                     .child(about)
                     .child(middle)
                     .children(who)
-                    .child(when),
+                    .children(when),
             )
             .child(self.phone(cx))
     }
