@@ -4,6 +4,7 @@
 //! A refusal names its field by where it stands in what was checked, such as `body`,
 //! `buttons.0.text` or `kind.cards.1.file`.
 
+pub mod accounts;
 pub mod address;
 pub mod emoji;
 pub mod files;
