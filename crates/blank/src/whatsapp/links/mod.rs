@@ -2,6 +2,7 @@
 
 pub mod address;
 pub mod code;
+pub mod commands;
 pub mod finder;
 pub mod form;
 pub mod greeting;
