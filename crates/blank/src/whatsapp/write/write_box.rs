@@ -1,9 +1,15 @@
 //! The box under a chat, where a message is written. What somebody was writing stays in each
 //! chat until it is sent.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
-use blank_protocol::whatsapp::Chat;
+use blank_protocol::{
+    call,
+    whatsapp::{Chat, InChat},
+};
 use blank_ui::{LongTextInput, LongTextInputEvent};
 use blank_whatsapp::{
     Content, Refusal,
@@ -18,6 +24,8 @@ use crate::{
     whatsapp::{Frame, Somebody, chats::Quoted},
 };
 
+/// WhatsApp shows that somebody types for about this long after it was told.
+const TYPING_SHOWS: Duration = Duration::from_secs(20);
 /// What goes out with the words.
 #[derive(Clone, Default)]
 pub(super) struct Beside {
@@ -41,6 +49,7 @@ pub struct WriteBox {
     pub(super) refused: Vec<Refusal>,
     /// The field gets the keys with the next picture of the box.
     pub(super) hold: bool,
+    typing_told: Option<Instant>,
     _heard: Vec<Subscription>,
 }
 
@@ -55,6 +64,7 @@ impl WriteBox {
             others: HashMap::new(),
             refused: Vec::new(),
             hold: false,
+            typing_told: None,
             _heard: Vec::new(),
         }
     }
@@ -89,6 +99,7 @@ impl WriteBox {
             let kept = key.as_ref().and_then(|key| self.others.remove(key));
             self.beside = kept.unwrap_or_default();
             self.refused.clear();
+            self.typing_told = None;
         }
         self.show_draft(cx);
         cx.notify();
@@ -174,10 +185,33 @@ impl WriteBox {
         if let Some(key) = self.key() {
             if Drafts::of(&key, cx) != text {
                 self.refused.clear();
+                self.tell_typing(&text, cx);
             }
             Drafts::keep(&key, &text, cx);
         }
         cx.notify();
+    }
+
+    /// Lets the customer see that somebody types, as long as the words can be sent.
+    fn tell_typing(&mut self, text: &str, cx: &mut Context<Self>) {
+        let told = self.typing_told;
+        let shows = told.is_some_and(|told| told.elapsed() < TYPING_SHOWS);
+        let (Some(store), Some(chat)) = (self.frame.store(), &self.chat) else {
+            return;
+        };
+        if shows || text.trim().is_empty() || !self.is_open() {
+            return;
+        }
+        let chat = InChat {
+            chat: chat.id.clone(),
+        };
+        let told = store
+            .read(cx)
+            .whatsapp_ask::<call::WhatsAppTyping>(chat, cx);
+        if let Some(told) = told {
+            self.typing_told = Some(Instant::now());
+            told.detach();
+        }
     }
 
     /// The message as it stands in the box.
