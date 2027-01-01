@@ -36,6 +36,8 @@ pub struct BlockedView {
     all: Option<u64>,
     /// The ask that is under way. Another one takes its place.
     reading: Option<Task<()>>,
+    /// The chat of somebody who could not be unblocked, and why.
+    refused: Option<(String, String)>,
     list: Option<List>,
 }
 
@@ -55,6 +57,7 @@ impl BlockedView {
             people: Vec::new(),
             all: None,
             reading: None,
+            refused: None,
             list: None,
         }
     }
@@ -150,10 +153,15 @@ impl BlockedView {
 
     fn unblock(&mut self, chat: String, cx: &mut Context<Self>) {
         let with = ChangePerson {
-            chat,
+            chat: chat.clone(),
             action: PersonAction::Unblock,
         };
-        run::<ChangePerson, _>(&self.frame, &with, cx, |this, _, cx| this.read(false, cx));
+        run::<ChangePerson, _>(&self.frame, &with, cx, |this, refusals, cx| {
+            let first = refusals.into_iter().next();
+            this.refused = first.map(|refusal| (chat, refusal.why));
+            this.read(false, cx);
+            cx.notify();
+        });
     }
 
     /// What stands in one row.
@@ -167,17 +175,23 @@ impl BlockedView {
         };
         let words = list.find.read(cx).words(cx);
         let chat = person.chat.clone();
+        let refused = self.refused.as_ref().filter(|(of, _)| *of == chat);
+        let colors = cx.theme().colors;
+        let why =
+            refused.map(|(_, why)| div().truncate().text_color(colors.bad).child(why.clone()));
         let unblock = Button::new(("unblock", at), "Unblock")
             .plain()
             .low(24.0)
             .on_click(cx.listener(move |this, _, _, cx| this.unblock(chat.clone(), cx)));
         vec![
             div()
-                .text_strong()
-                .child(found(name, words, cx))
+                .flex()
+                .gap(px(10.0))
+                .child(div().text_strong().child(found(name, words, cx)))
+                .children(why)
                 .into_any_element(),
             div()
-                .text_color(cx.theme().colors.soft)
+                .text_color(colors.soft)
                 .child(When::at(person.at).full_date_and_time())
                 .into_any_element(),
             div().flex().justify_end().child(unblock).into_any_element(),
