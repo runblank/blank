@@ -66,16 +66,26 @@ pub const EYE: &[u8] = include_bytes!("../assets/icons/eye.svg");
 pub const FILE_TEXT: &[u8] = include_bytes!("../assets/icons/file-text.svg");
 /// An arrow pointing right.
 pub const FORWARD: &[u8] = include_bytes!("../assets/icons/forward.svg");
+/// Cards side by side.
+pub const GALLERY_HORIZONTAL: &[u8] = include_bytes!("../assets/icons/gallery-horizontal.svg");
+/// A number sign.
+pub const HASH: &[u8] = include_bytes!("../assets/icons/hash.svg");
 /// A house.
 pub const HOUSE: &[u8] = include_bytes!("../assets/icons/house.svg");
 /// A picture.
 pub const IMAGE: &[u8] = include_bytes!("../assets/icons/image.svg");
+/// The sign of the rupee.
+pub const INDIAN_RUPEE: &[u8] = include_bytes!("../assets/icons/indian-rupee.svg");
 /// Makes words italic.
 pub const ITALIC: &[u8] = include_bytes!("../assets/icons/italic.svg");
 /// A board's columns.
 pub const KANBAN: &[u8] = include_bytes!("../assets/icons/kanban.svg");
+/// A list with pictures.
+pub const LAYOUT_LIST: &[u8] = include_bytes!("../assets/icons/layout-list.svg");
 /// A bulleted list.
 pub const LIST: &[u8] = include_bytes!("../assets/icons/list.svg");
+/// A list with ticks.
+pub const LIST_CHECKS: &[u8] = include_bytes!("../assets/icons/list-checks.svg");
 /// A ring with a gap, for something working.
 pub const LOADER_CIRCLE: &[u8] = include_bytes!("../assets/icons/loader-circle.svg");
 /// An envelope.
@@ -88,6 +98,12 @@ pub const MESSAGE_CIRCLE: &[u8] = include_bytes!("../assets/icons/message-circle
 pub const MIC: &[u8] = include_bytes!("../assets/icons/mic.svg");
 /// A minus.
 pub const MINUS: &[u8] = include_bytes!("../assets/icons/minus.svg");
+/// A pointer that clicks.
+pub const MOUSE_POINTER_CLICK: &[u8] = include_bytes!("../assets/icons/mouse-pointer-click.svg");
+/// An arrow that shows the way.
+pub const NAVIGATION: &[u8] = include_bytes!("../assets/icons/navigation.svg");
+/// A parcel.
+pub const PACKAGE: &[u8] = include_bytes!("../assets/icons/package.svg");
 /// A paperclip.
 pub const PAPERCLIP: &[u8] = include_bytes!("../assets/icons/paperclip.svg");
 /// Two pause bars.
@@ -122,6 +138,10 @@ pub const SMILE: &[u8] = include_bytes!("../assets/icons/smile.svg");
 pub const SQUARE: &[u8] = include_bytes!("../assets/icons/square.svg");
 /// A square with a pen, for writing.
 pub const SQUARE_PEN: &[u8] = include_bytes!("../assets/icons/square-pen.svg");
+/// A sticker.
+pub const STICKER: &[u8] = include_bytes!("../assets/icons/sticker.svg");
+/// A shop, or the kind of business somebody has.
+pub const STORE: &[u8] = include_bytes!("../assets/icons/store.svg");
 /// Crosses words out.
 pub const STRIKETHROUGH: &[u8] = include_bytes!("../assets/icons/strikethrough.svg");
 /// A price tag.
@@ -246,12 +266,24 @@ pub const ALL: &[Icon] = &[
         svg: FORWARD,
     },
     Icon {
+        name: "gallery-horizontal",
+        svg: GALLERY_HORIZONTAL,
+    },
+    Icon {
+        name: "hash",
+        svg: HASH,
+    },
+    Icon {
         name: "house",
         svg: HOUSE,
     },
     Icon {
         name: "image",
         svg: IMAGE,
+    },
+    Icon {
+        name: "indian-rupee",
+        svg: INDIAN_RUPEE,
     },
     Icon {
         name: "italic",
@@ -262,8 +294,16 @@ pub const ALL: &[Icon] = &[
         svg: KANBAN,
     },
     Icon {
+        name: "layout-list",
+        svg: LAYOUT_LIST,
+    },
+    Icon {
         name: "list",
         svg: LIST,
+    },
+    Icon {
+        name: "list-checks",
+        svg: LIST_CHECKS,
     },
     Icon {
         name: "loader-circle",
@@ -288,6 +328,18 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "minus",
         svg: MINUS,
+    },
+    Icon {
+        name: "mouse-pointer-click",
+        svg: MOUSE_POINTER_CLICK,
+    },
+    Icon {
+        name: "navigation",
+        svg: NAVIGATION,
+    },
+    Icon {
+        name: "package",
+        svg: PACKAGE,
     },
     Icon {
         name: "paperclip",
@@ -356,6 +408,14 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "square-pen",
         svg: SQUARE_PEN,
+    },
+    Icon {
+        name: "sticker",
+        svg: STICKER,
+    },
+    Icon {
+        name: "store",
+        svg: STORE,
     },
     Icon {
         name: "strikethrough",
