@@ -1,13 +1,17 @@
-//! Saving a flow as a draft, and publishing it.
+//! Saving a flow as a draft, publishing it, and leading to what is still wrong in it.
 
 use blank_whatsapp::{PublishFlow, rules::flow::LONGEST_LABEL, stops};
-use gpui::{Context, Task, point, px};
+use gpui::{Context, Pixels, Task, Window, point, px};
 
 use super::{
     FlowForm,
     draft::{Kept, keep_as},
+    words::{in_rules, place_of, read},
 };
-use crate::whatsapp::{Place, template_form::submit::run};
+use crate::whatsapp::{
+    Place,
+    template_form::{fields::Field, submit::run},
+};
 
 /// What a flow is called that is saved without a name.
 const NO_NAME: &str = "No name";
@@ -21,6 +25,11 @@ pub struct Finishing {
     task: Option<Task<()>>,
 }
 
+/// A field that is to be brought into sight and held, once it is drawn.
+pub struct Wanted {
+    at: String,
+}
+
 impl FlowForm {
     /// Publishes the flow, or shows what is wrong with it.
     pub(super) fn publish(&mut self, cx: &mut Context<Self>) {
@@ -29,7 +38,7 @@ impl FlowForm {
         }
         if self.mistakes.submit().is_some() {
             self.refused.clear();
-            cx.notify();
+            self.show_first(cx);
             return;
         }
         self.finish(true, cx);
@@ -123,11 +132,62 @@ impl FlowForm {
                     this.check();
                 }
                 this.mistakes.submit();
+                this.show_first(cx);
             })
             .ok();
         });
         if let Some(doing) = &mut self.finishing {
             doing.task = Some(task);
         }
+    }
+
+    /// Brings the first field that has to be put right into sight, and holds it.
+    pub(super) fn show_first(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(at) = self.mistakes.first().and_then(|first| first.at.clone()) else {
+            return;
+        };
+        if let Some((screen, part)) = place_of(&at)
+            && screen < self.flow.screens.len()
+        {
+            self.show_screen(screen, cx);
+            self.part = part;
+        }
+        self.wanted = Some(Wanted { at });
+    }
+
+    /// Call it while the form is drawn: what is wanted has its place in the next frame.
+    pub(super) fn follow_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(wanted) = self.wanted.take() else {
+            return;
+        };
+        cx.on_next_frame(window, move |this, window, cx| {
+            this.hold(&wanted, window, cx);
+        });
+    }
+
+    fn hold(&mut self, wanted: &Wanted, window: &mut Window, cx: &mut Context<Self>) {
+        let at = &wanted.at;
+        if let Some(place) = self.place(in_rules(at)) {
+            let middle = self.scroll.bounds().center().y;
+            self.scroll_by(place.center().y - middle);
+        }
+        // The options of a question are one place, and each is a field.
+        let mut empty = (0..).map(|option| format!("{at}.{option}"));
+        let option = empty.find(|at| read(&self.flow, at).is_none_or(|words| words.is_empty()));
+        let first = || self.fields.get(&format!("{at}.0"));
+        let field = self.fields.get(at);
+        let field = field.or_else(|| self.fields.get(&option?)).or_else(first);
+        if let Some(focus) = field.map(|(field, _): &(Field, _)| field.focus(cx)) {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn scroll_by(&self, way: Pixels) {
+        let now = self.scroll.offset();
+        let most = -self.scroll.max_offset().y;
+        let top = (now.y - way).clamp(most, px(0.0));
+        self.scroll.set_offset(point(now.x, top));
     }
 }

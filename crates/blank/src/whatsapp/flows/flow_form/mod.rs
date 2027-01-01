@@ -28,14 +28,18 @@ use gpui::{
 };
 
 use self::{
-    columns::Columns, draft::Draft, finish::Finishing, parts::Dragged, picture::FlowPictures,
+    columns::Columns,
+    draft::Draft,
+    finish::{Finishing, Wanted},
+    parts::Dragged,
+    picture::FlowPictures,
 };
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{
         FormText, Menu, Mistakes, Notice, form_page, form_section, phone, phone_side, pictures_of,
     },
-    template_form::{asking::ask, beside::business_name, fields::Field},
+    template_form::{asking::ask, beside::business_name, fields::Field, to_fix::to_fix},
 };
 
 /// What the first screen's button and the last one's say until somebody writes something else.
@@ -78,6 +82,8 @@ pub struct FlowForm {
     /// What stood in the way of publishing it, when that belongs to no field.
     refused: Vec<Refusal>,
     finishing: Option<Finishing>,
+    /// The field that is to be held once it is drawn.
+    wanted: Option<Wanted>,
     /// The fields drawn so far, by what the rules call them.
     fields: HashMap<String, (Field, Subscription)>,
     menus: HashMap<String, (Entity<Menu>, Subscription)>,
@@ -127,6 +133,7 @@ impl FlowForm {
             warned: Vec::new(),
             refused: Vec::new(),
             finishing: None,
+            wanted: None,
             fields: HashMap::new(),
             menus: HashMap::new(),
             dragged: None,
@@ -245,6 +252,8 @@ impl FlowForm {
 
 impl PlaceView for FlowForm {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let show = cx.listener(|this, _, _, cx| this.show_first(cx));
+        let to_fix = to_fix(self.mistakes.to_fix(), show, cx);
         let busy = self.finishing.is_some();
         let publishing = self.finishing.as_ref().is_some_and(|doing| doing.publish);
         let save = Button::new("save-flow", "Save draft")
@@ -254,7 +263,8 @@ impl PlaceView for FlowForm {
         let publish = Button::new("publish-flow", "Publish")
             .working(publishing)
             .on_click(cx.listener(|this, _, _, cx| this.publish(cx)));
-        vec![save.into_any_element(), publish.into_any_element()]
+        let rest = [save.into_any_element(), publish.into_any_element()];
+        to_fix.into_iter().chain(rest).collect()
     }
 
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
@@ -281,6 +291,7 @@ impl Render for FlowForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let about = self.about(window, cx);
         let screens = self.screens(window, cx);
+        self.follow_wanted(window, cx);
         let form = div().flex().flex_1().min_h_0();
         self.takes_drags(form, cx)
             .child(

@@ -23,7 +23,7 @@ pub mod ready;
 mod sample_files;
 mod special;
 pub mod submit;
-mod to_fix;
+pub mod to_fix;
 pub mod use_ready;
 mod words;
 

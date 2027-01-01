@@ -98,7 +98,8 @@ impl FlowForm {
         cx.notify();
     }
 
-    /// A cell for the field at `at`, with what is wrong in it. The form knows where it stands.
+    /// A cell for the field at `at`, with what is wrong in it. The form knows where it stands
+    /// and can bring it into sight.
     pub(super) fn cell(&self, label: impl Into<SharedString>, at: &str) -> FormCell {
         let warned = self.warned.iter();
         let warned = warned.filter(|warned| warned.at.as_deref() == Some(at));
