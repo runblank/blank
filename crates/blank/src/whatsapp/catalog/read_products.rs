@@ -64,7 +64,12 @@ pub fn read_first<V: 'static>(
     cx: &mut Context<V>,
     then: impl FnOnce(&mut V, Listed<ProductLine>, &mut Context<V>) + 'static,
 ) -> Option<Task<()>> {
-    let asked = ListOf {
+    ask::<call::WhatsAppCatalog, _>(frame, first_products(count), cx, then)
+}
+
+/// Asks for the first products that people see, by their codes.
+pub fn first_products(count: u64) -> ListOf {
+    ListOf {
         find: ListQuery {
             sort: Some(SortBy {
                 column: "code".to_string(),
@@ -75,6 +80,5 @@ pub fn read_first<V: 'static>(
         },
         from: 0,
         count,
-    };
-    ask::<call::WhatsAppCatalog, _>(frame, asked, cx, then)
+    }
 }

@@ -5,10 +5,16 @@ use blank_protocol::{
     call::{self, Method},
     whatsapp::{Counts, DoOf, DoneOr, Part, Standing, WhatsAppNews},
 };
-use blank_whatsapp::{Function, Refusal};
+use blank_whatsapp::{Function, Product, Refusal};
 use gpui::{App, AppContext, Context, Task};
 
-use crate::store::{Store, StoreEvent};
+use crate::{
+    store::{Store, StoreEvent},
+    whatsapp::catalog::read_products::{first_products, is_sold_out, shown},
+};
+
+/// So many products of the catalog are read to have some that aren't sold out.
+const FIRST_PRODUCTS: u64 = 12;
 
 /// What the store holds of WhatsApp.
 #[derive(Default)]
@@ -19,6 +25,9 @@ pub(crate) struct WhatsAppState {
     reading: Option<Task<()>>,
     /// Whether it changed while that ask was under way, so that it has to be asked again.
     stale: bool,
+    /// Some products that can be bought.
+    products: Vec<Product>,
+    reading_products: Option<Task<()>>,
 }
 
 impl WhatsAppState {
@@ -49,6 +58,36 @@ impl Store {
             .unwrap_or_default()
     }
 
+    /// The first products of the catalog that can be bought. They stand in a template on a
+    /// phone until somebody chooses others.
+    pub fn whatsapp_products(&self) -> &[Product] {
+        &self.whatsapp_state.products
+    }
+
+    /// Reads those products, or forgets them when there is no catalog.
+    fn read_whatsapp_products(&mut self, cx: &mut Context<Self>) {
+        let has_catalog = self.whatsapp_counts().products.is_some_and(|many| many > 0);
+        let asked = has_catalog.then(|| first_products(FIRST_PRODUCTS));
+        let asked = asked.and_then(|asked| self.whatsapp_ask::<call::WhatsAppCatalog>(asked, cx));
+        let Some(asked) = asked else {
+            self.whatsapp_state.products.clear();
+            self.whatsapp_state.reading_products = None;
+            return;
+        };
+        self.whatsapp_state.reading_products = Some(cx.spawn(async move |this, cx| {
+            let Ok(read) = asked.await else { return };
+            let left = read.rows.iter().filter(|product| !is_sold_out(product));
+            let products: Vec<Product> = left.map(shown).collect();
+            this.update(cx, |store, cx| {
+                if store.whatsapp_state.products != products {
+                    store.whatsapp_state.products = products;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
     /// Takes that something in WhatsApp changed, and tells the windows which parts to read
     /// again.
     pub(crate) fn whatsapp_changed(&mut self, news: WhatsAppNews, cx: &mut Context<Self>) {
@@ -56,6 +95,9 @@ impl Store {
         let counted = |part: &Part| matches!(part, Part::Standing | Part::Templates | Part::Flows);
         if news.parts.iter().any(counted) {
             self.read_whatsapp(cx);
+        }
+        if news.parts.contains(&Part::Catalog) {
+            self.read_whatsapp_products(cx);
         }
         cx.emit(StoreEvent::WhatsApp(news));
     }
@@ -78,7 +120,12 @@ impl Store {
                 if let Ok(standing) = result
                     && store.whatsapp_state.standing.as_ref() != Some(&standing)
                 {
+                    let before = store.whatsapp_counts().products;
+                    let changed = before != standing.counts.products;
                     store.whatsapp_state.standing = Some(standing);
+                    if changed {
+                        store.read_whatsapp_products(cx);
+                    }
                     cx.notify();
                 }
                 if std::mem::take(&mut store.whatsapp_state.stale) {
