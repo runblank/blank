@@ -189,6 +189,13 @@ impl Table {
         cx.notify();
     }
 
+    /// Shows no rows and says nothing about it until other rows are read.
+    pub fn forget_rows(&mut self, cx: &mut Context<Self>) {
+        self.rows = None;
+        self.marked = None;
+        cx.notify();
+    }
+
     /// Marks a row and brings it into sight, without telling the owner.
     pub fn mark(&mut self, row: Option<usize>, cx: &mut Context<Self>) {
         self.marked = row;
