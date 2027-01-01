@@ -154,6 +154,13 @@ impl Asked {
         wrong
     }
 
+    /// Something that has to be there is still empty.
+    pub fn lacks_something(&self) -> bool {
+        let empty = |words: &str| words.trim().is_empty();
+        let in_items = |item: &Item| empty(&item.quantity) || empty(&item.price);
+        empty(&self.text) || empty(&self.through) || self.items.iter().any(in_items)
+    }
+
     /// The message as the phone shows it, for somebody who asks at the moment `now`.
     pub fn payment(&self, now: i64) -> Payment {
         let filled = self.filled("");

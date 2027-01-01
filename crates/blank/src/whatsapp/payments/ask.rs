@@ -185,6 +185,19 @@ impl AskForPayment {
         }
     }
 
+    fn is_ready(&self) -> bool {
+        let whole = !self.asked.lacks_something();
+        whole && self.mistakes.first().is_none()
+    }
+
+    fn send(&mut self, cx: &mut Context<Self>) {
+        let Some(to) = self.out.to.as_ref().filter(|_| self.is_ready()) else {
+            return;
+        };
+        let asked = self.asked.filled(&to.chat.id);
+        self.send_with::<blank_whatsapp::AskForPayment>(&asked, cx);
+    }
+
     /// Says that nobody can pay yet, once that is known.
     fn not_connected(&self) -> Option<Notice> {
         let none = self.accounts.as_ref().is_some_and(Vec::is_empty);
@@ -235,7 +248,8 @@ impl Render for AskForPayment {
         form.extend(self.form(window, cx));
         let says = Said::from(Content::Payment(Box::new(self.asked.payment(unix_now()))));
         let phone = phone("payment-phone", self.out.business()).says([says]);
-        let send = self.out.send_button(false);
+        let send = self.out.send_button(self.is_ready());
+        let send = send.on_click(cx.listener(|this, _, _, cx| this.send(cx)));
         let title = "Ask for a payment";
         self.out.window(title, WIDTH, form, phone, send, cx)
     }
