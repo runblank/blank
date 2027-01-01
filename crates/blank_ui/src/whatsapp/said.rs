@@ -1,10 +1,11 @@
-use blank_whatsapp::{AskedFor, Content, Header};
-use gpui::AnyElement;
+use blank_whatsapp::{AskedFor, ButtonKind, Content, Header};
+use gpui::{AnyElement, App};
 
 use super::{
     Formatted,
     brush::Brush,
     bubble::{Bubble, button},
+    cards::{card, cards},
     list::{address_sheet, list_sheet},
     place::place_words,
 };
@@ -25,9 +26,9 @@ impl From<Content> for Said {
 
 impl Said {
     /// What stands in the chat for it, from top to bottom.
-    pub(super) fn draw(&self, brush: &Brush) -> Vec<AnyElement> {
+    pub(super) fn draw(&self, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
         match self {
-            Self::Message(content) => message(content, brush),
+            Self::Message(content) => message(content, brush, cx),
         }
     }
 
@@ -48,7 +49,7 @@ impl Said {
 }
 
 /// A message from the business.
-fn message(content: &Content, brush: &Brush) -> Vec<AnyElement> {
+fn message(content: &Content, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
     let zoom = brush.zoom;
     let bubble = Bubble::new(zoom);
     let bubble = match content {
@@ -99,6 +100,26 @@ fn message(content: &Content, brush: &Brush) -> Vec<AnyElement> {
         Content::CallButton { text, label, .. } => bubble
             .text(&Formatted::new(text))
             .button(button(Some(icons::PHONE), label, zoom)),
+        Content::Cards { text, cards: all } => {
+            let all = all.iter().map(|one| {
+                let buttons = if one.answers.is_empty() {
+                    vec![(ButtonKind::Website, one.label.clone())]
+                } else {
+                    let replies = one.answers.iter().cloned();
+                    replies.map(|words| (ButtonKind::Reply, words)).collect()
+                };
+                card(
+                    brush,
+                    one.file.as_ref(),
+                    &or_blank(&one.text),
+                    buttons.into_iter(),
+                )
+            });
+            return vec![
+                bubble.text(&Formatted::new(text)).draw(),
+                cards(brush, all.collect(), cx),
+            ];
+        }
         Content::AskFor { text, what } => {
             let bubble = bubble.text(&Formatted::new(text));
             match what {
@@ -127,6 +148,11 @@ fn under(bubble: Bubble, text: &str) -> Bubble {
     } else {
         bubble.text(&Formatted::new(text).with_links())
     }
+}
+
+/// The words, or an empty line in their place.
+fn or_blank(words: &str) -> String {
+    if words.is_empty() { "\u{a0}" } else { words }.to_owned()
 }
 
 /// What stands at the top of a message.

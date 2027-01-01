@@ -72,7 +72,7 @@ impl Phone {
     }
 
     /// The phone at one size.
-    fn frame(self, mut brush: Brush, shade: Hsla, cx: &App) -> Stateful<Div> {
+    fn frame(self, mut brush: Brush, shade: Hsla, cx: &mut App) -> Stateful<Div> {
         let zoom = brush.zoom;
         let sheet = brush.touched.read(cx).opened().and_then(|(message, _)| {
             brush.message = message;
@@ -112,7 +112,7 @@ impl Phone {
                     .flex_col()
                     .child(status_bar(zoom))
                     .child(self.head(zoom))
-                    .child(self.chat(brush))
+                    .child(self.chat(brush, cx))
                     .children(sheet),
             )
             .child(
@@ -154,12 +154,12 @@ impl Phone {
     }
 
     /// The chat on its wallpaper, with the box for writing over its lower end.
-    fn chat(&self, mut brush: Brush) -> Div {
+    fn chat(&self, mut brush: Brush, cx: &mut App) -> Div {
         let zoom = brush.zoom;
         let mut said = Vec::new();
         for (message, one) in self.said.iter().enumerate() {
             brush.message = message;
-            said.extend(one.draw(&brush));
+            said.extend(one.draw(&brush, cx));
         }
         div()
             .relative()

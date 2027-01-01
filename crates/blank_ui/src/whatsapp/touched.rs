@@ -1,4 +1,6 @@
-use gpui::Context;
+use std::collections::HashMap;
+
+use gpui::{Context, ScrollHandle};
 
 use super::Said;
 
@@ -9,6 +11,8 @@ pub(super) struct Touched {
     said: Vec<Said>,
     /// The message whose sheet is open, and which button or card of it.
     open: Option<(usize, usize)>,
+    /// How far the cards of a message are pushed aside.
+    cards: HashMap<usize, ScrollHandle>,
 }
 
 impl Touched {
@@ -32,5 +36,9 @@ impl Touched {
     pub(super) fn close(&mut self, cx: &mut Context<Self>) {
         self.open = None;
         cx.notify();
+    }
+
+    pub(super) fn cards(&mut self, message: usize) -> ScrollHandle {
+        self.cards.entry(message).or_default().clone()
     }
 }

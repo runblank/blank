@@ -5,6 +5,9 @@ use super::{Formatted, Zoom, colors, phone::icon};
 /// The width of a message with a picture or with buttons.
 const WIDE: f32 = 232.0;
 
+/// The width of one card among others to slide through.
+pub(super) const CARD: f32 = 202.0;
+
 /// The weight of bold words in a message.
 const BOLD: FontWeight = FontWeight(650.0);
 
@@ -18,6 +21,10 @@ const TAIL: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height
 pub(super) struct Bubble {
     zoom: Zoom,
     wide: bool,
+    /// One card among others: narrower, and without a time and a corner that points.
+    card: bool,
+    /// Without the time under its words.
+    timeless: bool,
     /// The last part is a title, so the words stand close under it.
     titled: bool,
     parts: Vec<AnyElement>,
@@ -29,6 +36,8 @@ impl Bubble {
         Self {
             zoom,
             wide: false,
+            card: false,
+            timeless: false,
             titled: false,
             parts: Vec::new(),
             buttons: Vec::new(),
@@ -38,6 +47,13 @@ impl Bubble {
     /// As wide as a message with a picture, however short its words are.
     pub(super) fn wide(mut self) -> Self {
         self.wide = true;
+        self
+    }
+
+    /// One card among others to slide through.
+    pub(super) fn card(mut self) -> Self {
+        self.card = true;
+        self.timeless = true;
         self
     }
 
@@ -109,13 +125,13 @@ impl Bubble {
             .flex_none()
             .flex()
             .flex_col()
-            .ml(zoom.px(6.0))
-            .map(|bubble| {
-                if self.wide {
-                    bubble.w(zoom.px(WIDE))
-                } else {
-                    bubble.min_w(zoom.px(120.0)).max_w(zoom.px(WIDE))
-                }
+            .map(|bubble| match (self.card, self.wide) {
+                (true, _) => bubble.w(zoom.px(CARD)),
+                (false, true) => bubble.ml(zoom.px(6.0)).w(zoom.px(WIDE)),
+                (false, false) => bubble
+                    .ml(zoom.px(6.0))
+                    .min_w(zoom.px(120.0))
+                    .max_w(zoom.px(WIDE)),
             })
             .rounded_tr(zoom.px(9.0))
             .rounded_b(zoom.px(9.0))
@@ -125,18 +141,20 @@ impl Bubble {
             ])
             .text_size(zoom.px(13.5))
             .line_height(zoom.px(18.5))
-            .child(
-                svg()
-                    .data(TAIL)
-                    .absolute()
-                    .top_0()
-                    .left(zoom.px(-7.0))
-                    .w(zoom.px(8.0))
-                    .h(zoom.px(10.0))
-                    .text_color(colors::paper()),
-            )
+            .when(!self.card, |bubble| {
+                bubble.child(
+                    svg()
+                        .data(TAIL)
+                        .absolute()
+                        .top_0()
+                        .left(zoom.px(-7.0))
+                        .w(zoom.px(8.0))
+                        .h(zoom.px(10.0))
+                        .text_color(colors::paper()),
+                )
+            })
             .children(self.parts)
-            .child(time(zoom))
+            .when(!self.timeless, |bubble| bubble.child(time(zoom)))
             .children(self.buttons)
             .into_any_element()
     }

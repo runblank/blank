@@ -5,6 +5,7 @@
 
 mod brush;
 mod bubble;
+mod cards;
 mod colors;
 mod formatted;
 mod list;
