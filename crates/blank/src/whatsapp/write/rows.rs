@@ -20,6 +20,28 @@ use super::{
 };
 use crate::whatsapp::parts::FormCell;
 
+/// The quiet button that adds one more, as it looks.
+pub fn more_button(at: &str, words: &'static str, full: bool, cx: &App) -> Stateful<Div> {
+    let colors = cx.theme().colors;
+    let ink = if full { colors.off } else { colors.soft };
+    div()
+        .id(format!("add-{at}"))
+        .flex()
+        .items_center()
+        .gap(px(7.0))
+        .h(px(CONTROL_HEIGHT))
+        .px(px(13.0))
+        .rounded(px(CORNER_CONTROL))
+        .text_button()
+        .text_color(ink)
+        .child(svg().data(icons::PLUS).size(px(14.0)).text_color(ink))
+        .child(words)
+        .when(!full, |this| {
+            this.cursor_pointer()
+                .hover(move |style| style.bg(colors.fill))
+        })
+}
+
 impl SayDialog {
     /// Adds one more of something, and holds its first field.
     pub(super) fn add(&mut self, at: &str, cx: &mut Context<Self>) {
@@ -43,38 +65,10 @@ impl SayDialog {
 
     /// The quiet button that adds one more. It starts where the fields above it start.
     fn more(&self, at: String, words: &'static str, full: bool, cx: &mut Context<Self>) -> Div {
-        let button = self.more_button(&at, words, full, cx).when(!full, |this| {
+        let button = more_button(&at, words, full, cx).when(!full, |this| {
             this.on_click(cx.listener(move |this, _, _, cx| this.add(&at, cx)))
         });
         div().flex().ml(px(-8.0)).child(button)
-    }
-
-    /// That button as it looks.
-    pub(super) fn more_button(
-        &self,
-        at: &str,
-        words: &'static str,
-        full: bool,
-        cx: &App,
-    ) -> Stateful<Div> {
-        let colors = cx.theme().colors;
-        let ink = if full { colors.off } else { colors.soft };
-        div()
-            .id(format!("add-{at}"))
-            .flex()
-            .items_center()
-            .gap(px(7.0))
-            .h(px(CONTROL_HEIGHT))
-            .px(px(13.0))
-            .rounded(px(CORNER_CONTROL))
-            .text_button()
-            .text_color(ink)
-            .child(svg().data(icons::PLUS).size(px(14.0)).text_color(ink))
-            .child(words)
-            .when(!full, |this| {
-                this.cursor_pointer()
-                    .hover(move |style| style.bg(colors.fill))
-            })
     }
 
     /// The cross beside something that can be taken away.

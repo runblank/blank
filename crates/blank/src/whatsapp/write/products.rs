@@ -15,7 +15,7 @@ use gpui::{
     Window, div, prelude::*, px, svg,
 };
 
-use super::{fields::counted, say::SayDialog};
+use super::{fields::counted, rows::more_button, say::SayDialog};
 use crate::whatsapp::{
     Frame, Show,
     catalog::{
@@ -313,7 +313,7 @@ impl SayDialog {
             .map(|(place, product)| self.product_row(format!("{at}.{place}"), product, cx))
             .collect();
         let name = at.to_string();
-        let more = self.more_button(at, words, full, cx).when(!full, |this| {
+        let more = more_button(at, words, full, cx).when(!full, |this| {
             this.on_click(cx.listener(move |this, click, window, cx| {
                 this.choose_products(&name, CONTROL_HEIGHT, click, window, cx);
             }))
