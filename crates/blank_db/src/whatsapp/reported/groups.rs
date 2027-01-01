@@ -211,6 +211,9 @@ fn hear(group: &mut WhatsAppGroup, report: &WhatsAppGroupReport) -> Option<&'sta
             // Also when it stands open: that it was closed may be told later.
             stand(group, "open", at);
         }
+        WhatsAppGroupSaid::Everybody(_) => {
+            group.people_read_at = group.people_read_at.or(Some(at));
+        }
         _ => {}
     }
     None

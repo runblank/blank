@@ -13,7 +13,7 @@ kept! {
     "whatsapp.groups",
     "id = {}",
     "id name about number state link =people =@can_write_until meta_id !state_at why approves photo \
-     request new_photo @changed_at",
+     request new_photo @changed_at @people_read_at",
     /// One group. Moments are seconds since 1970 (UTC).
     #[derive(Debug)]
     pub struct WhatsAppGroup {
@@ -41,6 +41,8 @@ kept! {
         pub new_photo: Option<String>,
         /// When Meta last changed its name, its photo or what it is for.
         pub changed_at: Option<i64>,
+        /// Since when Blank knows who is in it. Until then, they are to be read at Meta.
+        pub people_read_at: Option<i64>,
     }
 }
 

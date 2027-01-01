@@ -1,5 +1,6 @@
 //! Bringing Blank's groups in step with Meta: those it doesn't know are taken in, and about the
-//! ones that still wait for something Meta is asked how they stand.
+//! ones that still wait for something, or whose people were never read, Meta is asked how they
+//! stand.
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -92,8 +93,9 @@ async fn read(shared: &Arc<Shared>, number: &WhatsAppNumber) -> anyhow::Result<(
     for row in &here {
         match &row.meta_id {
             Some(id) if at_meta.contains(id.as_str()) => {
-                if waiting.iter().any(|waits| waits.id == row.id) {
-                    note(look.waits(id, row).await);
+                let waits = waiting.iter().any(|waits| waits.id == row.id);
+                if waits || row.people_read_at.is_none() {
+                    note(look.again(id, row).await);
                 }
             }
             _ => note(look.missing(row).await),
@@ -179,8 +181,9 @@ impl Look<'_> {
         self.everybody(id, &found).await
     }
 
-    /// A group for which Meta hasn't told yet how something went.
-    async fn waits(&self, id: &str, row: &WhatsAppGroup) -> anyhow::Result<()> {
+    /// A group for which Meta hasn't told yet how something went, or whose people were never
+    /// read.
+    async fn again(&self, id: &str, row: &WhatsAppGroup) -> anyhow::Result<()> {
         let request = row.request.clone();
         if row.state == "deleting" {
             if row.state_at < self.at - LATE {
