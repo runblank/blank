@@ -5,7 +5,10 @@ use std::rc::Rc;
 use gpui::{App, prelude::*};
 
 use super::frame::AnyPlace;
-use super::{Frame, Place, chats, empty::NoPlace, template_form, templates, write};
+use super::{
+    Frame, Place, campaign_form, campaigns, chats, empty::NoPlace, template_form, template_kinds,
+    templates, write,
+};
 
 /// Makes the view of a place.
 pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPlace> {
@@ -39,6 +42,26 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
         Place::UseReady { name } => {
             Rc::new(cx.new(|cx| template_form::use_ready::UseReady::new(name.clone(), frame, cx)))
         }
+        Place::TemplateGroups => {
+            Rc::new(cx.new(|cx| template_kinds::groups::TemplateGroups::new(frame, cx)))
+        }
+        Place::TemplateGroup { name } => {
+            Rc::new(cx.new(|cx| template_kinds::group::TemplateGroup::new(name.clone(), frame, cx)))
+        }
+        Place::TemplateGroupForm { group } => Rc::new(cx.new(|cx| {
+            template_kinds::group_form::TemplateGroupForm::new(group.clone(), frame, cx)
+        })),
+        Place::CompareTemplates { first, second } => Rc::new(cx.new(|cx| {
+            template_kinds::compare::CompareTemplates::new(first.clone(), second.clone(), frame, cx)
+        })),
+        Place::Campaigns => Rc::new(cx.new(|cx| campaigns::CampaignsView::new(frame, cx))),
+        Place::Campaign { campaign } => {
+            Rc::new(cx.new(|cx| campaigns::panel::CampaignPanel::new(campaign.clone(), frame, cx)))
+        }
+        Place::CampaignForm { start } => {
+            Rc::new(cx.new(|cx| campaign_form::CampaignForm::new(start.clone(), frame, cx)))
+        }
+        Place::Audience => Rc::new(cx.new(|cx| campaign_form::audience::Audience::new(frame, cx))),
         _ => Rc::new(cx.new(|_| NoPlace)),
     }
 }

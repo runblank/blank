@@ -1,5 +1,7 @@
 //! WhatsApp: the chats, templates, campaigns and everything else a business does there.
 
+pub mod campaign_form;
+pub mod campaigns;
 pub mod chats;
 mod draw;
 mod empty;
@@ -10,6 +12,7 @@ mod open;
 pub mod parts;
 mod place;
 pub mod template_form;
+pub mod template_kinds;
 pub mod templates;
 mod view;
 pub mod write;
