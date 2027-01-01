@@ -103,6 +103,7 @@ pub struct LongTextInput {
     content: SharedString,
     placeholder: SharedString,
     max_lines: usize,
+    line_height: f32,
     /// The least height of a field without a box of its own. `None` draws the box.
     unboxed: Option<Pixels>,
     disabled: bool,
@@ -152,6 +153,7 @@ impl LongTextInput {
             content: "".into(),
             placeholder: "".into(),
             max_lines: DEFAULT_MAX_LINES,
+            line_height: LINE_HEIGHT,
             unboxed: None,
             disabled: false,
             submit_on_enter: false,
@@ -195,6 +197,12 @@ impl LongTextInput {
     /// Builder: the most lines the box grows to. It is 6 by default.
     pub fn with_max_lines(mut self, max_lines: usize) -> Self {
         self.max_lines = max_lines.max(1);
+        self
+    }
+
+    /// Builder: how high one line is. It is 20 px by default.
+    pub fn with_line_height(mut self, line_height: f32) -> Self {
+        self.line_height = line_height;
         self
     }
 
@@ -1020,7 +1028,7 @@ impl LongTextInput {
     /// The lines the box shows at its current height.
     fn visible_lines(&self) -> isize {
         self.last_bounds
-            .map(|bounds| ((bounds.size.height / px(LINE_HEIGHT)).round() as isize).max(1))
+            .map(|bounds| ((bounds.size.height / px(self.line_height)).round() as isize).max(1))
             .unwrap_or(self.max_lines as isize)
             .max(1)
     }
@@ -1035,7 +1043,7 @@ impl LongTextInput {
         let Some(bounds) = self.last_bounds else {
             return px(0.0);
         };
-        let total_height = px(rows as f32 * LINE_HEIGHT);
+        let total_height = px(rows as f32 * self.line_height);
         (total_height - bounds.size.height).max(px(0.0))
     }
 
@@ -1098,7 +1106,7 @@ impl LongTextInput {
     /// Scrolls the text with the wheel or trackpad, with or without the keyboard. A turn
     /// the field cannot use goes on to what is behind it.
     fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let delta = event.delta.pixel_delta(px(LINE_HEIGHT)).y;
+        let delta = event.delta.pixel_delta(px(self.line_height)).y;
         if delta == px(0.0) {
             return;
         }
@@ -1157,7 +1165,7 @@ impl LongTextInput {
         let text = self.display_text();
         let x = position.x - bounds.left();
         let y = position.y - bounds.top() + self.scroll_offset;
-        offset_for_point(lines, text.as_ref(), x, y)
+        offset_for_point(lines, text.as_ref(), x, y, self.line_height)
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
@@ -1381,15 +1389,16 @@ impl EntityInputHandler for LongTextInput {
         if self.content.is_empty() {
             return Some(Bounds::new(
                 point(bounds.left(), bounds.top()),
-                size(px(1.0), px(LINE_HEIGHT)),
+                size(px(1.0), px(self.line_height)),
             ));
         }
         let lines = self.current_lines()?;
         let text = self.display_text();
         let start = caret_place(lines, text.as_ref(), range.start, WrapSide::Later)?;
         let end = caret_place(lines, text.as_ref(), range.end, WrapSide::Earlier)?;
-        let top = bounds.top() + px(start.row as f32 * LINE_HEIGHT) - self.scroll_offset;
-        let bottom = bounds.top() + px((end.row as f32 + 1.0) * LINE_HEIGHT) - self.scroll_offset;
+        let top = bounds.top() + px(start.row as f32 * self.line_height) - self.scroll_offset;
+        let bottom =
+            bounds.top() + px((end.row as f32 + 1.0) * self.line_height) - self.scroll_offset;
         let left = bounds.left() + start.x;
         let right = if end.row == start.row {
             bounds.left() + end.x
@@ -1472,6 +1481,7 @@ impl Element for LongTextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let line_height = self.input.read(cx).line_height;
         let (
             content,
             selected_range,
@@ -1582,7 +1592,7 @@ impl Element for LongTextElement {
             .iter()
             .map(|line| line.wrap_boundaries().len() + 1)
             .sum();
-        let total_height = px(total_rows as f32 * LINE_HEIGHT);
+        let total_height = px(total_rows as f32 * line_height);
         let max_scroll = (total_height - bounds.size.height).max(px(0.0));
 
         let mut scroll_offset = old_scroll;
@@ -1590,8 +1600,8 @@ impl Element for LongTextElement {
             && !content.is_empty()
             && let Some(place) = caret_place(&lines, shaped_text.as_ref(), cursor_offset, wrap_side)
         {
-            let top = px(place.row as f32 * LINE_HEIGHT);
-            let bottom = top + px(LINE_HEIGHT);
+            let top = px(place.row as f32 * line_height);
+            let bottom = top + px(line_height);
             if top < scroll_offset {
                 scroll_offset = top;
             } else if bottom > scroll_offset + bounds.size.height {
@@ -1625,12 +1635,12 @@ impl Element for LongTextElement {
                             let x1 = x_in_row(line, *row_start, lo - para_start);
                             let x2 = x_in_row(line, *row_start, hi - para_start);
                             let top = bounds.top()
-                                + px((base_row + local_row) as f32 * LINE_HEIGHT)
+                                + px((base_row + local_row) as f32 * line_height)
                                 - scroll_offset;
                             selection.push(fill(
                                 Bounds::from_corners(
                                     point(bounds.left() + x1, top),
-                                    point(bounds.left() + x2, top + px(LINE_HEIGHT)),
+                                    point(bounds.left() + x2, top + px(line_height)),
                                 ),
                                 colors.pick,
                             ));
@@ -1648,18 +1658,18 @@ impl Element for LongTextElement {
             cursor = Some(fill(
                 Bounds::new(
                     point(bounds.left(), bounds.top() + px(1.0)),
-                    size(px(1.0), px(LINE_HEIGHT - 2.0)),
+                    size(px(1.0), px(line_height - 2.0)),
                 ),
                 colors.ink,
             ));
         } else if selected_range.is_empty()
             && let Some(place) = caret_place(&lines, shaped_text.as_ref(), cursor_offset, wrap_side)
         {
-            let top = bounds.top() + px(place.row as f32 * LINE_HEIGHT) - scroll_offset;
+            let top = bounds.top() + px(place.row as f32 * line_height) - scroll_offset;
             cursor = Some(fill(
                 Bounds::new(
                     point(bounds.left() + place.x, top + px(1.0)),
-                    size(px(1.0), px(LINE_HEIGHT - 2.0)),
+                    size(px(1.0), px(line_height - 2.0)),
                 ),
                 colors.ink,
             ));
@@ -1685,6 +1695,7 @@ impl Element for LongTextElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let line_height = self.input.read(cx).line_height;
         let (focus_handle, caret_on, read_only) = {
             let input = self.input.read(cx);
             (input.focus_handle.clone(), input.caret_on, input.read_only)
@@ -1713,14 +1724,14 @@ impl Element for LongTextElement {
             for line in &lines {
                 line.paint(
                     point(bounds.left(), y),
-                    px(LINE_HEIGHT),
+                    px(line_height),
                     TextAlign::Left,
                     None,
                     window,
                     cx,
                 )
                 .unwrap();
-                y += px((line.wrap_boundaries().len() + 1) as f32 * LINE_HEIGHT);
+                y += px((line.wrap_boundaries().len() + 1) as f32 * line_height);
             }
             if let Some(cursor) = cursor {
                 window.paint_quad(cursor);
@@ -1739,6 +1750,7 @@ impl Render for LongTextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window) && !self.disabled;
         let max_lines = self.max_lines.max(1);
+        let line_height = self.line_height;
         let sizer_text = self.sizer_text();
         let entity = cx.entity_id();
 
@@ -1813,8 +1825,8 @@ impl Render for LongTextInput {
                     div()
                         .w_full()
                         .min_w_0()
-                        .max_h(px(max_lines as f32 * LINE_HEIGHT))
-                        .line_height(px(LINE_HEIGHT))
+                        .max_h(px(max_lines as f32 * line_height))
+                        .line_height(px(line_height))
                         .overflow_hidden()
                         .opacity(0.0)
                         .child(sizer_text),
@@ -1975,18 +1987,24 @@ fn x_in_row(line: &WrappedLine, row_start: usize, local_index: usize) -> Pixels 
     (line.unwrapped_layout.x_for_index(local_index) - base_x).max(px(0.0))
 }
 
-fn offset_for_point(lines: &[WrappedLine], text: &str, x: Pixels, y: Pixels) -> (usize, WrapSide) {
+fn offset_for_point(
+    lines: &[WrappedLine],
+    text: &str,
+    x: Pixels,
+    y: Pixels,
+    line_height: f32,
+) -> (usize, WrapSide) {
     let total = total_rows(lines, text);
     if total == 0 {
         return (0, WrapSide::Earlier);
     }
-    let row = ((y / px(LINE_HEIGHT)) as isize).clamp(0, total as isize - 1) as usize;
+    let row = ((y / px(line_height)) as isize).clamp(0, total as isize - 1) as usize;
     let Some(place) = locate_row(lines, text, row) else {
         return (0, WrapSide::Earlier);
     };
     let line = &lines[place.para];
-    let local_pos = point(x.max(px(0.0)), px(place.local_row as f32 * LINE_HEIGHT));
-    let local = match line.index_for_position(local_pos, px(LINE_HEIGHT)) {
+    let local_pos = point(x.max(px(0.0)), px(place.local_row as f32 * line_height));
+    let local = match line.index_for_position(local_pos, px(line_height)) {
         Ok(index) | Err(index) => index,
     };
     let local = local.clamp(place.row_start, place.row_end);
