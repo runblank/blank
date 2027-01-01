@@ -189,6 +189,24 @@ pub fn is_phone(phone: &str) -> bool {
             .all(|letter| letter.is_ascii_digit() || letter == '-' || letter.is_whitespace())
 }
 
+/// The area codes behind +1 that aren't in the United States: Canada, and then the islands.
+const NOT_IN_THE_US: [u16; 79] = [
+    204, 226, 236, 249, 250, 257, 263, 289, 306, 343, 354, 365, 367, 368, 382, 387, 403, 416, 418,
+    428, 431, 437, 438, 450, 460, 468, 474, 506, 514, 519, 548, 579, 581, 584, 587, 604, 613, 639,
+    647, 672, 683, 705, 709, 742, 753, 778, 780, 782, 807, 819, 825, 867, 873, 879, 902, 905, 942,
+    242, 246, 264, 268, 284, 345, 441, 473, 649, 658, 664, 721, 758, 767, 784, 809, 829, 849, 868,
+    869, 876, 600,
+];
+
+/// Whether a phone number with its country code is one of the United States. Meta delivers no
+/// offers to them.
+pub fn is_us_phone(phone: &str) -> bool {
+    let digits = crate::digits(phone);
+    let area = digits.strip_prefix('1').filter(|rest| rest.len() == 10);
+    let area = area.and_then(|rest| rest[..3].parse::<u16>().ok());
+    area.is_some_and(|area| !NOT_IN_THE_US.contains(&area))
+}
+
 /// Whether it looks like an email address.
 pub fn is_email(address: &str) -> bool {
     let address = address.trim();

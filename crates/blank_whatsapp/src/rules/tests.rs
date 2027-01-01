@@ -358,3 +358,14 @@ fn accounts_and_details() {
     assert!(wrong.contains(&"legal_name: Use at least 2 characters.".to_string()));
     assert!(wrong.contains(&"care.phone: Enter the mobile number.".to_string()));
 }
+
+#[test]
+fn us_numbers() {
+    for phone in ["+1 415 555 0100", "+12125550100"] {
+        assert!(address::is_us_phone(phone), "{phone}");
+    }
+    // Toronto, Jamaica and India.
+    for phone in ["+1 416 555 0100", "+18765550100", "+91 90000 12345"] {
+        assert!(!address::is_us_phone(phone), "{phone}");
+    }
+}
