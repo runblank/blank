@@ -1,5 +1,7 @@
 //! One template beside the list: how it stands, and how it looks on a phone.
 
+mod stands;
+
 use std::rc::Rc;
 
 use blank_protocol::{
@@ -160,6 +162,7 @@ impl Render for TemplatePanel {
         if let Some(kind) = special_kind(template) {
             panel = panel.more(kind);
         }
+        panel = self.stands(found, panel, cx);
         panel.child(
             div()
                 .flex()
