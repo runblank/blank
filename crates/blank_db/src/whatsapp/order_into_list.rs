@@ -208,8 +208,9 @@ fn money<'a>(columns: &'a [HandColumn], formats: &Value, sign: &str) -> Option<&
     of(FieldKind::Money)(&|_| true).or_else(|| of(FieldKind::Number)(&with_sign))
 }
 
-/// The number after the highest one in a column that numbers its rows, such as invoices.
-/// Nothing when it holds something else.
+/// The number after the highest one in a column that numbers its rows, such as invoices. What
+/// doesn't end in digits is passed over. Nothing when the column holds something else: one where
+/// each value is there only once numbers its rows, and any other when most of it ends in digits.
 async fn next_number(
     conn: &mut PgConnection,
     table: &str,
@@ -222,18 +223,20 @@ async fn next_number(
         _ => format!("t.{}::text", quote_identifier(name)),
     };
     let sql = format!(
-        "SELECT coalesce(bool_and(x.written ~ '\\d$'), true), \
-                (array_agg(x.written \
-                     ORDER BY substring(x.written FROM '\\d{{1,18}}$')::numeric DESC NULLS LAST))[1] \
-           FROM (SELECT {written} AS written FROM org.{table} t) x \
+        "SELECT count(*) AS filled, count(x.digits) AS numbers, \
+                (array_agg(x.written ORDER BY x.digits DESC NULLS LAST))[1] \
+           FROM (SELECT w.written, substring(w.written FROM '\\d{{1,18}}$')::numeric AS digits \
+                   FROM (SELECT {written} AS written FROM org.{table} t) w) x \
           WHERE x.written <> ''"
     );
-    let (numbers, highest): (bool, Option<String>) = sqlx::query_as(AssertSqlSafe(sql))
+    let (filled, numbers, highest): (i64, i64, Option<String>) = sqlx::query_as(AssertSqlSafe(sql))
         .fetch_one(conn)
         .await
         .context("look for the highest number in a list")?;
     Ok(match highest {
-        Some(highest) => numbers.then(|| after(&highest)).flatten(),
+        Some(highest) => (once || numbers * 2 > filled)
+            .then(|| after(&highest))
+            .flatten(),
         None => {
             let counts = once && column.spec.required && !column.holds_name();
             counts.then(|| "1".to_string())
