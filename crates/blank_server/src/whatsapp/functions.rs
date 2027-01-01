@@ -115,6 +115,7 @@ functions! {
     blank_whatsapp::RemoveFlow => super::flows::remove::remove_flow,
     blank_whatsapp::RemoveLink => super::links::remove_link,
     blank_whatsapp::SaveAdGreeting => super::links::save_ad_greeting,
+    blank_whatsapp::SaveCampaign => super::campaigns::save_campaign,
     blank_whatsapp::SaveFlow => super::flows::save::save_flow,
     blank_whatsapp::SaveLink => super::links::save_link,
     blank_whatsapp::SaveNumber => super::save_number::save_number,

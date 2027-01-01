@@ -79,15 +79,25 @@ fn file_at(path: &str) -> FileRef {
 /// A cost, which is kept in ten-thousandths of its currency, in the currency's own smallest
 /// unit.
 pub(super) fn cost(ten_thousandths: i64, currency: &str) -> Money {
-    let smallest_in_one = match currency {
+    let smallest = smallest_unit(currency);
+    Money {
+        amount: (ten_thousandths + smallest / 2).div_euclid(smallest),
+        currency: currency.to_string(),
+    }
+}
+
+/// The same the other way round, as a table keeps it.
+pub(super) fn ten_thousandths(cost: &Money) -> i64 {
+    cost.amount.saturating_mul(smallest_unit(&cost.currency))
+}
+
+/// The smallest unit of a currency, in ten-thousandths of the whole one.
+fn smallest_unit(currency: &str) -> i64 {
+    match currency {
         "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
         | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 10_000,
         "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 10,
         _ => 100,
-    };
-    Money {
-        amount: (ten_thousandths + smallest_in_one / 2).div_euclid(smallest_in_one),
-        currency: currency.to_string(),
     }
 }
 

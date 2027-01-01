@@ -50,6 +50,14 @@ impl Reach {
     pub(super) fn last_day(&self, at: i64) -> i64 {
         at + 86_400 * self.days.len().saturating_sub(1) as i64
     }
+
+    /// How many get it on each day, also when it's all on the first.
+    pub(super) fn each_day(&self) -> Vec<u64> {
+        match self.days.is_empty() {
+            true => vec![self.found.people],
+            false => self.days.clone(),
+        }
+    }
 }
 
 impl Asked {
