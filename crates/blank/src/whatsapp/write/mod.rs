@@ -6,6 +6,7 @@ pub mod drafts;
 pub mod fields;
 pub mod files;
 pub mod people;
+pub mod recording;
 pub mod rows;
 pub mod say;
 pub mod send;
