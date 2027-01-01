@@ -20,9 +20,10 @@ mod row;
 mod said;
 mod voice;
 
-use gpui::{Context, Empty, IntoElement, Render, Window};
+use blank_ui::icons;
+use gpui::{AnyElement, Context, Empty, IntoElement, Render, Window};
 
-use crate::whatsapp::{Frame, PlaceView};
+use crate::whatsapp::{Frame, Place, PlaceView};
 
 pub use bubble::{Bubble, Tick};
 pub use chat_view::{Bottom, ChatEvent, ChatView};
@@ -38,15 +39,27 @@ pub use row::{ChatRow, LastLine, ROW_HEIGHT};
 pub use said::{Around, OnPressed, Pressed, Quoted, said};
 
 /// All chats and the open one.
-pub struct ChatsView;
+pub struct ChatsView {
+    frame: Frame,
+}
 
 impl ChatsView {
-    pub fn new(_chat: Option<String>, _frame: Frame, _cx: &mut Context<Self>) -> Self {
-        Self
+    pub fn new(_chat: Option<String>, frame: Frame, _cx: &mut Context<Self>) -> Self {
+        Self { frame }
     }
 }
 
-impl PlaceView for ChatsView {}
+impl PlaceView for ChatsView {
+    fn buttons(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            self.frame
+                .opens("new-chat", "New chat", Place::NewChat)
+                .plain()
+                .icon(icons::PLUS)
+                .into_any_element(),
+        ]
+    }
+}
 
 impl Render for ChatsView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {

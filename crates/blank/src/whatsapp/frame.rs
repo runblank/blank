@@ -1,6 +1,7 @@
 //! What a place of WhatsApp tells the frame around it, and what the frame does for a place.
 
 use blank_protocol::whatsapp::WhatsAppNews;
+use blank_ui::Button;
 use gpui::{
     AnyElement, AnyView, App, Context, Entity, FocusHandle, Render, SharedString, WeakEntity,
     Window,
@@ -119,6 +120,12 @@ impl Frame {
     /// stands beside its tab or page, and a dialog lies over the window.
     pub fn open(&self, place: Place, cx: &mut App) {
         self.after(cx, |view, cx| view.open(place, cx));
+    }
+
+    /// A button that opens a place.
+    pub fn opens(&self, id: &'static str, label: &'static str, place: Place) -> Button {
+        let frame = self.clone();
+        Button::new(id, label).on_click(move |_, _, cx| frame.open(place.clone(), cx))
     }
 
     /// Opens a dialog whose view the caller made, so that the caller hears what it says.
