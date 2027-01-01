@@ -61,13 +61,18 @@ async fn read(shared: &Shared, number: &WhatsAppNumber) -> anyhow::Result<()> {
     // What follows the question mark is new each time.
     let from = (found.photo.as_deref()).map(|photo| photo.split('?').next().unwrap_or(photo));
     let had = number.profile.get(PHOTO_FROM).and_then(Value::as_str);
-    let mut photo = known(number).photo;
+    let (mut photo, mut from) = (known(number).photo, from);
     if from.is_none() {
         photo = None;
     } else if let Some(address) = found.photo.as_deref().filter(|_| from != had) {
         let bytes = shared.whatsapp.meta.fetch(address, MOST_PHOTO_BYTES).await;
         if let Some(bytes) = bytes {
             photo = Some(keep_photo(folder, "photo", &bytes)?);
+        } else {
+            // The one from before stays, and is still not the one Meta has.
+            from = had;
+            let why = anyhow::anyhow!("Meta did not give it");
+            shared.whatsapp.missed("a photo was not read", &why);
         }
     }
     let from = photo.is_some().then(|| from.map(str::to_string)).flatten();
