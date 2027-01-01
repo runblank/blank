@@ -2,6 +2,7 @@
 
 mod bubble;
 mod lines;
+pub mod long_list;
 mod row;
 
 pub use bubble::{Bubble, Tick};
