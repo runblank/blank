@@ -6233,6 +6233,7 @@ impl Render for BlankWindow {
             && !mail_open
             && (!settings_open || self.whatsapp.is_open() || self.whatsapp_in_settings(cx));
         let whatsapp_open = self.whatsapp.is_open();
+        let keeps_bar = self.whatsapp_keeps_bar(cx);
         let whatsapp_view = self.whatsapp.draw();
         let call_row = self.call_row(bar_showing, cx);
 
@@ -6544,27 +6545,31 @@ impl Render for BlankWindow {
             .children(call_row)
             .when(bar_showing, |this| {
                 let drawn = self.bar_bounds.clone();
-                this.child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .flex_none()
-                        .w_full()
-                        .child(self.bar.clone())
-                        .child(
-                            canvas(
-                                move |bounds, _, _| {
-                                    *drawn.borrow_mut() = Some(bounds);
-                                },
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full(),
-                        ),
-                )
+                let bar = div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .w_full()
+                    .child(self.bar.clone())
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                *drawn.borrow_mut() = Some(bounds);
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    );
+                // A dialog that sends the person to the bar lies under it.
+                if keeps_bar {
+                    this.child(deferred(bar).with_priority(2))
+                } else {
+                    this.child(bar)
+                }
             });
         let above_bar = match *self.bar_bounds.borrow() {
             Some(bounds) if bar_showing => bounds.size.height,
@@ -6578,6 +6583,9 @@ impl Render for BlankWindow {
                     .bottom(above_bar + self.call_height() + px(12.0))
                     .child(self.mail_write.clone()),
             );
+        }
+        if let Some(dialog) = self.whatsapp_dialog(cx) {
+            root = root.child(dialog);
         }
         if !self.preview
             && let Some(tour) = self.tour.clone()

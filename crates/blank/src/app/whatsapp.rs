@@ -6,7 +6,8 @@ use std::{cell::Cell, rc::Rc};
 use blank_theme::ActiveTheme;
 use blank_ui::motion::{Leave, OPEN, Side};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Pixels, Subscription, canvas, div, prelude::*, px,
+    AnyElement, AnyView, App, Context, Div, Entity, Pixels, Subscription, canvas, div, prelude::*,
+    px,
 };
 
 use super::BlankWindow;
@@ -211,7 +212,9 @@ impl BlankWindow {
     pub(super) fn bar_is_covered(&self, cx: &App) -> bool {
         let settings =
             self.settings.is_open() && !self.whatsapp.is_open() && !self.whatsapp_in_settings(cx);
-        settings || self.mail.is_open()
+        let whatsapp = self.whatsapp.view.read(cx);
+        let dialog = whatsapp.dialog().is_some() && !whatsapp.dialog_keeps_bar(cx);
+        settings || dialog || self.mail.is_open()
     }
 
     /// Whether the top bar marks WhatsApp, and whether it marks Settings.
@@ -237,7 +240,9 @@ impl BlankWindow {
     pub(super) fn call_row(&self, bar_showing: bool, cx: &mut Context<Self>) -> Option<Div> {
         let call = self.whatsapp.call.clone();
         let shows = call.read(cx).shows();
-        let ground = if shows {
+        let ground = if self.whatsapp_keeps_bar(cx) {
+            BarGround::Dialog
+        } else if shows {
             BarGround::Call
         } else {
             BarGround::Window
@@ -278,5 +283,15 @@ impl BlankWindow {
     /// How high the row of a call is, for what floats above it.
     pub(super) fn call_height(&self) -> Pixels {
         self.whatsapp.call_height.get()
+    }
+
+    /// Whether WhatsApp's dialog lies under the bar, which stays in use.
+    pub(super) fn whatsapp_keeps_bar(&self, cx: &App) -> bool {
+        self.whatsapp.view.read(cx).dialog_keeps_bar(cx)
+    }
+
+    /// The dialog WhatsApp has open.
+    pub(super) fn whatsapp_dialog(&self, cx: &App) -> Option<AnyView> {
+        self.whatsapp.view.read(cx).dialog()
     }
 }

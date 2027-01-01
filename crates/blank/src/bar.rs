@@ -39,6 +39,8 @@ pub enum BarGround {
     Window,
     /// The call above it, which has the line.
     Call,
+    /// The dimmed window under a dialog, which shows around it.
+    Dialog,
 }
 
 /// What the bar tells the window.
@@ -1060,7 +1062,7 @@ impl Render for Bar {
             strip
         } else {
             strip
-                .bg(colors.bg)
+                .when(self.ground != BarGround::Dialog, |this| this.bg(colors.bg))
                 .when(self.ground != BarGround::Call, |this| {
                     this.border_t_1().border_color(colors.line)
                 })
