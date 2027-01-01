@@ -23,6 +23,7 @@ fn is_ready(kind: &TemplateKind) -> bool {
             | TemplateKind::Catalog
             | TemplateKind::OneProduct
             | TemplateKind::SeveralProducts
+            | TemplateKind::ProductCarousel(_)
     )
 }
 
@@ -42,6 +43,9 @@ impl TemplateForm {
             TemplateKind::Booking(_) => vec![self.booking(window, cx)],
             TemplateKind::OneTap(_) | TemplateKind::ZeroTap(_) => {
                 self.apps(window, cx).into_iter().collect()
+            }
+            TemplateKind::ProductCarousel(_) => {
+                self.product_carousel(window, cx).into_iter().collect()
             }
             _ => Vec::new(),
         }

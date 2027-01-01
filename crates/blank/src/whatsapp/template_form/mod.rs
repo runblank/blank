@@ -21,6 +21,7 @@ mod merge;
 mod message;
 pub mod ready;
 mod sample_files;
+mod selling;
 mod special;
 pub mod submit;
 pub mod to_fix;

@@ -33,6 +33,11 @@ pub fn words_of<'a>(kind: &'a mut TemplateKind, at: &str) -> Option<&'a mut Stri
             "sample" => &mut offer.sample,
             _ => return None,
         },
+        (TemplateKind::ProductCarousel(cards), field) => match field {
+            "label" => &mut cards.label,
+            "address" => &mut cards.address,
+            _ => return None,
+        },
         (kind, "label") => &mut apps_of(kind)?.label,
         (kind, field) => {
             let (place, field) = field.strip_prefix("apps.")?.split_once('.')?;

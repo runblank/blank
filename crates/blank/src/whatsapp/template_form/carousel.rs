@@ -80,7 +80,7 @@ impl TemplateForm {
     }
 
     /// A field with a few words to choose from.
-    fn choice<const COUNT: usize>(
+    pub(super) fn choice<const COUNT: usize>(
         &mut self,
         at: &str,
         names: [&'static str; COUNT],
