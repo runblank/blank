@@ -31,6 +31,12 @@ pub fn picture(source: Option<ImageSource>, width: f32, height: f32, cx: &App) -
         }))
 }
 
+/// Makes the bubble it stands in at least `width` wide, as far as the chat has room for that.
+pub fn room(width: f32) -> Div {
+    let width = div().w(px(width)).h_0();
+    div().h_0().overflow_hidden().child(width)
+}
+
 /// A video: a dark field with the sign to play it.
 pub fn video() -> Div {
     div()

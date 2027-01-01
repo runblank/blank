@@ -6,7 +6,7 @@ use gpui::{AnyElement, AnyView, App, Div, div, prelude::*, px};
 
 use super::order::{OrderNow, refund_mark, refund_words};
 use crate::whatsapp::{
-    chats::{Around, box_with, products},
+    chats::{Around, box_with, products, room},
     parts::{StateMark, StateTone},
 };
 
@@ -41,11 +41,11 @@ pub fn order_card(payment: &Payment, around: &Around, cx: &App) -> AnyElement {
     let refund = now.and_then(|now| now.refund.as_ref());
     let refund = refund.map(|refund| state_line([refund_mark(refund)], refund_words(refund), cx));
     div()
-        .min_w(px(WIDTH))
         .mb(px(6.0))
         .pb(px(3.0))
         .border_b_1()
         .border_color(cx.theme().colors.edge)
+        .child(room(WIDTH))
         .child(box_with(picture, title, line, around, cx).children(menu))
         .children(state)
         .children(refund)

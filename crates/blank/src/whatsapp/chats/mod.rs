@@ -59,6 +59,7 @@ pub use news::{group_line, news_line};
 pub(crate) use open_chat::chats_with;
 pub use open_chat::{OpenChat, OpenChatEvent, Who};
 pub use people::{People, PeopleEvent, Person};
+pub use pieces::room;
 pub use pins::Pin;
 pub use row::{ChatRow, LastLine, ROW_HEIGHT};
 pub use said::{Around, OnPressed, Pressed, Quoted, said};

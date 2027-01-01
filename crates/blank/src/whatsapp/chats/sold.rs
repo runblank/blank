@@ -9,7 +9,7 @@ use blank_ui::{Button, icons};
 use blank_whatsapp::{FileRef, Order, OrderItem, Product};
 use gpui::{AnyElement, App, Div, FontWeight, SharedString, div, prelude::*, px, svg};
 
-use super::{Around, Pressed};
+use super::{Around, Pressed, pieces::room};
 use crate::whatsapp::{
     catalog::{
         picture::picture_or_sign,
@@ -69,7 +69,6 @@ pub fn box_with(
         .flex()
         .items_center()
         .gap(px(9.0))
-        .min_w(px(BOX_WIDTH))
         .mt(px(2.0))
         .mb(px(6.0))
         .child(product_picture(file, PICTURE, 5.0, around, cx))
@@ -77,6 +76,7 @@ pub fn box_with(
             div()
                 .flex_1()
                 .min_w_0()
+                .child(room(BOX_WIDTH - PICTURE - 9.0))
                 .child(
                     div()
                         .line_height(px(17.0))
@@ -153,7 +153,7 @@ pub fn order(order: &Order, around: &Around, cx: &App) -> AnyElement {
         .child("Total")
         .child(price(&order.total));
     div()
-        .min_w(px(ORDER_WIDTH))
+        .child(room(ORDER_WIDTH))
         .child(
             title
                 .font_weight(FontWeight::SEMIBOLD)
