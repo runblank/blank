@@ -1,4 +1,5 @@
-//! How the frame of WhatsApp looks.
+//! How the frame of WhatsApp looks: the title row with its tabs, the top of a page, and the
+//! room for a side panel.
 
 use std::rc::Rc;
 
@@ -201,16 +202,22 @@ impl Render for WhatsAppView {
             (_, Kind::Page) => self.page_row(open, cx),
             _ => self.title_row(open, cx),
         };
+        let side = open.side.as_ref().map(|(_, side)| side.view());
         root.child(top).child(
-            div().flex().flex_1().min_h_0().child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .child(open.view.view()),
-            ),
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .child(open.view.view()),
+                )
+                .children(side),
         )
     }
 }

@@ -29,10 +29,11 @@ pub enum ShownIn {
     OverSettings,
 }
 
-/// A place that is open.
+/// A place that is open, and the side panel beside it.
 pub(super) struct Opened {
     pub(super) place: Place,
     pub(super) view: Rc<dyn AnyPlace>,
+    pub(super) side: Option<(Place, Rc<dyn AnyPlace>)>,
 }
 
 impl Opened {
@@ -88,6 +89,7 @@ impl WhatsAppView {
         Opened {
             view: self.make(&place, cx),
             place,
+            side: None,
         }
     }
 
@@ -112,10 +114,32 @@ impl WhatsAppView {
             Kind::Page | Kind::Settings => {
                 self.lay_over(place, cx);
             }
-            Kind::Side | Kind::Dialog => {}
+            Kind::Side => {
+                if let Some(beside) = place.beside() {
+                    self.stand_beside(beside, cx);
+                }
+                let view = self.make(&place, cx);
+                if let Some(under) = self.trail.last_mut().or(self.tab.as_mut()) {
+                    under.side = Some((place, view));
+                }
+            }
+            Kind::Dialog => {}
         }
         cx.emit(WhatsAppEvent::Opened);
         cx.notify();
+    }
+
+    /// Brings the tab or page a side panel belongs to on top, when it isn't there yet.
+    fn stand_beside(&mut self, beside: Place, cx: &mut Context<Self>) {
+        let under = self.trail.last_mut().or(self.tab.as_mut());
+        match under {
+            Some(under) if under.place == beside => {}
+            Some(under) if discriminant(&under.place) == discriminant(&beside) => {
+                under.view.go(&beside, cx);
+                under.place = beside;
+            }
+            _ => self.open(beside, cx),
+        }
     }
 
     /// Shows a tab, with what it kept from the last time.
@@ -135,7 +159,11 @@ impl WhatsAppView {
         self.tab = Some(match kept {
             Some(open) if same(&open) => {
                 open.view.go(&place, cx);
-                Opened { place, ..open }
+                Opened {
+                    place,
+                    side: None,
+                    ..open
+                }
             }
             kept => {
                 if let Some(kept) = kept {
@@ -171,6 +199,15 @@ impl WhatsAppView {
         }
         cx.emit(WhatsAppEvent::Opened);
         cx.notify();
+    }
+
+    /// Closes the side panel.
+    pub(super) fn close_side(&mut self, cx: &mut Context<Self>) {
+        if let Some(under) = self.trail.last_mut().or(self.tab.as_mut())
+            && under.side.take().is_some()
+        {
+            cx.notify();
+        }
     }
 }
 

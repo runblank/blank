@@ -77,6 +77,11 @@ impl Frame {
         self.after(cx, WhatsAppView::back);
     }
 
+    /// Closes the side panel.
+    pub fn close_side(&self, cx: &mut App) {
+        self.after(cx, WhatsAppView::close_side);
+    }
+
     fn after(
         &self,
         cx: &mut App,
