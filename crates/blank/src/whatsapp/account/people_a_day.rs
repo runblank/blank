@@ -21,16 +21,18 @@ fn step_of(people_a_day: Option<u32>) -> usize {
 /// What has to happen before Meta raises it. Meta wants half of what is allowed now to be used
 /// within seven days, except from a business that it still has to verify.
 fn next_step(step: usize, verified: bool) -> Option<String> {
-    let (now, next) = (*STEPS.get(step)?, *STEPS.get(step + 1)?);
-    let next = count(next.into());
+    let now = *STEPS.get(step)?;
+    let next = STEPS.get(step + 1).map(|next| count((*next).into()));
+    let raises = match &next {
+        Some(next) => format!("Meta raises this to {next}"),
+        None => "Meta removes the limit".to_string(),
+    };
     if step == 0 {
-        return (!verified)
-            .then(|| format!("Meta raises this to {next} once it has verified your business."));
+        return (!verified).then(|| format!("{raises} once it has verified your business."));
     }
     let half = count(u64::from(now / 2));
     Some(format!(
-        "Meta raises this to {next} once you've written to {half} people in 7 days and your \
-         quality is good."
+        "{raises} once you've written to {half} people in 7 days and your quality is good."
     ))
 }
 
@@ -95,7 +97,8 @@ mod tests {
         assert_eq!(step_of(None), 4);
         let next = next_step(2, true).unwrap_or_default();
         assert!(next.contains("100,000") && next.contains("5,000 people"));
-        assert_eq!(next_step(3, true), None);
+        let last = next_step(3, true).unwrap_or_default();
+        assert!(last.starts_with("Meta removes the limit") && last.contains("50,000 people"));
         assert_eq!(next_step(4, true), None);
     }
 }
