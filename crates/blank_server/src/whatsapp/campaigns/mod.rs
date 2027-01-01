@@ -2,7 +2,6 @@
 
 mod audience;
 mod change;
-#[allow(dead_code)]
 pub(crate) mod chosen_by_meta;
 mod columns;
 mod draft;

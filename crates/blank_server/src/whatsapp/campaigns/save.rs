@@ -11,7 +11,7 @@ use serde_json::json;
 
 use super::{
     audience::Reach,
-    chosen_by_meta,
+    chosen_by_meta::{self, is_at_meta},
     draft::{Looked, look_at},
     kept::{self, object},
 };
@@ -44,14 +44,21 @@ pub(in crate::whatsapp) async fn save_campaign(
     let mut found = Vec::new();
     let looked = look_at(work, &stands, &mut with, &mut known, &mut found).await?;
     let currency = stands.currency().to_string();
+    let at_meta = before.clone().filter(is_at_meta);
     let meta_chooses = with.meta_chooses.as_ref().map(|chooses| {
         let (kept, ends, wrong) = chosen_by_meta::kept(chooses, &currency, &stands);
-        known.ends = ends;
         found.extend(wrong);
+        match &at_meta {
+            // Its time began with its start.
+            Some(row) => found.extend(chosen_by_meta::wrong_end(row, ends, stands.now)),
+            None => known.ends = ends,
+        }
         object(&kept)
     });
     found.extend(check(&with, &known));
-    let was_scheduled = before.as_ref().is_some_and(|row| row.state == "scheduled");
+    let was_scheduled = before
+        .as_ref()
+        .is_some_and(|row| row.state == "scheduled" || is_at_meta(row));
     if was_scheduled && work.by != By::Hand {
         found.push(Refusal::new(A_DRAFT_NOW).next("start_campaign").warning());
     }
@@ -82,6 +89,12 @@ pub(in crate::whatsapp) async fn save_campaign(
         asked.keep(Some(list), row);
         to_drafts(row);
     };
+    if let Some(row) = at_meta {
+        if chosen_by_meta::save(work, stands, row, write).await? {
+            keep_reach(work, &with.name, &reach).await?;
+        }
+        return Ok((Came::Done(saved), warned));
+    }
     put_away(work, before, write).await?;
     keep_reach(work, &with.name, &reach).await?;
     news::changed(&work.shared, &[Part::Campaigns, Part::Standing], None);
@@ -154,8 +167,13 @@ async fn before(
         return Ok((None, taken.is_some()));
     };
     let taken = taken.is_some_and(|taken| taken.name != before.name);
+    let chooses = with.meta_chooses.is_some();
     match before.state.as_str() {
         _ if not_begun(&before) => Ok((Some(before), taken)),
+        // Once people get it, who chooses them stays as it is.
+        _ if is_at_meta(&before) && (chooses || before.started_at.is_none()) => {
+            Ok((Some(before), taken))
+        }
         "sending" | "held" => Err(vec![going_out()]),
         _ => Ok((None, true)),
     }

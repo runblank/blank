@@ -100,17 +100,29 @@ impl Ready {
         Ok((!here).then(|| wont_work("template", &self.template.name)))
     }
 
-    /// Lets it begin: whoever gets it is fixed from here on. It has to be scheduled. Gives
-    /// whether it began now and not before.
-    pub(super) async fn begin(self, work: &Work, campaign: &str) -> anyhow::Result<bool> {
-        let begins = WhatsAppBegins {
+    fn begins(self, campaign: &str) -> WhatsAppBegins {
+        WhatsAppBegins {
             campaign: campaign.to_string(),
             audience: self.asked.of(),
             columns: self.asked.columns(),
             texts: self.texts,
             days: self.reach.days,
             cost: self.reach.cost.as_ref().map_or(0, reading::ten_thousandths),
-        };
+        }
+    }
+
+    /// Reads anew who is in a campaign that goes out already. Whoever got it stays.
+    pub(super) async fn read_again(self, work: &Work, campaign: &str) -> anyhow::Result<()> {
+        let mut begins = self.begins(campaign);
+        // Meta chooses the day, too.
+        begins.days.clear();
+        work.db.read_whatsapp_campaign_again(begins).await.map(drop)
+    }
+
+    /// Lets it begin: whoever gets it is fixed from here on. It has to be scheduled. Gives
+    /// whether it began now and not before.
+    pub(super) async fn begin(self, work: &Work, campaign: &str) -> anyhow::Result<bool> {
+        let begins = self.begins(campaign);
         Ok(work.db.begin_whatsapp_campaign(begins).await?.is_some())
     }
 }
