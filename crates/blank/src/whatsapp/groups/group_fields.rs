@@ -3,18 +3,21 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{PickChoice, PickList, PickListSize, whatsapp::Phone};
 use blank_whatsapp::{
-    Content, Joining, SaveGroup,
+    Content, FileRef, Joining, SaveGroup,
     rules::groups::{LONGEST_ABOUT, LONGEST_NAME},
 };
-use gpui::{App, Context, Div, Entity, FocusHandle, Focusable, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Div, Entity, FocusHandle, Focusable, ImageSource, Window, div, prelude::*, px,
+};
 
 use super::group_form::GroupForm;
 use crate::whatsapp::parts::{
-    FormArea, FormCell, FormText, Mistakes, choice_card, form_section, phone,
+    FileField, FormArea, FormCell, FormText, Mistakes, choice_card, form_section, phone,
 };
 
-/// The field of the name, as its mistakes call it.
+/// The fields by the names their mistakes go by.
 pub const NAME: &str = "name";
+pub const PHOTO: &str = "photo";
 
 /// How high the field of the description is.
 const ABOUT_HEIGHT: f32 = 130.0;
@@ -74,16 +77,31 @@ impl GroupFields {
         };
         let number = self.number.read(cx).chosen();
         SaveGroup {
+            group: None,
             name: self.name.read(cx).text(cx).trim().to_string(),
             about: Some(self.about.read(cx).text(cx).trim().to_string()),
+            photo: None,
             number: number.map(str::to_string),
             joining: Some(joining),
-            ..SaveGroup::default()
         }
     }
 
-    /// The fields under each other.
-    pub fn sections(&self, mistakes: &Mistakes, cx: &mut Context<GroupForm>) -> [Div; 2] {
+    /// The fields under each other. `photo` is what the photo is called.
+    pub fn sections(
+        &self,
+        mistakes: &Mistakes,
+        photo: Option<String>,
+        cx: &mut Context<GroupForm>,
+    ) -> [Div; 2] {
+        let choose = cx.listener(|this, _, _, cx| this.choose_photo(cx));
+        let photo = FileField::new("group-photo", choose)
+            .empty("No photo yet")
+            .name(photo)
+            .bad(mistakes.is_bad(PHOTO));
+        let photo = FormCell::new("Photo")
+            .optional()
+            .mistakes(mistakes.at(PHOTO))
+            .child(photo);
         let name = FormCell::new("Name")
             .columns(4)
             .mistakes(mistakes.at(NAME))
@@ -101,6 +119,7 @@ impl GroupFields {
         [
             form_section(true, cx)
                 .child(FormCell::new("Number").child(self.number.clone()))
+                .child(photo)
                 .child(name)
                 .child(about),
             form_section(false, cx).child(joining),
@@ -126,24 +145,31 @@ impl GroupFields {
     }
 
     /// The link on the phone of somebody who got it, and what opens behind it.
-    pub fn phone(&self, business: &str, cx: &App) -> Phone {
+    pub fn phone(&self, business: &str, photo: Option<ImageSource>, cx: &App) -> Phone {
         let name = self.name.read(cx).text(cx).trim();
         let about = self.about.read(cx).text(cx).trim();
-        group_phone(business, name, about, self.approved)
+        group_phone(business, name, about, photo, self.approved)
     }
 }
 
 /// A phone with the invite to a group.
-fn group_phone(business: &str, name: &str, about: &str, approved: bool) -> Phone {
+pub fn group_phone(
+    business: &str,
+    name: &str,
+    about: &str,
+    photo: Option<ImageSource>,
+    approved: bool,
+) -> Phone {
     let invite = Content::GroupLink {
         text: String::new(),
         group: name.to_string(),
         link: String::new(),
-        photo: None,
+        photo: photo.as_ref().map(|_| FileRef::default()),
         approved,
         id: String::new(),
     };
     phone("group-phone", business.to_string())
         .says([invite])
+        .pictures(move |_| photo.clone())
         .joins(about.to_string())
 }

@@ -16,6 +16,7 @@ use blank_protocol::{
 };
 use blank_whatsapp::{FileRef, rules::files::Attached};
 use gpui::{App, Context, Entity, EventEmitter, ImageSource, RenderImage, Task, prelude::*};
+use image::ImageReader;
 
 use crate::{
     cloud_file::make_private,
@@ -173,6 +174,19 @@ pub fn local_file(path: &Path) -> Option<FileRef> {
         size: about.len(),
         ..FileRef::default()
     })
+}
+
+/// The same file with how wide and high its picture is, when it holds one.
+pub fn measured(file: FileRef) -> FileRef {
+    let size = file.path.as_ref().and_then(|path| {
+        let opened = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+        opened.into_dimensions().ok()
+    });
+    FileRef {
+        width: size.map(|(width, _)| width),
+        height: size.map(|(_, height)| height),
+        ..file
+    }
 }
 
 /// Asks the person for one file.

@@ -2,13 +2,17 @@
 
 use blank_protocol::whatsapp::Number;
 use blank_ui::PickListEvent;
-use blank_whatsapp::{Refusal, SaveGroup, rules::groups::check_group, stops};
+use blank_whatsapp::{
+    FileRef, Refusal, SaveGroup,
+    rules::groups::{check_group, wrong_photo},
+    stops,
+};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, IntoElement, Render, Subscription, Task, Window, div,
-    prelude::*,
+    AnyElement, App, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window,
+    div, prelude::*,
 };
 
-use super::group_fields::{GroupFields, NAME};
+use super::group_fields::{GroupFields, NAME, PHOTO};
 use crate::whatsapp::{
     Frame, Place, PlaceView,
     links::{
@@ -16,7 +20,10 @@ use crate::whatsapp::{
         one::read_shown_name,
     },
     parts::{form_page, phone_side},
-    write::send::did_not_work,
+    write::{
+        send::did_not_work,
+        upload::{UploadEvent, Uploads, choose_file, local_file, measured},
+    },
 };
 
 /// The form of a group.
@@ -25,19 +32,40 @@ pub struct GroupForm {
     progress: Progress,
     /// Made when the window first draws what the group holds.
     pub(super) fields: Option<(GroupFields, [Subscription; 3])>,
+    /// A photo that was chosen. Until the workspace has it, it is known by where it lies on
+    /// this computer.
+    photo: Option<FileRef>,
+    /// Why the last photo somebody chose was not taken.
+    wrong_photo: Option<Refusal>,
+    /// It is saved as soon as the workspace has the photo.
+    waits_for_photo: bool,
+    choosing: Option<Task<()>>,
+    uploads: Entity<Uploads>,
     /// The name customers see above the chat.
     business: String,
     reading_name: Option<Task<()>>,
+    _heard: [Subscription; 2],
 }
 
 impl GroupForm {
     pub fn new(_group: Option<String>, frame: Frame, cx: &mut Context<Self>) -> Self {
+        let uploads = cx.new(|_| Uploads::new(frame.store().cloned()));
+        let heard = [
+            cx.subscribe(&uploads, |this, _, event, cx| this.photo_came(event, cx)),
+            cx.observe(&uploads, |_, _, cx| cx.notify()),
+        ];
         let mut this = Self {
             frame,
             progress: Progress::default(),
             fields: None,
+            photo: None,
+            wrong_photo: None,
+            waits_for_photo: false,
+            choosing: None,
+            uploads,
             business: String::new(),
             reading_name: None,
+            _heard: heard,
         };
         this.read_name(None, cx);
         this
@@ -96,8 +124,71 @@ fn can_have(number: &Number) -> bool {
 }
 
 impl GroupForm {
-    /// Saves the group.
+    /// Asks for a photo and hands it over to the workspace when it fits.
+    pub(super) fn choose_photo(&mut self, cx: &mut Context<Self>) {
+        let asked = choose_file(cx);
+        self.choosing = Some(cx.spawn(async move |this, cx| {
+            let Some(photo) = asked.await.and_then(|path| local_file(&path)) else {
+                return;
+            };
+            let photo = cx.background_spawn(async move { measured(photo) }).await;
+            this.update(cx, |this, cx| this.take_photo(photo, cx)).ok();
+        }));
+    }
+
+    fn take_photo(&mut self, photo: FileRef, cx: &mut Context<Self>) {
+        if self.progress.is_saving() {
+            return;
+        }
+        self.wrong_photo = wrong_photo(&photo);
+        self.progress.mistakes.reached(PHOTO);
+        if self.wrong_photo.is_none() {
+            self.uploads.update(cx, |uploads, cx| {
+                if let Some(old) = &self.photo {
+                    uploads.stop(old);
+                }
+                uploads.look(&photo, cx);
+                uploads.start(&photo, cx);
+            });
+            self.photo = Some(photo);
+        }
+        self.check(cx);
+    }
+
+    /// The workspace has the photo, or could not take it.
+    fn photo_came(&mut self, event: &UploadEvent, cx: &mut Context<Self>) {
+        let (UploadEvent::Arrived(from, _) | UploadEvent::Failed(from)) = event;
+        let mine = self.photo.as_ref().and_then(|photo| photo.path.as_ref());
+        if mine != Some(from) {
+            return;
+        }
+        let waited = std::mem::take(&mut self.waits_for_photo);
+        match event {
+            UploadEvent::Arrived(_, photo) => {
+                self.photo = Some(photo.clone());
+                if waited {
+                    self.send(cx);
+                }
+            }
+            UploadEvent::Failed(_) => {
+                self.photo = None;
+                self.progress.saving = None;
+                self.progress.refused = vec![did_not_work()];
+                self.check(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Saves the group, once the workspace has the photo.
     fn send(&mut self, cx: &mut Context<Self>) {
+        let uploads = self.uploads.read(cx);
+        self.waits_for_photo = self.photo.as_ref().is_some_and(|photo| !uploads.has(photo));
+        cx.notify();
+        if self.waits_for_photo {
+            self.progress.saving = Some(Task::ready(()));
+            return;
+        }
         let with = self.filled(cx);
         let store = self.frame.store().map(|store| store.read(cx));
         let asked = store.and_then(|store| store.whatsapp_do::<SaveGroup>(&with, cx));
@@ -146,7 +237,9 @@ impl Form for GroupForm {
     }
 
     fn wrong(&self, cx: &App) -> Vec<Refusal> {
-        check_group(&self.filled(cx))
+        let mut wrong = check_group(&self.filled(cx));
+        wrong.extend(self.wrong_photo.clone());
+        wrong
     }
 
     fn field(&self, name: &str, cx: &App) -> Option<FocusHandle> {
@@ -160,8 +253,15 @@ impl Form for GroupForm {
     }
 
     fn filled(&self, cx: &App) -> SaveGroup {
-        let fields = self.fields.as_ref();
-        fields.map_or_else(SaveGroup::default, |(fields, _)| fields.filled(cx))
+        let Some((fields, _)) = &self.fields else {
+            return SaveGroup::default();
+        };
+        let uploads = self.uploads.read(cx);
+        let photo = self.photo.as_ref().filter(|photo| uploads.has(photo));
+        SaveGroup {
+            photo: photo.and_then(|photo| photo.path.clone()),
+            ..fields.filled(cx)
+        }
     }
 
     fn saved(&mut self, cx: &mut Context<Self>) {
@@ -169,6 +269,8 @@ impl Form for GroupForm {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A photo that doesn't fit was not taken, so it holds nothing up.
+        self.wrong_photo = None;
         self.progress.refused.clear();
         self.check(cx);
         let busy = self.fields.is_none() || self.progress.is_saving();
@@ -193,9 +295,12 @@ impl Render for GroupForm {
         let Some((fields, _)) = &self.fields else {
             return row;
         };
-        let phone = fields.phone(&self.business, cx);
+        let chosen = self.photo.as_ref();
+        let picture = chosen.and_then(|photo| self.uploads.read(cx).picture(photo));
+        let phone = fields.phone(&self.business, picture, cx);
+        let name = chosen.map(|photo| photo.name.clone());
         let mistakes = &self.progress.mistakes;
-        let sections = fields.sections(mistakes, cx);
+        let sections = fields.sections(mistakes, name, cx);
         row.child(form_page().children(sections))
             .child(phone_side(phone, cx))
     }
