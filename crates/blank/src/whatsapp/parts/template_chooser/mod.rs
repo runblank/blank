@@ -6,21 +6,30 @@ mod groups;
 mod keys;
 mod reading;
 mod row;
+mod sending;
 mod slots;
 mod source;
 
-use std::rc::Rc;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 use blank_core::Filter as Asked;
 use blank_protocol::whatsapp::{TemplateLine, TemplateOf};
-use blank_whatsapp::Template;
+use blank_ui::{PickChoice, PickList};
+use blank_whatsapp::{Refusal, Template};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Task,
     Window, prelude::*,
 };
 
-use super::{Filter, FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent};
+use super::{
+    Filter, FilterEvent, FilterRow, FindEvent, FindField, FormFieldEvent, Pages, PagesEvent,
+    ValueEvent, ValueFields,
+};
 
+pub use sending::{Judge, SendingTo};
 pub use slots::{greet, missing_values, template_slots, template_with};
 pub use source::{Reading, TemplateSource};
 
@@ -31,6 +40,8 @@ pub struct ChooseFor {
     pub only: Vec<Asked>,
     /// The template that is chosen at first. Without one it is the first of the list.
     pub chosen: Option<TemplateOf>,
+    /// It is sent to one person right away, with values. Otherwise it is only chosen.
+    pub sending: Option<SendingTo>,
 }
 
 /// What a [`TemplateChooser`] tells its owner.
@@ -46,6 +57,10 @@ pub enum ChooserEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TakenTemplate {
     pub template: Template,
+    /// The value for each of its [`template_slots`]. Empty when it was only chosen.
+    pub values: BTreeMap<String, String>,
+    /// The name of the number it goes out from.
+    pub from: Option<String>,
 }
 
 /// The dialog "Choose a template". It reads the templates by itself.
@@ -57,6 +72,7 @@ pub struct TemplateChooser {
     find: Entity<FindField>,
     filters: Entity<FilterRow>,
     pages: Entity<Pages>,
+    from: Option<Entity<PickList>>,
     rows: Vec<TemplateLine>,
     /// The templates that were sent last, and how many active ones there are.
     recent: Vec<TemplateLine>,
@@ -66,6 +82,10 @@ pub struct TemplateChooser {
     chosen: Option<TemplateOf>,
     /// The chosen template as a whole, or the one before it until it is read.
     open: Option<Template>,
+    values: Entity<ValueFields>,
+    /// The values somebody has changed. Only these say what is wrong with them.
+    touched: BTreeSet<String>,
+    refused: Vec<Refusal>,
     /// The next page was reached with the keys: whether its first row is chosen, or its last.
     toward: Option<bool>,
     scroll: ScrollHandle,
@@ -85,6 +105,17 @@ impl TemplateChooser {
         let find = cx.new(|cx| FindField::new("Search name or message", window, cx).width(292.0));
         let filters = cx.new(|cx| FilterRow::new(filters_offered(), cx));
         let pages = cx.new(|_| Pages::narrow());
+        let values = cx.new(|_| ValueFields::one_column());
+        let from = why.sending.as_ref().map(|sending| {
+            let numbers = sending.numbers.iter();
+            let numbers = numbers.map(|name| PickChoice::new(name.clone(), name.clone()));
+            cx.new(|cx| {
+                PickList::new(window, cx)
+                    .with_no_none()
+                    .with_choices(numbers.collect())
+                    .with_chosen(sending.from.clone())
+            })
+        });
         let heard = vec![
             cx.subscribe_in(&find, window, |this, _, event, window, cx| match event {
                 FindEvent::Changed => this.search(window, cx),
@@ -97,6 +128,12 @@ impl TemplateChooser {
             cx.subscribe_in(&pages, window, |this, _, _: &PagesEvent, window, cx| {
                 this.read_page(window, cx);
             }),
+            cx.subscribe(&values, |this, _, event: &ValueEvent, cx| {
+                if event.what == FormFieldEvent::Changed {
+                    this.touched.insert(event.key.clone());
+                    this.check(cx);
+                }
+            }),
         ];
         let mut this = Self {
             source: Rc::new(source),
@@ -106,12 +143,16 @@ impl TemplateChooser {
             find,
             filters,
             pages,
+            from,
             rows: Vec::new(),
             recent: Vec::new(),
             active: None,
             total: None,
             chosen: None,
             open: None,
+            values,
+            touched: BTreeSet::new(),
+            refused: Vec::new(),
             toward: None,
             scroll: ScrollHandle::new(),
             list_read: None,

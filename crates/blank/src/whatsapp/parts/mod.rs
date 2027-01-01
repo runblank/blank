@@ -58,8 +58,8 @@ pub use side_panel::{SIDE_PANEL_WIDTH, SidePanel, reason_box};
 pub use state_mark::{StateMark, StateTone};
 pub use table::{Table, TableEvent};
 pub use template_chooser::{
-    ChooseFor, ChooserEvent, Reading, TakenTemplate, TemplateChooser, TemplateSource, greet,
-    missing_values, template_slots, template_with,
+    ChooseFor, ChooserEvent, Judge, Reading, SendingTo, TakenTemplate, TemplateChooser,
+    TemplateSource, greet, missing_values, template_slots, template_with,
 };
 pub use tick::{Tick, popup_line, tick_box, tick_mark};
 pub use value_fields::{ValueEvent, ValueFields, ValueSlot};

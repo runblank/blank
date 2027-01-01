@@ -43,7 +43,8 @@ impl TemplateChooser {
         self.read(None, true, window, cx);
     }
 
-    /// Reads everything again, such as after a template changed. What is chosen stays.
+    /// Reads everything again, such as after a template changed. What is chosen and what
+    /// stands in the fields stays.
     pub fn read_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let recent = ListOf {
             find: ListQuery {
@@ -124,9 +125,8 @@ impl TemplateChooser {
         let rows: Vec<TemplateOf> = self.rows_shown(cx).into_iter().map(named).collect();
         let Some(last) = rows.len().checked_sub(1) else {
             self.chosen = None;
-            self.open = None;
             self.template_read = None;
-            return;
+            return self.opened(None, window, cx);
         };
         let stays = self
             .chosen
@@ -153,11 +153,8 @@ impl TemplateChooser {
         self.template_read = read.map(|read| {
             cx.spawn_in(window, async move |this, cx| {
                 let found = read.await;
-                this.update_in(cx, |this, _, cx| match found {
-                    Ok(found) => {
-                        this.open = found.map(|found| found.template);
-                        cx.notify();
-                    }
+                this.update_in(cx, |this, window, cx| match found {
+                    Ok(found) => this.opened(found.map(|found| found.template), window, cx),
                     Err(_) => tracing::warn!("a template could not be read"),
                 })
                 .ok();

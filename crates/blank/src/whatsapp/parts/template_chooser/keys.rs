@@ -25,14 +25,21 @@ impl TemplateChooser {
     pub(super) fn is_ready(&self) -> bool {
         let open = self.open.as_ref().map(|open| (&open.name, &open.language));
         let chosen = self.chosen.as_ref();
-        open.is_some() && open == chosen.map(|chosen| (&chosen.name, &chosen.language))
+        open.is_some()
+            && open == chosen.map(|chosen| (&chosen.name, &chosen.language))
+            && self.refused.iter().all(|refusal| refusal.warns)
     }
 
     pub(super) fn take(&mut self, cx: &mut Context<Self>) {
         if self.is_ready()
             && let Some(template) = self.open.clone()
         {
-            cx.emit(ChooserEvent::Taken(Box::new(TakenTemplate { template })));
+            let from = self.from.as_ref().and_then(|from| from.read(cx).chosen());
+            cx.emit(ChooserEvent::Taken(Box::new(TakenTemplate {
+                template,
+                values: self.values.read(cx).values(cx),
+                from: from.map(str::to_string),
+            })));
         }
     }
 

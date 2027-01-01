@@ -12,7 +12,7 @@ use super::{
     keys::{is, named},
     row::template_row,
 };
-use crate::whatsapp::parts::{Dialog, FindKey, amount::count, list_count};
+use crate::whatsapp::parts::{Dialog, FindKey, Notice, amount::count, list_count};
 
 impl TemplateChooser {
     /// The search field and the filters, and at the right how many there are.
@@ -94,36 +94,84 @@ impl TemplateChooser {
             }))
             .children(lines)
     }
+
+    /// The name of the chosen template, what stands in the way and a field for each value.
+    fn middle(&self, cx: &App) -> Stateful<Div> {
+        let notice = self.refused.iter().find(|refusal| refusal.at.is_none());
+        let notice = notice.map(|refusal| {
+            let notice = Notice::new(refusal.why.clone()).narrow();
+            div().mb(px(2.0)).child(notice)
+        });
+        div()
+            .id("template-values")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(14.0))
+            .w(px(216.0))
+            .px(px(18.0))
+            .py(px(16.0))
+            .border_l_1()
+            .border_color(cx.theme().colors.line)
+            .overflow_y_scroll()
+            .children(self.open.as_ref().map(|template| {
+                div()
+                    .flex_none()
+                    .line_height(px(20.0))
+                    .font_weight(FontWeight(550.0))
+                    .child(template.name.clone())
+            }))
+            .children(notice)
+            .when(!self.values.read(cx).is_empty(), |this| {
+                this.child(self.values.clone())
+            })
+    }
 }
 
 impl Render for TemplateChooser {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sending = self.why.sending.is_some();
         let chooser = cx.entity();
         let close = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ChooserEvent::Closed));
         let take = cx.listener(|this, _: &ClickEvent, _, cx| this.take(cx));
-        Dialog::new("Choose a template", &self.focus, move |_, cx| {
+        let words = if sending { "Send" } else { "Use template" };
+        let dialog = Dialog::new("Choose a template", &self.focus, move |_, cx| {
             chooser.update(cx, |_, cx| cx.emit(ChooserEvent::Closed));
-        })
-        .bar(self.bar(cx))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(self.list(cx))
-                .child(self.pages.clone()),
-        )
-        .footer(div().flex_1())
-        .footer(
-            Button::new("chooser-cancel", "Cancel")
-                .plain()
-                .on_click(close),
-        )
-        .footer(
-            Button::new("chooser-take", "Use template")
-                .disabled(!self.is_ready())
-                .on_click(take),
-        )
+        });
+        let dialog = match &self.from {
+            Some(from) => dialog
+                .footer(div().text_color(cx.theme().colors.soft).child("From"))
+                .footer(div().w(px(112.0)).child(from.clone())),
+            None => dialog,
+        };
+        dialog
+            .bar(self.bar(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.list(cx))
+                            .child(self.pages.clone()),
+                    )
+                    .when(sending, |this| this.child(self.middle(cx))),
+            )
+            .footer(div().flex_1())
+            .footer(
+                Button::new("chooser-cancel", "Cancel")
+                    .plain()
+                    .on_click(close),
+            )
+            .footer(
+                Button::new("chooser-take", words)
+                    .disabled(!self.is_ready())
+                    .on_click(take),
+            )
     }
 }
