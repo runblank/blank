@@ -2,6 +2,7 @@
 
 pub mod ask_to_call;
 pub mod bar;
+pub mod button;
 mod row;
 pub mod stopped;
 
