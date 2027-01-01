@@ -1,0 +1,60 @@
+//! Who sees the button to call.
+
+use blank_theme::ActiveTheme;
+use blank_ui::TextStyles;
+use blank_whatsapp::country_name;
+use gpui::{AnyElement, App, Context, Div, Window, div, prelude::*, px};
+
+use super::{
+    CHOICE, CallSettings, FIELD,
+    choices::Pick,
+    draft::{Button, Draft, Part},
+    row,
+};
+
+/// The fields under a setting.
+fn fields() -> Div {
+    let fields = div().flex().flex_col().gap(px(5.0));
+    fields.pt(px(2.0)).pb(px(16.0))
+}
+
+/// One of them, with its name.
+fn field(name: &'static str, field: impl IntoElement, cx: &App) -> Div {
+    let soft = cx.theme().colors.soft;
+    let name = div().flex_1().min_w_0().text_color(soft).child(name);
+    let line = div().flex().items_center().gap(px(8.0)).min_h(px(FIELD));
+    line.text_body().child(name).child(field)
+}
+
+/// The countries in few words.
+fn countries_named(codes: &[String]) -> String {
+    let mut names = codes.iter().map(|code| country_name(code).unwrap_or(code));
+    match codes.len() {
+        0 => "None yet".to_string(),
+        1 | 2 => names.collect::<Vec<_>>().join(", "),
+        all => format!("{} and {} more", names.next().unwrap_or_default(), all - 1),
+    }
+}
+
+impl CallSettings {
+    /// Who sees the button to call.
+    pub(super) fn button(
+        &mut self,
+        draft: &Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let choice = self.pick(Pick::Button, CHOICE, draft, window, cx);
+        let mut rows = vec![row("Who sees the call button", choice, cx).into_any_element()];
+        rows.extend(self.refusal(Part::Button, cx).map(Div::into_any_element));
+        if draft.button == Button::Some {
+            let names = countries_named(&draft.countries);
+            rows.push(
+                fields()
+                    .child(field("Countries", names, cx))
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+}

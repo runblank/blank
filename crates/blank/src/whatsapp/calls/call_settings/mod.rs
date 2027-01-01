@@ -1,14 +1,18 @@
 //! When a number takes calls, and what happens when nobody answers.
 
+mod answers;
+mod choices;
 mod draft;
 mod saving;
+
+use std::collections::HashMap;
 
 use blank_protocol::{
     call,
     whatsapp::{ByName, NumberFound, Part as NewsPart, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{TextStyles, icons};
+use blank_ui::{PickList, TextStyles, icons};
 use blank_whatsapp::{Refusal, refusals::chats::no_calls_yet};
 use gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task,
@@ -22,7 +26,12 @@ use crate::whatsapp::{
     settings::setting_row,
 };
 
+use choices::Pick;
 use draft::{Draft, Part};
+
+/// How high the fields are, and how wide a choice at the right of a row is.
+const FIELD: f32 = 28.0;
+const CHOICE: f32 = 186.0;
 
 /// How many people a number can write to in a day before Meta turns on its calls.
 const TRUSTED_FROM: u32 = 2_000;
@@ -43,6 +52,8 @@ pub struct CallSettings {
     reading: Option<Task<()>>,
     on: Entity<Switch>,
     call_back: Entity<Switch>,
+    /// The fields with choices, each made when it is first drawn.
+    picks: HashMap<Pick, (Entity<PickList>, Subscription)>,
     _heard: Vec<Subscription>,
 }
 
@@ -75,6 +86,7 @@ impl CallSettings {
             reading: None,
             on,
             call_back,
+            picks: HashMap::new(),
             _heard: heard,
         };
         this.read(cx);
@@ -202,7 +214,7 @@ fn mistake(why: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 impl Render for CallSettings {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = div().flex().flex_col();
         let Some(draft) = self.draft.clone() else {
             return page;
@@ -221,6 +233,7 @@ impl Render for CallSettings {
         });
         let mut rows: Vec<AnyElement> = Vec::new();
         if on {
+            rows.extend(self.button(&draft, window, cx));
             let back = "Ask callers if you can call them back";
             rows.push(row(back, self.call_back.clone(), cx).into_any_element());
             rows.extend(self.refusal(Part::CallBack, cx).map(Div::into_any_element));
