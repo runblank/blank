@@ -43,6 +43,9 @@ pub enum LastLine {
         by: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<MessageState>,
+        /// It failed before Meta had it.
+        #[serde(default)]
+        never_left: bool,
         content: Box<Content>,
     },
     Call {

@@ -47,6 +47,9 @@ pub fn chat_line(found: server::ChatLine) -> ChatLine {
     }
 }
 
+/// What the list and the chat say of a message that never left Blank.
+const NOT_SENT: &str = "Not sent";
+
 fn last_line(last: &server::LastLine) -> LastLine {
     match last {
         server::LastLine::Message {
@@ -63,8 +66,12 @@ fn last_line(last: &server::LastLine) -> LastLine {
         }
         server::LastLine::Message {
             state: Some(MessageState::Failed),
+            never_left,
             ..
-        } => LastLine::Wrong(icons::CIRCLE_ALERT, NOT_DELIVERED.into()),
+        } => {
+            let words = if *never_left { NOT_SENT } else { NOT_DELIVERED };
+            LastLine::Wrong(icons::CIRCLE_ALERT, words.into())
+        }
         server::LastLine::Message { content, .. } => LastLine::Ours(in_short(content)),
         server::LastLine::Call { kind, seconds, .. } => match kind {
             CallKind::Missed | CallKind::Voicemail => {
@@ -144,7 +151,7 @@ fn wrong(found: &server::Message, now: i64) -> Option<Wrong> {
         (None, None) if held => return None,
         (None, None) => {
             return Some(Wrong {
-                words: "Not sent".into(),
+                words: NOT_SENT.into(),
                 again: Some("Try again".into()),
                 later: None,
                 never_left: true,

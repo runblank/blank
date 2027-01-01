@@ -36,6 +36,7 @@ fn chat_line(WhatsAppChatLine { chat, line }: WhatsAppChatLine) -> ChatLine {
         WhatsAppLine::Message(message) => LastLine::Message {
             content: Box::new(content(&message)),
             state: state(&message),
+            never_left: never_left(&message),
             id: message.id,
             from_customer: message.from_customer,
             by: message.sent_by,
@@ -266,6 +267,11 @@ pub(super) fn content(message: &WhatsAppMessage) -> Content {
         return Content::Deleted;
     }
     Content::deserialize(Value::Object(message.content.0.clone())).unwrap_or(Content::Unsupported)
+}
+
+/// What never left Blank has neither words nor a number of Meta's for what went wrong.
+fn never_left(message: &WhatsAppMessage) -> bool {
+    message.state.as_deref() == Some("failed") && message.why.is_none() && message.error.is_none()
 }
 
 fn state(message: &WhatsAppMessage) -> Option<MessageState> {
