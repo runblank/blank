@@ -1,18 +1,20 @@
-//! The chat at the right: who it is with, and its messages.
+//! The chat at the right: who it is with, its messages, and what stands at the bottom.
 
 use std::rc::Rc;
 
+use blank_ui::Button;
 use blank_whatsapp::{Contact, Content, FileRef};
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, EventEmitter, ImageSource, IntoElement, ListAlignment,
-    ListState, MouseDownEvent, Pixels, Point, Render, SharedString, Subscription, Window, div,
-    list, prelude::*, px,
+    AnyElement, AnyView, ClickEvent, Context, Entity, EventEmitter, ImageSource, IntoElement,
+    ListAlignment, ListState, MouseDownEvent, Pixels, Point, Render, SharedString, Subscription,
+    Window, div, list, prelude::*, px,
 };
 
 use super::{
     Around, Bubble, DayLine, OnPressed, Pressed,
     floats::{REACTIONS, reaction_button, way_popup},
     head::{ChatHead, Head, HeadEvent},
+    lock::{Lock, lock_box},
     long_list::{Change, Loaded},
     message::ChatMessage,
     news_line, said,
@@ -35,6 +37,8 @@ pub enum ChatEvent {
     Call,
     Block,
     Unblock,
+    /// The button of the box that says why nothing can be written.
+    Unlock,
     /// Send this message again.
     Again(SharedString),
     /// Put this reaction on the message, or take the one there is away when it is empty.
@@ -54,6 +58,17 @@ enum Floating {
     Reactions(SharedString),
 }
 
+/// What stands at the bottom of a chat.
+#[derive(Clone, Default)]
+pub enum Bottom {
+    #[default]
+    Nothing,
+    /// The box for writing.
+    Write(AnyView),
+    /// Why nothing can be written.
+    Lock(Lock),
+}
+
 type Pictures = Rc<dyn Fn(&FileRef) -> Option<ImageSource>>;
 
 /// One open chat.
@@ -65,6 +80,7 @@ pub struct ChatView {
     asked_older: bool,
     /// Messages can be answered and reacted to now.
     free: bool,
+    bottom: Bottom,
     pictures: Pictures,
     /// The voice message that plays and the share of it that has been heard.
     playing: Option<(SharedString, f32)>,
@@ -92,6 +108,7 @@ impl ChatView {
             list: ListState::new(0, ListAlignment::Bottom, px(OVERDRAW)),
             asked_older: false,
             free: false,
+            bottom: Bottom::Nothing,
             pictures,
             playing: None,
             floating: None,
@@ -104,10 +121,11 @@ impl ChatView {
         self.messages.rows()
     }
 
-    /// Who the chat is with, and whether its messages can be answered.
-    pub fn set_chat(&mut self, head: Head, free: bool, cx: &mut Context<Self>) {
+    /// Who the chat is with, whether its messages can be answered, and what stands below them.
+    pub fn set_chat(&mut self, head: Head, free: bool, bottom: Bottom, cx: &mut Context<Self>) {
         self.head.update(cx, |this, cx| this.set_head(head, cx));
         self.free = free;
+        self.bottom = bottom;
         cx.notify();
     }
 
@@ -339,6 +357,15 @@ impl ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let bottom = match &self.bottom {
+            Bottom::Nothing => None,
+            Bottom::Write(view) => Some(view.clone().into_any_element()),
+            Bottom::Lock(lock) => {
+                let button = Button::new("unlock", lock.button.clone())
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::Unlock)));
+                Some(lock_box(lock, button, cx).into_any_element())
+            }
+        };
         div()
             .flex()
             .flex_col()
@@ -355,5 +382,6 @@ impl Render for ChatView {
                 .flex_1()
                 .min_h_0(),
             )
+            .children(bottom)
     }
 }
