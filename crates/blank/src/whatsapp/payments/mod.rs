@@ -11,6 +11,7 @@ pub mod order_menu;
 mod outgoing;
 mod refund;
 pub mod update_order;
+pub mod value;
 
 use blank_protocol::{
     Nothing, call,

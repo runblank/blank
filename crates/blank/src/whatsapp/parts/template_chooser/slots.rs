@@ -16,7 +16,12 @@ use crate::{
     cloud_file::now_secs,
     whatsapp::{
         catalog::value::ProductsOf,
-        parts::{ValueKind, ValueSlot, When, moment_written, month::days_after},
+        parts::{
+            ValueKind, ValueSlot, When, moment_written,
+            month::days_after,
+            sample_products::{AMOUNT, ORDER, STATE},
+        },
+        payments::{CURRENCY, value::OrderValue},
     },
 };
 
@@ -31,22 +36,27 @@ const OFFER_DAYS: i64 = 31;
 /// An offer ends at the end of its last day until another time is chosen.
 const LAST: &str = "23:59";
 
-/// How the value is given. An account has no field yet.
-fn kind_of(template: &Template, slot: &Slot) -> Option<ValueKind> {
+/// How the value is given.
+fn kind_of(template: &Template, slot: &Slot) -> ValueKind {
     let is_booking = matches!(template.kind, TemplateKind::Booking(_));
     match slot.takes {
-        Takes::Text | Takes::Phone | Takes::Email | Takes::Place | Takes::Quantity => {
-            Some(ValueKind::Typed)
-        }
+        Takes::Text
+        | Takes::Phone
+        | Takes::Email
+        | Takes::Place
+        | Takes::Quantity
+        | Takes::Amount
+        | Takes::OrderNumber => ValueKind::Typed,
         Takes::Moment(at) => {
             let time = (!is_booking).then_some(LAST);
-            Some(ValueKind::Moment { at, time })
+            ValueKind::Moment { at, time }
         }
-        Takes::SameDay => Some(ValueKind::SameDay),
-        Takes::Product => Some(ValueKind::Products(ProductsOf::One)),
-        Takes::Products => Some(ValueKind::Products(ProductsOf::Cards)),
-        Takes::Sections => Some(ValueKind::Products(ProductsOf::Sections)),
-        _ => None,
+        Takes::SameDay => ValueKind::SameDay,
+        Takes::Product => ValueKind::Products(ProductsOf::One),
+        Takes::Products => ValueKind::Products(ProductsOf::Cards),
+        Takes::Sections => ValueKind::Products(ProductsOf::Sections),
+        Takes::Account => ValueKind::Order(OrderValue::Account),
+        Takes::State => ValueKind::Order(OrderValue::State),
     }
 }
 
@@ -56,26 +66,34 @@ fn hint(template: &Template, slot: &Slot) -> String {
     match (&template.kind, slot.takes) {
         (TemplateKind::Booking(_), Takes::Moment(_)) => after(BOOKING_DAYS, "10:00"),
         (_, Takes::Moment(_)) => after(OFFER_DAYS, LAST),
+        (_, Takes::OrderNumber) => ORDER.to_string(),
+        (_, Takes::State) => STATE.name().to_string(),
+        (_, Takes::Amount) if slot.sample.is_empty() => AMOUNT.to_string(),
         _ => slot.sample.clone(),
     }
 }
 
-/// An empty field for each value of `template`, with its sample as a hint.
+/// What stands in the field at first: nothing, but for one thing and no costs on top of it.
+fn starts_with(slot: &Slot) -> String {
+    match slot.takes {
+        Takes::Quantity | Takes::Amount => slot.sample.clone(),
+        _ => String::new(),
+    }
+}
+
+/// A field for each value of `template`, with its sample as a hint.
 pub fn template_slots(template: &Template) -> Vec<ValueSlot> {
     let slots = slots(template).into_iter();
-    slots
-        .filter_map(|slot| {
-            Some(ValueSlot {
-                kind: kind_of(template, &slot)?,
-                sample: String::new(),
-                hint: hint(template, &slot),
-                key: slot.key,
-                label: slot.label.into(),
-                optional: slot.optional,
-                max: slot.most,
-            })
-        })
-        .collect()
+    let slots = slots.map(|slot| ValueSlot {
+        kind: kind_of(template, &slot),
+        sample: starts_with(&slot),
+        hint: hint(template, &slot),
+        key: slot.key,
+        label: slot.label.into(),
+        optional: slot.optional,
+        max: slot.most,
+    });
+    slots.collect()
 }
 
 /// The same template with `values` in place of its samples.
@@ -128,16 +146,19 @@ pub(super) fn special_with(
     values: &BTreeMap<String, String>,
     products: &BTreeMap<String, Product>,
 ) -> Option<SentSpecial> {
-    let has_days = matches!(
+    let has_its_own = matches!(
         template.kind,
-        TemplateKind::LimitedOffer(_) | TemplateKind::Booking(_)
+        TemplateKind::LimitedOffer(_)
+            | TemplateKind::Booking(_)
+            | TemplateKind::OrderDetails
+            | TemplateKind::OrderStatus
     );
     let clock = Clock::of(None);
     let found = Found {
         sending: sending(&clock),
         products,
     };
-    let says = has_days || !products.is_empty();
+    let says = has_its_own || !products.is_empty();
     let sent = says.then(|| template.filled(values, &found));
     sent.and_then(|sent| sent.special)
 }
@@ -147,7 +168,7 @@ fn sending(clock: &Clock) -> Sending<'_> {
     Sending {
         at: now_secs() as i64,
         clock,
-        currency: "",
+        currency: CURRENCY,
     }
 }
 
