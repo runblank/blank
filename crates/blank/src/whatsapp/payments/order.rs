@@ -193,13 +193,20 @@ pub fn refund_mark(refund: &RefundNow) -> (StateTone, &'static str) {
     match refund.state {
         RefundState::OnItsWay => (StateTone::Waits, "Refund on its way"),
         RefundState::Refunded => (StateTone::Still, "Refunded"),
-        RefundState::Failed => (StateTone::Bad, "Failed"),
+        RefundState::Failed => {
+            let words = "The refund didn't go through. Try again.";
+            (StateTone::Bad, words)
+        }
     }
 }
 
-/// How much it is, how fast it goes and when that was.
-pub fn refund_words(refund: &RefundNow) -> String {
+/// How much it is, how fast it goes and when that was. Of one that failed there is nothing more
+/// to say.
+pub fn refund_words(refund: &RefundNow) -> Option<String> {
+    if refund.state == RefundState::Failed {
+        return None;
+    }
     let speed = if refund.instant { "instant" } else { "normal" };
     let at = When::at(refund.at).full_date_and_time();
-    format!("{}, {speed}, {at}", refund.amount)
+    Some(format!("{}, {speed}, {at}", refund.amount))
 }

@@ -39,10 +39,7 @@ pub fn order_card(payment: &Payment, around: &Around, cx: &App) -> AnyElement {
         state_line(marks, now.since(payment.pay_before), cx)
     });
     let refund = now.and_then(|now| now.refund.as_ref());
-    let refund = refund.map(|refund| {
-        let words = Some(refund_words(refund));
-        state_line([refund_mark(refund)], words, cx)
-    });
+    let refund = refund.map(|refund| state_line([refund_mark(refund)], refund_words(refund), cx));
     div()
         .min_w(px(WIDTH))
         .mb(px(6.0))
