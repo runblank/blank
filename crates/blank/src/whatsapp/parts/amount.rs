@@ -61,6 +61,14 @@ pub fn cost(smallest: i64, code: &str) -> String {
     }
 }
 
+/// What something that isn't free costs, in a sentence: `₹0.12`, or `less than $0.01`.
+pub fn charged(smallest: i64, code: &str) -> String {
+    match smallest {
+        0 => format!("less than {}", price(1, code)),
+        smallest => price(smallest, code),
+    }
+}
+
 /// The sign of a currency, for the field of an amount, or else its code.
 pub fn sign(code: &str) -> String {
     known(code).map_or_else(|| code.to_ascii_uppercase(), |known| known.sign.to_string())

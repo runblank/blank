@@ -4,7 +4,7 @@ use blank_protocol::whatsapp::{Audience, LeftOut, LeftOutWhy};
 use blank_theme::ActiveTheme;
 use gpui::{App, FontWeight, HighlightStyle, StyledText};
 
-use crate::whatsapp::parts::amount::{count, rough_cost};
+use crate::whatsapp::parts::amount::{charged, count, rough_cost};
 
 /// `83 people`, or `1 person`.
 pub fn people(number: u64) -> String {
@@ -46,6 +46,10 @@ pub fn left_out(left: &[LeftOut]) -> Option<String> {
 /// What Meta charges for it: `Meta charges about ₹72.`
 pub fn cost(audience: &Audience) -> Option<String> {
     let cost = audience.cost.as_ref()?;
+    if cost.amount == 0 && audience.gets_it > 0 {
+        let amount = charged(cost.amount, &cost.currency);
+        return Some(format!("Meta charges {amount}."));
+    }
     let amount = rough_cost(cost.amount, &cost.currency);
     Some(match audience.at_most {
         true => format!("Meta charges {amount} at most."),

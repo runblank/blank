@@ -6,7 +6,7 @@ use blank_whatsapp::{ARCHIVED_FOR, Money};
 use gpui::Context;
 
 use super::TemplatePanel;
-use crate::whatsapp::parts::{Help, Notice, NoticeSign, SidePanel, When, amount::price};
+use crate::whatsapp::parts::{Help, Notice, NoticeSign, SidePanel, When, amount::charged};
 
 const DAY: i64 = 24 * 60 * 60;
 
@@ -145,6 +145,6 @@ fn moved(moves: &Moves) -> String {
 /// What one message costs before and after a move.
 fn costs(moves: &Moves) -> Option<(String, String)> {
     let (before, after) = moves.price.as_ref()?;
-    let words = |money: &Money| price(money.amount, &money.currency);
+    let words = |money: &Money| charged(money.amount, &money.currency);
     Some((words(before), words(after)))
 }
