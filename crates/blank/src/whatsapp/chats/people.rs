@@ -1,7 +1,7 @@
 //! Everyone with a phone number in the owner's lists, to start a chat with one of them.
 
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, icons};
+use blank_ui::{Button, PickChoice, PickList, PickListEvent, icons};
 use gpui::{
     App, BoxShadow, Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render,
     ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
@@ -25,9 +25,10 @@ pub struct Person {
 pub enum PeopleEvent {
     /// Other people are wanted: read the page again.
     Changed,
-    /// A chat with this phone number.
+    /// A chat with this phone number on this number of the business.
     Chosen {
         phone: String,
+        number: String,
     },
     NewGroup,
     Close,
@@ -37,21 +38,34 @@ pub enum PeopleEvent {
 pub struct People {
     find: Entity<FindField>,
     pages: Entity<Pages>,
+    from: Entity<PickList>,
     rows: Vec<Person>,
     /// How many people there are with the words searched for, once they have been read.
     total: Option<u64>,
     everyone: u64,
     scroll: ScrollHandle,
-    _heard: [Subscription; 2],
+    _heard: [Subscription; 3],
 }
 
 impl EventEmitter<PeopleEvent> for People {}
 
 impl People {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(numbers: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let find =
             cx.new(|cx| FindField::new("Search a name or type a number", window, cx).width(292.0));
         let pages = cx.new(|_| Pages::narrow());
+        let first = numbers.first().cloned().unwrap_or_default();
+        let choices = numbers
+            .into_iter()
+            .map(|name| PickChoice::new(name.clone(), name))
+            .collect();
+        let from = cx.new(|cx| {
+            PickList::new(window, cx)
+                .with_choices(choices)
+                .with_chosen(first)
+                .with_no_none()
+                .with_search(false)
+        });
         let heard = [
             cx.subscribe(&find, Self::searched),
             cx.subscribe(&pages, |this, _, event, cx| {
@@ -59,10 +73,17 @@ impl People {
                 this.to_top();
                 cx.emit(PeopleEvent::Changed);
             }),
+            cx.subscribe(&from, |_, from, event, cx| {
+                if let PickListEvent::Picked(Some(key)) = event {
+                    let key = key.clone();
+                    from.update(cx, |from, cx| from.set_chosen(Some(key), cx));
+                }
+            }),
         ];
         Self {
             find,
             pages,
+            from,
             rows: Vec::new(),
             total: None,
             everyone: 0,
@@ -119,7 +140,8 @@ impl People {
     }
 
     fn choose(&self, phone: String, cx: &mut Context<Self>) {
-        cx.emit(PeopleEvent::Chosen { phone });
+        let number = self.from.read(cx).chosen().unwrap_or_default().to_string();
+        cx.emit(PeopleEvent::Chosen { phone, number });
     }
 
     /// One row: the name with the lists at the right, and the phone number under it.
@@ -290,5 +312,23 @@ impl Render for People {
                     .child(self.rows(cx)),
             )
             .child(self.pages.clone())
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.0))
+                    .h(px(52.0))
+                    .pl(px(20.0))
+                    .pr(px(14.0))
+                    .child(div().text_color(colors.soft).child("From"))
+                    .child(div().w(px(112.0)).child(self.from.clone()))
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("cancel", "Cancel")
+                            .plain()
+                            .on_click(cx.listener(|_, _, _, cx| Self::close(cx))),
+                    ),
+            )
     }
 }
