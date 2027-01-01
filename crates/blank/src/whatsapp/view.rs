@@ -2,6 +2,7 @@
 //! over it or stands beside it.
 
 use std::collections::HashMap;
+use std::mem::discriminant;
 use std::rc::Rc;
 
 use blank_protocol::whatsapp::{Standing, WhatsAppNews};
@@ -220,7 +221,12 @@ impl WhatsAppView {
                 if let Some(beside) = place.beside() {
                     self.stand_beside(beside, cx);
                 }
-                let view = self.make(&place, cx);
+                let under = self.trail.last_mut().or(self.tab.as_mut());
+                let old = under.and_then(|under| under.side.take());
+                let same = old.filter(|(old, view)| {
+                    discriminant(old) == discriminant(&place) && view.turn(&place, cx)
+                });
+                let view = same.map_or_else(|| self.make(&place, cx), |(_, view)| view);
                 if let Some(under) = self.trail.last_mut().or(self.tab.as_mut()) {
                     under.stand(Some((place, view)), cx);
                 }

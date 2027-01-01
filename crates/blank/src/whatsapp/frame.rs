@@ -29,6 +29,12 @@ pub trait PlaceView: Render + Sized {
     /// Another side panel stands beside the view, or none anymore: marks the row it is of.
     fn beside(&mut self, _side: Option<&Place>, _cx: &mut Context<Self>) {}
 
+    /// Another side panel of the same kind takes the place of this one: a panel that can show
+    /// it too takes it, keeps what it shows until that was read, and returns true.
+    fn turn(&mut self, _place: &Place, _cx: &mut Context<Self>) -> bool {
+        false
+    }
+
     /// Something in WhatsApp changed: reads again what the view shows of it. What a person
     /// was typing stays.
     fn heard(&mut self, _news: &WhatsAppNews, _cx: &mut Context<Self>) {}
@@ -57,6 +63,7 @@ pub(super) trait AnyPlace {
     fn buttons(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement>;
     fn go(&self, place: &Place, cx: &mut App);
     fn beside(&self, side: Option<&Place>, cx: &mut App);
+    fn turn(&self, place: &Place, cx: &mut App) -> bool;
     fn heard(&self, news: &WhatsAppNews, cx: &mut App);
     fn dismiss(&self, cx: &mut App) -> bool;
     fn keeps_bar(&self, cx: &App) -> bool;
@@ -82,6 +89,10 @@ impl<V: PlaceView> AnyPlace for Entity<V> {
 
     fn beside(&self, side: Option<&Place>, cx: &mut App) {
         self.update(cx, |view, cx| view.beside(side, cx));
+    }
+
+    fn turn(&self, place: &Place, cx: &mut App) -> bool {
+        self.update(cx, |view, cx| view.turn(place, cx))
     }
 
     fn heard(&self, news: &WhatsAppNews, cx: &mut App) {
