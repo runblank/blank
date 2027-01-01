@@ -1,6 +1,11 @@
 //! The QR code of a link. It is made here, so that its picture can be drawn, saved and printed
 //! without asking anybody.
 
+use std::fmt::Write;
+
+/// The white edge that a phone needs to find the code, in modules.
+const EDGE: usize = 3;
+
 /// How many modules the two codes are wide, how many bytes they hold for the address and how
 /// these are split, and how many bytes put mistakes right in each part. A reader can lose about
 /// 15 percent of the picture.
@@ -67,6 +72,41 @@ impl QrCode {
     /// Whether the module in this row and column is black.
     pub fn is_black(&self, row: usize, column: usize) -> bool {
         column < self.side && self.black.get(row * self.side + column) == Some(&true)
+    }
+
+    /// The code with its white edge as an SVG file, which stays sharp at any size.
+    pub fn svg(&self) -> String {
+        let whole = self.side + 2 * EDGE;
+        let mut path = String::new();
+        for row in 0..self.side {
+            for column in (0..self.side).filter(|column| self.is_black(row, *column)) {
+                let (x, y) = (column + EDGE, row + EDGE);
+                // Writing into a text can't fail.
+                let _ = write!(path, "M{x} {y}h1v1h-1z");
+            }
+        }
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {whole} {whole}\" \
+             shape-rendering=\"crispEdges\"><path fill=\"#fff\" d=\"M0 0h{whole}v{whole}H0z\"/>\
+             <path d=\"{path}\"/></svg>\n"
+        )
+    }
+
+    /// The code with its white edge as a picture of at least this many pixels: how many it is
+    /// wide and high, and a byte for each, 0 for black and 255 for white.
+    pub fn picture(&self, at_least: u32) -> (u32, Vec<u8>) {
+        let whole = self.side + 2 * EDGE;
+        let scale = (at_least as usize).div_ceil(whole).max(1);
+        let side = whole * scale;
+        let module = |pixel: usize| (pixel / scale).checked_sub(EDGE);
+        let pixels = (0..side * side).map(|at| {
+            let black = match (module(at / side), module(at % side)) {
+                (Some(row), Some(column)) => self.is_black(row, column),
+                _ => false,
+            };
+            if black { 0 } else { 255 }
+        });
+        (side as u32, pixels.collect())
     }
 }
 
@@ -229,5 +269,30 @@ impl Drawing {
             }
             up = !up;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_gets_the_smallest_code_that_holds_it() {
+        let side = |length| QrCode::of(&"a".repeat(length)).map(|code| code.side());
+        assert_eq!(side(42), Some(29));
+        assert_eq!(side(43), Some(33));
+        assert_eq!(side(62), Some(33));
+        assert_eq!(side(63), None);
+    }
+
+    /// The example that the standard for QR codes works through.
+    #[test]
+    fn mistakes_are_put_right_as_the_standard_says() {
+        let part = [
+            0x10, 0x20, 0x0c, 0x56, 0x61, 0x80, 0xec, 0x11, 0xec, 0x11, 0xec, 0x11, 0xec, 0x11,
+            0xec, 0x11,
+        ];
+        let mends = [0xa5, 0x24, 0xd4, 0xc1, 0xed, 0x36, 0xc7, 0x87, 0x2c, 0x55];
+        assert_eq!(mending(&part, mends.len()), mends);
     }
 }
