@@ -94,6 +94,10 @@ impl Formatted {
                 font_weight: look.bold.then_some(bold),
                 font_style: look.italic.then_some(FontStyle::Italic),
                 color: look.link.then_some(link),
+                underline: look.link.then(|| gpui::UnderlineStyle {
+                    thickness: px(1.0),
+                    ..gpui::UnderlineStyle::default()
+                }),
                 strikethrough: look.crossed_out.then(|| gpui::StrikethroughStyle {
                     thickness: px(1.0),
                     color: None,
