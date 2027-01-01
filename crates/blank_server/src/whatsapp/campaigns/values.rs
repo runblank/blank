@@ -7,7 +7,7 @@ use blank_db::{
 };
 use blank_whatsapp::{
     ChosenTemplate, Clock, Content, Found, Product, Refusal, SentSpecial, SentTemplate, Template,
-    ValueFrom,
+    TemplateKind, ValueFrom,
     rules::values::{self, Sending},
 };
 use serde::Deserialize;
@@ -19,6 +19,11 @@ use crate::whatsapp::{
     send::{Stands, for_sale, look_up},
     templates,
 };
+
+/// Why somebody is left out when it is their turn: something in their row can't be sent, or the
+/// offer ended while they waited.
+const NO_VALUE: &str = "no_value";
+const OFFER_ENDED: &str = "offer_ended";
 
 /// Checks what everybody's message says the same, when the last of them goes out at this
 /// moment. Gives it with the places looked up, and everything that is wrong. What comes from a
@@ -96,22 +101,40 @@ impl Writes {
         })
     }
 
-    /// The message of one person. Nothing when their row holds something that can't be sent.
-    pub(super) fn message(&self, turn: &WhatsAppTurn) -> Option<WhatsAppMessage> {
+    /// The message of one person, or in one word why they are left out.
+    pub(super) fn message(&self, turn: &WhatsAppTurn) -> Result<WhatsAppMessage, &'static str> {
         let values = Value::Object(turn.values.0.clone());
-        let mut values = BTreeMap::<String, String>::deserialize(values).ok()?;
+        let mut values = BTreeMap::<String, String>::deserialize(values).map_err(|_| NO_VALUE)?;
         values.retain(|key, _| self.picks != Some(key));
-        let content = Content::Template(Box::new(self.sent(&values, &turn.phone)?));
-        let Ok(Value::Object(holds)) = serde_json::to_value(&content) else {
-            return None;
+        let sent = self.sent(&values, &turn.phone);
+        let left_out = || {
+            if self.is_over(&values) {
+                OFFER_ENDED
+            } else {
+                NO_VALUE
+            }
         };
-        Some(WhatsAppMessage {
+        let content = Content::Template(Box::new(sent.ok_or_else(left_out)?));
+        let Ok(Value::Object(holds)) = serde_json::to_value(&content) else {
+            return Err(NO_VALUE);
+        };
+        Ok(WhatsAppMessage {
             kind: content.kind().to_string(),
             text: content.words().to_string(),
             file: content.files().first().and_then(|file| file.path.clone()),
             content: Stored(holds),
             ..self.message.clone()
         })
+    }
+
+    /// Whether the offer in it has ended.
+    fn is_over(&self, values: &BTreeMap<String, String>) -> bool {
+        let ends = match &self.template.kind {
+            TemplateKind::LimitedOffer(offer) if offer.shows_end => values.get("ends"),
+            _ => None,
+        };
+        let ends = ends.and_then(|ends| self.clock.read(ends));
+        ends.is_some_and(|ends| ends <= self.now)
     }
 
     /// The same as it is sent to this phone number.

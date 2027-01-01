@@ -51,7 +51,7 @@ pub(in crate::whatsapp) async fn were_chosen(
             now: unix_secs() as i64,
         };
         let writes = Writes::new(db, &campaign, &template, &stands).await?;
-        let write = move |turn: &_| writes.message(turn);
+        let write = move |turn: &_| writes.message(turn).ok();
         db.whatsapp_were_chosen(&campaign.name, &campaign.number, sent, write)
             .await?;
         if campaign.started_at.is_none() {

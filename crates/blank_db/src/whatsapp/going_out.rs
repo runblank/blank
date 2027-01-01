@@ -212,7 +212,7 @@ async fn take(
     conn: &mut PgConnection,
     campaign: &WhatsAppCampaign,
     room: WhatsAppRoom,
-    write: &mut (dyn FnMut(&WhatsAppTurn) -> Option<WhatsAppMessage> + Send),
+    write: &mut (dyn FnMut(&WhatsAppTurn) -> Result<WhatsAppMessage, &'static str> + Send),
 ) -> anyhow::Result<WhatsAppTurns> {
     let (mut first, mut full) = (room.first, false);
     let (mut out, mut people) = (Vec::new(), Vec::new());
@@ -230,9 +230,12 @@ async fn take(
             full = true;
             continue;
         }
-        let Some(message) = write(&turn) else {
-            out.push((turn.place, "no_value"));
-            continue;
+        let message = match write(&turn) {
+            Ok(message) => message,
+            Err(why) => {
+                out.push((turn.place, why));
+                continue;
+            }
         };
         first = first.map(|left| left - u32::from(turn.counts));
         people.push((turn, message));
@@ -293,12 +296,14 @@ pub(super) async fn note_taken(
 
 impl Database {
     /// Takes the next people of a campaign that goes out. `write` writes the message of one of
-    /// them, or nothing when it can't be filled in for them.
+    /// them, or says in one word why it can't be filled in for them.
     pub fn take_whatsapp_turns(
         &self,
         campaign: &str,
         room: WhatsAppRoom,
-        mut write_one: impl FnMut(&WhatsAppTurn) -> Option<WhatsAppMessage> + Send + 'static,
+        mut write_one: impl FnMut(&WhatsAppTurn) -> Result<WhatsAppMessage, &'static str>
+        + Send
+        + 'static,
     ) -> impl Future<Output = anyhow::Result<WhatsAppTurns>> + Send + 'static {
         let (db, campaign) = (self.clone(), campaign.to_string());
         self.run(async move {
