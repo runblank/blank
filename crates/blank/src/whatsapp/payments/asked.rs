@@ -4,7 +4,7 @@ use blank_protocol::whatsapp::ProductLine;
 use blank_whatsapp::{
     AskForPayment, AskedItem, DeliverTo, Delivery, Extra, Money, OrderItem, PayButton, Payment,
     Product, Refusal,
-    rules::selling::{MOST_BY_UPI, above_upi, check_payment, in_stock, pay_within},
+    rules::selling::{MOST_BY_UPI, above_upi, check_payment, in_stock, pay_within, used_order},
 };
 
 use super::CURRENCY;
@@ -229,9 +229,13 @@ impl Asked {
         Some(rupees(sums.total))
     }
 
-    /// Everything wrong with it. `to_upi` says that the money goes to a UPI ID.
-    pub fn mistakes(&self, to_upi: bool) -> Vec<Refusal> {
+    /// Everything wrong with it. `used` says that there was an order with this number, and
+    /// `to_upi` that the money goes to a UPI ID.
+    pub fn mistakes(&self, used: bool, to_upi: bool) -> Vec<Refusal> {
         let mut wrong = check_payment(&self.filled(""), CURRENCY);
+        if used {
+            wrong.push(used_order(self.order.trim()));
+        }
         for (place, item) in self.items.iter().enumerate() {
             let wants = item.quantity.trim().parse::<i64>().unwrap_or_default();
             if let Some(left) = item.left.filter(|left| wants > *left) {
@@ -333,4 +337,38 @@ pub fn address_in(lines: &[(String, String)]) -> DeliverTo {
     }
     to.address = address.join(", ").chars().take(LONGEST_ADDRESS).collect();
     to
+}
+
+/// The order number that comes after the ones in use, which are given with the newest first:
+/// the digits at the end of the newest count on. Nothing when none of them ends with a digit.
+pub fn number_after(used: &[String]) -> Option<String> {
+    let is_digit = |letter: char| letter.is_ascii_digit();
+    let newest = used.iter().find(|order| order.ends_with(is_digit))?;
+    let (start, digits) = newest.split_at(newest.trim_end_matches(is_digit).len());
+    let (mut number, width) = (digits.parse::<u64>().ok()?, digits.len());
+    loop {
+        number = number.checked_add(1)?;
+        let next = format!("{start}{number:0width$}");
+        if !used.contains(&next) {
+            return Some(next);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn order_numbers_count_on_from_the_newest() {
+        let after = |used: &[&str]| {
+            let used: Vec<String> = used.iter().map(|order| order.to_string()).collect();
+            number_after(&used)
+        };
+        assert_eq!(after(&["1080", "1079"]).as_deref(), Some("1081"));
+        assert_eq!(after(&["HK-0099", "HK-0100"]).as_deref(), Some("HK-0101"));
+        assert_eq!(after(&["spring", "7"]).as_deref(), Some("8"));
+        assert_eq!(after(&["spring"]), None);
+        assert_eq!(after(&[]), None);
+    }
 }

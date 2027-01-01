@@ -1,12 +1,13 @@
 //! Asking for a payment in a chat: the window with the order, and the phone beside it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use blank_core::ListQuery;
 use blank_protocol::{
     Nothing, call,
     whatsapp::{
-        Line, Message, MessagePage, MessagesOf, Part, PaymentAccount, PaymentAccounts,
-        Place as Lines, ProductLine, WhatsAppNews,
+        Line, ListOf, Listed, Message, MessagePage, MessagesOf, Part, PaymentAccount,
+        PaymentAccounts, PaymentLine, Place as Lines, ProductLine, WhatsAppNews,
     },
 };
 use blank_ui::{PickChoice, whatsapp::Said};
@@ -18,7 +19,8 @@ use gpui::{
 
 use super::{
     ask_fields::{Picks, THROUGH},
-    asked::{Asked, Item, address_in, is_right},
+    asked::{Asked, Item, address_in, is_right, number_after},
+    order::of_order,
     outgoing::{AboutOrder, Outgoing},
 };
 use crate::whatsapp::{
@@ -39,6 +41,9 @@ const WIDTH: f32 = 860.0;
 /// How large the largest picture of a product is here.
 const PICTURE: f32 = 48.0;
 
+/// How many orders are looked through for the number that comes next.
+const LATEST_ORDERS: u64 = 50;
+
 /// How many messages are looked through for the order and the address.
 const MESSAGES: u64 = 50;
 
@@ -46,6 +51,8 @@ const MESSAGES: u64 = 50;
 #[derive(Default)]
 struct Reading {
     accounts: Option<Task<()>>,
+    numbers: Option<Task<()>>,
+    number: Option<Task<()>>,
     chat: Option<Task<()>>,
     products: Option<Task<()>>,
 }
@@ -65,6 +72,8 @@ pub struct AskForPayment {
     pub(super) pictures: Entity<Files>,
     /// The accounts that take payments. Missing until they are read.
     accounts: Option<Vec<PaymentAccount>>,
+    /// The order numbers of which it is known that they are taken.
+    taken: BTreeSet<String>,
     reading: Reading,
     _pictures: Subscription,
 }
@@ -92,12 +101,14 @@ impl AskForPayment {
             picker: None,
             pictures,
             accounts: None,
+            taken: BTreeSet::new(),
             reading: Reading::default(),
             _pictures: drawn,
         };
         // What is too much for the account comes from the amounts, not from this field.
         this.mistakes.reached(THROUGH);
         this.read_accounts(cx);
+        this.read_numbers(cx);
         this.write_to(chat, cx);
         this
     }
@@ -134,6 +145,39 @@ impl AskForPayment {
             });
         }
         self.changed(cx);
+    }
+
+    /// Finds the number that the next order gets.
+    fn read_numbers(&mut self, cx: &mut Context<Self>) {
+        let asked = ListOf {
+            find: ListQuery::default(),
+            from: 0,
+            count: LATEST_ORDERS,
+        };
+        let came = |this: &mut Self, found: Listed<PaymentLine>, cx: &mut Context<Self>| {
+            let used: Vec<String> = found.rows.into_iter().map(|line| line.order).collect();
+            if this.asked.order.is_empty()
+                && let Some(next) = number_after(&used)
+            {
+                this.asked.order = next;
+            }
+            this.taken.extend(used);
+            this.fill_again(cx);
+        };
+        let frame = &self.out.frame;
+        self.reading.numbers = ask::<call::WhatsAppPayments, _>(frame, asked, cx, came);
+    }
+
+    /// Finds out whether there was an order with the number that stands in the field.
+    fn read_number(&mut self, cx: &mut Context<Self>) {
+        let asked = of_order(self.asked.order.trim());
+        let came = |this: &mut Self, found: Listed<PaymentLine>, cx: &mut Context<Self>| {
+            this.taken
+                .extend(found.rows.into_iter().map(|line| line.order));
+            this.changed(cx);
+        };
+        let frame = &self.out.frame;
+        self.reading.number = ask::<call::WhatsAppPayments, _>(frame, asked, cx, came);
     }
 
     /// Takes the order that is answered and the address, when they are in these messages.
@@ -179,7 +223,8 @@ impl AskForPayment {
         let accounts = self.accounts.iter().flatten();
         let mut chosen = accounts.filter(|account| account.name == self.asked.through);
         let to_upi = chosen.any(|account| account.service == BY_UPI);
-        self.mistakes.set(self.asked.mistakes(to_upi));
+        let used = self.taken.contains(self.asked.order.trim());
+        self.mistakes.set(self.asked.mistakes(used, to_upi));
         self.mark(cx);
         cx.notify();
     }
@@ -209,6 +254,9 @@ impl AskForPayment {
                 {
                     *words = text;
                     self.mistakes.typed(mistakes_of(at));
+                    if at == "order" {
+                        self.read_number(cx);
+                    }
                     self.changed(cx);
                 }
             }
@@ -359,6 +407,7 @@ impl PlaceView for AskForPayment {
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
         if news.parts.contains(&Part::Payments) {
             self.read_accounts(cx);
+            self.read_number(cx);
         }
     }
 }
