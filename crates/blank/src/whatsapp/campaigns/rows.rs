@@ -9,17 +9,25 @@ use crate::whatsapp::parts::{
     ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count, found,
 };
 
-/// The columns of a tab.
-pub(super) fn columns(tab: CampaignTab) -> Vec<TableColumn> {
+/// The columns of a tab. With a side panel beside the list there is only room for some.
+pub(super) fn columns(tab: CampaignTab, beside: bool) -> Vec<TableColumn> {
     use ColumnWidth::{Fixed, Share};
     let number =
         |key: &'static str, title, width| TableColumn::new(key, title, Fixed(width)).number();
     let figures = [
-        number("read", "Read", 44.0),
-        number("replied", "Replied", 52.0),
-        number("failed", "Failed", 44.0),
+        number("read", "Read", if beside { 38.0 } else { 44.0 }),
+        number("replied", "Replied", if beside { 54.0 } else { 52.0 }),
+        number("failed", "Failed", if beside { 42.0 } else { 44.0 }),
         number("goes_out_at", "Date", 88.0),
     ];
+    if beside {
+        let mut columns = vec![
+            TableColumn::new("name", "Campaign", Share(1.0)),
+            TableColumn::new("state", "Status", Fixed(96.0)),
+        ];
+        columns.extend(figures);
+        return columns;
+    }
     let all = matches!(tab, CampaignTab::All | CampaignTab::Sent);
     let (name, list, from) = if all {
         (1.05, 74.0, 52.0)
@@ -71,7 +79,7 @@ impl CampaignList {
         let Some(line) = self.rows.get(row) else {
             return Vec::new();
         };
-        let columns = columns(self.tab);
+        let columns = columns(self.tab, self.beside.is_some());
         let cells = columns
             .iter()
             .map(|column| self.cell(&column.key, line, cx));

@@ -22,6 +22,8 @@ use crate::whatsapp::{CampaignStart, Frame, Place, PlaceView};
 /// All campaigns.
 pub struct CampaignsView {
     frame: Frame,
+    /// The campaign whose panel stands beside the list.
+    beside: Option<String>,
     /// It needs a window, so it is made when it is first drawn.
     list: Option<Entity<CampaignList>>,
     /// Until when Meta has stopped every campaign, and the scheduled ones this keeps back.
@@ -37,6 +39,7 @@ impl CampaignsView {
         let standing = store.map(|store| cx.observe(store, |this, _, cx| this.meet_standing(cx)));
         let mut this = Self {
             frame,
+            beside: None,
             list: None,
             stopped_until: None,
             held: None,
@@ -51,8 +54,8 @@ impl CampaignsView {
         if let Some(list) = &self.list {
             return list.clone();
         }
-        let frame = self.frame.clone();
-        let list = cx.new(|cx| CampaignList::new(frame, window, cx));
+        let (frame, beside) = (self.frame.clone(), self.beside.clone());
+        let list = cx.new(|cx| CampaignList::new(frame, beside, window, cx));
         // The keys go through the rows from the start.
         window.focus(&list.focus_handle(cx), cx);
         self.list = Some(list.clone());
@@ -81,6 +84,17 @@ impl PlaceView for CampaignsView {
     fn go(&mut self, _place: &Place, cx: &mut Context<Self>) {
         if let Some(list) = &self.list {
             list.update(cx, |list, cx| list.show_tab(CampaignTab::All, cx));
+        }
+    }
+
+    fn beside(&mut self, side: Option<&Place>, cx: &mut Context<Self>) {
+        self.beside = match side {
+            Some(Place::Campaign { campaign }) => Some(campaign.clone()),
+            _ => None,
+        };
+        if let Some(list) = &self.list {
+            let beside = self.beside.clone();
+            list.update(cx, |list, cx| list.stand_beside(beside, cx));
         }
     }
 

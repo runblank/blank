@@ -44,6 +44,7 @@ impl CampaignList {
 
     /// Reads the first page for another tab, other words, filters or another order.
     pub(super) fn search(&mut self, cx: &mut Context<Self>) {
+        self.toward = None;
         self.pages.update(cx, |pages, cx| pages.restart(cx));
         self.read(true, cx);
     }

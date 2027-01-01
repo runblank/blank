@@ -84,8 +84,8 @@ impl CampaignList {
     }
 
     pub(super) fn bar(&self, cx: &Context<Self>) -> Div {
-        // The line with the pages says it too.
-        let hidden = self.pages.read(cx).is_shown();
+        // The line with the pages says it too, and a side panel leaves no room for it.
+        let hidden = self.pages.read(cx).is_shown() || self.beside.is_some();
         let known = self.known.filter(|_| !hidden);
         let words = known.map(|known| -> SharedString {
             match known.total == known.all {
