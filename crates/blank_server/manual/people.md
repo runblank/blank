@@ -165,7 +165,8 @@ REVOKE ALL ON ALL TABLES IN SCHEMA whatsapp FROM sales;
   Every number: `USING (true)`.
 - `SELECT` alone lets them look. `INSERT` on `messages` lets them write to customers, and
   the other rights work the same way: on `campaigns` for offers to many people, on
-  `templates` for templates, on `numbers` for the numbers themselves.
+  `templates` for templates, on `numbers` for the numbers themselves, and on `accounts` for
+  what holds for all numbers, such as what Meta may change in offers.
 - What they may do there, you may do for them with `whatsapp_do`, and nothing more.
 - A check for somebody in sales: `SELECT number, count(*) FROM whatsapp.chats GROUP BY
   number`. It gives one number, and is refused for somebody outside.
