@@ -16,10 +16,10 @@ use super::{Group, refusal, told, words};
 use crate::{
     shared::unix_secs,
     whatsapp::{
-        functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
+        functions::{Answer, By, Came, Step, Work, broke, not_allowed, nothing_stops},
         meta::MetaError,
         save_number::at_meta,
-        send::Stands,
+        send::{LONGEST_WAIT, LOOKS_EVERY, Stands},
     },
 };
 
@@ -100,7 +100,7 @@ pub(in crate::whatsapp) async fn change_members(
         return Err(vec![refusal(no)]);
     }
 
-    let now = everybody(work, &group.row).await?;
+    let now = settled(work, &group.row, &people).await?;
     let mut stay = Vec::new();
     for one in &people {
         let now = now.iter().find(|now| now.place == one.place);
@@ -238,4 +238,24 @@ async fn turned_away(
     };
     let told = work.db.whatsapp_group_told(report).await;
     told.map(drop).map_err(broke)
+}
+
+/// How everybody stands: at once for somebody who sees the group, and for an agent once Meta
+/// told it of each of these people.
+async fn settled(
+    work: &Work,
+    group: &WhatsAppGroup,
+    people: &[WhatsAppMember],
+) -> Result<Vec<WhatsAppMember>, Vec<Refusal>> {
+    let begun = tokio::time::Instant::now();
+    loop {
+        let now = everybody(work, group).await?;
+        let waits = now
+            .iter()
+            .any(|one| one.waits.is_some() && people.iter().any(|asked| asked.place == one.place));
+        if !waits || work.by == By::Hand || begun.elapsed() >= LONGEST_WAIT {
+            return Ok(now);
+        }
+        tokio::time::sleep(LOOKS_EVERY).await;
+    }
 }
