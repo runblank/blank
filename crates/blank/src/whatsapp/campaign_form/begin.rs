@@ -1,13 +1,18 @@
-//! What the form begins with: a template, a campaign to change or to copy.
+//! What the form begins with: a template, a campaign to change or to copy, or the people an
+//! earlier one did not reach.
 
 use std::rc::Rc;
 
+use blank_core::Json;
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{AudienceList, AudienceOf, ByName, Campaign, CampaignState, TemplateOf},
+    whatsapp::{
+        AudienceList, AudienceOf, ByName, Campaign, CampaignPeopleOf, CampaignState, ListOf,
+        MOST_ROWS, TemplateOf, WhyNot,
+    },
 };
 use blank_whatsapp::Template;
-use gpui::{App, AsyncApp, Context, Entity};
+use gpui::{App, AsyncApp, Context, Entity, SharedString};
 
 use super::{
     CampaignForm,
@@ -17,7 +22,10 @@ use super::{
     when::GoesOut,
     written::Written,
 };
-use crate::{store::Store, whatsapp::CampaignStart};
+use crate::{
+    store::Store,
+    whatsapp::{CampaignStart, chats::missed::reason},
+};
 
 /// Something the form begins with that could not be read.
 struct NotRead;
@@ -78,6 +86,40 @@ async fn audience(
     }))
 }
 
+/// The phone numbers of everybody the campaign did not reach for this reason, and who didn't
+/// get it since.
+async fn missed(
+    store: &Entity<Store>,
+    campaign: &str,
+    why: WhyNot,
+    cx: &mut AsyncApp,
+) -> Result<Vec<Json>, NotRead> {
+    let mut phones = Vec::new();
+    let mut from = 0;
+    loop {
+        let asked = CampaignPeopleOf {
+            campaign: campaign.to_string(),
+            why,
+            list: ListOf {
+                from,
+                count: MOST_ROWS,
+                ..ListOf::default()
+            },
+        };
+        let found = ask::<call::WhatsAppCampaignPeople>(store, asked, cx).await?;
+        let people = found.people;
+        from += people.rows.len() as u64;
+        if people.rows.is_empty() {
+            return Ok(phones);
+        }
+        let waiting = people.rows.into_iter().filter(|person| !person.sent_again);
+        phones.extend(waiting.filter_map(|person| person.phone).map(Json::String));
+        if from >= people.total {
+            return Ok(phones);
+        }
+    }
+}
+
 /// What a form begins with.
 struct Begun {
     written: Written,
@@ -93,7 +135,7 @@ impl Begun {
         start: CampaignStart,
         cx: &mut AsyncApp,
     ) -> Result<Option<Self>, NotRead> {
-        let (name, edits) = match start {
+        let (name, edits, why) = match start {
             CampaignStart::New => return Ok(None),
             CampaignStart::Template(key) => {
                 let of = TemplateOf {
@@ -102,19 +144,25 @@ impl Begun {
                 };
                 return Ok(template(store, of, cx).await?.map(Self::with_template));
             }
-            CampaignStart::Edit(name) => (name, true),
-            CampaignStart::Copy(name) => (name, false),
-            CampaignStart::Again { campaign, .. } => (campaign, false),
+            CampaignStart::Edit(name) => (name, true, None),
+            CampaignStart::Copy(name) => (name, false, None),
+            CampaignStart::Again { campaign, why } => (campaign, false, Some(reason(&why))),
         };
         let asked = ByName { name };
         let Some(campaign) = ask::<call::WhatsAppCampaign>(store, asked, cx).await? else {
             return Ok(None);
         };
         let line = &campaign.line;
-        let audience = match &campaign.audience {
+        let mut audience = match &campaign.audience {
             Some(saved) => audience(store, saved, cx).await?,
             None => None,
         };
+        if let Some((why, chosen)) = why.zip(audience.as_mut()) {
+            let only = missed(store, &line.name, why, cx).await?;
+            chosen.ticks = only_these(store, chosen, &line.number, only, cx).await?;
+            chosen.narrowed.clear();
+            chosen.from = Some(come_from(why, &line.name));
+        }
         let template = match line.template.clone() {
             Some(of) => template(store, of, cx).await?,
             None => None,
@@ -174,6 +222,40 @@ impl Begun {
             is,
         }
     }
+}
+
+/// Ticks those of the list of `chosen` whose phone number is one of `phones`.
+async fn only_these(
+    store: &Entity<Store>,
+    chosen: &Chosen,
+    number: &str,
+    phones: Vec<Json>,
+    cx: &mut AsyncApp,
+) -> Result<Ticks, NotRead> {
+    if phones.is_empty() {
+        return Ok(Ticks::nobody());
+    }
+    let asked = AudienceOf {
+        filters: Vec::new(),
+        only: phones,
+        leave_out: Vec::new(),
+        all_keys: true,
+        ..chosen.asked(number, None, (0, 0))
+    };
+    let found = ask::<call::WhatsAppAudience>(store, asked, cx).await?;
+    Ok(match found.all_keys.is_empty() {
+        true => Ticks::nobody(),
+        false => Ticks::of(found.all_keys, Vec::new()),
+    })
+}
+
+/// What is said beside the list about people who come from an earlier campaign.
+fn come_from(why: WhyNot, campaign: &str) -> SharedString {
+    let why = match why {
+        WhyNot::HeldBack => "Held back",
+        _ => "Not reached",
+    };
+    format!("{why} in {campaign}").into()
 }
 
 impl CampaignForm {

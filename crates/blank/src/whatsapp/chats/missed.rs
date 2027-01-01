@@ -185,7 +185,7 @@ fn line(found: CampaignPerson) -> ChatLine {
 }
 
 /// The reason with the name a place has for it.
-fn reason(name: &str) -> WhyNot {
+pub fn reason(name: &str) -> WhyNot {
     match name {
         "not_on_whats_app" => WhyNot::NotOnWhatsApp,
         "held_back" => WhyNot::HeldBack,
