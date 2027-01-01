@@ -4,13 +4,15 @@
 use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
 
 use blank_core::Json;
-use gpui::{App, Entity, Global, Task, prelude::*};
+use blank_whatsapp::{Content, Refusal, rules::message::check};
+use gpui::{App, Entity, Global, SharedString, Task, prelude::*};
 
-use super::upload::Uploads;
+use super::{attached::Attachment, upload::Uploads};
 use crate::{
     cloud::write_whole,
     cloud_file::make_private,
     store::{HERE, Store, state_folder},
+    whatsapp::chats::Quoted,
 };
 
 const DRAFTS_FILE: &str = "whatsapp-drafts.json";
@@ -25,15 +27,36 @@ pub struct Key {
     pub chat: String,
 }
 
-/// What was written in one chat and not sent yet.
+/// What was written in one chat and not sent yet. Only its words stay after a restart.
 #[derive(Clone, Default)]
 pub struct Draft {
     pub words: String,
+    /// The message that is answered: its id, and what stands over the box for it.
+    pub answers: Option<(SharedString, Quoted)>,
+    /// The file that goes out with the words.
+    pub file: Option<Attachment>,
 }
 
 impl Draft {
+    /// The message as it stands there.
+    pub fn content(&self) -> Content {
+        let text = self.words.trim().to_string();
+        match &self.file {
+            Some(file) => file.content(text),
+            None => Content::Text { text },
+        }
+    }
+
+    /// Why its file can't go out.
+    pub fn file_refused(&self) -> Option<Refusal> {
+        self.file.as_ref()?;
+        let wrong = check(&self.content()).into_iter();
+        let mut wrong = wrong.filter(|refusal| refusal.at.as_deref() == Some("file"));
+        wrong.find(|refusal| !refusal.warns)
+    }
+
     fn is_empty(&self) -> bool {
-        self.words.trim().is_empty()
+        self.words.trim().is_empty() && self.answers.is_none() && self.file.is_none()
     }
 }
 
@@ -62,7 +85,11 @@ impl Default for Drafts {
                 };
                 drafts.extend(chats.into_iter().filter_map(|(chat, text)| {
                     let (whose, words) = (whose.clone(), text.as_str()?.to_string());
-                    Some((Key { whose, chat }, Draft { words }))
+                    let draft = Draft {
+                        words,
+                        ..Draft::default()
+                    };
+                    Some((Key { whose, chat }, draft))
                 }));
             }
         }
@@ -124,7 +151,8 @@ impl Drafts {
             return;
         };
         let all = drafts.drafts.iter();
-        let words: Vec<(Key, String)> = all
+        let words = all.filter(|(_, draft)| !draft.words.trim().is_empty());
+        let words: Vec<(Key, String)> = words
             .map(|(key, draft)| (key.clone(), draft.words.clone()))
             .collect();
         let pause = cx.background_executor().timer(PAUSE);

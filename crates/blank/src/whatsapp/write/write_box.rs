@@ -2,7 +2,6 @@
 //! chat until it is sent.
 
 use std::{
-    collections::HashMap,
     mem,
     time::{Duration, Instant},
 };
@@ -22,7 +21,6 @@ use gpui::{
 };
 
 use super::{
-    attached::Attachment,
     drafts::{Draft, Drafts, Key},
     plus_menu::{Offers, PlusMenu},
     recording::Recording,
@@ -41,14 +39,6 @@ const EMOJI: [[&str; 6]; 2] = [
     ["😮", "😢", "👋", "✅", "📍", "📅"],
 ];
 
-/// What goes out with the words.
-#[derive(Clone, Default)]
-pub(super) struct Beside {
-    /// The message that is answered: its id, and what stands over the box for it.
-    pub answers: Option<(SharedString, Quoted)>,
-    pub file: Option<Attachment>,
-}
-
 /// The box under the open chat. Chats holds one and tells it which chat is open.
 pub struct WriteBox {
     pub(super) frame: Frame,
@@ -62,9 +52,6 @@ pub struct WriteBox {
     pub(super) new: Option<Somebody>,
     /// The field for the words. It is made with the first picture of the box.
     pub(super) words: Option<Entity<LongTextInput>>,
-    pub(super) beside: Beside,
-    /// The same for the other chats.
-    others: HashMap<Key, Beside>,
     pub(super) recording: Option<Entity<Recording>>,
     pub(super) uploads: Entity<Uploads>,
     pub(super) emoji: Entity<EmojiMenu>,
@@ -111,8 +98,6 @@ impl WriteBox {
             group: None,
             new: None,
             words: None,
-            beside: Beside::default(),
-            others: HashMap::new(),
             recording: None,
             uploads,
             emoji,
@@ -163,13 +148,9 @@ impl WriteBox {
     /// Puts away what stood in the box for `before`, and takes out what is kept for the chat
     /// and the person it is for now.
     fn turn(&mut self, before: Option<Key>, cx: &mut Context<Self>) {
-        let beside = mem::take(&mut self.beside);
         if let Some(before) = before {
-            self.others.insert(before.clone(), beside);
             self.keep_recording(before, cx);
         }
-        let kept = self.key().and_then(|key| self.others.remove(&key));
-        self.beside = kept.unwrap_or_default();
         self.recording = None;
         self.no_microphone = false;
         self.refused.clear();
@@ -187,7 +168,9 @@ impl WriteBox {
 
     /// Answers a message of the open chat.
     pub fn answer(&mut self, message: SharedString, quoted: Quoted, cx: &mut Context<Self>) {
-        self.beside.answers = Some((message, quoted));
+        if let Some(key) = self.key() {
+            Drafts::change(&key, cx, |draft| draft.answers = Some((message, quoted)));
+        }
         self.hold = true;
         cx.notify();
     }
@@ -299,8 +282,8 @@ impl WriteBox {
         let words = self.draft(cx).map_or("", |draft| draft.words.trim());
         if self.words.is_some() && self.key().is_some() && words != self.text(cx).trim() {
             self.show_draft(cx);
-            cx.notify();
         }
+        cx.notify();
     }
 
     pub(super) fn text(&self, cx: &App) -> String {
@@ -344,17 +327,15 @@ impl WriteBox {
     }
 
     /// The message as it stands in the box.
-    pub(super) fn content(&self, cx: &App) -> Content {
-        let text = self.text(cx).trim().to_string();
-        match &self.beside.file {
-            Some(file) => file.content(text),
-            None => Content::Text { text },
-        }
+    fn content(&self, cx: &App) -> Content {
+        let draft = self.draft(cx);
+        draft.map_or_else(|| Draft::default().content(), Draft::content)
     }
 
     /// How many letters are too many, when it is another number than everywhere else.
     pub(super) fn too_long(&self, cx: &App) -> Option<(usize, usize)> {
-        let most = match self.beside.file.is_some() || self.without_template() {
+        let file = self.draft(cx).is_some_and(|draft| draft.file.is_some());
+        let most = match file || self.without_template() {
             true => LONGEST_BODY,
             false => LONGEST_TEXT,
         };
@@ -362,26 +343,10 @@ impl WriteBox {
         (letters > most).then_some((letters, most))
     }
 
-    /// Why the file in the box can't go out.
-    pub(super) fn file_refused(&self, cx: &App) -> Option<Refusal> {
-        self.beside.file.as_ref()?;
-        let wrong = check(&self.content(cx)).into_iter();
-        let mut wrong = wrong.filter(|refusal| refusal.at.as_deref() == Some("file"));
-        wrong.find(|refusal| !refusal.warns)
-    }
-
     pub(super) fn can_send(&self, cx: &App) -> bool {
         if let Some(recording) = &self.recording {
             return !recording.read(cx).is_empty();
         }
         self.too_long(cx).is_none() && !stops(&check(&self.content(cx)))
-    }
-
-    /// The state of a chat by its key, whether it is the open one or not.
-    pub(super) fn beside_of(&mut self, key: &Key) -> &mut Beside {
-        if self.key().as_ref() == Some(key) {
-            return &mut self.beside;
-        }
-        self.others.entry(key.clone()).or_default()
     }
 }

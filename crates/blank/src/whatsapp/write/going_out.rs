@@ -3,17 +3,17 @@
 
 use std::{mem, path::PathBuf};
 
-use blank_whatsapp::{Content, FileRef, Refusal, SendMessage, rules::files::Attached};
-use gpui::{AppContext, Context, Entity, EventEmitter, Task};
+use blank_whatsapp::{FileRef, Refusal, SendMessage, rules::files::Attached};
+use gpui::{App, AppContext, Context, Entity, EventEmitter, Task};
 
 use super::{
     attached::{Attachment, Kind},
-    drafts::{Drafts, Key},
+    drafts::{Draft, Drafts, Key},
     plus_menu::{Add, PlusMenu},
     say::{SayDialog, Sent},
     send::{did_not_work, run},
     upload::{UploadEvent, Uploads, choose_file, local_file},
-    write_box::{Beside, WriteBox},
+    write_box::WriteBox,
 };
 use crate::whatsapp::{Place, PlaceView, Say, flows::send_flow::SendFlow};
 
@@ -24,8 +24,7 @@ pub(super) struct GoingOut {
     key: Key,
     to: String,
     from: String,
-    text: String,
-    beside: Beside,
+    draft: Draft,
 }
 
 impl WriteBox {
@@ -38,24 +37,21 @@ impl WriteBox {
             self.send_recording(cx);
             return;
         }
-        let text = self.text(cx).trim().to_string();
-        let beside = mem::take(&mut self.beside);
-        if let Some(going) = self.going_out(text, beside) {
-            Drafts::change(&going.key, cx, |draft| draft.words.clear());
-            self.show_draft(cx);
+        if let Some(mut going) = self.going_out() {
+            Drafts::change(&going.key, cx, |draft| going.draft = mem::take(draft));
             self.refused.clear();
             self.hand_out(going, cx);
         }
         cx.notify();
     }
 
-    fn going_out(&self, text: String, beside: Beside) -> Option<GoingOut> {
+    /// A message of this chat, with nothing in it yet.
+    fn going_out(&self) -> Option<GoingOut> {
         Some(GoingOut {
             key: self.key()?,
             to: self.to()?,
             from: self.from(),
-            text,
-            beside,
+            draft: Draft::default(),
         })
     }
 
@@ -77,20 +73,20 @@ impl WriteBox {
         let Some(recorded) = self.recorded(cx) else {
             return;
         };
-        let beside = Beside {
-            answers: self.beside.answers.take(),
-            file: None,
-        };
-        let Some(mut going) = self.going_out(String::new(), beside) else {
+        let Some(mut going) = self.going_out() else {
             return;
         };
+        // What was written before somebody spoke stays in the box.
+        Drafts::change(&going.key, cx, |draft| {
+            going.draft.answers = draft.answers.take();
+        });
         cx.spawn(async move |this, cx| {
             let recorded = recorded.await;
             this.update(cx, |this, cx| {
                 if recorded.is_none() {
                     return this.take_back(going, vec![did_not_work()], cx);
                 }
-                going.beside.file = recorded;
+                going.draft.file = recorded;
                 this.hand_out(going, cx);
             })
             .ok();
@@ -106,10 +102,10 @@ impl WriteBox {
         };
         cx.spawn(async move |this, cx| {
             let recorded = recorded.await;
-            this.update(cx, |this, cx| {
-                let here = this.beside_of(&key);
-                here.file = here.file.take().or(recorded);
-                cx.notify();
+            this.update(cx, |_, cx| {
+                Drafts::change(&key, cx, |draft| {
+                    draft.file = draft.file.take().or(recorded);
+                });
             })
             .ok();
         })
@@ -118,7 +114,7 @@ impl WriteBox {
 
     /// Sends a message, or hands its file over first.
     fn hand_out(&mut self, going: GoingOut, cx: &mut Context<Self>) {
-        let file = going.beside.file.as_ref().map(|file| file.file.clone());
+        let file = going.draft.file.as_ref().map(|file| file.file.clone());
         if let Some(file) = file.filter(|file| !self.uploads.read(cx).has(file)) {
             self.waiting.push(going);
             self.uploads
@@ -128,18 +124,12 @@ impl WriteBox {
         let Some(store) = self.frame.store() else {
             return;
         };
-        let content = match &going.beside.file {
-            Some(file) => file.content(going.text.clone()),
-            None => Content::Text {
-                text: going.text.clone(),
-            },
-        };
-        let answers = going.beside.answers.as_ref();
+        let answers = going.draft.answers.as_ref();
         let message = SendMessage {
             to: going.to.clone(),
             from: Some(going.from.clone()),
             reply_to: answers.map(|(id, _)| id.to_string()),
-            content: Some(Box::new(content)),
+            content: Some(Box::new(going.draft.content())),
             ..SendMessage::default()
         };
         let sent = run::<SendMessage>(store, &message, cx);
@@ -148,7 +138,7 @@ impl WriteBox {
             this.update(cx, |this, cx| {
                 if !refused.is_empty() {
                     this.take_back(going, refused, cx);
-                } else if let Some(sent) = going.beside.file {
+                } else if let Some(sent) = going.draft.file {
                     this.uploads
                         .update(cx, |uploads, _| uploads.stop(&sent.file));
                 }
@@ -162,15 +152,14 @@ impl WriteBox {
     /// written there since.
     fn take_back(&mut self, going: GoingOut, refused: Vec<Refusal>, cx: &mut Context<Self>) {
         Drafts::change(&going.key, cx, |draft| {
-            let parts = [going.text, mem::take(&mut draft.words)];
-            let parts = parts.into_iter().filter(|part| !part.is_empty());
+            let back = going.draft;
+            let parts = [back.words, mem::take(&mut draft.words)];
+            let parts = parts.into_iter().filter(|part| !part.trim().is_empty());
             draft.words = parts.collect::<Vec<_>>().join("\n");
+            draft.answers = draft.answers.take().or(back.answers);
+            draft.file = draft.file.take().or(back.file);
         });
-        let here = self.beside_of(&going.key);
-        here.answers = here.answers.take().or(going.beside.answers);
-        here.file = here.file.take().or(going.beside.file);
         if self.key().as_ref() == Some(&going.key) {
-            self.show_draft(cx);
             self.refused = refused;
         }
         cx.notify();
@@ -191,18 +180,21 @@ impl WriteBox {
             let path = file.as_ref().and_then(|file| file.file.path.as_ref());
             path == Some(local)
         };
-        if let (true, Some(file), Some(here)) =
-            (is_it(&self.beside.file), arrived, &mut self.beside.file)
-        {
-            here.file = file_named(file, &here.file);
+        let here = self.draft(cx).is_some_and(|draft| is_it(&draft.file));
+        if let (true, Some(file), Some(key)) = (here, arrived, self.key()) {
+            Drafts::change(&key, cx, |draft| {
+                if let Some(here) = &mut draft.file {
+                    here.file = file_named(file, &here.file);
+                }
+            });
         }
         let waiting = mem::take(&mut self.waiting);
         for mut going in waiting {
-            if !is_it(&going.beside.file) {
+            if !is_it(&going.draft.file) {
                 self.waiting.push(going);
                 continue;
             }
-            match (arrived, &mut going.beside.file) {
+            match (arrived, &mut going.draft.file) {
                 (Some(file), Some(here)) => {
                     here.file = file_named(file, &here.file);
                     self.hand_out(going, cx);
@@ -235,10 +227,15 @@ impl WriteBox {
     }
 
     pub(super) fn attach(&mut self, attachment: Attachment, cx: &mut Context<Self>) {
+        let Some(key) = self.key() else {
+            return;
+        };
         self.remove_file(cx);
-        let file = attachment.file.clone();
-        self.beside.file = Some(attachment);
-        let fits = self.file_refused(cx).is_none();
+        let (file, mut fits) = (attachment.file.clone(), false);
+        Drafts::change(&key, cx, |draft| {
+            draft.file = Some(attachment);
+            fits = draft.file_refused().is_none();
+        });
         self.uploads.update(cx, |uploads, cx| {
             uploads.look(&file, cx);
             if fits {
@@ -251,7 +248,11 @@ impl WriteBox {
     }
 
     pub(super) fn remove_file(&mut self, cx: &mut Context<Self>) {
-        if let Some(old) = self.beside.file.take() {
+        let mut old = None;
+        if let Some(key) = self.key() {
+            Drafts::change(&key, cx, |draft| old = draft.file.take());
+        }
+        if let Some(old) = old {
             self.uploads
                 .update(cx, |uploads, _| uploads.stop(&old.file));
         }
@@ -292,21 +293,21 @@ impl WriteBox {
 
     /// Opens the window for one kind of message. It answers what the box would answer.
     fn say(&mut self, chat: String, what: Say, cx: &mut Context<Self>) {
-        let (frame, to, answers) = (self.frame.for_dialog(), chat.clone(), self.answers());
+        let (frame, to, answers) = (self.frame.for_dialog(), chat.clone(), self.answers(cx));
         let dialog = cx.new(|cx| SayDialog::new(to, what, frame, cx).answering(answers));
         self.open_over(Place::Say { chat, what }, dialog, cx);
     }
 
     /// Opens the window that sends a flow. It answers what the box would answer.
     fn send_flow(&mut self, chat: String, cx: &mut Context<Self>) {
-        let (frame, to, answers) = (self.frame.for_dialog(), chat.clone(), self.answers());
+        let (frame, to, answers) = (self.frame.for_dialog(), chat.clone(), self.answers(cx));
         let dialog = cx.new(|cx| SendFlow::new(to, frame, cx).answering(answers));
         self.open_over(Place::SendFlow { chat }, dialog, cx);
     }
 
     /// The id of the message that the next one answers.
-    fn answers(&self) -> Option<String> {
-        let answers = self.beside.answers.as_ref();
+    fn answers(&self, cx: &App) -> Option<String> {
+        let answers = self.draft(cx)?.answers.as_ref();
         answers.map(|(id, _)| id.to_string())
     }
 
@@ -318,11 +319,10 @@ impl WriteBox {
         cx: &mut Context<Self>,
     ) {
         let key = self.key();
-        cx.subscribe(&dialog, move |this, _, _: &Sent, cx| {
+        App::subscribe(cx, &dialog, move |_, _: &Sent, cx| {
             if let Some(key) = &key {
-                this.beside_of(key).answers = None;
+                Drafts::change(key, cx, |draft| draft.answers = None);
             }
-            cx.notify();
         })
         .detach();
         self.frame.open_dialog(place, dialog, cx);

@@ -16,6 +16,7 @@ use gpui::{
 use super::{
     attached::{Attachment, Kind, answers_row, file_row},
     choose_template::ChooseTemplate,
+    drafts::Drafts,
     recording::{NoSound, Recording, recording_row},
     upload::{keep_to_send, local_file},
     write_box::WriteBox,
@@ -181,7 +182,8 @@ impl WriteBox {
 
     /// The file in the box, and under it why it can't go out.
     fn file(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(file) = &self.beside.file else {
+        let draft = self.draft(cx).cloned().unwrap_or_default();
+        let Some(file) = &draft.file else {
             return Vec::new();
         };
         let off = cx.listener(|this, _, _, cx| this.remove_file(cx));
@@ -190,7 +192,7 @@ impl WriteBox {
         }
         let picture = self.uploads.read(cx).picture(&file.file);
         let mut rows = vec![file_row(file, picture, off, cx).into_any_element()];
-        rows.extend(self.file_refused(cx).map(|refusal| {
+        rows.extend(draft.file_refused().map(|refusal| {
             let again = match file.kind {
                 Kind::File(kind @ (Attached::Document | Attached::Sticker)) => Some(kind),
                 _ => None,
@@ -288,7 +290,8 @@ impl WriteBox {
             let focus = field.focus_handle(cx);
             window.focus(&focus, cx);
         }
-        let file = self.beside.file.as_ref();
+        let draft = self.draft(cx).cloned().unwrap_or_default();
+        let file = draft.file.as_ref();
         let takes_words = file.is_none_or(Attachment::takes_words);
         let placeholder = match file {
             Some(_) => "Add a message",
@@ -304,10 +307,11 @@ impl WriteBox {
             });
             recording_row(seconds, true, delete, cx)
         });
-        let answers = self.beside.answers.as_ref().map(|(_, quoted)| {
+        let answers = draft.answers.as_ref().map(|(_, quoted)| {
             let off = cx.listener(|this, _, _, cx| {
-                this.beside.answers = None;
-                cx.notify();
+                if let Some(key) = this.key() {
+                    Drafts::change(&key, cx, |draft| draft.answers = None);
+                }
             });
             answers_row(quoted, off, cx)
         });
@@ -341,7 +345,6 @@ impl WriteBox {
                 }
             }));
         let bottom = self.bottom(cx);
-        let file = self.beside.file.as_ref();
         let spoken = file.is_some_and(|file| matches!(file.kind, Kind::Voice(_)));
         let bottom = match spoken || recording.is_some() {
             true => bottom,
