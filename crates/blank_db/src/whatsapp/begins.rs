@@ -51,13 +51,14 @@ impl WhatsAppBegins {
     }
 }
 
-/// Writes these people of the campaign, and gives how many get it after `before` others.
+/// Writes these people of the campaign behind the place `last`, and gives how many get it after
+/// `before` others.
 async fn keep(
     conn: &mut PgConnection,
     begins: &WhatsAppBegins,
     ready: &Ready,
     rows: &[PgRow],
-    before: u64,
+    (before, last): (u64, i32),
 ) -> anyhow::Result<u64> {
     let mut sql = sqlx::QueryBuilder::new(
         "INSERT INTO whatsapp.campaign_people \
@@ -80,7 +81,7 @@ async fn keep(
     sql.push_values(all, |mut one, (row, values, why, day)| {
         let state = if why.is_some() { "left out" } else { "waiting" };
         one.push_bind(&begins.campaign)
-            .push_bind(row.get::<i32, _>("place"))
+            .push_bind(last + row.get::<i32, _>("place"))
             .push_bind(&begins.audience.number)
             .push_bind(row.get::<String, _>("person"))
             .push_bind(row.get::<Option<String>, _>("phone"))
@@ -105,6 +106,24 @@ impl Database {
         &self,
         begins: WhatsAppBegins,
     ) -> impl Future<Output = anyhow::Result<Option<u64>>> + Send + 'static {
+        self.read_who_is_in(begins, false)
+    }
+
+    /// Reads anew who is in a campaign that goes out already. Whoever got it stays, and doesn't get
+    /// it twice.
+    pub fn read_whatsapp_campaign_again(
+        &self,
+        mut begins: WhatsAppBegins,
+    ) -> impl Future<Output = anyhow::Result<Option<u64>>> + Send + 'static {
+        begins.audience.after.push(begins.campaign.clone());
+        self.read_who_is_in(begins, true)
+    }
+
+    fn read_who_is_in(
+        &self,
+        begins: WhatsAppBegins,
+        again: bool,
+    ) -> impl Future<Output = anyhow::Result<Option<u64>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
             read(&db, WhatsAppBy::Person, async |list| {
@@ -123,9 +142,13 @@ impl Database {
                 let declared = ready.bind(sqlx::query(AssertSqlSafe(sql)));
                 declared.execute(&mut *list).await.map_err(map_find_error)?;
                 write(&db, WhatsAppBy::Blank, async |conn| {
-                    if !begin(&mut *conn, &begins).await? {
+                    let last = match again {
+                        true => Some(forget(&mut *conn, &begins.campaign).await?),
+                        false => begin(&mut *conn, &begins).await?.then_some(0),
+                    };
+                    let Some(last) = last else {
                         return Ok(None);
-                    }
+                    };
                     let mut get_it = 0;
                     loop {
                         let next = format!("FETCH {AT_ONCE} FROM everybody");
@@ -134,7 +157,7 @@ impl Database {
                         if rows.is_empty() {
                             return Ok(Some(get_it));
                         }
-                        get_it = keep(&mut *conn, &begins, &ready, &rows, get_it).await?;
+                        get_it = keep(&mut *conn, &begins, &ready, &rows, (get_it, last)).await?;
                     }
                 })
                 .await
@@ -142,6 +165,21 @@ impl Database {
             .await
         })
     }
+}
+
+/// Forgets who was in a campaign and didn't get it, and gives the last place that is taken.
+async fn forget(conn: &mut PgConnection, campaign: &str) -> anyhow::Result<i32> {
+    sqlx::query("DELETE FROM whatsapp.campaign_people WHERE campaign = $1 AND message IS NULL")
+        .bind(campaign)
+        .execute(&mut *conn)
+        .await
+        .context("forget who was in a campaign before")?;
+    let last = "SELECT coalesce(max(place), 0) FROM whatsapp.campaign_people WHERE campaign = $1";
+    let last = sqlx::query_scalar(last)
+        .bind(campaign)
+        .fetch_one(conn)
+        .await;
+    last.context("read the last place in a campaign")
 }
 
 /// Marks it as going out. Gives whether nobody else did, so that it begins only once.
