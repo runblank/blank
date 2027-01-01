@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Something in WhatsApp changed: which parts to read again. It goes to every window of
-/// everyone who may see WhatsApp, so it never carries a name, a number or words.
+/// everyone who may see it, and never carries a name, a number or words.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhatsAppNews {
     /// The parts that changed, each once.

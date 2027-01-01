@@ -4,6 +4,8 @@
 //! What a screen shows or a person does runs as that person, so Postgres decides what they
 //! see and may do. What Meta reports is written by Blank's own role.
 
+use std::collections::HashSet;
+
 use anyhow::Context;
 use sqlx::PgConnection;
 /// A JSON value with a known shape, as a column keeps it.
@@ -238,6 +240,28 @@ impl Database {
                 .fetch_one(&mut *conn)
                 .await
                 .context("ask whether the person has a right on WhatsApp")
+            })
+            .await
+        })
+    }
+
+    /// Which of these chats the person asking sees.
+    pub fn whatsapp_chats_seen(
+        &self,
+        chats: Vec<String>,
+    ) -> impl Future<Output = anyhow::Result<HashSet<String>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            if chats.is_empty() {
+                return Ok(HashSet::new());
+            }
+            read(&db, WhatsAppBy::Person, async |conn| {
+                let seen = sqlx::query_scalar("SELECT id FROM whatsapp.chats WHERE id = ANY($1)")
+                    .bind(&chats)
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("ask which chats the person sees")?;
+                Ok(seen.into_iter().collect())
             })
             .await
         })
