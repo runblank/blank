@@ -44,8 +44,8 @@ pub struct ProfileView {
     form: Option<Form>,
     mistakes: Mistakes,
     saving: bool,
-    /// Why it was not saved, when that belongs to no field.
-    refused: Option<SharedString>,
+    /// What the server refused when it was saved, until something is typed.
+    refused: Vec<Refusal>,
     _reading: Option<Task<()>>,
 }
 
@@ -70,7 +70,7 @@ impl ProfileView {
             form: None,
             mistakes: Mistakes::default(),
             saving: false,
-            refused: None,
+            refused: Vec::new(),
             _reading: None,
         };
         this.read(cx);
@@ -191,7 +191,10 @@ impl ProfileView {
         cx: &mut Context<Self>,
     ) {
         match event {
-            FormFieldEvent::Changed => self.mistakes.typed(key),
+            FormFieldEvent::Changed => {
+                self.mistakes.typed(key);
+                self.refused.clear();
+            }
             FormFieldEvent::Paused => self.mistakes.paused(),
             FormFieldEvent::Left => self.mistakes.left(key, filled),
             FormFieldEvent::VariableWanted | FormFieldEvent::Removed => {}
@@ -202,9 +205,11 @@ impl ProfileView {
     /// Finds again what is wrong, and marks the fields.
     fn check(&mut self, cx: &mut Context<Self>) {
         if let Some(profile) = self.filled(cx) {
-            self.mistakes.set(wrong(&profile));
+            let mut wrong = wrong(&profile);
+            let refused = self.refused.iter().filter(|one| self.has_field(one));
+            wrong.extend(refused.cloned());
+            self.mistakes.set(wrong);
         }
-        self.refused = None;
         self.mark_fields(cx);
     }
 
@@ -228,6 +233,12 @@ impl ProfileView {
             _ => return None,
         };
         Some(field.clone())
+    }
+
+    /// Whether what was refused belongs to one of the fields.
+    fn has_field(&self, refused: &Refusal) -> bool {
+        let at = refused.at.as_deref();
+        at.and_then(|at| self.field(at)).is_some()
     }
 
     /// Brings the first field with a mistake into sight. Returns whether there was one.
@@ -263,6 +274,7 @@ impl ProfileView {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refused.clear();
         self.check(cx);
         if self.saving || self.form.is_none() || self.go_to_mistake(window, cx) {
             return;
@@ -286,11 +298,8 @@ impl ProfileView {
                 this.frame.back(cx);
                 return;
             }
-            let known = |one: &&Refusal| one.at.as_deref().and_then(|at| this.field(at)).is_some();
-            let other = refused.iter().find(|one| !known(one));
-            this.refused = other.map(|one| one.why.clone().into());
-            this.mistakes.set(refused);
-            this.mark_fields(cx);
+            this.refused = refused;
+            this.check(cx);
         });
         cx.notify();
     }
@@ -314,8 +323,9 @@ fn wrong(profile: &SetProfile) -> Vec<Refusal> {
 impl PlaceView for ProfileView {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let to_fix = self.mistakes.to_fix();
-        let words = match &self.refused {
-            Some(why) => Some(why.clone()),
+        let refused = self.refused.iter().find(|one| !self.has_field(one));
+        let words: Option<SharedString> = match refused {
+            Some(refused) => Some(refused.why.clone().into()),
             None => (to_fix > 0).then(|| format!("{to_fix} to fix").into()),
         };
         let words = words.map(|words| {
