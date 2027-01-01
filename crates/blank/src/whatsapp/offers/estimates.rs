@@ -122,7 +122,8 @@ fn bar(least: u32, most: u32, is_chosen: bool, cx: &App) -> AnyElement {
         .rounded(px(3.0))
         .overflow_hidden()
         .bg(if is_chosen { colors.field } else { colors.fill })
-        .child(part().w(share(least)).bg(colors.main))
+        // Parts are cut off straight, so the first one is round itself.
+        .child(part().w(share(least)).rounded_l(px(3.0)).bg(colors.main))
         .child(
             part()
                 .w(share(most.saturating_sub(least)))
