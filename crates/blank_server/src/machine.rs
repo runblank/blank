@@ -241,6 +241,9 @@ pub(crate) async fn serve(
     workspace: String,
 ) -> anyhow::Result<()> {
     let folder = Some(std::path::absolute(&state_dir).unwrap_or_else(|_| state_dir.clone()));
+    if let Some(service) = &service {
+        crate::whatsapp::start(&shared, service.clone());
+    }
     let backups = crate::backup::Backups::start(
         shared.clone(),
         service,

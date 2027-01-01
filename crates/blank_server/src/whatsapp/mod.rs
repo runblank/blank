@@ -14,9 +14,8 @@ use crate::{
 #[allow(dead_code)]
 mod account_news;
 mod connect;
-#[allow(dead_code)]
+mod current;
 mod key;
-#[allow(dead_code)]
 mod look;
 #[allow(dead_code)]
 mod meta;
@@ -25,8 +24,6 @@ mod news;
 mod reading;
 #[allow(dead_code)]
 mod service;
-
-#[allow(dead_code)]
 mod set_up;
 
 use reading::{
@@ -59,6 +56,11 @@ impl WhatsApp {
             alone: tokio::sync::Mutex::default(),
         }
     }
+}
+
+/// Begins what goes on by itself on a machine that has a service.
+pub(crate) fn start(shared: &Arc<Shared>, service: crate::machine::Service) {
+    current::start(shared, service);
 }
 
 /// Whether `method` is one of WhatsApp's calls.
