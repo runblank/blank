@@ -65,20 +65,8 @@ pub fn check(campaign: &SaveCampaign, known: &Known) -> Vec<Refusal> {
         wrong.push(Refusal::at("meta_chooses.looks_for", why));
     }
     let starts = known.starts.unwrap_or(known.now);
-    if known
-        .ends
-        .is_some_and(|ends| ends - starts <= LONGER_THAN * 3_600)
-    {
-        let why = format!("It has to run for more than {LONGER_THAN} hours.");
-        wrong.push(Refusal::at("meta_chooses.ends", why));
-    }
-    if known.people < FEWEST_PEOPLE {
-        let people = thousands(known.people);
-        let why =
-            format!("Meta needs at least {FEWEST_PEOPLE} people, and this audience has {people}.");
-        let next = "the same campaign without meta_chooses";
-        wrong.push(Refusal::at("audience", why).next(next));
-    }
+    wrong.extend(too_short(starts, known.ends));
+    wrong.extend(too_few(known.people));
     let is_own = |value: &&ValueFrom| match value {
         ValueFrom::Column(column) => !known.name_columns.contains(column),
         ValueFrom::Text(_) => false,
@@ -88,6 +76,21 @@ pub fn check(campaign: &SaveCampaign, known: &Known) -> Vec<Refusal> {
         wrong.push(Refusal::at("values", why));
     }
     wrong
+}
+
+/// A campaign where Meta chooses needs some time between these moments.
+pub fn too_short(starts: i64, ends: Option<i64>) -> Option<Refusal> {
+    let why = format!("It has to run for more than {LONGER_THAN} hours.");
+    let short = ends? - starts <= LONGER_THAN * 3_600;
+    short.then(|| Refusal::at("meta_chooses.ends", why))
+}
+
+/// Meta needs some people to choose from.
+pub fn too_few(people: u64) -> Option<Refusal> {
+    let few = thousands(people);
+    let why = format!("Meta needs at least {FEWEST_PEOPLE} people, and this audience has {few}.");
+    let next = "the same campaign without meta_chooses";
+    (people < FEWEST_PEOPLE).then(|| Refusal::at("audience", why).next(next))
 }
 
 /// The price of one campaign can only be lower than the template's.

@@ -39,3 +39,9 @@ pub fn nobody_waits() -> Refusal {
     Refusal::new("Nobody is waiting for this campaign.")
         .next("tell the person why the others didn't get it")
 }
+
+/// Meta opens campaigns where it chooses the people to one business after the other.
+pub fn not_turned_on() -> Refusal {
+    let why = "Meta hasn't turned this on for your business yet.";
+    Refusal::at("meta_chooses", why).next("the same campaign without meta_chooses")
+}
