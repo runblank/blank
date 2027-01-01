@@ -47,6 +47,8 @@ mod meta;
 mod news;
 mod offers;
 pub(crate) mod outbox;
+#[allow(dead_code)]
+mod pages;
 mod parts;
 pub(crate) mod payments;
 mod photo;
