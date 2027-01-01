@@ -33,6 +33,7 @@ pub mod phone;
 pub mod phone_number;
 pub mod popup;
 pub mod sample_products;
+pub mod share_bar;
 pub mod side_panel;
 pub mod state_mark;
 pub mod steps;
@@ -79,6 +80,7 @@ pub use phone::{
 };
 pub use phone_number::written_phone;
 pub use popup::{popup_frame, popup_under, popup_words, pressed_at};
+pub use share_bar::share_bar;
 pub use side_panel::{SIDE_PANEL_WIDTH, SidePanel, reason_box};
 pub use state_mark::{StateMark, StateTone};
 pub use steps::numbered_steps;

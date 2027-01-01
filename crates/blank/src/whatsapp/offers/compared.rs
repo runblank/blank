@@ -6,7 +6,7 @@ use blank_ui::TextStyles;
 use gpui::{App, Div, FontWeight, SharedString, div, prelude::*, px, relative};
 
 use super::estimates::country_name;
-use crate::whatsapp::parts::when::written_day;
+use crate::whatsapp::parts::{share_bar, when::written_day};
 
 /// How wide the words, the own share and that of the others are beside the bar.
 const WORDS: f32 = 78.0;
@@ -72,15 +72,7 @@ fn bar(words: SharedString, own: f64, others: Option<f64>, cx: &App) -> Div {
             .rounded(px(1.0))
             .bg(colors.ink)
     });
-    let line = div()
-        .relative()
-        .flex_1()
-        .min_w_0()
-        .h(px(8.0))
-        .rounded(px(4.0))
-        .bg(colors.fill)
-        .child(div().h_full().w(part(own)).rounded(px(4.0)).bg(colors.main))
-        .children(mark);
+    let line = share_bar((own / 100.0) as f32, cx).children(mark);
     let decimals = if own < 10.0 { 1 } else { 0 };
     div()
         .flex()
