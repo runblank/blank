@@ -19,6 +19,7 @@ blank_update = { workspace = true }
 blank_whatsapp = { workspace = true }
 blank_editor_wire = { workspace = true }
 blank_editors = { workspace = true }
+blank_call = { path = "../blank_call" }
 blank_mic = { path = "../blank_mic" }
 blank_speech = { path = "../blank_speech" }
 gpui = { workspace = true, features = ["test-support"] }

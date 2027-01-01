@@ -825,6 +825,7 @@ name = "blank"
 version = "0.3.0-beta.1"
 dependencies = [
  "anyhow",
+ "blank_call",
  "blank_client",
  "blank_core",
  "blank_editor_wire",

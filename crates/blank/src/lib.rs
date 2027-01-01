@@ -136,6 +136,7 @@ pub fn run(opening: Option<PathBuf>) {
 
         store::open_shared(cx, Some(blank_client::blank_sign_in()));
         update::open_shared(cx, update::UpdateSteps::real());
+        whatsapp::call_sound::open_shared(cx);
         install_menus(cx);
         open_blank_window_with(cx, opening);
         reduce_motion::start(cx);

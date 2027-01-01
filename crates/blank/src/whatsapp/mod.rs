@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod call;
+pub mod call_sound;
 pub mod calls;
 pub mod campaign_form;
 pub mod campaigns;
