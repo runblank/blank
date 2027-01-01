@@ -12,8 +12,8 @@ use blank_whatsapp::{
     rules::numbers::{LONGEST_USERNAME, check_username},
 };
 use gpui::{
-    AnyElement, App, Context, Div, Entity, IntoElement, Render, Subscription, Task, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, Render, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
 use super::{refused_words, seen::seen};
@@ -294,6 +294,36 @@ impl UsernameView {
         )
     }
 
+    /// The names Meta keeps for the business, until one is in the field.
+    fn reserved(&self, found: &NumberFound, cx: &mut Context<Self>) -> Option<FormCell> {
+        let typed = self.typed(cx).to_ascii_lowercase();
+        let names = found.username.reserved.iter();
+        let free = names.filter(|name| found.username.now.is_none() && **name != typed);
+        let rows = free.enumerate().map(|(at, name)| {
+            let take = name.clone();
+            let take = cx.listener(move |this, _, _, cx| this.fill(&take, cx));
+            let button = Button::new(("use-reserved", at), "Use it").plain();
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .h(px(32.0))
+                .text_body()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("@{name}")),
+                )
+                .child(button.on_click(take))
+        });
+        let rows: Vec<Div> = rows.collect();
+        let is_shown = self.is_open() && !rows.is_empty();
+        is_shown.then(|| FormCell::new("Reserved for you by Meta").children(rows))
+    }
+
     fn remove_button(&self, cx: &mut Context<Self>) -> Div {
         let remove = Button::new("remove-username", "Remove username")
             .plain()
@@ -344,6 +374,7 @@ impl Render for UsernameView {
         let section = form_section(true, cx)
             .children(notice.map(|notice| div().col_span(4).child(notice)))
             .child(FormCell::new("Username").mistakes(&name.wrong).child(field))
+            .children(self.reserved(&found, cx))
             .when(now.is_some(), |this| this.child(self.remove_button(cx)));
         let tick = found.number.blue_tick;
         let username = name.shown.as_deref().or(now);
