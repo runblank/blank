@@ -1,5 +1,6 @@
 //! WhatsApp in Settings: the numbers and what belongs to all of them.
 
+mod account_rows;
 mod attempt;
 pub mod blocked;
 pub mod connect;
@@ -11,12 +12,14 @@ pub mod profile;
 mod steps;
 mod where_used;
 
+use blank_protocol::whatsapp::WhatsAppNews;
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use gpui::{
     App, Context, Div, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px,
 };
 
+use account_rows::AccountRows;
 use number_row::NumberRow;
 
 use crate::whatsapp::{Frame, Place, PlaceView};
@@ -28,6 +31,7 @@ const LINE: f32 = 20.0;
 pub struct Numbers {
     frame: Frame,
     rows: Vec<Entity<NumberRow>>,
+    account: Entity<AccountRows>,
     _standing: Option<Subscription>,
 }
 
@@ -39,9 +43,11 @@ impl Numbers {
                 cx.notify();
             })
         });
+        let account = cx.new(|cx| AccountRows::new(frame.clone(), cx));
         let mut this = Self {
             frame,
             rows: Vec::new(),
+            account,
             _standing: standing,
         };
         this.match_rows(cx);
@@ -91,6 +97,10 @@ fn setting_row(room: f32, cx: &App) -> Div {
 }
 
 impl PlaceView for Numbers {
+    fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        self.account.update(cx, |rows, cx| rows.heard(news, cx));
+    }
+
     fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
         let rows = self.rows.iter();
         let open = |row: &&Entity<NumberRow>| row.update(cx, |row, cx| row.dismiss(cx));
@@ -110,5 +120,6 @@ impl Render for Numbers {
             .flex_col()
             .children(self.rows.iter().cloned())
             .child(setting_row(14.0, cx).child(another.plain()))
+            .child(self.account.clone())
     }
 }
