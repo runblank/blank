@@ -3,8 +3,8 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    fs::File,
-    io::Read,
+    fs::{self, File},
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -16,7 +16,11 @@ use blank_protocol::{
 use blank_whatsapp::FileRef;
 use gpui::{App, Context, Entity, EventEmitter, Task, prelude::*};
 
-use crate::{mail_write::base64_encode, store::Store};
+use crate::{
+    cloud_file::make_private,
+    mail_write::base64_encode,
+    store::{Store, state_folder},
+};
 
 /// What came of handing a file over. Each names where the file lies on this computer.
 pub enum UploadEvent {
@@ -72,6 +76,7 @@ impl Uploads {
                 this.waiting.remove(&path);
                 cx.emit(match arrived {
                     Ok(file) => {
+                        forget_kept(Path::new(&path));
                         this.here.extend(file.path.clone());
                         UploadEvent::Arrived(path, file)
                     }
@@ -88,7 +93,29 @@ impl Uploads {
     pub fn stop(&mut self, file: &FileRef) {
         if let Some(path) = &file.path {
             self.waiting.remove(path);
+            forget_kept(Path::new(path));
         }
+    }
+}
+
+/// The private folder for what was recorded or pasted, until the workspace has it.
+fn kept_folder() -> Option<PathBuf> {
+    state_folder().map(|folder| folder.join("whatsapp-to-send"))
+}
+
+/// Keeps what was recorded or pasted in a private file, to be handed over from there.
+pub fn keep_to_send(ending: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    let folder = kept_folder().ok_or(io::ErrorKind::NotFound)?;
+    make_private(&folder)?;
+    let file = folder.join(format!("{:016x}.{ending}", rand::random::<u64>()));
+    fs::write(&file, bytes)?;
+    Ok(file)
+}
+
+/// Deletes a file when Blank made it only to hand it over.
+fn forget_kept(file: &Path) {
+    if kept_folder().is_some_and(|folder| file.starts_with(folder)) {
+        fs::remove_file(file).ok();
     }
 }
 
