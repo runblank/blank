@@ -8,13 +8,16 @@ use gpui::{
     AnyElement, Context, Entity, EventEmitter, IntoElement, Render, Subscription, Task, Window, div,
 };
 
-use super::row::{Sign, call_row};
+use super::{
+    name,
+    row::{Sign, call_row},
+};
 use crate::{
     cloud_file::now_secs,
     whatsapp::{
         Frame, Place,
         call_sound::{CallSound, Problem, Stage, Trouble},
-        parts::{when::running, written_phone},
+        parts::when::running,
         write::send::did_not_work,
     },
 };
@@ -98,14 +101,6 @@ impl Shown {
                 _ => Stands::Calls,
             },
         }
-    }
-}
-
-/// The name of somebody, or their phone number when only that is known.
-fn name(person: &str, phone: Option<&str>) -> String {
-    match person {
-        "" => phone.map(written_phone).unwrap_or_default(),
-        person => person.to_string(),
     }
 }
 
