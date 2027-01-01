@@ -1,4 +1,12 @@
-//! WhatsApp on the server: what its screens ask for and the line to Meta.
+//! WhatsApp on the server: what its screens ask for and the line to Meta. Every call is
+//! answered as the person who asks.
+
+use std::sync::Arc;
+
+use blank_protocol::{Failure, Method, Nothing, call, code};
+use serde_json::Value;
+
+use crate::shared::{Caller, Shared};
 
 #[allow(dead_code)]
 mod key;
@@ -6,9 +14,9 @@ mod key;
 mod meta;
 #[allow(dead_code)]
 mod news;
+mod standing;
 
 /// What the server keeps for WhatsApp while it runs.
-#[allow(dead_code)]
 pub(crate) struct WhatsApp {
     meta: meta::Line,
     news: news::News,
@@ -21,4 +29,51 @@ impl WhatsApp {
             news: news::News::default(),
         }
     }
+}
+
+/// Whether `method` is one of WhatsApp's calls.
+pub(crate) fn is_call(method: &str) -> bool {
+    method.starts_with("whatsapp_")
+}
+
+/// Answers one of WhatsApp's calls.
+pub(crate) async fn answer(
+    shared: &Arc<Shared>,
+    caller: Caller,
+    method: &str,
+    params: Value,
+) -> Result<Value, Failure> {
+    let person = caller.person.as_ref();
+    let Some(db) = person.and_then(|person| person.database()) else {
+        return Err(Failure::new(
+            code::NOT_OPEN,
+            "The workspace is not open.".to_string(),
+        ));
+    };
+    match method {
+        call::WhatsAppStanding::NAME => {
+            reply::<call::WhatsAppStanding, _>(params, |_: Nothing| standing::standing(shared, &db))
+                .await
+        }
+        _ => Err(Failure::new(
+            code::UNKNOWN_METHOD,
+            format!("There is no call named {method}."),
+        )),
+    }
+}
+
+/// Reads what a call was asked with, runs it and writes down what it answers.
+async fn reply<M, Fut>(params: Value, run: impl FnOnce(M::Params) -> Fut) -> Result<Value, Failure>
+where
+    M: Method,
+    Fut: Future<Output = Result<M::Answer, Failure>>,
+{
+    let params = serde_json::from_value(params)
+        .map_err(|error| Failure::new(code::INVALID_PARAMS, format!("{}: {error}", M::NAME)))?;
+    let answer = run(params).await?;
+    serde_json::to_value(answer).map_err(|error| Failure::new(code::FAILED, error.to_string()))
+}
+
+fn failed(error: anyhow::Error) -> Failure {
+    Failure::new(code::FAILED, format!("{error:#}"))
 }

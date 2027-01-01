@@ -98,6 +98,9 @@ pub(crate) async fn answer(
     if crate::mail::is_call(method) {
         return crate::mail::answer(shared, caller, method, params).await;
     }
+    if crate::whatsapp::is_call(method) {
+        return crate::whatsapp::answer(shared, caller, method, params).await;
+    }
     match method {
         name if name == call::Team::NAME => {
             reply::<call::Team, _, _>(params, |asked: blank_protocol::TeamAsk| async move {
