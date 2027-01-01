@@ -4,9 +4,16 @@
 use std::{path::Path, sync::Arc};
 
 use blank_core::file_field::path_in;
-use blank_db::{Database, WhatsAppBy, WhatsAppNumber, WhatsAppReport, WhatsAppTaken};
+use blank_db::{
+    Database, WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppNumber, WhatsAppReport,
+    WhatsAppTaken,
+};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::events::{Change, MessageCame, OffersSaid, OldChats, Said, Status};
+use blank_whatsapp::{
+    CallAnswer, Content,
+    events::{Change, MessageCame, OffersSaid, OldChats, Said, Status},
+};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Left, Why, number, reports};
@@ -154,7 +161,7 @@ async fn together<'a, 'b>(
     for thing in things {
         let mut why = (!thing.read).then_some(Why::Unread);
         for taken in taken.by_ref().take(thing.reports.len()) {
-            why = why.max(follow(shared, taken));
+            why = why.max(follow(shared, db, taken).await);
         }
         left.extend(why.map(|why| (thing, why)));
     }
@@ -162,11 +169,11 @@ async fn together<'a, 'b>(
 }
 
 /// Does what follows once something is taken in, and gives why it has to come again.
-fn follow(shared: &Arc<Shared>, taken: WhatsAppTaken) -> Option<Why> {
+async fn follow(shared: &Arc<Shared>, db: &Database, taken: WhatsAppTaken) -> Option<Why> {
     let chats = [Part::Chats, Part::Messages];
     match taken {
         WhatsAppTaken::Unknown => return Some(Why::NotHere),
-        WhatsAppTaken::Same | WhatsAppTaken::Again(_) => {}
+        WhatsAppTaken::Same => {}
         WhatsAppTaken::Changed(chat) => news::changed(shared, &chats, Some(&chat)),
         WhatsAppTaken::Moved(message) => {
             news::changed(shared, &chats, Some(&message.chat));
@@ -183,9 +190,44 @@ fn follow(shared: &Arc<Shared>, taken: WhatsAppTaken) -> Option<Why> {
         WhatsAppTaken::Came(message) => {
             news::changed(shared, &chats, Some(&message.chat));
             news::changed(shared, &[Part::Standing], None);
+            return sets_off(db, &message).await;
         }
+        WhatsAppTaken::Again(message) => return sets_off(db, &message).await,
     }
     None
+}
+
+/// What a message that came in sets off besides, by what it holds. Each part of WhatsApp that
+/// has something to do with one has its line here. Meta can tell the same message twice, and
+/// then this runs twice.
+async fn sets_off(db: &Database, message: &WhatsAppMessage) -> Option<Why> {
+    let done = match message.kind.as_str() {
+        "call_permission" if message.from_customer => may_call(db, message).await,
+        _ => Ok(()),
+    };
+    done.is_err().then_some(Why::Failed)
+}
+
+/// The customer said whether they may be called, and until when.
+async fn may_call(db: &Database, message: &WhatsAppMessage) -> anyhow::Result<()> {
+    let content = Value::Object(message.content.0.clone());
+    let Ok(Content::CallPermission { answer, .. }) = Content::deserialize(content) else {
+        return Ok(());
+    };
+    let until = match answer {
+        CallAnswer::Always => Some(i64::MAX),
+        CallAnswer::Until { at } => Some(at),
+        CallAnswer::No => None,
+        CallAnswer::Waiting => return Ok(()),
+    };
+    let at = message.at;
+    db.change_whatsapp_row::<WhatsAppChat>(WhatsAppBy::Blank, &[&message.chat], move |chat| {
+        if chat.asked_to_call_at.is_none_or(|asked| asked <= at) {
+            chat.may_call_until = until;
+        }
+    })
+    .await
+    .map(drop)
 }
 
 /// Removes the file of a message that was taken back, with its own folder.
