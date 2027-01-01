@@ -44,6 +44,12 @@ impl CampaignPanel {
         panel: SidePanel,
         cx: &mut Context<Self>,
     ) -> SidePanel {
+        let disabled = template.filter(|found| found.state == TemplateState::Disabled);
+        if let Some(found) = disabled {
+            return panel
+                .notice(Notice::new(template_disabled(campaign, found.state_at)))
+                .action(self.duplicate(campaign));
+        }
         let paused = template.filter(|found| found.state == TemplateState::Paused);
         let was_paused = campaign.why.as_deref() == Some(TEMPLATE_PAUSED);
         if let Some(found) = template.filter(|_| paused.is_some() || was_paused) {
@@ -117,13 +123,26 @@ fn held(campaign: &Campaign) -> String {
     )
 }
 
+/// How many messages were not sent, and the word for them in the sentence after it.
+fn not_sent(campaign: &Campaign) -> (String, &'static str) {
+    match left(campaign) {
+        1 => ("1 message wasn't sent.".to_string(), "it"),
+        left => (format!("{} messages weren't sent.", count(left)), "them"),
+    }
+}
+
+fn template_disabled(campaign: &Campaign, at: i64) -> String {
+    let at = When::at(at).full_date_and_time();
+    let (not_sent, them) = not_sent(campaign);
+    format!(
+        "Meta disabled the template on {at}. {not_sent} Choose another template to send {them}."
+    )
+}
+
 /// `active` says that Meta takes the template again.
 fn template_paused(campaign: &Campaign, at: i64, active: bool) -> String {
     let at = When::at(at).full_date_and_time();
-    let (not_sent, them) = match left(campaign) {
-        1 => ("1 message wasn't sent.".to_string(), "it"),
-        left => (format!("{} messages weren't sent.", count(left)), "them"),
-    };
+    let (not_sent, them) = not_sent(campaign);
     let words = format!(
         "Meta paused the template on {at} because people reported it or didn't read it. \
          {not_sent}"
