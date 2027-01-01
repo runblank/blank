@@ -1,11 +1,13 @@
 //! The message of a template: what stands above it, its words with their variables, a sample
-//! for each of them.
+//! for each of them, and the footer.
 
 use blank_ui::PickChoice;
 use blank_whatsapp::{
     Header, Refusal, Template, VariableKind,
     rules::{
-        template::{HeaderKind, LONGEST_HEADER, keeps, most_body, rename_variables},
+        template::{
+            HeaderKind, LONGEST_FOOTER, LONGEST_HEADER, keeps, most_body, rename_variables,
+        },
         text::{variables, written},
     },
 };
@@ -58,6 +60,7 @@ impl TemplateForm {
         );
         body.update(cx, |body, cx| body.set_max(most, cx));
         let samples = self.samples_field(window, cx);
+        let footer = keeps.footer.then(|| self.footer_field(window, cx));
         form_section(false, cx)
             .children(header.map(|field| FormCell::new("Header").optional().child(field)))
             .child(FormCell::new("Type of variable").child(variables))
@@ -69,6 +72,7 @@ impl TemplateForm {
                     .child(body),
             )
             .children(samples)
+            .children(footer)
     }
 
     fn header_field(
@@ -225,6 +229,19 @@ impl TemplateForm {
             FormFieldEvent::VariableWanted | FormFieldEvent::Removed => {}
         }
         cx.notify();
+    }
+
+    fn footer_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> FormCell {
+        let field = self.line(
+            "footer",
+            |window, cx| FormText::counted(LONGEST_FOOTER, window, cx),
+            window,
+            cx,
+        );
+        self.cell("Footer", "footer", cx)
+            .columns(4)
+            .optional()
+            .child(field)
     }
 }
 

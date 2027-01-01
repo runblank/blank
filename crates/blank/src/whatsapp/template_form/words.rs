@@ -8,6 +8,7 @@ pub fn read(template: &Template, at: &str) -> Option<String> {
     let words = match at {
         "name" => &template.name,
         "body" => &template.body,
+        "footer" => &template.footer,
         "header.text" => match &template.header {
             Header::Text { text } => text,
             _ => return None,
@@ -22,6 +23,7 @@ pub fn write(template: &mut Template, at: &str, words: String) {
     let field = match at {
         "name" => &mut template.name,
         "body" => &mut template.body,
+        "footer" => &mut template.footer,
         "header.text" => match &mut template.header {
             Header::Text { text } => text,
             _ => return,
