@@ -11,6 +11,7 @@ use super::{
 };
 use crate::shared::unix_secs;
 
+pub(super) mod copy;
 mod pictures;
 pub(super) mod save;
 

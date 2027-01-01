@@ -75,6 +75,8 @@ pub(crate) struct WhatsApp {
     library: templates::library::Library,
     counting: templates::figures::Counting,
     greetings: links::greetings::Looked,
+    /// When the flows were last read from Meta.
+    flows: flows::copy::Looked,
     offers: offers::Looked,
     /// Only one account is set up, looked at or changed at a time.
     alone: tokio::sync::Mutex<()>,
@@ -103,6 +105,7 @@ impl WhatsApp {
             library: templates::library::Library::default(),
             counting: templates::figures::Counting::default(),
             greetings: links::greetings::Looked::default(),
+            flows: flows::copy::Looked::default(),
             offers: offers::Looked::default(),
             alone: tokio::sync::Mutex::default(),
             grouping: tokio::sync::Mutex::default(),
@@ -269,6 +272,7 @@ pub(crate) async fn answer(
             .await
         }
         call::WhatsAppFlows::NAME => {
+            flows::copy::opened(shared);
             reply::<call::WhatsAppFlows, _>(params, |asked| reading::flows::list(db, asked)).await
         }
         call::WhatsAppFlow::NAME => {

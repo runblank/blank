@@ -21,6 +21,7 @@ use super::{meta_groups, row, told};
 use crate::{
     shared::{Shared, unix_secs},
     whatsapp::{
+        flows,
         meta::{Meta, MetaError},
         news, offers,
     },
@@ -123,6 +124,8 @@ async fn all(shared: &Arc<Shared>) -> anyhow::Result<()> {
         offers::look(shared, &db, &meta, &account.id)
             .await
             .map_err(why)?;
+        // The buttons of templates name the flows they open.
+        flows::copy::all(shared).await?;
     }
     let copied = parts(shared, &db, &account.id, first).await;
     let most = copied.as_ref().ok().copied();
