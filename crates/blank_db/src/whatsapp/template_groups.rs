@@ -3,7 +3,7 @@
 use anyhow::Context;
 
 use super::kept::{add_many, by_meta_id, get, save};
-use super::{WhatsAppBy, WhatsAppTemplateGroup, write};
+use super::{WhatsAppBy, WhatsAppNotAllowed, WhatsAppTemplateGroup, write};
 use crate::Database;
 
 /// The name and the language of a template, and the group it goes into, if any.
@@ -26,6 +26,11 @@ impl Database {
                     Some(name) => get(&mut *conn, std::slice::from_ref(name), true).await?,
                     None => None,
                 };
+                // Postgres only passes over what the person may not touch.
+                let all_or_none = by == WhatsAppBy::Person;
+                if all_or_none && was.is_some() && before.is_none() {
+                    return Err(WhatsAppNotAllowed.into());
+                }
                 match (&before, &group) {
                     (Some(before), Some(group)) => {
                         let key = [before.name.clone()];
@@ -35,11 +40,15 @@ impl Database {
                         add_many(&mut *conn, std::slice::from_ref(group), false).await?;
                     }
                     (_, None) => {
-                        sqlx::query("DELETE FROM whatsapp.template_groups WHERE name = $1")
-                            .bind(&was)
-                            .execute(&mut *conn)
-                            .await
-                            .context("take out a group of templates")?;
+                        let gone =
+                            sqlx::query("DELETE FROM whatsapp.template_groups WHERE name = $1")
+                                .bind(&was)
+                                .execute(&mut *conn)
+                                .await
+                                .context("take out a group of templates")?;
+                        if all_or_none && gone.rows_affected() == 0 {
+                            return Err(WhatsAppNotAllowed.into());
+                        }
                     }
                 }
                 let (mut names, mut languages, mut goes) = (Vec::new(), Vec::new(), Vec::new());
@@ -54,12 +63,27 @@ impl Database {
                       WHERE (t.name, t.language) = (c.name, c.language) \
                         AND t.group_name IS DISTINCT FROM c.goes",
                 )
-                .bind(names)
-                .bind(languages)
-                .bind(goes)
+                .bind(&names)
+                .bind(&languages)
+                .bind(&goes)
                 .execute(&mut *conn)
                 .await
                 .context("put templates into their groups")?;
+                let stays: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM whatsapp.templates t \
+                       JOIN unnest($1::text[], $2::text[], $3::text[]) c (name, language, goes) \
+                         ON (t.name, t.language) = (c.name, c.language) \
+                      WHERE t.group_name IS DISTINCT FROM c.goes)",
+                )
+                .bind(&names)
+                .bind(&languages)
+                .bind(&goes)
+                .fetch_one(&mut *conn)
+                .await
+                .context("look whether templates are in their groups")?;
+                if all_or_none && stays {
+                    return Err(WhatsAppNotAllowed.into());
+                }
                 Ok(())
             })
             .await
