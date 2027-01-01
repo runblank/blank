@@ -17,6 +17,9 @@ use crate::whatsapp::{TemplateKey, TemplateStart};
 /// How long after the last change a draft is kept.
 const PAUSE: Duration = Duration::from_millis(700);
 
+/// How long after it couldn't be kept it is tried again.
+const AGAIN: Duration = Duration::from_secs(5);
+
 /// The template as the workspace has it.
 pub struct Draft {
     /// Its name and language there. `None` while it isn't there.
@@ -34,6 +37,8 @@ pub struct Draft {
     taken: Option<TemplateKey>,
     /// When the newest draft was written that stood there before the form was opened.
     before: Option<i64>,
+    /// It couldn't be kept the last time.
+    pub failed: bool,
 }
 
 impl Draft {
@@ -48,6 +53,7 @@ impl Draft {
             found_wrong: Vec::new(),
             taken: None,
             before: None,
+            failed: false,
         }
     }
 
@@ -289,8 +295,12 @@ impl TemplateForm {
 
     /// Keeps the draft once nothing was changed for a moment.
     pub(super) fn keep_soon(&mut self, cx: &mut Context<Self>) {
+        self.keep_after(PAUSE, cx);
+    }
+
+    fn keep_after(&mut self, pause: Duration, cx: &mut Context<Self>) {
         self.draft.pause = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PAUSE).await;
+            cx.background_executor().timer(pause).await;
             this.update(cx, |this, cx| this.keep(cx)).ok();
         }));
     }
@@ -378,6 +388,8 @@ impl TemplateForm {
     fn kept(&mut self, key: TemplateKey, sent: Template, kept: Kept, cx: &mut Context<Self>) {
         self.draft.keeping = None;
         self.draft.taken = None;
+        let failed = matches!(kept, Kept::Failed);
+        self.draft.failed = failed;
         match kept {
             Kept::Saved(saved) => {
                 self.draft.saved(key, sent, saved.mistakes);
@@ -385,6 +397,9 @@ impl TemplateForm {
             }
             Kept::Taken => self.draft.taken = Some(key),
             Kept::Failed => {}
+        }
+        if failed {
+            self.keep_after(AGAIN, cx);
         }
         self.check();
         cx.notify();

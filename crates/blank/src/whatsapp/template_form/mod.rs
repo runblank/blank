@@ -64,6 +64,8 @@ const PHONE_BAND: f32 = 334.0;
 /// What stands for the code in the sample of a login code.
 const SAMPLE_CODE: &str = "123456";
 
+const NOT_KEPT: &str = "Blank couldn't keep this draft. Trying again.";
+
 /// The form of a template.
 ///
 /// Every change goes into `template` first. What the fields, the mistakes and the phone show
@@ -252,11 +254,11 @@ fn phone_band(phone: impl IntoElement, cx: &App) -> Div {
 
 /// What stood in the way and belongs to no field, over the fields.
 fn notices(refused: &[Refusal]) -> impl Iterator<Item = Div> + use<'_> {
-    let notice = |refusal: &Refusal| {
-        let notice = Notice::new(refusal.why.clone());
-        div().pt(px(16.0)).child(notice)
-    };
-    refused.iter().map(notice)
+    refused.iter().map(|refusal| notice(&refusal.why))
+}
+
+fn notice(words: &str) -> Div {
+    div().pt(px(16.0)).child(Notice::new(words.to_string()))
 }
 
 impl PlaceView for TemplateForm {
@@ -314,6 +316,7 @@ impl Render for TemplateForm {
             .child(
                 form_page()
                     .track_scroll(&self.scroll)
+                    .children(self.draft.failed.then(|| notice(NOT_KEPT)))
                     .children(notices(&self.refused))
                     .child(about)
                     .children(rest)
