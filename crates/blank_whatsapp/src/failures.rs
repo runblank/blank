@@ -1,4 +1,5 @@
-//! Why Meta didn't deliver a message: from its own numbers to the words on screen.
+//! Why Meta didn't deliver a message, or why it slows a campaign down or stops it: from Meta's
+//! own codes to the words on screen.
 
 use crate::refusals::ONE_DAY;
 
@@ -86,6 +87,143 @@ impl NotDelivered {
     }
 }
 
+/// What Meta does to a campaign where it chooses who gets it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CampaignTrouble {
+    pub effect: Effect,
+    pub why: &'static str,
+    /// What the person can do about it.
+    pub way_out: Option<WayOut>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Meta hasn't decided yet.
+    InReview,
+    Slower,
+    Stopped,
+    Rejected,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WayOut {
+    OpenMeta,
+    ChangeAudience,
+    EditTemplate,
+}
+
+impl WayOut {
+    /// The words on the button.
+    pub fn words(self) -> &'static str {
+        match self {
+            WayOut::OpenMeta => "Open Meta",
+            WayOut::ChangeAudience => "Change audience",
+            WayOut::EditTemplate => "Edit template",
+        }
+    }
+}
+
+impl CampaignTrouble {
+    /// The trouble behind a code like `TEMPLATE_PAUSED`.
+    pub fn of(code: &str) -> Option<CampaignTrouble> {
+        use Effect::{InReview, Rejected, Slower, Stopped};
+        use WayOut::{ChangeAudience, EditTemplate, OpenMeta};
+        let (effect, why, way_out) = match code {
+            "NO_PAYMENT_SETUP" => (
+                Stopped,
+                "Meta has no payment method for you. Add one at Meta.",
+                Some(OpenMeta),
+            ),
+            "PAYMENT_EXPIRED" => (Stopped, "The card at Meta has expired.", Some(OpenMeta)),
+            "CREDIT_LIMIT_REACHED" => (
+                Stopped,
+                "An invoice from Meta is unpaid, or your credit there is used up.",
+                Some(OpenMeta),
+            ),
+            "CREDIT_LINE_UNAVAILABLE" => (
+                Stopped,
+                "The credit paying for this campaign is gone.",
+                Some(OpenMeta),
+            ),
+            "ACCOUNT_SPEND_LIMIT_REACHED" => (
+                Stopped,
+                "Your account reached the spending limit set at Meta.",
+                Some(OpenMeta),
+            ),
+            "ACCOUNT_BILLING_LIMIT_REACHED" => (
+                Slower,
+                "You've reached your billing limit at Meta. Pay what you owe to send at full \
+                 speed again.",
+                Some(OpenMeta),
+            ),
+            "ACCOUNT_PREPAY_LIMIT_REACHED" => (
+                Slower,
+                "You've used up the money you added at Meta.",
+                Some(OpenMeta),
+            ),
+            "LIMITED_AUDIENCE_SIZE" => (
+                Stopped,
+                "Fewer than 100 people are left in the audience.",
+                Some(ChangeAudience),
+            ),
+            "CUSTOMER_LIST_REMOVED" => (
+                Stopped,
+                "The audience is no longer at Meta.",
+                Some(ChangeAudience),
+            ),
+            "TEMPLATE_PAUSED" => (
+                Slower,
+                "Meta paused the template because people reported it or didn't read it.",
+                Some(EditTemplate),
+            ),
+            "TEMPLATE_DISABLED" => (
+                Stopped,
+                "Meta disabled the template. Create a new campaign with another one.",
+                None,
+            ),
+            "TEMPLATE_DELETED" => (
+                Stopped,
+                "The template was deleted. Create a new campaign with another one.",
+                None,
+            ),
+            "TEMPLATE_REJECTED" => (Rejected, "Meta rejected the message.", Some(EditTemplate)),
+            "PHONE_NUMBER_MESSAGING_LIMIT_REACHED" => (
+                Slower,
+                "Your numbers have reached their daily limit of people.",
+                None,
+            ),
+            "PHONE_NUMBER_DISPLAY_NAME_AWAITING_APPROVAL" => (
+                InReview,
+                "Meta is still checking the name of the number.",
+                None,
+            ),
+            "WABA_WARNING" => (
+                Slower,
+                "Meta has a warning open for your account.",
+                Some(OpenMeta),
+            ),
+            "WABA_RESTRICTED" => (Stopped, "Meta restricted your account.", Some(OpenMeta)),
+            "WABA_DISABLED" => (Stopped, "Meta disabled your account.", Some(OpenMeta)),
+            "DISABLED_PIXEL_OPTIMIZATION" => (
+                Stopped,
+                "The pixel on your website is turned off.",
+                Some(OpenMeta),
+            ),
+            "INTERNAL_ERROR" => (
+                Stopped,
+                "Something went wrong at Meta. If it keeps happening, write to Meta support.",
+                None,
+            ),
+            _ => return None,
+        };
+        Some(CampaignTrouble {
+            effect,
+            why,
+            way_out,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +239,8 @@ mod tests {
         assert!(of(132_015).words().unwrap().starts_with("Meta paused"));
         assert_eq!(of(131_042), NotDelivered::NoMoney);
         assert_eq!(of(1).words(), None);
+        let paused = CampaignTrouble::of("TEMPLATE_PAUSED").unwrap();
+        assert_eq!(paused.effect, Effect::Slower);
+        assert_eq!(CampaignTrouble::of("SOMETHING_NEW"), None);
     }
 }
