@@ -1,6 +1,6 @@
 //! Why a template can't be sent, edited or deleted now.
 
-use crate::{Clock, Refusal, rules::text::thousands};
+use crate::{Clock, FEWEST_COMPARED, Refusal, rules::text::thousands};
 
 const BECAUSE: &str = "because people reported it or didn't read it";
 
@@ -75,16 +75,18 @@ pub fn in_use(campaign: &str) -> Refusal {
         .next("change or stop that campaign first")
 }
 
-/// Meta compares only templates that were sent often enough.
-pub fn too_few_sent(name: &str, sent: u64, from: i64, to: i64, clock: &Clock) -> Refusal {
+/// Meta compares only templates that were sent often enough. These, each with how often it was
+/// sent, were not.
+pub fn too_few_sent(few: &[(&str, u64)], from: i64, to: i64, clock: &Clock) -> Refusal {
     let (from, to) = (clock.date(from), clock.date(to));
-    let times = match sent {
-        1 => "1 time".to_string(),
-        sent => format!("{} times", thousands(sent)),
-    };
+    let each = few.iter().map(|(name, sent)| match sent {
+        1 => format!("{name} was sent 1 time"),
+        sent => format!("{name} was sent {} times", thousands(*sent)),
+    });
+    let each = each.collect::<Vec<_>>().join(" and ");
+    let fewest = thousands(FEWEST_COMPARED);
     Refusal::new(format!(
-        "{name} was sent {times} from {from} to {to}. Meta only compares templates sent 1,000 \
-         times or more."
+        "{each} from {from} to {to}. Meta only compares templates sent {fewest} times or more."
     ))
     .next("read both rows in whatsapp.templates")
 }

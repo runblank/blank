@@ -161,27 +161,41 @@ pub struct CompareTemplates {
     pub second: String,
     /// 7, 30, 60 or 90.
     pub days: u32,
+    /// From a form: the languages they are in. Otherwise the one that was sent most often.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub languages: Option<[String; 2]>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Compared {
     pub first: TemplateFigures,
     pub second: TemplateFigures,
 }
 
-/// What Meta counted for one template.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// How one template did in these days.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemplateFigures {
     pub name: String,
+    pub language: String,
     pub sent: u64,
     pub delivered: u64,
     pub read: u64,
-    /// Of 1,000 messages, how many were blocked or reported. Missing when Meta doesn't say.
+    pub tapped: u64,
+    /// Missing when Meta doesn't compare the two.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocked_of_1000: Option<f64>,
-    /// Why people blocked it most often, in Meta's words.
+    pub blocked_by: Option<BlockedBy>,
+    /// Why people blocked it most often.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_reason: Option<String>,
+}
+
+/// Which of two templates more people blocked. Meta doesn't say how many.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlockedBy {
+    #[serde(rename = "fewer people")]
+    Fewer,
+    #[serde(rename = "more people")]
+    More,
 }
 
 library!(CompareTemplates, "compare_templates", Looks, See "templates", Compared);

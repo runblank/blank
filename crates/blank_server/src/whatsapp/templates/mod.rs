@@ -8,6 +8,7 @@ use super::functions::{Work, broke};
 
 mod asked;
 pub(super) mod change;
+pub(super) mod compare;
 pub(super) mod copy;
 pub(super) mod delete;
 pub(super) mod figures;

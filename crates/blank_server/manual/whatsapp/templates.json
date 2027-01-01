@@ -68,6 +68,7 @@
       "second": "Name.",
       "days": "How far back."
     },
+    "form": ["languages"],
     "example": {"first": "new_year_kitchen_offer", "second": "january_kitchens", "days": 30},
     "gives": "The figures for both."
   },
