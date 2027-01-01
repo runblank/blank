@@ -92,7 +92,9 @@ pub(in crate::whatsapp) fn problems(
 pub(in crate::whatsapp) async fn refused(shared: &Arc<Shared>, free: bool) {
     let now = unix_secs() as i64;
     let asked = &shared.whatsapp.paying.asked;
-    if asked.swap(now, Ordering::Relaxed) > now - ONCE_IN {
+    let before = asked.load(Ordering::Relaxed);
+    let first = || asked.compare_exchange(before, now, Ordering::Relaxed, Ordering::Relaxed);
+    if before > now - ONCE_IN || first().is_err() {
         return;
     }
     let Some(db) = shared.database() else {
