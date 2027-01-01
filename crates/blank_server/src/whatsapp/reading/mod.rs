@@ -1,9 +1,13 @@
 //! What the screens of WhatsApp show, read from its tables as the person who asks.
 
-use blank_db::{Database, StoredObject, WhatsAppFind, WhatsAppPart};
+use blank_db::{
+    Database, StoredObject, WhatsAppCall, WhatsAppCalls, WhatsAppCampaign, WhatsAppCampaigns,
+    WhatsAppChat, WhatsAppChats, WhatsAppFind, WhatsAppFlow, WhatsAppLink, WhatsAppLinks,
+    WhatsAppPart, WhatsAppPayment, WhatsAppProduct, WhatsAppTemplate, WhatsAppWith,
+};
 use blank_protocol::{
-    Failure, code,
-    whatsapp::{ListOf, Listed, Quality, Reason, WhyNot},
+    Failure, Values, code,
+    whatsapp::{ListName, ListOf, Listed, MOST_ROWS, Quality, Reason, ValuesOf, WhyNot},
 };
 use blank_whatsapp::{FileRef, Money};
 use serde::de::DeserializeOwned;
@@ -111,4 +115,57 @@ fn added_up(counted: impl IntoIterator<Item = (WhyNot, u64)>) -> Vec<Reason> {
     }
     reasons.sort_by_key(|reason| std::cmp::Reverse(reason.count));
     reasons
+}
+
+/// The values one column of a list holds, each with its count.
+pub(super) async fn values(db: &Database, asked: ValuesOf) -> Result<Values, Failure> {
+    let ValuesOf { list, column, find } = asked;
+    let values = match list {
+        ListName::Chats => {
+            let of = WhatsAppChats::Listed;
+            db.whatsapp_values::<WhatsAppChat>(of, &column, find).await
+        }
+        ListName::Calls => {
+            let of = WhatsAppCalls::All;
+            db.whatsapp_values::<WhatsAppWith<WhatsAppCall>>(of, &column, find)
+                .await
+        }
+        ListName::Templates => {
+            db.whatsapp_values::<WhatsAppTemplate>((), &column, find)
+                .await
+        }
+        ListName::Flows => db.whatsapp_values::<WhatsAppFlow>((), &column, find).await,
+        ListName::Campaigns => {
+            let of = WhatsAppCampaigns::All;
+            db.whatsapp_values::<WhatsAppCampaign>(of, &column, find)
+                .await
+        }
+        ListName::Links => {
+            let of = WhatsAppLinks::Open;
+            db.whatsapp_values::<WhatsAppLink>(of, &column, find).await
+        }
+        ListName::AdGreetings => {
+            let of = WhatsAppLinks::AdGreetings;
+            db.whatsapp_values::<WhatsAppLink>(of, &column, find).await
+        }
+        ListName::SignupLinks => {
+            let of = WhatsAppLinks::SignUp;
+            db.whatsapp_values::<WhatsAppLink>(of, &column, find).await
+        }
+        ListName::Products => {
+            db.whatsapp_values::<WhatsAppProduct>((), &column, find)
+                .await
+        }
+        ListName::Payments => {
+            db.whatsapp_values::<WhatsAppWith<WhatsAppPayment>>((), &column, find)
+                .await
+        }
+        // Meta's library isn't kept here.
+        ListName::ReadyTemplates => Ok(Vec::new()),
+    };
+    let values = values.map_err(failed)?;
+    Ok(Values {
+        more: values.len() as u64 >= MOST_ROWS,
+        values,
+    })
 }

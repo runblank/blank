@@ -62,6 +62,9 @@ pub(crate) async fn answer(
         call::WhatsAppStanding::NAME => {
             reply::<call::WhatsAppStanding, _>(params, |_| standing::standing(shared, db)).await
         }
+        call::WhatsAppValues::NAME => {
+            reply::<call::WhatsAppValues, _>(params, |asked| reading::values(db, asked)).await
+        }
         call::WhatsAppChats::NAME => {
             reply::<call::WhatsAppChats, _>(params, |asked| chats::list(db, asked)).await
         }
