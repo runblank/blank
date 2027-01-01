@@ -13,6 +13,7 @@ use crate::shared::unix_secs;
 
 pub(super) mod copy;
 mod pictures;
+pub(super) mod publish;
 pub(super) mod save;
 
 /// A flow as the form holds it.
@@ -93,6 +94,12 @@ async fn named(
 ) -> Result<Option<WhatsAppFlow>, Vec<Refusal>> {
     let found = work.db.whatsapp_flow_named(by, name);
     found.await.map_err(broke)
+}
+
+/// The flow that a function means.
+async fn there(work: &Work, name: &str) -> Result<WhatsAppFlow, Vec<Refusal>> {
+    let row = named(work, WhatsAppBy::Person, name.trim()).await?;
+    row.ok_or_else(|| vec![no_flow(name)])
 }
 
 fn no_flow(name: &str) -> Refusal {

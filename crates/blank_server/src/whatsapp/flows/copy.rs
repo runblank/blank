@@ -109,7 +109,7 @@ async fn list(meta: &Meta<'_>, account: &str) -> Result<Vec<FlowAtMeta>, MetaErr
 }
 
 /// One flow as Meta has it, or nothing when it has none with this id.
-async fn at_meta(meta: &Meta<'_>, id: &str) -> Result<Option<FlowAtMeta>, MetaError> {
+pub(super) async fn at_meta(meta: &Meta<'_>, id: &str) -> Result<Option<FlowAtMeta>, MetaError> {
     let with = json!({ "fields": FlowAtMeta::FIELDS });
     match meta.ask(Method::GET, id, &with).await {
         Ok(said) => Ok(FlowAtMeta::read(&said)),

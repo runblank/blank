@@ -111,6 +111,7 @@ functions! {
     blank_whatsapp::DeleteTemplateGroup => super::templates::groups::delete_template_group,
     blank_whatsapp::FindReadyTemplate => super::templates::library::find_ready_template,
     blank_whatsapp::MarkMessage => super::mark::mark_message,
+    blank_whatsapp::PublishFlow => super::flows::publish::publish_flow,
     blank_whatsapp::RemoveLink => super::links::remove_link,
     blank_whatsapp::SaveAdGreeting => super::links::save_ad_greeting,
     blank_whatsapp::SaveFlow => super::flows::save::save_flow,
