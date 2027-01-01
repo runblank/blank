@@ -5,8 +5,14 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
+
+use blank_db::WhatsAppBy;
+use tokio::sync::Notify;
+
+use crate::shared::Shared;
 
 /// The time between two messages of a number that is also on a phone: 20 a second.
 const ON_PHONE_APART: Duration = Duration::from_millis(50);
@@ -19,6 +25,9 @@ const PERSON_APART: Duration = Duration::from_secs(6);
 
 /// How far ahead of that somebody may write, which is ten messages in a row. Meta allows 45.
 const AHEAD: Duration = Duration::from_secs(6 * 9);
+
+/// The most messages that are handed over again at once.
+const MOST_WAITING: u32 = 100_000;
 
 /// One message that waits for its turn.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +45,19 @@ pub(super) enum Went {
     /// Meta wants fewer messages: this one goes again after a while, and so does
     /// everything else of the number when it isn't only about this person.
     Later { after: Duration, whole_number: bool },
+}
+
+/// The messages that wait, for every number.
+#[derive(Default)]
+pub(crate) struct Outbox {
+    numbers: Mutex<HashMap<String, Arc<OfNumber>>>,
+}
+
+/// The messages of one number.
+struct OfNumber {
+    queue: Mutex<Queue>,
+    /// Wakes whoever sends them when something came or was finished.
+    moved: Notify,
 }
 
 struct Queue {
@@ -142,6 +164,125 @@ impl Queue {
         match waiting.one_of_many {
             true => self.many.push_front(waiting),
             false => self.first.push_front(waiting),
+        }
+    }
+}
+
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Hands over messages that stand in the table as `sending`. They go out in this order,
+/// each as soon as Meta allows it.
+pub(super) fn hand_over(
+    shared: &Arc<Shared>,
+    number: &str,
+    on_phone: bool,
+    messages: impl IntoIterator<Item = Waiting>,
+) {
+    let of_number = lock(&shared.whatsapp.outbox.numbers)
+        .entry(number.to_string())
+        .or_insert_with(|| {
+            Arc::new(OfNumber {
+                queue: Mutex::new(Queue::new(Instant::now())),
+                moved: Notify::new(),
+            })
+        })
+        .clone();
+    let begin = {
+        let mut queue = lock(&of_number.queue);
+        queue.apart = if on_phone {
+            ON_PHONE_APART
+        } else {
+            ONLY_HERE_APART
+        };
+        for waiting in messages {
+            queue.add(waiting);
+        }
+        !std::mem::replace(&mut queue.worked, true)
+    };
+    if begin {
+        tokio::spawn(work(shared.clone(), of_number));
+    } else {
+        of_number.moved.notify_one();
+    }
+}
+
+/// Forgets what waits. It still stands in the table, and is handed over again from there.
+pub(crate) fn empty(shared: &Shared) {
+    for of_number in lock(&shared.whatsapp.outbox.numbers).values() {
+        let mut queue = lock(&of_number.queue);
+        let queue = &mut *queue;
+        for waiting in queue.first.drain(..).chain(queue.many.drain(..)) {
+            queue.known.remove(&waiting.message);
+        }
+    }
+}
+
+/// Waits until the workspace is open, and then hands over what still waits from before.
+pub(crate) async fn start_on_open(shared: Arc<Shared>) {
+    let mut watch = shared.workspace_watch();
+    while shared.database().is_none() {
+        if watch.changed().await.is_err() {
+            return;
+        }
+    }
+    refill(&shared).await;
+}
+
+/// Hands over again every message that stands in the table as `sending`, once the workspace
+/// is open.
+pub(crate) async fn refill(shared: &Arc<Shared>) {
+    let Some(db) = shared.database() else {
+        return;
+    };
+    let numbers = db.whatsapp_numbers(WhatsAppBy::Blank).await;
+    let (numbers, waiting) = match (numbers, db.whatsapp_sending(MOST_WAITING).await) {
+        (Ok(numbers), Ok(waiting)) => (numbers, waiting),
+        (Err(error), _) | (_, Err(error)) => {
+            tracing::warn!(reason = %format!("{error:#}"), "no WhatsApp message goes out");
+            return;
+        }
+    };
+    for number in numbers {
+        let own = waiting
+            .iter()
+            .filter(|message| message.number == number.name);
+        let own = own.map(|message| Waiting {
+            message: message.id.clone(),
+            chat: message.chat.clone(),
+            one_of_many: message.campaign.is_some(),
+        });
+        hand_over(shared, &number.name, number.on_phone, own);
+    }
+}
+
+/// Sends what waits for one number until nothing does.
+async fn work(shared: Arc<Shared>, of_number: Arc<OfNumber>) {
+    loop {
+        let next = {
+            let mut queue = lock(&of_number.queue);
+            let next = queue.next(Instant::now());
+            queue.worked = next != Next::Nothing;
+            next
+        };
+        match next {
+            Next::Go(waiting) => {
+                let (shared, of_number) = (shared.clone(), of_number.clone());
+                tokio::spawn(async move {
+                    let went = super::send::send(&shared, &waiting.message).await;
+                    lock(&of_number.queue).over(waiting, went, Instant::now());
+                    of_number.moved.notify_one();
+                });
+            }
+            Next::Wait(Some(from)) => {
+                tokio::select! {
+                    () = tokio::time::sleep_until(from.into()) => {}
+                    () = of_number.moved.notified() => {}
+                }
+            }
+            Next::Wait(None) => of_number.moved.notified().await,
+            Next::Nothing => return,
         }
     }
 }

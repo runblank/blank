@@ -25,11 +25,9 @@ mod look;
 mod mark;
 mod meta;
 mod news;
-#[allow(dead_code)]
 pub(crate) mod outbox;
 mod profile;
 mod reading;
-#[allow(dead_code)]
 mod send;
 mod service;
 mod set_up;
@@ -51,6 +49,7 @@ pub(crate) struct WhatsApp {
     heard: account_news::Heard,
     /// Only one account is set up, looked at or changed at a time.
     alone: tokio::sync::Mutex<()>,
+    outbox: outbox::Outbox,
 }
 
 impl WhatsApp {
@@ -63,6 +62,7 @@ impl WhatsApp {
             tries: connect::Tries::default(),
             heard: account_news::Heard::default(),
             alone: tokio::sync::Mutex::default(),
+            outbox: outbox::Outbox::default(),
         }
     }
 }

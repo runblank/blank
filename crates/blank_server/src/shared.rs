@@ -406,6 +406,7 @@ impl Shared {
         self.moving.store(true, Ordering::SeqCst);
         self.mail.stop_all();
         self.mail_readings.stop();
+        crate::whatsapp::outbox::empty(self);
     }
 
     /// Lets the business work again after a pack was given up.
@@ -416,6 +417,7 @@ impl Shared {
             handle.spawn(async move {
                 crate::mail::start_all(&shared).await;
                 shared.mail_readings.start(shared.clone());
+                crate::whatsapp::outbox::refill(&shared).await;
             });
         }
     }
