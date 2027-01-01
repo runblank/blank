@@ -50,7 +50,10 @@ pub fn set_filter_chip(
         .items_center()
         .gap(px(5.0))
         .h_full()
-        .max_w(px(230.0))
+        // Days stand there whole: cut off they would lose their year.
+        .when(matches!(picked, Picked::Values(_)), |words| {
+            words.max_w(px(230.0))
+        })
         .pl(px(10.0))
         .pr(px(3.0))
         .on_click(toggle)
