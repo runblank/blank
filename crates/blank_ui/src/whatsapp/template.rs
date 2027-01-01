@@ -1,10 +1,10 @@
-use blank_whatsapp::{ButtonKind, Category, Header, SentSpecial, SentTemplate};
+use blank_whatsapp::{ButtonKind, Category, Header, SentBooking, SentSpecial, SentTemplate};
 use gpui::{AnyElement, App, Div, FontWeight, div, prelude::*};
 
 use super::{
     Formatted,
     brush::Brush,
-    bubble::{Bubble, button},
+    bubble::{Bubble, button, words},
     cards::button_icon,
     colors,
     permission::{permission, permission_sheet},
@@ -41,7 +41,23 @@ pub(super) fn template(sent: &SentTemplate, brush: &Brush, cx: &mut App) -> Vec<
                 });
             vec![bubble.draw()]
         }
+        Some(SentSpecial::Booking(_)) => {
+            let details = button(Some(icons::CALENDAR), "View details", brush.zoom);
+            let bubble = top(bubble, &sent.header, brush)
+                .text(&text)
+                .footer(&sent.footer)
+                .button(brush.opens(0, details));
+            vec![bubble.draw()]
+        }
         _ => plain(sent, brush, cx),
+    }
+}
+
+/// The words at the top of a template, when it has words there.
+fn header_words(header: &Header) -> &str {
+    match header {
+        Header::Text { text } => text,
+        _ => "",
     }
 }
 
@@ -85,6 +101,7 @@ fn asks_to_call(sent: &SentTemplate) -> bool {
 /// The sheet that opens from a button of a template.
 pub(super) fn template_sheet(sent: &SentTemplate, brush: &Brush) -> Option<AnyElement> {
     Some(match &sent.special {
+        Some(SentSpecial::Booking(booking)) => booking_sheet(booking, &sent.header, brush),
         None if asks_to_call(sent) => permission_sheet(brush),
         None => sent
             .buttons
@@ -161,4 +178,57 @@ fn limited(offer: &str, code: &str, days: Option<i64>, brush: &Brush) -> Div {
                 }))
                 .child(small().child(format!("Code: {code}"))),
         )
+}
+
+/// What stands behind View details: when, where, and how to reach the business.
+fn booking_sheet(booking: &SentBooking, header: &Header, brush: &Brush) -> AnyElement {
+    let zoom = brush.zoom;
+    let when = brush.words.map_or(String::new(), |words| {
+        let from = format!(
+            "{}, {}",
+            (words.date)(booking.starts),
+            (words.time)(booking.starts)
+        );
+        match booking.ends {
+            Some(ends) => format!("{from} to {}", (words.time)(ends)),
+            None => from,
+        }
+    });
+    let change = if booking.change.is_empty() {
+        ""
+    } else {
+        "Change or cancel"
+    };
+    let rows = [
+        (icons::CALENDAR, when.as_str()),
+        (icons::MAP_PIN, &booking.place),
+        (icons::PHONE, &booking.phone),
+        (icons::MAIL, &booking.email),
+        (icons::EXTERNAL_LINK, &booking.join),
+        (icons::CLOCK, change),
+    ];
+    let sheet = rows
+        .into_iter()
+        .filter(|(_, words)| !words.is_empty())
+        .fold(
+            Sheet::new(header_words(header).to_owned(), brush),
+            |sheet, (drawing, words)| sheet.line(Some(drawing), words),
+        );
+    let sheet = if booking.notes.is_empty() {
+        sheet
+    } else {
+        sheet.part(
+            div()
+                .flex_none()
+                .mt(zoom.px(6.0))
+                .mx(zoom.px(16.0))
+                .pt(zoom.px(9.0))
+                .border_t(zoom.px(1.0))
+                .border_color(colors::row_line())
+                .text_size(zoom.px(13.0))
+                .line_height(zoom.px(18.0))
+                .child(words(&Formatted::new(&booking.notes), zoom)),
+        )
+    };
+    sheet.draw()
 }
