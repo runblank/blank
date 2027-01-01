@@ -3,12 +3,12 @@
 
 use super::Method;
 use crate::{
-    Named, Nothing,
+    Nothing,
     whatsapp::{
         Account, AdGreeting, AttemptOf, Audience, AudienceList, AudienceOf, BlockedOf,
-        BlockedPerson, BusinessDetails, Call, CallsOf, Campaign, CampaignLine, CampaignPeople,
-        CampaignPeopleOf, CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf, ConnectBegin,
-        ConnectState, ConnectUrl, DoOf, DoneOr, FileOf, FilePart, FilePut, FileTaken,
+        BlockedPerson, BusinessDetails, ByName, Call, CallsOf, Campaign, CampaignLine,
+        CampaignPeople, CampaignPeopleOf, CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf,
+        ConnectBegin, ConnectState, ConnectUrl, DoOf, DoneOr, FileOf, FilePart, FilePut, FileTaken,
         FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, Group, GroupLine, GroupOf, InChat,
         Insights, InsightsOf, LinkLine, ListOf, Listed, MessagePage, MessagesOf, NumberFound,
         Offers, PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf, ProductLine,
@@ -185,7 +185,7 @@ pub struct WhatsAppFlow;
 
 impl Method for WhatsAppFlow {
     const NAME: &'static str = "whatsapp_flow";
-    type Params = Named;
+    type Params = ByName;
     type Answer = Option<FlowFound>;
 }
 
@@ -212,7 +212,7 @@ pub struct WhatsAppCampaign;
 
 impl Method for WhatsAppCampaign {
     const NAME: &'static str = "whatsapp_campaign";
-    type Params = Named;
+    type Params = ByName;
     type Answer = Option<Campaign>;
 }
 
@@ -293,7 +293,7 @@ pub struct WhatsAppNumber;
 
 impl Method for WhatsAppNumber {
     const NAME: &'static str = "whatsapp_number";
-    type Params = Named;
+    type Params = ByName;
     type Answer = Option<NumberFound>;
 }
 
@@ -374,7 +374,7 @@ pub struct WhatsAppDisconnect;
 
 impl Method for WhatsAppDisconnect {
     const NAME: &'static str = "whatsapp_disconnect";
-    type Params = Named;
+    type Params = ByName;
     type Answer = Nothing;
 }
 

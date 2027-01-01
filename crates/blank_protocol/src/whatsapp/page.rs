@@ -31,6 +31,12 @@ pub struct Listed<T> {
     pub all: u64,
 }
 
+/// Names one flow, campaign or number.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ByName {
+    pub name: String,
+}
+
 /// The lists of WhatsApp whose columns can be filtered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

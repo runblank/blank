@@ -50,7 +50,7 @@ pub use numbers::{
     Voicemail,
 };
 pub use offers::{Agreement, Estimate, Offers, Prices, PricesOf};
-pub use page::{ListName, ListOf, Listed, MOST_ROWS, ValuesOf};
+pub use page::{ByName, ListName, ListOf, Listed, MOST_ROWS, ValuesOf};
 pub use selling::{
     BusinessDetails, CatalogFrom, CatalogNumber, CatalogSetup, PaymentAccount, PaymentAccounts,
     PaymentLine, PaymentState, ProductColumns, ProductLine, ProductState, Reachable,
