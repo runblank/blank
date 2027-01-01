@@ -1,0 +1,88 @@
+//! What Meta is asked with when a template goes to its review.
+
+use std::fs;
+
+use blank_core::file_field::path_in;
+use blank_db::WhatsAppTemplate;
+use blank_whatsapp::{ButtonKind, Refusal, Template, TemplateButton, TemplateIds};
+use reqwest::Method;
+use serde_json::Value;
+
+use super::{library, now::Now, written::workspace};
+use crate::whatsapp::{
+    files::wont_work,
+    functions::{Work, broke},
+    meta::{Meta, MetaError},
+};
+
+/// What Meta is asked with.
+pub(super) struct Asked {
+    account: String,
+    path: String,
+    with: Value,
+}
+
+impl Asked {
+    /// Looks up what Meta needs beside the template, and uploads its sample file.
+    pub(super) async fn prepare(
+        work: &Work,
+        now: &Now,
+        row: &WhatsAppTemplate,
+        template: &Template,
+    ) -> Result<Asked, Vec<Refusal>> {
+        let no = |no: MetaError| vec![no.refusal()];
+        let account = now.account.as_ref().ok_or(MetaError::NoKey).map_err(no)?;
+        let meta = Meta::of(&work.shared, &account.id).map_err(no)?;
+        let new = row.meta_id.is_none();
+        let ready = new && library::still(work, template).await?.is_some();
+        let file = match template.header.file().filter(|_| !ready) {
+            Some(file) => {
+                let gone = || vec![wont_work("header.file", &file.name)];
+                let path = file.path.as_deref();
+                let at = path.and_then(|path| path_in(&workspace(work), path));
+                let at = at.ok_or_else(gone)?;
+                let bytes = tokio::task::spawn_blocking(move || fs::read(at)).await;
+                let bytes = bytes.map_err(|error| broke(error.into()))?;
+                let bytes = bytes.map_err(|_| gone())?;
+                let handed = meta.hand_over(&file.name, &file.mime, bytes);
+                Some(handed.await.map_err(no)?)
+            }
+            None => None,
+        };
+        let opens = |button: &&TemplateButton| button.kind == ButtonKind::Flow;
+        let flow = match template.buttons.iter().find(opens) {
+            Some(button) => {
+                let flows = work.db.whatsapp_flow_names().await.map_err(broke)?;
+                let flow = flows.into_iter().find(|(_, name)| *name == button.value);
+                flow.map(|(id, _)| id)
+            }
+            None => None,
+        };
+        let ids = TemplateIds {
+            file: file.as_deref(),
+            flow: flow.as_deref(),
+            country: now.country(),
+        };
+        let (path, with) = match &row.meta_id {
+            Some(id) => (id.clone(), template.for_edit(&ids)),
+            None => {
+                let with = match ready {
+                    true => template.for_ready(&ids),
+                    false => template.for_review(&ids),
+                };
+                (format!("{}/message_templates", account.id), with)
+            }
+        };
+        let kind = template.kind.name();
+        Ok(Asked {
+            account: account.id.clone(),
+            path,
+            with: with.ok_or_else(|| vec![wont_work("kind", kind)])?,
+        })
+    }
+
+    pub(super) async fn ask(&self, work: &Work) -> Result<Value, MetaError> {
+        let meta = Meta::of(&work.shared, &self.account)?;
+        meta.ask(Method::POST, &self.path, &self.with).await
+    }
+}
