@@ -3,6 +3,7 @@
 //! words of a message are never printed by accident.
 
 mod before;
+mod calls;
 mod content;
 mod form;
 mod messages;
@@ -15,6 +16,7 @@ mod who;
 use serde_json::Value;
 
 pub use before::{Before, OldChats, OldMessage};
+pub use calls::{CallCame, CallSaid};
 pub use messages::{Ad, MessageCame, Said};
 pub use people::{ContactCame, OffersSaid};
 pub use statuses::{Price, Status, Trouble};
