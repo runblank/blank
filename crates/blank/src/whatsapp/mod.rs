@@ -22,6 +22,7 @@ pub mod parts;
 pub mod payments;
 mod persons_step;
 mod place;
+pub mod playing;
 pub mod settings;
 pub mod template_form;
 pub mod template_kinds;

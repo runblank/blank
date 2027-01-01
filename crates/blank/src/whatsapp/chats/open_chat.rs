@@ -30,6 +30,7 @@ use crate::{
     whatsapp::{
         self, Frame, Somebody,
         parts::{Trouble, written_phone},
+        playing::{PlayEvent, Playing},
         write::{send, write_box::WriteBox},
     },
 };
@@ -83,6 +84,7 @@ pub struct OpenChat {
     chat: Option<Chat>,
     view: Entity<ChatView>,
     files: Entity<Files>,
+    playing: Entity<Playing>,
     write: Entity<WriteBox>,
     toasts: Entity<ToastHolder>,
     next_toast: u64,
@@ -115,6 +117,7 @@ impl OpenChat {
         cx: &mut Context<Self>,
     ) -> Self {
         let files = cx.new(|_| Files::new(frame.store().cloned()));
+        let playing = cx.new(|cx| Playing::new(frame.store().cloned(), cx));
         let pictures = files.clone();
         let view = cx.new(|cx| {
             let pictures =
@@ -132,6 +135,16 @@ impl OpenChat {
                     this.say("Couldn't get this file. Try again.", ToastTone::Bad, cx);
                 }
             }),
+            cx.observe(&playing, |this, playing, cx| {
+                let plays = playing.read(cx).plays();
+                this.view.update(cx, |view, cx| view.set_playing(plays, cx));
+            }),
+            cx.subscribe(&playing, |this, _, event: &PlayEvent, cx| {
+                this.files.update(cx, |files, cx| match event.clone() {
+                    PlayEvent::OtherKind(file) => files.open(file, cx),
+                    PlayEvent::Failed => cx.emit(FileEvent::Failed),
+                });
+            }),
             cx.observe_window_activation(window, |_, _, cx| cx.notify()),
         ];
         Self {
@@ -141,6 +154,7 @@ impl OpenChat {
             chat: None,
             view,
             files,
+            playing,
             toasts: cx.new(ToastHolder::new),
             next_toast: 0,
             only_looks,
@@ -172,6 +186,7 @@ impl OpenChat {
         self.reading_older = None;
         self.stale = false;
         self.seen = None;
+        self.playing.update(cx, |playing, cx| playing.pause(cx));
         self.view.update(cx, |view, cx| view.clear(cx));
         self.tell_box(cx);
         self.read(cx);
@@ -554,8 +569,12 @@ impl OpenChat {
                 self.run::<MarkMessage>(&mark, cx);
             }
             ChatEvent::Reply(message) => self.reply_to(&message, cx),
-            ChatEvent::Open(file) | ChatEvent::Play(_, file) => {
+            ChatEvent::Open(file) => {
                 self.files.update(cx, |files, cx| files.open(file, cx));
+            }
+            ChatEvent::Play(message, file) => {
+                self.playing
+                    .update(cx, |playing, cx| playing.press(message, file, cx));
             }
             ChatEvent::WriteTo(person) => {
                 let Some(chat) = &self.chat else { return };
