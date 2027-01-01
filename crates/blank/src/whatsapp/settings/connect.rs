@@ -1,8 +1,10 @@
 //! Connecting a number, in the browser and back.
 
+use blank_protocol::whatsapp::ConnectBegin;
 use blank_ui::Button;
-use gpui::{Context, Div, IntoElement, Render, Window, div, prelude::*, px};
+use gpui::{Context, Div, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px};
 
+use super::attempt::{Attempt, AttemptEvent};
 use super::steps::{steps_card, steps_list, steps_page};
 use super::where_used::where_used;
 use crate::whatsapp::{Frame, PlaceView};
@@ -29,13 +31,49 @@ const ONLY_HERE_LOSES: &str = "Deleting the account also deletes its chats, and 
 
 /// The steps that connect a number.
 pub struct ConnectView {
+    frame: Frame,
+    /// The name of the number that connects again. It keeps that name.
+    again: Option<String>,
     /// The number stays on the phone too, and isn't used only in Blank.
     on_phone: bool,
+    attempt: Entity<Attempt>,
+    _heard: [Subscription; 2],
 }
 
 impl ConnectView {
-    pub fn new(_again: Option<String>, _frame: Frame, _cx: &mut Context<Self>) -> Self {
-        Self { on_phone: true }
+    /// A number that connects again goes straight to the browser.
+    pub fn new(again: Option<String>, frame: Frame, cx: &mut Context<Self>) -> Self {
+        let attempt = cx.new(|_| Attempt::new(frame.clone()));
+        let heard = [
+            cx.observe(&attempt, |_, _, cx| cx.notify()),
+            cx.subscribe(&attempt, |this, _, _: &AttemptEvent, cx| {
+                this.frame.back(cx)
+            }),
+        ];
+        let before = again.as_ref().and_then(|name| {
+            let standing = frame.store()?.read(cx).whatsapp()?;
+            standing.numbers.iter().find(|one| one.name == *name)
+        });
+        let mut this = Self {
+            on_phone: before.is_none_or(|number| number.on_phone),
+            frame,
+            again,
+            attempt,
+            _heard: heard,
+        };
+        if this.again.is_some() {
+            this.begin(cx);
+        }
+        this
+    }
+
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        let asked = ConnectBegin {
+            on_phone: self.on_phone,
+            number: self.again.clone(),
+        };
+        self.attempt
+            .update(cx, |attempt, cx| attempt.begin(asked, cx));
     }
 
     /// The choice where the number is used, and the button that begins.
@@ -55,12 +93,12 @@ impl ConnectView {
             .mt(px(14.0))
             .child(choice(true, cx))
             .child(choice(false, cx));
-        let card = steps_card("WhatsApp", cx).child(choices).child(
-            div()
-                .flex()
-                .mt(px(16.0))
-                .child(Button::new("connect-number", "Connect a number")),
-        );
+        let begin = Button::new("connect-number", "Connect a number")
+            .working(self.attempt.read(cx).is_waiting())
+            .on_click(cx.listener(|this, _, _, cx| this.begin(cx)));
+        let card = steps_card("WhatsApp", cx)
+            .child(choices)
+            .child(div().flex().mt(px(16.0)).child(begin));
         let steps = if self.on_phone {
             steps_list(&ON_PHONE, None, cx)
         } else {

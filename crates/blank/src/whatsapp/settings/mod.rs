@@ -1,5 +1,6 @@
 //! WhatsApp in Settings: the numbers and what belongs to all of them.
 
+mod attempt;
 pub mod blocked;
 pub mod connect;
 pub mod move_number;
