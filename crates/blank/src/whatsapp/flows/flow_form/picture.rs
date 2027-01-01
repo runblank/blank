@@ -64,6 +64,11 @@ impl FlowPictures {
         })
     }
 
+    /// Whether a picture is still on its way to the workspace.
+    pub fn is_busy(&self) -> bool {
+        !self.on_its_way.is_empty()
+    }
+
     /// Forgets the file that Meta doesn't take.
     pub fn forget_wrong(&mut self) {
         self.wrong = None;
@@ -170,6 +175,7 @@ impl FlowForm {
             }
         }
         self.changed(cx);
+        self.finish_when_due(cx);
     }
 }
 

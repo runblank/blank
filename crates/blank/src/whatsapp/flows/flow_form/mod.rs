@@ -6,6 +6,7 @@ mod choice;
 mod columns;
 mod draft;
 mod fields;
+mod finish;
 mod merge;
 mod part;
 mod parts;
@@ -19,14 +20,16 @@ use blank_protocol::{
     Nothing, call,
     whatsapp::{Part, WhatsAppNews},
 };
-use blank_ui::TextInput;
+use blank_ui::{Button, TextInput};
 use blank_whatsapp::{Content, Flow, FlowScreen, Refusal, rules::flow as rules};
 use gpui::{
-    App, Bounds, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Render, Subscription,
-    Window, div, prelude::*, px,
+    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Render,
+    Subscription, Window, div, prelude::*, px,
 };
 
-use self::{columns::Columns, draft::Draft, parts::Dragged, picture::FlowPictures};
+use self::{
+    columns::Columns, draft::Draft, finish::Finishing, parts::Dragged, picture::FlowPictures,
+};
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{
@@ -74,6 +77,7 @@ pub struct FlowForm {
     warned: Vec<Refusal>,
     /// What didn't work and belongs to no field.
     refused: Vec<Refusal>,
+    finishing: Option<Finishing>,
     /// The fields drawn so far, by what the rules call them.
     fields: HashMap<String, (Field, Subscription)>,
     menus: HashMap<String, (Entity<Menu>, Subscription)>,
@@ -121,6 +125,7 @@ impl FlowForm {
             mistakes: Mistakes::default(),
             warned: Vec::new(),
             refused: Vec::new(),
+            finishing: None,
             fields: HashMap::new(),
             menus: HashMap::new(),
             dragged: None,
@@ -237,6 +242,15 @@ impl FlowForm {
 }
 
 impl PlaceView for FlowForm {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let busy = self.finishing.is_some();
+        let save = Button::new("save-flow", "Save draft")
+            .quiet()
+            .working(busy)
+            .on_click(cx.listener(|this, _, _, cx| this.finish(cx)));
+        vec![save.into_any_element()]
+    }
+
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
         if news.parts.contains(&Part::Flows) {
             self.read_again(cx);
