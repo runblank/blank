@@ -4,8 +4,8 @@ use blank_protocol::whatsapp::SignupLink;
 use blank_ui::{PickChoice, PickListEvent, Segmented, SegmentedEvent};
 use blank_whatsapp::{Refusal, SaveSignupLink, rules::links::check_signup_link};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window,
-    div, prelude::*,
+    AnyElement, App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Subscription,
+    Task, Window, div, prelude::*,
 };
 
 use super::{
@@ -198,6 +198,14 @@ impl PlaceView for SignUpForm {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let words = if self.is_new { "Create link" } else { "Save" };
         self.save_button(words, false, cx)
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.progress.is_saving().then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.progress.why()
     }
 }
 

@@ -18,6 +18,7 @@ use gpui::{
 use crate::cloud_file::now_secs;
 use crate::whatsapp::{
     Frame, PlaceView,
+    frame::first_why,
     parts::{Dialog, FormCell, FormFieldEvent, FormText, Mistakes, Notice, NoticeSign, When, ask},
     write::send::did_not_work,
 };
@@ -336,6 +337,14 @@ impl PlaceView for PriceAgreement {
         let fields = self.fields.as_ref();
         let name = fields.map(|([name, _], _)| name.focus_handle(cx));
         Some(name.unwrap_or_else(|| self.focus.clone()))
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.asking.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        first_why(&self.refused)
     }
 }
 

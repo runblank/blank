@@ -5,6 +5,7 @@ use std::{cell::Cell, rc::Rc};
 use blank_core::{Json, SheetRef};
 use blank_protocol::whatsapp::WhatsAppNews;
 use blank_ui::Button;
+use blank_whatsapp::Refusal;
 use gpui::{
     AnyElement, AnyView, App, Context, Entity, FocusHandle, Render, SharedString, Subscription,
     WeakEntity, Window,
@@ -73,6 +74,11 @@ pub trait PlaceView: Render + Sized {
     fn refused(&self, _cx: &App) -> Option<SharedString> {
         None
     }
+}
+
+/// The words of the first thing that stood in the way.
+pub(super) fn first_why(refused: &[Refusal]) -> Option<SharedString> {
+    Some(refused.first()?.why.clone().into())
 }
 
 /// Any place's view, so that the frame can hold one of each.

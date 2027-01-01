@@ -4,8 +4,8 @@ use blank_protocol::whatsapp::{LinkLine, Number};
 use blank_ui::{PickListEvent, SegmentedEvent};
 use blank_whatsapp::{Refusal, SaveLink, rules::links::check_link};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, IntoElement, Render, Subscription, Task, Window, div,
-    prelude::*,
+    AnyElement, App, Context, FocusHandle, IntoElement, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*,
 };
 
 use super::{
@@ -170,6 +170,14 @@ impl PlaceView for LinkForm {
         };
         let off = self.no_number().is_some();
         self.save_button(words, off, cx)
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.progress.is_saving().then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.progress.why()
     }
 }
 

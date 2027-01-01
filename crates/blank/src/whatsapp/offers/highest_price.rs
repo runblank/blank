@@ -14,8 +14,8 @@ use blank_whatsapp::{
     HighestPrice as KeptPrice, Refusal, SetOffers, rules::offers::check_prices, stops,
 };
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement, Render, Subscription, Task,
-    Window, div, prelude::*, px,
+    App, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement, Render, SharedString,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -289,6 +289,14 @@ impl PlaceView for HighestPrice {
 
     fn keyboard(&self, _cx: &App) -> Option<FocusHandle> {
         Some(self.focus.clone())
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.progress.is_saving().then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.progress.why()
     }
 }
 

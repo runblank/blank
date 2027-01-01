@@ -206,6 +206,14 @@ impl PlaceView for OffersView {
         cx.notify();
         std::mem::take(&mut self.connects)
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        (self.progress.is_saving() || self.asking.is_some()).then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.progress.why()
+    }
 }
 
 /// One line of the settings: what it is, how it stands, and what can be done about it.

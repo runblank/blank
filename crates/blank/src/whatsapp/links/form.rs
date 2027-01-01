@@ -11,6 +11,7 @@ use gpui::{
 
 use crate::whatsapp::{
     Frame, PlaceView,
+    frame::first_why,
     parts::{FormFieldEvent, Mistakes},
     write::send::run,
 };
@@ -41,6 +42,11 @@ impl Progress {
     /// Whether it is being saved right now.
     pub fn is_saving(&self) -> bool {
         self.saving.is_some()
+    }
+
+    /// Why it was not saved, in words.
+    pub fn why(&self) -> Option<SharedString> {
+        first_why(&self.refused)
     }
 }
 

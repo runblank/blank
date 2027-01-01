@@ -7,8 +7,8 @@ use blank_protocol::{
 use blank_ui::{Button, SegmentedEvent, TextStyles};
 use blank_whatsapp::{ChatCommand, Refusal, SaveNumber, SetNewChat, rules::links::check_new_chat};
 use gpui::{
-    AnyElement, App, Context, Div, FocusHandle, IntoElement, Render, Subscription, Task, Window,
-    div, prelude::*, px,
+    AnyElement, App, Context, Div, FocusHandle, IntoElement, Render, SharedString, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -160,6 +160,14 @@ impl PlaceView for NewChats {
         if news.parts.contains(&Part::Number) {
             self.read(cx);
         }
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.progress.is_saving().then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.progress.why()
     }
 }
 
