@@ -10,6 +10,7 @@ use serde_json::json;
 use super::{copy, now, there};
 use crate::whatsapp::{
     functions::{Answer, Came, Step, Work, broke, not_allowed},
+    may,
     meta::{Meta, MetaError},
     news,
 };
@@ -33,6 +34,7 @@ pub(in crate::whatsapp) async fn remove_flow(
     let removed = Removed {
         done: done.to_string(),
     };
+    may::remove::<WhatsAppFlow>(&work.db, vec![vec![row.name.clone()]]).await?;
     if step == Step::Check {
         return Ok((Came::Would(json!(removed)), Vec::new()));
     }

@@ -18,7 +18,8 @@ use super::{
 };
 use crate::whatsapp::{
     files::wont_work,
-    functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
+    functions::{Answer, Came, Step, Work, broke, nothing_stops},
+    may,
     meta::{Meta, MetaError},
     news,
 };
@@ -129,11 +130,8 @@ async fn ready(work: &Work, wrong: Vec<Refusal>) -> Result<(String, Vec<Refusal>
 
 /// Lets Postgres say no before Meta hears of it.
 async fn allowed(work: &Work, name: &str) -> Result<(), Vec<Refusal>> {
-    let by = WhatsAppBy::Person;
-    let may = work
-        .db
-        .change_whatsapp_row::<WhatsAppFlow>(by, &[name], |_| {});
-    may.await.map_err(broke)?.map(drop).ok_or_else(not_allowed)
+    let goes_out = |row: &mut WhatsAppFlow| row.state = FlowStands::Published.name().to_string();
+    may::change(&work.db, &[name], goes_out).await
 }
 
 /// Keeps that a flow is published, and what it asks.
