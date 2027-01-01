@@ -15,6 +15,7 @@ pub mod rows;
 pub mod sections;
 pub mod setup;
 pub mod setup_fields;
+pub mod value;
 
 use blank_protocol::whatsapp::WhatsAppNews;
 use gpui::{

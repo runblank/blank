@@ -126,6 +126,11 @@ impl Frame {
         Self { view, store }
     }
 
+    /// The frame of something that reads the workspace and opens no places.
+    pub fn of_store(store: Option<Entity<Store>>) -> Self {
+        Self::new(WeakEntity::new_invalid(), store)
+    }
+
     /// The frame of WhatsApp for something outside of its view, such as a ringing call.
     pub fn of(view: &Entity<WhatsAppView>, cx: &App) -> Self {
         Self::new(view.downgrade(), view.read(cx).store().cloned())
