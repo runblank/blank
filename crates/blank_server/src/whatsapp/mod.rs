@@ -1,7 +1,7 @@
 //! WhatsApp on the server: what its screens ask for, the functions a button and an agent
 //! run, and the line to Meta. Every call is answered as the person who asks.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use blank_protocol::{Failure, Method, Notice, call, code};
 use serde_json::Value;
@@ -23,6 +23,9 @@ mod reading;
 #[allow(dead_code)]
 mod service;
 
+#[allow(dead_code)]
+mod set_up;
+
 use reading::{
     calls, campaigns, chats, flows, groups, links, numbers, selling, standing, templates,
 };
@@ -31,6 +34,12 @@ use reading::{
 pub(crate) struct WhatsApp {
     meta: meta::Line,
     news: news::News,
+    /// The online service of a machine on Cloud.
+    service: OnceLock<service::Service>,
+    /// The port and the secret path on which Meta reaches this machine.
+    door: OnceLock<(u16, String)>,
+    /// Only one account is set up, looked at or changed at a time.
+    alone: tokio::sync::Mutex<()>,
 }
 
 impl WhatsApp {
@@ -38,6 +47,9 @@ impl WhatsApp {
         WhatsApp {
             meta: meta::Line::new(),
             news: news::News::default(),
+            service: OnceLock::new(),
+            door: OnceLock::new(),
+            alone: tokio::sync::Mutex::default(),
         }
     }
 }

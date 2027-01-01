@@ -1,0 +1,213 @@
+//! Setting a number up once its key is here: Meta gets this machine's own address, the number
+//! is registered when it is used only in Blank, and it stands in the workspace.
+
+use std::{path::Path, sync::Arc};
+
+use blank_db::{Database, WhatsAppBy, WhatsAppNumber};
+use blank_whatsapp::{NumberAtMeta, just_connected};
+use rand::RngExt;
+use reqwest::Method;
+use serde_json::json;
+
+use super::{
+    key, look,
+    meta::{Meta, MetaError},
+    service::ServiceError,
+};
+use crate::shared::{Shared, unix_secs};
+
+/// Meta's number for a PIN that isn't the one the number already has.
+const OTHER_PIN: i64 = 133005;
+
+/// What somebody chose before the browser opened.
+pub(super) struct Chosen {
+    pub(super) on_phone: bool,
+    /// The number that connects again, or moves into Blank only.
+    pub(super) number: Option<WhatsAppNumber>,
+    /// Works as the person.
+    pub(super) db: Database,
+}
+
+/// Lets Meta reach this machine and gives the address, or nothing when this server has no
+/// door for Meta.
+pub(super) async fn open_door(shared: &Shared) -> Result<Option<String>, ServiceError> {
+    let whatsapp = &shared.whatsapp;
+    let (Some(service), Some((port, path))) = (whatsapp.service.get(), whatsapp.door.get()) else {
+        return Ok(None);
+    };
+    service.open_door(*port, path).await.map(Some)
+}
+
+/// Sets up the number somebody has just connected, and gives its name and phone number. Why
+/// it couldn't is for the log, so it holds nothing of the business.
+pub(super) async fn set_up(
+    shared: &Arc<Shared>,
+    chosen: &Chosen,
+    account: &str,
+    token: String,
+) -> Result<(String, String), &'static str> {
+    let _alone = shared.whatsapp.alone.lock().await;
+    let folder = shared.folder().ok_or("there is no folder for the key")?;
+    key::change(folder, account, |key| key.token = token)
+        .map_err(|_| "the key could not be kept")?;
+    let numbers = chosen.db.whatsapp_numbers(WhatsAppBy::Blank);
+    let numbers = numbers.await.map_err(|_| "the numbers could not be read")?;
+    let of_account = |number: &WhatsAppNumber| number.account_id.as_deref() == Some(account);
+    let first = !numbers.iter().any(of_account);
+    let done = number(shared, folder, chosen, account, numbers).await;
+    // A key that no number needs isn't kept.
+    if done.is_err() && first && key::forget(folder, account).is_err() {
+        tracing::warn!("the key of a WhatsApp account could not be removed");
+    }
+    done
+}
+
+async fn number(
+    shared: &Arc<Shared>,
+    folder: &Path,
+    chosen: &Chosen,
+    account: &str,
+    known: Vec<WhatsAppNumber>,
+) -> Result<(String, String), &'static str> {
+    let meta = Meta::of(shared, account).map_err(|_| "Meta can't be asked")?;
+    let at_meta = look::account(&meta, account).await;
+    let at_meta = at_meta.map_err(|_| "Meta did not describe the account")?;
+    let numbers = look::numbers(&meta, account).await;
+    let numbers = numbers.map_err(|_| "Meta did not list the numbers")?;
+    let working: Vec<String> = known
+        .iter()
+        .filter(|number| number.state != "disconnected")
+        .filter_map(|number| number.meta_id.clone())
+        .collect();
+    let wanted = chosen.number.as_ref().map(|number| number.phone.as_str());
+    let found = just_connected(&numbers, &working, wanted, chosen.on_phone)
+        .ok_or("the account has no number")?;
+    let address = open_door(shared).await.map_err(|_| "there is no address")?;
+    subscribe(folder, &meta, account, address.as_deref())
+        .await
+        .map_err(|_| "Meta did not take the address")?;
+    if !found.on_phone {
+        register(folder, &meta, account, &found.id)
+            .await
+            .map_err(|_| "Meta did not register the number")?;
+    }
+    look::keep_account(&chosen.db, &at_meta)
+        .await
+        .map_err(|_| "the account could not be kept")?;
+    let same = known
+        .iter()
+        .find(|number| number.meta_id.as_deref() == Some(&found.id))
+        .or_else(|| known.iter().find(|number| found.has_phone(&number.phone)));
+    let kept = match same {
+        Some(number) => again(chosen, &number.name, found, account).await,
+        None => add(chosen, &known, found, account).await,
+    };
+    let kept = kept.map_err(|_| "the number could not be kept")?;
+    Ok((kept.name, kept.phone))
+}
+
+/// Tells Meta where the chats of this account go, and keeps what it was told.
+pub(super) async fn subscribe(
+    folder: &Path,
+    meta: &Meta<'_>,
+    account: &str,
+    address: Option<&str>,
+) -> Result<(), MetaError> {
+    let with = match address {
+        // The address holds the secret, so this word only has to be there.
+        Some(address) => json!({ "override_callback_uri": address, "verify_token": "blank" }),
+        None => json!({}),
+    };
+    let path = format!("{account}/subscribed_apps");
+    meta.ask(Method::POST, &path, &with).await?;
+    let told = key::change(folder, account, |key| {
+        key.address = address.map(str::to_string);
+    });
+    if told.is_err() {
+        tracing::warn!("what Meta was told of this machine could not be kept");
+    }
+    Ok(())
+}
+
+/// Registers a number that is used only in Blank. Meta wants six digits for that, and later
+/// the same ones again.
+pub(super) async fn register(
+    folder: &Path,
+    meta: &Meta<'_>,
+    account: &str,
+    number: &str,
+) -> Result<(), MetaError> {
+    let known = key::read(folder, account).and_then(|key| key.pins.get(number).cloned());
+    let pin = known.unwrap_or_else(|| format!("{:06}", rand::rng().random_range(0..1_000_000)));
+    key::change(folder, account, |key| {
+        key.pins.insert(number.to_string(), pin.clone());
+    })
+    .map_err(|_| MetaError::NoKey)?;
+    let path = format!("{number}/register");
+    let with = json!({ "messaging_product": "whatsapp", "pin": pin });
+    match meta.ask(Method::POST, &path, &with).await {
+        Err(MetaError::No(no)) if no.number == OTHER_PIN => {
+            // The number had one before. Whoever has the key may replace it.
+            meta.ask(Method::POST, number, &json!({ "pin": pin }))
+                .await?;
+            meta.ask(Method::POST, &path, &with).await.map(drop)
+        }
+        other => other.map(drop),
+    }
+}
+
+/// Adds a number nobody had here, under the name customers see until the team gives it one.
+async fn add(
+    chosen: &Chosen,
+    known: &[WhatsAppNumber],
+    found: &NumberAtMeta,
+    account: &str,
+) -> anyhow::Result<WhatsAppNumber> {
+    let first = match found.name.trim() {
+        "" => found.phone.as_str(),
+        name => name,
+    };
+    let taken = |name: &str| known.iter().any(|number| number.name == name);
+    let mut name = first.to_string();
+    let mut count = 2;
+    while taken(&name) {
+        name = format!("{first} {count}");
+        count += 1;
+    }
+    let mut row = WhatsAppNumber {
+        name,
+        ..WhatsAppNumber::default()
+    };
+    look::fill(&mut row, found);
+    works_again(&mut row, account);
+    chosen.db.add_whatsapp_row(WhatsAppBy::Person, row).await
+}
+
+/// Takes a number into use again that was here before. Its name and its chats stay.
+async fn again(
+    chosen: &Chosen,
+    name: &str,
+    found: &NumberAtMeta,
+    account: &str,
+) -> anyhow::Result<WhatsAppNumber> {
+    let (found, account) = (found.clone(), account.to_string());
+    let changed =
+        chosen
+            .db
+            .change_whatsapp_row::<WhatsAppNumber>(WhatsAppBy::Person, &[name], move |row| {
+                look::fill(row, &found);
+                works_again(row, &account);
+            });
+    changed
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("the number is no longer here"))
+}
+
+fn works_again(row: &mut WhatsAppNumber, account: &str) {
+    row.account_id = Some(account.to_string());
+    row.state = "working".to_string();
+    row.state_at = unix_secs() as i64;
+    row.stopped_why = None;
+    // The old chats are on their way until Meta says otherwise.
+    row.history_percent = row.on_phone.then_some(0);
+}
