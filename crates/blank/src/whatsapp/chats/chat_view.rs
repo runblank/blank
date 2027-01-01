@@ -1,6 +1,9 @@
 //! The chat at the right: who it is with, its messages, and what stands at the bottom.
 
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use blank_protocol::whatsapp::{Call, FromAd};
 use blank_theme::ActiveTheme;
@@ -33,6 +36,11 @@ use crate::{
     whatsapp::{
         call::button::CallButton,
         parts::{MenuChoice, MenuLine, Pictures, When, popup_frame, pressed_at},
+        payments::{
+            order::order_in,
+            order_card::OrderHere,
+            order_menu::{OrderEvent, OrderMenu},
+        },
     },
 };
 
@@ -70,6 +78,8 @@ pub enum ChatEvent {
     Play(SharedString, FileRef),
     /// Ask for the payment of the order in this message.
     AskForPayment(SharedString),
+    /// Do this with the order that this message asks to be paid.
+    Order(SharedString, OrderEvent),
     /// Show the row that an order became.
     OpenOrder(SavedRow),
     /// Show the row that the answers somebody sent at this moment became.
@@ -109,6 +119,8 @@ pub struct ChatView {
     read: bool,
     /// The voice messages and calls whose words show.
     told: HashSet<SharedString>,
+    /// The buttons of the orders that were shown, by the ids of their messages.
+    orders: HashMap<SharedString, (Entity<OrderMenu>, Subscription)>,
     /// Older messages are on their way.
     asked_older: bool,
     /// Newer messages are on their way.
@@ -155,6 +167,7 @@ impl ChatView {
             list: ListState::new(0, ListAlignment::Bottom, px(OVERDRAW)),
             read: false,
             told: HashSet::new(),
+            orders: HashMap::new(),
             asked_older: false,
             asked_newer: false,
             free: false,
@@ -234,6 +247,7 @@ impl ChatView {
         self.list.reset(0);
         self.read = false;
         self.told.clear();
+        self.orders.clear();
         self.asked_older = false;
         self.asked_newer = false;
         self.floating = None;
@@ -320,7 +334,9 @@ impl ChatView {
 
     /// Closes what floats over the chat. Returns whether there was anything.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
-        let floating = self.floating.take().is_some();
+        let orders = self.orders.values();
+        let at_order = orders.filter(|(menu, _)| menu.update(cx, OrderMenu::dismiss));
+        let floating = at_order.count() > 0 || self.floating.take().is_some();
         cx.notify();
         floating || self.head.update(cx, |head, cx| head.dismiss(cx))
     }
@@ -443,6 +459,23 @@ impl ChatView {
         })
     }
 
+    /// The order that a message asks to be paid, with the button for what can be done with it.
+    fn order_here(&mut self, message: &ChatMessage, cx: &mut Context<Self>) -> Option<OrderHere> {
+        let (now, asked) = (message.order.clone()?, order_in(&message.content)?);
+        let id = message.id.clone();
+        let (menu, _) = self.orders.entry(id.clone()).or_insert_with(|| {
+            let menu = OrderMenu::new(&asked.order, now.clone());
+            let menu = cx.new(|_| menu);
+            let heard = cx.subscribe(&menu, move |_, _, event, cx| {
+                cx.emit(ChatEvent::Order(id.clone(), *event));
+            });
+            (menu, heard)
+        });
+        menu.update(cx, |menu, _| menu.set_now(&now));
+        let menu = menu.clone().into();
+        Some(OrderHere { now, menu })
+    }
+
     /// The day line above the message at `index`, when a day begins with it.
     fn day_line(&self, index: usize, cx: &Context<Self>) -> Option<DayLine> {
         let rows = self.items.rows();
@@ -525,7 +558,7 @@ impl ChatView {
     }
 
     fn draw_message(
-        &self,
+        &mut self,
         message: &ChatMessage,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -541,6 +574,7 @@ impl ChatView {
             }
             _ => {}
         }
+        let order = self.order_here(message, cx);
         let id = message.id.clone();
         let pressed = self.pressed(id.clone(), message.at, cx);
         let around = Around {
@@ -553,7 +587,7 @@ impl ChatView {
                 .map(|words| (words, self.told.contains(&id))),
             shop: &self.shop,
             call_answer: message.call_answer(),
-            order: message.order.clone(),
+            order,
             note: message.note.clone(),
             picture: &|file| (self.pictures)(file, cx),
             pressed,

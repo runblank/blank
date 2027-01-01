@@ -28,7 +28,7 @@ use super::{
 };
 use crate::whatsapp::{
     parts::{amount::file_size, written_phone},
-    payments::{order::OrderNow, order_card::order_card},
+    payments::order_card::{OrderHere, order_card},
 };
 
 /// How many of the cards with products stand in a message.
@@ -80,8 +80,8 @@ pub struct Around<'a> {
     pub shop: &'a Shop,
     /// How the question whether the business may call was answered.
     pub call_answer: Option<CallAnswer>,
-    /// How the order stands that the message asks to be paid.
-    pub order: Option<OrderNow>,
+    /// The order the message asks to be paid, as it stands now.
+    pub order: Option<OrderHere>,
     /// Why something of the message is missing, though it went out.
     pub note: Option<SharedString>,
     /// The picture of a file, once it is here.

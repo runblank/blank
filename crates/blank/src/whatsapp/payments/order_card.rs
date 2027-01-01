@@ -2,9 +2,9 @@
 
 use blank_theme::ActiveTheme;
 use blank_whatsapp::Payment;
-use gpui::{AnyElement, App, Div, div, prelude::*, px};
+use gpui::{AnyElement, AnyView, App, Div, div, prelude::*, px};
 
-use super::order::{refund_mark, refund_words};
+use super::order::{OrderNow, refund_mark, refund_words};
 use crate::whatsapp::{
     chats::{Around, box_with, products},
     parts::{StateMark, StateTone},
@@ -13,13 +13,25 @@ use crate::whatsapp::{
 /// How wide the card is at least.
 const WIDTH: f32 = 292.0;
 
+/// What the chat knows of an order beside the message that asks for the payment.
+#[derive(Clone)]
+pub struct OrderHere {
+    pub now: OrderNow,
+    /// The button that opens what can be done with it.
+    pub menu: AnyView,
+}
+
 /// The order of a message, with its state and a line under it.
 pub fn order_card(payment: &Payment, around: &Around, cx: &App) -> AnyElement {
     let first = payment.items.first();
     let picture = first.and_then(|first| around.product_picture(first));
     let title = format!("Order {}", payment.order).into();
     let line = format!("{}, {}", products(payment.items.len()), payment.total).into();
-    let now = around.order.as_ref();
+    let menu = around.order.as_ref().map(|order| {
+        let menu = div().flex_none().self_start().mt(px(-4.0)).mr(px(-6.0));
+        menu.child(order.menu.clone())
+    });
+    let now = around.order.as_ref().map(|order| &order.now);
     let state = now.map(|now| {
         let step = now.step.filter(|_| now.was_paid());
         let step = step.map(|step| (StateTone::Still, step.name()));
@@ -37,7 +49,7 @@ pub fn order_card(payment: &Payment, around: &Around, cx: &App) -> AnyElement {
         .pb(px(3.0))
         .border_b_1()
         .border_color(cx.theme().colors.edge)
-        .child(box_with(picture, title, line, around, cx))
+        .child(box_with(picture, title, line, around, cx).children(menu))
         .children(state)
         .children(refund)
         .into_any_element()

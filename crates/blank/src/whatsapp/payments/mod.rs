@@ -5,6 +5,7 @@ pub mod add;
 pub mod ask;
 pub mod order;
 pub mod order_card;
+pub mod order_menu;
 mod outgoing;
 pub mod update_order;
 

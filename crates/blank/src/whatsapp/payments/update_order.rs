@@ -69,6 +69,21 @@ impl UpdateOrder {
         this
     }
 
+    /// The window for an order that stands like this in a chat, to put it in `state`.
+    pub fn in_chat(
+        chat: String,
+        order: String,
+        now: OrderNow,
+        state: OrderState,
+        frame: Frame,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::empty(order, state, frame, cx);
+        this.now = Some(now);
+        this.write_to(chat, cx);
+        this
+    }
+
     fn empty(order: String, state: OrderState, frame: Frame, cx: &mut Context<Self>) -> Self {
         Self {
             out: Outgoing::new(frame, cx.focus_handle()),

@@ -35,6 +35,11 @@ use crate::{
         self, Frame, Somebody,
         call::button::{CallButton, Whom},
         parts::{Trouble, written_phone},
+        payments::{
+            order::{OrderNow, order_in},
+            order_menu::OrderEvent,
+            update_order::UpdateOrder,
+        },
         playing::{PlayEvent, Playing},
         write::{send, write_box::WriteBox},
     },
@@ -754,6 +759,7 @@ impl OpenChat {
                     self.frame.open(place, cx);
                 }
             }
+            ChatEvent::Order(message, event) => self.change_order(&message, event, cx),
             ChatEvent::OpenOrder(row) => self.frame.open_list(row.list, Some(row.key), cx),
             ChatEvent::WriteTo(person) => {
                 let Some(chat) = &self.chat else { return };
@@ -772,6 +778,26 @@ impl OpenChat {
             let chat = chat.id.clone();
             self.run::<ChangePerson>(&ChangePerson { chat, action }, cx);
         }
+    }
+
+    /// The order that a message asks to be paid: its number, and how it stands.
+    fn order_of(&self, id: &str, cx: &App) -> Option<(String, OrderNow)> {
+        let mut messages = self.view.read(cx).messages();
+        let message = messages.find(|message| message.id == id)?;
+        let order = order_in(&message.content)?.order.clone();
+        Some((order, message.order.clone()?))
+    }
+
+    /// Does what somebody chose for the order that a message asks to be paid.
+    fn change_order(&mut self, id: &str, event: OrderEvent, cx: &mut Context<Self>) {
+        let (Some((order, now)), Some(chat)) = (self.order_of(id, cx), &self.chat) else {
+            return;
+        };
+        let OrderEvent::Update(state) = event;
+        let (frame, chat, number) = (self.frame.clone(), chat.id.clone(), order.clone());
+        let dialog = cx.new(|cx| UpdateOrder::in_chat(chat, number, now, state, frame, cx));
+        let place = whatsapp::Place::UpdateOrder { order };
+        self.frame.open_dialog(place, dialog, cx);
     }
 
     /// Hands the message to the box for writing, to answer it.
