@@ -3,7 +3,7 @@
 use blank_protocol::whatsapp::{FlowFound, FlowState};
 use blank_ui::{Button, icons, sizes::CONTROL_HEIGHT};
 use blank_whatsapp::RemoveFlow;
-use gpui::{ClickEvent, Context, Entity, Window, div, prelude::*};
+use gpui::{ClickEvent, Context, Entity, Window, div, prelude::*, px};
 
 use super::FlowPanel;
 use crate::whatsapp::{
@@ -43,7 +43,9 @@ impl FlowPanel {
             .icon_only(icons::ELLIPSIS)
             .disabled(self.doing.is_some())
             .on_click(cx.listener(|this, click, window, cx| this.open_menu(click, window, cx)));
-        panel.action(div().relative().child(more).child(menu))
+        // It stands in one line with the others, a little into the room at their right.
+        let more = div().relative().mr(px(-6.0)).child(more);
+        panel.action(more.child(menu))
     }
 
     /// The menu under the dots. It needs a window, so it is made when it is first drawn.
