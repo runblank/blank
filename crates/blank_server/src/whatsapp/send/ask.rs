@@ -77,6 +77,10 @@ impl Going {
         self.look_up(shared, db, content, account.as_ref(), &mut ids)
             .await?;
         let mut body = to(&self.chat).ok_or(MetaError::NotReached)?;
+        // Meta gives it back with its news, so that finds the message also when the answer to
+        // this gets lost.
+        let own = self.message.id.clone();
+        body.insert("biz_opaque_callback_data".into(), own.into());
         if let Some(id) = self.answered.as_ref().and_then(|one| one.meta_id.as_ref()) {
             body.insert("context".into(), json!({ "message_id": id }));
         }
