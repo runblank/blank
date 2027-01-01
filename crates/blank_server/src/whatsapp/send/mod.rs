@@ -15,6 +15,8 @@ use super::{
 use crate::shared::{Shared, unix_secs};
 
 mod ask;
+#[allow(dead_code)]
+mod whom;
 mod why;
 
 use ask::Going;
