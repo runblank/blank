@@ -13,6 +13,9 @@ const MOST_BYTES: usize = 5 * 1000 * 1000;
 /// The most bytes of a picture in a flow, so that the flow opens at once.
 const MOST_IN_FLOW: usize = 300 * 1000;
 
+/// The shortest side that Meta takes of a product's picture.
+const SHORTEST_IN_CATALOG: u32 = 500;
+
 /// How long the longer side stays when a photo has to get smaller, the largest first. WhatsApp
 /// shows none larger than the first.
 const SIDES: [u32; 5] = [4096, 2560, 1600, 1080, 640];
@@ -43,6 +46,31 @@ pub(super) fn fit(bytes: Vec<u8>) -> Option<Photo> {
 /// The same for a picture in a flow, which is a JPG or PNG.
 pub(super) fn fit_in_flow(bytes: Vec<u8>) -> Option<Photo> {
     fit_into(bytes, MOST_IN_FLOW, false)
+}
+
+/// The same for a product of the catalog, always as a JPG. A small one is made larger, because
+/// Meta takes none that is smaller.
+pub(super) fn fit_in_catalog(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    let photo = fit_into(bytes, MOST_BYTES, false)?;
+    let short = photo.width.min(photo.height).max(1);
+    if photo.ending == "jpg" && short >= SHORTEST_IN_CATALOG {
+        return Some(photo.bytes);
+    }
+    let format = image::guess_format(&photo.bytes).ok()?;
+    let mut decoder = reader(&photo.bytes, format).into_decoder().ok()?;
+    let held = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut larger = DynamicImage::from_decoder(decoder).ok()?;
+    larger.apply_orientation(held);
+    if short < SHORTEST_IN_CATALOG {
+        let side = |side: u32| (side * SHORTEST_IN_CATALOG).div_ceil(short).min(SIDES[0]);
+        let (width, height) = (side(photo.width), side(photo.height));
+        larger = larger.resize_exact(width, height, FilterType::Triangle);
+    }
+    let mut written = Vec::new();
+    on_white(&larger)
+        .write_with_encoder(JpegEncoder::new_with_quality(&mut written, QUALITY))
+        .ok()?;
+    Some(written)
 }
 
 fn fit_into(bytes: Vec<u8>, most: usize, webp: bool) -> Option<Photo> {

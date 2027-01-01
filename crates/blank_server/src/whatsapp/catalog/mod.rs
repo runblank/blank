@@ -3,5 +3,6 @@
 pub(super) mod came;
 mod details;
 pub(super) mod parts;
+pub(super) mod pictures;
 
 pub(super) use details::set_business_details;

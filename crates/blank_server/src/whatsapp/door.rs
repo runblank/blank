@@ -1,6 +1,6 @@
 //! The door Meta's news comes in by: a port of its own on a machine, which answers one
-//! address with a secret in it and nothing else. What comes in is kept before Meta hears that
-//! it arrived. It is worked off afterwards, in `events`.
+//! address with a secret in it, gives the pictures of products, and nothing else. What comes
+//! in is kept before Meta hears that it arrived. It is worked off afterwards, in `events`.
 
 use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
@@ -16,6 +16,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
+use super::catalog::pictures;
 use crate::{limits::Limited, private_file, shared::Shared};
 
 /// The file with the secret, in the folder of the keys.
@@ -111,7 +112,11 @@ async fn answer(State(door): State<Arc<Door>>, request: Request) -> Response {
     let (asked, body) = request.into_parts();
     let nothing = || StatusCode::NOT_FOUND.into_response();
     if !door.is_right(asked.uri.path()) {
-        return nothing();
+        return match asked.method {
+            Method::GET | Method::HEAD => door.picture(asked.uri.path()).await,
+            _ => None,
+        }
+        .unwrap_or_else(nothing);
     }
     match asked.method {
         Method::GET => match challenge(asked.uri.query().unwrap_or_default()) {
@@ -149,6 +154,13 @@ impl Door {
             .zip(&self.path)
             .fold(0, |d, (a, b)| d | (a ^ b));
         std::hint::black_box(differs) == 0
+    }
+
+    /// A picture of a product, which Meta fetches by itself.
+    async fn picture(&self, path: &str) -> Option<Response> {
+        let picture = pictures::at_door(&self.shared, path).await?;
+        let kind = HeaderValue::from_static("image/jpeg");
+        Some(([(header::CONTENT_TYPE, kind)], picture).into_response())
     }
 
     /// Keeps one event, and only then says that it came. Otherwise Meta sends it again.
