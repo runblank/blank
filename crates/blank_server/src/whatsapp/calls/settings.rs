@@ -117,7 +117,13 @@ pub(super) fn as_given(name: &str, settings: &CallSettings) -> SetCalls {
     SetCalls {
         number: name.to_string(),
         on: Some(settings.on),
-        hours: Some(Weekday::ALL.into_iter().zip(hours).collect()),
+        hours: Some(
+            Weekday::ALL
+                .map(Weekday::key)
+                .into_iter()
+                .zip(hours)
+                .collect(),
+        ),
         special_days: Some(special.collect()),
         button_for: Some(match &settings.button_for {
             ButtonFor::Everyone => "everyone".to_string(),

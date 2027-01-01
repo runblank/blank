@@ -68,7 +68,8 @@ impl Part {
             Part::On => set.on = Some(settings.on),
             Part::Hours => {
                 let hours = settings.hours.iter().flatten().cloned();
-                set.hours = Some(Weekday::ALL.into_iter().zip(hours).collect());
+                let days = Weekday::ALL.map(Weekday::key).into_iter();
+                set.hours = Some(days.zip(hours).collect());
             }
             Part::SpecialDays => {
                 let days = settings.special_days.iter().map(|special| SetSpecialDay {

@@ -29,9 +29,10 @@ pub struct SetCalls {
     pub number: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
-    /// The times of each day. A day without times is closed; no day at all means any time.
+    /// The times of each day, by its name. A day without times is closed; no day at all means
+    /// any time.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hours: Option<BTreeMap<Weekday, Vec<Times>>>,
+    pub hours: Option<BTreeMap<String, Vec<Times>>>,
     /// Days that differ. They are added to the ones that are there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub special_days: Option<Vec<SpecialDay>>,
@@ -52,8 +53,7 @@ pub struct SetCalls {
 /// From and to, as `HH:MM`.
 pub type Times = (String, String);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weekday {
     Monday,
     Tuesday,
@@ -85,6 +85,11 @@ impl Weekday {
             Weekday::Saturday => "Saturday",
             Weekday::Sunday => "Sunday",
         }
+    }
+
+    /// How a function names it.
+    pub fn key(self) -> String {
+        self.name().to_lowercase()
     }
 }
 

@@ -142,7 +142,7 @@ pub fn minutes(time: &str) -> Option<u32> {
 pub fn check_calls(calls: &SetCalls) -> Vec<Refusal> {
     let mut wrong = Vec::new();
     for (day, times) in calls.hours.iter().flatten() {
-        let day = format!("hours.{}", day.name().to_ascii_lowercase());
+        let day = format!("hours.{}", day.trim().to_lowercase());
         wrong.extend(wrong_times(times).map(|why| Refusal::at(&day, why)));
         if times.len() > 2 {
             wrong.push(Refusal::at(&day, "Up to two times a day"));

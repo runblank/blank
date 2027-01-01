@@ -25,11 +25,17 @@ pub(super) fn merged(
     now.offer_call_back = with.offer_call_back.unwrap_or(known.offer_call_back);
     if let Some(hours) = &with.hours {
         // A day that isn't named stays as it is, and is closed when there were no hours yet.
-        let week = known.hours.clone().unwrap_or_default();
-        let days = Weekday::ALL.into_iter().enumerate();
-        let days = days.map(|(place, day)| hours.get(&day).or(week.get(place)).cloned());
-        let days = days.map(Option::unwrap_or_default).collect();
-        now.hours = (!hours.is_empty()).then_some(days);
+        let mut week = known.hours.clone().unwrap_or_default();
+        week.resize(Weekday::ALL.len(), Vec::new());
+        for (named, times) in hours {
+            let is_named = |day: &Weekday| day.key() == named.trim().to_lowercase();
+            let day = Weekday::ALL.iter().position(is_named);
+            match day.and_then(|day| week.get_mut(day)) {
+                Some(day) => day.clone_from(times),
+                None => wrong.push(one_of("hours", Weekday::ALL.map(Weekday::name))),
+            }
+        }
+        now.hours = (!hours.is_empty()).then_some(week);
     }
     if let Some(days) = &with.special_days {
         if with.only_these_days {
