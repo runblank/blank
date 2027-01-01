@@ -164,7 +164,7 @@ impl Render for AccountRow {
         };
         let menu = self.menu.as_ref().map(|(menu, _)| menu.clone());
         let question = self.asks.then(|| popup_under(BUTTON, self.question(cx)));
-        let more = Button::new("account-more", "")
+        let more = Button::new("account-more", format!("More for {}", account.name))
             .quiet()
             .icon_only(icons::ELLIPSIS)
             .on_click(cx.listener(Self::press_more));
