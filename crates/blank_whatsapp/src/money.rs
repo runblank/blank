@@ -85,23 +85,14 @@ impl Money {
         format!("{units:.decimals$}")
     }
 
-    /// Reads what somebody typed, such as `18,400` or `₹0.95`. An empty field is no amount.
+    /// Reads what somebody typed, such as `18,400`, `₹0.95` or `12,50`. An empty field is no
+    /// amount, and neither is what can be read in two ways, such as `1.234`.
     pub fn read(typed: &str, currency: &str) -> Option<Money> {
-        let sign = sign(currency).unwrap_or_default();
         let typed = typed.trim();
-        let digits: String = typed
-            .strip_prefix(sign)
-            .unwrap_or(typed)
-            .chars()
-            .filter(|letter| *letter != ',' && !letter.is_whitespace())
-            .collect();
-        let (whole, part) = digits.split_once('.').unwrap_or((&digits, "0"));
-        let is_number =
-            |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-        let fits = is_number(whole) && is_number(part) && part.len() <= 2;
-        fits.then(|| digits.parse().ok())
-            .flatten()
-            .and_then(|units| Money::of(units, currency))
+        let sign = sign(currency).unwrap_or_default();
+        let (whole, part) = split_typed(typed.strip_prefix(sign).unwrap_or(typed).trim())?;
+        let units = format!("{}.{part}0", ungrouped(whole)?);
+        Money::of(units.parse().ok()?, currency)
     }
 
     /// As the price of one thing, always with its decimals: `₹1.00`.
@@ -147,6 +138,54 @@ impl Money {
     }
 }
 
+/// What was typed, before and behind its decimal sign: the comma or point with one or two digits
+/// behind it at the end.
+fn split_typed(typed: &str) -> Option<(&str, &str)> {
+    let Some(last) = typed.rfind([',', '.']) else {
+        return Some((typed, ""));
+    };
+    let (sign, behind) = (&typed[last..=last], &typed[last + 1..]);
+    let is_decimal = matches!(behind.len(), 1 | 2) && is_number(behind);
+    match is_decimal {
+        // The same sign can't stand between groups too.
+        true => (!typed[..last].contains(sign)).then_some((&typed[..last], behind)),
+        // Without decimals only commas and spaces are known to stand between groups.
+        false => (!typed.contains('.')).then_some((typed, "")),
+    }
+}
+
+/// The digits of a whole number that can be written in groups, such as `18,400`, `5,00,000` or
+/// `18 400`. Nothing when they are no groups of a number.
+fn ungrouped(whole: &str) -> Option<String> {
+    let mut signs = whole.chars().filter(|letter| !letter.is_ascii_digit());
+    let sign = signs.next();
+    if signs.any(|other| Some(other) != sign) {
+        return None;
+    }
+    let groups: Vec<&str> = match sign {
+        Some(sign) if matches!(sign, ',' | '.') || sign.is_whitespace() => {
+            whole.split(sign).collect()
+        }
+        Some(_) => return None,
+        None => vec![whole],
+    };
+    let fits = match groups.as_slice() {
+        [alone] => !alone.is_empty(),
+        [first, between @ .., last] => {
+            (1..=3).contains(&first.len())
+                && !first.starts_with('0')
+                && between.iter().all(|group| matches!(group.len(), 2 | 3))
+                && last.len() == 3
+        }
+        [] => false,
+    };
+    fits.then(|| groups.concat())
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,7 +216,15 @@ mod tests {
         assert_eq!(read("18,400"), Some(1_840_000));
         assert_eq!(read("₹ 0.95"), Some(95));
         assert_eq!(read("18400.5"), Some(1_840_050));
-        for no_amount in ["", "abc", "1.234", "-5", "1.2.3"] {
+        assert_eq!(read("12,50"), Some(1_250));
+        assert_eq!(read("12,5"), Some(1_250));
+        assert_eq!(read("1,23,456.50"), Some(12_345_650));
+        assert_eq!(read("2.400,50"), Some(240_050));
+        assert_eq!(read("18 400"), Some(1_840_000));
+        for no_amount in [
+            "", "abc", "1.234", "-5", "1.2.3", "1,23,45", "0,125", "12,5000", "12,", ",50",
+            "1,234,5",
+        ] {
             assert_eq!(read(no_amount), None, "{no_amount}");
         }
         assert_eq!(Money::of(0.755, "INR"), None);
