@@ -20,7 +20,7 @@ use gpui::{
 };
 
 use super::{
-    Bottom, ChatEvent, ChatMessage, ChatView, Head, Quoted,
+    Bottom, ChatEvent, ChatItem, ChatView, Head, Quoted,
     files::{FileEvent, Files},
     in_short::in_short,
     shop::ShopHere,
@@ -250,7 +250,7 @@ impl OpenChat {
             return;
         };
         let store = store.read(cx);
-        let here = self.view.read(cx).messages().len() as u64;
+        let here = self.view.read(cx).items().len() as u64;
         let (of, lines) = match who {
             Who::Chat(id) => {
                 let newest = MessagesOf {
@@ -355,13 +355,13 @@ impl OpenChat {
             return;
         };
         let first = page.lines.first().map(id_of);
-        let (more, messages) = (page.more_before, self.messages(page));
-        let newest = messages.first().map(|message| message.id.clone());
+        let (more, items) = (page.more_before, self.items(page));
+        let newest = items.first().map(ChatItem::id);
         self.view.update(cx, |view, cx| {
-            view.set_newest(messages, u64::from(more), cx);
+            view.set_newest(items, u64::from(more), cx);
         });
-        let top = self.view.read(cx).messages().first();
-        if self.oldest.is_none() || top.map(|message| &message.id) == newest.as_ref() {
+        let top = self.view.read(cx).items().first();
+        if self.oldest.is_none() || top.map(ChatItem::id) == newest {
             self.oldest = first;
         }
         self.look_at_shop(cx);
@@ -371,7 +371,7 @@ impl OpenChat {
     /// Has the catalog read for the messages that are here.
     fn look_at_shop(&self, cx: &mut Context<Self>) {
         let Some(chat) = &self.chat else { return };
-        let messages = self.view.read(cx).messages().to_vec();
+        let messages: Vec<_> = self.view.read(cx).messages().cloned().collect();
         self.shop
             .update(cx, |shop, cx| shop.look_at(&chat.number, &messages, cx));
     }
@@ -387,15 +387,18 @@ impl OpenChat {
             .update(cx, |write, cx| write.set_chat(chat, new, cx));
     }
 
-    /// The messages among the lines of a page.
-    fn messages(&self, page: MessagePage) -> Vec<ChatMessage> {
+    /// What the lines of a page show. A call stands there once it is over.
+    fn items(&self, page: MessagePage) -> Vec<ChatItem> {
         let person = self.chat.as_ref().map(|chat| chat.person.as_str());
         let (person, now) = (person.unwrap_or_default(), now_secs() as i64);
-        let messages = page.lines.into_iter().filter_map(|line| match line {
-            Line::Message(message) => Some(shown::message(*message, person, now)),
-            Line::Call(_) => None,
+        let items = page.lines.into_iter().filter_map(|line| match line {
+            Line::Message(message) => {
+                let message = shown::message(*message, person, now);
+                Some(ChatItem::Message(Box::new(message)))
+            }
+            Line::Call(call) => (!call.live).then_some(ChatItem::Call(call)),
         });
-        messages.collect()
+        items.collect()
     }
 
     /// Reads the part of the chat before what is here.
@@ -427,9 +430,9 @@ impl OpenChat {
                 if let Some(first) = page.lines.first() {
                     this.oldest = Some(id_of(first));
                 }
-                let (more, messages) = (page.more_before, this.messages(page));
+                let (more, items) = (page.more_before, this.items(page));
                 this.view.update(cx, |view, cx| {
-                    view.add_older(messages, u64::from(more), cx);
+                    view.add_older(items, u64::from(more), cx);
                 });
                 this.look_at_shop(cx);
             })
@@ -629,8 +632,9 @@ impl OpenChat {
 
     /// Hands the message to the box for writing, to answer it.
     fn reply_to(&mut self, id: &SharedString, cx: &mut Context<Self>) {
-        let messages = self.view.read(cx).messages();
-        let Some(message) = messages.iter().find(|message| message.id == *id) else {
+        let items = self.view.read(cx).items().iter();
+        let mut messages = items.filter_map(ChatItem::message);
+        let Some(message) = messages.find(|message| message.id == *id) else {
             return;
         };
         let who = match (&self.chat, message.mine) {
@@ -671,11 +675,11 @@ impl OpenChat {
     }
 
     /// Tells the server that somebody here has seen the chat, once for each newest message
-    /// that is really on screen.
+    /// or call of theirs that is really on screen.
     fn tell_seen(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let messages = self.view.read(cx).messages();
-        let newest = messages.iter().rev().find(|message| !message.mine);
-        let newest = newest.map(|message| message.id.clone());
+        let items = self.view.read(cx).items();
+        let newest = items.iter().rev().find(|item| !item.mine());
+        let newest = newest.map(ChatItem::id);
         let (Some(store), Some(Who::Chat(chat))) = (self.frame.store(), &self.who) else {
             return;
         };

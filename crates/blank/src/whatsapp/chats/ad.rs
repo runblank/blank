@@ -8,6 +8,7 @@ use gpui::{App, FontWeight, ImageSource, IntoElement, div, prelude::*, px};
 
 use super::{
     Bubble,
+    item::ChatItem,
     message::ChatMessage,
     pieces::{PICTURE_WIDTH, picture},
 };
@@ -54,8 +55,9 @@ pub fn ad_card(ad: &FromAd, source: Option<ImageSource>, cx: &App) -> impl IntoE
 
 /// The message over which the ad stands: the first one of the customer since they came from
 /// it. `None` while that one may still be among the older messages.
-pub fn row_under_ad(ad: &FromAd, messages: &[ChatMessage], has_older: bool) -> Option<usize> {
+pub fn row_under_ad(ad: &FromAd, items: &[ChatItem], has_older: bool) -> Option<usize> {
     let came = |message: &ChatMessage| !message.mine && message.at >= ad.at;
-    let row = messages.iter().position(came)?;
-    (row > 0 || !has_older || messages[row].at == ad.at).then_some(row)
+    let mut messages = items.iter().map(ChatItem::message);
+    let row = messages.position(|message| message.is_some_and(came))?;
+    (row > 0 || !has_older || items[row].at() == ad.at).then_some(row)
 }

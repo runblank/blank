@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, rc::Rc};
 
-use blank_protocol::whatsapp::FromAd;
+use blank_protocol::whatsapp::{Call, FromAd};
 use blank_ui::Button;
 use blank_whatsapp::{Contact, Content, FileRef, FlowAnswers};
 use gpui::{
@@ -14,9 +14,11 @@ use gpui::{
 use super::{
     Around, Bubble, DayLine, OnPressed, Pressed, Shop,
     ad::{ad_card, row_under_ad},
+    call::call_bubble,
     filled::added_to,
     floats::{REACTIONS, reaction_button, way_popup},
     head::{ChatHead, Head, HeadEvent},
+    item::ChatItem,
     lock::{Lock, lock_box},
     long_list::{Change, Loaded},
     message::ChatMessage,
@@ -85,11 +87,12 @@ type Pictures = Rc<dyn Fn(&FileRef, &App) -> Option<ImageSource>>;
 /// One open chat.
 pub struct ChatView {
     head: Entity<ChatHead>,
-    messages: Loaded<ChatMessage>,
+    /// Its messages and the calls among them.
+    items: Loaded<ChatItem>,
     list: ListState,
     /// The messages have been read.
     read: bool,
-    /// The voice messages whose words show.
+    /// The voice messages and calls whose words show.
     told: HashSet<SharedString>,
     /// Older messages are on their way.
     asked_older: bool,
@@ -101,7 +104,7 @@ pub struct ChatView {
     pictures: Pictures,
     /// What the chat knows of the catalog.
     shop: Shop,
-    /// The voice message that plays and the share of it that has been heard.
+    /// The voice message or call that plays and the share of it that has been heard.
     playing: Option<(SharedString, f32)>,
     floating: Option<Floating>,
     /// What the last press outside closed, and where that press was.
@@ -123,7 +126,7 @@ impl ChatView {
         });
         Self {
             head,
-            messages: Loaded::default(),
+            items: Loaded::default(),
             list: ListState::new(0, ListAlignment::Bottom, px(OVERDRAW)),
             read: false,
             told: HashSet::new(),
@@ -140,8 +143,12 @@ impl ChatView {
         }
     }
 
-    pub fn messages(&self) -> &[ChatMessage] {
-        self.messages.rows()
+    pub fn items(&self) -> &[ChatItem] {
+        self.items.rows()
+    }
+
+    pub fn messages(&self) -> impl DoubleEndedIterator<Item = &ChatMessage> {
+        self.items().iter().filter_map(ChatItem::message)
     }
 
     /// Whether the messages can still be scrolled this way: up when `by` is more than zero.
@@ -180,7 +187,7 @@ impl ChatView {
     /// The ad, when it stands over the message at `index`.
     fn ad_over(&self, index: usize, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let ad = self.ad.as_ref()?;
-        let row = row_under_ad(ad, self.messages.rows(), self.messages.has_older())?;
+        let row = row_under_ad(ad, self.items.rows(), self.items.has_older())?;
         let picture = ad
             .picture
             .as_ref()
@@ -190,7 +197,7 @@ impl ChatView {
 
     /// Forgets the messages, for another chat.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.messages = Loaded::default();
+        self.items = Loaded::default();
         self.list.reset(0);
         self.read = false;
         self.told.clear();
@@ -200,12 +207,10 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Takes the newest part of the chat, with how many messages are older than it. Whoever
-    /// reads further up keeps their place; at the end, the newest message stays in sight.
-    pub fn set_newest(&mut self, newest: Vec<ChatMessage>, before: u64, cx: &mut Context<Self>) {
-        let changes = self
-            .messages
-            .read_again(newest, before, |one| one.id.clone());
+    /// Takes the newest part of the chat, with how much is older than it. Whoever
+    /// reads further up keeps their place; at the end, the newest one stays in sight.
+    pub fn set_newest(&mut self, newest: Vec<ChatItem>, before: u64, cx: &mut Context<Self>) {
+        let changes = self.items.read_again(newest, before, ChatItem::id);
         for change in changes {
             self.apply(&change);
         }
@@ -213,9 +218,9 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Puts older messages above the ones that are here.
-    pub fn add_older(&mut self, older: Vec<ChatMessage>, before: u64, cx: &mut Context<Self>) {
-        let change = self.messages.add_older(older, before, |one| one.id.clone());
+    /// Puts what is older above what is here.
+    pub fn add_older(&mut self, older: Vec<ChatItem>, before: u64, cx: &mut Context<Self>) {
+        let change = self.items.add_older(older, before, ChatItem::id);
         self.apply(&change);
         self.asked_older = false;
         cx.notify();
@@ -287,21 +292,20 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// Shows what was said in a voice message, or hides it again.
+    /// Shows what was said in a voice message or a call, or hides it again.
     fn tell(&mut self, id: &SharedString, cx: &mut Context<Self>) {
         if !self.told.remove(id) {
             self.told.insert(id.clone());
         }
-        let mut rows = self.messages.rows().iter();
-        if let Some(at) = rows.position(|message| message.id == *id) {
+        let mut items = self.items.rows().iter();
+        if let Some(at) = items.position(|item| item.id() == *id) {
             self.list.remeasure_items(at..at + 1);
         }
         cx.notify();
     }
 
-    fn pressed(&self, message: &ChatMessage, cx: &mut Context<Self>) -> OnPressed {
+    fn pressed(&self, id: SharedString, at: i64, cx: &mut Context<Self>) -> OnPressed {
         let this = cx.weak_entity();
-        let (id, at) = (message.id.clone(), message.at);
         Rc::new(move |pressed, _, cx| {
             let event = match pressed {
                 Pressed::Open(file) => ChatEvent::Open(file),
@@ -322,15 +326,15 @@ impl ChatView {
 
     /// The day line above the message at `index`, when a day begins with it.
     fn day_line(&self, index: usize, cx: &Context<Self>) -> Option<DayLine> {
-        let rows = self.messages.rows();
+        let rows = self.items.rows();
         let now = When::at(now_secs() as i64);
         let day = |index: usize| {
-            let message: Option<&ChatMessage> = rows.get(index);
-            message.map(|message| When::at(message.at).day_line(now))
+            let item: Option<&ChatItem> = rows.get(index);
+            item.map(|item| When::at(item.at()).day_line(now))
         };
         let begins = match index.checked_sub(1) {
             Some(before) => day(before) != day(index),
-            None => !self.messages.has_older(),
+            None => !self.items.has_older(),
         };
         let number = self.head.read(cx).head().number.clone();
         begins
@@ -345,15 +349,15 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if index < ROWS_AHEAD && self.messages.has_older() && !self.asked_older {
+        if index < ROWS_AHEAD && self.items.has_older() && !self.asked_older {
             self.asked_older = true;
             cx.emit(ChatEvent::Older);
         }
         let day = self.day_line(index, cx);
-        let Some(message) = self.messages.rows().get(index).cloned() else {
+        let Some(item) = self.items.rows().get(index).cloned() else {
             return div().into_any_element();
         };
-        let last = index + 1 == self.messages.rows().len();
+        let last = index + 1 == self.items.rows().len();
         div()
             .px(px(22.0))
             // The day line has room of its own above it, which the first one doesn't need.
@@ -368,8 +372,30 @@ impl ChatView {
                 self.ad_over(index, cx)
                     .map(|ad| div().pb(px(6.0)).child(ad)),
             )
-            .child(self.draw_message(&message, window, cx))
+            .child(match &item {
+                ChatItem::Message(message) => self.draw_message(message, window, cx),
+                ChatItem::Call(call) => self.draw_call(call, cx),
+            })
             .into_any_element()
+    }
+
+    fn draw_call(&self, call: &Call, cx: &mut Context<Self>) -> AnyElement {
+        let id = SharedString::from(&call.id);
+        let pressed = self.pressed(id.clone(), call.at, cx);
+        call_bubble(
+            call,
+            self.played(&id),
+            self.told.contains(&id),
+            &pressed,
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// The share of a sound that was heard, while it plays.
+    fn played(&self, id: &SharedString) -> Option<f32> {
+        let playing = self.playing.as_ref().filter(|(playing, _)| playing == id);
+        playing.map(|(_, share)| *share)
     }
 
     fn draw_message(
@@ -385,12 +411,11 @@ impl ChatView {
             };
         }
         let id = message.id.clone();
-        let playing = self.playing.as_ref().filter(|(playing, _)| *playing == id);
-        let pressed = self.pressed(message, cx);
+        let pressed = self.pressed(id.clone(), message.at, cx);
         let around = Around {
             mine: message.mine,
             quoted: message.quoted.clone(),
-            played: playing.map(|(_, share)| *share),
+            played: self.played(&id),
             transcript: message
                 .transcript
                 .clone()
@@ -478,7 +503,7 @@ impl Render for ChatView {
             .min_w_0()
             .min_h_0()
             .child(self.head.clone())
-            .child(if self.read && self.messages().is_empty() {
+            .child(if self.read && self.items().is_empty() {
                 // Nobody has written yet. The day line says which number it is on.
                 let today = When::at(now_secs() as i64);
                 let number = self.head.read(cx).head().number.clone();
