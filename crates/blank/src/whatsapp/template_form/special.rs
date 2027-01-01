@@ -33,6 +33,7 @@ impl TemplateForm {
     /// The sections that only this kind has.
     pub(super) fn special(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
         match &self.template.kind {
+            TemplateKind::Carousel(_) => self.carousel(window, cx),
             TemplateKind::LimitedOffer(_) => self.limited_offer(window, cx),
             TemplateKind::Booking(_) => vec![self.booking(window, cx)],
             TemplateKind::OneTap(_) | TemplateKind::ZeroTap(_) => {
@@ -45,6 +46,7 @@ impl TemplateForm {
     /// Makes the template another kind, which has other parts.
     pub(super) fn set_kind(&mut self, kind: TemplateKind, cx: &mut Context<Self>) {
         self.template.kind = kind;
+        self.card = 0;
         self.forget_kind();
         // A login code has Meta's own words. The others stay in the form for the way back.
         if self.template.category != Category::Authentication {
@@ -53,6 +55,7 @@ impl TemplateForm {
                 self.buttons_changed(cx);
             }
             settle(&mut self.template);
+            self.stop_uploads(cx);
         }
         self.changed(cx);
     }

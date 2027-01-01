@@ -9,6 +9,7 @@ mod button_kinds;
 mod button_row;
 mod buttons;
 mod by_meta;
+mod carousel;
 mod choice_box;
 mod draft;
 mod fields;
@@ -101,6 +102,8 @@ pub struct TemplateForm {
     menus: HashMap<String, (Entity<Menu>, Subscription)>,
     category: Option<(Entity<Segmented>, Subscription)>,
     samples: Option<(Entity<ValueFields>, Subscription)>,
+    /// The card of a carousel whose fields are shown.
+    card: usize,
     changes_open: bool,
     /// Where the press was that closed the list of changes.
     changes_closed: Option<Point<Pixels>>,
@@ -142,6 +145,7 @@ impl TemplateForm {
             menus: HashMap::new(),
             category: None,
             samples: None,
+            card: 0,
             changes_open: false,
             changes_closed: None,
             scroll: ScrollHandle::new(),
@@ -224,7 +228,8 @@ impl TemplateForm {
                 &self.finished(),
                 Some(&self.pictures()),
                 cx,
-            ),
+            )
+            .card(self.card),
             cx,
         )
     }

@@ -90,6 +90,16 @@ impl Mistakes {
         self.at(field).iter().any(|mistake| !mistake.warns)
     }
 
+    /// Whether something is marked red in a field whose name begins with `start`, such as in
+    /// one of several cards.
+    pub fn is_bad_in(&self, start: &str) -> bool {
+        let here = |mistake: &Refusal| {
+            let at = mistake.at.as_deref().unwrap_or_default();
+            !mistake.warns && at.starts_with(start)
+        };
+        self.shown.iter().any(here)
+    }
+
     fn sort_out(&mut self) {
         let shows = |mistake: &&Refusal| {
             let field = mistake.at.as_deref().unwrap_or_default();
