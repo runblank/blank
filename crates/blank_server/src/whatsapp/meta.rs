@@ -306,6 +306,34 @@ impl<'a> Meta<'a> {
         id.ok_or(MetaError::NoAnswer)
     }
 
+    /// Hands over what is in a flow, by Meta's id of it, and gives what Meta says about it.
+    pub(super) async fn put_in_flow(&self, id: &str, inside: &Value) -> Result<Value, MetaError> {
+        let edge = format!("blank-{:032x}", rand::random::<u128>());
+        let part = |about: &str, holds: &str| {
+            format!("--{edge}\r\nContent-Disposition: form-data; {about}\r\n\r\n{holds}\r\n")
+        };
+        let whole = [
+            part("name=\"name\"", "flow.json"),
+            part("name=\"asset_type\"", "FLOW_JSON"),
+            part(
+                "name=\"file\"; filename=\"flow.json\"\r\nContent-Type: application/json",
+                &inside.to_string(),
+            ),
+            format!("--{edge}--\r\n"),
+        ];
+        let asked = self
+            .http
+            .post(self.url(&format!("{id}/assets"))?)
+            .bearer_auth(&self.key.token)
+            .timeout(FILE_TIME_LIMIT)
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={edge}"),
+            )
+            .body(whole.concat());
+        self.answer(asked).await
+    }
+
     /// Fetches a file that came in, by Meta's id of it, and writes it down. Gives what kind
     /// of file Meta says it is.
     pub(super) async fn file(

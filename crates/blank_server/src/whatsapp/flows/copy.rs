@@ -91,7 +91,7 @@ pub(in crate::whatsapp) async fn all(shared: &Arc<Shared>) -> anyhow::Result<()>
 }
 
 /// The flows that Meta has for an account.
-async fn list(meta: &Meta<'_>, account: &str) -> Result<Vec<FlowAtMeta>, MetaError> {
+pub(super) async fn list(meta: &Meta<'_>, account: &str) -> Result<Vec<FlowAtMeta>, MetaError> {
     let path = format!("{account}/flows");
     let mut with = json!({ "fields": FlowAtMeta::FIELDS, "limit": AT_ONCE });
     let mut all = Vec::new();

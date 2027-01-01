@@ -1,8 +1,10 @@
-//! The pictures on the screens of a flow: kept with the other files of WhatsApp.
+//! The pictures on the screens of a flow: kept with the other files of WhatsApp, and written
+//! into the flow for Meta.
 
-use std::{fs, path::PathBuf};
+use std::{collections::HashMap, fs, path::PathBuf};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use blank_core::file_field::path_in;
 use blank_whatsapp::{FileRef, Flow, FlowPart, FlowPartKind, FlowScreen, Refusal};
 
 use crate::{
@@ -61,6 +63,16 @@ pub(super) async fn keep(
         flow.screens[screen].parts[part].ask = path.unwrap_or_default();
     }
     Ok(())
+}
+
+/// Reads the pictures for Meta, by their paths. One that is gone is left out.
+pub(super) fn read(work: &Work, flow: &mut Flow) -> HashMap<String, String> {
+    let workspace = work.shared.folder();
+    let read = pictures(flow).filter_map(|(_, part)| {
+        let bytes = fs::read(path_in(workspace?, &part.ask)?).ok()?;
+        Some((part.ask.clone(), STANDARD.encode(bytes)))
+    });
+    read.collect()
 }
 
 fn pictures(flow: &mut Flow) -> impl Iterator<Item = ((usize, usize), &mut FlowPart)> {
