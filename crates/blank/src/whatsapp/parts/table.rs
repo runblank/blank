@@ -5,8 +5,8 @@ use std::rc::Rc;
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, Render, ScrollStrategy,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Render,
+    ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
 use super::column::{TableColumn, TableOrder, cell, cells_line, column_name};
@@ -16,10 +16,12 @@ use super::column::{TableColumn, TableOrder, cell, cells_line, column_name};
 pub enum TableEvent {
     /// The rows are wanted in this order: read the first page again.
     Ordered(TableOrder),
-    /// A row was clicked. Counted from 0 on the page shown.
+    /// A row was clicked, or reached with the keys. Counted from 0 on the page shown.
     Picked(usize),
-    /// Nothing is marked anymore: the marked row was clicked again.
+    /// Nothing is marked anymore: the marked row was clicked again, or Esc was pressed.
     Unmarked,
+    /// The keys went past the last row (`true`) or the first one (`false`) of the page.
+    PastEnd(bool),
 }
 
 /// Draws the cells of one row, one for each column. It is asked only for rows on screen.
@@ -118,6 +120,10 @@ impl Table {
         cx.notify();
     }
 
+    pub fn marked(&self) -> Option<usize> {
+        self.marked
+    }
+
     fn sort(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(column) = self.columns.iter().find(|column| column.key == key) else {
             return;
@@ -152,6 +158,20 @@ impl Table {
         } else {
             self.pick(row, cx);
         }
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.rows.unwrap_or(0);
+        match (event.keystroke.key.as_str(), self.marked) {
+            ("escape", Some(_)) => self.unmark(cx),
+            ("down", None) if rows > 0 => self.pick(0, cx),
+            ("down", Some(at)) if at + 1 < rows => self.pick(at + 1, cx),
+            ("down", Some(_)) => cx.emit(TableEvent::PastEnd(true)),
+            ("up", Some(0)) => cx.emit(TableEvent::PastEnd(false)),
+            ("up", Some(at)) => self.pick(at - 1, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 
     fn head(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -227,6 +247,7 @@ impl Render for Table {
             .flex_1()
             .min_h_0()
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
             .child(self.head(cx))
             .when(self.rows == Some(0), |this| {
                 let words = "Nothing found.";
