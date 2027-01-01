@@ -150,7 +150,7 @@ async fn one(shared: &Arc<Shared>, db: &Database, event: WhatsAppEvent) -> anyho
 /// has its line here, or in `apart` when Meta has to be asked about it first.
 async fn take(shared: &Arc<Shared>, db: &Database, change: &Change<'_>) -> anyhow::Result<Left> {
     match change.field {
-        "messages" | "smb_message_echoes" | "user_preferences" => {
+        "messages" | "smb_message_echoes" | "history" | "user_preferences" => {
             chats::take(shared, db, change).await
         }
         "smb_app_state_sync" => contacts::take(shared, db, change).await,

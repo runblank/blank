@@ -1,16 +1,19 @@
-//! What happens in chats: messages from customers and from the phone of the business, and how far
-//! the business's own got.
+//! What happens in chats: messages from customers and from the phone of the business, how far
+//! the business's own got, and the chats from before the number was connected.
 
 use std::{path::Path, sync::Arc};
 
 use blank_core::file_field::path_in;
-use blank_db::{Database, WhatsAppReport, WhatsAppTaken};
+use blank_db::{Database, WhatsAppBy, WhatsAppNumber, WhatsAppReport, WhatsAppTaken};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::events::{Change, MessageCame, OffersSaid, Said, Status};
+use blank_whatsapp::events::{Change, MessageCame, OffersSaid, OldChats, Said, Status};
 use serde_json::{Value, json};
 
 use super::{Left, Why, number, reports};
-use crate::{shared::Shared, whatsapp::news};
+use crate::{
+    shared::Shared,
+    whatsapp::{look, news},
+};
 
 /// How many things are taken in with one change of the database.
 const TOGETHER: usize = 200;
@@ -24,11 +27,17 @@ const PREFERENCES: &str = "user_preferences";
 /// One thing in a change.
 struct Thing<'a> {
     whole: &'a Value,
-    /// The list it stands in.
-    list: &'static str,
+    /// The list it stands in, or the old chat it is from.
+    of: Of<'a>,
     reports: Vec<WhatsAppReport>,
     /// Blank read all of it.
     read: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Of<'a> {
+    List(&'static str),
+    OldChat(&'a Value),
 }
 
 /// Takes in everything that happened in the chats of one number.
@@ -44,12 +53,17 @@ pub(super) async fn take(
         return Ok(vec![(change.whole.clone(), Why::NotHere)]);
     };
     let value = change.value();
-    let things = things(&number, value);
+    let old = OldChats::all(value);
+    let mut things = things(&number, value);
+    things.extend(old.iter().flat_map(|piece| old_things(&number, piece)));
     let mut left = Vec::new();
     for some in things.chunks(TOGETHER) {
         for (thing, why) in together(shared, db, some).await {
             left.push((rest(change, thing), why));
         }
+    }
+    for piece in &old {
+        progress(shared, db, (id, &number), piece).await?;
     }
     Ok(left)
 }
@@ -76,10 +90,23 @@ fn things<'a>(number: &str, value: &'a Value) -> Vec<Thing<'a>> {
                     (reports.collect(), known)
                 }),
             };
-            all.push(Thing::new(whole, list, read));
+            all.push(Thing::new(whole, Of::List(list), read));
         }
     }
     all
+}
+
+/// The messages of one piece of the old chats.
+fn old_things<'a>(number: &str, piece: &OldChats<'a>) -> Vec<Thing<'a>> {
+    let messages = piece.messages().map(|old| {
+        let read = old.read.map(|all| {
+            let known = all.iter().all(|old| is_known(&old.came));
+            let all = all.into_iter().map(|old| reports::of_old(number, old));
+            (all.collect(), known)
+        });
+        Thing::new(old.whole, Of::OldChat(old.chat), read)
+    });
+    messages.collect()
 }
 
 fn is_known(came: &MessageCame) -> bool {
@@ -87,15 +114,11 @@ fn is_known(came: &MessageCame) -> bool {
 }
 
 impl<'a> Thing<'a> {
-    fn new(
-        whole: &'a Value,
-        list: &'static str,
-        read: Option<(Vec<WhatsAppReport>, bool)>,
-    ) -> Self {
+    fn new(whole: &'a Value, of: Of<'a>, read: Option<(Vec<WhatsAppReport>, bool)>) -> Self {
         let (reports, read) = read.unwrap_or_default();
         Thing {
             whole,
-            list,
+            of,
             reports,
             read,
         }
@@ -179,14 +202,44 @@ fn forget_file(workspace: &Path, file: &str) {
     }
 }
 
+/// How much of the old chats is here. Once all of them are, or none come, the number has no
+/// such figure any more, and a piece that comes late doesn't give it one again.
+async fn progress(
+    shared: &Arc<Shared>,
+    db: &Database,
+    (id, number): (&str, &str),
+    piece: &OldChats<'_>,
+) -> anyhow::Result<()> {
+    if piece.declined || piece.percent >= 100 {
+        return look::no_old_chats(shared, id).await;
+    }
+    let percent = i16::from(piece.percent);
+    db.change_whatsapp_row::<WhatsAppNumber>(WhatsAppBy::Blank, &[number], move |number| {
+        number.history_percent = number.history_percent.map(|known| known.max(percent));
+    })
+    .await?;
+    news::changed(shared, &[Part::Standing, Part::Number], None);
+    Ok(())
+}
+
 /// A change with only this thing in it.
 fn rest(change: &Change<'_>, thing: &Thing<'_>) -> Value {
     let mut value = change.value().clone();
     if let Some(value) = value.as_object_mut() {
-        for list in [MESSAGES, ECHOES, STATUSES, PREFERENCES] {
+        for list in [MESSAGES, ECHOES, STATUSES, PREFERENCES, "history"] {
             value.remove(list);
         }
     }
-    value[thing.list] = json!([thing.whole]);
+    match thing.of {
+        Of::List(list) => value[list] = json!([thing.whole]),
+        Of::OldChat(chat) => {
+            let chat = json!({
+                "id": chat["id"],
+                "context": chat["context"],
+                "messages": [thing.whole],
+            });
+            value["history"] = json!([{ "threads": [chat] }]);
+        }
+    }
     json!({ "field": change.field, "value": value })
 }

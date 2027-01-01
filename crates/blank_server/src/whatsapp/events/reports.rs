@@ -6,7 +6,7 @@ use blank_db::{
 };
 use blank_whatsapp::{
     Content,
-    events::{Ad, MessageCame, OffersSaid, Said, Status, Who},
+    events::{Ad, Before, MessageCame, OffersSaid, Said, Status, Who},
     failures::NotDelivered,
 };
 use serde_json::{Map, Value};
@@ -48,6 +48,15 @@ fn member(who: Who) -> WhatsAppMember {
 
 /// What a message from a customer, or from the phone of the business, changes here.
 pub(super) fn of_message(number: &str, came: MessageCame) -> WhatsAppReport {
+    message(number, came, None)
+}
+
+/// The same for a message from before the number was connected.
+pub(super) fn of_old(number: &str, old: Before) -> WhatsAppReport {
+    message(number, old.came, old.state)
+}
+
+fn message(number: &str, came: MessageCame, state: Option<&str>) -> WhatsAppReport {
     let (who, member) = match came.group {
         Some(id) => (group(number, id), Some(member(came.who))),
         None => (with(number, came.who), None),
@@ -60,7 +69,7 @@ pub(super) fn of_message(number: &str, came: MessageCame) -> WhatsAppReport {
                 kind: content.kind().to_string(),
                 text: content.words().to_string(),
                 answers: came.answers,
-                state: (!from_customer).then(|| "accepted".to_string()),
+                state: (!from_customer).then(|| state.unwrap_or("accepted").to_string()),
                 meta_id: Some(came.id),
                 on_phone: !from_customer,
                 content: stored(&content),
