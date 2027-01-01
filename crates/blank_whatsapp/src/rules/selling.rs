@@ -1,17 +1,21 @@
 //! What can be wrong with the catalog, an order, a payment and the details of a business.
 
 use crate::{
-    AskForPayment, DeliverTo, Delivery, Money, Refusal,
+    AskForPayment, CatalogColumns, DeliverTo, Delivery, Money, OrderState, Refusal,
+    SetBusinessDetails,
     rules::{
         EMPTY,
+        address::{NOT_AN_EMAIL, is_email, is_phone},
         message::{LONGEST_BODY, LONGEST_FOOTER},
-        text::too_long,
+        text::{length, too_long},
     },
 };
 
 pub const LONGEST_ORDER: usize = 35;
 pub const LONGEST_ITEM: usize = 60;
 pub const LONGEST_REASON: usize = 120;
+pub const LONGEST_LEGAL_NAME: usize = 128;
+pub const LONGEST_EMAIL: usize = 128;
 /// The most one payment to a UPI ID may be, in paise.
 pub const MOST_BY_UPI: i64 = 50_000_000;
 
@@ -193,4 +197,138 @@ pub fn wrong_refund(amount: f64, paid: &Money) -> Option<Refusal> {
         Some(sum) if sum.amount > 0 => None,
         _ => Some(Refusal::at("amount", "Enter an amount.")),
     }
+}
+
+impl OrderState {
+    /// Every state, in the order they follow one another.
+    pub const ALL: [OrderState; 5] = [
+        OrderState::Processing,
+        OrderState::PartiallyShipped,
+        OrderState::Shipped,
+        OrderState::Completed,
+        OrderState::Canceled,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            OrderState::Processing => "Processing",
+            OrderState::PartiallyShipped => "Partially shipped",
+            OrderState::Shipped => "Shipped",
+            OrderState::Completed => "Completed",
+            OrderState::Canceled => "Canceled",
+        }
+    }
+
+    /// Nothing comes after it.
+    pub fn is_final(self) -> bool {
+        matches!(self, OrderState::Completed | OrderState::Canceled)
+    }
+
+    /// The states an order can be put in next.
+    pub fn next(self) -> Vec<OrderState> {
+        let others = OrderState::ALL.into_iter().filter(|state| *state != self);
+        if self.is_final() {
+            Vec::new()
+        } else {
+            others.collect()
+        }
+    }
+
+    /// What the customer reads when nobody writes something else.
+    pub fn words(self, order: &str) -> String {
+        match self {
+            OrderState::Processing => format!("We're getting your order {order} ready."),
+            OrderState::PartiallyShipped => {
+                format!("Part of your order {order} is on its way. The rest will follow.")
+            }
+            OrderState::Shipped => format!("Your order {order} is on its way."),
+            OrderState::Completed => format!("Your order {order} is complete. Thank you."),
+            OrderState::Canceled => format!("We canceled your order {order}."),
+        }
+    }
+}
+
+/// The columns Meta needs. An agent doesn't name the one with the code: whoever runs the
+/// function for it fills in the list's key first.
+pub fn check_columns(columns: &CatalogColumns) -> Vec<Refusal> {
+    [
+        ("name", &columns.name),
+        ("price", &columns.price),
+        ("picture", &columns.picture),
+        ("code", &columns.code),
+    ]
+    .into_iter()
+    .filter(|(_, column)| column.trim().is_empty())
+    .map(|(field, _)| {
+        let why = format!("Choose the column with the {field}.");
+        Refusal::at(format!("columns.{field}"), why).next("propose_change to add one")
+    })
+    .collect()
+}
+
+/// The kinds of business a form offers. With the last one, somebody writes down which.
+pub const BUSINESS_KINDS: [&str; 6] = [
+    "Private company",
+    "Public company",
+    "Limited liability partnership",
+    "Partnership",
+    "Sole proprietorship",
+    "Other",
+];
+
+/// Everything wrong with what a business says about itself.
+pub fn check_details(details: &SetBusinessDetails) -> Vec<Refusal> {
+    let (officer, care) = (&details.grievance_officer, &details.care);
+    let mut wrong: Vec<Refusal> = [
+        (
+            "legal_name",
+            &details.legal_name,
+            "Enter the name the business is registered under.",
+        ),
+        (
+            "grievance_officer.name",
+            &officer.name,
+            "Enter the name of the person.",
+        ),
+        (
+            "grievance_officer.email",
+            &officer.email,
+            "Enter their email address.",
+        ),
+        ("care.email", &care.email, "Enter the email address."),
+        ("care.landline", &care.landline, "Enter the landline."),
+        ("care.phone", &care.phone, "Enter the mobile number."),
+    ]
+    .into_iter()
+    .filter(|(_, value, _)| value.trim().is_empty())
+    .map(|(at, _, why)| Refusal::empty(at, why))
+    .collect();
+    if length(details.legal_name.trim()) == 1 {
+        wrong.push(Refusal::at("legal_name", "Use at least 2 characters."));
+    }
+    wrong.extend(too_long(
+        "legal_name",
+        &details.legal_name,
+        LONGEST_LEGAL_NAME,
+    ));
+    if details.kind.trim() == "Other" {
+        wrong.push(Refusal::empty("kind", "Enter what kind of business it is."));
+    }
+    for (who, reached) in [("grievance_officer", officer), ("care", care)] {
+        if !reached.email.trim().is_empty() && !is_email(&reached.email) {
+            wrong.push(Refusal::at(format!("{who}.email"), NOT_AN_EMAIL).next("the right one"));
+        }
+        wrong.extend(too_long(
+            &format!("{who}.email"),
+            &reached.email,
+            LONGEST_EMAIL,
+        ));
+        for (field, phone) in [("landline", &reached.landline), ("phone", &reached.phone)] {
+            if !phone.trim().is_empty() && !is_phone(phone) {
+                let why = "Start with the country code, like +91.";
+                wrong.push(Refusal::at(format!("{who}.{field}"), why));
+            }
+        }
+    }
+    wrong
 }
