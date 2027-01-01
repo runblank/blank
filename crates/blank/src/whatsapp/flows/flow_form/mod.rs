@@ -6,6 +6,7 @@ mod choice;
 mod columns;
 mod draft;
 mod fields;
+mod part;
 mod parts;
 mod screens;
 mod words;
@@ -53,8 +54,9 @@ pub struct FlowForm {
     flow: Flow,
     /// The name customers see above a chat.
     business: String,
-    /// The screen that is shown.
+    /// The screen whose parts are shown, and the part of it that is open.
     screen: usize,
+    part: Option<usize>,
     /// The phone shows the screen, and not the chat.
     playing: bool,
     mistakes: Mistakes,
@@ -93,6 +95,7 @@ impl FlowForm {
             flow,
             business: String::new(),
             screen: 0,
+            part: None,
             playing: true,
             mistakes: Mistakes::default(),
             warned: Vec::new(),
@@ -131,9 +134,10 @@ impl FlowForm {
         self.mistakes.set(wrong);
     }
 
-    /// Shows a screen of the flow in the form and on the phone.
+    /// Shows a screen of the flow in the form and on the phone, with all its parts closed.
     fn show_screen(&mut self, screen: usize, cx: &mut Context<Self>) {
         self.screen = screen;
+        self.part = None;
         self.playing = true;
         cx.notify();
     }

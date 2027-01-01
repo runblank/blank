@@ -57,7 +57,7 @@ impl FlowForm {
             .child(FormCell::new("").columns(4).child(self.strip(window, cx)))
             .child(title)
             .child(button)
-            .child(content.columns(4).child(self.parts(cx)))
+            .child(content.columns(4).child(self.parts(window, cx)))
     }
 
     /// The screens in a row.
