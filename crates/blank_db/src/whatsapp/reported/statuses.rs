@@ -45,7 +45,12 @@ pub(super) async fn came(
         found = own.filter(|own| own.number == report.who.number && own.meta_id.is_none());
     }
     let Some(before) = found else {
-        return Ok(WhatsAppTaken::Unknown);
+        // Meta also tells that a message is pinned in a group, under an id of its own.
+        let pinned = report.who.is_group && status.state == "accepted" && status.id.is_none();
+        return Ok(match pinned {
+            true => WhatsAppTaken::Same,
+            false => WhatsAppTaken::Unknown,
+        });
     };
     let mut message = before.clone();
     message.meta_id = Some(status.meta_id.clone());
