@@ -2,6 +2,7 @@
 
 mod bar;
 pub mod business;
+pub mod choice;
 mod copy_link;
 mod list;
 pub mod picture;
