@@ -1,6 +1,9 @@
-//! Offers and Meta: what Meta may change in them by itself, and the highest price for one.
+//! Offers and Meta: what Meta may change in them by itself, the highest price for one, and
+//! campaigns where it chooses the people.
 
 mod changes;
+mod chooses;
 mod price;
 
+pub use chooses::{Chooses, ChosenStands, Turns};
 pub use price::{PRICE_COUNTRIES, price_country};
