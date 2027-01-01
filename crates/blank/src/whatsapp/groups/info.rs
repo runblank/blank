@@ -97,6 +97,8 @@ impl Render for GroupInfo {
             return panel;
         };
         let open = over_since(&group).is_none();
-        panel.child(self.top(&group, open, cx))
+        panel
+            .child(self.top(&group, open, cx))
+            .child(self.people(&group, cx))
     }
 }

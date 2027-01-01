@@ -11,6 +11,35 @@ use super::{
 };
 use crate::whatsapp::{Place, chats::Files};
 
+/// A part of the panel under a line.
+pub(super) fn section(cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .pt(px(12.0))
+        .px(px(18.0))
+        .pb(px(14.0))
+        .border_t_1()
+        .border_color(cx.theme().colors.line)
+}
+
+/// What a part is called, and quietly how many there are.
+pub(super) fn heading(words: &'static str, many: Option<String>, cx: &App) -> Div {
+    div()
+        .flex()
+        .mb(px(8.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(words)
+        .children(many.map(|many| {
+            div()
+                .ml(px(7.5))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(cx.theme().colors.soft)
+                .child(many)
+        }))
+}
+
 /// Why something wasn't done, in small red letters.
 pub(super) fn why(words: impl Into<SharedString>, cx: &App) -> Div {
     div()

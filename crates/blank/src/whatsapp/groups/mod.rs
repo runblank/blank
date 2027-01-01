@@ -3,6 +3,7 @@
 pub mod group_form;
 pub mod info;
 mod info_top;
+mod people;
 mod picture;
 pub mod send_link;
 
