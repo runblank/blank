@@ -2,10 +2,13 @@
 //! have a life of their own at Meta: what starts, changes and ends them belongs here, and the
 //! rest of a campaign is the same for both.
 
+use blank_db::WhatsAppCampaign;
 use blank_protocol::whatsapp::{LooksFor, MetaChooses};
-use blank_whatsapp::{BudgetIs, LooksFor as Looks, MetaChooses as Asked, Money, Refusal};
+use blank_whatsapp::{
+    BudgetIs, LooksFor as Looks, MetaChooses as Asked, Money, Refusal, StartCampaign,
+};
 
-use crate::whatsapp::send::Stands;
+use crate::whatsapp::{functions::Answer, send::Stands};
 
 /// What is asked of Meta as the row of a campaign keeps it, with its end and what is wrong.
 pub(super) fn kept(
@@ -37,4 +40,14 @@ pub(super) fn kept(
         leave_out: asked.leave_out_campaign.clone(),
     };
     (kept, ends, wrong)
+}
+
+/// Meta doesn't get these campaigns from Blank yet, so nothing starts, pauses or ends one.
+fn not_yet<T>() -> Result<T, Vec<Refusal>> {
+    Err(vec![Refusal::new(blank_db::NOT_SAVED)])
+}
+
+/// Hands it to Meta, which looks at it before it goes out. `at` is missing for now.
+pub(super) fn start(_row: &WhatsAppCampaign, _at: Option<i64>) -> Answer<StartCampaign> {
+    not_yet()
 }

@@ -128,6 +128,7 @@ functions! {
     blank_whatsapp::SetCalls => super::calls::set_calls,
     blank_whatsapp::SetNewChat => super::links::set_new_chat,
     blank_whatsapp::SetOffers => super::offers::set_offers,
+    blank_whatsapp::StartCampaign => super::campaigns::start_campaign,
     blank_whatsapp::SubmitTemplate => super::templates::submit::submit_template,
 }
 
