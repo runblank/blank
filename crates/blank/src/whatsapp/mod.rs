@@ -7,6 +7,7 @@ mod draw;
 mod empty;
 mod frame;
 mod in_settings;
+pub mod links;
 mod logo;
 pub mod offers;
 mod open;

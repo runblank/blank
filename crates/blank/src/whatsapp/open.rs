@@ -6,7 +6,7 @@ use gpui::{App, prelude::*};
 
 use super::frame::AnyPlace;
 use super::{
-    Frame, Place, campaign_form, campaigns, chats, empty::NoPlace, offers, template_form,
+    Frame, Place, campaign_form, campaigns, chats, empty::NoPlace, links, offers, template_form,
     template_kinds, templates, write,
 };
 
@@ -77,6 +77,22 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
         }
         Place::SignUpForm { link } => {
             Rc::new(cx.new(|cx| offers::sign_up_form::SignUpForm::new(link.clone(), frame, cx)))
+        }
+        Place::Links { part } => Rc::new(cx.new(|cx| links::LinksView::new(*part, frame, cx))),
+        Place::Link { name } => {
+            Rc::new(cx.new(|cx| links::link::LinkPanel::new(name.clone(), frame, cx)))
+        }
+        Place::LinkForm { link } => {
+            Rc::new(cx.new(|cx| links::link_form::LinkForm::new(link.clone(), frame, cx)))
+        }
+        Place::Greeting { name } => {
+            Rc::new(cx.new(|cx| links::greeting::GreetingPanel::new(name.clone(), frame, cx)))
+        }
+        Place::GreetingForm { greeting } => Rc::new(
+            cx.new(|cx| links::greeting_form::GreetingForm::new(greeting.clone(), frame, cx)),
+        ),
+        Place::NewChats { number } => {
+            Rc::new(cx.new(|cx| links::new_chats::NewChats::new(number.clone(), frame, cx)))
         }
         _ => Rc::new(cx.new(|_| NoPlace)),
     }
