@@ -162,6 +162,8 @@ fn fill(template: &mut Template, parts: &[Value]) -> Option<String> {
                 if login {
                     let text = buttons.filter_map(|button| button["text"].as_str()).next();
                     template.code.button = text.unwrap_or_default().to_string();
+                } else {
+                    template.buttons.extend(buttons.filter_map(button));
                 }
             }
             "CALL_PERMISSION_REQUEST" => {
@@ -218,4 +220,45 @@ fn samples(part: &Value, example: &str, text: &str) -> BTreeMap<String, String> 
         .zip(given)
         .filter_map(|(name, sample)| Some((name, sample.as_str()?.to_string())))
         .collect()
+}
+
+/// A button, or nothing for one that only a special kind has. A flow is given by Meta's id of
+/// it when Meta doesn't give its name.
+fn button(said: &Value) -> Option<TemplateButton> {
+    let text = |name: &str| match &said[name] {
+        Value::Array(all) => all.first().and_then(Value::as_str).unwrap_or_default(),
+        one => one.as_str().unwrap_or_default(),
+    };
+    let id = match &said["flow_id"] {
+        Value::Number(id) => id.to_string(),
+        id => id.as_str().unwrap_or_default().to_string(),
+    };
+    let stops = ButtonKind::StopPromotions.own_text().unwrap_or_default();
+    let (kind, value) = match text("type") {
+        "QUICK_REPLY" if text("text") == stops => (ButtonKind::StopPromotions, ""),
+        "QUICK_REPLY" => (ButtonKind::Reply, ""),
+        "URL" => (ButtonKind::Website, text("url")),
+        "VOICE_CALL" => (ButtonKind::WhatsAppCall, ""),
+        "PHONE_NUMBER" => (ButtonKind::PhoneNumber, text("phone_number")),
+        "FLOW" if text("flow_name").is_empty() => (ButtonKind::Flow, id.as_str()),
+        "FLOW" => (ButtonKind::Flow, text("flow_name")),
+        "COPY_CODE" => (ButtonKind::CopyCode, text("example")),
+        "REQUEST_CONTACT_INFO" => (ButtonKind::ShareContact, ""),
+        _ => return None,
+    };
+    let mut button = TemplateButton::new(kind, kind.own_text().unwrap_or(text("text")));
+    button.value = value.to_string();
+    if kind == ButtonKind::Website
+        && let Some((start, _)) = value.split_once("{{")
+    {
+        // The sample is either the whole address or only its end.
+        let sample = text("example");
+        button.sample = match sample.contains("://") {
+            true => sample.to_string(),
+            false => format!("{start}{sample}"),
+        };
+        button.value = start.to_string();
+        button.dynamic = true;
+    }
+    Some(button)
 }
