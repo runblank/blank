@@ -146,6 +146,8 @@ impl WhatsAppView {
             .pt(px(4.0))
             .pl(px(26.0))
             .pr(px(20.0))
+            .border_b_1()
+            .border_color(colors.line)
             .child(
                 div()
                     .flex()
