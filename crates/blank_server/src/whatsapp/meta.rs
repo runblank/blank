@@ -265,6 +265,7 @@ impl<'a> Meta<'a> {
         number: &str,
         at: &Path,
         (name, mime): (&str, &str),
+        used_for: Option<&str>,
     ) -> Result<String, MetaError> {
         let lost = |_| MetaError::NotReached;
         let file = tokio::fs::File::open(at).await.map_err(lost)?;
@@ -272,8 +273,15 @@ impl<'a> Meta<'a> {
         let edge = format!("blank-{:032x}", rand::random::<u128>());
         // A name can't close its own quotes or begin a line.
         let name = name.replace(['"', '\r', '\n', '\\'], "_");
+        let used_for = used_for.map(|use_case| {
+            format!(
+                "--{edge}\r\nContent-Disposition: form-data; name=\"use_case\"\r\n\r\n\
+                 {use_case}\r\n"
+            )
+        });
+        let before = used_for.unwrap_or_default();
         let before = format!(
-            "--{edge}\r\nContent-Disposition: form-data; name=\"messaging_product\"\r\n\r\n\
+            "{before}--{edge}\r\nContent-Disposition: form-data; name=\"messaging_product\"\r\n\r\n\
              whatsapp\r\n--{edge}\r\nContent-Disposition: form-data; name=\"type\"\r\n\r\n\
              {mime}\r\n--{edge}\r\nContent-Disposition: form-data; name=\"file\"; \
              filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n"

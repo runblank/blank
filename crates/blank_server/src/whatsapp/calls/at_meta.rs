@@ -12,11 +12,16 @@ use super::settings::{field, put};
 
 /// Under these words the number keeps Meta's id of its own greeting, and the hours that Meta
 /// has. They can be others than the ones Blank goes by.
-const GREETING_ID: &str = "greeting_id";
+pub(super) const GREETING_ID: &str = "greeting_id";
 pub(super) const HOURS_AT_META: &str = "hours_at_meta";
 
 /// The settings as Meta takes them, each under Meta's name.
-pub(super) fn for_meta(settings: &CallSettings, clock: &Clock, zone: &str) -> Map<String, Value> {
+pub(super) fn for_meta(
+    settings: &CallSettings,
+    greeting_id: Option<&str>,
+    clock: &Clock,
+    zone: &str,
+) -> Map<String, Value> {
     let (shown, countries) = match &settings.button_for {
         ButtonFor::Everyone => ("DEFAULT", &[][..]),
         ButtonFor::Nobody => ("DISABLE_ALL", &[][..]),
@@ -35,7 +40,7 @@ pub(super) fn for_meta(settings: &CallSettings, clock: &Clock, zone: &str) -> Ma
             "status": "ENABLED",
             // It also starts when somebody declines, and when Blank does because it is closed.
             "triggers": ["REJECT", "TIMEOUT"],
-            "audio": { "default": announcement(voicemail) },
+            "audio": { "default": announcement(voicemail, greeting_id) },
         }),
         None => json!({ "status": "DISABLED" }),
     };
@@ -118,7 +123,7 @@ fn written(week: &[Hours]) -> Vec<Value> {
     times.collect()
 }
 
-fn announcement(voicemail: &Voicemail) -> Value {
+fn announcement(voicemail: &Voicemail, greeting_id: Option<&str>) -> Value {
     let after = voicemail.after_seconds;
     match &voicemail.greeting {
         Greeting::Meta { text, language } => json!({
@@ -127,7 +132,12 @@ fn announcement(voicemail: &Voicemail) -> Value {
             "announcement_language": call_language(language).map_or("en", |known| known.1),
             "timeout_seconds": after,
         }),
-        Greeting::Recording { .. } => Value::Null,
+        // Meta's page shows the id as a number here.
+        Greeting::Recording { .. } => json!({
+            "announcement_source": "media",
+            "announcement_media_id": greeting_id.and_then(|id| id.parse::<u64>().ok()),
+            "timeout_seconds": after,
+        }),
     }
 }
 

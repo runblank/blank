@@ -91,7 +91,7 @@ async fn hand_over(
         false => &file.mime,
     };
     let meta = Meta::of(shared, account)?;
-    meta.upload(of_number, &at, (&file.name, mime)).await
+    meta.upload(of_number, &at, (&file.name, mime), None).await
 }
 
 /// Without the database nothing goes out, and the message can be tried again.
