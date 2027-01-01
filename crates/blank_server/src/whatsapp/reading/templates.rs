@@ -185,8 +185,9 @@ fn one_day(day: &WhatsAppTemplateDay) -> TemplateDay {
 fn why_not(number: Option<i32>) -> WhyNot {
     match number {
         Some(131026) => WhyNot::NotOnWhatsApp,
-        Some(131049) => WhyNot::HeldBack,
+        Some(131049 | 130472) => WhyNot::HeldBack,
         Some(131050) => WhyNot::OffersStopped,
+        Some(131066) => WhyNot::Price,
         _ => WhyNot::Other,
     }
 }
