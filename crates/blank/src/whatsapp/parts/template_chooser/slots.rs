@@ -19,39 +19,47 @@ use crate::{
 /// What the rules put before the name of a value when they say what is wrong with it.
 const IN_RULES: &str = "values.";
 
-/// So many days after today a booking is, and an offer ends, until somebody chooses a day.
+/// So many days after today a booking is, and an offer ends, as long as nobody has chosen a
+/// day.
 const BOOKING_DAYS: i64 = 7;
 const OFFER_DAYS: i64 = 31;
 
+/// An offer ends at the end of its last day until another time is chosen.
+const LAST: &str = "23:59";
+
 /// How the value is given. A product or an account has no field yet.
-fn kind_of(slot: &Slot) -> Option<ValueKind> {
+fn kind_of(template: &Template, slot: &Slot) -> Option<ValueKind> {
+    let is_booking = matches!(template.kind, TemplateKind::Booking(_));
     match slot.takes {
         Takes::Text | Takes::Phone | Takes::Email | Takes::Place => Some(ValueKind::Typed),
-        Takes::Moment(time) => Some(ValueKind::Moment(time)),
+        Takes::Moment(at) => {
+            let time = (!is_booking).then_some(LAST);
+            Some(ValueKind::Moment { at, time })
+        }
         Takes::SameDay => Some(ValueKind::SameDay),
         _ => None,
     }
 }
 
-/// What stands in the field of `slot` at first: its sample, or a moment that is still to come.
-fn first_value(template: &Template, slot: &Slot) -> String {
+/// What shows how the value of `slot` can look: its sample, or a moment that is still to come.
+fn hint(template: &Template, slot: &Slot) -> String {
     let after = |days, time| moment_written(days_after(When::now().day(), days), time);
     match (&template.kind, slot.takes) {
         (TemplateKind::Booking(_), Takes::Moment(_)) => after(BOOKING_DAYS, "10:00"),
-        (TemplateKind::Booking(_), Takes::SameDay) => after(BOOKING_DAYS, "11:00"),
-        (_, Takes::Moment(_)) => after(OFFER_DAYS, "23:59"),
+        (_, Takes::Moment(_)) => after(OFFER_DAYS, LAST),
         _ => slot.sample.clone(),
     }
 }
 
-/// A field for each value of `template`, with what stands in it at first.
+/// An empty field for each value of `template`, with its sample as a hint.
 pub fn template_slots(template: &Template) -> Vec<ValueSlot> {
     let slots = slots(template).into_iter();
     slots
         .filter_map(|slot| {
             Some(ValueSlot {
-                kind: kind_of(&slot)?,
-                sample: first_value(template, &slot),
+                kind: kind_of(template, &slot)?,
+                sample: String::new(),
+                hint: hint(template, &slot),
                 key: slot.key,
                 label: slot.label.into(),
                 optional: slot.optional,
@@ -170,7 +178,7 @@ pub fn greeted_slots(template: &Template) -> Vec<String> {
 }
 
 /// Puts the first name of the person who gets it into the greeting. What the other variables
-/// stand for, nobody can tell, so they keep their samples.
+/// stand for, nobody can tell, so their fields stay empty.
 pub fn greet(slots: &mut [ValueSlot], template: &Template, name: &str) {
     for key in greeted_slots(template) {
         if let Some(slot) = slots.iter_mut().find(|slot| slot.key == key) {

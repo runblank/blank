@@ -10,12 +10,8 @@ use super::{
     form_text::FormText,
     moment_fields::{MomentFields, MomentPart, TIMES, in_words, moment_read, moment_written},
     value_fields::{ValueEvent, ValueFields, ValueSlot},
-    when::When,
 };
 use crate::cloud_time::{LocalDay, full_date_text};
-
-/// The time beside a day until somebody chooses another.
-const LAST: &str = "23:59";
 
 /// How the value of a slot is given.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,8 +19,12 @@ pub enum ValueKind {
     /// It is typed.
     #[default]
     Typed,
-    /// A day, and a time on it in a field of its own with this label.
-    Moment(&'static str),
+    /// A day, and a time on it in a field of its own with the label `at`. `time` stands there
+    /// until another is chosen.
+    Moment {
+        at: &'static str,
+        time: Option<&'static str>,
+    },
     /// A time on the day of the moment before it, or none.
     SameDay,
 }
@@ -32,7 +32,7 @@ pub enum ValueKind {
 /// The field for one of them, with what stands in it.
 pub(super) enum ValueInput {
     Typed(Entity<FormText>),
-    Moment(MomentFields, String),
+    Moment(MomentFields, Option<LocalDay>, Option<String>),
     SameDay(Entity<PickList>, Option<String>),
 }
 
@@ -49,13 +49,19 @@ impl ValueInput {
                 let (input, heard) = typed(slot, value, window, cx);
                 (input, Some(heard))
             }
-            ValueKind::Moment(_) => {
+            ValueKind::Moment { time, .. } => {
                 let key = slot.key.clone();
                 let then = move |this: &mut ValueFields, part, cx: &mut Context<ValueFields>| {
                     this.choose(&key, |input| input.take(part), cx);
                 };
-                let fields = MomentFields::new(&TIMES, then, window, cx);
-                (Self::Moment(fields, value.to_string()), None)
+                let hint = moment_read(&slot.hint).map_or("", |(_, time)| time);
+                let fields = MomentFields::new(&TIMES, hint, then, window, cx);
+                let (day, time) = match moment_read(value) {
+                    Some((day, time)) => (Some(day), Some(time)),
+                    None => (None, time),
+                };
+                let time = time.map(str::to_string);
+                (Self::Moment(fields, day, time), None)
             }
             ValueKind::SameDay => {
                 let key = slot.key.clone();
@@ -84,12 +90,11 @@ impl ValueInput {
 
     /// The day or the time of a moment was chosen.
     fn take(&mut self, part: MomentPart) {
-        if let Self::Moment(_, value) = self {
-            let (day, time) = moment_read(value).unwrap_or_else(|| (When::now().day(), LAST));
-            *value = match part {
-                MomentPart::Day(day) => moment_written(day, time),
-                MomentPart::Time(time) => moment_written(day, &time),
-            };
+        if let Self::Moment(_, day, time) = self {
+            match part {
+                MomentPart::Day(chosen) => *day = Some(chosen),
+                MomentPart::Time(chosen) => *time = Some(chosen),
+            }
         }
     }
 
@@ -99,29 +104,38 @@ impl ValueInput {
         }
     }
 
-    /// What stands in it. `day` is the one of the moment before it.
-    pub(super) fn value(&self, day: Option<LocalDay>, cx: &App) -> String {
-        match self {
-            Self::Typed(input) => input.read(cx).text(cx).to_string(),
-            Self::Moment(_, value) => value.clone(),
-            Self::SameDay(_, time) => {
-                let moment = day.zip(time.as_ref());
-                moment.map_or_else(String::new, |(day, time)| moment_written(day, time))
+    /// What stands in it, with `or` for what is missing. `day` is the one of the moment before
+    /// it.
+    pub(super) fn value(&self, or: &str, day: Option<LocalDay>, cx: &App) -> String {
+        let (day, time) = match self {
+            Self::Typed(input) => {
+                let text = input.read(cx).text(cx);
+                return if text.is_empty() { or } else { text }.to_string();
             }
-        }
+            Self::Moment(_, day, time) => {
+                let or = moment_read(or);
+                let time = time.as_deref().or(or.map(|(_, time)| time));
+                (day.or(or.map(|(day, _)| day)), time)
+            }
+            Self::SameDay(_, time) => (day, time.as_deref()),
+        };
+        let moment = day.zip(time);
+        moment.map_or_else(String::new, |(day, time)| moment_written(day, time))
     }
 
-    pub(super) fn day(&self) -> Option<LocalDay> {
-        match self {
-            Self::Moment(_, value) => moment_read(value).map(|(day, _)| day),
-            _ => None,
-        }
+    /// Only the day or only the time of a moment is there.
+    pub(super) fn is_half(&self) -> bool {
+        matches!(self, Self::Moment(_, day, time) if day.is_some() != time.is_some())
     }
 
     pub(super) fn set(&mut self, value: &str, cx: &mut App) {
         match self {
             Self::Typed(input) => input.update(cx, |input, cx| input.set_text(value, cx)),
-            Self::Moment(_, moment) => *moment = value.to_string(),
+            Self::Moment(_, day, time) => {
+                if let Some((known, at)) = moment_read(value) {
+                    (*day, *time) = (Some(known), Some(at.to_string()));
+                }
+            }
             Self::SameDay(list, time) => {
                 *time = moment_read(value).map(|(_, time)| time.to_string());
                 let chosen = time.clone().map(SharedString::from);
@@ -144,16 +158,15 @@ impl ValueInput {
     }
 
     /// What the cells of the field hold: one, or two for a moment.
-    pub(super) fn draw(&self, key: &str, bad: bool, cx: &mut App) -> Vec<AnyElement> {
+    pub(super) fn draw(&self, slot: &ValueSlot, bad: bool, cx: &mut App) -> Vec<AnyElement> {
         match self {
             Self::Typed(input) => vec![input.clone().into_any_element()],
-            Self::Moment(fields, value) => {
-                let known = moment_read(value);
-                let day = known.map(|(day, _)| day);
-                let words = day.map_or_else(|| "None".to_string(), full_date_text);
-                let id = SharedString::from(format!("day-{key}"));
-                let time = fields.time(known.map_or(LAST, |(_, time)| time), cx);
-                let day = fields.day(id, (words, icons::CALENDAR), bad, day, cx);
+            Self::Moment(fields, day, time) => {
+                let hint = moment_read(&slot.hint).map(|(day, _)| day);
+                let words = day.or(hint).map_or_else(String::new, full_date_text);
+                let id = SharedString::from(format!("day-{}", slot.key));
+                let time = fields.time(time.as_deref(), cx);
+                let day = fields.day(id, (words, icons::CALENDAR), bad, *day, cx);
                 vec![day.into_any_element(), time.into_any_element()]
             }
             Self::SameDay(list, _) => vec![list.clone().into_any_element()],
@@ -168,11 +181,14 @@ fn typed(
     window: &mut Window,
     cx: &mut Context<ValueFields>,
 ) -> (ValueInput, Subscription) {
-    let (key, max) = (slot.key.clone(), slot.max);
+    let (key, hint, max) = (slot.key.clone(), slot.hint.clone(), slot.max);
     let input = cx.new(|cx| {
-        let mut input = FormText::with_input(window, cx, |input| match max {
-            Some(max) => input.with_max_length(max),
-            None => input,
+        let mut input = FormText::with_input(window, cx, |input| {
+            let input = input.with_placeholder(hint);
+            match max {
+                Some(max) => input.with_max_length(max),
+                None => input,
+            }
         });
         input.set_text(value, cx);
         input

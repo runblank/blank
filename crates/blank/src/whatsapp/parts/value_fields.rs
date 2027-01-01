@@ -11,6 +11,7 @@ use gpui::{
 use super::{
     form_cell::FormCell,
     form_frame::FormFieldEvent,
+    moment_fields::moment_read,
     value_input::{ValueInput, ValueKind},
 };
 
@@ -23,6 +24,8 @@ pub struct ValueSlot {
     pub label: SharedString,
     /// What stands in the field at first.
     pub sample: String,
+    /// What stands there in grey while the field is empty.
+    pub hint: String,
     /// It may stay empty.
     pub optional: bool,
     /// The most characters it takes.
@@ -132,10 +135,13 @@ impl ValueFields {
         let mut fields = self.fields.iter_mut();
         if let Some(field) = fields.find(|field| field.slot.key == key) {
             take(&mut field.input);
-            cx.emit(ValueEvent {
-                key: key.to_string(),
-                what: FormFieldEvent::Changed,
-            });
+            // A day without a time is no value yet, so nothing can be wrong with it.
+            if !field.input.is_half() {
+                cx.emit(ValueEvent {
+                    key: key.to_string(),
+                    what: FormFieldEvent::Changed,
+                });
+            }
             cx.notify();
         }
     }
@@ -146,11 +152,25 @@ impl ValueFields {
 
     /// What stands in the fields, by the key of each slot.
     pub fn values(&self, cx: &App) -> BTreeMap<String, String> {
+        self.read(|_| "", cx)
+    }
+
+    /// The same with the hints of the empty fields that have to be filled in, for a picture of
+    /// the template.
+    pub fn shown(&self, cx: &App) -> BTreeMap<String, String> {
+        self.read(|slot| if slot.optional { "" } else { &slot.hint }, cx)
+    }
+
+    /// What stands in the fields, and what `or` says for what is missing in them.
+    fn read(&self, or: impl Fn(&ValueSlot) -> &str, cx: &App) -> BTreeMap<String, String> {
         let mut day = None;
         let fields = self.fields.iter();
         let value = fields.map(|field| {
-            day = field.input.day().or(day);
-            (field.slot.key.clone(), field.input.value(day, cx))
+            let value = field.input.value(or(&field.slot), day, cx);
+            if let ValueKind::Moment { .. } = field.slot.kind {
+                day = moment_read(&value).map(|(day, _)| day);
+            }
+            (field.slot.key.clone(), value)
         });
         value.collect()
     }
@@ -205,10 +225,10 @@ impl Render for ValueFields {
         let mut cells = Vec::new();
         for field in &self.fields {
             let slot = &field.slot;
-            let inputs = field.input.draw(&slot.key, self.is_bad(&slot.key), cx);
+            let inputs = field.input.draw(slot, self.is_bad(&slot.key), cx);
             for (place, input) in inputs.into_iter().enumerate() {
                 let cell = match (place, slot.kind) {
-                    (1, ValueKind::Moment(time)) => FormCell::new(time),
+                    (1, ValueKind::Moment { at, .. }) => FormCell::new(at),
                     _ => FormCell::new(slot.label.clone()).mistakes(self.at(&slot.key)),
                 };
                 let cell = cell.columns(1).child(input);

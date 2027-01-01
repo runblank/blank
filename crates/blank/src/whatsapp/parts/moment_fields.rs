@@ -34,9 +34,11 @@ pub struct MomentFields {
 }
 
 impl MomentFields {
-    /// Offers `times`, each written like `20:00`. `then` hears what was chosen.
+    /// Offers `times`, each written like `20:00`. Until one is chosen, `hint` stands there in
+    /// grey. `then` hears what was chosen.
     pub fn new<V: 'static>(
         times: &'static [&'static str],
+        hint: &str,
         then: impl Fn(&mut V, MomentPart, &mut Context<V>) + Clone + 'static,
         window: &mut Window,
         cx: &mut Context<V>,
@@ -45,6 +47,8 @@ impl MomentFields {
         let time = cx.new(|cx| {
             PickList::new(window, cx)
                 .with_no_none()
+                .with_choices(offered(times, None))
+                .with_placeholder(in_words(hint))
                 .with_size(PickListSize::Tall)
         });
         let by_day = then.clone();
@@ -67,27 +71,18 @@ impl MomentFields {
     }
 
     /// The field for the time, with `chosen` in it, also when that isn't one of those offered.
-    pub fn time(&self, chosen: &str, cx: &mut App) -> Entity<PickList> {
-        let mut times = self.times.to_vec();
-        if !times.contains(&chosen) {
-            times.push(chosen);
-            times.sort_unstable();
-        }
-        let choices = times.into_iter().map(|time| {
-            let words = in_words(time);
-            PickChoice::new(time.to_string(), words)
-        });
-        let choices = choices.collect();
+    pub fn time(&self, chosen: Option<&str>, cx: &mut App) -> Entity<PickList> {
         self.time.update(cx, |list, cx| {
-            if list.chosen() != Some(chosen) {
-                list.set_choices(choices, cx);
-                list.set_chosen(Some(chosen.to_string().into()), cx);
+            if list.chosen() != chosen {
+                list.set_choices(offered(self.times, chosen), cx);
+                list.set_chosen(chosen.map(|time| time.to_string().into()), cx);
             }
         });
         self.time.clone()
     }
 
-    /// The field for the day, which says `words`, with an icon at its right.
+    /// The field for the day, which says `words`, in grey until one is chosen, with an icon at
+    /// its right.
     pub fn day(
         &self,
         id: impl Into<ElementId>,
@@ -97,6 +92,7 @@ impl MomentFields {
         cx: &App,
     ) -> Div {
         let menu = self.day.clone();
+        let hint = cx.theme().colors.hint;
         let look = FieldLook {
             bad,
             disabled: false,
@@ -113,7 +109,14 @@ impl MomentFields {
                     menu.update(cx, |menu, cx| menu.toggle(chosen, click, window, cx));
                 }
             })
-            .child(div().flex_1().min_w_0().truncate().child(words))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(chosen.is_none(), |this| this.text_color(hint))
+                    .child(words),
+            )
             .child(
                 svg()
                     .data(icon)
@@ -123,6 +126,17 @@ impl MomentFields {
             );
         div().relative().w_full().child(field).child(menu)
     }
+}
+
+/// The choices for `times`, and for the one that is `chosen` when it isn't among them.
+fn offered(times: &[&str], chosen: Option<&str>) -> Vec<PickChoice> {
+    let mut times = times.to_vec();
+    times.extend(chosen.filter(|chosen| !times.contains(chosen)));
+    times.sort_unstable();
+    let choices = times.into_iter();
+    choices
+        .map(|time| PickChoice::new(time.to_string(), in_words(time)))
+        .collect()
 }
 
 /// A day and a time as the functions take them, such as `2027-01-31 20:00`.

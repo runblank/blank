@@ -23,7 +23,7 @@ pub struct SendingTo {
 }
 
 impl TemplateChooser {
-    /// Shows the whole template that was read, with its samples as the first values.
+    /// Shows the whole template that was read, with an empty field for each of its values.
     pub(super) fn opened(
         &mut self,
         template: Option<Template>,
