@@ -1,0 +1,190 @@
+//! What Meta counts of offers beside the messages: what people did on the website afterwards, and
+//! how many messages of similar businesses are read and tapped.
+
+use std::collections::HashMap;
+
+use blank_db::{
+    Database, Stored, StoredObject, WhatsAppAccount, WhatsAppBy, WhatsAppTemplate,
+    WhatsAppTemplateAtMeta, WhatsAppTemplateDay,
+};
+use blank_protocol::whatsapp::Compared;
+use blank_whatsapp::{OthersReach, WebsiteDay};
+use jiff::Timestamp;
+use reqwest::Method;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use super::{WEBSITE, kept};
+use crate::{
+    shared::Shared,
+    whatsapp::meta::{Meta, MetaError},
+};
+
+const DAY: i64 = 24 * 60 * 60;
+
+/// How many days back Meta is asked, because somebody can buy long after the message.
+const BACK: i64 = 30;
+
+/// Of how many offers, the last used first.
+const MOST: usize = 50;
+
+/// How many templates are read at once to learn where Meta counts them, and how many parts.
+const AT_ONCE: usize = 500;
+const MOST_PARTS: usize = 20;
+
+/// Asks Meta and keeps what it says. Gives whether anything is new. A business that doesn't let
+/// Blank read this has none of it, and that is no error.
+pub(in crate::whatsapp) async fn count_offers(
+    shared: &Shared,
+    db: &Database,
+    account: &WhatsAppAccount,
+    now: i64,
+) -> anyhow::Result<bool> {
+    let since = now - BACK * DAY;
+    let mut offers = db.whatsapp_offers_used(since).await?;
+    offers.truncate(MOST);
+    let Ok(meta) = Meta::of(shared, &account.id) else {
+        return Ok(false);
+    };
+    if offers.is_empty() {
+        return Ok(false);
+    }
+    let counted = Counted::new(meta, account, (since, now)).await;
+    let Ok(counted) = counted else {
+        return Ok(false);
+    };
+    let (mut days, mut new) = (Vec::new(), false);
+    for offer in &offers {
+        match counted.others(offer).await {
+            Ok(Some(others)) => new |= keep_compared(db, offer, others).await?,
+            Ok(None) => {}
+            Err(_) => break,
+        }
+        days.extend(counted.website(offer).await.unwrap_or_default());
+    }
+    Ok(db.whatsapp_template_days_came(days).await? || new)
+}
+
+/// Where Meta counts offers beside their messages.
+struct Counted<'a> {
+    meta: Meta<'a>,
+    account: &'a WhatsAppAccount,
+    /// By Meta's id of each template the id under which it counts.
+    places: HashMap<String, String>,
+    days: (String, String),
+}
+
+impl Counted<'_> {
+    async fn new<'a>(
+        meta: Meta<'a>,
+        account: &'a WhatsAppAccount,
+        (since, now): (i64, i64),
+    ) -> Result<Counted<'a>, MetaError> {
+        let path = format!("{}/message_templates", account.id);
+        let mut with = json!({
+            "fields": "id,ad_adset_id", "category": "MARKETING", "limit": AT_ONCE,
+        });
+        let mut places = HashMap::new();
+        for _ in 0..MOST_PARTS {
+            let said = meta.ask(Method::GET, &path, &with).await?;
+            let rows = said["data"].as_array().into_iter().flatten();
+            places.extend(rows.filter_map(|row| {
+                let text = |name: &str| row[name].as_str().map(str::to_string);
+                Some((text("id")?, text("ad_adset_id")?))
+            }));
+            match &said["paging"]["cursors"]["after"] {
+                Value::String(after) if said["paging"]["next"].is_string() => {
+                    with["after"] = after.as_str().into();
+                }
+                _ => break,
+            }
+        }
+        let day = |at: i64| {
+            let at = Timestamp::from_second(at).unwrap_or_default();
+            at.strftime("%F").to_string()
+        };
+        Ok(Counted {
+            meta,
+            account,
+            places,
+            days: (day(since), day(now)),
+        })
+    }
+
+    async fn ask(
+        &self,
+        offer: &WhatsAppTemplateAtMeta,
+        with: Value,
+    ) -> Result<Option<Value>, MetaError> {
+        let Some(place) = self.places.get(&offer.meta_id) else {
+            return Ok(None);
+        };
+        let path = format!("{place}/insights");
+        self.meta.ask(Method::GET, &path, &with).await.map(Some)
+    }
+
+    /// How similar businesses do. Meta looks back 30 days by itself.
+    async fn others(&self, offer: &WhatsAppTemplateAtMeta) -> Result<Option<Compared>, MetaError> {
+        let with = json!({ "fields": OthersReach::ASKED });
+        let said = self.ask(offer, with).await?;
+        let others = said.as_ref().and_then(OthersReach::read);
+        Ok(others.map(|others| Compared {
+            country: self.account.country.clone().unwrap_or_default(),
+            day: others.day,
+            read: others.read,
+            tapped: others.tapped,
+        }))
+    }
+
+    /// What people did on the website by day, when it is connected.
+    async fn website(
+        &self,
+        offer: &WhatsAppTemplateAtMeta,
+    ) -> Result<Vec<WhatsAppTemplateDay>, MetaError> {
+        if kept::<String>(self.account, WEBSITE).is_none() {
+            return Ok(Vec::new());
+        }
+        let with = json!({
+            "fields": WebsiteDay::ASKED,
+            "time_range": { "since": self.days.0, "until": self.days.1 },
+            "time_increment": 1,
+            "limit": BACK + 1,
+        });
+        let said = self.ask(offer, with).await?;
+        let days = said.iter().flat_map(WebsiteDay::read_all);
+        Ok(days
+            .map(|day| WhatsAppTemplateDay {
+                template: offer.name.clone(),
+                language: offer.language.clone(),
+                day: day.day,
+                added_to_cart: day.added_to_cart,
+                purchases: day.purchases,
+                sales: day.sales,
+                // Only a day whose messages Meta counted has its currency.
+                ..WhatsAppTemplateDay::default()
+            })
+            .collect())
+    }
+}
+
+fn object(value: impl Serialize) -> Option<StoredObject> {
+    match json!(value) {
+        Value::Object(object) => Some(Stored(object)),
+        _ => None,
+    }
+}
+
+async fn keep_compared(
+    db: &Database,
+    offer: &WhatsAppTemplateAtMeta,
+    others: Compared,
+) -> anyhow::Result<bool> {
+    let (by, key) = (WhatsAppBy::Blank, [offer.name.as_str(), &offer.language]);
+    let compared = object(others);
+    let found = db.whatsapp_row::<WhatsAppTemplate>(by, &key).await?;
+    if found.is_none_or(|found| found.compared == compared) {
+        return Ok(false);
+    }
+    let keep = move |row: &mut WhatsAppTemplate| row.compared = compared;
+    Ok(db.change_whatsapp_row(by, &key, keep).await?.is_some())
+}

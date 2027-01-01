@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 
 mod agreement;
 mod prices;
+mod results;
 mod set;
 mod settings;
 mod standing;
@@ -14,6 +15,7 @@ mod website;
 
 pub(super) use agreement::send_agreement;
 pub(super) use prices::prices;
+pub(super) use results::count_offers;
 pub(super) use set::set_offers;
 pub(super) use settings::look;
 pub(super) use standing::{Looked, look_now, offers, opened};

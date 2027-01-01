@@ -151,6 +151,7 @@ pub struct TemplateDay {
 /// What the best quarter of similar businesses reach, in percent of the delivered messages.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Compared {
+    /// The country of the business, as an ISO code of two letters.
     pub country: String,
     /// The day it was compared, as `YYYY-MM-DD`.
     pub day: String,

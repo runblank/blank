@@ -22,7 +22,7 @@ use crate::{
     shared::{Shared, unix_secs},
     whatsapp::{
         meta::{Meta, MetaError},
-        news,
+        news, offers,
     },
 };
 
@@ -91,12 +91,12 @@ async fn count(shared: &Arc<Shared>, now: i64, ask: bool) -> anyhow::Result<bool
     if db.whatsapp_count_templates(now - OWN_DAYS * DAY).await? {
         news::changed(shared, &[Part::Templates], None);
     }
-    if !ask {
-        return Ok(true);
-    }
-    let days = at_meta(shared, &db, &account.id, account.currency, now).await?;
-    if db.whatsapp_template_days_came(days).await? {
-        news::changed(shared, &[Part::Templates], None);
+    if ask {
+        let days = at_meta(shared, &db, &account.id, account.currency.clone(), now).await?;
+        let new = db.whatsapp_template_days_came(days).await?;
+        if offers::count_offers(shared, &db, &account, now).await? || new {
+            news::changed(shared, &[Part::Templates], None);
+        }
     }
     Ok(true)
 }
