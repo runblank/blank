@@ -41,7 +41,10 @@ fn files_go_as_meta_shows_them() {
     assert_eq!(document.for_meta(&ids), Some(("document", example)));
 
     let voice = |path| Content::Voice {
-        file: file(path),
+        file: FileRef {
+            mime: "audio/ogg; codecs=opus".into(),
+            ..file(path)
+        },
         seconds: 4,
     };
     let example = json!({ "id": "1376223850470843", "voice": true });

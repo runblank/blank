@@ -47,7 +47,10 @@ impl Content {
             Content::Sticker { file } => ("sticker", ids.file(file)?),
             Content::Voice { file, .. } => {
                 let mut sound = ids.file(file)?;
-                sound["voice"] = true.into();
+                // Meta takes no other kind of sound as a voice message.
+                if file.mime.starts_with("audio/ogg") {
+                    sound["voice"] = true.into();
+                }
                 ("audio", sound)
             }
             Content::Location(place) => ("location", location(place)),
