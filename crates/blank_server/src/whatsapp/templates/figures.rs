@@ -45,6 +45,9 @@ const AT_ONCE: usize = 10;
 /// Meta's number for an account that hasn't asked for these figures yet.
 const NOT_SWITCHED_ON: i64 = 200;
 
+/// What Meta calls the way that offers go.
+const OFFERS: &str = "MARKETING_MESSAGES_LITE_API";
+
 /// How the counting goes.
 #[derive(Default)]
 pub(in crate::whatsapp) struct Counting {
@@ -186,7 +189,7 @@ impl Asking<'_> {
             "template_ids": ids,
         });
         if of_offers {
-            with["product_type"] = "MARKETING_MESSAGES_LITE_API".into();
+            with["product_type"] = OFFERS.into();
         }
         let said = match self.meta.ask(Method::GET, &self.path, &with).await {
             Err(MetaError::No(no)) if no.number == NOT_SWITCHED_ON => {
@@ -202,5 +205,35 @@ impl Asking<'_> {
     async fn switch_on(&self) -> Result<Value, MetaError> {
         let with = json!({ "is_enabled_for_insights": true });
         self.meta.ask(Method::POST, self.account, &with).await
+    }
+}
+
+/// What Meta counted and charged by day for a template whose people it chose. It counts these
+/// apart from the other offers, and gives nothing when it is asked for offers.
+pub(in crate::whatsapp) async fn of_chosen(
+    meta: &Meta<'_>,
+    account: &str,
+    id: &str,
+    (since, until): (i64, i64),
+) -> Result<Vec<TemplateDayAtMeta>, MetaError> {
+    let mut with = json!({
+        "start": since,
+        "end": until,
+        "granularity": "DAILY",
+        "metric_types": TemplateDayAtMeta::METRICS,
+        "template_ids": [id],
+    });
+    let path = format!("{account}/template_analytics");
+    let mut days = Vec::new();
+    loop {
+        let said = meta.ask(Method::GET, &path, &with).await?;
+        let more = TemplateDayAtMeta::read_all(&said);
+        // A page with nothing on it would bring itself again.
+        if said["paging"]["next"].is_null() || more.is_empty() {
+            days.extend(more);
+            return Ok(days);
+        }
+        days.extend(more);
+        with["after"] = said["paging"]["cursors"]["after"].clone();
     }
 }
