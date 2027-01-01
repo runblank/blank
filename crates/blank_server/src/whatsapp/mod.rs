@@ -38,12 +38,12 @@ mod send;
 mod service;
 mod set_up;
 #[allow(dead_code)]
+mod templates;
+#[allow(dead_code)]
 mod voice;
 
 use functions::{By, Step, Work};
-use reading::{
-    calls, campaigns, chats, flows, groups, links, numbers, selling, standing, templates,
-};
+use reading::{calls, campaigns, chats, flows, groups, links, numbers, selling, standing};
 
 /// What the server keeps for WhatsApp while it runs.
 pub(crate) struct WhatsApp {
@@ -149,17 +149,22 @@ pub(crate) async fn answer(
             reply::<call::WhatsAppCalls, _>(params, |asked| calls::list(db, asked)).await
         }
         call::WhatsAppTemplates::NAME => {
-            reply::<call::WhatsAppTemplates, _>(params, |asked| templates::list(db, asked)).await
-        }
-        call::WhatsAppTemplate::NAME => {
-            reply::<call::WhatsAppTemplate, _>(params, |asked| templates::one(db, asked)).await
-        }
-        call::WhatsAppTemplateResults::NAME => {
-            reply::<call::WhatsAppTemplateResults, _>(params, |asked| templates::results(db, asked))
+            reply::<call::WhatsAppTemplates, _>(params, |asked| reading::templates::list(db, asked))
                 .await
         }
+        call::WhatsAppTemplate::NAME => {
+            reply::<call::WhatsAppTemplate, _>(params, |asked| reading::templates::one(db, asked))
+                .await
+        }
+        call::WhatsAppTemplateResults::NAME => {
+            reply::<call::WhatsAppTemplateResults, _>(params, |asked| {
+                reading::templates::results(db, asked)
+            })
+            .await
+        }
         call::WhatsAppTemplateGroups::NAME => {
-            reply::<call::WhatsAppTemplateGroups, _>(params, |_| templates::groups(db)).await
+            reply::<call::WhatsAppTemplateGroups, _>(params, |_| reading::templates::groups(db))
+                .await
         }
         call::WhatsAppFlows::NAME => {
             reply::<call::WhatsAppFlows, _>(params, |asked| flows::list(db, asked)).await
