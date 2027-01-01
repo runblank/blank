@@ -3,6 +3,7 @@
 mod at_meta;
 pub(super) mod came;
 mod details;
+mod from_meta;
 pub(crate) mod keeping;
 mod list;
 pub(super) mod parts;

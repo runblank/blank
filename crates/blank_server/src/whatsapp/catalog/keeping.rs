@@ -17,7 +17,7 @@ use blank_whatsapp::{catalog::Shop, digits};
 use tokio::sync::Notify;
 
 use super::{
-    at_meta, list, parts, pictures,
+    at_meta, from_meta, list, parts, pictures,
     setup::{self, Setup},
 };
 use crate::{
@@ -313,7 +313,7 @@ async fn ask(
             });
             db.whatsapp_catalog_seen(seen.collect()).await?
         }
-        None => (false, false),
+        None => from_meta::take_over(shared, db, products).await?,
     };
     if changed {
         news::changed(shared, &[Part::Catalog], None);
