@@ -6,8 +6,8 @@ use gpui::{App, prelude::*};
 
 use super::frame::AnyPlace;
 use super::{
-    Frame, Place, campaign_form, campaigns, chats, empty::NoPlace, template_form, template_kinds,
-    templates, write,
+    Frame, Place, campaign_form, campaigns, chats, empty::NoPlace, offers, template_form,
+    template_kinds, templates, write,
 };
 
 /// Makes the view of a place.
@@ -62,6 +62,22 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
             Rc::new(cx.new(|cx| campaign_form::CampaignForm::new(start.clone(), frame, cx)))
         }
         Place::Audience => Rc::new(cx.new(|cx| campaign_form::audience::Audience::new(frame, cx))),
+        Place::Offers => Rc::new(cx.new(|cx| offers::OffersView::new(frame, cx))),
+        Place::TemplateResults { template } => {
+            Rc::new(cx.new(|cx| offers::results::TemplateResults::new(template.clone(), frame, cx)))
+        }
+        Place::HighestPrice { template } => Rc::new(
+            cx.new(|cx| offers::highest_price::HighestPrice::new(template.clone(), frame, cx)),
+        ),
+        Place::PriceAgreement => {
+            Rc::new(cx.new(|cx| offers::agreement::PriceAgreement::new(frame, cx)))
+        }
+        Place::SignUpLink { name } => {
+            Rc::new(cx.new(|cx| offers::sign_up::SignUpPanel::new(name.clone(), frame, cx)))
+        }
+        Place::SignUpForm { link } => {
+            Rc::new(cx.new(|cx| offers::sign_up_form::SignUpForm::new(link.clone(), frame, cx)))
+        }
         _ => Rc::new(cx.new(|_| NoPlace)),
     }
 }

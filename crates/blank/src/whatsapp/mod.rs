@@ -8,6 +8,7 @@ mod empty;
 mod frame;
 mod in_settings;
 mod logo;
+pub mod offers;
 mod open;
 pub mod parts;
 mod place;
