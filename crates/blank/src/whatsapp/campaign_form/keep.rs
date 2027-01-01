@@ -6,6 +6,7 @@ use blank_whatsapp::{Refusal, SaveCampaign};
 use gpui::{App, Context, Task};
 
 use super::CampaignForm;
+use crate::whatsapp::write::send::run;
 
 /// How long after the last change a draft is kept.
 const PAUSE: Duration = Duration::from_millis(700);
@@ -24,7 +25,8 @@ pub struct Draft {
     kept: Option<SaveCampaign>,
     /// The wait before it is kept.
     pause: Option<Task<()>>,
-    keeping: Option<Task<()>>,
+    /// Gives the name it has there, once it was kept.
+    keeping: Option<Task<Option<String>>>,
     /// It was changed while it was being kept.
     again: bool,
     /// What the workspace didn't take, and why.
@@ -49,7 +51,7 @@ impl Draft {
     }
 
     /// Keeps nothing more by itself. Gives what is being kept right now.
-    pub fn hold(&mut self) -> Option<Task<()>> {
+    pub fn hold(&mut self) -> Option<Task<Option<String>>> {
         self.pause = None;
         self.again = false;
         self.keeping.take()
@@ -118,6 +120,8 @@ impl CampaignForm {
                 Some(asked) => asked.await.ok(),
                 None => None,
             };
+            let gave = done.as_ref().is_some_and(|done| done.gave.is_some());
+            let name = gave.then(|| written.name.clone());
             this.update(cx, |this, cx| {
                 this.draft.keeping = None;
                 match done {
@@ -134,6 +138,7 @@ impl CampaignForm {
                 }
             })
             .ok();
+            name
         }));
     }
 
@@ -150,17 +155,19 @@ impl CampaignForm {
         let Some(store) = self.frame.store().filter(|_| self.draft.is_due(&written)) else {
             return;
         };
+        let store = store.clone();
         written.was = self.draft.name.clone();
-        let save = store.read(cx).whatsapp_do::<SaveCampaign>(&written, cx);
         let keeping = self.draft.hold();
-        if let Some(save) = save {
-            cx.spawn(async move |_| {
-                if let Some(keeping) = keeping {
-                    keeping.await;
-                }
-                save.await.ok();
-            })
-            .detach();
-        }
+        cx.spawn(async move |cx| {
+            // What is being kept right now comes first, and may give it another name.
+            if let Some(keeping) = keeping
+                && let Some(name) = keeping.await
+            {
+                written.was = Some(name);
+            }
+            cx.update(|cx| run::<SaveCampaign>(&store, &written, cx))
+                .await;
+        })
+        .detach();
     }
 }
