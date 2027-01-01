@@ -74,7 +74,8 @@ pub enum CampaignState {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Campaign {
     pub line: CampaignLine,
-    /// Who it is for and what it says, as it was saved. Missing when its list isn't there.
+    /// Who it is for and what it says, as it was saved. Its list is empty while nobody is
+    /// chosen, and all of it is missing when the list isn't there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audience: Option<Box<AudienceOf>>,
     /// Since when it stands like this.

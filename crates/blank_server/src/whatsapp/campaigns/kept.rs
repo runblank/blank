@@ -73,13 +73,16 @@ async fn list_of(db: &Database, row: &WhatsAppCampaign) -> anyhow::Result<Option
     Ok(lists.into_iter().find(named).map(|list| list.id))
 }
 
-/// Who it is for as it was saved. Nothing when its list isn't there, or not for this person.
+/// Who it is for as it was saved, with an empty list while nobody is chosen. Nothing when its
+/// list isn't there, or not for this person.
 pub(in crate::whatsapp) async fn saved(
     db: &Database,
     row: &WhatsAppCampaign,
 ) -> anyhow::Result<Option<AudienceOf>> {
-    let Some(list) = list_of(db, row).await? else {
-        return Ok(None);
+    let list = match list_of(db, row).await? {
+        Some(list) => list,
+        None if row.list.is_none() => String::new(),
+        None => return Ok(None),
     };
     let (narrows, by_hand): (Narrows, ByHand) = (read(&row.filters), read(&row.by_hand));
     let template = row.template.clone().zip(row.language.clone());
@@ -123,7 +126,8 @@ impl Asked {
         row: &WhatsAppCampaign,
     ) -> anyhow::Result<Result<(Asked, WhatsAppTemplate), Gone>> {
         let by = WhatsAppBy::Person;
-        let Some(saved) = saved(db, row).await? else {
+        let saved = saved(db, row).await?;
+        let Some(saved) = saved.filter(|saved| !saved.list.is_empty()) else {
             return Ok(Err(Gone::List));
         };
         let number = db.whatsapp_row::<WhatsAppNumber>(by, &[&row.number]);
