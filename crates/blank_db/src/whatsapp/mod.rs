@@ -170,6 +170,26 @@ impl Database {
         })
     }
 
+    /// WhatsApp's tables in words, as far as the person may read them: all of them, or the
+    /// ones named in the order they are named.
+    pub fn whatsapp_tables(
+        &self,
+        named: &[&str],
+    ) -> impl Future<Output = anyhow::Result<Option<String>>> + Send + 'static {
+        let db = self.clone();
+        let named: Vec<String> = named.iter().map(|name| name.to_string()).collect();
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                sqlx::query_scalar("SELECT blank.whatsapp_tables(nullif($1, '{}'))")
+                    .bind(named)
+                    .fetch_one(&mut *conn)
+                    .await
+                    .context("read WhatsApp's tables in words")
+            })
+            .await
+        })
+    }
+
     /// Whether the person asking has this right on one of WhatsApp's tables, such as
     /// `("whatsapp.messages", "INSERT")`, and sees at least one number.
     pub fn whatsapp_allows(
