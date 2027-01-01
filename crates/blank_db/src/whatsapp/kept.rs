@@ -204,7 +204,7 @@ pub(crate) async fn add_many<T: WhatsAppRow>(
 }
 
 /// Writes the columns in which a row is no longer what it was.
-async fn save<T: WhatsAppRow>(
+pub(crate) async fn save<T: WhatsAppRow>(
     conn: &mut PgConnection,
     key: &[String],
     before: &T,

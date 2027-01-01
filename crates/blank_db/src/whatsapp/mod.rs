@@ -12,6 +12,7 @@ pub use sqlx::types::Json as Stored;
 use crate::Database;
 
 mod calls;
+mod came;
 mod campaigns;
 mod chats;
 mod find;
