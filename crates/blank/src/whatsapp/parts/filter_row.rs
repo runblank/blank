@@ -14,6 +14,7 @@ use super::{
     filter_menu::{MenuClick, OpenFilter},
     popup::{popup_under, pressed_at},
 };
+use crate::actions::Dismiss;
 
 /// What a [`FilterRow`] tells its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,6 +205,7 @@ impl FilterRow {
             let menu = menu
                 .id("filter-menu")
                 .track_focus(&self.focus)
+                .on_action(cx.listener(|row, _: &Dismiss, _, cx| row.close(cx)))
                 .on_key_down(cx.listener(Self::key_down))
                 .on_mouse_down_out(cx.listener(Self::pressed_outside));
             popup_under(CHIP_HEIGHT, menu)
@@ -216,7 +218,6 @@ impl FilterRow {
             return;
         };
         match (event.keystroke.key.as_str(), open.lit) {
-            ("escape", _) => self.open = None,
             ("down", _) => open.move_lit(true),
             ("up", _) => open.move_lit(false),
             ("enter" | "space", Some(at)) => self.clicked(MenuClick::Value(at), cx),
