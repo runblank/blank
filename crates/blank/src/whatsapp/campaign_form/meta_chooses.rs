@@ -7,7 +7,7 @@ use gpui::{AnyElement, App, Context, Div, FontWeight, Window, div, prelude::*, p
 
 use super::{
     CampaignForm,
-    by_meta::{BUDGET, LOOKS_FOR, STARTS, STOPS},
+    by_meta::{BUDGET, LOOKS_FOR, OF_AUDIENCE, STARTS, STOPS, first_begin},
     meta_fields::{MetaFields, Shown},
     moment::MomentFields,
     people_words::people,
@@ -15,11 +15,11 @@ use super::{
     values::day_and_time,
 };
 use crate::{
-    cloud_time::LocalDay,
+    cloud_time::{LocalDay, day_number},
     whatsapp::{
         offers::price_fields::written,
         parts::{
-            FieldLook, FormCell,
+            FieldLook, FormCell, Notice, NoticeSign,
             amount::{count, money, rough_cost, sign},
             form_frame, form_section, short_date,
         },
@@ -210,6 +210,24 @@ impl CampaignForm {
         let budget = chooses.filter(|chooses| chooses.budget > 0.0);
         let budget = budget.and_then(|chooses| Money::of(chooses.budget, self.currency()));
         budget.map_or_else(String::new, |it| plain_amount(it.amount, &it.currency))
+    }
+
+    /// What is said under the audience when Meta chooses.
+    pub fn under_audience(&self) -> Option<Refusal> {
+        let of_audience = |refusal: &Refusal| {
+            let at = refusal.at.as_deref().unwrap_or_default();
+            OF_AUDIENCE.contains(&at)
+        };
+        self.wrong_by_meta().into_iter().find(of_audience)
+    }
+
+    /// What is said when the message may not be reviewed before the campaign begins.
+    pub fn review_notice(&self) -> Option<Notice> {
+        let begins = day_number(self.goes_out.day) < day_number(first_begin().day);
+        let words = "Meta reviews this message once more, which can take another 6 hours. The \
+                     campaign may start late.";
+        let late = self.meta_chooses() && self.by_meta.submitted.is_none() && begins;
+        late.then(|| Notice::new(words).sign(NoticeSign::Clock))
     }
 }
 

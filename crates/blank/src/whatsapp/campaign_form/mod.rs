@@ -188,10 +188,16 @@ impl CampaignForm {
     /// The section with the audience, the template and its variables.
     fn what_and_who(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let wrong = self.wrong_values();
-        let days = self.days_notice(cx);
-        let days = days.map(|notice| div().mt(px(8.0)).child(notice));
-        let audience = FormCell::new("Audience").columns(4);
-        let audience = audience.child(self.audience_card(cx)).children(days);
+        let notice = match self.meta_chooses() {
+            true => self.review_notice(),
+            false => self.days_notice(cx),
+        };
+        let notice = notice.map(|notice| div().mt(px(8.0)).child(notice));
+        let audience = FormCell::new("Audience")
+            .columns(4)
+            .mistakes(&self.under_audience())
+            .child(self.audience_card(cx))
+            .children(notice);
         let template = FormCell::new("Template").columns(4);
         let variables = self.variables(&wrong, window, cx);
         form_section(false, cx)

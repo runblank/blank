@@ -112,7 +112,11 @@ impl CampaignForm {
             Some(chosen) => {
                 let reach = self.reached.last();
                 let words = reach.map(|reach| {
-                    let rest = left_out(&reach.left_out).into_iter().chain(cost(reach));
+                    let cost = match self.meta_chooses() {
+                        true => Some("Meta will get their numbers and first names.".to_string()),
+                        false => cost(reach),
+                    };
+                    let rest = left_out(&reach.left_out).into_iter().chain(cost);
                     summary(reach.gets_it, rest, cx)
                 });
                 let under = div()

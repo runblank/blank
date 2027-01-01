@@ -33,6 +33,8 @@ pub const LOOKS_FOR: &str = "meta_chooses.looks_for";
 pub const STARTS: &str = "at";
 pub const STOPS: &str = "meta_chooses.ends";
 pub const PRICE: &str = "highest_price";
+/// Those of what stands under the card of the audience.
+pub const OF_AUDIENCE: [&str; 2] = ["audience", "values"];
 
 /// What the form knows about offers that Meta sends its own way.
 #[derive(Default)]
