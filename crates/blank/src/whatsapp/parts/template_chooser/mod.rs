@@ -48,6 +48,7 @@ pub struct TemplateChooser {
     total: Option<u64>,
     scroll: ScrollHandle,
     list_read: Option<Task<()>>,
+    values_read: Option<Task<()>>,
     _heard: Vec<Subscription>,
 }
 
@@ -67,10 +68,9 @@ impl TemplateChooser {
                     this.search(window, cx);
                 }
             }),
-            cx.subscribe_in(&filters, window, |this, _, event, window, cx| {
-                if *event == FilterEvent::Changed {
-                    this.search(window, cx);
-                }
+            cx.subscribe_in(&filters, window, |this, _, event, window, cx| match event {
+                FilterEvent::Opened(key) => this.read_values(key, cx),
+                FilterEvent::Changed => this.search(window, cx),
             }),
             cx.subscribe_in(&pages, window, |this, _, _: &PagesEvent, window, cx| {
                 this.read_page(window, cx);
@@ -87,6 +87,7 @@ impl TemplateChooser {
             total: None,
             scroll: ScrollHandle::new(),
             list_read: None,
+            values_read: None,
             _heard: heard,
         };
         this.read_page(window, cx);

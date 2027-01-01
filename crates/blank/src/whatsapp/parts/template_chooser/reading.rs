@@ -1,11 +1,11 @@
 //! What a chooser reads, and when.
 
 use blank_core::{Filter, ListQuery};
-use blank_protocol::whatsapp::TemplatePage;
-use gpui::{Context, Window};
+use blank_protocol::whatsapp::{ListName, TemplatePage};
+use gpui::{Context, SharedString, Window};
 
 use super::TemplateChooser;
-use crate::whatsapp::parts::{list_asked, query_asked};
+use crate::whatsapp::parts::{list_asked, query_asked, values_asked, values_offered};
 
 impl TemplateChooser {
     /// The active templates this chooser may offer, before anybody narrows them.
@@ -63,5 +63,25 @@ impl TemplateChooser {
         self.total = Some(total);
         self.scroll.scroll_to_item(0);
         cx.notify();
+    }
+
+    /// Reads the values the filter `key` offers.
+    pub(super) fn read_values(&mut self, key: &SharedString, cx: &mut Context<Self>) {
+        let asked = values_asked(ListName::Templates, key, self.query(Some(key), cx));
+        let (read, key) = (self.source.values(asked, cx), key.clone());
+        self.values_read = read.map(|read| {
+            cx.spawn(async move |this, cx| {
+                let Ok(values) = read.await else {
+                    tracing::warn!("the values of a filter could not be read");
+                    return;
+                };
+                let values = values_offered(values, |value| value.to_string().into());
+                this.update(cx, |this, cx| {
+                    let filters = &this.filters;
+                    filters.update(cx, |filters, cx| filters.set_values(&key, values, cx));
+                })
+                .ok();
+            })
+        });
     }
 }
