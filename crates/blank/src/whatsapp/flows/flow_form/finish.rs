@@ -1,6 +1,6 @@
 //! Saving a flow as a draft, publishing it, and leading to what is still wrong in it.
 
-use blank_whatsapp::{PublishFlow, rules::flow::LONGEST_LABEL, stops};
+use blank_whatsapp::{PublishFlow, stops};
 use gpui::{Bounds, Context, Pixels, Task, Window, point, px};
 
 use super::{
@@ -13,10 +13,6 @@ use crate::whatsapp::{
     template_form::{fields::Field, submit::run},
 };
 
-/// What a flow is called that is saved without a name.
-const NO_NAME: &str = "No name";
-/// What its message says until somebody writes something else.
-const MESSAGE: &str = "Please fill in this form.";
 /// The room kept under a part that is brought into sight.
 const ROOM_UNDER: f32 = 12.0;
 
@@ -54,28 +50,12 @@ impl FlowForm {
             return;
         }
         self.refused.clear();
-        self.fill_in();
         self.finishing = Some(Finishing {
             publish,
             task: None,
         });
         self.finish_when_due(cx);
         cx.notify();
-    }
-
-    /// Puts something in the places that nobody filled in.
-    fn fill_in(&mut self) {
-        let flow = &mut self.flow;
-        if flow.name.trim().is_empty() {
-            flow.name = NO_NAME.to_string();
-        }
-        if flow.text.trim().is_empty() {
-            flow.text = MESSAGE.to_string();
-        }
-        if flow.label.trim().is_empty() {
-            let start: String = flow.name.trim().chars().take(LONGEST_LABEL).collect();
-            flow.label = start.trim_end().to_string();
-        }
     }
 
     /// Goes on with saving once all pictures are in the workspace.
@@ -104,11 +84,14 @@ impl FlowForm {
                 Kept::Saved(saved) => !publish || !stops(&saved.mistakes),
                 _ => false,
             };
+            // The workspace gives it a name when it has none.
+            let name = match &kept {
+                Kept::Saved(saved) => saved.draft.name.clone(),
+                _ => flow.name.clone(),
+            };
             let mut refused = Vec::new();
             if done && publish {
-                let name = PublishFlow {
-                    name: flow.name.clone(),
-                };
+                let name = PublishFlow { name: name.clone() };
                 let published = store.update(cx, |store, cx| run::<PublishFlow>(store, &name, cx));
                 if let Err(why) = published.await {
                     done = false;
@@ -122,7 +105,7 @@ impl FlowForm {
                 this.finishing = None;
                 cx.notify();
                 if done {
-                    return this.frame.open(Place::Flow { flow: flow.name }, cx);
+                    return this.frame.open(Place::Flow { flow: name }, cx);
                 }
                 this.saved(flow.clone(), &kept, cx);
                 let (placed, rest) = refused.into_iter().partition(|one| one.at.is_some());

@@ -316,7 +316,7 @@ impl FlowForm {
 /// Saves `flow` in place of the one called `was`, unless another one has its name.
 pub fn keep_as(store: Entity<Store>, flow: Flow, was: Option<String>, cx: &App) -> Task<Kept> {
     cx.spawn(async move |cx| {
-        if was.as_ref() != Some(&flow.name) {
+        if was.as_ref() != Some(&flow.name) && !flow.name.is_empty() {
             let asked = ByName {
                 name: flow.name.clone(),
             };
