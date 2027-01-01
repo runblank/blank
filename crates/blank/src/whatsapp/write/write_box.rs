@@ -243,8 +243,7 @@ impl WriteBox {
         }
         let words = cx.new(|cx| {
             LongTextInput::new(window, cx)
-                .unboxed(px(18.0))
-                .with_line_height(18.0)
+                .unboxed(px(20.0))
                 .with_max_lines(5)
                 .submit_on_enter()
                 .escape_leaves_text()
