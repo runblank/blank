@@ -84,6 +84,12 @@ impl WriteBox {
             )
     }
 
+    /// The same line with the one button of a closed box, which has a little more room under it.
+    fn closed_bottom(&self, button: Button, cx: &mut Context<Self>) -> Div {
+        let bottom = self.bottom(cx).h(px(CONTROL_HEIGHT + 10.0));
+        bottom.pb(px(10.0)).child(button)
+    }
+
     fn choose_template(&self, cx: &mut Context<Self>) -> Button {
         Button::new("choose-template", "Choose a template")
             .on_click(cx.listener(|this, _, _, cx| this.choose_a_template(cx)))
@@ -117,7 +123,7 @@ impl WriteBox {
             }
         };
         let notice = Notice::new(why).sign(NoticeSign::Clock).large();
-        let bottom = self.bottom(cx).child(self.choose_template(cx));
+        let bottom = self.closed_bottom(self.choose_template(cx), cx);
         self.frame(cx).child(over(notice)).child(bottom)
     }
 
@@ -133,7 +139,7 @@ impl WriteBox {
             }
         };
         let notice = Notice::new(why.why).sign(NoticeSign::Clock).large();
-        let bottom = self.bottom(cx).child(button);
+        let bottom = self.closed_bottom(button, cx);
         self.frame(cx).child(over(notice)).child(bottom)
     }
 
