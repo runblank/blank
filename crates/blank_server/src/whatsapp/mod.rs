@@ -18,6 +18,8 @@ mod meta;
 #[allow(dead_code)]
 mod news;
 mod reading;
+#[allow(dead_code)]
+mod service;
 
 use reading::{
     calls, campaigns, chats, flows, groups, links, numbers, selling, standing, templates,

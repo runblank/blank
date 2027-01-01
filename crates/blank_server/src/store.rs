@@ -207,6 +207,28 @@ impl Store {
         }
     }
 
+    /// Asks the service for one thing that is no copy. Gives its status, and what it says
+    /// when that can be read.
+    pub(crate) async fn ask(
+        &self,
+        stop: &Stop,
+        method: reqwest::Method,
+        path: &str,
+        with: Option<&serde_json::Value>,
+    ) -> Result<(u16, serde_json::Value), StoreError> {
+        let mut request = self
+            .http
+            .request(method, self.url(path)?)
+            .bearer_auth(self.secret()?);
+        if let Some(with) = with {
+            request = request.json(with);
+        }
+        let response = self.send(stop, request).await?;
+        let status = response.status().as_u16();
+        let bytes = self.body(stop, response).await?;
+        Ok((status, serde_json::from_slice(&bytes).unwrap_or_default()))
+    }
+
     /// The copies the store holds, newest first.
     pub(crate) async fn list(&self, stop: &Stop) -> Result<Vec<CopyInfo>, StoreError> {
         #[derive(Deserialize)]
