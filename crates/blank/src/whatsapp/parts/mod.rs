@@ -4,6 +4,7 @@ pub mod amount;
 pub mod filter;
 pub mod filter_chip;
 pub mod filter_menu;
+pub mod filter_row;
 pub mod find_field;
 pub mod menu;
 pub mod menu_line;
@@ -17,6 +18,7 @@ pub mod tick;
 pub mod when;
 
 pub use filter::{DaySpan, Filter, FilterValue, Picked, SpanChoice};
+pub use filter_row::{FilterEvent, FilterRow};
 pub use find_field::{FindEvent, FindField, FindKey, find_box};
 pub use menu::{Menu, MenuEvent};
 pub use menu_line::{MenuChoice, MenuLine};
