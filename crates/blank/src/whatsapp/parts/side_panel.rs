@@ -74,6 +74,7 @@ impl RenderOnce for SidePanel {
             .flex()
             .items_center()
             .gap(px(8.0))
+            .h(px(20.5))
             .children(self.mark)
             .children(self.more.map(|words| {
                 div()
@@ -98,7 +99,7 @@ impl RenderOnce for SidePanel {
                     .flex_1()
                     .min_w_0()
                     .gap(px(2.0))
-                    .child(div().text_name().child(self.title))
+                    .child(div().text_name().line_height(px(20.0)).child(self.title))
                     .when(stands, |this| this.child(under)),
             )
             .child(
@@ -123,6 +124,7 @@ impl RenderOnce for SidePanel {
             .border_color(colors.line)
             .bg(colors.band)
             .text_body()
+            .line_height(px(20.0))
             .text_color(colors.ink)
             .child(header)
             .when(!self.actions.is_empty(), |this| {
@@ -146,6 +148,7 @@ pub fn reason_box(words: impl Into<SharedString>, cx: &App) -> Div {
         .border_color(colors.bad_line)
         .bg(colors.bad_fill)
         .text_body()
+        .line_height(px(20.0))
         .text_color(colors.ink)
         .child(words.into())
 }
