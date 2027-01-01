@@ -5,12 +5,13 @@ use sqlx::postgres::Postgres;
 
 use super::find::{WhatsAppList, WhatsAppListed};
 use super::kept::kept;
-use super::{Stored, WhatsAppRow, WhatsAppWith};
+use super::{Stored, StoredObject, WhatsAppRow, WhatsAppWith};
 
 kept! {
     "whatsapp.flows",
     "name = {}",
-    "name state screens answers_go_to sent answered meta_id why text button !edited_at !state_at",
+    "name state screens answers_go_to sent answered meta_id why text button !edited_at !state_at \
+     list asked state_at_meta fixed",
     /// One flow. Moments are seconds since 1970 (UTC).
     #[derive(Debug)]
     pub struct WhatsAppFlow {
@@ -30,6 +31,14 @@ kept! {
         pub button: String,
         pub edited_at: i64,
         pub state_at: i64,
+        /// The id of the list the answers go to, which stays when the list gets another name.
+        pub list: Option<String>,
+        /// Everything customers may still be asked, by the name Meta gives an answer back under.
+        pub asked: StoredObject,
+        /// How it stands at Meta, and nothing while Meta doesn't have it.
+        pub state_at_meta: Option<String>,
+        /// It has more in it than Blank knows, so it can be sent and not changed.
+        pub fixed: bool,
     }
 }
 
