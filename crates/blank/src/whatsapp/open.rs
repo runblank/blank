@@ -7,7 +7,7 @@ use gpui::{App, prelude::*};
 use super::frame::AnyPlace;
 use super::{
     Frame, Place, call, calls, campaign_form, campaigns, catalog, chats, empty::NoPlace, flows,
-    links, offers, settings, template_form, template_kinds, templates, write,
+    groups, links, offers, payments, settings, template_form, template_kinds, templates, write,
 };
 
 /// Makes the view of a place.
@@ -137,6 +137,25 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
         }
         Place::Show { chat, what } => {
             Rc::new(cx.new(|cx| catalog::show::ShowDialog::new(chat.clone(), *what, frame, cx)))
+        }
+        Place::Payments => Rc::new(cx.new(|cx| payments::PaymentsView::new(frame, cx))),
+        Place::AddPayments => Rc::new(cx.new(|cx| payments::add::AddPayments::new(frame, cx))),
+        Place::AskForPayment { chat, order } => {
+            Rc::new(cx.new(|cx| {
+                payments::ask::AskForPayment::new(chat.clone(), order.clone(), frame, cx)
+            }))
+        }
+        Place::UpdateOrder { order } => {
+            Rc::new(cx.new(|cx| payments::update_order::UpdateOrder::new(order.clone(), frame, cx)))
+        }
+        Place::GroupInfo { group } => {
+            Rc::new(cx.new(|cx| groups::info::GroupInfo::new(group.clone(), frame, cx)))
+        }
+        Place::GroupForm { group } => {
+            Rc::new(cx.new(|cx| groups::group_form::GroupForm::new(group.clone(), frame, cx)))
+        }
+        Place::SendGroupLink { group } => {
+            Rc::new(cx.new(|cx| groups::send_link::SendGroupLink::new(group.clone(), frame, cx)))
         }
         _ => Rc::new(cx.new(|_| NoPlace)),
     }
