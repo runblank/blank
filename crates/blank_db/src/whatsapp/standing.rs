@@ -1,9 +1,9 @@
-//! The counts on the tabs.
+//! The counts on the tabs, and what becomes of them when somebody looks at a chat.
 
 use anyhow::Context;
 use sqlx::{AssertSqlSafe, Row};
 
-use super::{WhatsAppBy, read};
+use super::{WhatsAppBy, WhatsAppNotAllowed, read, write};
 use crate::Database;
 
 /// How much there is of everything the person asking sees. What they may not see counts
@@ -92,6 +92,45 @@ impl Database {
                 })
             })
             .await
+        })
+    }
+
+    /// The person looked at a chat, so nothing in it is unread any more. Gives Meta's id of
+    /// the customer's newest message, to tell Meta that it was read, and nothing when all
+    /// was read before or the person may only look.
+    pub fn whatsapp_seen(
+        &self,
+        chat: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<String>>> + Send + 'static {
+        let (db, chat) = (self.clone(), chat.to_string());
+        self.run(async move {
+            let seen = write(&db, WhatsAppBy::Person, async |conn| {
+                let seen = sqlx::query(
+                    "UPDATE whatsapp.chats SET unread = 0, seen_at = now() \
+                      WHERE id = $1 AND unread > 0",
+                )
+                .bind(&chat)
+                .execute(&mut *conn)
+                .await
+                .context("keep that a chat was seen")?;
+                if seen.rows_affected() == 0 {
+                    return Ok(None);
+                }
+                sqlx::query_scalar(
+                    "SELECT meta_id FROM whatsapp.messages \
+                      WHERE chat = $1 AND from_customer AND meta_id IS NOT NULL \
+                      ORDER BY at DESC, place DESC LIMIT 1",
+                )
+                .bind(&chat)
+                .fetch_optional(&mut *conn)
+                .await
+                .context("find the newest message of a customer")
+            })
+            .await;
+            match seen {
+                Err(error) if error.is::<WhatsAppNotAllowed>() => Ok(None),
+                seen => seen,
+            }
         })
     }
 }
