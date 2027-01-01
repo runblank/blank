@@ -102,6 +102,9 @@ pub struct AddLocation {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     pub address: String,
+    /// From a form: a link to the map, for a place only Google knows the two numbers of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
