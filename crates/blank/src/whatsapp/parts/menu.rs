@@ -31,6 +31,10 @@ pub enum MenuEvent {
 pub struct Menu {
     lines: Vec<MenuLine>,
     open: bool,
+    /// It was opened with so many choices that it has a search line.
+    long: bool,
+    /// The owner finds the choices for what is typed.
+    asks: bool,
     lit: Option<usize>,
     under: f32,
     min_width: f32,
@@ -55,6 +59,8 @@ impl Menu {
         Self {
             lines: Vec::new(),
             open: false,
+            long: false,
+            asks: false,
             lit: None,
             under,
             min_width: 0.0,
@@ -69,6 +75,25 @@ impl Menu {
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
         self
+    }
+
+    /// Leaves it to the owner to find the choices for what is typed. Observe the menu, read
+    /// [`Menu::typed`] and give it the choices with [`Menu::set_lines`].
+    pub fn asking(mut self) -> Self {
+        self.asks = true;
+        self
+    }
+
+    /// What is typed in the search line.
+    pub fn typed<'a>(&self, cx: &'a App) -> &'a str {
+        self.search.read(cx).text().trim()
+    }
+
+    /// Shows other lines in the open menu.
+    pub fn set_lines(&mut self, lines: Vec<MenuLine>, cx: &mut Context<Self>) {
+        self.lines = lines;
+        self.lit = self.first(cx);
+        cx.notify();
     }
 
     pub fn is_open(&self) -> bool {
@@ -88,11 +113,13 @@ impl Menu {
             self.close(cx);
             return;
         }
+        let choices = lines.iter().filter_map(MenuLine::choice).count();
+        self.long = choices >= SEARCH_FROM;
         self.lines = lines;
         self.open = true;
         self.search.update(cx, |search, cx| search.clear(cx));
         self.lit = None;
-        let focus = if self.is_long() {
+        let focus = if self.long {
             self.search.focus_handle(cx)
         } else {
             self.focus.clone()
@@ -106,14 +133,10 @@ impl Menu {
         cx.notify();
     }
 
-    fn is_long(&self) -> bool {
-        let choices = self.lines.iter().filter_map(MenuLine::choice);
-        choices.count() >= SEARCH_FROM
-    }
-
     /// Whether the line is shown with what is typed in the search line.
     fn shows(&self, line: &MenuLine, typed: &str) -> bool {
         typed.is_empty()
+            || self.asks
             || line
                 .choice()
                 .is_some_and(|choice| choice.words.to_lowercase().contains(typed))
@@ -205,7 +228,7 @@ impl Render for Menu {
         if !self.open {
             return div().into_any_element();
         }
-        let long = self.is_long();
+        let long = self.long;
         let typed = self.search.read(cx).text().trim().to_lowercase();
         let lines: Vec<AnyElement> = self
             .lines
