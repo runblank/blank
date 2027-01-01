@@ -1,6 +1,9 @@
 //! Calling somebody, or asking them first whether they may be called.
 
-use blank_protocol::whatsapp::{Chat, MayCall};
+use blank_protocol::{
+    call::WhatsAppChat,
+    whatsapp::{Chat, ChatOf, MayCall},
+};
 use blank_ui::{Button, icons};
 use blank_whatsapp::{Clock, refusals::chats::asked_to_call};
 use gpui::{
@@ -15,7 +18,7 @@ use crate::{
         Frame, Place, Somebody,
         call_sound::CallSound,
         parts::{When, amount::price, popup_frame, popup_under, pressed_at},
-        write::choose_template::ChooseTemplate,
+        write::{choose_template::ChooseTemplate, send::did_not_work},
     },
 };
 
@@ -141,6 +144,36 @@ impl CallButton {
     }
 }
 
+/// Calls somebody back from where the button isn't, such as the list of calls. `told` hears what
+/// keeps them from it, in words.
+pub fn call_back(
+    frame: &Frame,
+    chat: String,
+    told: impl FnOnce(String, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let store = frame.store().map(|store| store.read(cx));
+    let asked = store.and_then(|store| store.whatsapp_ask::<WhatsAppChat>(ChatOf::Id(chat), cx));
+    let Some(asked) = asked else { return };
+    let frame = frame.clone();
+    cx.spawn(async move |cx| {
+        let chat = asked.await.ok().flatten();
+        cx.update(|cx| {
+            let Some(chat) = chat else {
+                return told(did_not_work().why, cx);
+            };
+            let whom = Whom::Chat(Box::new(chat));
+            match next(&frame, &whom, cx) {
+                Next::Wait(why) => told(why, cx),
+                Next::Call(chat) => call(&chat, cx),
+                Next::Ask(place) => frame.open(place, cx),
+                Next::AskWithTemplate => choose_template(&frame, &whom, cx),
+            }
+        });
+    })
+    .detach();
+}
+
 /// What comes of it when somebody wants to call `whom` now.
 fn next(frame: &Frame, whom: &Whom, cx: &App) -> Next {
     let sound = CallSound::shared(cx);
@@ -158,6 +191,11 @@ fn next(frame: &Frame, whom: &Whom, cx: &App) -> Next {
     let Whom::Chat(chat) = whom else {
         return Next::AskWithTemplate;
     };
+    let mut numbers = standing.into_iter().flat_map(|standing| &standing.numbers);
+    if numbers.any(|one| one.name == *number && !one.can_call) {
+        // The server knows why, and says it when it is asked for the call.
+        return Next::Call(chat.clone());
+    }
     let now = now_secs() as i64;
     match chat.calls {
         MayCall::Always => return Next::Call(chat.clone()),
