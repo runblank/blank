@@ -117,6 +117,13 @@ async fn all(shared: &Arc<Shared>) -> anyhow::Result<()> {
         return Ok(());
     };
     let first = account.templates_copied_at.is_none();
+    if first {
+        // What Meta may change in every offer tells what was chosen for a single one.
+        let meta = Meta::of(shared, &account.id).map_err(why)?;
+        offers::look(shared, &db, &meta, &account.id)
+            .await
+            .map_err(why)?;
+    }
     let copied = parts(shared, &db, &account.id, first).await;
     let most = copied.as_ref().ok().copied();
     let changed = db.change_whatsapp_row::<WhatsAppAccount>(by, &[&account.id], move |row| {
