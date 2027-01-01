@@ -109,13 +109,17 @@ impl CampaignForm {
         Rc::new(move |file, cx| Files::picture(&files, file, cx))
     }
 
-    /// The section with the audience.
+    /// The section with the audience and the template.
     fn what_and_who(&self, cx: &mut Context<Self>) -> Div {
         let days = self.days_notice(cx);
         let days = days.map(|notice| div().mt(px(8.0)).child(notice));
         let audience = FormCell::new("Audience").columns(4);
         let audience = audience.child(self.audience_card(cx)).children(days);
-        form_section(false, cx).gap_y(px(16.0)).child(audience)
+        let template = FormCell::new("Template").columns(4);
+        form_section(false, cx)
+            .gap_y(px(16.0))
+            .child(audience)
+            .child(template.child(self.template_card(cx)))
     }
 }
 

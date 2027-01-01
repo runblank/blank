@@ -1,9 +1,11 @@
-//! The card with the audience, and the window that it opens.
+//! The cards with the audience and the template, and the windows that they open.
 
 use blank_theme::ActiveTheme;
 use blank_ui::{TextStyles, icons, sizes::CORNER_CONTROL};
+use blank_whatsapp::{MetaChooses, Template};
 use gpui::{
-    App, Context, Div, FontWeight, IntoElement, SharedString, Stateful, div, prelude::*, px, svg,
+    App, Context, Div, FontWeight, IntoElement, SharedString, Stateful, Window, div, prelude::*,
+    px, svg,
 };
 
 use super::{
@@ -13,7 +15,10 @@ use super::{
     people_words::{cost, left_out, summary},
     written::template_of,
 };
-use crate::whatsapp::Place;
+use crate::whatsapp::{
+    Place,
+    parts::{ChooseFor, ChooserEvent, TemplateChooser},
+};
 
 /// The card in place of a field, to click.
 fn card(id: &'static str, cx: &App) -> Stateful<Div> {
@@ -121,6 +126,22 @@ impl CampaignForm {
         card.on_click(cx.listener(|this, _, _, cx| this.choose_audience(cx)))
     }
 
+    pub(super) fn template_card(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        const ID: &str = "campaign-template";
+        let card = match &self.written.template {
+            None => empty_card(ID, "Choose a template", cx),
+            Some(template) => {
+                let words = format!("{}, {}", template.category.name(), template.language);
+                let under = div()
+                    .truncate()
+                    .text_color(cx.theme().colors.soft)
+                    .child(in_one_line(&template.body));
+                full_card(ID, (template.name.clone().into(), words), under, cx)
+            }
+        };
+        card.on_click(cx.listener(|this, _, window, cx| this.choose_template(window, cx)))
+    }
+
     /// Opens the window that chooses people.
     fn choose_audience(&mut self, cx: &mut Context<Self>) {
         let why = AudienceFor {
@@ -146,4 +167,45 @@ impl CampaignForm {
         }
         self.changed(cx);
     }
+
+    /// Opens the chooser of templates.
+    fn choose_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(store) = self.frame.store().cloned() else {
+            return;
+        };
+        let why = ChooseFor {
+            business: self.business.clone().into(),
+            pictures: Some(self.pictures()),
+            chosen: self.written.template.as_ref().map(template_of),
+            ..ChooseFor::default()
+        };
+        let chooser = cx.new(|cx| TemplateChooser::of_store(why, &store, window, cx));
+        self.choosing = Some(cx.subscribe(&chooser, |this, _, event, cx| {
+            if let ChooserEvent::Taken(taken) = event {
+                this.take_template(taken.template.clone(), cx);
+            }
+            this.frame.close_dialog(cx);
+        }));
+        self.frame.open_dialog(
+            Place::ChooseTemplate {
+                chat: String::new(),
+            },
+            chooser,
+            cx,
+        );
+    }
+
+    pub(super) fn take_template(&mut self, template: Template, cx: &mut Context<Self>) {
+        self.written.template = Some(template);
+        self.written.meta_chooses = None::<MetaChooses>;
+        self.written.highest_price = None;
+        self.written.guess_values();
+        self.changed(cx);
+    }
+}
+
+/// A message without its line breaks and the signs for bold words.
+fn in_one_line(text: &str) -> String {
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines.collect::<Vec<_>>().join(" ").replace('*', "")
 }
