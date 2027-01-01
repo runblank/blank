@@ -1,11 +1,20 @@
 //! How many people a business may still write to first. Meta allows only so many in a moving 24
 //! hours, over all its numbers together.
 
+use std::sync::Arc;
+
 use blank_db::{Database, WhatsAppBy, WhatsAppNumber};
+use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{Refusal, refusals::chats};
 
 use super::{stands::Stands, whom::Whom};
-use crate::whatsapp::functions::{Work, broke};
+use crate::{
+    shared::Shared,
+    whatsapp::{
+        functions::{Work, broke},
+        news,
+    },
+};
 
 /// Whether they would be one too many. Nobody counts who wrote within the last 24 hours.
 pub(super) async fn too_many_people(
@@ -49,6 +58,26 @@ pub(in crate::whatsapp) async fn people_left(db: &Database, left: u32) -> anyhow
     for number in db.whatsapp_numbers(by).await? {
         let keep = move |row: &mut WhatsAppNumber| row.people_left_today = left;
         db.change_whatsapp_row(by, &[&number.name], keep).await?;
+    }
+    Ok(())
+}
+
+/// Counts again how many people are left, which is more from hour to hour without anybody
+/// doing something.
+pub(in crate::whatsapp) async fn count_again(
+    shared: &Arc<Shared>,
+    db: &Database,
+) -> anyhow::Result<()> {
+    let numbers = db.whatsapp_numbers(WhatsAppBy::Blank).await?;
+    let Some(most) = numbers.iter().find_map(most_people) else {
+        return Ok(());
+    };
+    let people = db.whatsapp_written_first("").await?.people;
+    let left = most.saturating_sub(people);
+    let says = |number: &WhatsAppNumber| number.people_left_today == i32::try_from(left).ok();
+    if !numbers.iter().all(says) {
+        people_left(db, left).await?;
+        news::changed(shared, &[Part::Standing], None);
     }
     Ok(())
 }

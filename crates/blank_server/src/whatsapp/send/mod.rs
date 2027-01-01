@@ -36,7 +36,7 @@ mod why;
 pub(super) use again::send_again;
 use ask::Going;
 pub(super) use message::send_message;
-pub(super) use people::people_left;
+pub(super) use people::{count_again, people_left};
 pub(super) use person::change_person;
 pub(super) use products::for_sale;
 pub(super) use put::Sent;

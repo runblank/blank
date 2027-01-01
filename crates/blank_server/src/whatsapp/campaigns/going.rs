@@ -27,7 +27,7 @@ use crate::{
     whatsapp::{
         news,
         outbox::{self, Waiting},
-        send::{Stands, people_left},
+        send::{Stands, count_again, people_left},
     },
 };
 
@@ -81,6 +81,7 @@ impl Going {
 /// Looks after the campaigns as long as the server runs.
 pub(crate) async fn work(shared: Arc<Shared>) {
     let mut watch = shared.workspace_watch();
+    let mut counted = None;
     loop {
         // While the business moves, nothing goes out from here.
         let Some(db) = shared.database().filter(|_| !shared.is_moving()) else {
@@ -92,10 +93,12 @@ pub(crate) async fn work(shared: Arc<Shared>) {
             }
             continue;
         };
-        let wait = round(&shared, &db).await.unwrap_or_else(|error| {
-            tracing::warn!(reason = %format!("{error:#}"), "the campaigns were not looked at");
-            AFTER_TROUBLE
-        });
+        let wait = round(&shared, &db, &mut counted)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(reason = %format!("{error:#}"), "the campaigns were not looked at");
+                AFTER_TROUBLE
+            });
         tokio::time::sleep(LOOKS_EVERY).await;
         tokio::select! {
             () = tokio::time::sleep(wait.saturating_sub(LOOKS_EVERY)) => {}
@@ -105,7 +108,15 @@ pub(crate) async fn work(shared: Arc<Shared>) {
 }
 
 /// Looks at every campaign that has something to do, and gives when to look again.
-async fn round(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<Duration> {
+async fn round(
+    shared: &Arc<Shared>,
+    db: &Database,
+    counted: &mut Option<Instant>,
+) -> anyhow::Result<Duration> {
+    if counted.is_none_or(|at| at.elapsed() >= LOOKS_AT_LEAST) {
+        *counted = Some(Instant::now());
+        count_again(shared, db).await?;
+    }
     db.whatsapp_messages_lost(ONE_DAY).await?;
     let (now, next) = db.whatsapp_campaigns_now().await?;
     let until = next.map(|at| at.saturating_sub(unix_secs() as i64).max(0));
