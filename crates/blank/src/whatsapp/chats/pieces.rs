@@ -127,3 +127,37 @@ pub fn quote(who: SharedString, words: SharedString, cx: &App) -> Div {
                 .child(words),
         )
 }
+
+/// A button as the customer has it under the message. `first` has more room above it.
+pub fn button_line(icon: &'static [u8], words: SharedString, first: bool, cx: &App) -> Div {
+    let colors = cx.theme().colors;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(7.0))
+        .mt(px(if first { 8.0 } else { 4.0 }))
+        .mb(px(2.0))
+        .pt(px(if first { 8.0 } else { 6.0 }))
+        .border_t_1()
+        .border_color(colors.edge)
+        .text_color(colors.wait)
+        .font_weight(FontWeight::MEDIUM)
+        .child(
+            svg()
+                .data(icon)
+                .flex_none()
+                .size(px(14.0))
+                .text_color(colors.wait),
+        )
+        .child(div().min_w_0().child(words))
+}
+
+/// The small words at the end of a message, such as how to stop offers.
+pub fn footer(words: SharedString, cx: &App) -> Div {
+    div()
+        .mt(px(4.0))
+        .text_size(px(11.0))
+        .line_height(px(14.0))
+        .text_color(cx.theme().colors.soft)
+        .child(words)
+}

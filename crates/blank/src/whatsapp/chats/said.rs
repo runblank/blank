@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
-use blank_ui::whatsapp::Formatted;
-use blank_whatsapp::{Content, FileRef};
+use blank_ui::{icons, whatsapp::Formatted};
+use blank_whatsapp::{AskedFor, Content, FileRef, Header, ListSection};
 use gpui::{
     AnyElement, App, FontWeight, ImageSource, InteractiveText, SharedString, Window, div,
     prelude::*, px,
@@ -12,7 +12,7 @@ use gpui::{
 
 use super::{
     map::place,
-    pieces::{PICTURE_WIDTH, file, picture, quote, video},
+    pieces::{PICTURE_WIDTH, button_line, file, footer, picture, quote, video},
     voice::Voice,
 };
 use crate::whatsapp::parts::amount::file_size;
@@ -34,6 +34,8 @@ pub type OnPressed = Rc<dyn Fn(Pressed, &mut Window, &mut App)>;
 pub struct Quoted {
     pub who: SharedString,
     pub words: SharedString,
+    /// It was a list, so the answer is the name of one of its options.
+    pub list: bool,
 }
 
 /// What a message needs from the chat around it to draw itself.
@@ -84,6 +86,74 @@ pub fn said(content: &Content, around: &Around, cx: &App) -> Vec<AnyElement> {
         }
         Content::Location(spot) => {
             pieces.push(place(&spot.name, &spot.address, cx).into_any_element());
+        }
+        Content::Buttons {
+            header,
+            text,
+            footer: small,
+            buttons,
+        } => {
+            top(&mut pieces, header, around, cx);
+            pieces.push(words(text, cx));
+            pieces.extend(small_words(small, cx));
+            pieces.extend(buttons.iter().enumerate().map(|(index, label)| {
+                button_line(icons::REPLY, label.clone().into(), index == 0, cx).into_any_element()
+            }));
+        }
+        Content::List {
+            header,
+            text,
+            footer: small,
+            button,
+            sections,
+        } => {
+            pieces.extend(heading(header));
+            pieces.push(words(text, cx));
+            pieces.extend(small_words(small, cx));
+            let label = format!("{button}, {} options", options(sections));
+            pieces.push(one_button(icons::LIST, label, cx));
+        }
+        Content::Link {
+            header,
+            text,
+            footer: small,
+            label,
+            ..
+        } => {
+            top(&mut pieces, header, around, cx);
+            pieces.push(words(text, cx));
+            pieces.extend(small_words(small, cx));
+            pieces.push(one_button(icons::EXTERNAL_LINK, label.clone(), cx));
+        }
+        Content::CallButton { text, label, .. } => {
+            pieces.push(words(text, cx));
+            pieces.push(one_button(icons::PHONE, label.clone(), cx));
+        }
+        Content::AskFor { text, what } => {
+            pieces.push(words(text, cx));
+            let (icon, label) = match what {
+                AskedFor::Location => (icons::MAP_PIN, "Send location"),
+                AskedFor::Address => (icons::HOUSE, "Provide address"),
+                AskedFor::PhoneNumber => (icons::CONTACT_ROUND, "Share Contact Info"),
+            };
+            pieces.push(one_button(icon, label.to_string(), cx));
+        }
+        Content::Flow { text, label, .. } => {
+            pieces.push(words(text, cx));
+            pieces.push(one_button(icons::FILE_TEXT, label.clone(), cx));
+        }
+        Content::Template(sent) => {
+            pieces.push(words(&sent.body, cx));
+            pieces.extend(small_words(&sent.footer, cx));
+        }
+        Content::Answer { text, note, .. } => {
+            let choice = around.quoted.as_ref().is_some_and(|quoted| quoted.list);
+            if choice || !note.is_empty() {
+                pieces.extend(heading(text));
+                pieces.extend(written(note, cx));
+            } else {
+                pieces.push(words(text, cx));
+            }
         }
         Content::Deleted => pieces.push(instead("They deleted this message.", cx)),
         Content::Unsupported => pieces.push(instead(
@@ -151,4 +221,39 @@ fn document(given: &FileRef, around: &Around, cx: &App) -> AnyElement {
     let size = file_size(given.size).into();
     let drawn = file(given.name.clone().into(), size, around.mine, cx);
     opens(drawn, "document", given, around)
+}
+
+fn small_words(text: &str, cx: &App) -> Option<AnyElement> {
+    (!text.trim().is_empty()).then(|| footer(text.to_string().into(), cx).into_any_element())
+}
+
+/// A line that is a little bolder than the text under it.
+fn heading(text: &str) -> Option<AnyElement> {
+    (!text.trim().is_empty()).then(|| {
+        div()
+            .font_weight(FontWeight(550.0))
+            .child(SharedString::from(text.to_string()))
+            .into_any_element()
+    })
+}
+
+fn one_button(icon: &'static [u8], label: String, cx: &App) -> AnyElement {
+    button_line(icon, label.into(), true, cx).into_any_element()
+}
+
+fn options(sections: &[ListSection]) -> usize {
+    sections.iter().map(|section| section.options.len()).sum()
+}
+
+/// What stands at the top of a message.
+fn top(pieces: &mut Vec<AnyElement>, header: &Header, around: &Around, cx: &App) {
+    match header {
+        Header::Text { text } => pieces.extend(heading(text)),
+        Header::Image { file: Some(file) } => pieces.push(photo(file, around, cx)),
+        Header::Video { file: Some(file) } | Header::Gif { file: Some(file) } => {
+            pieces.push(opens(video(), "video", file, around));
+        }
+        Header::Document { file: Some(file) } => pieces.push(document(file, around, cx)),
+        _ => {}
+    }
 }
