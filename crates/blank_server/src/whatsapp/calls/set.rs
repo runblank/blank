@@ -21,7 +21,7 @@ use super::{
 use crate::whatsapp::{
     account, files,
     functions::{Answer, Came, Step, Work, broke, nothing_stops},
-    links, news,
+    links, may, news,
     save_number::{at_meta, change},
     voice::{self, Voice},
 };
@@ -55,6 +55,11 @@ pub(in crate::whatsapp) async fn set_calls(
         return Ok((Came::Would(json!(with)), warned));
     }
 
+    if recording.is_some() {
+        let new = after.clone();
+        let keep = move |row: &mut WhatsAppNumber| put(row, &new);
+        may::change(&work.db, &[&number.name], keep).await?;
+    }
     let mut greeting_id = field::<String>(&number.calls, GREETING_ID);
     if let (Some(recording), Some(voicemail)) = (recording, &mut after.voicemail) {
         let (file, id) = hand_over(work, &number, &recording).await?;

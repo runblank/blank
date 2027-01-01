@@ -18,6 +18,7 @@ use serde_json::json;
 use super::{
     ask_person,
     functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
+    may,
     meta::{Meta, MetaError},
     news, profile,
 };
@@ -73,6 +74,24 @@ pub(super) async fn save_number(work: &Work, with: SaveNumber, step: Step) -> An
         return Ok((Came::Would(json!(with)), warned));
     }
 
+    let name = new_name.unwrap_or(&number.name).to_string();
+    if will_be.is_some() || with.hold_on_new_code.is_some() {
+        let (will_be, hold) = (will_be.clone(), with.hold_on_new_code);
+        let (renamed, shown) = (name.clone(), number.shown_name.clone());
+        let all_of_it = move |row: &mut WhatsAppNumber| {
+            if let Some(will_be) = &will_be {
+                let photo = profile::known(row).photo;
+                profile::put(&mut row.profile, &told(will_be), photo, None);
+                if let Some(name) = will_be.name.as_ref().filter(|_| will_be.name != shown) {
+                    row.profile
+                        .insert("name_in_review".to_string(), name.trim().into());
+                }
+            }
+            row.hold_on_new_code = hold.unwrap_or(row.hold_on_new_code);
+            row.name.clone_from(&renamed);
+        };
+        may::change(&work.db, &[&number.name], all_of_it).await?;
+    }
     // Each part is kept as soon as Meta has it, so that Blank never says more or less than that.
     if let Some(will_be) = &will_be {
         set_profile(work, &number, &known, will_be, photo).await?;
@@ -85,7 +104,6 @@ pub(super) async fn save_number(work: &Work, with: SaveNumber, step: Step) -> An
         ask(work, &number, "/settings", &set).await?;
         change(work, &number.name, move |row| row.hold_on_new_code = hold).await?;
     }
-    let name = new_name.unwrap_or(&number.name).to_string();
     let renamed = name.clone();
     let row = change(work, &number.name, move |row| row.name = renamed).await?;
     let mut parts = vec![Part::Standing, Part::Number];

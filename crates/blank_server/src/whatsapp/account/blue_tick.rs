@@ -12,7 +12,7 @@ use crate::{
     shared::unix_secs,
     whatsapp::{
         functions::{Answer, Came, Step, Work, broke, nothing_stops},
-        links, news, profile,
+        links, may, news, profile,
         save_number::{at_meta, change},
     },
 };
@@ -79,6 +79,9 @@ pub(in crate::whatsapp) async fn ask_blue_tick(
     }
 
     let _alone = work.shared.whatsapp.alone.lock().await;
+    let now = unix_secs() as i64;
+    let keep = move |row: &mut WhatsAppNumber| row.blue_tick_asked_at = Some(now);
+    may::change(&work.db, &[&number.name], keep).await?;
     let (meta, id) = at_meta(work, &number).map_err(|no| vec![no.refusal()])?;
     let mut with = json!({});
     if let Some(website) = profile::known(&number).websites.first() {
@@ -90,11 +93,7 @@ pub(in crate::whatsapp) async fn ask_blue_tick(
     let path = format!("{id}/official_business_account");
     let asked = meta.ask(Method::POST, &path, &with).await;
     asked.map_err(|no| vec![no.refusal()])?;
-    let now = unix_secs() as i64;
-    change(work, &number.name, move |row| {
-        row.blue_tick_asked_at = Some(now);
-    })
-    .await?;
+    change(work, &number.name, keep).await?;
     news::changed(&work.shared, &[Part::Number], None);
     Ok((Came::Done(gives("asked")), warned))
 }

@@ -20,7 +20,7 @@ use crate::{
     whatsapp::{
         account_news::look_again,
         functions::{Answer, Came, Step, Work, broke, nothing_stops},
-        key, links,
+        key, links, may,
         meta::{Meta, MetaError},
         news, outbox,
         save_number::change,
@@ -106,15 +106,18 @@ pub(in crate::whatsapp) async fn set_storage(
         return Ok((Came::Done(gives(&number)), warned));
     }
 
+    let to = place.clone();
+    let keep = move |row: &mut WhatsAppNumber| row.storage.clone_from(&to);
+    may::change(&work.db, &[&number.name], keep.clone()).await?;
     // Once the number is out it has to come back, also when nobody waits for that any more.
-    let moved = tokio::spawn(moved(work.shared.clone(), number.clone(), place.clone()));
+    let moved = tokio::spawn(moved(work.shared.clone(), number.clone(), place));
     let moved = moved.await.map_err(|error| broke(error.into()))?;
     if let Err(no) = moved {
         // Part of it may be set.
         look(&work.shared, &number).await;
         return Err(vec![no.refusal()]);
     }
-    let row = change(work, &number.name, move |row| row.storage = place).await?;
+    let row = change(work, &number.name, keep).await?;
     news::changed(&work.shared, &[Part::Number], None);
     Ok((Came::Done(gives(&row)), warned))
 }

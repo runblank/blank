@@ -42,6 +42,7 @@ pub(crate) mod library;
 mod links;
 mod look;
 mod mark;
+mod may;
 mod meta;
 mod news;
 mod offers;

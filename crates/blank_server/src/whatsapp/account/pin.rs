@@ -13,8 +13,8 @@ use crate::{
     shared::unix_secs,
     whatsapp::{
         ask_person,
-        functions::{Work, broke, not_allowed},
-        key, links, news,
+        functions::Work,
+        key, links, may, news,
         save_number::{at_meta, change},
     },
 };
@@ -28,10 +28,6 @@ pub(in crate::whatsapp) async fn change_pin(
     work: &Work,
     asked: NewPin,
 ) -> Result<i64, Vec<Refusal>> {
-    let may = work.db.whatsapp_allows("whatsapp.numbers", "UPDATE").await;
-    if !may.map_err(broke)? {
-        return Err(not_allowed());
-    }
     let number = links::number(work, &asked.number).await?;
     if number.on_phone {
         return Err(vec![on_a_phone()]);
@@ -43,13 +39,14 @@ pub(in crate::whatsapp) async fn change_pin(
     }
 
     let _alone = work.shared.whatsapp.alone.lock().await;
+    let now = unix_secs() as i64;
+    let keep = move |row: &mut WhatsAppNumber| row.pin_set_at = Some(now);
+    may::change(&work.db, &[&number.name], keep).await?;
     let told = async {
         let (meta, id) = at_meta(work, &number)?;
         meta.ask(Method::POST, id, &json!({ "pin": pin })).await
     };
     told.await.map_err(|no| vec![no.refusal()])?;
-    let now = unix_secs() as i64;
-    let keep = move |row: &mut WhatsAppNumber| row.pin_set_at = Some(now);
     change(work, &number.name, keep).await?;
     let kept = match (work.shared.folder(), &number.account_id, &number.meta_id) {
         (Some(folder), Some(account), Some(id)) => key::change(folder, account, |key| {
