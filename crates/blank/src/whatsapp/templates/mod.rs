@@ -3,16 +3,16 @@
 mod bar;
 mod find_place;
 mod list;
+mod more;
 mod notices;
 pub mod panel;
 mod reading;
 mod rows;
 
 use blank_protocol::whatsapp::{Part, WhatsAppNews};
-use blank_ui::icons;
 use gpui::{AnyElement, App, Context, Entity, FocusHandle, Focusable, Render, Window, prelude::*};
 
-use crate::whatsapp::{Frame, Place, PlaceView, TemplateKey, TemplateStart};
+use crate::whatsapp::{Frame, Place, PlaceView, TemplateKey};
 
 use list::TemplateList;
 
@@ -48,19 +48,9 @@ impl TemplatesView {
 }
 
 impl PlaceView for TemplatesView {
-    fn buttons(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![
-            self.frame
-                .opens(
-                    "create-template",
-                    "Create template",
-                    Place::TemplateForm {
-                        start: TemplateStart::New,
-                    },
-                )
-                .icon(icons::PLUS)
-                .into_any_element(),
-        ]
+    fn buttons(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let list = self.list(window, cx);
+        list.update(cx, |list, cx| list.buttons(cx))
     }
 
     fn beside(&mut self, side: Option<&Place>, cx: &mut Context<Self>) {
