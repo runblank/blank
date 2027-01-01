@@ -26,6 +26,9 @@ use crate::{
     },
 };
 
+/// Where the list that the answers go to stands in the form.
+const SAVED_IN: &str = "answers_go_to";
+
 /// How long after the last change a draft is kept.
 const PAUSE: Duration = Duration::from_millis(700);
 /// How long after it could not be kept it is tried again.
@@ -63,8 +66,14 @@ pub enum Kept {
 }
 
 /// What stands in the place that a mistake is about.
-fn content(flow: &Flow, at: &str) -> String {
-    if at == "answers_go_to" || at.ends_with(".column") {
+fn content(flow: &Flow, refusal: &Refusal) -> String {
+    let at = refusal.at.as_deref().unwrap_or_default();
+    if refusal.warns && at == SAVED_IN {
+        // It is about a column that no question has.
+        let columns: Vec<_> = flow.questions().map(|part| &part.column).collect();
+        return format!("{:?} {columns:?}", flow.answers_go_to);
+    }
+    if at == SAVED_IN || at.ends_with(".column") {
         let column = part_at(flow, at).and_then(|part| part.column.as_ref());
         return format!("{:?} {column:?}", flow.answers_go_to);
     }
@@ -127,19 +136,24 @@ impl Draft {
     /// Takes what was found wrong in `flow`, when it is about a place in it.
     pub fn take_wrong(&mut self, flow: &Flow, found: Vec<Refusal>) {
         let found = found.into_iter().map(|refusal| {
-            let at = refusal.at.as_deref().unwrap_or_default();
-            let stood = content(flow, at);
+            let stood = content(flow, &refusal);
             (refusal, stood)
         });
         self.found_wrong = found.collect();
     }
 
+    /// Takes what the list of the owner insists on and no question in `flow` asks for.
+    fn take_not_asked_for(&mut self, flow: &Flow, why: Option<String>) {
+        self.found_wrong.retain(|(refusal, _)| !refusal.warns);
+        let why = why.map(|why| Refusal::at(SAVED_IN, why).warning());
+        let found = why.map(|refusal| (refusal.clone(), content(flow, &refusal)));
+        self.found_wrong.extend(found);
+    }
+
     /// What was found wrong and still stands in `flow` like that.
     pub fn found_wrong(&self, flow: &Flow) -> impl Iterator<Item = &Refusal> {
-        let found = self.found_wrong.iter().filter(move |(refusal, stood)| {
-            let at = refusal.at.as_deref().unwrap_or_default();
-            !refusal.warns && content(flow, at) == *stood
-        });
+        let found = self.found_wrong.iter();
+        let found = found.filter(move |(refusal, stood)| content(flow, refusal) == *stood);
         found.map(|(refusal, _)| refusal)
     }
 }
@@ -212,6 +226,8 @@ impl FlowForm {
         }
         self.draft.is_out = found.state != FlowState::Draft;
         self.draft.name = Some(found.flow.name.clone());
+        self.draft
+            .take_not_asked_for(&found.flow, found.not_asked_for);
         self.take_over(as_written(found.flow), cx);
     }
 

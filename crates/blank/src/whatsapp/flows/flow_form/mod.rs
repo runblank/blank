@@ -177,13 +177,15 @@ impl FlowForm {
     /// Looks at what is wrong: by the rules, and by what Meta said.
     fn check(&mut self) {
         let wrong = rules::check(&self.flow, self.draft.is_taken(&self.flow.name));
-        let (warned, mut wrong): (Vec<_>, Vec<_>) = wrong.into_iter().partition(|one| one.warns);
+        let (mut warned, mut wrong): (Vec<_>, Vec<_>) =
+            wrong.into_iter().partition(|one| one.warns);
         for found in self.draft.found_wrong(&self.flow) {
-            if !wrong
+            let list = if found.warns { &mut warned } else { &mut wrong };
+            if !list
                 .iter()
                 .any(|known| known.why == found.why && known.at == found.at)
             {
-                wrong.push(found.clone());
+                list.push(found.clone());
             }
         }
         // What a part is can't be changed, only which parts stand on the screen.

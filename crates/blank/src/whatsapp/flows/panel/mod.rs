@@ -187,6 +187,9 @@ impl Render for FlowPanel {
         if let Some(why) = &found.why {
             panel = panel.reason(why.clone(), cx);
         }
+        if let Some(why) = &found.not_asked_for {
+            panel = panel.notice(Notice::new(why.clone()));
+        }
         if let Some(why) = &self.refused {
             panel = panel.notice(Notice::new(why.clone()));
         }
