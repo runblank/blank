@@ -276,6 +276,18 @@ impl PlaceView for SendGroupLink {
             }
         }
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.sending.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.refused.clone()
+    }
+
+    fn has_words(&self) -> bool {
+        true
+    }
 }
 
 impl Render for SendGroupLink {

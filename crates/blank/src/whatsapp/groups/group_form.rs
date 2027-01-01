@@ -11,8 +11,8 @@ use blank_whatsapp::{
     stops,
 };
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window,
-    div, prelude::*,
+    AnyElement, App, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Subscription,
+    Task, Window, div, prelude::*,
 };
 
 use super::group_fields::{GroupFields, NAME, PHOTO, group_phone, no_number};
@@ -328,6 +328,18 @@ impl PlaceView for GroupForm {
             None => "Make group",
         };
         self.save_button(words, false, cx)
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.progress.is_saving().then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.progress.why()
+    }
+
+    fn has_words(&self) -> bool {
+        true
     }
 }
 

@@ -9,7 +9,7 @@ use blank_ui::whatsapp::{Page, Phone};
 use blank_whatsapp::{Product, Refusal, SetCatalog, rules::selling::check_columns};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Render,
-    Subscription, Task, Window, div, prelude::*, px,
+    SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -309,6 +309,18 @@ impl PlaceView for CatalogSetup {
     fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
         let fields = self.fields.as_ref();
         fields.is_some_and(|(fields, _)| fields.close(cx))
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.progress.is_saving().then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.progress.why()
+    }
+
+    fn has_words(&self) -> bool {
+        true
     }
 }
 

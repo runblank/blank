@@ -276,6 +276,18 @@ impl PlaceView for TemplateGroupForm {
             self.read(cx);
         }
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.progress.is_saving().then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.progress.why()
+    }
+
+    fn has_words(&self) -> bool {
+        true
+    }
 }
 
 impl Render for TemplateGroupForm {

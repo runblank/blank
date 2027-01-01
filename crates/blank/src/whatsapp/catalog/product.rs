@@ -262,6 +262,14 @@ impl PlaceView for ProductPanel {
             self.read_from(cx);
         }
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.asking.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.refused.clone()
+    }
 }
 
 impl Render for ProductPanel {

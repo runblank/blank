@@ -263,6 +263,14 @@ impl PlaceView for TemplateGroup {
         }
         std::mem::take(&mut self.asks)
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.deleting.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.refused.clone()
+    }
 }
 
 impl Render for TemplateGroup {

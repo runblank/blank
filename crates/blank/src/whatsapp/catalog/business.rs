@@ -5,8 +5,8 @@ use blank_theme::ActiveTheme;
 use blank_ui::{PickListEvent, TextStyles, whatsapp::Page};
 use blank_whatsapp::{Refusal, SetBusinessDetails, rules::selling::check_details};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, IntoElement, Render, Stateful, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, FocusHandle, IntoElement, Render, SharedString, Stateful,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::business_fields::{BusinessFields, KIND};
@@ -132,6 +132,18 @@ impl PlaceView for BusinessDetails {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let off = self.fields.is_none();
         self.save_button("Save", off, cx)
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.progress.is_saving().then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        self.progress.why()
+    }
+
+    fn has_words(&self) -> bool {
+        true
     }
 }
 

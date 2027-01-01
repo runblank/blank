@@ -10,8 +10,8 @@ use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use blank_whatsapp::{DeleteGroup, Function, SendGroupLink};
 use gpui::{
-    ClipboardItem, Context, Entity, IntoElement, Render, SharedString, Subscription, Task, Window,
-    div, prelude::*, px,
+    App, ClipboardItem, Context, Entity, IntoElement, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
 use super::over_since;
@@ -213,6 +213,14 @@ impl PlaceView for GroupInfo {
     fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
         self.asks = None;
         self.question.update(cx, |question, cx| question.close(cx))
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.doing.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        Some(self.refused.as_ref()?.1.clone())
     }
 }
 
