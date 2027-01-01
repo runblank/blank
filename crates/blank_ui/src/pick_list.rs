@@ -90,6 +90,7 @@ pub struct PickList {
     placeholder: SharedString,
     none_label: Option<SharedString>,
     disabled: bool,
+    bad: bool,
     loading: bool,
     searchable: bool,
     /// Whether the search line narrows the choices here, without help from the caller.
@@ -167,6 +168,7 @@ impl PickList {
             placeholder: "Choose".into(),
             none_label: Some("None".into()),
             disabled: false,
+            bad: false,
             loading: false,
             searchable: false,
             filters: false,
@@ -300,6 +302,14 @@ impl PickList {
             self.open = false;
         }
         cx.notify();
+    }
+
+    /// Draws the border red, for a choice that is missing or wrong.
+    pub fn set_bad(&mut self, bad: bool, cx: &mut Context<Self>) {
+        if self.bad != bad {
+            self.bad = bad;
+            cx.notify();
+        }
     }
 
     /// Says that choices are still being read.
@@ -898,7 +908,11 @@ impl Render for PickList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let active = !self.disabled && (self.open || self.focus_handle.is_focused(window));
-        let border = if active { colors.focus } else { colors.edge };
+        let (border, halo) = match (self.bad, active) {
+            (true, _) => (colors.bad, colors.bad_fill),
+            (false, true) => (colors.focus, colors.halo),
+            (false, false) => (colors.edge, colors.halo),
+        };
 
         let chosen_label: Option<SharedString> = self.selected.as_ref().map(|key| {
             self.choices
@@ -966,7 +980,7 @@ impl Render for PickList {
             );
         if active {
             field = field.shadow(vec![
-                BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
+                BoxShadow::new(px(0.0), px(0.0), halo).spread_radius(px(3.0)),
             ]);
         }
 
