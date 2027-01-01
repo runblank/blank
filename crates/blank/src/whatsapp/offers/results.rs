@@ -1,4 +1,5 @@
-//! How one template did: what became of its messages on each day, and why some did not arrive.
+//! How one template did: what became of its messages on each day, how it compares, and why some
+//! did not arrive.
 
 use std::rc::Rc;
 
@@ -15,10 +16,11 @@ use blank_ui::{
 };
 use blank_whatsapp::{Money, Template};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, Render, Stateful, Subscription,
-    Task, Window, div, prelude::*, px, svg,
+    AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, Render, SharedString, Stateful,
+    Subscription, Task, Window, div, prelude::*, px, svg,
 };
 
+use super::compared::compared;
 use crate::whatsapp::{
     Frame, PlaceView, TemplateKey,
     chats::Files,
@@ -35,7 +37,7 @@ use crate::whatsapp::{
     templates::rows::percent,
 };
 
-/// The times that can be looked at, in days, and the first one.
+/// The times that can be looked at, in days, and the one that is compared with others.
 const TIMES: [(u32, &str); 3] = [
     (7, "Last 7 days"),
     (MONTH, "Last 30 days"),
@@ -87,11 +89,12 @@ pub struct TemplateResults {
     pictures: Pictures,
     /// The choice of the time.
     time: Entity<Segmented>,
-    /// What became of its messages in that time.
+    /// What became of its messages in that time, and in the month that is compared.
     results: Option<Results>,
+    month: Option<Results>,
     /// The figure that is shown day by day.
     shown: Figure,
-    reading: [Option<Task<()>>; 3],
+    reading: [Option<Task<()>>; 4],
     _heard: [Subscription; 2],
 }
 
@@ -115,6 +118,7 @@ impl TemplateResults {
             pictures: Rc::new(move |file, cx| Files::picture(&files, file, cx)),
             time,
             results: None,
+            month: None,
             shown: Figure::Delivered,
             reading: Default::default(),
             _heard: [fetched, picked],
@@ -141,7 +145,8 @@ impl TemplateResults {
             cx.notify();
         };
         let found = ask::<call::WhatsAppTemplate, _>(&self.frame, self.template_of(), cx, take);
-        [self.reading[0], self.reading[1]] = [name, found];
+        let month = self.ask_results(MONTH, cx, |this, results| this.month = Some(results));
+        [self.reading[0], self.reading[1], self.reading[2]] = [name, found, month];
         self.read_results(cx);
     }
 
@@ -152,13 +157,21 @@ impl TemplateResults {
             .chosen()
             .and_then(|days| days.parse().ok());
         let days = days.unwrap_or(MONTH);
+        self.reading[3] = self.ask_results(days, cx, |this, results| this.results = Some(results));
+    }
+
+    fn ask_results(
+        &self,
+        days: u32,
+        cx: &mut Context<Self>,
+        take: fn(&mut Self, Results),
+    ) -> Option<Task<()>> {
         let template = self.template_of();
         let asked = TemplateResultsOf { template, days };
-        let take = |this: &mut Self, results: Results, cx: &mut Context<Self>| {
-            this.results = Some(results);
+        ask::<call::WhatsAppTemplateResults, _>(&self.frame, asked, cx, move |this, came, cx| {
+            take(this, came);
             cx.notify();
-        };
-        self.reading[2] = ask::<call::WhatsAppTemplateResults, _>(&self.frame, asked, cx, take);
+        })
     }
 }
 
@@ -340,7 +353,16 @@ impl Render for TemplateResults {
         let by_day = form_section(true, cx)
             .child(self.figures(results, template, cx))
             .child(self.by_day(results));
-        let why = form_section(false, cx).child(self.not_delivered(&results.not_delivered, cx));
+        let month = self.month.as_ref().map(|month| {
+            let sum = |figure: Figure| figure.sum(&month.days);
+            let figures = [Figure::Delivered, Figure::Read, Figure::Taps].map(sum);
+            let others = month.compared.as_ref();
+            let taps: SharedString = tap_words(template).into();
+            compared(figures, taps, others, cx)
+        });
+        let why = form_section(false, cx)
+            .child(div().col_span(2).min_w_0().children(month))
+            .child(self.not_delivered(&results.not_delivered, cx));
         let business = self.business.clone();
         let phone = template_phone(
             "results-phone",

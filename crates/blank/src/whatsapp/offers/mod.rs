@@ -2,6 +2,7 @@
 
 pub mod agreement;
 pub mod changed;
+mod compared;
 pub mod estimates;
 pub mod example;
 pub mod highest_price;
