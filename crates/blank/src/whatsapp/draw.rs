@@ -3,13 +3,13 @@
 use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
-use blank_ui::{TextStyles, icons, sizes};
+use blank_ui::{BackLink, TextStyles, icons, sizes};
 use gpui::{App, Context, Div, IntoElement, Render, RenderOnce, Window, div, prelude::*, px, svg};
 
 use super::frame::AnyPlace;
 use super::logo::logo;
 use super::view::Opened;
-use super::{Kind, Tab, WhatsAppView};
+use super::{Kind, Place, Tab, WhatsAppView};
 
 /// The height of the title row, and of the top of a page.
 const TOP_HEIGHT: f32 = 56.0;
@@ -34,7 +34,7 @@ impl RenderOnce for PlaceButtons {
 }
 
 /// The arrow that leads back, as a quiet square of 28.
-fn back_arrow(cx: &mut Context<WhatsAppView>) -> impl IntoElement {
+pub(super) fn back_arrow(cx: &mut Context<WhatsAppView>) -> impl IntoElement {
     let colors = cx.theme().colors;
     div()
         .id("whatsapp-back")
@@ -155,6 +155,32 @@ impl WhatsAppView {
                 gap: 8.0,
             })
     }
+
+    /// The top of the pages that connect a number: a name, and over it the way back to
+    /// Settings when they were opened there.
+    fn connect_top(&self, open: &Opened, cx: &mut Context<Self>) -> Div {
+        let from_settings = self.marks_settings();
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .px(px(26.0))
+            .pt(px(if from_settings { 18.0 } else { 16.0 }))
+            .when(from_settings, |this| {
+                this.child(
+                    div().flex().mb(px(6.0)).child(
+                        BackLink::new("whatsapp-back", "Settings")
+                            .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+                    ),
+                )
+            })
+            .child(
+                div()
+                    .text_title()
+                    .text_color(cx.theme().colors.ink)
+                    .child(open.title(cx)),
+            )
+    }
 }
 
 impl Render for WhatsAppView {
@@ -170,8 +196,9 @@ impl Render for WhatsAppView {
         let Some(open) = self.in_window() else {
             return root;
         };
-        let top = match open.place.kind() {
-            Kind::Page => self.page_row(open, cx),
+        let top = match (&open.place, open.place.kind()) {
+            (Place::Connect { .. } | Place::MoveNumber { .. }, _) => self.connect_top(open, cx),
+            (_, Kind::Page) => self.page_row(open, cx),
             _ => self.title_row(open, cx),
         };
         root.child(top).child(

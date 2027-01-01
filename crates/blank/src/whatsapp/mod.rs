@@ -4,6 +4,7 @@ pub mod chats;
 mod draw;
 mod empty;
 mod frame;
+mod in_settings;
 mod logo;
 mod open;
 pub mod parts;
@@ -11,8 +12,9 @@ mod place;
 mod view;
 
 pub use frame::{Frame, PlaceView};
+pub use in_settings::SettingsPane;
 pub use logo::logo;
 pub use place::{
     CampaignStart, InsightsPart, Kind, LinksPart, Place, Say, Show, Tab, TemplateKey, TemplateStart,
 };
-pub use view::WhatsAppView;
+pub use view::{ShownIn, WhatsAppEvent, WhatsAppView};

@@ -5,11 +5,29 @@ use std::collections::HashMap;
 use std::mem::discriminant;
 use std::rc::Rc;
 
-use gpui::{App, Context, Entity, FocusHandle, SharedString};
+use gpui::{App, Context, Entity, EventEmitter, FocusHandle, SharedString};
 
 use super::frame::AnyPlace;
 use super::{Frame, Kind, Place, Tab, open::view_of};
 use crate::store::Store;
+
+/// What WhatsApp asks of the window around it.
+#[derive(Clone, PartialEq, Eq)]
+pub enum WhatsAppEvent {
+    /// Another place is to be shown, as [`WhatsAppView::shown_in`] says.
+    Opened,
+}
+
+/// Where the window shows the place that is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShownIn {
+    /// In the WhatsApp view.
+    Window,
+    /// In the WhatsApp part of Settings.
+    Settings,
+    /// In the WhatsApp view, over Settings, where the way back leads.
+    OverSettings,
+}
 
 /// A place that is open.
 pub(super) struct Opened {
@@ -31,10 +49,12 @@ pub struct WhatsAppView {
     pub(super) tab: Option<Opened>,
     /// The other tabs opened before. They keep what was looked for and how far it was read.
     resting: HashMap<Tab, Opened>,
-    /// The pages over the tab, the one on top last.
+    /// The pages over the tab and those in Settings, the one on top last.
     trail: Vec<Opened>,
     pub(super) focus_handle: FocusHandle,
 }
+
+impl EventEmitter<WhatsAppEvent> for WhatsAppView {}
 
 impl WhatsAppView {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -71,6 +91,17 @@ impl WhatsAppView {
         }
     }
 
+    /// Shows WhatsApp as it was left, on its chats the first time.
+    pub fn show(&mut self, cx: &mut Context<Self>) {
+        self.leave_settings(cx);
+        if self.tab.is_none() && self.trail.is_empty() {
+            self.open(Tab::Chats.place(), cx);
+            return;
+        }
+        cx.emit(WhatsAppEvent::Opened);
+        cx.notify();
+    }
+
     /// Opens a place as its kind asks for.
     pub fn open(&mut self, place: Place, cx: &mut Context<Self>) {
         match place.kind() {
@@ -78,8 +109,12 @@ impl WhatsAppView {
                 self.trail.clear();
                 self.show_tab(tab, place, cx);
             }
-            _ => self.lay_over(place, cx),
+            Kind::Page | Kind::Settings => {
+                self.lay_over(place, cx);
+            }
+            Kind::Side | Kind::Dialog => {}
         }
+        cx.emit(WhatsAppEvent::Opened);
         cx.notify();
     }
 
@@ -113,8 +148,15 @@ impl WhatsAppView {
 }
 
 impl WhatsAppView {
-    /// Lays a page over what shows.
+    /// Lays a page over what shows. A page of Settings lies over the list of numbers, where
+    /// its way back leads.
     fn lay_over(&mut self, place: Place, cx: &mut Context<Self>) {
+        if place == Place::Numbers {
+            self.leave_settings(cx);
+        } else if place.kind() == Kind::Settings && !self.has_settings() {
+            let numbers = self.opened(Place::Numbers, cx);
+            self.trail.push(numbers);
+        }
         if self.trail.last().is_none_or(|top| top.place != place) {
             let page = self.opened(place, cx);
             self.trail.push(page);
@@ -127,11 +169,63 @@ impl WhatsAppView {
         if self.trail.is_empty() && self.tab.is_none() {
             self.open(Tab::Chats.place(), cx);
         }
+        cx.emit(WhatsAppEvent::Opened);
         cx.notify();
     }
+}
 
-    /// What the WhatsApp view draws.
+impl WhatsAppView {
+    /// Takes away the pages in Settings and those over them, when Settings closes.
+    pub fn leave_settings(&mut self, cx: &mut Context<Self>) {
+        if let Some(first) = self.trail.iter().position(Opened::is_settings) {
+            self.trail.truncate(first);
+            cx.notify();
+        }
+    }
+
+    fn has_settings(&self) -> bool {
+        self.trail.iter().any(Opened::is_settings)
+    }
+
+    /// Where the window shows what is open.
+    pub fn shown_in(&self) -> ShownIn {
+        match self.trail.last() {
+            Some(top) if top.is_settings() => ShownIn::Settings,
+            Some(_) if self.has_settings() => ShownIn::OverSettings,
+            _ => ShownIn::Window,
+        }
+    }
+
+    /// Whether the top bar marks Settings and not WhatsApp for what is open.
+    pub fn marks_settings(&self) -> bool {
+        self.trail.last().is_some_and(|top| match top.place {
+            Place::Connect { .. } => self.has_settings(),
+            _ => top.place.is_about_settings(),
+        })
+    }
+
+    /// What the WhatsApp view draws: the page on top, or what lies under Settings.
     pub(super) fn in_window(&self) -> Option<&Opened> {
-        self.trail.last().or(self.tab.as_ref())
+        let shown = match self.shown_in() {
+            ShownIn::Settings => self
+                .trail
+                .iter()
+                .take_while(|open| !open.is_settings())
+                .last(),
+            _ => self.trail.last(),
+        };
+        shown.or(self.tab.as_ref())
+    }
+
+    /// What the WhatsApp part of Settings draws, and whether it lies over the numbers.
+    pub(super) fn in_settings(&self) -> Option<(&Opened, bool)> {
+        let open = self.trail.iter().rev().find(|open| open.is_settings())?;
+        Some((open, open.place != Place::Numbers))
+    }
+}
+
+impl Opened {
+    fn is_settings(&self) -> bool {
+        self.place.kind() == Kind::Settings
     }
 }
