@@ -14,6 +14,7 @@ pub mod groups;
 pub mod links;
 pub mod message;
 pub mod numbers;
+pub mod offers;
 pub mod place;
 pub mod selling;
 pub mod template;
