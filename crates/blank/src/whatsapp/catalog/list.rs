@@ -15,7 +15,7 @@ use super::{
     rows::{cells, columns},
 };
 use crate::whatsapp::{
-    Frame,
+    Frame, Place,
     chats::Files,
     parts::{
         FilterRow, FindEvent, FindField, Pages, PagesEvent, Table, TableEvent, ask, list_asked,
@@ -23,8 +23,8 @@ use crate::whatsapp::{
     },
 };
 
-/// How wide the search field is.
-const FIND_WIDTH: f32 = 252.0;
+/// How wide the search field is, alone and with a side panel beside the list.
+const FIND_WIDTH: (f32, f32) = (252.0, 204.0);
 
 /// The products with their search field, filters and pages.
 pub(super) struct ProductList {
@@ -37,12 +37,16 @@ pub(super) struct ProductList {
     /// The page shown. Missing until it was read.
     read: Option<Listed<ProductLine>>,
     reading: Option<Task<()>>,
+    /// The code of the product whose panel stands beside the list.
+    beside: Option<String>,
+    /// The first (`true`) or the last row of the page that is read next is to be opened.
+    toward: Option<bool>,
     _heard: Vec<Subscription>,
 }
 
 impl ProductList {
     pub(super) fn new(frame: Frame, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let find = cx.new(|cx| FindField::new("Search products", window, cx).width(FIND_WIDTH));
+        let find = cx.new(|cx| FindField::new("Search products", window, cx).width(FIND_WIDTH.0));
         let filters = cx.new(|cx| FilterRow::new(Vec::new(), cx).wraps());
         let pages = cx.new(|cx| Pages::new(window, cx));
         let files = product_files(&frame, SMALL, SMALL, cx);
@@ -64,11 +68,7 @@ impl ProductList {
             cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| {
                 this.read_page(true, cx);
             }),
-            cx.subscribe(&table, |this, _, event, cx| {
-                if matches!(event, TableEvent::Ordered(_)) {
-                    this.search(cx);
-                }
-            }),
+            cx.subscribe(&table, |this, _, event, cx| this.table_said(event, cx)),
             cx.observe(&files, |this, _, cx| {
                 this.table.update(cx, |_, cx| cx.notify())
             }),
@@ -82,6 +82,8 @@ impl ProductList {
             files,
             read: None,
             reading: None,
+            beside: None,
+            toward: None,
             _heard: heard,
         };
         this.read_page(true, cx);
@@ -95,8 +97,35 @@ impl ProductList {
         }
     }
 
+    fn table_said(&mut self, event: &TableEvent, cx: &mut Context<Self>) {
+        match event {
+            TableEvent::Ordered(_) => self.search(cx),
+            TableEvent::Picked(at) => self.open_row(*at, cx),
+            TableEvent::Unmarked => self.frame.close_side(cx),
+            TableEvent::PastEnd(forward) => {
+                // The pages tell when they turn, and the page is read then.
+                self.toward = Some(*forward);
+                let before = self.pages.read(cx).offset();
+                let pages = &self.pages;
+                pages.update(cx, |pages, cx| pages.turn(*forward, cx));
+                if self.pages.read(cx).offset() == before {
+                    self.toward = None;
+                }
+            }
+            TableEvent::Ticked(_) | TableEvent::AllTicked => {}
+        }
+    }
+
+    fn open_row(&self, at: usize, cx: &mut Context<Self>) {
+        if let Some(row) = self.read.as_ref().and_then(|read| read.rows.get(at)) {
+            let code = row.code.clone();
+            self.frame.open(Place::Product { code }, cx);
+        }
+    }
+
     /// Reads the first page for other words, filters or another order.
     fn search(&mut self, cx: &mut Context<Self>) {
+        self.toward = None;
         self.pages.update(cx, |pages, cx| pages.restart(cx));
         self.read_page(true, cx);
         cx.notify();
@@ -120,8 +149,33 @@ impl ProductList {
             return self.read_page(true, cx);
         }
         self.read = Some(read);
+        let marked = self.marked();
         self.table.update(cx, |table, cx| {
-            table.set_rows(rows, None, from_top, cx);
+            table.set_rows(rows, marked, from_top, cx);
+        });
+        if let Some(forward) = self.toward.take() {
+            let row = if forward { 0 } else { rows.saturating_sub(1) };
+            self.open_row(row, cx);
+        }
+        cx.notify();
+    }
+
+    /// The row whose panel stands beside the list.
+    fn marked(&self) -> Option<usize> {
+        let (code, read) = (self.beside.as_ref()?, self.read.as_ref()?);
+        read.rows.iter().position(|row| row.code == *code)
+    }
+
+    /// Takes which product stands beside the list now: marks its row and makes room.
+    pub(super) fn set_beside(&mut self, code: Option<String>, cx: &mut Context<Self>) {
+        let narrow = code.is_some();
+        self.beside = code;
+        let width = if narrow { FIND_WIDTH.1 } else { FIND_WIDTH.0 };
+        self.find.update(cx, |find, cx| find.set_width(width, cx));
+        let marked = self.marked();
+        self.table.update(cx, |table, cx| {
+            table.set_columns(columns(narrow), cx);
+            table.mark(marked, cx);
         });
         cx.notify();
     }
@@ -131,7 +185,7 @@ impl ProductList {
             return Vec::new();
         };
         let searched = self.find.read(cx).words(cx);
-        cells(row, false, searched, &self.files, cx)
+        cells(row, self.beside.is_some(), searched, &self.files, cx)
     }
 }
 

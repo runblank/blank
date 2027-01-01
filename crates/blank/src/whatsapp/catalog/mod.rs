@@ -22,19 +22,29 @@ pub struct CatalogView {
     frame: Frame,
     /// Made when the tab is drawn first, because they belong to a window.
     list: Option<Entity<ProductList>>,
+    /// The code of the product whose panel is open.
+    beside: Option<String>,
 }
 
 impl CatalogView {
     pub fn new(frame: Frame, _cx: &mut Context<Self>) -> Self {
-        Self { frame, list: None }
+        Self {
+            frame,
+            list: None,
+            beside: None,
+        }
     }
 
     fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<ProductList> {
         if let Some(list) = &self.list {
             return list.clone();
         }
-        let frame = self.frame.clone();
-        let list = cx.new(|cx| ProductList::new(frame, window, cx));
+        let (frame, beside) = (self.frame.clone(), self.beside.clone());
+        let list = cx.new(|cx| {
+            let mut list = ProductList::new(frame, window, cx);
+            list.set_beside(beside, cx);
+            list
+        });
         // The keys go through the rows from the start.
         window.focus(&list.focus_handle(cx), cx);
         self.list = Some(list.clone());
@@ -50,6 +60,17 @@ impl PlaceView for CatalogView {
                 .plain()
                 .into_any_element(),
         ]
+    }
+
+    fn beside(&mut self, side: Option<&Place>, cx: &mut Context<Self>) {
+        self.beside = match side {
+            Some(Place::Product { code }) => Some(code.clone()),
+            _ => None,
+        };
+        if let Some(list) = &self.list {
+            let beside = self.beside.clone();
+            list.update(cx, |list, cx| list.set_beside(beside, cx));
+        }
     }
 
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
