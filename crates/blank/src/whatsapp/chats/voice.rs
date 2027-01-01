@@ -85,7 +85,7 @@ impl RenderOnce for Voice {
             .gap(px(10.0))
             .w(px(268.0))
             .mt(px(7.0))
-            .mb(px(4.0))
+            .mb(px(2.0))
             .child(
                 div()
                     .id("play")

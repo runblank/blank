@@ -47,7 +47,7 @@ pub fn call_bubble(
     Bubble::new(call.id.clone(), is_ours(call.kind), time)
         .child(what_it_was(call, can_call, pressed, cx))
         .children(sound)
-        .children(words.map(|words| words.mt(px(6.0)).mb(px(3.0))))
+        .children(words.map(|words| words.mt(px(4.0)).mb(px(1.0))))
 }
 
 fn press(

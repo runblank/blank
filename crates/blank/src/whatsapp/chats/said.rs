@@ -134,7 +134,8 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
                 let words = div().mt(px(4.0)).max_w_full().child(words.clone());
                 let words = shows.then(|| words.into_any_element());
                 let words = words.into_iter().collect();
-                pieces.push(what_was_said(words, press, cx).into_any_element());
+                let words = what_was_said(words, press, cx).mt(px(2.0));
+                pieces.push(words.into_any_element());
             }
         }
         Content::Location(spot) => {
