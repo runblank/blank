@@ -50,7 +50,8 @@ struct SectionGeometryState {
     bar: Option<Bounds<Pixels>>,
     row: Option<Bounds<Pixels>>,
     marks: HashMap<ElementId, Bounds<Pixels>>,
-    whatsapp: Option<Bounds<Pixels>>,
+    /// The cell of WhatsApp, and whether a count ends it.
+    whatsapp: Option<(Bounds<Pixels>, bool)>,
     email: Option<Bounds<Pixels>>,
     settings: Option<Bounds<Pixels>>,
 }
@@ -68,8 +69,8 @@ impl SectionGeometry {
         self.inner.borrow_mut().marks.insert(key, bounds);
     }
 
-    fn set_whatsapp(&self, bounds: Bounds<Pixels>) {
-        self.inner.borrow_mut().whatsapp = Some(bounds);
+    fn set_whatsapp(&self, bounds: Bounds<Pixels>, counted: bool) {
+        self.inner.borrow_mut().whatsapp = Some((bounds, counted));
     }
 
     fn set_email(&self, bounds: Bounds<Pixels>) {
@@ -180,10 +181,13 @@ fn line_metrics(target: &LineTarget, geometry: &SectionGeometryState) -> Option<
             Some((f32::from(mark.left()), f32::from(mark.size.width)))
         }
         LineTarget::WhatsApp => {
-            let whatsapp = geometry.whatsapp?;
+            // The line stands out by two points on both sides. A count ends with its cell,
+            // and an icon six points before it.
+            let (cell, counted) = geometry.whatsapp?;
+            let shorter = if counted { 2.0 } else { 8.0 };
             Some((
-                f32::from(whatsapp.left()) + 4.0,
-                (f32::from(whatsapp.size.width) - 8.0).max(0.0),
+                f32::from(cell.left()) + 4.0,
+                (f32::from(cell.size.width) - shorter).max(0.0),
             ))
         }
         LineTarget::Email => {
@@ -1022,7 +1026,7 @@ impl RenderOnce for TopBar {
                     })
                     .child(
                         canvas(
-                            move |bounds, _, _| whatsapp_geometry.set_whatsapp(bounds),
+                            move |bounds, _, _| whatsapp_geometry.set_whatsapp(bounds, waiting > 0),
                             |_, _, _, _| {},
                         )
                         .absolute()
