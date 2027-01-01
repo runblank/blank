@@ -102,6 +102,7 @@ pub(crate) struct WhatsApp {
     typing: send::Typing,
     calls: calls::Calls,
     payments: payments::look::Looking,
+    payment_accounts: payments::accounts::Accounts,
     pub(crate) catalog: catalog::keeping::Keeping,
 }
 
@@ -137,6 +138,7 @@ impl WhatsApp {
             typing: send::Typing::default(),
             calls: calls::Calls::default(),
             payments: payments::look::Looking::default(),
+            payment_accounts: payments::accounts::Accounts::default(),
             catalog: catalog::keeping::Keeping::default(),
         }
     }
@@ -366,7 +368,9 @@ pub(crate) async fn answer(
             reply::<call::WhatsAppPayments, _>(params, |asked| selling::payments(db, asked)).await
         }
         call::WhatsAppPaymentAccounts::NAME => {
-            reply::<call::WhatsAppPaymentAccounts, _>(params, |_| selling::accounts(db)).await
+            payments::accounts::opened(shared);
+            reply::<call::WhatsAppPaymentAccounts, _>(params, |_| selling::accounts(shared, db))
+                .await
         }
         call::WhatsAppBusinessDetails::NAME => {
             reply::<call::WhatsAppBusinessDetails, _>(params, |_| selling::details(db)).await

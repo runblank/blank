@@ -48,8 +48,9 @@ pub(super) async fn pay_to(
     named: Option<&str>,
     total: &Money,
 ) -> Result<(String, Option<Refusal>), Vec<Refusal>> {
-    let all = work.db.whatsapp_payment_accounts().await.map_err(broke)?;
-    let all: Vec<WhatsAppPaymentAccount> = all.into_iter().map(|(account, _)| account).collect();
+    let all = work.db.whatsapp_payment_accounts(WhatsAppBy::Person).await;
+    let all = all.map_err(broke)?.into_iter();
+    let all: Vec<WhatsAppPaymentAccount> = all.map(|(account, _)| account).collect();
     let works = |account: &&WhatsAppPaymentAccount| account.state == "active";
     let found = match named {
         Some(named) => all.iter().find(|one| one.name == named),

@@ -17,7 +17,10 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{failed, file_at, filled, find, list_called, listed, whole};
-use crate::whatsapp::payments::{RefundStands, Refunds};
+use crate::{
+    shared::Shared,
+    whatsapp::payments::{RefundStands, Refunds},
+};
 
 /// A part of the products of the catalog.
 pub(in crate::whatsapp) async fn products(
@@ -132,7 +135,10 @@ pub(super) async fn payments_of(
     if payments.is_empty() {
         return Ok(Vec::new());
     }
-    let accounts = db.whatsapp_payment_accounts().await.map_err(failed)?;
+    let accounts = db
+        .whatsapp_payment_accounts(WhatsAppBy::Person)
+        .await
+        .map_err(failed)?;
     let by_upi = |through: &Option<String>| {
         let mut accounts = accounts.iter().map(|(account, _)| account);
         accounts.any(|account| account.through == BY_UPI && Some(&account.name) == through.as_ref())
@@ -184,8 +190,14 @@ fn state(state: &str) -> PaymentState {
 }
 
 /// The ways the business takes payments.
-pub(in crate::whatsapp) async fn accounts(db: &Database) -> Result<PaymentAccounts, Failure> {
-    let accounts = db.whatsapp_payment_accounts().await.map_err(failed)?;
+pub(in crate::whatsapp) async fn accounts(
+    shared: &Shared,
+    db: &Database,
+) -> Result<PaymentAccounts, Failure> {
+    let accounts = db
+        .whatsapp_payment_accounts(WhatsAppBy::Person)
+        .await
+        .map_err(failed)?;
     let accounts: Vec<PaymentAccount> = accounts
         .into_iter()
         .map(|(account, waiting)| PaymentAccount {
@@ -199,10 +211,10 @@ pub(in crate::whatsapp) async fn accounts(db: &Database) -> Result<PaymentAccoun
             waiting: whole(waiting),
         })
         .collect();
+    let (terms_accepted, terms_at) = shared.whatsapp.payment_accounts.terms_accepted();
     Ok(PaymentAccounts {
-        // Meta makes no account before its terms are accepted.
-        terms_accepted: !accounts.is_empty(),
-        terms_at: None,
+        terms_accepted,
+        terms_at,
         accounts,
     })
 }

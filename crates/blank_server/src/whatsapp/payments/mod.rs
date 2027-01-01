@@ -9,6 +9,7 @@ use blank_protocol::whatsapp::Part;
 use super::news;
 use crate::shared::Shared;
 
+pub(super) mod accounts;
 mod goes_on;
 pub(crate) mod look;
 mod refund;

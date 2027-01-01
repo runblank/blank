@@ -154,11 +154,12 @@ impl Database {
     /// through it.
     pub fn whatsapp_payment_accounts(
         &self,
+        by: WhatsAppBy,
     ) -> impl Future<Output = anyhow::Result<Vec<(WhatsAppPaymentAccount, i64)>>> + Send + 'static
     {
         let db = self.clone();
         self.run(async move {
-            read(&db, WhatsAppBy::Person, async |conn| {
+            read(&db, by, async |conn| {
                 let sql = format!(
                     "SELECT {} FROM whatsapp.payment_accounts t ORDER BY t.name",
                     select("t", WhatsAppPaymentAccount::COLUMNS)
