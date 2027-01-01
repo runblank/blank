@@ -9,6 +9,7 @@ pub mod chosen;
 pub mod columns;
 mod keep;
 mod meta_chooses;
+pub mod meta_reads;
 mod moment;
 pub mod people_words;
 mod reach;
@@ -223,6 +224,9 @@ impl PlaceView for CampaignForm {
         let counts = [Part::Chats, Part::Campaigns, Part::Templates];
         if news.parts.iter().any(|part| counts.contains(part)) {
             self.read_reach_again(cx);
+        }
+        if news.parts.contains(&Part::Offers) {
+            self.read_offers_again(cx);
         }
         if news.parts.contains(&Part::Number) {
             self.read_business(cx);
