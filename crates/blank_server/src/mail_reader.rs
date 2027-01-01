@@ -289,9 +289,9 @@ async fn build_prompt(db: &Database, work: &ReadingWork) -> anyhow::Result<Optio
     let waiting = match db.waiting_mail_suggestion(work.fingerprints.clone()).await {
         Ok(Some(suggestion)) => {
             let card = serde_json::from_str::<Value>(&suggestion.card)
-                .unwrap_or_else(|_| Value::String(suggestion.card));
+                .unwrap_or(Value::String(suggestion.card));
             let changes = serde_json::from_str::<Value>(&suggestion.changes)
-                .unwrap_or_else(|_| Value::String(suggestion.changes));
+                .unwrap_or(Value::String(suggestion.changes));
             json!({"card": card, "changes": changes})
         }
         _ => Value::Null,
