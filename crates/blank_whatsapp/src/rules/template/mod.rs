@@ -1,6 +1,7 @@
 //! What Meta allows in a template. Read from Meta's own pages on December 31, 2026 and January 1,
 //! 2027; a few rules come from the refusals that large providers report.
 
+mod buttons;
 mod tidy;
 mod variables;
 
@@ -15,6 +16,8 @@ use crate::{
         },
     },
 };
+
+pub use buttons::most_button_text;
 
 pub const LONGEST_NAME: usize = 512;
 pub const LONGEST_HEADER: usize = 60;
