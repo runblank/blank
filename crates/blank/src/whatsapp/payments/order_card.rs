@@ -4,6 +4,7 @@ use blank_theme::ActiveTheme;
 use blank_whatsapp::Payment;
 use gpui::{AnyElement, App, Div, div, prelude::*, px};
 
+use super::order::{refund_mark, refund_words};
 use crate::whatsapp::{
     chats::{Around, box_with, products},
     parts::{StateMark, StateTone},
@@ -18,11 +19,17 @@ pub fn order_card(payment: &Payment, around: &Around, cx: &App) -> AnyElement {
     let picture = first.and_then(|first| around.product_picture(first));
     let title = format!("Order {}", payment.order).into();
     let line = format!("{}, {}", products(payment.items.len()), payment.total).into();
-    let state = around.order.as_ref().map(|now| {
+    let now = around.order.as_ref();
+    let state = now.map(|now| {
         let step = now.step.filter(|_| now.was_paid());
         let step = step.map(|step| (StateTone::Still, step.name()));
         let marks = [now.mark()].into_iter().chain(step);
         state_line(marks, now.since(payment.pay_before), cx)
+    });
+    let refund = now.and_then(|now| now.refund.as_ref());
+    let refund = refund.map(|refund| {
+        let words = Some(refund_words(refund));
+        state_line([refund_mark(refund)], words, cx)
     });
     div()
         .min_w(px(WIDTH))
@@ -32,6 +39,7 @@ pub fn order_card(payment: &Payment, around: &Around, cx: &App) -> AnyElement {
         .border_color(cx.theme().colors.edge)
         .child(box_with(picture, title, line, around, cx))
         .children(state)
+        .children(refund)
         .into_any_element()
 }
 

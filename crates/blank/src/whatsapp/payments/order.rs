@@ -1,6 +1,6 @@
 //! An order that was asked to be paid in a chat, as it stands now.
 
-use blank_protocol::whatsapp::{PaymentNow, PaymentState};
+use blank_protocol::whatsapp::{PaymentNow, PaymentState, RefundNow, RefundState};
 use blank_whatsapp::{Content, OrderState, Payment, SentSpecial};
 
 use crate::whatsapp::parts::{StateTone, When};
@@ -27,6 +27,8 @@ pub struct OrderNow {
     with: Option<String>,
     /// What the customer was told last about the order itself.
     pub step: Option<OrderState>,
+    /// What went back to the customer, or is on its way to them.
+    pub refund: Option<RefundNow>,
 }
 
 impl From<PaymentNow> for OrderNow {
@@ -36,6 +38,7 @@ impl From<PaymentNow> for OrderNow {
             at: now.at,
             with: now.with,
             step: now.step,
+            refund: now.refund,
         }
     }
 }
@@ -48,6 +51,7 @@ impl OrderNow {
             at,
             with: None,
             step: None,
+            refund: None,
         }
     }
 
@@ -61,6 +65,8 @@ impl OrderNow {
         match self.state {
             PaymentState::Waiting => (StateTone::Waits, "Waiting for payment"),
             PaymentState::Paid => (StateTone::Good, "Paid"),
+            // The line of the refund says the rest.
+            PaymentState::Refunded if self.refund.is_some() => (StateTone::Good, "Paid"),
             PaymentState::Failed => (StateTone::Bad, "Payment failed"),
             PaymentState::NotPaidInTime => (StateTone::Bad, "Not paid in time"),
             PaymentState::Canceled => (StateTone::Still, "Canceled"),
@@ -87,4 +93,20 @@ impl OrderNow {
             PaymentState::Canceled | PaymentState::Refunded => return None,
         })
     }
+}
+
+/// The colour and the word for money that goes back to the customer.
+pub fn refund_mark(refund: &RefundNow) -> (StateTone, &'static str) {
+    match refund.state {
+        RefundState::OnItsWay => (StateTone::Waits, "Refund on its way"),
+        RefundState::Refunded => (StateTone::Still, "Refunded"),
+        RefundState::Failed => (StateTone::Bad, "Failed"),
+    }
+}
+
+/// How much it is, how fast it goes and when that was.
+pub fn refund_words(refund: &RefundNow) -> String {
+    let speed = if refund.instant { "instant" } else { "normal" };
+    let at = When::at(refund.at).full_date_and_time();
+    format!("{}, {speed}, {at}", refund.amount)
 }
