@@ -62,10 +62,17 @@ pub(in crate::whatsapp) async fn signup_links(
     asked: ListOf,
 ) -> Result<Listed<SignupLink>, Failure> {
     let part = db.whatsapp_list::<WhatsAppLink>(WhatsAppLinks::SignUp, find(asked));
-    Ok(listed(part.await.map_err(failed)?, |link| SignupLink {
+    let part = part.await.map_err(failed)?;
+    let lists = db.lists().await.map_err(failed)?;
+    // A list that the person doesn't see is named as it was written down.
+    let called = |kept: String| match lists.iter().find(|list| list.id == kept) {
+        Some(list) => list.name.clone(),
+        None => kept,
+    };
+    Ok(listed(part, |link| SignupLink {
         message: text(&link, "message").unwrap_or_default(),
         code: text(&link, "code"),
-        save_in: text(&link, "save_in").unwrap_or_default(),
+        save_in: text(&link, "save_in").map(called).unwrap_or_default(),
         privacy_policy: text(&link, "privacy_policy").unwrap_or_default(),
         website: text(&link, "website"),
         id: link.place.to_string(),

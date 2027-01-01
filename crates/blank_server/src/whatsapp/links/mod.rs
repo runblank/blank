@@ -14,10 +14,12 @@ mod code;
 pub(super) mod greetings;
 mod link;
 pub(super) mod new_chat;
+mod signup;
 
 pub(super) use greetings::save_ad_greeting;
 pub(super) use link::{remove_link, save_link};
 pub(super) use new_chat::set_new_chat;
+pub(super) use signup::save_signup_link;
 
 /// What stands under a name in one of the lists.
 struct Found {

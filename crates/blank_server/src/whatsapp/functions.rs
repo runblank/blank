@@ -104,6 +104,7 @@ functions! {
     blank_whatsapp::SaveAdGreeting => super::links::save_ad_greeting,
     blank_whatsapp::SaveLink => super::links::save_link,
     blank_whatsapp::SaveNumber => super::save_number::save_number,
+    blank_whatsapp::SaveSignupLink => super::links::save_signup_link,
     blank_whatsapp::SaveTemplate => super::templates::save::save_template,
     blank_whatsapp::SendAgain => super::send::send_again,
     blank_whatsapp::SendMessage => super::send::send_message,
