@@ -17,6 +17,20 @@ pub struct WhatsAppTemplateAtMeta {
     pub category: String,
 }
 
+/// Meta's id, the name, the language and the category of one, as Postgres gives them.
+type AtMeta = (String, String, String, String);
+
+impl From<AtMeta> for WhatsAppTemplateAtMeta {
+    fn from((meta_id, name, language, category): AtMeta) -> Self {
+        WhatsAppTemplateAtMeta {
+            meta_id,
+            name,
+            language,
+            category,
+        }
+    }
+}
+
 /// Puts what was counted over what is there. The rows come from a query named `counted`.
 const TAKE_IN: &str = "INSERT INTO whatsapp.template_days AS d
         (template, language, day, sent, delivered, read, replied, tapped, blocked, cost, currency,
@@ -169,6 +183,30 @@ impl Database {
         })
     }
 
+    /// The offers that people got since a moment, the newest first.
+    pub fn whatsapp_offers_used(
+        &self,
+        since: i64,
+    ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppTemplateAtMeta>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, WhatsAppBy::Blank, async |conn| {
+                let offers = sqlx::query_as::<_, AtMeta>(
+                    "SELECT meta_id, name, language, category FROM whatsapp.templates t
+                      WHERE meta_id IS NOT NULL AND category = 'Marketing' AND EXISTS (
+                            SELECT 1 FROM whatsapp.template_days d
+                             WHERE d.template = t.name AND d.language = t.language
+                               AND d.delivered > 0 AND d.day >= to_timestamp($1)::date)
+                      ORDER BY used_at DESC NULLS LAST, name, language",
+                );
+                let offers = offers.bind(since).fetch_all(conn).await;
+                let offers = offers.context("read the offers that were used")?;
+                Ok(offers.into_iter().map(Into::into).collect())
+            })
+            .await
+        })
+    }
+
     /// The templates that can have been sent, the last used first, and the last day that Meta
     /// counted, in seconds. Only its days have a currency.
     pub fn whatsapp_templates_to_count(
@@ -178,7 +216,7 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             read(&db, WhatsAppBy::Blank, async |conn| {
-                let templates: Vec<(String, String, String, String)> = sqlx::query_as(
+                let templates: Vec<AtMeta> = sqlx::query_as(
                     "SELECT meta_id, name, language, category FROM whatsapp.templates
                       WHERE meta_id IS NOT NULL AND state IN ('active', 'paused', 'in review')
                       ORDER BY used_at DESC NULLS LAST, edited_at DESC, name, language
@@ -194,17 +232,7 @@ impl Database {
                 .fetch_one(&mut *conn)
                 .await
                 .context("read the last day of the templates")?;
-                let templates = templates
-                    .into_iter()
-                    .map(
-                        |(meta_id, name, language, category)| WhatsAppTemplateAtMeta {
-                            meta_id,
-                            name,
-                            language,
-                            category,
-                        },
-                    );
-                Ok((templates.collect(), last))
+                Ok((templates.into_iter().map(Into::into).collect(), last))
             })
             .await
         })
