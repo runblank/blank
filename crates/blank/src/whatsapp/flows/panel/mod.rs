@@ -1,5 +1,7 @@
 //! One flow beside the list: how it stands, what can be done, and the flow itself on a phone.
 
+mod actions;
+
 use std::rc::Rc;
 
 use blank_protocol::{
@@ -9,15 +11,15 @@ use blank_protocol::{
 use blank_theme::ActiveTheme;
 use blank_whatsapp::{Content, Flow};
 use gpui::{
-    App, Context, Div, FontWeight, IntoElement, Render, Subscription, Task, Window, div,
-    prelude::*, px,
+    App, Context, Div, Entity, FontWeight, IntoElement, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
 use super::rows::state_mark;
 use crate::whatsapp::{
     Frame, Place, PlaceView,
     chats::Files,
-    parts::{Pictures, SidePanel, ask, phone, pictures_of},
+    parts::{Menu, Notice, Pictures, SidePanel, ask, phone, pictures_of},
     template_form::beside::business_name,
 };
 
@@ -31,8 +33,14 @@ pub struct FlowPanel {
     business: String,
     /// The pictures on its screens.
     pictures: Pictures,
+    /// The menu under the dots.
+    menu: Option<Entity<Menu>>,
+    /// What was asked last was not done, and why.
+    refused: Option<SharedString>,
     reading: Option<Task<()>>,
     around: Option<Task<()>>,
+    doing: Option<Task<()>>,
+    _heard: Option<Subscription>,
     _pictured: Subscription,
 }
 
@@ -46,8 +54,12 @@ impl FlowPanel {
             found: None,
             business: String::new(),
             pictures: Rc::new(move |file, cx| Files::picture(&files, file, cx)),
+            menu: None,
+            refused: None,
             reading: None,
             around: None,
+            doing: None,
+            _heard: None,
             _pictured: pictured,
         };
         this.read(cx);
@@ -131,12 +143,22 @@ impl FlowPanel {
 }
 
 impl PlaceView for FlowPanel {
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.menu.as_ref().filter(|menu| menu.read(cx).is_open());
+        let Some(menu) = open.cloned() else {
+            return false;
+        };
+        menu.update(cx, |menu, cx| menu.close(cx));
+        true
+    }
+
     fn turn(&mut self, place: &Place, cx: &mut Context<Self>) -> bool {
         let Place::Flow { flow } = place else {
             return false;
         };
         if self.flow != *flow {
             self.flow = flow.clone();
+            self.refused = None;
             self.read(cx);
         }
         true
@@ -153,7 +175,8 @@ impl PlaceView for FlowPanel {
 }
 
 impl Render for FlowPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu = self.menu(window, cx);
         let frame = self.frame.clone();
         let close = move |_: &mut Window, cx: &mut App| frame.close_side(cx);
         let Some(found) = &self.found else {
@@ -164,7 +187,10 @@ impl Render for FlowPanel {
         if let Some(why) = &found.why {
             panel = panel.reason(why.clone(), cx);
         }
-        panel
+        if let Some(why) = &self.refused {
+            panel = panel.notice(Notice::new(why.clone()));
+        }
+        self.actions(found, panel, menu, cx)
             .child(self.goes_to(flow, cx))
             .child(self.phone(flow, cx))
     }
