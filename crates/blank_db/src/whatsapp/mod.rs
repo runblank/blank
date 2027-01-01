@@ -11,6 +11,7 @@ pub use sqlx::types::Json as Stored;
 
 use crate::Database;
 
+mod answer_list;
 mod audience;
 mod calls;
 mod came;
@@ -41,6 +42,7 @@ mod templates;
 pub(crate) mod today;
 mod uploads;
 
+pub use answer_list::WhatsAppAnswerList;
 pub use audience::{
     WhatsAppAudience, WhatsAppAudienceOf, WhatsAppAudiencePage, WhatsAppAudiencePerson,
     WhatsAppHome, WhatsAppPhoneList,

@@ -77,9 +77,9 @@ pub use whatsapp::chat_readings::WhatsAppReadingEnd;
 pub use whatsapp::records::{WhatsAppRecord, WhatsAppRecordValue};
 pub use whatsapp::today::{WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting};
 pub use whatsapp::{
-    Stored, StoredObject, WhatsAppAccount, WhatsAppAudience, WhatsAppAudienceOf,
-    WhatsAppAudiencePage, WhatsAppAudiencePerson, WhatsAppBeside, WhatsAppBy, WhatsAppCall,
-    WhatsAppCalled, WhatsAppCalls, WhatsAppCampaign, WhatsAppCampaignCounted,
+    Stored, StoredObject, WhatsAppAccount, WhatsAppAnswerList, WhatsAppAudience,
+    WhatsAppAudienceOf, WhatsAppAudiencePage, WhatsAppAudiencePerson, WhatsAppBeside, WhatsAppBy,
+    WhatsAppCall, WhatsAppCalled, WhatsAppCalls, WhatsAppCampaign, WhatsAppCampaignCounted,
     WhatsAppCampaignPerson, WhatsAppCampaigns, WhatsAppChat, WhatsAppChatLine, WhatsAppChats,
     WhatsAppContact, WhatsAppCounts, WhatsAppEvent, WhatsAppFile, WhatsAppFileOf, WhatsAppFind,
     WhatsAppFirst, WhatsAppFlow, WhatsAppFlowAnswer, WhatsAppGroup, WhatsAppHome, WhatsAppInGroup,
