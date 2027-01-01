@@ -24,6 +24,8 @@ pub struct FormText {
     /// What every text in the field starts with, such as the slash of a command or the sign of
     /// a currency.
     start: Option<SharedString>,
+    /// The room between that and the text.
+    start_room: f32,
     in_dialog: bool,
     height: f32,
     /// The counter shows only while somebody types in the field.
@@ -68,6 +70,7 @@ impl FormText {
             variable: None,
             before: None,
             start: None,
+            start_room: 4.0,
             in_dialog: false,
             height: HEIGHT,
             quiet_count: false,
@@ -110,6 +113,12 @@ impl FormText {
     /// Shows `start` quietly in front of the text, which is without it.
     pub fn starts_with(mut self, start: impl Into<SharedString>) -> Self {
         self.start = Some(start.into());
+        self
+    }
+
+    /// Writes the start as part of the text, such as the @ of a username.
+    pub fn with_joined_start(mut self) -> Self {
+        self.start_room = 1.0;
         self
     }
 
@@ -250,7 +259,7 @@ impl Render for FormText {
         });
         let start = self.start.clone().map(|start| {
             let start = div().flex_none().child(start);
-            start.mr(px(4.0)).text_color(colors.soft)
+            start.mr(px(self.start_room)).text_color(colors.soft)
         });
         let variable = self.variable.map(|takes| {
             let ink = if takes { colors.ink } else { colors.off };
