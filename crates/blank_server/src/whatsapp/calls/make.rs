@@ -15,6 +15,7 @@ use super::{
 use crate::whatsapp::{
     account,
     functions::{Work, broke, not_allowed},
+    may,
     meta::MetaError,
     send,
 };
@@ -34,13 +35,15 @@ pub(super) async fn make(work: &Work, chat: &str, sound: String) -> Result<Strin
     let chat = chat.ok_or_else(|| vec![Refusal::new("There is no chat with this id.")])?;
     let number = db.whatsapp_row(by, &[&chat.number]).await.map_err(broke)?;
     let number: WhatsAppNumber = number.ok_or_else(not_allowed)?;
-    if !db
-        .whatsapp_allows("whatsapp.calls", "INSERT")
-        .await
-        .map_err(broke)?
-    {
-        return Err(not_allowed());
-    }
+    let row = WhatsAppCall {
+        chat: chat.id.clone(),
+        number: number.name.clone(),
+        state: RINGING.to_string(),
+        login: Some(work.person.login().to_string()),
+        taken_by: work.name().await,
+        ..WhatsAppCall::default()
+    };
+    may::add(db, row.clone()).await?;
     let clock = Clock::of(Some(db.time_zone()));
     if let Some(why) = in_the_way(&number, &clock) {
         return Err(vec![why]);
@@ -80,13 +83,8 @@ pub(super) async fn make(work: &Work, chat: &str, sound: String) -> Result<Strin
         }
     };
     let row = WhatsAppCall {
-        chat: chat.id,
-        number: number.name.clone(),
-        state: RINGING.to_string(),
-        login: Some(work.person.login().to_string()),
-        taken_by: work.name().await,
         meta_id: Some(meta_id),
-        ..WhatsAppCall::default()
+        ..row
     };
     match db.add_whatsapp_row(by, row.clone()).await {
         Ok(row) => {

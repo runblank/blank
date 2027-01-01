@@ -32,3 +32,8 @@ pub(super) async fn change_all<T: WhatsAppRow + Clone>(
 ) -> Result<(), Vec<Refusal>> {
     said(db.whatsapp_may_change(keys, change).await)
 }
+
+/// Goes on when the person may add this row.
+pub(super) async fn add<T: WhatsAppRow>(db: &Database, row: T) -> Result<(), Vec<Refusal>> {
+    said(db.whatsapp_may_add(row).await)
+}
