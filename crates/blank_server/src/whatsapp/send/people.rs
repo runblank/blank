@@ -1,7 +1,7 @@
 //! How many people a business may still write to first. Meta allows only so many in a moving 24
 //! hours, over all its numbers together.
 
-use blank_db::{WhatsAppBy, WhatsAppNumber};
+use blank_db::{Database, WhatsAppBy, WhatsAppNumber};
 use blank_whatsapp::{Refusal, refusals::chats};
 
 use super::{stands::Stands, whom::Whom};
@@ -34,19 +34,21 @@ pub(super) async fn count_people(work: &Work, whom: &Whom) {
     let Some(most) = most_people(&whom.number) else {
         return;
     };
-    let by = WhatsAppBy::Blank;
     let counted = async {
         let people = work.db.whatsapp_written_first(&whom.who()).await?.people;
-        let left = i32::try_from(most.saturating_sub(people)).ok();
-        for number in work.db.whatsapp_numbers(by).await? {
-            let keep = move |row: &mut WhatsAppNumber| row.people_left_today = left;
-            work.db
-                .change_whatsapp_row(by, &[&number.name], keep)
-                .await?;
-        }
-        anyhow::Ok(())
+        people_left(&work.db, most.saturating_sub(people)).await
     };
     if let Err(error) = counted.await {
         tracing::warn!(reason = %format!("{error:#}"), "the people of today were not counted");
     }
+}
+
+/// Keeps on every number how many people are left.
+pub(in crate::whatsapp) async fn people_left(db: &Database, left: u32) -> anyhow::Result<()> {
+    let (by, left) = (WhatsAppBy::Blank, i32::try_from(left).ok());
+    for number in db.whatsapp_numbers(by).await? {
+        let keep = move |row: &mut WhatsAppNumber| row.people_left_today = left;
+        db.change_whatsapp_row(by, &[&number.name], keep).await?;
+    }
+    Ok(())
 }
