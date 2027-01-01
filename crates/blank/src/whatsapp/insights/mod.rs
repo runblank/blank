@@ -2,6 +2,7 @@
 
 mod choices;
 mod figure;
+mod file;
 mod money;
 mod tables;
 
@@ -10,10 +11,10 @@ use blank_protocol::{
     whatsapp::{Insights, InsightsOf, Part, Stretch, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{DayChart, TextStyles};
+use blank_ui::{Button, DayChart, TextStyles, icons};
 use gpui::{
-    Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div,
-    prelude::*, px,
+    AnyElement, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
 use choices::{Choices, ChoicesEvent};
@@ -24,6 +25,7 @@ use crate::{
     whatsapp::{
         Frame, InsightsPart, Place, PlaceView,
         parts::{Notice, NoticeSign, ask, day_read, figure_tile, when::written_day},
+        write::send::did_not_work,
     },
 };
 
@@ -37,7 +39,10 @@ pub struct InsightsView {
     found: Option<(InsightsOf, Insights)>,
     /// The figure of each part that is shown over time.
     shown: [Figure; 3],
+    /// The file could not be saved.
+    failed: bool,
     reading: Option<Task<()>>,
+    saving: Option<Task<()>>,
     _standing: Option<Subscription>,
 }
 
@@ -54,7 +59,9 @@ impl InsightsView {
             choices: None,
             found: None,
             shown: FIRST,
+            failed: false,
             reading: None,
+            saving: None,
             _standing: standing,
         }
     }
@@ -67,6 +74,7 @@ impl InsightsView {
         let heard = cx.subscribe(&choices, |this, _, event, cx| match event {
             ChoicesEvent::Part(part) => {
                 this.part = *part;
+                this.failed = false;
                 cx.notify();
             }
             ChoicesEvent::Changed => this.read(cx),
@@ -103,6 +111,7 @@ impl InsightsView {
         let Some(asked) = self.asked(cx) else {
             return;
         };
+        self.failed = false;
         let of = asked.clone();
         self.reading =
             ask::<call::WhatsAppInsights, _>(&self.frame, asked, cx, |this, came, cx| {
@@ -124,9 +133,42 @@ impl InsightsView {
         }
         cx.notify();
     }
+
+    fn download(&mut self, cx: &mut Context<Self>) {
+        let Some(asked) = self.asked(cx) else {
+            return;
+        };
+        let asked = InsightsOf {
+            by: Stretch::Day,
+            each: true,
+            ..asked
+        };
+        let saved = file::save(&self.frame, self.part, asked, cx);
+        self.failed = false;
+        self.saving = Some(cx.spawn(async move |this, cx| {
+            let saved = saved.await;
+            this.update(cx, |this, cx| {
+                this.failed = !saved;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
 }
 
 impl PlaceView for InsightsView {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let button = Button::new("insights-download", "Download")
+            .plain()
+            .icon(icons::DOWNLOAD);
+        vec![
+            button
+                .on_click(cx.listener(|this, _, _, cx| this.download(cx)))
+                .into_any_element(),
+        ]
+    }
+
     /// The tab of the title row shows everything from its start again.
     fn go(&mut self, place: &Place, cx: &mut Context<Self>) {
         let Place::Insights { part } = place else {
@@ -214,6 +256,7 @@ impl InsightsView {
             let choices = self.choices.as_ref();
             choices.is_some_and(|(choices, _)| choices.read(cx).begins_before(first_day, cx))
         });
+        let failed = self.failed.then(|| Notice::new(did_not_work().why));
         let forgotten = forgotten.then(|| {
             let day = written_day(&insights.first_day).replacen(' ', "\u{a0}", 1);
             let words = format!("Meta keeps these numbers for 12 months, so they start on {day}.");
@@ -224,7 +267,7 @@ impl InsightsView {
             let words = "Somebody else pays Meta for this account, so the cost isn't known here.";
             Notice::new(words).calm()
         });
-        let all = forgotten.into_iter().chain(others_pay);
+        let all = failed.into_iter().chain(forgotten).chain(others_pay);
         all.collect()
     }
 }
