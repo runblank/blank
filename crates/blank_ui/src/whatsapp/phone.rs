@@ -1,11 +1,11 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, BoxShadow, Div, FontWeight, Hsla, IntoElement, RenderOnce, SharedString, Svg, Window,
-    container_query, div, prelude::*, px, svg,
+    App, BoxShadow, Div, ElementId, FontWeight, Hsla, IntoElement, RenderOnce, SharedString, Svg,
+    Window, container_query, div, prelude::*, px, svg,
 };
 
 use super::{
-    colors,
+    Said, colors,
     zoom::{PHONE_HEIGHT, Zoom},
 };
 use crate::icons;
@@ -27,17 +27,31 @@ const WALLPAPER: &[u8] = include_bytes!("../../assets/whatsapp/wallpaper.svg");
 /// asks for.
 #[derive(IntoElement)]
 pub struct Phone {
+    id: ElementId,
     name: SharedString,
     letters: SharedString,
+    said: Vec<Said>,
 }
 
 impl Phone {
     /// The chat of the business `name`, whose picture is its `letters`.
-    pub fn new(name: impl Into<SharedString>, letters: impl Into<SharedString>) -> Self {
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        letters: impl Into<SharedString>,
+    ) -> Self {
         Self {
+            id: id.into(),
             name: name.into(),
             letters: letters.into(),
+            said: Vec::new(),
         }
+    }
+
+    /// Adds what stands in the chat, from top to bottom.
+    pub fn says<S: Into<Said>>(mut self, said: impl IntoIterator<Item = S>) -> Self {
+        self.said.extend(said.into_iter().map(Into::into));
+        self
     }
 
     /// The phone at one size.
@@ -75,7 +89,7 @@ impl Phone {
                     .flex_col()
                     .child(status_bar(zoom))
                     .child(self.head(zoom))
-                    .child(chat(zoom)),
+                    .child(self.chat(zoom)),
             )
             .child(
                 div()
@@ -113,6 +127,39 @@ impl Phone {
             )
             .child(icon(icons::VIDEO, 18.0, colors::head_icon(), zoom))
             .child(icon(icons::PHONE, 16.0, colors::head_icon(), zoom).ml(zoom.px(5.0)))
+    }
+
+    /// The chat on its wallpaper, with the box for writing over its lower end.
+    fn chat(&self, zoom: Zoom) -> Div {
+        div()
+            .relative()
+            .flex_none()
+            .h(zoom.px(CHAT_HEIGHT))
+            .rounded_b(zoom.px(31.0))
+            .bg(colors::wallpaper())
+            .child(
+                svg()
+                    .data(WALLPAPER)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .text_color(colors::paper().opacity(0.48)),
+            )
+            .child(
+                div()
+                    .id(self.id.clone())
+                    .size_full()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(zoom.px(6.0))
+                    .pt(zoom.px(12.0))
+                    .px(zoom.px(10.0))
+                    .pb(zoom.px(58.0))
+                    .children(self.said.iter().flat_map(|said| said.draw(zoom))),
+            )
+            .child(writing_box(zoom))
     }
 }
 
@@ -174,25 +221,6 @@ fn status_bar(zoom: Zoom) -> Div {
         )
 }
 
-/// The chat on its wallpaper, with the box for writing over its lower end.
-fn chat(zoom: Zoom) -> Div {
-    div()
-        .relative()
-        .flex_none()
-        .h(zoom.px(CHAT_HEIGHT))
-        .rounded_b(zoom.px(31.0))
-        .bg(colors::wallpaper())
-        .child(
-            svg()
-                .data(WALLPAPER)
-                .absolute()
-                .inset_0()
-                .size_full()
-                .text_color(colors::paper().opacity(0.48)),
-        )
-        .child(writing_box(zoom))
-}
-
 /// The box for writing and the round button that records.
 fn writing_box(zoom: Zoom) -> Div {
     div()
@@ -250,7 +278,7 @@ fn letters(letters: SharedString, size: f32, text: f32, zoom: Zoom) -> Div {
 }
 
 /// An icon of the phone, `size` across.
-fn icon(drawing: &[u8], size: f32, color: Hsla, zoom: Zoom) -> Svg {
+pub(super) fn icon(drawing: &[u8], size: f32, color: Hsla, zoom: Zoom) -> Svg {
     svg()
         .data(drawing)
         .flex_none()

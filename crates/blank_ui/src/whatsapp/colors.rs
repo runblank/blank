@@ -1,6 +1,6 @@
 //! WhatsApp's own colors, as its chats have them on a phone.
 
-use gpui::{Hsla, rgb};
+use gpui::{Hsla, rgb, rgba};
 
 /// The phone around the screen.
 pub(super) fn frame() -> Hsla {
@@ -65,4 +65,19 @@ pub(super) fn letters_fill() -> Hsla {
 /// A business's letters.
 pub(super) fn letters() -> Hsla {
     rgb(0x1f6b4c).into()
+}
+
+/// The shadow under a message.
+pub(super) fn shade() -> Hsla {
+    rgba(0x0b141a24).into()
+}
+
+/// Quiet text: the time and the small line of a message.
+pub(super) fn soft() -> Hsla {
+    rgb(0x667781).into()
+}
+
+/// A link in a message.
+pub(super) fn link() -> Hsla {
+    rgb(0x0b82b4).into()
 }

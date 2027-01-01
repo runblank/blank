@@ -3,11 +3,14 @@
 //! What the phone shows is WhatsApp's and not Blank's: its colors are the same in Blank's
 //! light and dark look.
 
+mod bubble;
 mod colors;
 mod formatted;
 mod phone;
+mod said;
 mod zoom;
 
 pub use formatted::{Formatted, Look};
 pub use phone::Phone;
+pub use said::Said;
 pub use zoom::Zoom;
