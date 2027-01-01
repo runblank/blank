@@ -170,6 +170,34 @@ pub(super) async fn person_behind(
     let (Some(target), true) = (target, who.phone.is_some()) else {
         return Ok(None);
     };
+    let Some((list, people, phone)) = people_in(&mut *conn, &target.table).await? else {
+        return Ok(None);
+    };
+    let theirs = their_row(&mut *conn, &people.table, &phone, who, is_theirs);
+    if let Some(mut key) = theirs.await? {
+        let key = key[&target.key_column].take();
+        return Ok((!key.is_null()).then_some((key, None)));
+    }
+    if !people.can_add {
+        return Ok(None);
+    }
+    let shown: Vec<String> = sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
+        .bind(&list)
+        .fetch_all(&mut *conn)
+        .await
+        .context("read the columns of a list of people")?;
+    let mut row = Map::new();
+    fill_in(&people, &shown, who, &mut row);
+    let add = json!({ "op": "insert", "table": people.table, "as": "person", "row": row });
+    let key = json!({ "$ref": format!("person.{}", target.key_column) });
+    Ok(Some((key, Some(add))))
+}
+
+/// The list of the people in a table, and the column of the table with their phone numbers.
+async fn people_in(
+    conn: &mut PgConnection,
+    table: &str,
+) -> anyhow::Result<Option<(String, HandDecl, String)>> {
     let lists: Vec<String> = sqlx::query_scalar("SELECT id FROM blank.list_ids()")
         .fetch_all(&mut *conn)
         .await
@@ -180,33 +208,49 @@ pub(super) async fn person_behind(
         };
         let mut columns = people.columns.iter();
         let phone = columns.find(|column| column.spec.kind == FieldKind::Phone);
-        let Some(phone) = phone.filter(|_| people.table == target.table) else {
-            continue;
-        };
-        let theirs = their_row(
-            &mut *conn,
-            &people.table,
-            &phone.table_column,
-            who,
-            is_theirs,
-        );
-        if let Some(mut key) = theirs.await? {
-            let key = key[&target.key_column].take();
-            return Ok((!key.is_null()).then_some((key, None)));
+        let phone = phone.filter(|_| people.table == table);
+        if let Some(phone) = phone.map(|phone| phone.table_column.clone()) {
+            return Ok(Some((list, people, phone)));
         }
-        if !people.can_add {
-            return Ok(None);
-        }
-        let shown: Vec<String> = sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
-            .bind(&list)
-            .fetch_all(&mut *conn)
-            .await
-            .context("read the columns of a list of people")?;
-        let mut row = Map::new();
-        fill_in(&people, &shown, who, &mut row);
-        let add = json!({ "op": "insert", "table": people.table, "as": "person", "row": row });
-        let key = json!({ "$ref": format!("person.{}", target.key_column) });
-        return Ok(Some((key, Some(add))));
     }
     Ok(None)
+}
+
+/// The columns that a new row must have and that only an answer can fill: neither the database
+/// nor what is known about the person does.
+pub(super) async fn only_answered(
+    conn: &mut PgConnection,
+    declared: &HandDecl,
+    shown: &[String],
+) -> anyhow::Result<Vec<String>> {
+    let mut columns = declared.columns.iter();
+    let phone = columns.find(|column| column.spec.kind == FieldKind::Phone);
+    let phone = phone.and_then(|phone| phone.view_column.as_ref());
+    let names = shown.iter().find(|shown| Some(*shown) != phone);
+    let (mut needed, mut has_person) = (Vec::new(), false);
+    for column in &declared.columns {
+        let Some(called) = &column.view_column else {
+            continue;
+        };
+        let known = match column.spec.kind {
+            FieldKind::Phone => Some(called) == phone,
+            FieldKind::Text => Some(called) == names || column.name_of("").is_some(),
+            // Only one column gets the person.
+            FieldKind::Link if !has_person => {
+                let label = column.label.as_deref();
+                let of = (&declared.table, &column.table_column);
+                let people = match link_target(&mut *conn, of.0, of.1, label).await? {
+                    Some(target) => people_in(&mut *conn, &target.table).await?,
+                    None => None,
+                };
+                has_person = people.is_some_and(|(_, people, _)| people.can_add);
+                has_person
+            }
+            _ => false,
+        };
+        if column.spec.required && !known {
+            needed.push(called.clone());
+        }
+    }
+    Ok(needed)
 }

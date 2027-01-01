@@ -3,7 +3,7 @@
 use anyhow::Context;
 use sqlx::PgConnection;
 
-use super::{WhatsAppBy, read};
+use super::{WhatsAppBy, answer_person::only_answered, read};
 use crate::Database;
 
 /// One of the owner's lists, with the columns it shows.
@@ -15,6 +15,8 @@ pub struct WhatsAppAnswerList {
     pub columns: Vec<String>,
     /// Those of its columns that an answer can be written into.
     pub written: Vec<String>,
+    /// Those that a new row must have and that only an answer can fill.
+    pub needed: Vec<String>,
     /// Its settings let somebody add a row.
     pub takes_rows: bool,
 }
@@ -43,12 +45,16 @@ pub(super) async fn answer_list(
     let Some((id, name)) = found else {
         return Ok(None);
     };
-    let columns = sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
+    let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
         .bind(&id)
         .fetch_all(&mut *conn)
         .await
         .context("read the columns of the list that answers go to")?;
     let declared = crate::edits::list_declaration(&mut *conn, &id).await?;
+    let needed = match &declared {
+        Some(list) => only_answered(&mut *conn, list, &columns).await?,
+        None => Vec::new(),
+    };
     let takes_rows = declared.as_ref().is_some_and(|list| list.can_add);
     let written = declared.into_iter().flat_map(|list| list.columns);
     Ok(Some(WhatsAppAnswerList {
@@ -56,6 +62,7 @@ pub(super) async fn answer_list(
         name,
         columns,
         written: written.filter_map(|column| column.view_column).collect(),
+        needed,
         takes_rows,
     }))
 }
