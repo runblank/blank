@@ -1,6 +1,6 @@
 {
   "send_message": {
-    "does": "Sends one message to one person or one group. It works for 24 hours after they last wrote; after that use send_template. Give text, or add, or both. add holds the one thing that goes with the text, in the same words as the plus menu in a chat. For the same message to many people use save_campaign, not this function in a loop.",
+    "does": "Sends one message to one person or one group. It works for 24 hours after they last wrote. After that Meta lets only some numbers write without a template, and whatsapp_check says whether this one can; otherwise use send_template. Give text, or add, or both. add holds the one thing that goes with the text, in the same words as the plus menu in a chat. For the same message to many people use save_campaign, not this function in a loop.",
     "fields": {
       "to": "Who gets it: the chat's id, a group's id, or a phone number with its country code for somebody who has no chat yet.",
       "from": "The name of the number it goes out from. Leave it out to answer on the number the chat is on.",

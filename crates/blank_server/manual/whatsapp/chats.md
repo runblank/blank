@@ -1,7 +1,7 @@
 # Writing to one person
 
 1. Find the chat in `whatsapp.chats` by person or phone. Read the last messages, so you answer what was asked.
-2. Look at `can_write_until`. In the future: `send_message`. Empty or past: `send_template`.
+2. Look at `can_write_until`. In the future: `send_message`. Empty or past: ask `whatsapp_check` whether `send_message` works all the same, because Meta lets some numbers write without a template. That is for one person, never for an offer, and for text of up to 1,024 characters, alone or with buttons or a link. When the check says no: `send_template`.
 3. For a template, pick an active one in `whatsapp.templates` that says what you mean, and fill its variables from the records. None fits: open `templates`.
 4. Nobody to match, or two people with the same name: use the phone number from the record. Don't pick one of two.
 
