@@ -86,6 +86,7 @@ impl SayDialog {
             Say::List => self.list(window, cx),
             Say::Link => self.link(window, cx),
             Say::CallButton => self.call_button(window, cx),
+            Say::Cards => self.carousel(window, cx),
             Say::Location => self.location(window, cx),
             _ => Vec::new(),
         };

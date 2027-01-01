@@ -41,6 +41,8 @@ pub struct SayDialog {
     pub(super) choosing: Option<Task<()>>,
     /// The field that gets the keys as soon as it is there.
     pub(super) hold: Option<String>,
+    /// The card that is open, among the cards of a message.
+    pub(super) card: usize,
     /// The id of the message this one answers.
     answers: Option<String>,
     /// What stood in the way when it was sent.
@@ -69,6 +71,7 @@ impl SayDialog {
             uploads,
             choosing: None,
             hold: None,
+            card: 0,
             answers: None,
             refused: Vec::new(),
             reading: None,
