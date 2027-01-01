@@ -8,7 +8,10 @@ use blank_whatsapp::{
 };
 
 use super::{message::IN_A_GROUP, whom::Whom};
-use crate::whatsapp::functions::{Work, broke};
+use crate::whatsapp::{
+    functions::{Work, broke},
+    payments,
+};
 
 /// Meta takes payments in no other currency.
 pub(super) const RUPEES: &str = "INR";
@@ -48,10 +51,16 @@ pub(super) async fn pay_to(
     named: Option<&str>,
     total: &Money,
 ) -> Result<(String, Option<Refusal>), Vec<Refusal>> {
-    let all = work.db.whatsapp_payment_accounts(WhatsAppBy::Person).await;
-    let all = all.map_err(broke)?.into_iter();
-    let all: Vec<WhatsAppPaymentAccount> = all.map(|(account, _)| account).collect();
+    let mut all = accounts(work).await?;
     let works = |account: &&WhatsAppPaymentAccount| account.state == "active";
+    let usable = match named {
+        Some(named) => all.iter().any(|one| one.name == named && works(&one)),
+        None => all.iter().any(|one| works(&one)),
+    };
+    // Somebody may have signed in to the payment company since Blank last looked.
+    if !usable && payments::accounts::copy(&work.shared).await.is_ok() {
+        all = accounts(work).await?;
+    }
     let found = match named {
         Some(named) => all.iter().find(|one| one.name == named),
         None => {
@@ -81,4 +90,10 @@ pub(super) async fn pay_to(
         (found.through == BY_UPI && total.amount > MOST_BY_UPI).then(above_upi)
     };
     Ok((found.name.clone(), refused))
+}
+
+async fn accounts(work: &Work) -> Result<Vec<WhatsAppPaymentAccount>, Vec<Refusal>> {
+    let all = work.db.whatsapp_payment_accounts(WhatsAppBy::Person).await;
+    let all = all.map_err(broke)?.into_iter();
+    Ok(all.map(|(account, _)| account).collect())
 }
