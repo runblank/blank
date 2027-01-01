@@ -2,12 +2,14 @@
 //! again, and what people fill in.
 
 mod answers;
+mod from_meta;
 mod news;
 #[cfg(test)]
 mod tests;
 mod to_meta;
 
 pub use answers::{Asked, in_words};
+pub use from_meta::FlowInside;
 pub use news::{FLOW_FIELD, FlowAtMeta, FlowNews, FlowSaid, FlowStands};
 pub use to_meta::flow_mistakes;
 

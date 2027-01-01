@@ -45,7 +45,8 @@ pub use flow::{
     AnswerKind, Answered, Flow, FlowAnswer, FlowAnswers, FlowPart, FlowPartKind, FlowScreen,
 };
 pub use flows::{
-    Asked, FLOW_FIELD, FlowAtMeta, FlowNews, FlowSaid, FlowStands, NO_NAME, flow_mistakes, in_words,
+    Asked, FLOW_FIELD, FlowAtMeta, FlowInside, FlowNews, FlowSaid, FlowStands, NO_NAME,
+    flow_mistakes, in_words,
 };
 pub use function::{Function, Reach, Right};
 pub use functions::*;
