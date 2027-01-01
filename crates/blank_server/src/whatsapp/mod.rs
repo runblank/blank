@@ -22,6 +22,7 @@ use crate::{
 
 mod account_news;
 mod ask_person;
+mod campaigns;
 mod connect;
 mod current;
 mod door;
@@ -51,7 +52,7 @@ mod uploads;
 mod voice;
 
 use functions::{By, Step, Work};
-use reading::{calls, campaigns, chats, flows, groups, numbers, selling, standing};
+use reading::{calls, chats, flows, groups, numbers, selling, standing};
 
 /// What the server keeps for WhatsApp while it runs.
 pub(crate) struct WhatsApp {
@@ -240,14 +241,23 @@ pub(crate) async fn answer(
             reply::<call::WhatsAppFlowAnswers, _>(params, |asked| flows::answers(db, asked)).await
         }
         call::WhatsAppCampaigns::NAME => {
-            reply::<call::WhatsAppCampaigns, _>(params, |asked| campaigns::list(db, asked)).await
+            reply::<call::WhatsAppCampaigns, _>(params, |asked| reading::campaigns::list(db, asked))
+                .await
         }
         call::WhatsAppCampaign::NAME => {
-            reply::<call::WhatsAppCampaign, _>(params, |asked| campaigns::one(db, asked.name)).await
+            reply::<call::WhatsAppCampaign, _>(params, |asked| {
+                reading::campaigns::one(db, asked.name)
+            })
+            .await
         }
         call::WhatsAppCampaignPeople::NAME => {
-            reply::<call::WhatsAppCampaignPeople, _>(params, |asked| campaigns::people(db, asked))
-                .await
+            reply::<call::WhatsAppCampaignPeople, _>(params, |asked| {
+                reading::campaigns::people(db, asked)
+            })
+            .await
+        }
+        call::WhatsAppAudienceLists::NAME => {
+            reply::<call::WhatsAppAudienceLists, _>(params, |_| campaigns::lists(db)).await
         }
         call::WhatsAppLinks::NAME => {
             reply::<call::WhatsAppLinks, _>(params, |asked| reading::links::list(db, asked)).await
