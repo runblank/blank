@@ -7,6 +7,7 @@ mod calls;
 mod campaigns;
 mod chats;
 mod draft;
+mod flows;
 mod links;
 mod templates;
 
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 pub use calls::*;
 pub use campaigns::*;
 pub use chats::*;
+pub use flows::*;
 pub use links::*;
 pub use templates::*;
 
