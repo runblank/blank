@@ -122,6 +122,9 @@ fn allowed(replaced: Option<&str>) -> Option<Url> {
     (url.scheme() == "https" || replaced.is_some() && url.scheme() == "http" && here).then_some(url)
 }
 
+/// Meta's numbers for being out of service for a moment or asked too often.
+const FOR_NOW: [i64; 6] = [1, 2, 4, 80_007, 131_000, 131_016];
+
 /// Why Meta gave nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum MetaError {
@@ -156,6 +159,15 @@ impl MetaNo {
 }
 
 impl MetaError {
+    /// Whether the same question can be answered a while later.
+    pub(super) fn is_for_now(&self) -> bool {
+        match self {
+            MetaError::NoKey => false,
+            MetaError::NotReached | MetaError::NoAnswer => true,
+            MetaError::No(no) => FOR_NOW.contains(&no.number),
+        }
+    }
+
     /// The same for the person whose function Meta didn't do.
     pub(super) fn refusal(&self) -> Refusal {
         Refusal::new(match self {

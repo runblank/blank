@@ -21,6 +21,7 @@ use crate::{
         ask_person,
         meta::{Meta, MetaError},
         news,
+        templates::copy::why,
     },
 };
 
@@ -87,11 +88,20 @@ pub(in crate::whatsapp) async fn look(shared: &Shared, number: &WhatsAppNumber) 
     let Ok(meta) = Meta::of(shared, account) else {
         return;
     };
-    let more = MoreOfNumber::read(&fields(&meta, id).await);
+    // What a number doesn't have, Meta never says. Anything else is asked for again.
+    let missed = |error: MetaError| {
+        if error.is_for_now() {
+            shared
+                .whatsapp
+                .missed("something about a number was not read", &why(error));
+        }
+    };
+    let more = MoreOfNumber::read(&fields(&meta, id, missed).await);
     let none = json!({});
     let get = async |what: &str| {
         let path = format!("{id}/{what}");
-        meta.ask(Method::GET, &path, &none).await.ok()
+        let said = meta.ask(Method::GET, &path, &none).await;
+        said.map_err(missed).ok()
     };
     let name = get("username").await.map(|said| {
         let name = said["username"].as_str().map(str::to_string);
@@ -141,7 +151,7 @@ pub(in crate::whatsapp) async fn look(shared: &Shared, number: &WhatsAppNumber) 
 
 /// Asks for all of it at once, and one by one when Meta doesn't have something of it for this
 /// number.
-async fn fields(meta: &Meta<'_>, id: &str) -> Value {
+async fn fields(meta: &Meta<'_>, id: &str, missed: impl Fn(MetaError)) -> Value {
     let ask = async |fields: &str| {
         let with = json!({ "fields": fields });
         meta.ask(Method::GET, id, &with).await
@@ -151,13 +161,18 @@ async fn fields(meta: &Meta<'_>, id: &str) -> Value {
         Err(MetaError::No(_)) => {
             let mut all = Map::new();
             for field in MoreOfNumber::FIELDS {
-                if let Ok(Value::Object(said)) = ask(field).await {
-                    all.extend(said);
+                match ask(field).await {
+                    Ok(Value::Object(said)) => all.extend(said),
+                    Ok(_) => {}
+                    Err(error) => missed(error),
                 }
             }
             all.into()
         }
-        Err(_) => Value::Null,
+        Err(error) => {
+            missed(error);
+            Value::Null
+        }
     }
 }
 
