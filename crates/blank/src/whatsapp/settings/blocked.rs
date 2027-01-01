@@ -6,12 +6,14 @@ use blank_protocol::{
     whatsapp::{BlockedOf, BlockedPerson, Listed, Part, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{Button, TextStyles};
+use blank_whatsapp::{ChangePerson, PersonAction};
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, Render, Subscription, Task, Window, div,
     prelude::*, px,
 };
 
+use super::doing::run;
 use crate::list_choices::grouped;
 use crate::whatsapp::{
     Frame, PlaceView,
@@ -63,6 +65,7 @@ impl BlockedView {
         let columns = vec![
             TableColumn::new("person", "Name or number", ColumnWidth::Share(1.0)).without_order(),
             TableColumn::new("at", "Blocked on", ColumnWidth::Fixed(260.0)).without_order(),
+            TableColumn::new("unblock", "", ColumnWidth::Fixed(100.0)).without_order(),
         ];
         let this = cx.weak_entity();
         let table = cx.new(|cx| {
@@ -145,6 +148,14 @@ impl BlockedView {
         cx.notify();
     }
 
+    fn unblock(&mut self, chat: String, cx: &mut Context<Self>) {
+        let with = ChangePerson {
+            chat,
+            action: PersonAction::Unblock,
+        };
+        run::<ChangePerson, _>(&self.frame, &with, cx, |this, _, cx| this.read(false, cx));
+    }
+
     /// What stands in one row.
     fn cells(&self, at: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (Some(person), Some(list)) = (self.people.get(at), &self.list) else {
@@ -155,6 +166,11 @@ impl BlockedView {
             _ => person.person.clone(),
         };
         let words = list.find.read(cx).words(cx);
+        let chat = person.chat.clone();
+        let unblock = Button::new(("unblock", at), "Unblock")
+            .plain()
+            .low(24.0)
+            .on_click(cx.listener(move |this, _, _, cx| this.unblock(chat.clone(), cx)));
         vec![
             div()
                 .text_strong()
@@ -164,6 +180,7 @@ impl BlockedView {
                 .text_color(cx.theme().colors.soft)
                 .child(When::at(person.at).full_date_and_time())
                 .into_any_element(),
+            div().flex().justify_end().child(unblock).into_any_element(),
         ]
     }
 }
