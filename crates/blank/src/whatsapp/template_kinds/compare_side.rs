@@ -1,6 +1,7 @@
 //! One of the two templates that are compared: its name, its figures and its phone.
 
 use blank_theme::ActiveTheme;
+use blank_ui::Button;
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, div, prelude::*, px};
 
 use super::compare::CompareTemplates;
@@ -11,11 +12,17 @@ const LINE: f32 = 20.0;
 
 impl CompareTemplates {
     /// The half of the page for the template at `at`.
-    pub(super) fn side(&self, at: usize, cx: &Context<Self>) -> Div {
+    pub(super) fn side(&self, at: usize, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let side = &self.sides[at];
         let template = side.template.as_ref();
         let name = template.map_or("No template".to_string(), |template| template.name.clone());
+        let words = match template {
+            Some(_) => "Change",
+            None => "Choose",
+        };
+        let change = Button::new(("change-template", at), words).plain();
+        let change = change.on_click(cx.listener(move |this, _, _, cx| this.choose(at, cx)));
         let top = div()
             .flex()
             .flex_none()
@@ -29,7 +36,8 @@ impl CompareTemplates {
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name),
-            );
+            )
+            .child(change);
         let half = div()
             .flex()
             .flex_col()

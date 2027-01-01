@@ -1,21 +1,22 @@
 //! Comparing two templates.
 
+use blank_core::Filter;
 use blank_protocol::{
     call,
     whatsapp::{Part, TemplateOf, TemplateResults, TemplateResultsOf, WhatsAppNews},
 };
 use blank_ui::{PickChoice, Segmented, SegmentedEvent};
-use blank_whatsapp::{CompareTemplates as Compare, Refusal, TemplateFigures, stops};
+use blank_whatsapp::{CompareTemplates as Compare, Refusal, Template, TemplateFigures, stops};
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, Render, SharedString, Subscription, Task, Window,
-    div, prelude::*, px,
+    AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
-use super::shown::ShownTemplate;
+use super::{pick::PickTemplate, shown::ShownTemplate};
 use crate::whatsapp::{
     Frame, PlaceView, TemplateKey,
     links::one::read_shown_name,
-    parts::{Notice, ask},
+    parts::{ChooseFor, Notice, ask},
     write::send::did_not_work,
 };
 
@@ -171,6 +172,36 @@ impl CompareTemplates {
             })
             .ok();
         }));
+    }
+
+    /// Lets the person choose another template for this side. The one on the other is left out.
+    pub(super) fn choose(&self, at: usize, cx: &mut Context<Self>) {
+        let other = self.sides[1 - at].template.as_ref();
+        let others = other.map(|other| Filter {
+            column: "other_than".to_string(),
+            keep: vec![other.name.clone()],
+            from: None,
+            to: None,
+        });
+        let why = ChooseFor {
+            business: self.business.clone(),
+            pictures: Some(self.sides[at].shown.pictures.clone()),
+            only: others.into_iter().collect(),
+            ..ChooseFor::default()
+        };
+        let this = cx.weak_entity();
+        let take = move |template: Template, cx: &mut App| {
+            let key = TemplateKey {
+                name: template.name,
+                language: template.language,
+            };
+            this.update(cx, |this, cx| {
+                this.show(at, Some(key), cx);
+                this.count(cx);
+            })
+            .ok();
+        };
+        PickTemplate::open(why, &self.frame, take, cx);
     }
 }
 

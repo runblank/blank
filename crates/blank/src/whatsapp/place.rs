@@ -338,6 +338,8 @@ pub enum Place {
     ChooseTemplate {
         chat: String,
     },
+    /// Choosing a template for the form under the dialog.
+    PickTemplate,
     Say {
         chat: String,
         what: Say,
@@ -433,6 +435,7 @@ impl Place {
             | Self::Username { .. } => Kind::Page,
             Self::NewChat
             | Self::ChooseTemplate { .. }
+            | Self::PickTemplate
             | Self::Say { .. }
             | Self::Show { .. }
             | Self::SendFlow { .. }
@@ -551,7 +554,7 @@ impl Place {
             Self::BlueTick { number } => format!("Blue tick for {number}").into(),
             Self::Username { number } => format!("Username of {number}").into(),
             Self::NewChat => "New chat".into(),
-            Self::ChooseTemplate { .. } => "Choose a template".into(),
+            Self::ChooseTemplate { .. } | Self::PickTemplate => "Choose a template".into(),
             Self::Say { what, .. } => what.name().into(),
             Self::Show { what, .. } => what.name().into(),
             Self::SendFlow { .. } => "Send a flow".into(),
