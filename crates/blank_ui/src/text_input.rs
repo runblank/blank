@@ -1,4 +1,4 @@
-use std::{ops::Range, time::Duration};
+use std::{borrow::Cow, ops::Range, time::Duration};
 
 use blank_theme::ActiveTheme;
 use gpui::{
@@ -54,6 +54,8 @@ pub struct TextInput {
     hidden: bool,
     /// The most UTF-16 units that can be typed.
     max_length: Option<usize>,
+    /// What each typed letter becomes.
+    letters: Option<fn(char) -> char>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -87,6 +89,7 @@ impl TextInput {
             placeholder: "".into(),
             hidden: false,
             max_length: None,
+            letters: None,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -116,6 +119,13 @@ impl TextInput {
     /// emoji is two. Text that is set is never cut.
     pub fn with_max_length(mut self, max_length: usize) -> Self {
         self.max_length = Some(max_length);
+        self
+    }
+
+    /// Builder: changes each letter as it is typed, such as a space to an underscore in a
+    /// name that can't have spaces.
+    pub fn with_letters(mut self, letters: fn(char) -> char) -> Self {
+        self.letters = Some(letters);
         self
     }
 
@@ -589,6 +599,10 @@ impl EntityInputHandler for TextInput {
         let new_text = match self.max_length {
             Some(max) => fitting(&self.content, &range, new_text, max),
             None => new_text,
+        };
+        let new_text: &str = &match self.letters {
+            Some(letters) => new_text.chars().map(letters).collect::<String>().into(),
+            None => Cow::Borrowed(new_text),
         };
 
         let new_content =
