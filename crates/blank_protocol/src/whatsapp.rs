@@ -32,7 +32,9 @@ pub use campaigns::{
     Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf, CampaignPerson, CampaignState,
     CampaignTab, CampaignsOf, LooksFor, MetaChooses, OnWebsite,
 };
-pub use chats::{Chat, ChatLine, ChatOf, FromAd, LastLine, MayCall, PersonFound, Pinned};
+pub use chats::{
+    Chat, ChatLine, ChatOf, FromAd, LastLine, MayCall, PersonFound, Pinned, Record, RecordValue,
+};
 pub use connecting::{AttemptOf, ConnectBegin, ConnectState, ConnectUrl, InChat};
 pub use doing::{DoOf, DoneOr};
 pub use files::{FileOf, FilePart, FilePut, FileTaken, MOST_PART_BYTES};

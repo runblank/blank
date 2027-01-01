@@ -12,9 +12,9 @@ use crate::{
         DoOf, DoneOr, FileOf, FilePart, FilePut, FileTaken, FlowAnswerLine, FlowAnswersOf,
         FlowFound, FlowLine, Group, GroupLine, GroupOf, InChat, Insights, InsightsOf, LinkLine,
         ListOf, Listed, MessagePage, MessagesOf, NumberFound, Offers, PaymentAccounts, PaymentLine,
-        PersonFound, Prices, PricesOf, ProductLine, ReadyTemplate, Signer, SignupLink, Standing,
-        TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf,
-        ValuesOf,
+        PersonFound, Prices, PricesOf, ProductLine, ReadyTemplate, Record, Signer, SignupLink,
+        Standing, TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults,
+        TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -136,6 +136,16 @@ impl Method for WhatsAppChat {
     const NAME: &'static str = "whatsapp_chat";
     type Params = ChatOf;
     type Answer = Option<Chat>;
+}
+
+/// The rows of the owner's lists that stand beside a chat, as the lists' settings say. None
+/// when nothing says so, or the person may see none.
+pub struct WhatsAppRecords;
+
+impl Method for WhatsAppRecords {
+    const NAME: &'static str = "whatsapp_records";
+    type Params = ChatOf;
+    type Answer = Vec<Record>;
 }
 
 /// A part of the people with a phone number in the owner's lists, each once.

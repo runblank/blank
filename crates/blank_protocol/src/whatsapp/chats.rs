@@ -1,5 +1,6 @@
 //! The list of chats and what stands around one chat.
 
+use blank_core::{ColumnKind, SheetRef};
 use blank_whatsapp::{Content, FileRef};
 use serde::{Deserialize, Serialize};
 
@@ -103,6 +104,28 @@ pub struct Chat {
     /// The messages pinned in a group, the newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned: Vec<Pinned>,
+}
+
+/// A row of one of the owner's lists that belongs to whoever a chat is with.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    /// What its list is called.
+    pub list: String,
+    /// What the row is called.
+    pub name: String,
+    /// The sheet its name opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<SheetRef>,
+    pub values: Vec<RecordValue>,
+}
+
+/// What one column of it holds.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordValue {
+    pub label: String,
+    pub kind: ColumnKind,
+    /// As the list shows it.
+    pub value: String,
 }
 
 /// Whether the business may call somebody.

@@ -206,6 +206,9 @@ pub(crate) async fn answer(
         call::WhatsAppPeople::NAME => {
             reply::<call::WhatsAppPeople, _>(params, |asked| chats::people(db, asked)).await
         }
+        call::WhatsAppRecords::NAME => {
+            reply::<call::WhatsAppRecords, _>(params, |asked| chats::records(db, asked)).await
+        }
         call::WhatsAppChat::NAME => {
             reply::<call::WhatsAppChat, _>(params, |asked| chats::one(db, asked)).await
         }

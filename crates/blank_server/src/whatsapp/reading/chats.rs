@@ -4,16 +4,18 @@ use std::collections::HashMap;
 
 use blank_db::{
     Database, WhatsAppBy, WhatsAppCall, WhatsAppChat, WhatsAppChatLine, WhatsAppLine,
-    WhatsAppMessage, WhatsAppPayment, WhatsAppPlace,
+    WhatsAppMessage, WhatsAppNumber, WhatsAppPayment, WhatsAppPlace, WhatsAppRecord,
+    WhatsAppRecordValue,
 };
 use blank_protocol::{
     Failure,
     whatsapp::{
         Call, Chat, ChatLine, ChatOf, FromAd, LastLine, Line, ListOf, Listed, MayCall, Message,
         MessagePage, MessageState, MessagesOf, PaymentNow, PersonFound, Pinned, Place, Quoted,
+        Record, RecordValue,
     },
 };
-use blank_whatsapp::{Content, digits};
+use blank_whatsapp::{Content, digits, rules::address::full_phone};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -74,6 +76,43 @@ pub(in crate::whatsapp) async fn people(
         phone: found.phone,
         lists: found.lists,
     }))
+}
+
+/// What the owner's lists hold about whoever a chat is with.
+pub(in crate::whatsapp) async fn records(
+    db: &Database,
+    asked: ChatOf,
+) -> Result<Vec<Record>, Failure> {
+    let by = WhatsAppBy::Person;
+    let (number, phone) = match asked {
+        ChatOf::Id(id) => {
+            let chat = db.whatsapp_row::<WhatsAppChat>(by, &[&id]).await;
+            match chat.map_err(failed)? {
+                Some(chat) => (chat.number, chat.phone),
+                None => return Ok(Vec::new()),
+            }
+        }
+        ChatOf::With { number, phone } => (number, Some(phone)),
+    };
+    let own = db.whatsapp_row::<WhatsAppNumber>(by, &[&number]).await;
+    let (Some(own), Some(phone)) = (own.map_err(failed)?, phone) else {
+        return Ok(Vec::new());
+    };
+    let theirs = phone.clone();
+    let is_theirs = move |written: &str| full_phone(written, &own.phone).as_ref() == Some(&theirs);
+    let records = db.whatsapp_records(&phone, is_theirs).await;
+    let value = |value: WhatsAppRecordValue| RecordValue {
+        label: value.label,
+        kind: value.kind,
+        value: value.value,
+    };
+    let record = |record: WhatsAppRecord| Record {
+        list: record.list,
+        name: record.name,
+        sheet: record.sheet,
+        values: record.values.into_iter().map(value).collect(),
+    };
+    Ok(records.map_err(failed)?.into_iter().map(record).collect())
 }
 
 /// What stands around one chat, or nothing when the person doesn't see one.
