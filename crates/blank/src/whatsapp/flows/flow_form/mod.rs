@@ -33,6 +33,7 @@ use self::{
     finish::{Finishing, Wanted},
     parts::Dragged,
     picture::FlowPictures,
+    words::{of_screen, place_of},
 };
 use crate::whatsapp::{
     Frame, PlaceView,
@@ -183,6 +184,13 @@ impl FlowForm {
                 .any(|known| known.why == found.why && known.at == found.at)
             {
                 wrong.push(found.clone());
+            }
+        }
+        // What a part is can't be changed, only which parts stand on the screen.
+        for one in &mut wrong {
+            let kind = one.at.as_deref().filter(|at| at.ends_with(".kind"));
+            if let Some((screen, _)) = kind.and_then(place_of) {
+                one.at = Some(of_screen(screen, "parts"));
             }
         }
         self.warned = warned;
