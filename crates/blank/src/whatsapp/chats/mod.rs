@@ -63,7 +63,7 @@ pub use pins::Pin;
 pub use row::{ChatRow, LastLine, ROW_HEIGHT};
 pub use said::{Around, OnPressed, Pressed, Quoted, said};
 pub use small_picture::small_picture;
-pub use sold::Shop;
+pub use sold::{Shop, box_with, products};
 
 /// The button in the title row that starts a chat with somebody.
 fn new_chat_button(frame: &Frame) -> AnyElement {

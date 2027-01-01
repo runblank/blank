@@ -160,8 +160,7 @@ fn ordered(item: &OrderItem, around: &Around, cx: &App) -> Div {
     // Meta only says the code of what was ordered.
     let unnamed = item.code.as_ref() == Some(&item.name);
     let name = now.filter(|_| unnamed).map_or(&item.name, |now| &now.name);
-    let file = item.picture.as_ref();
-    let file = file.or_else(|| now.and_then(|now| now.picture.as_ref()));
+    let file = around.product_picture(item);
     let left = now.and_then(|now| now.in_stock);
     let too_few = match left {
         Some(left) if left <= 0 => Some(SOLD_OUT.to_string()),

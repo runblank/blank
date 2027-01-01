@@ -5,8 +5,8 @@ use std::rc::Rc;
 use blank_theme::ActiveTheme;
 use blank_ui::{icons, whatsapp::Formatted};
 use blank_whatsapp::{
-    AskedFor, CallAnswer, Contact, Content, FileRef, FlowAnswers, Header, ListSection, OrderStatus,
-    SentSpecial,
+    AskedFor, CallAnswer, Contact, Content, FileRef, FlowAnswers, Header, ListSection, OrderItem,
+    OrderStatus, SentSpecial,
 };
 use gpui::{
     AnyElement, App, ClickEvent, FontWeight, ImageSource, InteractiveText, SharedString, Window,
@@ -23,7 +23,10 @@ use super::{
     sold,
     voice::{Voice, what_was_said},
 };
-use crate::whatsapp::parts::{amount::file_size, written_phone};
+use crate::whatsapp::{
+    parts::{amount::file_size, written_phone},
+    payments::order_card::order_card,
+};
 
 /// How many of the cards with products stand in a message.
 const SLIDES: usize = 3;
@@ -196,14 +199,23 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
             pieces.push(one_button(icons::FILE_TEXT, label.clone(), cx));
         }
         Content::FlowAnswer(filled) => pieces.extend(filled_in(filled, around, window, cx)),
+        Content::Payment(payment) => {
+            pieces.push(order_card(payment, around, cx));
+            pieces.push(words(&payment.text, cx));
+            pieces.extend(small_words(&payment.footer, cx));
+        }
         Content::OrderStatus(status) => {
             pieces.push(order_step(status, cx));
             pieces.push(words(&status.text, cx));
             pieces.extend(small_words(&status.footer, cx));
         }
         Content::Template(sent) => {
-            if let Some(SentSpecial::OrderStatus(status)) = &sent.special {
-                pieces.push(order_step(status, cx));
+            match &sent.special {
+                Some(SentSpecial::Payment(payment)) => {
+                    pieces.push(order_card(payment, around, cx));
+                }
+                Some(SentSpecial::OrderStatus(status)) => pieces.push(order_step(status, cx)),
+                _ => {}
             }
             pieces.push(words(&sent.body, cx));
             pieces.extend(small_words(&sent.footer, cx));
@@ -297,6 +309,16 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
     }
     pieces.extend(around.note.clone().map(|note| sold::left_out(note, cx)));
     pieces
+}
+
+impl Around<'_> {
+    /// The picture of something in an order, or the one it has in the catalog now.
+    pub fn product_picture<'a>(&'a self, item: &'a OrderItem) -> Option<&'a FileRef> {
+        let now = item.code.as_ref();
+        let now = now.and_then(|code| self.shop.products.get(code));
+        let now = now.and_then(|now| now.picture.as_ref());
+        item.picture.as_ref().or(now)
+    }
 }
 
 /// How far an order is, at the top of a message about it.

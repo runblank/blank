@@ -9,12 +9,13 @@ use blank_protocol::{
     Nothing, call,
     whatsapp::{CatalogSetup, ProductLine},
 };
-use blank_whatsapp::Content;
+use blank_whatsapp::{Content, OrderItem};
 use gpui::{Context, Task};
 
 use super::{ChatMessage, permission::asks_to_call, sold::Shop};
 use crate::whatsapp::{
     Frame, catalog::read_products::read_products, links::one::read_shown_name, parts::ask,
+    payments::order::order_in,
 };
 
 /// What the messages of the open chat need, read once for each of it.
@@ -59,10 +60,11 @@ impl ShopHere {
         let mut codes = BTreeSet::new();
         let mut shows_name = false;
         for message in messages {
+            if let Some(asked) = order_in(&message.content) {
+                codes.extend(ordered(&asked.items));
+            }
             match &message.content {
-                Content::Order(order) => {
-                    codes.extend(order.items.iter().filter_map(|item| item.code.clone()));
-                }
+                Content::Order(order) => codes.extend(ordered(&order.items)),
                 Content::Catalog { .. } => shows_name = true,
                 content => shows_name |= asks_to_call(content),
             }
@@ -117,4 +119,9 @@ impl ShopHere {
         };
         self.reading_setup = ask::<call::WhatsAppCatalogSetup, _>(&frame, Nothing {}, cx, came);
     }
+}
+
+/// The codes of the products in an order.
+fn ordered(items: &[OrderItem]) -> impl Iterator<Item = String> {
+    items.iter().filter_map(|item| item.code.clone())
 }

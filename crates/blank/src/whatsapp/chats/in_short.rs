@@ -34,7 +34,9 @@ pub fn in_short(content: &Content) -> SharedString {
         Content::Order(order) => {
             return format!("Order, {}", products(order.items.len())).into();
         }
-        Content::Payment(payment) => (payment.text.as_str(), payment.order.as_str()),
+        Content::Payment(payment) => {
+            return format!("Order {}, {}", payment.order, payment.total).into();
+        }
         Content::OrderStatus(status) => (status.text.as_str(), ""),
         Content::Template(sent) => (sent.body.as_str(), sent.name.as_str()),
         Content::Contact(person) if person.name.is_empty() => {
