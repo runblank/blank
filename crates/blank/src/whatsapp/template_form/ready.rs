@@ -1,7 +1,10 @@
 //! One ready template beside the library.
 
 use blank_protocol::{Nothing, call, whatsapp::ReadyTemplate as Ready};
-use blank_whatsapp::ButtonKind;
+use blank_whatsapp::{
+    ButtonKind,
+    refusals::templates::{TOO_FEW_FOR_FORMS, no_forms_yet},
+};
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
 
 use super::{
@@ -13,9 +16,6 @@ use crate::whatsapp::{
     Frame, Place, PlaceView, TemplateStart,
     parts::{Notice, NoticeSign, SidePanel, template_phone},
 };
-
-/// Up to how many people a day Meta takes no template with a form.
-const TOO_FEW_FOR_FORMS: u32 = 250;
 
 /// The side panel of one ready template.
 pub struct ReadyTemplate {
@@ -101,9 +101,7 @@ impl Render for ReadyTemplate {
         );
         let mut panel = panel.more(about(ready));
         if refused {
-            let words = "You can use templates with a form once Meta lets you write to more than \
-                         250 people a day.";
-            panel = panel.notice(Notice::new(words).sign(NoticeSign::Clock));
+            panel = panel.notice(Notice::new(no_forms_yet().why).sign(NoticeSign::Clock));
         }
         panel.action(take).action(customize).child(
             div()
