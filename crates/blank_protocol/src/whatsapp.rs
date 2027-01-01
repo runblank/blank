@@ -11,6 +11,7 @@ mod news;
 mod page;
 mod selling;
 mod standing;
+mod templates;
 
 pub use calls::{Call, CallKind, CallsOf, Said};
 pub use chats::{Chat, ChatLine, ChatOf, FromAd, LastLine, MayCall, PersonFound, Pinned};
@@ -24,3 +25,7 @@ pub use selling::{
     PaymentLine, PaymentState, ProductColumns, ProductLine, ProductState, Reachable,
 };
 pub use standing::{Counts, Number, NumberState, Problem, Ringing, Standing};
+pub use templates::{
+    Compared, EditLock, Moves, Quality, ReadyTemplate, TemplateDay, TemplateFound, TemplateGroup,
+    TemplateLine, TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, TemplateState,
+};

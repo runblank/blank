@@ -6,8 +6,9 @@ use crate::{
     Nothing,
     whatsapp::{
         BusinessDetails, Call, CallsOf, CatalogSetup, Chat, ChatLine, ChatOf, ListOf, Listed,
-        MessagePage, MessagesOf, PaymentAccounts, PaymentLine, PersonFound, ProductLine, Standing,
-        ValuesOf,
+        MessagePage, MessagesOf, PaymentAccounts, PaymentLine, PersonFound, ProductLine,
+        ReadyTemplate, Standing, TemplateFound, TemplateGroup, TemplateOf, TemplatePage,
+        TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -118,4 +119,49 @@ impl Method for WhatsAppPeople {
     const NAME: &'static str = "whatsapp_people";
     type Params = ListOf;
     type Answer = Listed<PersonFound>;
+}
+
+/// A part of the list of templates.
+pub struct WhatsAppTemplates;
+
+impl Method for WhatsAppTemplates {
+    const NAME: &'static str = "whatsapp_templates";
+    type Params = ListOf;
+    type Answer = TemplatePage;
+}
+
+/// One template with everything that is known about it.
+pub struct WhatsAppTemplate;
+
+impl Method for WhatsAppTemplate {
+    const NAME: &'static str = "whatsapp_template";
+    type Params = TemplateOf;
+    type Answer = Option<TemplateFound>;
+}
+
+/// What became of the messages of one template.
+pub struct WhatsAppTemplateResults;
+
+impl Method for WhatsAppTemplateResults {
+    const NAME: &'static str = "whatsapp_template_results";
+    type Params = TemplateResultsOf;
+    type Answer = TemplateResults;
+}
+
+/// Every group of templates.
+pub struct WhatsAppTemplateGroups;
+
+impl Method for WhatsAppTemplateGroups {
+    const NAME: &'static str = "whatsapp_template_groups";
+    type Params = Nothing;
+    type Answer = Vec<TemplateGroup>;
+}
+
+/// A part of the ready templates of Meta's library.
+pub struct WhatsAppReadyTemplates;
+
+impl Method for WhatsAppReadyTemplates {
+    const NAME: &'static str = "whatsapp_ready_templates";
+    type Params = ListOf;
+    type Answer = Listed<ReadyTemplate>;
 }
