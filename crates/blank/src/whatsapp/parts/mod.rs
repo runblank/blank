@@ -40,7 +40,7 @@ pub mod variables;
 pub mod when;
 
 pub use ask::ask;
-pub use asked::{list_asked, query_asked, values_asked, values_offered};
+pub use asked::{day_written, filter_asked, list_asked, query_asked, values_asked, values_offered};
 pub use column::{ColumnWidth, TableColumn, TableOrder};
 pub use dialog::{Close, Dialog};
 pub use emoji::{EmojiMenu, EmojiPicked};

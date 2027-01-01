@@ -53,10 +53,20 @@ impl Filter {
 #[derive(Clone, Debug)]
 pub struct SpanChoice {
     pub words: SharedString,
-    /// How many days after today it begins; `None` for the first day of this year.
-    from: Option<i64>,
+    begins: Begins,
     /// How many days after today it ends.
     to: i64,
+}
+
+/// When a span of days that has a name begins.
+#[derive(Clone, Copy, Debug)]
+enum Begins {
+    /// So many days after today, or before it.
+    Days(i64),
+    /// On the first day of this year.
+    ThisYear,
+    /// With the first day there is.
+    Ever,
 }
 
 impl SpanChoice {
@@ -69,7 +79,7 @@ impl SpanChoice {
     pub fn this_year(words: impl Into<SharedString>) -> Self {
         Self {
             words: words.into(),
-            from: None,
+            begins: Begins::ThisYear,
             to: 0,
         }
     }
@@ -78,7 +88,16 @@ impl SpanChoice {
     pub fn between(words: impl Into<SharedString>, from: i64, to: i64) -> Self {
         Self {
             words: words.into(),
-            from: Some(from),
+            begins: Begins::Days(from),
+            to,
+        }
+    }
+
+    /// Every day up to `to` days after today, or before it.
+    pub fn until(words: impl Into<SharedString>, to: i64) -> Self {
+        Self {
+            words: words.into(),
+            begins: Begins::Ever,
             to,
         }
     }
@@ -91,7 +110,11 @@ impl SpanChoice {
             ..today
         };
         DaySpan {
-            from: self.from.map_or(new_year, |from| days_after(today, from)),
+            from: match self.begins {
+                Begins::Days(from) => days_after(today, from),
+                Begins::ThisYear => new_year,
+                Begins::Ever => DaySpan::EVER,
+            },
             to: days_after(today, self.to),
             words: Some(self.words.clone()),
         }
@@ -108,6 +131,18 @@ pub struct DaySpan {
 }
 
 impl DaySpan {
+    /// Where a span begins that takes every day before its end.
+    pub const EVER: LocalDay = LocalDay {
+        year: 1,
+        month: 1,
+        day: 1,
+    };
+
+    /// Whether it takes every day before its end.
+    pub fn is_ever(&self) -> bool {
+        self.from == Self::EVER
+    }
+
     /// From its first second to the first one after it, in seconds since 1970.
     pub fn seconds(&self) -> Range<i64> {
         day_begins(self.from)..day_begins(days_after(self.to, 1))
@@ -161,6 +196,8 @@ mod tests {
         assert_eq!((year.from, year.to), (day(2026, 1, 1), today));
         let next = SpanChoice::between("Next 7 days", 0, 7).on(today);
         assert_eq!((next.from, next.to), (today, day(2027, 1, 7)));
+        let old = SpanChoice::until("Overdue", -1).on(today);
+        assert!(old.is_ever() && old.to == day(2026, 12, 30));
     }
 
     #[test]

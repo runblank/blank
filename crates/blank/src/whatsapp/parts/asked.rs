@@ -76,7 +76,8 @@ pub fn values_offered(values: Values, name: impl Fn(&str) -> SharedString) -> Ve
         .collect()
 }
 
-fn filter_asked(key: &SharedString, picked: &Picked) -> Filter {
+/// What the filter over the column `key` leaves.
+pub fn filter_asked(key: &SharedString, picked: &Picked) -> Filter {
     let column = key.to_string();
     match picked {
         Picked::Values(values) => Filter {
@@ -85,10 +86,10 @@ fn filter_asked(key: &SharedString, picked: &Picked) -> Filter {
             from: None,
             to: None,
         },
-        Picked::Days(DaySpan { from, to, .. }) => Filter {
+        Picked::Days(span @ DaySpan { from, to, .. }) => Filter {
             column,
             keep: Vec::new(),
-            from: Some(day_written(*from)),
+            from: (!span.is_ever()).then(|| day_written(*from)),
             to: Some(day_written(*to)),
         },
     }
