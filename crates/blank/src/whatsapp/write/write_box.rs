@@ -181,6 +181,14 @@ impl WriteBox {
         until.is_some_and(|until| until > now_secs() as i64)
     }
 
+    /// Whether the business writes here without a template although the 24 hours are over.
+    /// It is known from Meta having read such a message as an offer.
+    pub(super) fn without_template(&self) -> bool {
+        let chat = self.chat.as_ref();
+        let written = chat.is_some_and(|chat| chat.read_as_offer_at.is_some() && !chat.is_group);
+        written && !self.is_open()
+    }
+
     /// What the menu of the paper clip offers in this chat.
     pub(super) fn offers(&self, cx: &App) -> Offers {
         let from = self.from();
@@ -191,7 +199,7 @@ impl WriteBox {
         let mut numbers = standing.into_iter().flat_map(|standing| &standing.numbers);
         let number: Option<&Number> = numbers.find(|number| number.name == from);
         Offers {
-            few: false,
+            few: self.without_template(),
             call_button: number.is_some_and(|number| number.can_call),
             asks_number: self.chat.as_ref().is_some_and(|chat| chat.phone.is_none()),
             payment: number.is_some_and(|number| number.phone.starts_with("+91")),
@@ -292,7 +300,7 @@ impl WriteBox {
 
     /// How many letters are too many, when it is another number than everywhere else.
     pub(super) fn too_long(&self, cx: &App) -> Option<(usize, usize)> {
-        let most = match self.beside.file.is_some() {
+        let most = match self.beside.file.is_some() || self.without_template() {
             true => LONGEST_BODY,
             false => LONGEST_TEXT,
         };

@@ -20,12 +20,17 @@ use super::{
     write_box::WriteBox,
 };
 use crate::{
+    cloud_file::now_secs,
     voice_pill::SETTINGS_LABEL,
     whatsapp::{
         Place,
-        parts::{Notice, NoticeSign, amount::count},
+        parts::{Notice, NoticeSign, When, amount::count},
     },
 };
+
+const DAY: i64 = 24 * 60 * 60;
+/// Where somebody asks Meta to look at a decision again.
+const SUPPORT_AT_META: &str = "https://business.facebook.com/business-support-home";
 
 impl WriteBox {
     /// The frame of the box, with what stands in it from top to bottom.
@@ -113,6 +118,35 @@ impl WriteBox {
         self.frame(cx).child(over(notice)).child(bottom)
     }
 
+    /// What has to be known before somebody writes here.
+    fn notice(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let chat = self.chat.as_ref()?;
+        if self.without_template() {
+            let Some(read) = chat.read_as_offer_at else {
+                let words = "No message from them in the last 24 hours. You can still write \
+                             about an order, a payment or a visit. An offer needs a template.";
+                let notice = Notice::new(words).sign(NoticeSign::Clock).calm();
+                let notice = notice.button(self.choose_template(cx));
+                return Some(div().mb(px(8.0)).child(notice));
+            };
+            let words = format!(
+                "Meta read your message from {} as an offer. If it happens again, you'll need a \
+                 template every time.",
+                When::at(read).full_date()
+            );
+            let review = Button::new("ask-review", "Ask Meta for a review")
+                .on_click(|_, _, cx| cx.open_url(SUPPORT_AT_META));
+            return Some(over(Notice::new(words).button(review)));
+        }
+        let until = chat.ad.as_ref().filter(|_| chat.free_until.is_none())?.at + DAY;
+        (until > now_secs() as i64).then(|| {
+            let until = When::at(until).full_date_and_time();
+            let words =
+                format!("Reply before {until} and your messages to them are free for 7 days.");
+            over(Notice::new(words).sign(NoticeSign::Clock))
+        })
+    }
+
     /// The file in the box, and under it why it can't go out.
     fn file(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(file) = &self.beside.file else {
@@ -171,15 +205,17 @@ impl WriteBox {
                 menu.update(cx, |menu, cx| menu.toggle(offers, click, window, cx));
             },
         ));
-        let microphone = Self::tool("record", icons::MIC)
-            .on_click(cx.listener(|this, _, _, cx| this.start_recording(cx)));
+        let microphone = (!self.without_template()).then(|| {
+            Self::tool("record", icons::MIC)
+                .on_click(cx.listener(|this, _, _, cx| this.start_recording(cx)))
+        });
         div()
             .flex()
             .items_center()
             .gap(px(6.0))
             .child(div().relative().child(smile).child(self.emoji.clone()))
             .child(div().relative().child(clip).child(self.menu.clone()))
-            .child(microphone)
+            .children(microphone)
     }
 
     /// Takes a picture or a file from the clipboard. Words go the usual way.
@@ -277,6 +313,7 @@ impl WriteBox {
             Some(_) => bottom,
             None => bottom.child(self.tools(cx)),
         };
+        let notice = self.notice(cx);
         let file = self.file(cx);
         self.frame(cx)
             .capture_action(cx.listener(Self::paste))
@@ -286,6 +323,7 @@ impl WriteBox {
                     this.take_file(path.clone(), None, cx);
                 }
             }))
+            .children(notice)
             .children(answers)
             .children(file)
             .children(recording)
@@ -306,7 +344,7 @@ impl Render for WriteBox {
         if self.to().is_none() {
             return div();
         }
-        if self.is_open() {
+        if self.is_open() || self.without_template() {
             return self.open(window, cx);
         }
         self.closed(cx)
