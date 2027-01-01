@@ -2,7 +2,7 @@
 
 use blank_protocol::whatsapp::{self as server, CallKind, MessageState};
 use blank_ui::icons;
-use blank_whatsapp::Content;
+use blank_whatsapp::{Content, failures::NOT_DELIVERED};
 use gpui::SharedString;
 
 use super::{ChatLine, ChatMessage, Head, LastLine, Lock, Quoted, Way, Wrong, in_short::in_short};
@@ -64,7 +64,7 @@ fn last_line(last: &server::LastLine) -> LastLine {
         server::LastLine::Message {
             state: Some(MessageState::Failed | MessageState::Held),
             ..
-        } => LastLine::Wrong(icons::CIRCLE_ALERT, "Not delivered".into()),
+        } => LastLine::Wrong(icons::CIRCLE_ALERT, NOT_DELIVERED.into()),
         server::LastLine::Message { content, .. } => LastLine::Ours(in_short(content)),
         server::LastLine::Call { kind, seconds, .. } => match kind {
             CallKind::Missed | CallKind::Voicemail => {
@@ -133,18 +133,23 @@ fn wrong(found: &server::Message, now: i64) -> Option<Wrong> {
     if !matches!(found.state, Some(MessageState::Failed | MessageState::Held)) {
         return None;
     }
-    let Some(why) = &found.why else {
-        return Some(Wrong {
-            words: "Not sent".into(),
-            again: Some("Try again".into()),
-            later: None,
-            never_left: true,
-        });
+    // What never left Blank has neither words nor a number of Meta's for what went wrong.
+    let why = match (&found.why, found.error) {
+        (Some(why), _) => why.as_str(),
+        (None, Some(_)) => NOT_DELIVERED,
+        (None, None) => {
+            return Some(Wrong {
+                words: "Not sent".into(),
+                again: Some("Try again".into()),
+                later: None,
+                never_left: true,
+            });
+        }
     };
     let too_early = found.try_again_at.filter(|from| *from > now);
     let can_again = found.try_again_at.is_some() && too_early.is_none();
     Some(Wrong {
-        words: why.clone().into(),
+        words: why.to_string().into(),
         again: can_again.then(|| "Send again".into()),
         later: too_early.map(try_again),
         never_left: false,
