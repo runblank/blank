@@ -15,6 +15,7 @@ mod money;
 mod news;
 mod parts;
 mod refusal;
+pub mod refusals;
 pub mod rules;
 mod selling;
 mod sent;
