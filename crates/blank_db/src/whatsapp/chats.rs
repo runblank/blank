@@ -9,7 +9,9 @@ use sqlx::{AssertSqlSafe, QueryBuilder};
 use super::find::{WhatsAppList, WhatsAppListed, part};
 use super::kept::{kept, select};
 use super::messages::{WhatsAppLine, WhatsAppMessage, whole};
-use super::{StoredObject, WhatsAppBy, WhatsAppFind, WhatsAppPart, WhatsAppRow, allowed, read};
+use super::{
+    StoredObject, WhatsAppBy, WhatsAppFind, WhatsAppPart, WhatsAppRow, allowed, read, write,
+};
 use crate::Database;
 
 kept! {
@@ -121,6 +123,31 @@ pub struct WhatsAppChatLine {
 }
 
 impl Database {
+    /// Meta read the messages it made this template of as offers, by its id of it. Gives the
+    /// chats they stand in, which is none when there is no such message, or not yet.
+    pub fn whatsapp_read_as_offer(
+        &self,
+        made_template: &str,
+    ) -> impl Future<Output = anyhow::Result<Vec<String>>> + Send + 'static {
+        let (db, made_template) = (self.clone(), made_template.to_string());
+        self.run(async move {
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                sqlx::query_scalar(
+                    "UPDATE whatsapp.chats c \
+                        SET read_as_offer_at = greatest(c.read_as_offer_at, m.at) \
+                       FROM (SELECT chat, max(at) AS at FROM whatsapp.messages \
+                              WHERE made_template = $1 GROUP BY chat) m \
+                      WHERE c.id = m.chat RETURNING c.id",
+                )
+                .bind(&made_template)
+                .fetch_all(&mut *conn)
+                .await
+                .context("keep that Meta read messages as offers")
+            })
+            .await
+        })
+    }
+
     /// A part of the list of chats, the newest first. A search also looks in the messages,
     /// and finds chats that only hold messages of campaigns.
     pub fn whatsapp_chats(

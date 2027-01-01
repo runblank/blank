@@ -1,8 +1,17 @@
 //! Writing to somebody without a template although they haven't written for 24 hours. Meta
 //! lets only large accounts do that, and only as long as what they write is no offer.
 
-use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppNumber};
+use std::sync::Arc;
+
+use anyhow::Context;
+use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppNumber, WhatsAppTemplate};
+use blank_protocol::whatsapp::Part;
 use blank_whatsapp::WithoutTemplate;
+
+use crate::{
+    shared::Shared,
+    whatsapp::{news, templates::copy},
+};
 
 /// Meta trusts accounts that can write to this many people a day.
 const TRUSTED_FROM: i32 = 100_000;
@@ -30,6 +39,28 @@ pub(in crate::whatsapp) async fn heard(
     let change = move |row: &mut WhatsAppAccount| take_in(row, at, said);
     let changed = db.change_whatsapp_row(WhatsAppBy::Blank, &[account], change);
     changed.await.map(drop)
+}
+
+/// Meta read messages that were written without a template as offers. It names them by the
+/// template it made of them. Gives whether Blank knows what is meant.
+pub(in crate::whatsapp) async fn read_as_offer(
+    shared: &Arc<Shared>,
+    template: &str,
+) -> anyhow::Result<bool> {
+    let db = shared.database().context("the workspace is not open")?;
+    let own = db.whatsapp_row_of_meta::<WhatsAppTemplate>(WhatsAppBy::Blank, template);
+    if let Some(account) = own
+        .await?
+        .and(db.whatsapp_account(WhatsAppBy::Blank).await?)
+    {
+        copy::one(shared, &db, &account.id, template).await?;
+        return Ok(true);
+    }
+    let chats = db.whatsapp_read_as_offer(template).await?;
+    for chat in &chats {
+        news::changed(shared, &[Part::Chats], Some(chat));
+    }
+    Ok(!chats.is_empty())
 }
 
 /// Meta's news can come late, twice or in the wrong order. What it told last counts.

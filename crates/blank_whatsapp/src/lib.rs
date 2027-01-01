@@ -86,7 +86,7 @@ pub use template::{
 };
 pub use templates::{
     ARCHIVED_FOR, COMPARED_DAYS, ComparedAtMeta, FEWEST_COMPARED, MOST_EDITS, NAME_TAKEN_FOR,
-    ReadyAtMeta, SampleFile, TAKES_GROUP, TEMPLATE_FIELDS, TemplateAtMeta, TemplateDayAtMeta,
-    TemplateIds, TemplateNews, TemplateSaid, TemplateStands, TemplateState, best_ready,
-    editable_again,
+    OFFER_FIELD, ReadyAtMeta, SampleFile, TAKES_GROUP, TEMPLATE_FIELDS, TemplateAtMeta,
+    TemplateDayAtMeta, TemplateIds, TemplateNews, TemplateSaid, TemplateStands, TemplateState,
+    best_ready, editable_again, read_as_offer,
 };

@@ -21,6 +21,21 @@ pub const TEMPLATE_FIELDS: [&str; 5] = [
     "message_template_optimization_spec_update",
 ];
 
+/// The kind of change that says a template is an offer although it was sent as something else.
+/// It may be one that Meta made of a message that was written without a template.
+pub const OFFER_FIELD: &str = "template_correct_category_detection";
+
+/// Meta's id of the template it read as an offer.
+pub fn read_as_offer(change: &Value) -> Option<String> {
+    let value = &change["value"];
+    let is_one = change["field"] == OFFER_FIELD && value["correct_category"] == "MARKETING";
+    match &value["message_template_id"] {
+        Value::Number(id) if is_one => Some(id.to_string()),
+        id if is_one => id.as_str().map(str::to_string),
+        _ => None,
+    }
+}
+
 /// One thing Meta told about a template.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateNews {

@@ -43,6 +43,9 @@ const AGAIN: i64 = 5;
 const TRIES: u32 = 10;
 const BETWEEN: Duration = Duration::from_secs(30);
 
+/// How the names of the templates begin that Meta makes of messages written without one.
+const MADE: &str = "auto_generated_";
+
 /// Meta's subcode for something that isn't there.
 const NOT_THERE: i64 = 33;
 
@@ -228,7 +231,14 @@ async fn take_in(
     beside: &Beside,
     asked_at: i64,
 ) -> anyhow::Result<usize> {
-    let found = said.iter().filter(|one| !Chooses::is_one(one));
+    // Meta makes some by itself, for a campaign or of a message written without one.
+    let made = |one: &Value| {
+        one["name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with(MADE))
+    };
+    let by_itself = |one: &&Value| Chooses::is_one(one) || made(one);
+    let found = said.iter().filter(|one| !by_itself(one));
     let found = found.filter_map(TemplateAtMeta::read);
     let usual = beside.usual;
     let rows: Vec<WhatsAppTemplate> = found
@@ -273,7 +283,7 @@ impl Beside {
 }
 
 /// Asks Meta for one template and takes it in, or takes it out when Meta no longer has it.
-pub(super) async fn one(
+pub(in crate::whatsapp) async fn one(
     shared: &Arc<Shared>,
     db: &Database,
     account: &str,

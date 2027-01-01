@@ -22,6 +22,8 @@ pub struct Status {
     pub ours: Option<String>,
     /// Meta's id of the template of a campaign where Meta chooses, which sent it by itself.
     pub chosen_by: Option<String>,
+    /// Meta's id of the template it made of a message that was written without one.
+    pub made_template: Option<String>,
     pub price: Option<Price>,
     /// Until when everything to them is free, after they came from an ad.
     pub free_until: Option<i64>,
@@ -60,10 +62,11 @@ impl Status {
             costs,
             category: written(&pricing["category"]),
         });
-        let chosen_by = match &status["context"]["message_template_id"] {
+        let id = |id: &Value| match id {
             Value::Number(id) => Some(id.to_string()),
             id => text(id).map(str::to_string),
         };
+        let chosen_by = id(&status["context"]["message_template_id"]);
         let conversation = &status["conversation"];
         let from_ad = pricing["type"] == "free_entry_point"
             || conversation["origin"]["type"] == "referral_conversion";
@@ -87,6 +90,7 @@ impl Status {
                 .filter(|_| chosen_by.is_none())
                 .map(str::to_string),
             chosen_by,
+            made_template: id(&status["template_id"]),
             price,
             free_until: moment(&conversation["expiration_timestamp"]).filter(|_| from_ad),
             trouble: Trouble::read(&status["errors"]),

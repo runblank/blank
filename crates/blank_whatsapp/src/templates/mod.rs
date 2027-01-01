@@ -18,7 +18,10 @@ pub use compared::{COMPARED_DAYS, ComparedAtMeta, FEWEST_COMPARED};
 pub use figures::TemplateDayAtMeta;
 pub use files::SampleFile;
 pub use from_meta::TemplateAtMeta;
-pub use news::{Stands as TemplateStands, TEMPLATE_FIELDS, TemplateNews, TemplateSaid};
+pub use news::{
+    OFFER_FIELD, Stands as TemplateStands, TEMPLATE_FIELDS, TemplateNews, TemplateSaid,
+    read_as_offer,
+};
 pub use ready::{ReadyAtMeta, TAKES_GROUP, best_ready};
 pub(crate) use special::SEE_PRODUCT;
 pub use state::{ARCHIVED_FOR, MOST_EDITS, NAME_TAKEN_FOR, TemplateState, editable_again};

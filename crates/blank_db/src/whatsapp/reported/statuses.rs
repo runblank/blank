@@ -23,6 +23,8 @@ pub struct WhatsAppStatus {
     /// In ten-thousandths of the currency, when Meta says so.
     pub cost: Option<i64>,
     pub counted_as: Option<String>,
+    /// Meta's id of the template it made of a message that was written without one.
+    pub made_template: Option<String>,
     /// Why it failed: Meta's number, the words, and when it may be tried again.
     pub error: Option<i32>,
     pub why: Option<String>,
@@ -48,6 +50,9 @@ pub(super) async fn came(
     message.meta_id = Some(status.meta_id.clone());
     message.cost = status.cost.or(before.cost);
     message.counted_as = status.counted_as.clone().or(message.counted_as);
+    if before.template.is_none() {
+        message.made_template = status.made_template.clone().or(message.made_template);
+    }
     let (mut state, at) = (status.state.as_str(), report.at);
     if state != "accepted"
         && let Some(member) = people::member(&mut *conn, report).await?

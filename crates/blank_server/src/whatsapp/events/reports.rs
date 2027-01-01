@@ -168,6 +168,7 @@ pub(super) fn of_status(number: &str, status: Status) -> Vec<WhatsAppReport> {
         state: status.state.to_string(),
         cost: price.as_ref().filter(|price| !price.costs).map(|_| 0),
         counted_as: price.map(|price| price.category),
+        made_template: status.made_template,
         error: reason.and_then(|number| i32::try_from(number).ok()),
         why: trouble.map(|trouble| {
             let words = not_delivered.and_then(NotDelivered::words);
