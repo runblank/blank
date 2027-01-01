@@ -16,6 +16,7 @@ type Choose = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub struct FileField {
     id: ElementId,
     name: Option<SharedString>,
+    empty: SharedString,
     bad: bool,
     choose: Choose,
 }
@@ -29,6 +30,7 @@ impl FileField {
         Self {
             id: id.into(),
             name: None,
+            empty: "No file chosen".into(),
             bad: false,
             choose: Box::new(choose),
         }
@@ -37,6 +39,12 @@ impl FileField {
     /// The name of the file it holds.
     pub fn name(mut self, name: Option<impl Into<SharedString>>) -> Self {
         self.name = name.map(Into::into);
+        self
+    }
+
+    /// What it says while it holds no file.
+    pub fn empty(mut self, words: impl Into<SharedString>) -> Self {
+        self.empty = words.into();
         self
     }
 
@@ -53,7 +61,7 @@ impl RenderOnce for FileField {
             bad: self.bad,
             disabled: false,
         };
-        let name = self.name.unwrap_or_else(|| "No file chosen".into());
+        let name = self.name.unwrap_or(self.empty);
         let wait = cx.theme().colors.wait;
         form_frame(look, false, cx)
             .h(px(30.0))
