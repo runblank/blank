@@ -9,7 +9,7 @@ use gpui::{
 
 use super::attempt::{Attempt, AttemptEvent, waiting_line};
 use super::number_name::NumberName;
-use super::steps::{steps_card, steps_failure, steps_list, steps_page};
+use super::steps::{steps_card, steps_failure, steps_list, steps_page, steps_words};
 use super::where_used::where_used;
 use crate::whatsapp::{Frame, PlaceView};
 
@@ -195,7 +195,11 @@ impl ConnectView {
             .child(label)
             .child(name)
             .child(div().flex().mt(px(16.0)).child(done));
-        Some((card, div()))
+        let mut words = vec!["Your team sees this name on every chat."];
+        if self.on_phone {
+            words.push("Your last 6 months of chats are coming in. Groups stay on your phone.");
+        }
+        Some((card, steps_words(&words, cx)))
     }
 }
 

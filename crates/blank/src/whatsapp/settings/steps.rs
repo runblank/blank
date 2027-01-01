@@ -77,6 +77,13 @@ pub(super) fn steps_list(steps: &[&'static str], notice: Option<&'static str>, c
             )
             .child(div().flex_1().min_w_0().child(*step))
     });
+    steps_column(cx)
+        .children(lines)
+        .children(notice.map(|words| div().mt(px(7.0)).child(Notice::new(words).narrow())))
+}
+
+/// What stands beside the card, one thing under the other.
+fn steps_column(cx: &App) -> Div {
     div()
         .flex()
         .flex_col()
@@ -85,9 +92,12 @@ pub(super) fn steps_list(steps: &[&'static str], notice: Option<&'static str>, c
         .max_w(px(STEPS_WIDTH))
         .pt(px(17.0))
         .gap(px(9.0))
-        .text_color(colors.soft)
-        .children(lines)
-        .children(notice.map(|words| div().mt(px(7.0)).child(Notice::new(words).narrow())))
+        .text_color(cx.theme().colors.soft)
+}
+
+/// Words beside the card that are no steps, one line each.
+pub(super) fn steps_words(words: &[&'static str], cx: &App) -> Div {
+    steps_column(cx).children(words.iter().map(|words| div().child(*words)))
 }
 
 /// Why something did not work, in red under the button that began it.
