@@ -128,6 +128,15 @@ kept! {
     }
 }
 
+impl WhatsAppPayment {
+    /// The order this money came for when that was paid already. Such a payment has a number of
+    /// its own, and no message asks for it.
+    pub fn again_for(&self) -> Option<&str> {
+        let order = self.content.0.get("order")?.as_str()?;
+        (order != self.order_number).then_some(order)
+    }
+}
+
 /// Payments by their `at`, the newest first.
 impl WhatsAppListed for WhatsAppWith<WhatsAppPayment> {
     type Of = ();
@@ -214,6 +223,33 @@ impl Database {
                     .fetch_all(&mut *conn)
                     .await
                     .context("read the payments of messages")
+            })
+            .await
+        })
+    }
+
+    /// What came for these orders of a chat when they were paid already, the oldest first.
+    pub fn whatsapp_paid_again(
+        &self,
+        chat: &str,
+        orders: Vec<String>,
+    ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppPayment>>> + Send + 'static {
+        let (db, chat) = (self.clone(), chat.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.payments t \
+                      WHERE t.chat = $1 AND t.content->>'order' = ANY($2) \
+                        AND t.order_number <> t.content->>'order' \
+                      ORDER BY t.paid_at, t.order_number",
+                    select("t", WhatsAppPayment::COLUMNS)
+                );
+                sqlx::query_as(AssertSqlSafe(sql))
+                    .bind(&chat)
+                    .bind(&orders)
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("read what was paid again")
             })
             .await
         })

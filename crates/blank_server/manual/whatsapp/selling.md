@@ -12,4 +12,5 @@
 - Products come from the owner's list. To change a price, change the row, and Blank tells Meta.
 - `Completed` and `Canceled` are final.
 - A refund is money. Use the amount the owner said, and never offer one to a customer yourself. An order can be refunded in parts, never more in all than was paid, and not at all when it was paid to a UPI ID.
+- An order can be paid twice. The second payment is a row of its own in `whatsapp.payments`, with the order in `content->>'order'`. `refund` with the order's number gives that one back first: the check says `paid_again`.
 - Meta rejected a product: read `why` in `whatsapp.products`, put the row right, then `ask_product_review`.

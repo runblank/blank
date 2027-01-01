@@ -38,6 +38,8 @@ pub(in crate::whatsapp) async fn refund(work: &Work, with: Refund, step: Step) -
     let Some(payment) = payment.await.map_err(broke)? else {
         return Err(vec![no_order()]);
     };
+    let payment = goes_first(work, payment).await?;
+    let order = payment.again_for().unwrap_or(&payment.order_number);
     let all = accounts(work).await?;
     let account = (all.iter()).find(|account| Some(&account.name) == payment.through.as_ref());
     let (paid, left) = (paid(&payment), left(&payment));
@@ -57,7 +59,10 @@ pub(in crate::whatsapp) async fn refund(work: &Work, with: Refund, step: Step) -
         return Err(refused.into_iter().collect());
     };
     if step == Step::Check {
-        let would = json!({ "order": payment.order_number, "amount": amount });
+        let mut would = json!({ "order": order, "amount": amount });
+        if payment.again_for().is_some() {
+            would["paid_again"] = json!(payment.order_number);
+        }
         return Ok((Came::Would(would), Vec::new()));
     }
 
@@ -92,18 +97,34 @@ pub(in crate::whatsapp) async fn refund(work: &Work, with: Refund, step: Step) -
         Err(MetaError::NoAnswer) | Ok(_) => None,
         Err(why) => Some(why.refusal()),
     };
-    let order = &payment.order_number;
-    keep(work, &db, order, asked, said.ok(), refused.is_some()).await;
+    let number = &payment.order_number;
+    keep(work, &db, number, asked, said.ok(), refused.is_some()).await;
     match refused {
         Some(refused) => Err(vec![refused]),
         None => {
             let gives = Stands {
-                name: payment.order_number,
+                name: order.to_string(),
                 state: "Processing".to_string(),
             };
             Ok((Came::Done(gives), Vec::new()))
         }
     }
+}
+
+/// The payment that goes back first. What came for an order that was paid already never belonged
+/// to it, so that goes back before the order's own.
+async fn goes_first(work: &Work, order: WhatsAppPayment) -> Result<WhatsAppPayment, Vec<Refusal>> {
+    let orders = vec![order.order_number.clone()];
+    let again = work.db.whatsapp_paid_again(&order.chat, orders);
+    let mut again = again.await.map_err(broke)?.into_iter();
+    Ok(again.find(isnt_back).unwrap_or(order))
+}
+
+/// Whether something of it is still there. As long as nobody knows whether Meta took a refund,
+/// somebody who asks once more means the same one.
+fn isnt_back(payment: &WhatsAppPayment) -> bool {
+    let unsure = |refund: &Refunded| refund.is_on_its_way() && refund.id.is_none();
+    Refunds::left(payment) > 0 || Refunds::of(payment).iter().any(unsure)
 }
 
 fn paid(payment: &WhatsAppPayment) -> Money {
@@ -259,5 +280,31 @@ mod tests {
         assert_eq!(why(note(&mut payment, asked(6_800, 900))), Ok(()));
         payment.state = "waiting".to_string();
         assert!(cant_refund(&payment).is_some());
+    }
+
+    #[test]
+    fn what_came_again_isnt_back_until_meta_took_all_of_it() {
+        let mut again = WhatsAppPayment {
+            state: "paid".to_string(),
+            amount: 16_800,
+            ..WhatsAppPayment::default()
+        };
+        let mut whole = Refunded {
+            amount: 16_800,
+            state: RefundStands::OnItsWay,
+            at: 100,
+            id: None,
+            instant: false,
+            asked_at: 100,
+        };
+        assert!(isnt_back(&again));
+        Refunds::keep(&mut again, &[whole.clone()]);
+        assert!(isnt_back(&again));
+        whole.id = Some("R1".to_string());
+        Refunds::keep(&mut again, &[whole.clone()]);
+        assert!(!isnt_back(&again));
+        whole.state = RefundStands::Failed;
+        Refunds::keep(&mut again, &[whole]);
+        assert!(isnt_back(&again));
     }
 }

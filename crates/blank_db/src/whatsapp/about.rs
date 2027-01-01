@@ -58,9 +58,11 @@ pub const WHATSAPP_ABOUT: [(&str, &str); 7] = [
         "whatsapp.payments",
         "SELECT jsonb_build_array(t.order_number, t.chat, t.amount, t.currency, t.through, \
                 t.paid_at, t.refunded, a.through, a.address) AS kept \
-           FROM whatsapp.payments t \
+           FROM whatsapp.payments o \
+           JOIN whatsapp.payments t ON t.chat = o.chat \
+                AND o.order_number IN (t.order_number, t.content->>'order') \
            LEFT JOIN whatsapp.payment_accounts a ON a.name = t.through \
-          WHERE t.order_number = btrim($1->>'order')",
+          WHERE o.order_number = btrim($1->>'order')",
     ),
     (
         "whatsapp.payment_accounts",
