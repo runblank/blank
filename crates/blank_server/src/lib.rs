@@ -35,6 +35,7 @@ mod tools;
 mod tried;
 mod turns;
 mod view;
+mod whatsapp;
 mod ws;
 
 use std::{
