@@ -18,6 +18,7 @@ use crate::{
     shared::unix_secs,
     whatsapp::{
         functions::{Answer, By, Came, Step, Work, broke, not_allowed, nothing_stops},
+        may,
         meta::MetaError,
         save_number::at_meta,
         send::{LONGEST_WAIT, LOOKS_EVERY, Stands},
@@ -97,6 +98,7 @@ pub(in crate::whatsapp) async fn change_members(
     };
     let keys = people.iter().map(|one| vec![one.place.to_string()]);
     let keys: Vec<Vec<String>> = keys.collect();
+    may::change_all(&work.db, keys.clone(), wait).await?;
     let by = WhatsAppBy::Person;
     let written = work.db.change_whatsapp_rows(by, keys, wait).await;
     if written.map_err(broke)?.len() < people.len() {

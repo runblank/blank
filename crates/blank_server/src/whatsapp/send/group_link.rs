@@ -21,6 +21,7 @@ use super::{
 use crate::whatsapp::{
     functions::{Answer, By, Came, Step, Work, broke, not_allowed, nothing_stops},
     groups::{Group, refusal, told, who_are},
+    may,
     meta::MetaError,
     prices::PriceList,
     reading,
@@ -187,10 +188,8 @@ impl Link {
 
     /// Has Meta make another link. The one before stops working.
     async fn another(&mut self, work: &Work) -> Result<(), Vec<Refusal>> {
-        let allowed = work.db.whatsapp_allows("whatsapp.groups", "UPDATE").await;
-        if !allowed.map_err(broke)? {
-            return Err(not_allowed());
-        }
+        let gone = |row: &mut WhatsAppGroup| row.link = None;
+        may::change(&work.db, &[&self.group.row.id], gone).await?;
         let said = async {
             let (meta, _) = at_meta(work, &self.group.number)?;
             let group = self.group.row.meta_id.as_ref().ok_or(MetaError::NoKey)?;
