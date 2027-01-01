@@ -1,0 +1,196 @@
+//! What can be wrong with the catalog, an order, a payment and the details of a business.
+
+use crate::{
+    AskForPayment, DeliverTo, Delivery, Money, Refusal,
+    rules::{
+        EMPTY,
+        message::{LONGEST_BODY, LONGEST_FOOTER},
+        text::too_long,
+    },
+};
+
+pub const LONGEST_ORDER: usize = 35;
+pub const LONGEST_ITEM: usize = 60;
+pub const LONGEST_REASON: usize = 120;
+/// The most one payment to a UPI ID may be, in paise.
+pub const MOST_BY_UPI: i64 = 50_000_000;
+
+/// The sums of an order, in the smallest unit of its currency.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sums {
+    pub items: i64,
+    pub tax: i64,
+    pub delivery: i64,
+    pub discount: i64,
+    pub total: i64,
+}
+
+impl AskForPayment {
+    /// The sums, as far as its amounts are amounts.
+    pub fn sums(&self, currency: &str) -> Option<Sums> {
+        let amount = |units: f64| Some(Money::of(units, currency)?.amount);
+        let extra = self.extra.unwrap_or_default();
+        let mut sums = Sums {
+            items: 0,
+            tax: amount(extra.tax)?,
+            delivery: amount(extra.delivery)?,
+            discount: amount(extra.discount)?,
+            total: 0,
+        };
+        for item in &self.items {
+            let all = amount(item.price)?.checked_mul(whole(item.quantity)?)?;
+            sums.items = sums.items.checked_add(all)?;
+        }
+        sums.total = sums.items + sums.tax + sums.delivery - sums.discount;
+        Some(sums)
+    }
+}
+
+/// A quantity: a whole number, 1 or more.
+fn whole(quantity: f64) -> Option<i64> {
+    let fits = quantity.fract() == 0.0 && (1.0..=9_999_999.0).contains(&quantity);
+    fits.then_some(quantity as i64)
+}
+
+/// Everything wrong with an order that is to be paid in the chat, as far as it can be seen from
+/// the order itself.
+pub fn check_payment(asked: &AskForPayment, currency: &str) -> Vec<Refusal> {
+    let mut wrong: Vec<Refusal> = wrong_order(&asked.order).into_iter().collect();
+    wrong.extend(too_long("text", &asked.text, LONGEST_BODY));
+    wrong.extend(too_long("footer", &asked.footer, LONGEST_FOOTER));
+    if asked.items.is_empty() {
+        wrong.push(Refusal::empty("items", EMPTY));
+    }
+    let is_amount = |units: f64| Money::of(units, currency).is_some_and(|sum| sum.amount >= 0);
+    for (place, item) in asked.items.iter().enumerate() {
+        let at = format!("items.{place}");
+        if item.name.trim().is_empty() {
+            wrong.push(Refusal::empty(format!("{at}.name"), "Enter a name."));
+        }
+        wrong.extend(too_long(&format!("{at}.name"), &item.name, LONGEST_ITEM));
+        if whole(item.quantity).is_none() {
+            let why = "The quantity has to be a whole number, 1 or more.";
+            wrong.push(Refusal::at(at, why));
+        } else if !is_amount(item.price) {
+            wrong.push(Refusal::at(at, "Enter the price as a number, like 18,400."));
+        }
+    }
+    let extra = asked.extra.unwrap_or_default();
+    for (field, units, what) in [
+        ("tax", extra.tax, "the tax"),
+        ("delivery", extra.delivery, "the delivery"),
+        ("discount", extra.discount, "the discount"),
+    ] {
+        if !is_amount(units) {
+            let why = format!("Enter {what} as a number, like 18,400.");
+            wrong.push(Refusal::at(format!("extra.{field}"), why));
+        }
+    }
+    if let Some(sums) = asked.sums(currency) {
+        if sums.discount > 0 && sums.discount >= sums.items {
+            let why = "The discount has to be less than the price of the products.";
+            wrong.push(Refusal::at("extra.discount", why));
+        } else if sums.total <= 0 && !asked.items.is_empty() {
+            wrong.push(Refusal::empty("items", "Enter an amount."));
+        }
+    }
+    if let Some(Delivery::Parts(place)) = &asked.deliver_to {
+        check_delivery(place, &mut wrong);
+    }
+    wrong
+}
+
+fn check_delivery(place: &DeliverTo, wrong: &mut Vec<Refusal>) {
+    for (field, value) in [
+        ("name", &place.name),
+        ("address", &place.address),
+        ("city", &place.city),
+        ("state", &place.state),
+        ("pin", &place.pin),
+    ] {
+        if value.trim().is_empty() {
+            wrong.push(Refusal::empty(format!("deliver_to.{field}"), EMPTY));
+        }
+    }
+    let pin = place.pin.trim();
+    if !pin.is_empty() && !(pin.len() == 6 && pin.bytes().all(|byte| byte.is_ascii_digit())) {
+        wrong.push(Refusal::at("deliver_to.pin", "A pin code has 6 digits."));
+    }
+}
+
+/// What is wrong with an order number.
+pub fn wrong_order(order: &str) -> Option<Refusal> {
+    let fits = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '.' | '-');
+    if order.trim().is_empty() {
+        Some(Refusal::empty("order", EMPTY))
+    } else if !order.chars().all(fits) {
+        let why = "Use only letters, numbers, dashes, dots and underscores.";
+        Some(Refusal::at("order", why))
+    } else {
+        too_long("order", order, LONGEST_ORDER)
+    }
+}
+
+/// An order with this number was there before.
+pub fn used_order(order: &str) -> Refusal {
+    let why = format!("You've already used {order}. Every order needs its own number.");
+    Refusal::at("order", why)
+}
+
+/// Fewer are left than the order wants.
+pub fn in_stock(item: usize, left: i64) -> Refusal {
+    let why = format!("You only have {left} in stock.");
+    Refusal::at(format!("items.{item}"), why).warning()
+}
+
+/// More than a UPI ID takes at once.
+pub fn above_upi() -> Refusal {
+    let most = Money {
+        amount: MOST_BY_UPI,
+        currency: "INR".to_string(),
+    };
+    let why = format!("UPI allows up to {most} per payment. Choose a payment company for more.");
+    Refusal::at("through", why)
+}
+
+/// How long an order can be paid, in seconds, from words like `1 day` or `3 hours`. Nothing
+/// inside means that there is no limit.
+pub fn pay_within(words: &str) -> Result<Option<i64>, Refusal> {
+    let words = words.trim().to_ascii_lowercase();
+    if words == "no limit" {
+        return Ok(None);
+    }
+    let seconds = words.split_once(' ').and_then(|(count, unit)| {
+        let unit = match unit.trim().trim_end_matches('s') {
+            "minute" => 60,
+            "hour" => 3_600,
+            "day" => 86_400,
+            _ => return None,
+        };
+        let count: i64 = count
+            .parse()
+            .ok()
+            .filter(|count| (1..=10_000).contains(count))?;
+        Some(count * unit)
+    });
+    match seconds {
+        // Meta takes nothing that ends in less than 5 minutes.
+        Some(seconds) if seconds >= 300 => Ok(Some(seconds)),
+        _ => Err(Refusal::at("pay_within", "Like 1 day or 3 hours.")),
+    }
+}
+
+/// What is wrong with the amount that is given back.
+pub fn wrong_refund(amount: f64, paid: &Money) -> Option<Refusal> {
+    match Money::of(amount, &paid.currency) {
+        Some(sum) if sum.amount > paid.amount => Some(
+            Refusal::at(
+                "amount",
+                format!("They paid {paid}. You can't refund more than that."),
+            )
+            .next("a smaller amount"),
+        ),
+        Some(sum) if sum.amount > 0 => None,
+        _ => Some(Refusal::at("amount", "Enter an amount.")),
+    }
+}
