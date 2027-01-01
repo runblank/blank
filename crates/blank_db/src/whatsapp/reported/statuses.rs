@@ -20,8 +20,9 @@ pub struct WhatsAppStatus {
     pub id: Option<String>,
     /// As a message has it, or `played`.
     pub state: String,
-    /// In ten-thousandths of the currency, when Meta says so.
+    /// In ten-thousandths of the currency, when Meta says so. In a group, for the one member.
     pub cost: Option<i64>,
+    /// What Meta charges for, whenever it says anything about the cost.
     pub counted_as: Option<String>,
     /// Meta's id of the template it made of a message that was written without one.
     pub made_template: Option<String>,
@@ -57,7 +58,12 @@ pub(super) async fn came(
     if state != "accepted"
         && let Some(member) = people::member(&mut *conn, report).await?
     {
-        got_to(&mut message.members.0, &member, state, at);
+        let members = &mut message.members.0;
+        got_to(members, &member, state, at);
+        if status.counted_as.is_some() {
+            costs(members, &member, status.cost);
+            message.cost = all_costs(members);
+        }
         let people = people::members(&mut *conn, &before.chat).await?;
         state = all(&message.members.0, people);
     }
@@ -119,15 +125,31 @@ fn got_to(members: &mut Vec<Value>, member: &Named, state: &str, at: i64) {
         "read" | "played" => "read_at",
         _ => return,
     };
+    let noted = of_member(members, member);
+    let first = noted[moment].as_i64().map_or(at, |known| known.min(at));
+    noted[moment] = first.into();
+}
+
+/// Notes on a message in a group what it cost for one member, as far as Meta says.
+fn costs(members: &mut Vec<Value>, member: &Named, cost: Option<i64>) {
+    of_member(members, member)["cost"] = json!(cost);
+}
+
+/// What a message in a group cost for everybody together. Nothing as soon as Meta doesn't say it
+/// for one of them.
+fn all_costs(members: &[Value]) -> Option<i64> {
+    let told = members.iter().filter_map(|member| member.get("cost"));
+    told.map(Value::as_i64).sum()
+}
+
+/// What is noted on a message in a group about one member.
+fn of_member<'a>(members: &'a mut Vec<Value>, member: &Named) -> &'a mut Value {
     let place = members.iter().position(|known| known["who"] == *member.who);
     let place = place.unwrap_or_else(|| {
         members.push(json!({ "who": member.who, "person": member.name }));
         members.len() - 1
     });
-    let first = members[place][moment]
-        .as_i64()
-        .map_or(at, |known| known.min(at));
-    members[place][moment] = first.into();
+    &mut members[place]
 }
 
 /// How far a message got with everybody in the group.
@@ -163,5 +185,21 @@ mod tests {
         got_to(&mut members, &member("b"), "read", 35);
         assert_eq!(all(&members, 2), "read");
         assert_eq!(members[1]["read_at"], 35);
+    }
+
+    #[test]
+    fn a_message_in_a_group_is_free_when_it_is_for_everybody() {
+        let member = |who: &str| Named {
+            who: who.to_string(),
+            name: String::new(),
+        };
+        let mut members = Vec::new();
+        costs(&mut members, &member("a"), Some(0));
+        got_to(&mut members, &member("b"), "delivered", 25);
+        assert_eq!(all_costs(&members), Some(0));
+        costs(&mut members, &member("b"), None);
+        assert_eq!(all_costs(&members), None);
+        costs(&mut members, &member("a"), Some(0));
+        assert_eq!(all_costs(&members), None);
     }
 }
