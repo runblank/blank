@@ -356,3 +356,105 @@ pub enum Place {
     },
     Payments,
 }
+
+impl Place {
+    /// How the place is shown.
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Chats { .. } | Self::Missed { .. } => Kind::Tab(Tab::Chats),
+            Self::Calls => Kind::Tab(Tab::Calls),
+            Self::Templates => Kind::Tab(Tab::Templates),
+            Self::Flows => Kind::Tab(Tab::Flows),
+            Self::Campaigns => Kind::Tab(Tab::Campaigns),
+            Self::Links { .. } => Kind::Tab(Tab::Links),
+            Self::Catalog => Kind::Tab(Tab::Catalog),
+            Self::Insights { .. } => Kind::Tab(Tab::Insights),
+            Self::Template { .. }
+            | Self::ReadyTemplate { .. }
+            | Self::TemplateGroup { .. }
+            | Self::Flow { .. }
+            | Self::Campaign { .. }
+            | Self::Link { .. }
+            | Self::Greeting { .. }
+            | Self::SignUpLink { .. }
+            | Self::Product { .. }
+            | Self::GroupInfo { .. } => Kind::Side,
+            Self::Connect { .. }
+            | Self::MoveNumber { .. }
+            | Self::TemplateForm { .. }
+            | Self::TemplateLibrary
+            | Self::UseReady { .. }
+            | Self::TemplateGroups
+            | Self::TemplateGroupForm { .. }
+            | Self::CompareTemplates { .. }
+            | Self::TemplateResults { .. }
+            | Self::CampaignForm { .. }
+            | Self::Offers
+            | Self::SignUpForm { .. }
+            | Self::LinkForm { .. }
+            | Self::GreetingForm { .. }
+            | Self::FlowForm { .. }
+            | Self::CatalogSetup
+            | Self::BusinessDetails
+            | Self::GroupForm { .. }
+            | Self::Profile { .. }
+            | Self::NewChats { .. }
+            | Self::Blocked { .. }
+            | Self::BlueTick { .. }
+            | Self::Username { .. } => Kind::Page,
+            Self::NewChat
+            | Self::ChooseTemplate { .. }
+            | Self::Say { .. }
+            | Self::Show { .. }
+            | Self::SendFlow { .. }
+            | Self::AskToCall { .. }
+            | Self::AskForPayment { .. }
+            | Self::UpdateOrder { .. }
+            | Self::SendGroupLink { .. }
+            | Self::Audience
+            | Self::HighestPrice { .. }
+            | Self::PriceAgreement
+            | Self::AddPayments => Kind::Dialog,
+            Self::Numbers
+            | Self::CallSettings { .. }
+            | Self::PhoneSystem { .. }
+            | Self::AccountAtMeta
+            | Self::PinAndStorage { .. }
+            | Self::Payments => Kind::Settings,
+        }
+    }
+
+    /// The tab or page a side panel stands beside.
+    pub fn beside(&self) -> Option<Place> {
+        let links = |part| Some(Self::Links { part });
+        match self {
+            Self::Template { .. } => Some(Self::Templates),
+            Self::ReadyTemplate { .. } => Some(Self::TemplateLibrary),
+            Self::TemplateGroup { .. } => Some(Self::TemplateGroups),
+            Self::Flow { .. } => Some(Self::Flows),
+            Self::Campaign { .. } => Some(Self::Campaigns),
+            Self::Link { .. } => links(LinksPart::Links),
+            Self::Greeting { .. } => links(LinksPart::Greetings),
+            Self::SignUpLink { .. } => links(LinksPart::SignUps),
+            Self::Product { .. } => Some(Self::Catalog),
+            Self::GroupInfo { group } => Some(Self::Chats {
+                chat: Some(group.clone()),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether the page is about a number's own settings, so the top bar marks Settings
+    /// while it shows.
+    pub fn is_about_settings(&self) -> bool {
+        matches!(
+            self,
+            Self::MoveNumber { .. }
+                | Self::Profile { .. }
+                | Self::NewChats { .. }
+                | Self::Blocked { .. }
+                | Self::BlueTick { .. }
+                | Self::Username { .. }
+        ) || self.kind() == Kind::Settings
+    }
+}
