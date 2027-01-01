@@ -50,7 +50,7 @@ pub(in crate::whatsapp) async fn save_signup_link(
         wrong.push(name_taken("a link"));
     }
     if !can_sign_up_with(&number.phone) {
-        let why = "The In-App Signup API is not enabled for this Messaging account.";
+        let why = "Meta doesn't offer sign-up links in this country.";
         wrong.push(Refusal::at("number", why));
     }
     let policy = had("privacy_policy").filter(|had| !had.is_empty() && *had != with.privacy_policy);
