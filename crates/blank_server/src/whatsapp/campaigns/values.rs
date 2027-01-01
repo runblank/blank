@@ -6,13 +6,14 @@ use blank_db::{
     Database, Stored, WhatsAppCampaign, WhatsAppMessage, WhatsAppTemplate, WhatsAppTurn,
 };
 use blank_whatsapp::{
-    Clock, Content, Found, Product, Refusal, SentSpecial, SentTemplate, Template, ValueFrom,
+    ChosenTemplate, Clock, Content, Found, Product, Refusal, SentSpecial, SentTemplate, Template,
+    ValueFrom,
     rules::values::{self, Sending},
 };
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::audience::Asked;
+use super::{audience::Asked, chosen_by_meta};
 use crate::whatsapp::{
     functions::Work,
     send::{Stands, for_sale, look_up},
@@ -46,6 +47,8 @@ pub(super) async fn check(
 /// Writes the messages of a campaign that goes out now.
 pub(super) struct Writes {
     template: Template,
+    /// Meta picks the products where it chooses the people, and doesn't say which.
+    picks: Option<&'static str>,
     /// What is the same on every message.
     message: WhatsAppMessage,
     products: BTreeMap<String, Product>,
@@ -71,7 +74,9 @@ impl Writes {
         });
         let codes = values::codes(&template, &texts.collect()).into_iter();
         let products = for_sale(db, codes.map(|(_, code)| code).collect()).await?;
+        let chosen = campaign.meta_chooses.as_ref();
         Ok(Writes {
+            picks: chosen.and_then(|_| ChosenTemplate::picks(&template.kind)),
             message: WhatsAppMessage {
                 number: campaign.number.clone(),
                 campaign: Some(campaign.name.clone()),
@@ -94,7 +99,8 @@ impl Writes {
     /// The message of one person. Nothing when their row holds something that can't be sent.
     pub(super) fn message(&self, turn: &WhatsAppTurn) -> Option<WhatsAppMessage> {
         let values = Value::Object(turn.values.0.clone());
-        let values = BTreeMap::<String, String>::deserialize(values).ok()?;
+        let mut values = BTreeMap::<String, String>::deserialize(values).ok()?;
+        values.retain(|key, _| self.picks != Some(key));
         let content = Content::Template(Box::new(self.sent(&values, &turn.phone)?));
         let Ok(Value::Object(holds)) = serde_json::to_value(&content) else {
             return None;
@@ -121,7 +127,11 @@ impl Writes {
         };
         let codes = values::codes(&self.template, values);
         let sold = |(_, code): &(String, String)| self.products.contains_key(code);
-        if !values::check(&self.template, values, &sending).is_empty() || !codes.iter().all(sold) {
+        let mut wrong = values::check(&self.template, values, &sending);
+        if self.picks.is_some() {
+            chosen_by_meta::without_products(&self.template.kind, &mut wrong);
+        }
+        if !wrong.is_empty() || !codes.iter().all(sold) {
             return None;
         }
         let found = Found {

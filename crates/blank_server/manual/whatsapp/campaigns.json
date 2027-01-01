@@ -11,7 +11,7 @@
       "audience.only": "Just these people, by name or phone.",
       "audience.leave_out": "Everyone but these people, by name or phone.",
       "values": "Where each variable comes from: {\"1\": {\"column\": \"first_name\"}, \"2\": {\"text\": \"15%\"}}. A template whose offer ends also takes {\"ends\": {\"text\": \"2027-01-31 20:00\"}}.",
-      "meta_chooses": "Only for Marketing templates, when the owner asked for it. Meta picks who in the audience gets it and when, within a budget. Needs at least 100 people.",
+      "meta_chooses": "Only for Marketing templates, when the owner asked for it. Meta picks who in the audience gets it and when, within a budget. Needs at least 100 people. In a product template Meta also picks the products for each person: leave them out of values.",
       "meta_chooses.looks_for": "Looks for.",
       "meta_chooses.budget": "In rupees.",
       "meta_chooses.budget_is": "Budget is.",

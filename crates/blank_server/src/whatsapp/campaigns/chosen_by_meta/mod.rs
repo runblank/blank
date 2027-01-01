@@ -13,6 +13,10 @@ use serde_json::Value;
 
 use crate::whatsapp::{functions::Answer, send::Stands};
 
+mod shop;
+
+pub(super) use shop::without_products;
+
 /// What is asked of Meta as the row of a campaign keeps it, with its end and what is wrong.
 pub(super) fn kept(
     asked: &Asked,

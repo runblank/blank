@@ -10,6 +10,7 @@ use blank_whatsapp::{Refusal, refusals::campaigns::template_paused};
 
 use super::{
     audience::{Asked, Reach},
+    chosen_by_meta,
     kept::Gone,
     values,
 };
@@ -75,7 +76,12 @@ impl Ready {
             return Ok(Err(Gone::List));
         };
         let last = reach.last_day(stands.now);
-        let (texts, wrong) = values::check(work, stands, &asked, last).await?;
+        let (texts, mut wrong) = values::check(work, stands, &asked, last).await?;
+        if row.meta_chooses.is_some()
+            && let Some(template) = &asked.template
+        {
+            chosen_by_meta::without_products(&template.kind, &mut wrong);
+        }
         Ok(Ok(Ready {
             troubles: troubles(stands, &asked.number, &template),
             asked,

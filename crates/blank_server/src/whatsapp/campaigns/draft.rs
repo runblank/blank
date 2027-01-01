@@ -9,7 +9,7 @@ use blank_whatsapp::{
 
 use super::{
     audience::{Asked, Reach},
-    columns, values,
+    chosen_by_meta, columns, values,
 };
 use crate::whatsapp::{
     functions::{By, Work, broke},
@@ -91,7 +91,12 @@ pub(super) async fn look_at(
     known.people = reach.found.people;
     let first = list.columns.iter().take(1);
     known.name_columns = first.map(|(name, _)| name.clone()).collect();
-    let (_, wrong) = values::check(work, stands, &asked, reach.last_day(stands.now)).await?;
+    let (_, mut wrong) = values::check(work, stands, &asked, reach.last_day(stands.now)).await?;
+    if with.meta_chooses.is_some()
+        && let Some(template) = &asked.template
+    {
+        chosen_by_meta::without_products(&template.kind, &mut wrong);
+    }
     // A person can put a draft away before all of it is filled in.
     let later = |wrong: &Refusal| work.by == By::Hand && wrong.empty;
     found.extend(wrong.into_iter().filter(|wrong| !later(wrong)));
