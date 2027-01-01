@@ -9,6 +9,7 @@ use super::TemplatePanel;
 use crate::whatsapp::{
     CampaignStart, Place, TemplateKey, TemplateStart,
     parts::{Menu, MenuChoice, MenuEvent, MenuLine, SidePanel, Trouble},
+    templates::picking::can_archive,
     write::send::run,
 };
 
@@ -106,7 +107,8 @@ impl TemplatePanel {
         ];
         let disabled = found.state == TemplateState::Disabled;
         if !disabled && found.state != TemplateState::Archived {
-            lines.push(MenuChoice::new("archive", "Archive").into());
+            let archive = MenuChoice::new("archive", "Archive");
+            lines.push(archive.disabled(!can_archive(found.state)).into());
         }
         let delete = MenuChoice::new("delete", "Delete").dangerous();
         lines.push(delete.disabled(disabled).into());

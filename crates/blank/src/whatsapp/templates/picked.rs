@@ -87,7 +87,7 @@ impl TemplateList {
         let (Some(picking), Some(store)) = (&mut self.picking, self.frame.store().cloned()) else {
             return;
         };
-        let picked: Vec<TemplateKey> = picking.picked.iter().cloned().collect();
+        let picked: Vec<TemplateKey> = picking.picked.keys().cloned().collect();
         picking.doing = Some(cx.spawn(async move |this, cx| {
             let mut refused = Vec::new();
             for some in picked.chunks(AT_ONCE) {
@@ -141,7 +141,7 @@ impl TemplateList {
         };
         // The other languages of a name stay.
         let mut by_language: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-        for key in &picking.picked {
+        for key in picking.picked.keys() {
             let names = by_language.entry(&key.language).or_default();
             names.push(key.name.clone());
         }

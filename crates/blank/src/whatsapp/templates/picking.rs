@@ -1,6 +1,6 @@
 //! Picking several templates, to archive or delete them at once.
 
-use std::{collections::HashSet, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
 use blank_protocol::whatsapp::{TemplateLine, TemplateState};
 use blank_theme::ActiveTheme;
@@ -16,10 +16,10 @@ use crate::whatsapp::{
 /// How many templates Meta takes at once.
 const MOST: usize = 100;
 
-/// The templates that are picked, on any page.
+/// The templates that are picked, on any page, and how each of them stands.
 #[derive(Default)]
 pub(super) struct Picking {
-    pub(super) picked: HashSet<TemplateKey>,
+    pub(super) picked: HashMap<TemplateKey, TemplateState>,
     /// The question before they are deleted is open.
     pub(super) asks: bool,
     /// Where the press was that closed the question, so that it doesn't open it again.
@@ -33,6 +33,11 @@ fn can_pick(line: &TemplateLine) -> bool {
         line.state,
         TemplateState::Archived | TemplateState::Disabled
     )
+}
+
+/// Whether Meta archives a template that stands like this: only one it has finished with.
+pub(super) fn can_archive(state: TemplateState) -> bool {
+    matches!(state, TemplateState::Active | TemplateState::Rejected)
 }
 
 impl TemplateList {
@@ -65,7 +70,7 @@ impl TemplateList {
         let (Some(picking), Some(line)) = (&self.picking, line) else {
             return Tick::Off;
         };
-        match picking.picked.contains(&key_of(line)) {
+        match picking.picked.contains_key(&key_of(line)) {
             true => Tick::Ticked,
             false if can_pick(line) => Tick::Empty,
             false => Tick::Off,
@@ -77,8 +82,8 @@ impl TemplateList {
             return;
         };
         let key = key_of(line);
-        if !picking.picked.remove(&key) {
-            picking.picked.insert(key);
+        if picking.picked.remove(&key).is_none() {
+            picking.picked.insert(key, line.state);
         }
         cx.notify();
     }
@@ -87,7 +92,9 @@ impl TemplateList {
     fn tick_page(&mut self, cx: &mut Context<Self>) {
         if let Some(picking) = &mut self.picking {
             let rows = self.rows.iter().filter(|line| can_pick(line));
-            picking.picked.extend(rows.map(key_of));
+            picking
+                .picked
+                .extend(rows.map(|line| (key_of(line), line.state)));
             cx.notify();
         }
     }
@@ -98,6 +105,7 @@ impl TemplateList {
         let picking = self.picking.as_ref()?;
         let count = picking.picked.len();
         let off = count == 0 || count > MOST || picking.doing.is_some();
+        let can_archive = picking.picked.values().copied().all(can_archive);
         let words = match count {
             0 => "Pick templates".to_string(),
             count => format!("{count} picked"),
@@ -137,7 +145,7 @@ impl TemplateList {
                 .children(too_many)
                 .child(
                     archive
-                        .disabled(off)
+                        .disabled(off || !can_archive)
                         .on_click(cx.listener(|this, _, _, cx| this.archive_picked(cx))),
                 )
                 .child(
