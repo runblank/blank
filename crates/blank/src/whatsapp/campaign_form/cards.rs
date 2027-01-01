@@ -2,7 +2,7 @@
 
 use blank_theme::ActiveTheme;
 use blank_ui::{TextStyles, icons, sizes::CORNER_CONTROL};
-use blank_whatsapp::{MetaChooses, Template};
+use blank_whatsapp::Template;
 use gpui::{
     App, Context, Div, FontWeight, IntoElement, SharedString, Stateful, Window, div, prelude::*,
     px, svg,
@@ -197,8 +197,8 @@ impl CampaignForm {
 
     pub(super) fn take_template(&mut self, template: Template, cx: &mut Context<Self>) {
         self.written.template = Some(template);
-        self.written.meta_chooses = None::<MetaChooses>;
         self.written.highest_price = None;
+        self.offer_changed();
         self.written.guess_values();
         self.changed(cx);
     }

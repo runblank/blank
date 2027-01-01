@@ -3,6 +3,7 @@
 mod about;
 pub mod audience;
 mod begin;
+pub mod by_meta;
 mod cards;
 pub mod chosen;
 pub mod columns;
@@ -32,6 +33,7 @@ use gpui::{
 
 use self::{
     about::AboutFields,
+    by_meta::ByMeta,
     keep::Draft,
     reach::Reached,
     variables::VariableFields,
@@ -76,6 +78,7 @@ pub struct CampaignForm {
     about: Option<AboutFields>,
     variables: VariableFields,
     when: Option<WhenFields>,
+    by_meta: ByMeta,
     /// Hears what is chosen in the window that is open.
     choosing: Option<Subscription>,
     _heard: Vec<Subscription>,
@@ -113,6 +116,7 @@ impl CampaignForm {
             about: None,
             variables: VariableFields::default(),
             when: None,
+            by_meta: ByMeta::default(),
             choosing: None,
             _heard: heard,
         };

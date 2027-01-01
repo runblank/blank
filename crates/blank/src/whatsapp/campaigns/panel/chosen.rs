@@ -27,7 +27,7 @@ use crate::whatsapp::{
 const PIXEL_PAGE: &str = "https://business.facebook.com/events_manager2/";
 
 /// Whether the campaign has begun and can still go on.
-pub(super) fn is_live(state: CampaignState) -> bool {
+pub fn is_live(state: CampaignState) -> bool {
     matches!(
         state,
         CampaignState::Sending | CampaignState::Stopped | CampaignState::Paused
