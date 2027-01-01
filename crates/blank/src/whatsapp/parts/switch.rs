@@ -71,7 +71,7 @@ impl Render for Switch {
             .flex_none()
             .items_center()
             .when(self.on, |this| this.justify_end())
-            .h(px(18.0))
+            .h(px(19.0))
             .w(px(32.0))
             .px(px(2.0))
             .rounded_full()
@@ -89,6 +89,6 @@ impl Render for Switch {
                     cx.stop_propagation();
                 }
             }))
-            .child(div().flex_none().size(px(14.0)).rounded_full().bg(knob))
+            .child(div().flex_none().size(px(15.0)).rounded_full().bg(knob))
     }
 }
