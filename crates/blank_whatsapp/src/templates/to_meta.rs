@@ -57,6 +57,40 @@ impl Template {
         Some(whole)
     }
 
+    /// A ready template whose words stay as Meta wrote them. Only the addresses and the phone
+    /// number behind its buttons are the business's own.
+    pub fn for_ready(&self, ids: &TemplateIds) -> Option<Value> {
+        let inputs: Vec<Value> = self
+            .buttons
+            .iter()
+            .filter_map(|button| match button.kind {
+                ButtonKind::Website => {
+                    let (address, sample) = address(button);
+                    let mut url = json!({ "base_url": address });
+                    if let Some(sample) = sample {
+                        url["url_suffix_example"] = sample.into();
+                    }
+                    Some(json!({ "type": "URL", "url": url }))
+                }
+                ButtonKind::PhoneNumber => Some(json!({
+                    "type": "PHONE_NUMBER",
+                    "phone_number": phone(button, ids.country),
+                })),
+                _ => None,
+            })
+            .collect();
+        let mut whole = json!({
+            "name": self.name,
+            "language": self.language_code(),
+            "category": self.category.code(),
+            "library_template_name": self.ready.as_ref()?,
+        });
+        if !inputs.is_empty() {
+            whole["library_template_button_inputs"] = inputs.into();
+        }
+        Some(whole)
+    }
+
     /// The variables in the header and in the message.
     fn variables_used(&self) -> Vec<String> {
         let mut used = variables(&self.body);
@@ -73,6 +107,9 @@ impl Template {
     fn components(&self, ids: &TemplateIds) -> Option<Vec<Value>> {
         if !special::is_ordinary(&self.kind) {
             return special::for_meta(self);
+        }
+        if self.category == Category::Authentication {
+            return Some(self.login_code());
         }
         let mut parts = Vec::new();
         parts.extend(self.header_for_meta(ids)?);
@@ -152,6 +189,19 @@ impl Template {
         }
         whole["example"] = examples.into();
         whole
+    }
+
+    /// A login code has Meta's own words, so there is only to choose which of them.
+    fn login_code(&self) -> Vec<Value> {
+        let code = &self.code;
+        let mut parts =
+            vec![json!({ "type": "BODY", "add_security_recommendation": code.security })];
+        if let Some(minutes) = code.expires_minutes {
+            parts.push(json!({ "type": "FOOTER", "code_expiration_minutes": minutes }));
+        }
+        let button = json!({ "type": "OTP", "otp_type": "COPY_CODE", "text": code.button });
+        parts.push(json!({ "type": "BUTTONS", "buttons": [button] }));
+        parts
     }
 }
 
