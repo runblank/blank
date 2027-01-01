@@ -5,6 +5,9 @@ use super::{Formatted, Zoom, colors, phone::icon};
 /// The width of a message with a picture or with buttons.
 pub(super) const WIDE: f32 = 232.0;
 
+/// How far the widest message reaches into the edge of the chat at the right.
+const OVER_EDGE: f32 = 4.0;
+
 /// The width of one card among others to slide through.
 pub(super) const CARD: f32 = 202.0;
 
@@ -154,8 +157,11 @@ impl Bubble {
                 _ if self.mine => bubble.self_end(),
                 (true, _) => bubble.w(zoom.px(CARD)),
                 (false, true) => bubble.ml(zoom.px(6.0)).w(zoom.px(WIDE)),
+                // Without the margin at the right its height would be measured for a narrower
+                // message than the one that is drawn.
                 (false, false) => bubble
                     .ml(zoom.px(6.0))
+                    .mr(zoom.px(-OVER_EDGE))
                     .min_w(zoom.px(120.0))
                     .max_w(zoom.px(WIDE)),
             })
