@@ -4,8 +4,8 @@ use blank_protocol::whatsapp::ConnectBegin;
 use blank_ui::Button;
 use gpui::{Context, Div, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px};
 
-use super::attempt::{Attempt, AttemptEvent};
-use super::steps::{steps_card, steps_list, steps_page};
+use super::attempt::{Attempt, AttemptEvent, waiting_line};
+use super::steps::{steps_card, steps_failure, steps_list, steps_page};
 use super::where_used::where_used;
 use crate::whatsapp::{Frame, PlaceView};
 
@@ -29,6 +29,22 @@ const ONLY_HERE: [&str; 5] = [
 /// What is lost when the number leaves the phone.
 const ONLY_HERE_LOSES: &str = "Deleting the account also deletes its chats, and Blank won't have a copy. To keep the last 6 months, choose On my phone and in Blank. You can switch later in Settings.";
 
+/// What to do in the browser when the number stays on the phone.
+const BROWSER_ON_PHONE: [&str; 4] = [
+    "Press Continue and sign in with Facebook.",
+    "Enter your WhatsApp number and choose your business.",
+    "Open Meta's message in WhatsApp Business and scan the code.",
+    "Press Finish and come back here.",
+];
+
+/// What to do in the browser when the number is used only in Blank.
+const BROWSER_ONLY_HERE: [&str; 4] = [
+    "Press Continue and sign in with Facebook.",
+    "Choose your business and enter the number.",
+    "Enter the code from the text message or the call.",
+    "Press Finish and come back here.",
+];
+
 /// The steps that connect a number.
 pub struct ConnectView {
     frame: Frame,
@@ -46,9 +62,7 @@ impl ConnectView {
         let attempt = cx.new(|_| Attempt::new(frame.clone()));
         let heard = [
             cx.observe(&attempt, |_, _, cx| cx.notify()),
-            cx.subscribe(&attempt, |this, _, _: &AttemptEvent, cx| {
-                this.frame.back(cx)
-            }),
+            cx.subscribe(&attempt, |this, _, event, cx| this.ended(event, cx)),
         ];
         let before = again.as_ref().and_then(|name| {
             let standing = frame.store()?.read(cx).whatsapp()?;
@@ -76,6 +90,12 @@ impl ConnectView {
             .update(cx, |attempt, cx| attempt.begin(asked, cx));
     }
 
+    fn ended(&mut self, event: &AttemptEvent, cx: &mut Context<Self>) {
+        if let AttemptEvent::Connected { .. } = event {
+            self.frame.back(cx);
+        }
+    }
+
     /// The choice where the number is used, and the button that begins.
     fn choosing(&self, cx: &mut Context<Self>) -> (Div, Div) {
         let choice = |on_phone: bool, cx: &mut Context<Self>| {
@@ -94,11 +114,12 @@ impl ConnectView {
             .child(choice(true, cx))
             .child(choice(false, cx));
         let begin = Button::new("connect-number", "Connect a number")
-            .working(self.attempt.read(cx).is_waiting())
             .on_click(cx.listener(|this, _, _, cx| this.begin(cx)));
+        let failure = self.attempt.read(cx).failure();
         let card = steps_card("WhatsApp", cx)
             .child(choices)
-            .child(div().flex().mt(px(16.0)).child(begin));
+            .child(div().flex().mt(px(16.0)).child(begin))
+            .children(failure.map(|why| steps_failure(why, cx)));
         let steps = if self.on_phone {
             steps_list(&ON_PHONE, None, cx)
         } else {
@@ -106,13 +127,31 @@ impl ConnectView {
         };
         (card, steps)
     }
+
+    /// The wait for the browser, and what is to be done there.
+    fn in_browser(&self, cx: &mut Context<Self>) -> (Div, Div) {
+        let attempt = self.attempt.clone();
+        let cancel = Button::new("connect-cancel", "Cancel")
+            .on_click(move |_, _, cx| attempt.update(cx, |attempt, cx| attempt.cancel(cx)));
+        let steps = if self.on_phone {
+            &BROWSER_ON_PHONE
+        } else {
+            &BROWSER_ONLY_HERE
+        };
+        let card = steps_card("WhatsApp", cx).child(waiting_line(cancel, cx));
+        (card, steps_list(steps, None, cx))
+    }
 }
 
 impl PlaceView for ConnectView {}
 
 impl Render for ConnectView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (card, steps) = self.choosing(cx);
+        let (card, steps) = if self.attempt.read(cx).is_waiting() {
+            self.in_browser(cx)
+        } else {
+            self.choosing(cx)
+        };
         steps_page("connect", card, steps)
     }
 }

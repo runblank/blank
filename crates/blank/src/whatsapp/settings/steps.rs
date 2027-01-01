@@ -89,3 +89,11 @@ pub(super) fn steps_list(steps: &[&'static str], notice: Option<&'static str>, c
         .children(lines)
         .children(notice.map(|words| div().mt(px(7.0)).child(Notice::new(words).narrow())))
 }
+
+/// Why something did not work, in red under the button that began it.
+pub(super) fn steps_failure(why: SharedString, cx: &App) -> Div {
+    div()
+        .mt(px(8.0))
+        .text_color(cx.theme().colors.bad)
+        .child(why)
+}
