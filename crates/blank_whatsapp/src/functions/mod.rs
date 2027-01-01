@@ -10,6 +10,7 @@ mod draft;
 mod flows;
 mod groups;
 mod links;
+mod list;
 mod numbers;
 mod selling;
 mod templates;
@@ -22,6 +23,7 @@ pub use chats::*;
 pub use flows::*;
 pub use groups::*;
 pub use links::*;
+pub use list::{FUNCTIONS, Listed, function};
 pub use numbers::*;
 pub use selling::*;
 pub use templates::*;
@@ -61,3 +63,6 @@ pub struct Stands {
     pub name: String,
     pub state: String,
 }
+
+#[cfg(test)]
+mod tests;
