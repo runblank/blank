@@ -1,19 +1,24 @@
-//! The agreement that Meta wants before a highest price can be set, and who signs it.
+//! The agreement that Meta wants before a highest price can be set: who signs it, and whether
+//! they did.
+
+use std::time::Duration;
 
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Agreement, Offers, Signer},
+    whatsapp::{Agreement, Offers, Part, Signer, WhatsAppNews},
 };
+use blank_theme::ActiveTheme;
 use blank_ui::Button;
 use blank_whatsapp::{Refusal, rules::offers::check_signer, stops};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription,
-    Task, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    Render, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 
+use crate::cloud_file::now_secs;
 use crate::whatsapp::{
     Frame, PlaceView,
-    parts::{Dialog, FormCell, FormFieldEvent, FormText, Mistakes, Notice, ask},
+    parts::{Dialog, FormCell, FormFieldEvent, FormText, Mistakes, Notice, NoticeSign, When, ask},
     write::send::did_not_work,
 };
 
@@ -27,10 +32,15 @@ const LONGEST_EMAIL: usize = 128;
 
 const WHY: &str = "Meta needs a signed agreement before you can set a price. You only sign once.";
 
+/// Somebody signed the agreement.
+pub struct Signed;
+
 /// The dialog in which somebody is asked to sign.
 pub struct PriceAgreement {
     frame: Frame,
     focus: FocusHandle,
+    /// It closes by itself once somebody signed. Otherwise the price follows.
+    alone: bool,
     /// How it stands, once it was read.
     stands: Option<Agreement>,
     /// Who signs, made when the window first draws them.
@@ -39,24 +49,36 @@ pub struct PriceAgreement {
     /// What was refused, until something changes.
     refused: Vec<Refusal>,
     reading: Option<Task<()>>,
-    /// Meta is asked to send it.
+    /// Meta is asked to send it, or whether somebody signed.
     asking: Option<Task<()>>,
+    /// Waits until Meta sends it again.
+    _waiting: Option<Task<()>>,
 }
+
+impl EventEmitter<Signed> for PriceAgreement {}
 
 impl PriceAgreement {
     pub fn new(frame: Frame, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             frame,
             focus: cx.focus_handle(),
+            alone: true,
             stands: None,
             fields: None,
             mistakes: Mistakes::default(),
             refused: Vec::new(),
             reading: None,
             asking: None,
+            _waiting: None,
         };
         this.read(cx);
         this
+    }
+
+    /// Stays open once somebody signed, for the dialog of the price it stands in.
+    pub fn before_price(mut self) -> Self {
+        self.alone = false;
+        self
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -68,7 +90,18 @@ impl PriceAgreement {
 
     fn take(&mut self, stands: Agreement, cx: &mut Context<Self>) {
         if matches!(stands, Agreement::Signed { .. }) {
-            self.frame.close_dialog(cx);
+            cx.emit(Signed);
+            if self.alone {
+                self.frame.close_dialog(cx);
+            }
+        }
+        if let Agreement::Waiting { again_at, .. } = &stands {
+            let left = again_at - now_secs() as i64;
+            let left = Duration::from_secs(left.try_into().unwrap_or_default());
+            self._waiting = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(left).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            }));
         }
         self.stands = Some(stands);
         cx.notify();
@@ -181,6 +214,30 @@ impl PriceAgreement {
         }));
         cx.notify();
     }
+
+    /// Asks Meta whether somebody has signed.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let store = self.frame.store().map(|store| store.read(cx));
+        let asked =
+            store.and_then(|store| store.whatsapp_ask::<call::WhatsAppOffersLook>(Nothing {}, cx));
+        let Some(asked) = asked else {
+            return;
+        };
+        self.refused.clear();
+        self.asking = Some(cx.spawn(async move |this, cx| {
+            let said = asked.await;
+            this.update(cx, |this, cx| {
+                this.asking = None;
+                match said {
+                    Ok(offers) => this.take(offers.agreement, cx),
+                    Err(_) => this.refused = vec![did_not_work()],
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
 }
 
 /// Whether what was refused belongs to one of the fields.
@@ -218,9 +275,63 @@ impl PriceAgreement {
         ];
         (body.collect(), buttons)
     }
+
+    /// Who has to sign it, and when Meta sends it again.
+    fn waiting(
+        &self,
+        signer: Signer,
+        sent_at: i64,
+        again_at: i64,
+        cx: &mut Context<Self>,
+    ) -> (Vec<AnyElement>, Vec<AnyElement>) {
+        let sent = When::at(sent_at).full_date_and_time();
+        let words = format!(
+            "Meta sent the agreement to {} on {sent}. {} has to open the link in that email and \
+             accept it.",
+            signer.email, signer.name
+        );
+        let notice = Notice::new(words).sign(NoticeSign::Clock).narrow();
+        let busy = self.asking.is_some();
+        let early = again_at > now_secs() as i64;
+        let when = early.then(|| {
+            let when = When::at(again_at).time();
+            format!("You can send it again at {when}.")
+        });
+        let when = div()
+            .flex_1()
+            .min_w_0()
+            .text_color(cx.theme().colors.soft)
+            .children(when);
+        let again = Button::new("agreement-again", "Send again")
+            .plain()
+            .disabled(early || busy)
+            .on_click(cx.listener(move |this, _, _, cx| this.send(signer.clone(), cx)));
+        let check = Button::new("agreement-check", "Check again")
+            .working(busy)
+            .on_click(cx.listener(|this, _, _, cx| this.look(cx)));
+        let buttons = vec![
+            when.into_any_element(),
+            again.into_any_element(),
+            check.into_any_element(),
+        ];
+        (vec![notice.into_any_element()], buttons)
+    }
+
+    /// What was refused and belongs to no field.
+    fn refused(&self, cx: &App) -> Option<Div> {
+        let refused = self.refused.iter().find(|one| !has_field(one))?;
+        let why = SharedString::from(refused.why.clone());
+        Some(div().text_color(cx.theme().colors.bad).child(why))
+    }
 }
 
 impl PlaceView for PriceAgreement {
+    fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        if news.parts.contains(&Part::Offers) {
+            self.read(cx);
+        }
+    }
+
     fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
         let fields = self.fields.as_ref();
         let name = fields.map(|([name, _], _)| name.focus_handle(cx));
@@ -235,9 +346,13 @@ impl Render for PriceAgreement {
         }
         let (body, buttons) = match self.stands.clone() {
             Some(Agreement::None) => self.first(cx),
-            Some(Agreement::Waiting { .. } | Agreement::Signed { .. }) | None => {
-                (Vec::new(), Vec::new())
-            }
+            Some(Agreement::Waiting {
+                name,
+                email,
+                sent_at,
+                again_at,
+            }) => self.waiting(Signer { name, email }, sent_at, again_at, cx),
+            Some(Agreement::Signed { .. }) | None => (Vec::new(), Vec::new()),
         };
         let frame = self.frame.clone();
         let dialog = Dialog::new("Highest price", &self.focus, move |_, cx| {
@@ -250,7 +365,8 @@ impl Render for PriceAgreement {
             .pt(px(4.0))
             .px(px(20.0))
             .pb(px(20.0))
-            .children(body);
+            .children(body)
+            .children(self.refused(cx));
         let dialog = dialog.small().lift(0.0).child(body);
         buttons.into_iter().fold(dialog, Dialog::footer)
     }
