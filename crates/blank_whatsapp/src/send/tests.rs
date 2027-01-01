@@ -8,6 +8,7 @@ fn ids(files: &[(&str, &str)]) -> MetaIds {
         files: files
             .map(|(path, id)| (path.to_string(), id.to_string()))
             .collect(),
+        ..MetaIds::default()
     }
 }
 

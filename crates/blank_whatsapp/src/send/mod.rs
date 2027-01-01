@@ -7,11 +7,15 @@ use serde_json::{Map, Value, json};
 
 use crate::{Contact, Content, FileRef, Location};
 
+mod interactive;
+
 /// What Meta knows by ids of its own. Whoever sends a message looks up those it needs.
 #[derive(Clone, Default)]
 pub struct MetaIds {
     /// The files that Meta has, by where each lies in the files folder.
     pub files: BTreeMap<String, String>,
+    /// The flow that a button opens.
+    pub flow: Option<String>,
 }
 
 impl MetaIds {
@@ -42,7 +46,7 @@ impl Content {
             }
             Content::Location(place) => ("location", location(place)),
             Content::Contact(person) => ("contacts", json!([contact(person)])),
-            _ => return None,
+            _ => ("interactive", interactive::interactive(self, ids)?),
         })
     }
 }
