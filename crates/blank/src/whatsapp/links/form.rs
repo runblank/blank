@@ -23,9 +23,9 @@ pub struct Progress {
     /// fields now.
     pub known: Vec<Refusal>,
     /// What was refused when it was saved, until something changes.
-    refused: Vec<Refusal>,
+    pub refused: Vec<Refusal>,
     checking: Option<Task<()>>,
-    saving: Option<Task<()>>,
+    pub saving: Option<Task<()>>,
 }
 
 impl Progress {

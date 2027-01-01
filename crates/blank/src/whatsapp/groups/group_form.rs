@@ -2,7 +2,7 @@
 
 use blank_protocol::whatsapp::Number;
 use blank_ui::PickListEvent;
-use blank_whatsapp::{Refusal, SaveGroup, rules::groups::check_group};
+use blank_whatsapp::{Refusal, SaveGroup, rules::groups::check_group, stops};
 use gpui::{
     AnyElement, App, Context, FocusHandle, IntoElement, Render, Subscription, Task, Window, div,
     prelude::*,
@@ -10,12 +10,13 @@ use gpui::{
 
 use super::group_fields::{GroupFields, NAME};
 use crate::whatsapp::{
-    Frame, PlaceView,
+    Frame, Place, PlaceView,
     links::{
         form::{Form, Progress},
         one::read_shown_name,
     },
     parts::{form_page, phone_side},
+    write::send::did_not_work,
 };
 
 /// The form of a group.
@@ -94,6 +95,41 @@ fn can_have(number: &Number) -> bool {
     number.blue_tick && !number.on_phone
 }
 
+impl GroupForm {
+    /// Saves the group.
+    fn send(&mut self, cx: &mut Context<Self>) {
+        let with = self.filled(cx);
+        let store = self.frame.store().map(|store| store.read(cx));
+        let asked = store.and_then(|store| store.whatsapp_do::<SaveGroup>(&with, cx));
+        self.progress.saving = Some(cx.spawn(async move |this, cx| {
+            let done = match asked {
+                Some(asked) => asked.await.ok(),
+                None => None,
+            };
+            this.update(cx, |this, cx| {
+                this.progress.saving = None;
+                this.progress.refused = match done {
+                    Some(done) => match done.gave {
+                        Some(saved) => {
+                            // Its chat opens, with who is in it beside it.
+                            let group = saved.group;
+                            return this.frame.open(Place::GroupInfo { group }, cx);
+                        }
+                        None if stops(&done.refused) => {
+                            let refused = done.refused.into_iter();
+                            refused.filter(|refused| !refused.warns).collect()
+                        }
+                        None => vec![did_not_work()],
+                    },
+                    None => vec![did_not_work()],
+                };
+                this.check(cx);
+            })
+            .ok();
+        }));
+    }
+}
+
 impl Form for GroupForm {
     type Saves = SaveGroup;
 
@@ -130,6 +166,15 @@ impl Form for GroupForm {
 
     fn saved(&mut self, cx: &mut Context<Self>) {
         self.frame.back(cx);
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.progress.refused.clear();
+        self.check(cx);
+        let busy = self.fields.is_none() || self.progress.is_saving();
+        if !busy && !self.go_to_mistake(window, cx) {
+            self.send(cx);
+        }
     }
 }
 
