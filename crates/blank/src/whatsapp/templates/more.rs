@@ -1,11 +1,21 @@
-//! The button of the title row while the templates show.
+//! The buttons of the title row while the templates show, and the menu under its dots.
 
 use blank_protocol::whatsapp::Problem;
-use blank_ui::icons;
-use gpui::{AnyElement, App, Context, prelude::*};
+use blank_ui::{Button, icons, sizes::CONTROL_HEIGHT};
+use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*};
 
 use super::list::TemplateList;
-use crate::whatsapp::{Place, TemplateStart};
+use crate::whatsapp::{
+    Place, TemplateStart,
+    parts::{Menu, MenuChoice},
+};
+
+const LIBRARY: &str = "library";
+const GROUPS: &str = "groups";
+
+pub(super) fn menu(window: &mut Window, cx: &mut App) -> Entity<Menu> {
+    cx.new(|cx| Menu::new(CONTROL_HEIGHT, window, cx))
+}
 
 impl TemplateList {
     /// Whether Meta takes no new template now.
@@ -17,12 +27,38 @@ impl TemplateList {
         locked || self.is_full()
     }
 
-    /// The button for a new template.
+    /// The dots with their menu, and the button for a new template.
     pub(super) fn buttons(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let off = self.takes_none(cx);
+        let more = Button::new("templates-more", "")
+            .quiet()
+            .icon_only(icons::ELLIPSIS)
+            .on_click(cx.listener(move |this, click, window, cx| {
+                let lines = vec![
+                    MenuChoice::new(LIBRARY, "Library").disabled(off).into(),
+                    MenuChoice::new(GROUPS, "Groups").into(),
+                ];
+                let menu = &this.menu;
+                menu.update(cx, |menu, cx| menu.toggle(lines, click, window, cx));
+            }));
         let start = TemplateStart::New;
         let form = Place::TemplateForm { start };
         let create = self.frame.opens("create-template", "Create template", form);
-        vec![create.icon(icons::PLUS).disabled(off).into_any_element()]
+        vec![
+            div()
+                .relative()
+                .child(more)
+                .child(self.menu.clone())
+                .into_any_element(),
+            create.icon(icons::PLUS).disabled(off).into_any_element(),
+        ]
+    }
+
+    /// Takes a choice of the menu.
+    pub(super) fn taken(&mut self, key: &str, cx: &mut Context<Self>) {
+        match key {
+            LIBRARY => self.frame.open(Place::TemplateLibrary, cx),
+            _ => self.frame.open(Place::TemplateGroups, cx),
+        }
     }
 }

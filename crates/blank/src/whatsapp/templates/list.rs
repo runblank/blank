@@ -6,10 +6,13 @@ use gpui::{
     div, prelude::*, px,
 };
 
-use super::{bar::filters_offered, find_place::EDITED, rows::columns};
+use super::{bar::filters_offered, find_place::EDITED, more::menu, rows::columns};
 use crate::whatsapp::{
     Frame, Place, TemplateKey,
-    parts::{FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent, Table, TableEvent},
+    parts::{
+        FilterEvent, FilterRow, FindEvent, FindField, Menu, MenuEvent, Pages, PagesEvent, Table,
+        TableEvent,
+    },
 };
 
 /// How wide the search field is, alone and with a side panel beside the list.
@@ -44,6 +47,8 @@ pub(super) struct TemplateList {
     pub(super) toward: Option<bool>,
     /// The page that is being read is shown from its top.
     pub(super) from_top: bool,
+    /// The menu under the dots of the title row.
+    pub(super) menu: Entity<Menu>,
     /// Blank tries to reach Meta again.
     pub(super) trying: Option<Task<()>>,
     pub(super) reading: Option<Task<()>>,
@@ -70,6 +75,7 @@ impl TemplateList {
             };
             Table::new(columns(false), cells, cx).ordered_by(EDITED, true)
         });
+        let menu = menu(window, cx);
         let heard = vec![
             cx.subscribe(&find, |this, _, event, cx| {
                 if *event == FindEvent::Changed {
@@ -82,6 +88,9 @@ impl TemplateList {
             }),
             cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.read(true, cx)),
             cx.subscribe(&table, |this, _, event, cx| this.asked(event, cx)),
+            cx.subscribe(&menu, |this, _, MenuEvent::Taken(key), cx| {
+                this.taken(key, cx)
+            }),
         ];
         let mut this = Self {
             frame,
@@ -94,6 +103,7 @@ impl TemplateList {
             beside: None,
             toward: None,
             from_top: false,
+            menu,
             trying: None,
             reading: None,
             values_read: None,
@@ -153,6 +163,15 @@ impl TemplateList {
     pub(super) fn marked(&self) -> Option<usize> {
         let beside = self.beside.as_ref()?;
         self.rows.iter().position(|line| key_of(line) == *beside)
+    }
+
+    /// Closes the menu under the dots. Returns whether it was open.
+    pub(super) fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.menu.read(cx).is_open() {
+            self.menu.update(cx, |menu, cx| menu.close(cx));
+            return true;
+        }
+        false
     }
 }
 
