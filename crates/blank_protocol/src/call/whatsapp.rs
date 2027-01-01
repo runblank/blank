@@ -5,13 +5,13 @@ use super::Method;
 use crate::{
     Named, Nothing,
     whatsapp::{
-        AdGreeting, Audience, AudienceList, AudienceOf, BlockedOf, BlockedPerson, BusinessDetails,
-        Call, CallsOf, Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf, CampaignsOf,
-        CatalogSetup, Chat, ChatLine, ChatOf, FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine,
-        Group, GroupLine, GroupOf, LinkLine, ListOf, Listed, MessagePage, MessagesOf, NumberFound,
-        PaymentAccounts, PaymentLine, PersonFound, ProductLine, ReadyTemplate, SignupLink,
-        Standing, TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults,
-        TemplateResultsOf, ValuesOf,
+        Account, AdGreeting, Audience, AudienceList, AudienceOf, BlockedOf, BlockedPerson,
+        BusinessDetails, Call, CallsOf, Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf,
+        CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf, FlowAnswerLine, FlowAnswersOf,
+        FlowFound, FlowLine, Group, GroupLine, GroupOf, Insights, InsightsOf, LinkLine, ListOf,
+        Listed, MessagePage, MessagesOf, NumberFound, PaymentAccounts, PaymentLine, PersonFound,
+        ProductLine, ReadyTemplate, SignupLink, Standing, TemplateFound, TemplateGroup, TemplateOf,
+        TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -302,4 +302,22 @@ impl Method for WhatsAppBlocked {
     const NAME: &'static str = "whatsapp_blocked";
     type Params = BlockedOf;
     type Answer = Listed<BlockedPerson>;
+}
+
+/// How the account at Meta stands, or nothing when no number is connected.
+pub struct WhatsAppAccount;
+
+impl Method for WhatsAppAccount {
+    const NAME: &'static str = "whatsapp_account";
+    type Params = Nothing;
+    type Answer = Option<Account>;
+}
+
+/// What was sent, what it cost, and calls, for some time.
+pub struct WhatsAppInsights;
+
+impl Method for WhatsAppInsights {
+    const NAME: &'static str = "whatsapp_insights";
+    type Params = InsightsOf;
+    type Answer = Insights;
 }

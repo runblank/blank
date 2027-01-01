@@ -4,12 +4,14 @@
 //! count of all its rows. Types that carry names, numbers or words of messages have no
 //! `Debug`, so that none of them is printed by accident.
 
+mod account;
 mod audience;
 mod calls;
 mod campaigns;
 mod chats;
 mod flows;
 mod groups;
+mod insights;
 mod links;
 mod messages;
 mod news;
@@ -19,6 +21,7 @@ mod selling;
 mod standing;
 mod templates;
 
+pub use account::{Account, AccountNumber, Paying};
 pub use audience::{Audience, AudienceList, AudienceOf, AudiencePerson, LeftOut, LeftOutWhy};
 pub use calls::{Call, CallKind, CallsOf, Said};
 pub use campaigns::{
@@ -28,6 +31,7 @@ pub use campaigns::{
 pub use chats::{Chat, ChatLine, ChatOf, FromAd, LastLine, MayCall, PersonFound, Pinned};
 pub use flows::{FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, FlowState, SavedRow};
 pub use groups::{Group, GroupLine, GroupOf, GroupState, Member};
+pub use insights::{Charged, Figures, FreeReplies, Insights, InsightsOf};
 pub use links::{AdGreeting, LinkLine, Opens, SignupLink};
 pub use messages::{
     Line, Message, MessagePage, MessageState, MessagesOf, PaymentNow, Place, Quoted, Reason, WhyNot,
