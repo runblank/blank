@@ -1,12 +1,13 @@
-//! One template beside the list: how it stands, and how it looks on a phone.
+//! One template beside the list: how it stands, what can be done, and how it looks on a phone.
 
+mod actions;
 mod stands;
 
 use std::rc::Rc;
 
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Account, Part, TemplateFound, TemplateOf, WhatsAppNews},
+    whatsapp::{Account, ListOf, Part, TemplateFound, TemplateOf, WhatsAppNews},
 };
 use blank_whatsapp::{Template, TemplateKind};
 use gpui::{App, Context, SharedString, Subscription, Task, Window, div, prelude::*, px};
@@ -28,6 +29,8 @@ pub struct TemplatePanel {
     business: SharedString,
     /// The pictures in the template.
     pictures: Pictures,
+    /// Meta takes no more templates.
+    is_full: bool,
     reading: Option<Task<()>>,
     around: Vec<Task<()>>,
     _pictured: Subscription,
@@ -43,6 +46,7 @@ impl TemplatePanel {
             found: None,
             business: SharedString::default(),
             pictures: Rc::new(move |file, cx| Files::picture(&files, file, cx)),
+            is_full: false,
             reading: None,
             around: Vec::new(),
             _pictured: pictured,
@@ -82,7 +86,14 @@ impl TemplatePanel {
         let account = self.ask::<call::WhatsAppAccount>(Nothing {}, cx, |this, account| {
             this.business = account.as_ref().map(business_name).unwrap_or_default();
         });
-        let asked = [account];
+        let counted = ListOf {
+            count: 1,
+            ..ListOf::default()
+        };
+        let counted = self.ask::<call::WhatsAppTemplates>(counted, cx, |this, page| {
+            this.is_full = page.most > 0 && page.list.all >= page.most;
+        });
+        let asked = [account, counted];
         self.around = asked.into_iter().flatten().collect();
     }
 
@@ -141,7 +152,7 @@ impl PlaceView for TemplatePanel {
         if told(Part::Templates) {
             self.read(cx);
         }
-        if told(Part::Standing) {
+        if told(Part::Templates) || told(Part::Standing) {
             self.read_around(cx);
         }
     }
@@ -163,6 +174,7 @@ impl Render for TemplatePanel {
             panel = panel.more(kind);
         }
         panel = self.stands(found, panel, cx);
+        panel = self.actions(found, panel, cx);
         panel.child(
             div()
                 .flex()
