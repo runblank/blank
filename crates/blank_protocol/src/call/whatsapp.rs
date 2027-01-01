@@ -9,9 +9,10 @@ use crate::{
         BusinessDetails, Call, CallsOf, Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf,
         CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf, FlowAnswerLine, FlowAnswersOf,
         FlowFound, FlowLine, Group, GroupLine, GroupOf, Insights, InsightsOf, LinkLine, ListOf,
-        Listed, MessagePage, MessagesOf, NumberFound, PaymentAccounts, PaymentLine, PersonFound,
-        ProductLine, ReadyTemplate, SignupLink, Standing, TemplateFound, TemplateGroup, TemplateOf,
-        TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
+        Listed, MessagePage, MessagesOf, NumberFound, Offers, PaymentAccounts, PaymentLine,
+        PersonFound, Prices, PricesOf, ProductLine, ReadyTemplate, SignupLink, Standing,
+        TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf,
+        ValuesOf,
     },
 };
 
@@ -320,4 +321,22 @@ impl Method for WhatsAppInsights {
     const NAME: &'static str = "whatsapp_insights";
     type Params = InsightsOf;
     type Answer = Insights;
+}
+
+/// How the business stands with Meta's service for offers.
+pub struct WhatsAppOffers;
+
+impl Method for WhatsAppOffers {
+    const NAME: &'static str = "whatsapp_offers";
+    type Params = Nothing;
+    type Answer = Offers;
+}
+
+/// What Meta expects at different highest prices, or nothing when it does not say.
+pub struct WhatsAppPrices;
+
+impl Method for WhatsAppPrices {
+    const NAME: &'static str = "whatsapp_prices";
+    type Params = PricesOf;
+    type Answer = Option<Prices>;
 }
