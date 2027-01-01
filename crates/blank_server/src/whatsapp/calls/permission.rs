@@ -43,7 +43,7 @@ pub(in crate::whatsapp) async fn asked(
 }
 
 /// Whether a template asks whether the business may call.
-fn carries_question(row: &WhatsAppTemplate) -> bool {
+pub(in crate::whatsapp) fn carries_question(row: &WhatsAppTemplate) -> bool {
     let template = serde_json::from_value::<Template>(Value::Object(row.content.0.clone()));
     let asks = |template: Template| {
         let mut buttons = template.buttons.into_iter();

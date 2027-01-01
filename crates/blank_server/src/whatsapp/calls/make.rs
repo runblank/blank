@@ -95,7 +95,7 @@ pub(super) async fn make(work: &Work, chat: &str, sound: String) -> Result<Strin
 }
 
 /// What stops every call from a number, whoever is called.
-pub(super) fn in_the_way(number: &WhatsAppNumber, clock: &Clock) -> Option<Refusal> {
+pub(in crate::whatsapp) fn in_the_way(number: &WhatsAppNumber, clock: &Clock) -> Option<Refusal> {
     let name = &number.name;
     if number.on_phone {
         return Some(chats::calls_on_the_phone());

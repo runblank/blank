@@ -95,12 +95,14 @@ pub fn calls_on_the_phone() -> Refusal {
     Refusal::new("Calls ring on the phone.").next("tell the person to call from the phone")
 }
 
-/// They were asked today whether the business may call.
-pub fn asked_to_call(at: i64, again_at: i64, clock: &Clock) -> Refusal {
-    let (at, again) = (clock.date_and_time(at), clock.date(again_at));
-    Refusal::new(format!(
-        "You asked on {at} and they haven't answered yet. You can ask again on {again}."
-    ))
+/// They were asked a short time ago whether the business may call, and can have said no.
+pub fn asked_to_call(at: i64, again_at: i64, answered: bool, clock: &Clock) -> Refusal {
+    let again = format!("You can ask again on {}.", clock.date(again_at));
+    let at = clock.date_and_time(at);
+    Refusal::new(match answered {
+        true => again,
+        false => format!("You asked on {at} and they haven't answered yet. {again}"),
+    })
     .next("send_message")
 }
 
