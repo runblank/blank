@@ -10,6 +10,7 @@ pub mod people_words;
 mod reach;
 pub mod value_field;
 pub mod values;
+mod variables;
 mod when;
 pub mod written;
 
@@ -19,6 +20,7 @@ use blank_protocol::{
     Nothing, call,
     whatsapp::{Number, Part, WhatsAppNews},
 };
+use blank_whatsapp::{Refusal, ValueFrom};
 use gpui::{
     App, Context, Div, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px,
 };
@@ -26,6 +28,7 @@ use gpui::{
 use self::{
     about::AboutFields,
     reach::Reached,
+    variables::VariableFields,
     when::{GoesOut, WhenFields},
     written::Written,
 };
@@ -52,6 +55,7 @@ pub struct CampaignForm {
     files: Entity<Files>,
     /// The fields need a window, so they are made when they are first drawn.
     about: Option<AboutFields>,
+    variables: VariableFields,
     when: Option<WhenFields>,
     /// Hears what is chosen in the window that is open.
     choosing: Option<Subscription>,
@@ -78,6 +82,7 @@ impl CampaignForm {
             account_read: None,
             files,
             about: None,
+            variables: VariableFields::default(),
             when: None,
             choosing: None,
             _heard: heard,
@@ -103,23 +108,42 @@ impl CampaignForm {
         cx.notify();
     }
 
+    /// Says where the value of a variable comes from.
+    fn set_value(&mut self, key: &str, from: ValueFrom, cx: &mut Context<Self>) {
+        if self.written.values.get(key) != Some(&from) {
+            self.written.values.insert(key.to_string(), from);
+            self.changed(cx);
+        }
+    }
+
+    /// What is wrong with the values that are the same for everybody.
+    fn wrong_values(&self) -> Vec<Refusal> {
+        let template = self.written.template.as_ref();
+        template.map_or_else(Vec::new, |template| {
+            values::wrong_values(template, &self.written.values, self.goes_out.at())
+        })
+    }
+
     /// The pictures of the files that the workspace has.
     fn pictures(&self) -> Pictures {
         let files = self.files.clone();
         Rc::new(move |file, cx| Files::picture(&files, file, cx))
     }
 
-    /// The section with the audience and the template.
-    fn what_and_who(&self, cx: &mut Context<Self>) -> Div {
+    /// The section with the audience, the template and its variables.
+    fn what_and_who(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let wrong = self.wrong_values();
         let days = self.days_notice(cx);
         let days = days.map(|notice| div().mt(px(8.0)).child(notice));
         let audience = FormCell::new("Audience").columns(4);
         let audience = audience.child(self.audience_card(cx)).children(days);
         let template = FormCell::new("Template").columns(4);
+        let variables = self.variables(&wrong, window, cx);
         form_section(false, cx)
             .gap_y(px(16.0))
             .child(audience)
             .child(template.child(self.template_card(cx)))
+            .children(variables)
     }
 }
 
@@ -154,7 +178,7 @@ impl PlaceView for CampaignForm {
             day.update(cx, |day, cx| day.close(cx));
             return true;
         }
-        false
+        self.variables.dismiss(cx)
     }
 }
 
@@ -166,7 +190,7 @@ impl Render for CampaignForm {
             self.read_reach(cx);
         }
         let about = self.about(window, cx);
-        let middle = self.what_and_who(cx);
+        let middle = self.what_and_who(window, cx);
         let when = self.when(window, cx);
         div()
             .flex()
