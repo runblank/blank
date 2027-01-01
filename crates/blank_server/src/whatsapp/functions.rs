@@ -7,6 +7,7 @@ use blank_db::Database;
 use blank_whatsapp::{Function, Refusal, Right, stops};
 use serde_json::Value;
 
+use super::library::files;
 use crate::{person::Person, shared::Shared};
 
 /// Work for one person, whether they pressed a button or an agent does it for them.
@@ -71,13 +72,15 @@ macro_rules! functions {
         /// The functions that run, by name. An agent is told of these and no others.
         pub(super) const RUNS: &[&str] = &[$(<$function as Function>::NAME,)*];
 
-        /// Runs one function for a person: looks whether they may, checks it, and does it.
+        /// Runs one function for a person: looks whether they may, checks it, and does it. An
+        /// agent can name only files it may use.
         pub(super) async fn run(
             work: &Work,
             name: &str,
             with: Value,
             step: Step,
         ) -> Result<Outcome, Vec<Refusal>> {
+            files::may_use(work, &with).await?;
             match name {
                 $(<$function as Function>::NAME => {
                     may::<$function>(work).await?;

@@ -4,4 +4,5 @@
 #![allow(dead_code)]
 
 mod call;
+pub(super) mod files;
 mod words;
