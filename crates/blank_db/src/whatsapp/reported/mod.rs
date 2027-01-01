@@ -36,6 +36,16 @@ pub struct WhatsAppReport {
 pub enum WhatsAppReported {
     /// A message, with Meta's id of the file in it. What it answers is Meta's id too.
     Message(Box<WhatsAppMessage>, Option<String>),
+    /// A reaction to a message, or none any more.
+    Reaction {
+        to: String,
+        emoji: Option<String>,
+        from_customer: bool,
+    },
+    /// A message, or what stands under its file, has other words.
+    Edited { message: String, text: String },
+    /// A message was taken back.
+    Deleted { message: String },
 }
 
 /// What became of one report.
@@ -45,10 +55,24 @@ pub enum WhatsAppTaken {
     Unknown,
     /// Blank knew it already.
     Same,
+    /// The chat with this id is different now.
+    Changed(String),
     /// The message that came in, as it is kept.
     Came(Box<WhatsAppMessage>),
     /// A message that had come in before, as it is kept.
     Again(Box<WhatsAppMessage>),
+    /// A message in the chat with this id was taken back, and this file of it isn't needed
+    /// any more.
+    TakenBack(String, Option<String>),
+}
+
+impl WhatsAppTaken {
+    fn changed(chat: &str, changed: bool) -> WhatsAppTaken {
+        match changed {
+            true => WhatsAppTaken::Changed(chat.to_string()),
+            false => WhatsAppTaken::Same,
+        }
+    }
 }
 
 impl Database {
@@ -74,10 +98,27 @@ impl Database {
 }
 
 async fn take(conn: &mut PgConnection, report: &WhatsAppReport) -> anyhow::Result<WhatsAppTaken> {
+    let at = report.at;
     match &report.what {
         WhatsAppReported::Message(message, file) => {
             messages::came(conn, report, message, file.as_deref()).await
         }
+        WhatsAppReported::Reaction {
+            to,
+            emoji,
+            from_customer,
+        } => {
+            let by = people::member(&mut *conn, report).await?;
+            messages::change(conn, to, |message| {
+                let from = (*from_customer, by.as_ref());
+                messages::react(&mut message.reactions.0, from, emoji.as_deref(), at);
+            })
+            .await
+        }
+        WhatsAppReported::Edited { message, text } => {
+            messages::change(conn, message, |message| messages::edit(message, text, at)).await
+        }
+        WhatsAppReported::Deleted { message } => messages::take_back(conn, message, at).await,
     }
 }
 

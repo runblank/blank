@@ -1,12 +1,13 @@
-//! Messages that come in.
+//! Messages that come in, and what happens to one later.
 
 use anyhow::Context;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 
-use super::people;
+use super::people::{self, Named};
 use super::{WhatsAppReport, WhatsAppTaken, chat};
-use crate::whatsapp::WhatsAppMessage;
 use crate::whatsapp::kept::{add_many, by_meta_id, save};
+use crate::whatsapp::{Stored, WhatsAppMessage};
 
 /// A message whose words or file Meta doesn't pass on, or not yet.
 const NOT_SUPPORTED: &str = "unsupported";
@@ -79,4 +80,137 @@ pub(super) async fn came(
     .await
     .context("find the replies to a message")?;
     Ok(WhatsAppTaken::Came(kept.into()))
+}
+
+/// Changes a message by Meta's id of it.
+pub(super) async fn change(
+    conn: &mut PgConnection,
+    meta_id: &str,
+    change: impl FnOnce(&mut WhatsAppMessage),
+) -> anyhow::Result<WhatsAppTaken> {
+    let Some(before) = by_meta_id::<WhatsAppMessage>(&mut *conn, meta_id, true).await? else {
+        return Ok(WhatsAppTaken::Unknown);
+    };
+    let mut message = before.clone();
+    change(&mut message);
+    save(
+        &mut *conn,
+        std::slice::from_ref(&before.id),
+        &before,
+        &message,
+    )
+    .await?;
+    Ok(WhatsAppTaken::changed(&before.chat, message != before))
+}
+
+/// Puts in a reaction that is from the customer or not, and in a group from this member.
+/// Everybody has one for a message. One that was taken back leaves its moment behind, so that
+/// an older one doesn't come back.
+pub(super) fn react(
+    reactions: &mut Vec<Value>,
+    (from_customer, by): (bool, Option<&Named>),
+    emoji: Option<&str>,
+    at: i64,
+) {
+    let mut reaction = json!({ "from_customer": from_customer, "at": at });
+    if let Some(Named { who, name }) = by {
+        reaction["who"] = who.as_str().into();
+        reaction["by"] = name.as_str().into();
+    }
+    if let Some(emoji) = emoji {
+        reaction["emoji"] = emoji.into();
+    }
+    let same = |known: &Value| {
+        known["from_customer"] == from_customer && (by.is_none() || known["who"] == reaction["who"])
+    };
+    let newer = |known: &Value| known["at"].as_i64().is_some_and(|known| known > at);
+    let stands = |known: &Value| *known == reaction || same(known) && newer(known);
+    if !reactions.iter().any(stands) {
+        reactions.retain(|known| !same(known));
+        reactions.push(reaction);
+    }
+}
+
+/// Gives a message other words, unless it has newer ones or was taken back.
+pub(super) fn edit(message: &mut WhatsAppMessage, text: &str, at: i64) {
+    if message.deleted_at.is_some() || message.edited_at.is_some_and(|known| known > at) {
+        return;
+    }
+    message.edited_at = Some(at);
+    message.text = text.to_string();
+    let words = message.content.0.entry("text").or_insert(Value::Null);
+    *words = text.into();
+}
+
+/// Takes a message back. Nothing that it held is kept.
+pub(super) async fn take_back(
+    conn: &mut PgConnection,
+    meta_id: &str,
+    at: i64,
+) -> anyhow::Result<WhatsAppTaken> {
+    let Some(before) = by_meta_id::<WhatsAppMessage>(&mut *conn, meta_id, true).await? else {
+        return Ok(WhatsAppTaken::Unknown);
+    };
+    if before.deleted_at.is_some() {
+        return Ok(WhatsAppTaken::Same);
+    }
+    let mut message = before.clone();
+    message.deleted_at = Some(at);
+    message.text = String::new();
+    message.file = None;
+    message.transcript = None;
+    message.content = Stored(
+        [("kind".to_string(), json!("deleted"))]
+            .into_iter()
+            .collect(),
+    );
+    save(
+        &mut *conn,
+        std::slice::from_ref(&before.id),
+        &before,
+        &message,
+    )
+    .await?;
+    sqlx::query("DELETE FROM blank_core.whatsapp_files WHERE message = $1")
+        .bind(&before.id)
+        .execute(&mut *conn)
+        .await
+        .context("don't fetch a file that was taken back")?;
+    Ok(WhatsAppTaken::TakenBack(before.chat, before.file))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_newest_reaction_stands() {
+        let mut reactions = Vec::new();
+        let customer = (true, None);
+        react(&mut reactions, customer, Some("👍"), 10);
+        react(&mut reactions, (false, None), Some("🙏"), 11);
+        react(&mut reactions, customer, None, 30);
+        // Both come late.
+        react(&mut reactions, customer, Some("❤️"), 20);
+        react(&mut reactions, customer, Some("👍"), 10);
+        let shown: Vec<&str> = reactions
+            .iter()
+            .filter_map(|r| r["emoji"].as_str())
+            .collect();
+        assert_eq!(shown, ["🙏"]);
+        react(&mut reactions, customer, Some("❤️"), 31);
+        assert_eq!(reactions.len(), 2);
+    }
+
+    #[test]
+    fn the_newest_words_stand() {
+        let mut message = WhatsAppMessage::default();
+        edit(&mut message, "second", 20);
+        edit(&mut message, "first", 10);
+        assert_eq!(message.text, "second");
+        assert_eq!(message.content.0["text"], "second");
+        message.deleted_at = Some(30);
+        edit(&mut message, "third", 25);
+        assert_eq!(message.text, "second");
+    }
 }

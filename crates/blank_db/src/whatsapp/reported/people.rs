@@ -22,7 +22,6 @@ pub struct WhatsAppContact {
 
 /// A member of a group, by what Meta names them with, and what they are called.
 pub(super) struct Named {
-    #[allow(dead_code)]
     pub who: String,
     pub name: String,
 }
