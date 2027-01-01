@@ -26,6 +26,7 @@ pub use kinds::{
     LONGEST_OFFER_CODE, MOST_APPS, MOST_CARDS, MOST_NOTE_LINKS, MOST_QUICK_REPLIES,
 };
 pub use shapes::*;
+pub use tidy::{STOP_FOOTER, fix, login_text, plain_body, rename_variables, settle};
 
 pub const LONGEST_NAME: usize = 512;
 pub const LONGEST_HEADER: usize = 60;
