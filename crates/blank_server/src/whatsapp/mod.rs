@@ -31,6 +31,8 @@ mod files;
 mod functions;
 mod key;
 pub(crate) mod library;
+#[allow(dead_code)]
+mod links;
 mod look;
 mod mark;
 mod meta;
@@ -50,7 +52,7 @@ mod uploads;
 mod voice;
 
 use functions::{By, Step, Work};
-use reading::{calls, campaigns, chats, flows, groups, links, numbers, selling, standing};
+use reading::{calls, campaigns, chats, flows, groups, numbers, selling, standing};
 
 /// What the server keeps for WhatsApp while it runs.
 pub(crate) struct WhatsApp {
@@ -247,15 +249,19 @@ pub(crate) async fn answer(
                 .await
         }
         call::WhatsAppLinks::NAME => {
-            reply::<call::WhatsAppLinks, _>(params, |asked| links::list(db, asked)).await
+            reply::<call::WhatsAppLinks, _>(params, |asked| reading::links::list(db, asked)).await
         }
         call::WhatsAppAdGreetings::NAME => {
-            reply::<call::WhatsAppAdGreetings, _>(params, |asked| links::ad_greetings(db, asked))
-                .await
+            reply::<call::WhatsAppAdGreetings, _>(params, |asked| {
+                reading::links::ad_greetings(db, asked)
+            })
+            .await
         }
         call::WhatsAppSignupLinks::NAME => {
-            reply::<call::WhatsAppSignupLinks, _>(params, |asked| links::signup_links(db, asked))
-                .await
+            reply::<call::WhatsAppSignupLinks, _>(params, |asked| {
+                reading::links::signup_links(db, asked)
+            })
+            .await
         }
         call::WhatsAppCatalog::NAME => {
             reply::<call::WhatsAppCatalog, _>(params, |asked| selling::products(db, asked)).await
