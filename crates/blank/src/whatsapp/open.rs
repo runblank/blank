@@ -6,8 +6,8 @@ use gpui::{App, prelude::*};
 
 use super::frame::AnyPlace;
 use super::{
-    Frame, Place, call, calls, campaign_form, campaigns, chats, empty::NoPlace, flows, links,
-    offers, settings, template_form, template_kinds, templates, write,
+    Frame, Place, call, calls, campaign_form, campaigns, catalog, chats, empty::NoPlace, flows,
+    links, offers, settings, template_form, template_kinds, templates, write,
 };
 
 /// Makes the view of a place.
@@ -126,6 +126,17 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
         }
         Place::SendFlow { chat } => {
             Rc::new(cx.new(|cx| flows::send_flow::SendFlow::new(chat.clone(), frame, cx)))
+        }
+        Place::Catalog => Rc::new(cx.new(|cx| catalog::CatalogView::new(frame, cx))),
+        Place::Product { code } => {
+            Rc::new(cx.new(|cx| catalog::product::ProductPanel::new(code.clone(), frame, cx)))
+        }
+        Place::CatalogSetup => Rc::new(cx.new(|cx| catalog::setup::CatalogSetup::new(frame, cx))),
+        Place::BusinessDetails => {
+            Rc::new(cx.new(|cx| catalog::business::BusinessDetails::new(frame, cx)))
+        }
+        Place::Show { chat, what } => {
+            Rc::new(cx.new(|cx| catalog::show::ShowDialog::new(chat.clone(), *what, frame, cx)))
         }
         _ => Rc::new(cx.new(|_| NoPlace)),
     }

@@ -4,6 +4,7 @@ pub mod call;
 pub mod calls;
 pub mod campaign_form;
 pub mod campaigns;
+pub mod catalog;
 pub mod chats;
 mod draw;
 mod empty;
