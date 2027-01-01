@@ -10,6 +10,7 @@ use super::{
 };
 use crate::shared::unix_secs;
 
+mod code;
 mod link;
 
 pub(super) use link::save_link;

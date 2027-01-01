@@ -4,14 +4,14 @@
 use blank_db::{WhatsAppLink, WhatsAppLinks, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
-    LinkOpens, Refusal, SaveLink, SavedLink, digits,
+    LinkOpens, Refusal, SaveLink, digits,
     refusals::chats::calls_on_the_phone,
     rules::links::{MOST_LINKS, check_link, too_many_links},
 };
 use reqwest::Method;
 use serde_json::json;
 
-use super::{Found, add, change, now, number};
+use super::{Found, add, change, code, now, number};
 use crate::whatsapp::{
     functions::{Answer, Came, Step, Work, broke, nothing_stops},
     meta::MetaError,
@@ -91,10 +91,7 @@ pub(in crate::whatsapp) async fn save_link(
             add(work, row.clone(), forget).await?
         }
     };
-    let saved = SavedLink {
-        address: row.address.unwrap_or_default(),
-        ..SavedLink::default()
-    };
+    let saved = code::keep(work, &row).await;
     news::changed(&work.shared, &[Part::Links, Part::Standing], None);
     Ok((Came::Done(saved), warned))
 }
