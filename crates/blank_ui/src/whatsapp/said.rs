@@ -8,7 +8,7 @@ use super::{
     cards::{card, cards},
     group::{group_link, join_sheet},
     list::{address_sheet, list_sheet},
-    offer::signed_up,
+    offer::{ChangedOffer, changed_offer, signed_up},
     order::{order_sheet, order_status, payment},
     permission::{permission, permission_sheet},
     place::{contact, place, place_words},
@@ -24,6 +24,8 @@ use crate::icons;
 pub enum Said {
     /// A message from the business.
     Message(Box<Content>),
+    /// An offer that Meta has changed.
+    Offer(Box<ChangedOffer>),
     /// The line that tells a person they signed up for offers.
     SignedUp,
 }
@@ -45,6 +47,7 @@ impl Said {
     pub(super) fn draw(&self, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
         match self {
             Self::Message(content) => message(content, brush, cx),
+            Self::Offer(offer) => vec![changed_offer(offer, brush)],
             Self::SignedUp => vec![signed_up(brush)],
         }
     }

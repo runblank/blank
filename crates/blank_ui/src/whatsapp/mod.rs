@@ -27,7 +27,7 @@ mod zoom;
 
 pub use brush::Words;
 pub use formatted::{Formatted, Look};
-pub use offer::SignUp;
+pub use offer::{ChangedOffer, SignUp};
 pub use phone::Phone;
 pub use place::{first_letters, small_map};
 pub use said::Said;

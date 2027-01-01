@@ -70,6 +70,19 @@ impl Formatted {
         self
     }
 
+    /// The same words with `words` as a link on a line of its own after them.
+    pub(super) fn ending_in(mut self, words: &str) -> Self {
+        if !words.is_empty() {
+            self.push("\n", Look::default());
+            let link = Look {
+                link: true,
+                ..Look::default()
+            };
+            self.push(words, link);
+        }
+        self
+    }
+
     /// The words without any marks.
     pub fn text(&self) -> &str {
         &self.text
