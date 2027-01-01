@@ -1,11 +1,13 @@
 //! The flows, which are forms inside WhatsApp, and what people filled in.
 
-use sqlx::QueryBuilder;
+use anyhow::Context;
 use sqlx::postgres::Postgres;
+use sqlx::{AssertSqlSafe, QueryBuilder};
 
 use super::find::{WhatsAppList, WhatsAppListed};
-use super::kept::kept;
-use super::{Stored, StoredObject, WhatsAppRow, WhatsAppWith};
+use super::kept::{kept, select};
+use super::{Stored, StoredObject, WhatsAppBy, WhatsAppRow, WhatsAppWith, read};
+use crate::Database;
 
 kept! {
     "whatsapp.flows",
@@ -105,5 +107,32 @@ impl WhatsAppListed for WhatsAppWith<WhatsAppFlowAnswer> {
 
     fn only(flow: &String, sql: &mut QueryBuilder<Postgres>) {
         sql.push("t.flow = ").push_bind(flow.clone());
+    }
+}
+
+impl Database {
+    /// The flow with this name, whatever the size of its letters, because nobody tells two
+    /// such names apart.
+    pub fn whatsapp_flow_named(
+        &self,
+        by: WhatsAppBy,
+        name: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<WhatsAppFlow>>> + Send + 'static {
+        let (db, name) = (self.clone(), name.to_string());
+        self.run(async move {
+            read(&db, by, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.flows t WHERE lower(t.name) = lower($1) \
+                      ORDER BY t.name = $1 DESC LIMIT 1",
+                    select("t", WhatsAppFlow::COLUMNS)
+                );
+                sqlx::query_as(AssertSqlSafe(sql))
+                    .bind(&name)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .context("look for a flow by its name")
+            })
+            .await
+        })
     }
 }
