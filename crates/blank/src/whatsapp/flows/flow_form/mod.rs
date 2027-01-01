@@ -1,12 +1,14 @@
 //! Making and changing a flow: its screens, what stands on each of them, and where the
 //! answers go. A phone beside it plays the whole flow.
 
+mod choice;
+mod columns;
 mod draft;
 mod fields;
 mod screens;
 mod words;
 
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use blank_protocol::{
     Nothing, call,
@@ -14,11 +16,14 @@ use blank_protocol::{
 };
 use blank_ui::TextInput;
 use blank_whatsapp::{Content, Flow, FlowScreen, Refusal, rules::flow as rules};
-use gpui::{App, Context, Div, IntoElement, Render, Subscription, Window, div, prelude::*};
+use gpui::{
+    App, Bounds, Context, Div, Entity, IntoElement, Pixels, Render, Subscription, Window, div,
+    prelude::*,
+};
 
 use crate::whatsapp::{
     Frame, PlaceView,
-    parts::{FormText, Mistakes, form_page, form_section, phone, phone_side},
+    parts::{FormText, Menu, Mistakes, form_page, form_section, phone, phone_side},
     template_form::{asking::ask, beside::business_name, fields::Field},
 };
 
@@ -54,6 +59,10 @@ pub struct FlowForm {
     warned: Vec<Refusal>,
     /// The fields drawn so far, by what the rules call them.
     fields: HashMap<String, (Field, Subscription)>,
+    menus: HashMap<String, (Entity<Menu>, Subscription)>,
+    /// Where the fields stand in the window, by what the rules call them.
+    places: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    _heard: Option<Subscription>,
 }
 
 fn new_screen(button: &str) -> FlowScreen {
@@ -73,6 +82,10 @@ impl FlowForm {
             screens: vec![new_screen(GOES_ON)],
             ..Flow::default()
         };
+        // The lists come from there.
+        let heard = store
+            .as_ref()
+            .map(|store| cx.observe(store, |_, _, cx| cx.notify()));
         let mut this = Self {
             flow,
             business: String::new(),
@@ -81,6 +94,9 @@ impl FlowForm {
             mistakes: Mistakes::default(),
             warned: Vec::new(),
             fields: HashMap::new(),
+            menus: HashMap::new(),
+            places: Rc::default(),
+            _heard: heard,
             start,
             frame,
         };
@@ -159,7 +175,9 @@ impl FlowForm {
             window,
             cx,
         );
-        form_section(true, cx).child(self.cell("Flow name", "name").child(name))
+        form_section(true, cx)
+            .child(self.cell("Flow name", "name").child(name))
+            .child(self.save_in(window, cx))
     }
 }
 
@@ -168,6 +186,16 @@ impl PlaceView for FlowForm {
         if news.parts.contains(&Part::Number) {
             self.read_business(cx);
         }
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut menus = self.menus.values();
+        let open = menus.find(|(menu, _)| menu.read(cx).is_open());
+        let Some((menu, _)) = open else {
+            return false;
+        };
+        menu.update(cx, |menu, cx| menu.close(cx));
+        true
     }
 }
 

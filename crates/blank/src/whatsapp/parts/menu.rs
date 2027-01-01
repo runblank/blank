@@ -88,6 +88,11 @@ impl Menu {
         self
     }
 
+    /// Makes an open menu at least as wide as its field is drawn now.
+    pub fn set_min_width(&mut self, width: f32) {
+        self.min_width = width;
+    }
+
     /// Leaves it to the owner to find the choices for what is typed. Observe the menu, read
     /// [`Menu::typed`] and give it the choices with [`Menu::set_lines`].
     pub fn asking(mut self) -> Self {

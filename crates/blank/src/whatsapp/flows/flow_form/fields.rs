@@ -1,7 +1,9 @@
 //! The fields for words in the form. The flow is what counts: each time the form is drawn, a
 //! field that says something else takes the words of the flow.
 
-use gpui::{Context, Entity, SharedString, Window, prelude::*};
+use gpui::{
+    Bounds, Context, Entity, IntoElement, Pixels, SharedString, Window, canvas, prelude::*,
+};
 
 use super::{
     FlowForm,
@@ -68,12 +70,33 @@ impl FlowForm {
         cx.notify();
     }
 
-    /// A cell for the field at `at`, with what is wrong in it.
+    /// A cell for the field at `at`, with what is wrong in it. The form knows where it stands.
     pub(super) fn cell(&self, label: impl Into<SharedString>, at: &str) -> FormCell {
         let warned = self.warned.iter();
         let warned = warned.filter(|warned| warned.at.as_deref() == Some(at));
         FormCell::new(label)
             .mistakes(self.mistakes.at(at).into_iter().chain(warned))
             .grave_warnings()
+            .child(self.place_mark(at))
+    }
+
+    /// Nothing to see: it remembers where in the window the field at `at` stands.
+    pub(super) fn place_mark(&self, at: &str) -> impl IntoElement + use<> {
+        let (places, at) = (self.places.clone(), at.to_string());
+        canvas(
+            move |bounds, _, _| {
+                places.borrow_mut().insert(at, bounds);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// Where the field at `at` was drawn last.
+    pub(super) fn place(&self, at: &str) -> Option<Bounds<Pixels>> {
+        self.places.borrow().get(at).copied()
     }
 }

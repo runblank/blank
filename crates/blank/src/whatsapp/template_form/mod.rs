@@ -10,7 +10,7 @@ mod button_row;
 mod buttons;
 pub mod by_meta;
 mod carousel;
-mod choice_box;
+pub mod choice_box;
 mod draft;
 pub mod fields;
 mod kind_words;
