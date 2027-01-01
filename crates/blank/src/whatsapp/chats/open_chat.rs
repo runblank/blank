@@ -856,9 +856,13 @@ impl OpenChat {
                 let place = whatsapp::Place::UpdateOrder { order };
                 self.frame.open_dialog(place, dialog, cx);
             }
-            OrderEvent::Refund(amount, speed) => {
+            OrderEvent::Refund {
+                again,
+                amount,
+                speed,
+            } => {
                 let refund = Refund {
-                    order,
+                    order: again.unwrap_or(order),
                     amount: Some(amount),
                     speed: Some(speed),
                 };

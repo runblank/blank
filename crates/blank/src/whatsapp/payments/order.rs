@@ -158,13 +158,23 @@ impl OrderNow {
         steps.collect()
     }
 
-    /// What of `paid` didn't go back, and isn't on its way either.
-    pub fn left(&self, paid: &Money) -> Money {
-        let refunds = self.refunds.iter();
+    /// The number of what goes back before the order's own money: what came again, as long as
+    /// something of it is left.
+    pub fn goes_first(&self, paid: &Money) -> Option<String> {
+        let numbers = self.again.iter().map(|again| &again.number);
+        let mut left = numbers.filter(|number| self.left(paid, Some(number)).amount > 0);
+        left.next().cloned()
+    }
+
+    /// What of `paid` didn't go back, and isn't on its way either. It is the order's own money,
+    /// or what came again under this number.
+    pub fn left(&self, paid: &Money, again: Option<&str>) -> Money {
+        let again = again.and_then(|number| self.again.iter().find(|again| again.number == number));
+        let refunds = again.map_or(&self.refunds, |again| &again.refunds).iter();
         let back = refunds.filter(|refund| refund.state != RefundState::Failed);
         let back: i64 = back.map(|refund| refund.amount.amount).sum();
         let left = match self.state {
-            PaymentState::Refunded => 0,
+            PaymentState::Refunded if again.is_none() => 0,
             _ => (paid.amount - back).max(0),
         };
         Money {
@@ -186,13 +196,12 @@ impl OrderNow {
                 lines.push(MenuLine::Separator);
             }
             let refund = MenuChoice::new(REFUND, "Refund");
-            lines.push(MenuLine::from(
-                match (self.by_upi, self.left(total).amount == 0) {
-                    (true, _) => refund.disabled(true).more("Refund from your UPI app"),
-                    (false, true) => refund.disabled(true).more("Done"),
-                    (false, false) => refund,
-                },
-            ));
+            let all_back = self.goes_first(total).is_none() && self.left(total, None).amount == 0;
+            lines.push(MenuLine::from(match (self.by_upi, all_back) {
+                (true, _) => refund.disabled(true).more("Refund from your UPI app"),
+                (false, true) => refund.disabled(true).more("Done"),
+                (false, false) => refund,
+            }));
         } else if lines.is_empty() {
             let nothing = MenuChoice::new("nothing", "Nothing more to do");
             lines.push(MenuLine::from(nothing.disabled(true)));

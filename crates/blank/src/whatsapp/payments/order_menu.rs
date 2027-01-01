@@ -17,12 +17,18 @@ use crate::whatsapp::parts::{Menu, MenuEvent, popup_under, pressed_at};
 const BUTTON: f32 = 28.0;
 
 /// What somebody chose for an order.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum OrderEvent {
     /// Tell the customer that the order is this far.
     Update(OrderState),
-    /// Give this much back, in the whole unit of the currency.
-    Refund(f64, RefundSpeed),
+    /// Give money back.
+    Refund {
+        /// The number of what came again and goes back. Missing when it is the order's own.
+        again: Option<String>,
+        /// How much, in the whole unit of the currency.
+        amount: f64,
+        speed: RefundSpeed,
+    },
 }
 
 /// The button of one order.
@@ -33,6 +39,9 @@ pub struct OrderMenu {
     now: OrderNow,
     menu: Option<(Entity<Menu>, Subscription)>,
     refund: Option<(Entity<RefundAsked>, Subscription)>,
+    /// What that question is about, as in [`OrderEvent::Refund`]. It stays the same when somebody
+    /// else gives that back meanwhile.
+    again: Option<String>,
     /// Where the press was that closed the question about the refund.
     closed_by: Option<Point<Pixels>>,
 }
@@ -47,6 +56,7 @@ impl OrderMenu {
             now,
             menu: None,
             refund: None,
+            again: None,
             closed_by: None,
         }
     }
@@ -58,7 +68,7 @@ impl OrderMenu {
         }
         self.now = now.clone();
         if let Some((asked, _)) = &self.refund {
-            let left = now.left(&self.paid);
+            let left = now.left(&self.paid, self.again.as_deref());
             asked.update(cx, |asked, cx| asked.set_left(left, cx));
         }
     }
@@ -105,12 +115,18 @@ impl OrderMenu {
     }
 
     fn ask_refund(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (paid, left) = (self.paid.clone(), self.now.left(&self.paid));
+        self.again = self.now.goes_first(&self.paid);
+        let left = self.now.left(&self.paid, self.again.as_deref());
+        let paid = self.paid.clone();
         let asked = cx.new(|cx| RefundAsked::new(paid, left, window, cx));
         window.focus(&asked.focus_handle(cx), cx);
         let heard = cx.subscribe(&asked, |this, _, event, cx| match event {
             RefundEvent::Refund(amount, speed) => {
-                cx.emit(OrderEvent::Refund(*amount, *speed));
+                cx.emit(OrderEvent::Refund {
+                    again: this.again.clone(),
+                    amount: *amount,
+                    speed: *speed,
+                });
             }
             RefundEvent::Left(place) => {
                 this.refund = None;

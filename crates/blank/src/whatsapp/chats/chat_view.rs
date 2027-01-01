@@ -479,7 +479,7 @@ impl ChatView {
             let menu = OrderMenu::new(&asked.order, asked.total.clone(), now.clone());
             let menu = cx.new(|_| menu);
             let heard = cx.subscribe(&menu, move |_, _, event, cx| {
-                cx.emit(ChatEvent::Order(id.clone(), *event));
+                cx.emit(ChatEvent::Order(id.clone(), event.clone()));
             });
             (menu, heard)
         });
