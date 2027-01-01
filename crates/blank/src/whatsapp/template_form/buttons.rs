@@ -19,6 +19,9 @@ impl TemplateForm {
     pub(super) fn buttons_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let kinds: Vec<ButtonKind> = self.template.buttons.iter().map(|it| it.kind).collect();
+        let both = kinds
+            .iter()
+            .any(|kind| kind.is_reply() != kinds[0].is_reply());
         let mut rows: Vec<AnyElement> = Vec::new();
         for (place, kind) in kinds.iter().enumerate() {
             let before = place.checked_sub(1).map(|before| kinds[before].is_reply());
@@ -38,7 +41,8 @@ impl TemplateForm {
                     .when(!first, |head| {
                         head.pt(px(12.0)).border_t_1().border_color(colors.line)
                     })
-                    .child(div().font_weight(FontWeight::MEDIUM).child(words));
+                    .child(div().font_weight(FontWeight::MEDIUM).child(words))
+                    .when(first && both, |head| head.child(self.swap_button(cx)));
                 rows.push(head.into_any_element());
             }
             rows.push(self.button_row(place, *kind, window, cx).into_any_element());
@@ -49,6 +53,19 @@ impl TemplateForm {
             list.child(div().flex().flex_col().children(rows))
                 .child(div().flex().child(add)),
         )
+    }
+
+    fn swap_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("move-buttons", "Move below")
+            .icon_only(icons::ARROW_UP_DOWN)
+            .quiet()
+            .on_click(cx.listener(|this, _, _, cx| {
+                let buttons = &mut this.template.buttons;
+                if let Some(first) = buttons.first().map(|button| button.kind.is_reply()) {
+                    buttons.sort_by_key(|button| button.kind.is_reply() == first);
+                }
+                this.buttons_changed(cx);
+            }))
     }
 
     /// "Add button" with its menu.
