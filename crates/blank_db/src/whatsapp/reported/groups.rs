@@ -13,8 +13,8 @@ use crate::whatsapp::{
     Stored, WhatsAppBy, WhatsAppGroup, WhatsAppMember, WhatsAppMessage, WhatsAppRow, write,
 };
 
-/// What stands for what Meta was asked until it gave an id for it.
-const ASKED_META: &str = "asked";
+/// What stands as the request of a group until Meta gave an id for it.
+pub const WHATSAPP_ASKED: &str = "asked";
 
 /// The kind of a line about the group itself.
 const GROUP_NEWS: &str = "group_news";
@@ -143,7 +143,7 @@ async fn find(
 fn hear(group: &mut WhatsAppGroup, report: &WhatsAppGroupReport) -> Option<&'static str> {
     let at = report.at;
     let answers = group.request.is_some()
-        && (group.request == report.request || group.request.as_deref() == Some(ASKED_META));
+        && (group.request == report.request || group.request.as_deref() == Some(WHATSAPP_ASKED));
     let gone = group.state == "deleted";
     match &report.what {
         WhatsAppGroupSaid::Made(made) => {

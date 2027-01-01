@@ -15,7 +15,7 @@ use anyhow::Context;
 use sqlx::{AssertSqlSafe, PgConnection};
 
 pub use calls::WhatsAppCalled;
-pub use groups::{WhatsAppGroupReport, WhatsAppGroupSaid, WhatsAppGroupTold};
+pub use groups::{WHATSAPP_ASKED, WhatsAppGroupReport, WhatsAppGroupSaid, WhatsAppGroupTold};
 pub use people::WhatsAppContact;
 pub use statuses::WhatsAppStatus;
 

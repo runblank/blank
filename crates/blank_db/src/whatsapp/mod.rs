@@ -88,8 +88,8 @@ pub use messages::{WhatsAppLine, WhatsAppLines, WhatsAppMessage, WhatsAppPlace};
 pub use numbers::{WhatsAppAccount, WhatsAppNumber};
 pub use people::WhatsAppPerson;
 pub use reported::{
-    WhatsAppCalled, WhatsAppContact, WhatsAppGroupReport, WhatsAppGroupSaid, WhatsAppGroupTold,
-    WhatsAppReport, WhatsAppReported, WhatsAppStatus, WhatsAppTaken,
+    WHATSAPP_ASKED, WhatsAppCalled, WhatsAppContact, WhatsAppGroupReport, WhatsAppGroupSaid,
+    WhatsAppGroupTold, WhatsAppReport, WhatsAppReported, WhatsAppStatus, WhatsAppTaken,
 };
 pub use selling::{WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppProduct};
 pub use standing::WhatsAppCounts;

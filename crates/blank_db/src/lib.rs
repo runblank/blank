@@ -83,7 +83,7 @@ pub use whatsapp::rest::WhatsAppRest;
 pub use whatsapp::standing_still::WhatsAppGoing;
 pub use whatsapp::today::{WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting};
 pub use whatsapp::{
-    Stored, StoredObject, WhatsAppAccount, WhatsAppAnswerList, WhatsAppAnswerValue,
+    Stored, StoredObject, WHATSAPP_ASKED, WhatsAppAccount, WhatsAppAnswerList, WhatsAppAnswerValue,
     WhatsAppAnswerValues, WhatsAppAnswering, WhatsAppAudience, WhatsAppAudienceOf,
     WhatsAppAudiencePage, WhatsAppAudiencePerson, WhatsAppBeside, WhatsAppBy, WhatsAppCall,
     WhatsAppCallDay, WhatsAppCalled, WhatsAppCalls, WhatsAppCampaign, WhatsAppCampaignCounted,
