@@ -29,6 +29,8 @@ pub struct Reached {
     came: Option<Audience>,
     /// The answer belongs to what stands in the form.
     fresh: bool,
+    /// Something else changed since it was asked.
+    stale: bool,
     /// Whose message the phone shows, counted from 0.
     at: u64,
     /// Who that is. They stay until the next one is read.
@@ -71,7 +73,7 @@ impl CampaignForm {
         let page = |at: u64| (at / PART * PART, PART);
         let asked = self.written.asked(page(self.reached.at));
         let asked = asked.filter(|asked| !asked.number.is_empty());
-        if asked == self.reached.asked {
+        if asked == self.reached.asked && !self.reached.stale {
             return;
         }
         let Some(mut asked) = asked else {
@@ -91,6 +93,7 @@ impl CampaignForm {
             (asked.from, asked.count) = page(0);
         }
         self.reached.asked = Some(asked.clone());
+        self.reached.stale = false;
         self.reached.reading =
             ask::<call::WhatsAppAudience, _>(&self.frame, asked, cx, |this, reach, cx| {
                 let reached = &mut this.reached;
@@ -106,9 +109,10 @@ impl CampaignForm {
             });
     }
 
-    /// Asks again, because something changed that the form doesn't hold.
+    /// Asks again, because something changed that the form doesn't hold. What came last stays
+    /// until then.
     pub(super) fn read_reach_again(&mut self, cx: &mut Context<Self>) {
-        self.reached.asked = None;
+        self.reached.stale = true;
         self.read_reach(cx);
     }
 
