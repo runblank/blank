@@ -51,6 +51,10 @@ fn body(text: &str) -> Value {
     json!({ "body": text })
 }
 
+fn header(text: &str) -> Value {
+    json!({ "header": { "kind": "text", "text": text } })
+}
+
 #[test]
 fn names() {
     fine(json!({}));
@@ -131,5 +135,110 @@ fn messages() {
     assert_eq!(
         check(&template(json!({})), &known)[0].why,
         "order_ready already has this message and footer. Meta rejects duplicates."
+    );
+}
+
+#[test]
+fn variables_are_written_right() {
+    has(
+        body("Hi {{1}}, your order {{3}} is ready."),
+        "body",
+        "Number the variables in order: {{1}}, {{2}}.",
+    );
+    has(
+        body("Hi {{2}}, your order {{1}} is ready."),
+        "body",
+        "in order",
+    );
+    has(
+        body("Hi {{name}}, your order is ready."),
+        "body",
+        "is a name",
+    );
+    has(
+        body("Hi {{a#}}, your order is ready."),
+        "body",
+        "isn't a variable",
+    );
+    has(
+        body("Hi {{1}, your order is ready."),
+        "body",
+        "two brackets",
+    );
+    has(body("Hi {1}, your order is ready."), "body", "two brackets");
+    let named = |text: &str| json!({ "variables": "name", "body": text });
+    has(
+        named("Hi {{First Name}}, your order is ready."),
+        "body",
+        "lowercase",
+    );
+    has(
+        named("Hi {{1}}, your order is ready."),
+        "body",
+        "is a number",
+    );
+    has(
+        named("Hi {{who}}, dear {{who}}, your order is ready."),
+        "body",
+        "{{who}} is used twice.",
+    );
+    fine(json!({
+        "variables": "name",
+        "header": { "kind": "text", "text": "Hi {{first_name}}, it is ready" },
+        "header_samples": { "first_name": "A" },
+        "body": "Hi {{first_name}}, your order is ready.",
+        "samples": { "first_name": "A" },
+    }));
+}
+
+#[test]
+fn headers_and_footers() {
+    has(header(""), "header.text", "Enter the header");
+    has(
+        header("Hello 🎉"),
+        "header.text",
+        "header can't have emojis",
+    );
+    has(header("A *big* sale"), "header.text", "formatting");
+    has(
+        header("{{1}} and {{2}} say hello"),
+        "header.text",
+        "1 variable",
+    );
+    has(
+        header("Hello {{1}} there"),
+        "header_samples.1",
+        "Enter a sample",
+    );
+    let file = |kind: &str, name: &str, megabytes: u64| {
+        let file = json!({ "name": name, "mime": "", "size": megabytes * 1024 * 1024 });
+        json!({ "header": { "kind": kind, "file": file } })
+    };
+    has(
+        json!({ "header": { "kind": "image", "file": null } }),
+        "header.file",
+        "Choose a JPG or PNG, up to 5 MB.",
+    );
+    has(
+        file("video", "a.mov", 2),
+        "header.file",
+        "a.mov won't work here. Choose an MP4, up to 16 MB.",
+    );
+    has(
+        file("document", "a.pdf", 120),
+        "header.file",
+        "up to 100 MB",
+    );
+    has(file("gif", "a.mp4", 4), "header.file", "up to 3.5 MB");
+    fine(file("image", "a.JPG", 5));
+    has(
+        json!({ "footer": "For {{1}}" }),
+        "footer",
+        "footer can't have var",
+    );
+    has(
+        json!({ "footer": "Bye 👋" }),
+        "footer",
+        "footer can't have emo",
     );
 }
