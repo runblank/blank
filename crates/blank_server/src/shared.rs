@@ -26,7 +26,7 @@ use tokio::sync::{Notify, mpsc, watch};
 
 use crate::{
     files::FileTurn, machine::Machine, pass::Claims, person::Person, sign_in::SignIn,
-    tools::OpenFor,
+    tools::OpenFor, whatsapp::library::OneChat,
 };
 
 /// Who asked one call of the server: their part, and the pass they came in with on a
@@ -193,6 +193,8 @@ struct ToolPass {
     turn: Option<i64>,
     /// What this pass is for when it belongs to a reading, rather than a request.
     reading: Option<ReadingPassInfo>,
+    /// The chat of WhatsApp it is for, when it belongs to the reading of one.
+    chat: Option<OneChat>,
 }
 
 /// How setting the AI up stands, as the server keeps it.
@@ -1815,14 +1817,40 @@ impl Shared {
             agent: agent.to_string(),
             turn: None,
             reading: None,
+            chat: None,
         });
         secret
+    }
+
+    /// Makes a pass to Blank's tools for the reading of one chat, as `login`.
+    #[allow(dead_code)]
+    pub(crate) fn open_chat_tools(&self, login: &str, agent: &str, chat: OneChat) -> String {
+        let secret = tools_secret();
+        self.tool_passes.lock().unwrap().push(ToolPass {
+            secret: secret.clone(),
+            login: login.to_string(),
+            agent: agent.to_string(),
+            turn: None,
+            reading: None,
+            chat: Some(chat),
+        });
+        secret
+    }
+
+    /// The chat that a session reads, when its pass is for that.
+    pub(crate) fn chat_of_tools(&self, shown: &str) -> Option<OneChat> {
+        let passes = self.tool_passes.lock().unwrap();
+        let mut passes = passes.iter();
+        let pass = passes.find(|pass| same(shown.as_bytes(), pass.secret.as_bytes()))?;
+        pass.chat.clone()
     }
 
     /// What the session that shows this pass was opened for.
     pub(crate) fn opened_for(&self, shown: &str) -> OpenFor {
         if self.reading_of_tools(shown).is_some() {
             OpenFor::Thread
+        } else if self.chat_of_tools(shown).is_some() {
+            OpenFor::Chat
         } else {
             OpenFor::Requests { whatsapp: true }
         }
@@ -1852,6 +1880,7 @@ impl Shared {
             agent: agent.to_string(),
             turn: None,
             reading: Some(info.clone()),
+            chat: None,
         });
         ReadingPass { secret, info }
     }

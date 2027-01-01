@@ -5,7 +5,10 @@ use blank_db::{Database, ReadOutcome};
 use blank_whatsapp::{FUNCTIONS, Listed};
 use serde_json::{Map, Value, json};
 
-use super::words::{self, PARTS, Part};
+use super::{
+    one_chat::reaches_one,
+    words::{self, PARTS, Part},
+};
 use crate::whatsapp::functions::RUNS;
 
 /// The most lines of one thing that stands now. The table has the rest.
@@ -114,8 +117,13 @@ pub(super) fn start() -> String {
     format!("{text}{missing}{note}")
 }
 
-/// One part, for the person the database is opened as. The error says what to open instead.
-pub(super) async fn part(db: &Database, name: &str) -> Result<String, (String, String)> {
+/// One part, for the person the database is opened as, with only the functions that reach one
+/// customer when the AI reads `one_chat`. The error says what to open instead.
+pub(super) async fn part(
+    db: &Database,
+    name: &str,
+    one_chat: bool,
+) -> Result<String, (String, String)> {
     let Some(part) = PARTS.iter().find(|part| part.name == name) else {
         let named: Vec<&str> = PARTS
             .iter()
@@ -125,7 +133,12 @@ pub(super) async fn part(db: &Database, name: &str) -> Result<String, (String, S
         let why = format!("There is no part named {name}.");
         return Err((why, format!("one of: {}", named.join(", "))));
     };
-    let functions: Vec<String> = running(part).map(words::describe).collect();
+    let open = running(part).filter(|function| !one_chat || reaches_one(function));
+    let functions: Vec<String> = open.map(words::describe).collect();
+    if functions.is_empty() && one_chat {
+        let why = format!("Nothing in {name} is open while you read a chat.");
+        return Err((why, "chats".to_string()));
+    }
     if functions.is_empty() {
         let why = format!("Nothing runs yet in {name}.");
         return Err((

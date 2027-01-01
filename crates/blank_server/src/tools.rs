@@ -320,6 +320,8 @@ pub(crate) enum OpenFor {
     Requests { whatsapp: bool },
     /// Reading one email thread.
     Thread,
+    /// Reading one chat of WhatsApp.
+    Chat,
 }
 
 impl OpenFor {
@@ -330,7 +332,7 @@ impl OpenFor {
             _ => &[],
         };
         let whatsapp: &[Tool] = match self {
-            OpenFor::Requests { whatsapp: true } => library::TOOLS,
+            OpenFor::Requests { whatsapp: true } | OpenFor::Chat => library::TOOLS,
             _ => &[],
         };
         TOOLS

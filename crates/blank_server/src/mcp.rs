@@ -17,7 +17,7 @@ use crate::{
     person::Person,
     shared::Shared,
     tools::{self, OpenFor, Said},
-    whatsapp::library,
+    whatsapp::library::{self, Of},
 };
 
 /// The path of the endpoint.
@@ -166,6 +166,7 @@ async fn call(shared: &Arc<Shared>, shown: &str, params: &Value) -> Result<Value
         .and_then(Value::as_str)
         .unwrap_or_default();
     let reading = shared.reading_of_tools(shown);
+    let chat = shared.chat_of_tools(shown);
     let open_for = shared.opened_for(shown);
     if !tools::has_for(open_for, name) {
         let why = match open_for {
@@ -191,12 +192,20 @@ async fn call(shared: &Arc<Shared>, shown: &str, params: &Value) -> Result<Value
             }
             Err(why) => Said::no(why),
         }
+    } else if let Some(chat) = chat {
+        match reading_db(shared, &login).await {
+            Ok(db) if library::has(name) => {
+                library::call(shared, &person, db, Of::Chat(chat), name, given).await
+            }
+            Ok(db) => tools::call(&db, &actor, name, given, shared, &person, None, None).await,
+            Err(why) => Said::no(why),
+        }
     } else {
         let _call = ToolCall::begin(shared, &person, turn);
         match begin(shared, &person, turn, name).await {
             Ok(db) => match turn {
                 Some(turn) if library::has(name) => {
-                    library::call(shared, &person, db, turn, name, given).await
+                    library::call(shared, &person, db, Of::Turn(turn), name, given).await
                 }
                 _ => tools::call(&db, &actor, name, given, shared, &person, turn, None).await,
             },

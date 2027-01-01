@@ -4,6 +4,7 @@
 
 mod call;
 pub(super) mod files;
+mod one_chat;
 mod open;
 pub(crate) mod today;
 mod words;
@@ -15,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use self::call::Call;
+pub(crate) use self::one_chat::OneChat;
 use super::functions::{self, By, Step, Work};
 use crate::{
     mail_reader::boundaries,
@@ -95,6 +97,13 @@ struct Open {
     part: Option<String>,
 }
 
+/// What a session uses the library for.
+pub(crate) enum Of {
+    /// A turn of a person, by its id.
+    Turn(i64),
+    Chat(OneChat),
+}
+
 /// Whether a person has the library: the workspace has a number that they may see.
 pub(crate) async fn opens(db: &Database) -> bool {
     let sees = db.whatsapp_allows("whatsapp.numbers", "SELECT").await;
@@ -142,20 +151,27 @@ pub(crate) fn start() -> String {
     open::start()
 }
 
-/// Runs one of the library's tools for a turn of a person.
+/// Runs one of the library's tools for a turn of a person, or for the AI that reads one chat.
 pub(crate) async fn call(
     shared: &Arc<Shared>,
     person: &Arc<Person>,
     db: Database,
-    turn: i64,
+    of: Of,
     tool: &str,
     given: Value,
 ) -> Said {
     if !opens(&db).await {
         return Said::no(format!("Blank has no tool named {tool}."));
     }
+    let (turn, only) = match of {
+        Of::Turn(turn) => (turn, None),
+        Of::Chat(chat) => (chat.turn, Some(chat)),
+    };
+    if only.is_some() && shared.is_moving() {
+        return Said::no("The business is moving to Cloud. Nothing can be sent just now.");
+    }
     if tool == "whatsapp_open" {
-        return open(&db, given).await;
+        return open(&db, given, only.is_some()).await;
     }
     let call: Call = match arguments(given) {
         Ok(call) => call,
@@ -171,7 +187,7 @@ pub(crate) async fn call(
         "whatsapp_do" => Step::Do,
         _ => Step::Check,
     };
-    match run(&work, call, step).await {
+    match run(&work, call, step, only.as_ref()).await {
         Ok((said, waits)) => Said {
             changed: waits,
             ..Said::yes(pretty(&Value::Object(said)))
@@ -180,7 +196,7 @@ pub(crate) async fn call(
     }
 }
 
-async fn open(db: &Database, given: Value) -> Said {
+async fn open(db: &Database, given: Value, one_chat: bool) -> Said {
     let open: Open = match arguments(given) {
         Ok(open) => open,
         Err(said) => return said,
@@ -189,7 +205,7 @@ async fn open(db: &Database, given: Value) -> Said {
     if part.is_empty() {
         return Said::yes(start());
     }
-    match open::part(db, part).await {
+    match open::part(db, part, one_chat).await {
         Ok(text) => Said::yes(text),
         Err((why, instead)) => Said::no(pretty(&call::no(&why, &instead))),
     }
@@ -197,8 +213,16 @@ async fn open(db: &Database, given: Value) -> Said {
 
 /// Checks a function or runs it, and says what came of it, and whether something now waits on
 /// Today. What waits for a yes is only checked and then put there.
-async fn run(work: &Work, call: Call, step: Step) -> Result<(Map<String, Value>, bool), Value> {
+async fn run(
+    work: &Work,
+    call: Call,
+    step: Step,
+    only: Option<&OneChat>,
+) -> Result<(Map<String, Value>, bool), Value> {
     let function = call::checked(&call)?;
+    if let Some(chat) = only {
+        chat.may(&work.db, function, &call.with).await?;
+    }
     let waits = today::waits(function);
     let now = if waits { Step::Check } else { step };
     let outcome = functions::run(work, function.name, call.with.clone(), now).await;
@@ -208,6 +232,9 @@ async fn run(work: &Work, call: Call, step: Step) -> Result<(Map<String, Value>,
     if step == Step::Check {
         said.insert("waits_for_yes".into(), json!(waits));
         return Ok((said, false));
+    }
+    if let Some(chat) = only {
+        chat.done();
     }
     if waits {
         let row = today::put(work, function, call.with, would).await;
