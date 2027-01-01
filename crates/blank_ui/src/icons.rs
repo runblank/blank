@@ -44,6 +44,8 @@ pub const CHEVRON_DOWN: &[u8] = include_bytes!("../assets/icons/chevron-down.svg
 pub const CHEVRON_LEFT: &[u8] = include_bytes!("../assets/icons/chevron-left.svg");
 /// A chevron pointing right.
 pub const CHEVRON_RIGHT: &[u8] = include_bytes!("../assets/icons/chevron-right.svg");
+/// A chevron pointing up.
+pub const CHEVRON_UP: &[u8] = include_bytes!("../assets/icons/chevron-up.svg");
 /// An exclamation mark in a circle.
 pub const CIRCLE_ALERT: &[u8] = include_bytes!("../assets/icons/circle-alert.svg");
 /// A dashed ring.
@@ -76,6 +78,8 @@ pub const FORWARD: &[u8] = include_bytes!("../assets/icons/forward.svg");
 pub const GALLERY_HORIZONTAL: &[u8] = include_bytes!("../assets/icons/gallery-horizontal.svg");
 /// The website of a business.
 pub const GLOBE: &[u8] = include_bytes!("../assets/icons/globe.svg");
+/// Two rows of dots, to hold something by while it is moved.
+pub const GRIP_VERTICAL: &[u8] = include_bytes!("../assets/icons/grip-vertical.svg");
 /// A number sign.
 pub const HASH: &[u8] = include_bytes!("../assets/icons/hash.svg");
 /// A house.
@@ -234,6 +238,10 @@ pub const ALL: &[Icon] = &[
         svg: CHEVRON_RIGHT,
     },
     Icon {
+        name: "chevron-up",
+        svg: CHEVRON_UP,
+    },
+    Icon {
         name: "circle-alert",
         svg: CIRCLE_ALERT,
     },
@@ -296,6 +304,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "globe",
         svg: GLOBE,
+    },
+    Icon {
+        name: "grip-vertical",
+        svg: GRIP_VERTICAL,
     },
     Icon {
         name: "hash",
