@@ -24,12 +24,15 @@ mod maps;
 #[allow(dead_code)]
 mod products;
 #[allow(dead_code)]
+mod put;
+#[allow(dead_code)]
 mod stands;
 #[allow(dead_code)]
 mod whom;
 mod why;
 
 use ask::Going;
+pub(super) use put::Sent;
 pub(super) use why::{Why, why};
 
 /// How long Meta may take to get a new template ready for offers, in seconds.

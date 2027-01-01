@@ -62,6 +62,8 @@ pub(crate) struct WhatsApp {
     alone: tokio::sync::Mutex<()>,
     outbox: outbox::Outbox,
     uploads: uploads::Uploads,
+    #[allow(dead_code)]
+    sent: send::Sent,
 }
 
 impl WhatsApp {
@@ -78,6 +80,7 @@ impl WhatsApp {
             alone: tokio::sync::Mutex::default(),
             outbox: outbox::Outbox::default(),
             uploads: uploads::Uploads::default(),
+            sent: send::Sent::default(),
         }
     }
 }
