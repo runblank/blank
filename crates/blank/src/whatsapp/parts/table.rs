@@ -39,6 +39,9 @@ pub type DrawCells = Rc<dyn Fn(usize, &mut Window, &mut App) -> Vec<AnyElement>>
 /// How the tick box of a row stands. It is asked only for rows on screen.
 pub type RowTick = Rc<dyn Fn(usize, &App) -> Tick>;
 
+/// Whether the keys may mark a row. It is asked only for the row they come to.
+pub type KeysReach = Rc<dyn Fn(usize, &App) -> bool>;
+
 /// A table over the rows its owner holds. The owner keeps the rows of one page and draws
 /// their cells; the table draws the rest.
 pub struct Table {
@@ -53,6 +56,8 @@ pub struct Table {
     /// How many rows the page has. Nothing is said about them until they were read.
     rows: Option<usize>,
     marked: Option<usize>,
+    /// Which rows the keys may mark, when they can't go to all of them.
+    reach: Option<KeysReach>,
     /// The rows can't be marked, and only what stands in them can be clicked.
     still: bool,
     /// What is said when there are no rows.
@@ -78,6 +83,7 @@ impl Table {
             all: Tick::Empty,
             rows: None,
             marked: None,
+            reach: None,
             still: false,
             empty: "Nothing found.".into(),
             row_height: 33.0,
@@ -121,6 +127,13 @@ impl Table {
         self.picks = picks;
         self.marked = None;
         cx.notify();
+    }
+
+    /// Keeps the keys from rows for which `reach` says no, such as those where a click opens a
+    /// page. They stop before such a row.
+    pub fn keys_reach(mut self, reach: impl Fn(usize, &App) -> bool + 'static) -> Self {
+        self.reach = Some(Rc::new(reach));
+        self
     }
 
     /// Keeps the rows from being marked, for a list where only a button in each row does
@@ -205,6 +218,13 @@ impl Table {
         cx.emit(TableEvent::Picked(row));
     }
 
+    /// Marks the row that the keys come to, unless they can't go there.
+    fn step(&mut self, row: usize, cx: &mut Context<Self>) {
+        if self.reach.as_ref().is_none_or(|reach| reach(row, cx)) {
+            self.pick(row, cx);
+        }
+    }
+
     fn unmark(&mut self, cx: &mut Context<Self>) {
         self.mark(None, cx);
         cx.emit(TableEvent::Unmarked);
@@ -233,11 +253,11 @@ impl Table {
         let rows = self.rows.unwrap_or(0);
         match (event.keystroke.key.as_str(), self.marked) {
             ("escape", Some(_)) => self.unmark(cx),
-            ("down", None) if rows > 0 => self.pick(0, cx),
-            ("down", Some(at)) if at + 1 < rows => self.pick(at + 1, cx),
+            ("down", None) if rows > 0 => self.step(0, cx),
+            ("down", Some(at)) if at + 1 < rows => self.step(at + 1, cx),
             ("down", Some(_)) => cx.emit(TableEvent::PastEnd(true)),
             ("up", Some(0)) => cx.emit(TableEvent::PastEnd(false)),
-            ("up", Some(at)) => self.pick(at - 1, cx),
+            ("up", Some(at)) => self.step(at - 1, cx),
             _ => return,
         }
         cx.stop_propagation();
