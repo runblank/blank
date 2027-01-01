@@ -1,12 +1,12 @@
 //! The draft of a template. It is kept by itself while somebody writes, and read again when
 //! somebody else changed it, such as an AI that fills it in.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     call,
-    whatsapp::{ByName, ListOf, TemplateFound, TemplateOf, TemplateState},
+    whatsapp::{ByName, ListOf, MOST_ROWS, TemplateFound, TemplateOf, TemplateState},
 };
 use blank_whatsapp::{ButtonKind, Category, Refusal, SaveTemplate, SavedTemplate, Template};
 use gpui::{App, Context, Task};
@@ -102,6 +102,20 @@ fn template_of(key: &TemplateKey) -> TemplateOf {
     }
 }
 
+/// The name for a template made from the ready one called `ready`: without its number.
+pub fn own_name(ready: &str) -> &str {
+    let name = ready.strip_suffix("_form").unwrap_or(ready);
+    match name.rsplit_once('_') {
+        Some((own, number)) if number.bytes().all(|byte| byte.is_ascii_digit()) => own,
+        _ => ready,
+    }
+}
+
+/// The templates of this name, in every language.
+pub fn named(name: &str) -> ListOf {
+    only("name", name, MOST_ROWS)
+}
+
 /// The first templates with this value in a column of their list.
 fn only(column: &str, value: &str, count: u64) -> ListOf {
     let filter = Filter {
@@ -136,7 +150,7 @@ impl TemplateForm {
                     }
                 });
             }
-            TemplateStart::Ready(_) => {}
+            TemplateStart::Ready(name) => self.begin_with_ready(name, cx),
             TemplateStart::Flow(flow) => self.begin_with_flow(flow.clone(), cx),
         }
     }
@@ -189,6 +203,28 @@ impl TemplateForm {
         }
         self.check();
         cx.notify();
+    }
+
+    /// The words of a ready template, to change them. It is an own template then.
+    fn begin_with_ready(&mut self, name: &str, cx: &mut Context<Self>) {
+        ask::<call::WhatsAppReadyTemplates, _>(&self.frame, named(name), cx, |this, found, cx| {
+            let Some(ready) = found.rows.into_iter().next() else {
+                return;
+            };
+            this.template = Template {
+                name: own_name(&ready.template.name).to_string(),
+                language: std::mem::take(&mut this.template.language),
+                ready: None,
+                ready_types: BTreeMap::new(),
+                ..ready.template
+            };
+            for button in &mut this.template.buttons {
+                if button.kind == ButtonKind::PhoneNumber && button.value.is_empty() {
+                    button.country.clone_from(&this.beside.country);
+                }
+            }
+            this.look_for_name(cx);
+        });
     }
 
     /// A button opens a flow, with the words the flow has for the message.
