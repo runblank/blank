@@ -19,9 +19,13 @@ mod ask;
 mod draft;
 mod maps;
 mod message;
+#[allow(dead_code)]
+mod people;
 mod products;
 mod put;
 mod stands;
+#[allow(dead_code)]
+mod values;
 mod whom;
 mod why;
 
