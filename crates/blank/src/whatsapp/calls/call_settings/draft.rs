@@ -8,15 +8,17 @@ use blank_whatsapp::SetCalls;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Part {
     On,
+    CallBack,
 }
 
 impl Part {
-    pub const ALL: [Part; 1] = [Part::On];
+    pub const ALL: [Part; 2] = [Part::On, Part::CallBack];
 
     /// Whether the part is the same in both.
     pub fn same(self, one: &CallSettings, other: &CallSettings) -> bool {
         match self {
             Part::On => one.on == other.on,
+            Part::CallBack => one.offer_call_back == other.offer_call_back,
         }
     }
 
@@ -24,6 +26,7 @@ impl Part {
     pub fn put(self, from: &CallSettings, into: &mut CallSettings) {
         match self {
             Part::On => into.on = from.on,
+            Part::CallBack => into.offer_call_back = from.offer_call_back,
         }
     }
 
@@ -35,6 +38,7 @@ impl Part {
         };
         match self {
             Part::On => set.on = Some(settings.on),
+            Part::CallBack => set.offer_call_back = Some(settings.offer_call_back),
         }
         set
     }
@@ -44,11 +48,15 @@ impl Part {
 #[derive(Clone)]
 pub(super) struct Draft {
     pub on: bool,
+    pub call_back: bool,
 }
 
 impl Draft {
     pub fn of(settings: &CallSettings) -> Self {
-        let mut draft = Self { on: false };
+        let mut draft = Self {
+            on: false,
+            call_back: false,
+        };
         for part in Part::ALL {
             draft.take(part, settings);
         }
@@ -59,6 +67,7 @@ impl Draft {
     pub fn take(&mut self, part: Part, from: &CallSettings) {
         match part {
             Part::On => self.on = from.on,
+            Part::CallBack => self.call_back = from.offer_call_back,
         }
     }
 
@@ -66,6 +75,7 @@ impl Draft {
     pub fn settings(&self) -> CallSettings {
         CallSettings {
             on: self.on,
+            offer_call_back: self.call_back,
             ..CallSettings::default()
         }
     }

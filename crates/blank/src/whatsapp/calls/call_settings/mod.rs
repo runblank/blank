@@ -11,8 +11,8 @@ use blank_theme::ActiveTheme;
 use blank_ui::{TextStyles, icons};
 use blank_whatsapp::{Refusal, refusals::chats::no_calls_yet};
 use gpui::{
-    App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
 use crate::whatsapp::{
@@ -42,16 +42,24 @@ pub struct CallSettings {
     behind: bool,
     reading: Option<Task<()>>,
     on: Entity<Switch>,
+    call_back: Entity<Switch>,
     _heard: Vec<Subscription>,
 }
 
 impl CallSettings {
     pub fn new(number: String, frame: Frame, cx: &mut Context<Self>) -> Self {
         let on = cx.new(|cx| Switch::new(false, cx));
-        let mut heard = vec![cx.subscribe(&on, |this, switch, _: &Switched, cx| {
-            let on = switch.read(cx).is_on();
-            this.change(Part::On, cx, |draft| draft.on = on);
-        })];
+        let call_back = cx.new(|cx| Switch::new(false, cx));
+        let mut heard = vec![
+            cx.subscribe(&on, |this, switch, _: &Switched, cx| {
+                let on = switch.read(cx).is_on();
+                this.change(Part::On, cx, |draft| draft.on = on);
+            }),
+            cx.subscribe(&call_back, |this, switch, _: &Switched, cx| {
+                let on = switch.read(cx).is_on();
+                this.change(Part::CallBack, cx, |draft| draft.call_back = on);
+            }),
+        ];
         // What Meta has stopped stands in the store.
         let store = frame.store();
         heard.extend(store.map(|store| cx.observe(store, |_, _, cx| cx.notify())));
@@ -65,6 +73,7 @@ impl CallSettings {
             behind: false,
             reading: None,
             on,
+            call_back,
             _heard: heard,
         };
         this.read(cx);
@@ -201,14 +210,24 @@ impl Render for CallSettings {
         // What is on can still be turned off.
         let off = !on && self.limit().is_some();
         self.on.update(cx, |switch, cx| switch.show(on, off, cx));
+        let back = draft.call_back;
+        self.call_back
+            .update(cx, |switch, cx| switch.show(back, false, cx));
         let notices = self.notices(cx).into_iter().enumerate();
         let notices = notices.map(|(place, notice)| {
             let first = div().when(place > 0, |this| this.mt(px(8.0)));
             first.mb(px(4.0)).child(notice)
         });
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if on {
+            let back = "Ask callers if you can call them back";
+            rows.push(row(back, self.call_back.clone(), cx).into_any_element());
+            rows.extend(self.refusal(Part::CallBack, cx).map(Div::into_any_element));
+            rows.push(self.phone_system(cx).into_any_element());
+        }
         page.children(notices)
             .child(row("Take calls in Blank", self.on.clone(), cx))
             .children(self.refusal(Part::On, cx))
-            .children(on.then(|| self.phone_system(cx)))
+            .children(rows)
     }
 }
