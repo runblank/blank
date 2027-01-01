@@ -6,7 +6,7 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Once},
 };
 
 use anyhow::Context as _;
@@ -46,6 +46,8 @@ impl EventEmitter<UploadEvent> for Uploads {}
 
 impl Uploads {
     pub fn new(store: Option<Entity<Store>>) -> Self {
+        static LEFT_OVER: Once = Once::new();
+        LEFT_OVER.call_once(forget_all_kept);
         Self {
             store,
             waiting: HashMap::new(),
@@ -149,6 +151,13 @@ pub fn keep_to_send(ending: &str, bytes: &[u8]) -> io::Result<PathBuf> {
 fn forget_kept(file: &Path) {
     if kept_folder().is_some_and(|folder| file.starts_with(folder)) {
         fs::remove_file(file).ok();
+    }
+}
+
+/// Deletes what was still waiting to be sent when Blank was closed. No message has it any more.
+fn forget_all_kept() {
+    if let Some(folder) = kept_folder() {
+        fs::remove_dir_all(folder).ok();
     }
 }
 
