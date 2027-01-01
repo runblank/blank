@@ -3,7 +3,9 @@
 
 mod changes;
 mod chooses;
+mod chosen;
 mod price;
 
 pub use chooses::{Chooses, ChosenStands, Turns};
+pub use chosen::ChosenTemplate;
 pub use price::{PRICE_COUNTRIES, price_country};

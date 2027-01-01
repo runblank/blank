@@ -142,7 +142,7 @@ impl Values<'_> {
 }
 
 /// Meta takes no line breaks, no tabs and no more than four spaces in a row inside a value.
-fn on_one_line(value: &str) -> String {
+pub(crate) fn on_one_line(value: &str) -> String {
     let lines = value.split(['\n', '\r', '\t']).map(str::trim);
     let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
     let mut value = lines.join(" ");

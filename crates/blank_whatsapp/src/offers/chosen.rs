@@ -1,0 +1,192 @@
+//! A campaign where Meta chooses the people: a template of its own that Meta fills in by itself,
+//! and the list of everybody it may go to.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value, json};
+
+use crate::{
+    ButtonKind, Header, Template, TemplateIds, TemplateKind, ValueFrom, VariableKind, digits,
+    filled::on_one_line,
+    rules::{
+        text::{replace_brackets, written},
+        values::slots,
+    },
+};
+
+/// What Meta calls a name, a code, the end of a link and everything else, and how many of each
+/// it takes.
+const NAME: &str = "fn_plain";
+const CODE: (&str, usize) = ("coupon_code", 3);
+const LINK_END: (&str, usize) = ("url_suffix", 3);
+const OTHER: (&str, usize) = ("custom_param", 5);
+
+/// The template of one campaign. What is the same for everybody stands in it already, and the
+/// rest has Meta's own names.
+pub struct ChosenTemplate {
+    template: Template,
+    /// Meta's name for each value that comes from a column, by the name `rules::values` has.
+    names: BTreeMap<String, String>,
+}
+
+impl ChosenTemplate {
+    /// What each person of the list is told with.
+    pub const ABOUT: [&'static str; 3] = ["PHONE_PLAIN", "FN_PLAIN", "MESSAGE_CUSTOM_ATTRIBUTES"];
+
+    /// `people` are the columns with somebody's name. Nothing when the template takes something
+    /// that Meta can't put in by itself, such as a product or the end of an offer.
+    pub fn new(
+        template: &Template,
+        values: &BTreeMap<String, ValueFrom>,
+        people: &[String],
+    ) -> Option<ChosenTemplate> {
+        let fits = match &template.kind {
+            TemplateKind::Default => !matches!(template.header, Header::Location { .. }),
+            TemplateKind::Carousel(_) => true,
+            TemplateKind::LimitedOffer(offer) => !offer.shows_end,
+            _ => false,
+        };
+        if !fits {
+            return None;
+        }
+        let mut given: Vec<(&str, &String, String)> = Vec::new();
+        let (mut names, mut texts) = (BTreeMap::new(), BTreeMap::new());
+        let mut samples = BTreeMap::new();
+        for slot in slots(template) {
+            let column = match values.get(&slot.key)? {
+                ValueFrom::Column(column) => column,
+                ValueFrom::Text(text) => {
+                    texts.insert(slot.key, on_one_line(text));
+                    continue;
+                }
+            };
+            let (kind, most) = match slot.key.as_str() {
+                "code" => CODE,
+                key if key.starts_with("button.") => LINK_END,
+                _ if people.contains(column) => (NAME, 1),
+                _ => OTHER,
+            };
+            let known = given
+                .iter()
+                .find(|(of, from, _)| (*of, *from) == (kind, column));
+            let name = match known {
+                Some((.., name)) => name.clone(),
+                // Every name of a person is the same to Meta.
+                None if kind == NAME => NAME.to_string(),
+                None => {
+                    let place = given.iter().filter(|(of, ..)| *of == kind).count() + 1;
+                    if place > most {
+                        return None;
+                    }
+                    let name = format!("{kind}_{place}");
+                    given.push((kind, column, name.clone()));
+                    name
+                }
+            };
+            samples.insert(name.clone(), slot.sample);
+            names.insert(slot.key, name);
+        }
+        let template = written_for(template, &texts, &names, samples);
+        Some(ChosenTemplate { template, names })
+    }
+
+    /// What Meta is asked with for its review, under a name that no other template has.
+    pub fn for_review(&self, name: &str, ids: &TemplateIds) -> Option<Value> {
+        let mut whole = self.template.for_review(ids)?;
+        whole["name"] = name.into();
+        whole["parameter_format"] = "named".into();
+        let mut links = self
+            .names
+            .iter()
+            .filter(|(key, _)| key.starts_with("button."));
+        let parts = whole["components"].as_array_mut().into_iter().flatten();
+        let buttons = parts.filter_map(|part| part["buttons"].as_array_mut());
+        for button in buttons.flatten() {
+            let differs = button["url"]
+                .as_str()
+                .is_some_and(|url| url.ends_with("{{1}}"));
+            let name = match button["type"].as_str() {
+                Some("URL") if differs => links.next().map(|(_, name)| name),
+                Some("COPY_CODE") => self.names.get("code"),
+                _ => None,
+            };
+            if let Some(name) = name {
+                button["param_name"] = name.as_str().into();
+            }
+        }
+        Some(whole)
+    }
+
+    /// The files that go along as samples.
+    pub fn template(&self) -> &Template {
+        &self.template
+    }
+
+    /// One person of the list with what their message says, and with nothing else about them.
+    pub fn person(&self, phone: &str, values: &BTreeMap<String, String>) -> Value {
+        let (mut person, mut others) = (None, Map::new());
+        for (key, name) in &self.names {
+            let value = values.get(key).map(|value| on_one_line(value));
+            let Some(value) = value.filter(|value| !value.is_empty()) else {
+                continue;
+            };
+            match name.as_str() {
+                NAME => person = Some(value),
+                _ => drop(others.insert(name.clone(), value.into())),
+            }
+        }
+        let others = (!others.is_empty()).then_some(others);
+        json!([digits(phone), person, others])
+    }
+}
+
+/// The template with what is the same for everybody, and Meta's names for the rest.
+fn written_for(
+    template: &Template,
+    texts: &BTreeMap<String, String>,
+    names: &BTreeMap<String, String>,
+    samples: BTreeMap<String, String>,
+) -> Template {
+    let put = |text: &str, before: &str| {
+        replace_brackets(text, |name| {
+            let key = format!("{before}{name}");
+            match (texts.get(&key), names.get(&key)) {
+                (Some(text), _) => text.clone(),
+                (None, known) => written(known.map_or(name, String::as_str)),
+            }
+        })
+    };
+    let mut new = template.clone();
+    new.variables = VariableKind::Name;
+    // Meta bids by itself within the budget.
+    (new.highest_price, new.ready) = (None, None);
+    new.body = put(&template.body, "");
+    if let Header::Text { text } = &mut new.header {
+        *text = put(text, "header.");
+    }
+    (new.header_samples, new.samples) = (samples.clone(), samples);
+    for (place, button) in new.buttons.iter_mut().enumerate() {
+        match button.kind {
+            ButtonKind::Website if button.dynamic => {
+                if let Some(end) = texts.get(&format!("button.{place}")) {
+                    button.value.push_str(end);
+                    button.dynamic = false;
+                }
+            }
+            ButtonKind::CopyCode => {
+                button.value = texts.get("code").unwrap_or(&button.value).clone()
+            }
+            _ => {}
+        }
+    }
+    if let TemplateKind::LimitedOffer(offer) = &mut new.kind {
+        if let Some(code) = texts.get("code") {
+            offer.code.clone_from(code);
+        }
+        if let Some(end) = texts.get("button.0").filter(|_| offer.dynamic) {
+            offer.address.push_str(end);
+            offer.dynamic = false;
+        }
+    }
+    new
+}
