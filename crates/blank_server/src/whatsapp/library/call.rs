@@ -55,7 +55,7 @@ fn alike(name: &str) -> Vec<&'static str> {
 }
 
 /// The first thing about a value that its shape doesn't allow, in words.
-fn wrong(value: &Value, shape: &Shape, at: &str) -> Option<String> {
+pub(in crate::whatsapp) fn wrong(value: &Value, shape: &Shape, at: &str) -> Option<String> {
     let here = if at.is_empty() { "with" } else { at };
     match shape {
         Shape::Free => None,

@@ -2,7 +2,7 @@
 //! workspace that has a number and a person who may see it. They go through the functions that
 //! the buttons call, and through nothing else.
 
-mod call;
+pub(super) mod call;
 pub(crate) mod came_in;
 mod chat_lines;
 pub(super) mod files;
