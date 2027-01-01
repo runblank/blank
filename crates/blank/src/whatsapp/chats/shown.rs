@@ -6,7 +6,7 @@ use blank_whatsapp::Content;
 use gpui::SharedString;
 
 use super::{ChatLine, ChatMessage, Head, LastLine, Lock, Quoted, Way, Wrong, in_short::in_short};
-use crate::whatsapp::parts::{NoticeSign, When, when::length};
+use crate::whatsapp::parts::{NoticeSign, When, when::length, written_phone};
 
 /// How long after somebody wrote they can be written to.
 const DAY: i64 = 24 * 60 * 60;
@@ -15,7 +15,7 @@ const DAY: i64 = 24 * 60 * 60;
 /// instead.
 pub fn reached(phone: Option<&str>, username: Option<&str>) -> SharedString {
     match (phone, username) {
-        (Some(phone), _) => phone.to_string().into(),
+        (Some(phone), _) => written_phone(phone).into(),
         (None, Some(name)) => format!("@{}", name.trim_start_matches('@')).into(),
         (None, None) => SharedString::default(),
     }

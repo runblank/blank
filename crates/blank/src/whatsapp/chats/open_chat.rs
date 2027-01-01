@@ -26,6 +26,7 @@ use crate::{
     cloud_file::now_secs,
     whatsapp::{
         self, Frame, Somebody,
+        parts::written_phone,
         write::{send, write_box::WriteBox},
     },
 };
@@ -345,10 +346,11 @@ impl OpenChat {
     /// The top of a chat with somebody nobody has written to yet.
     fn new_head(&self, new: &Somebody, cx: &App) -> Head {
         let named = !new.name.is_empty() && new.name != new.phone;
+        let phone = written_phone(&new.phone);
         let (name, phone) = if named {
-            (new.name.clone(), new.phone.clone())
+            (new.name.clone(), phone)
         } else {
-            (new.phone.clone(), String::new())
+            (phone, String::new())
         };
         Head {
             name: name.into(),

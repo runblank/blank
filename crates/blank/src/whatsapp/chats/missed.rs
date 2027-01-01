@@ -168,7 +168,7 @@ impl MissedView {
 
 /// One of them for the list, with their phone number where the last words are otherwise.
 fn line(found: CampaignPerson) -> ChatLine {
-    let phone = SharedString::from(found.phone.unwrap_or_default());
+    let phone = shown::reached(found.phone.as_deref(), None);
     ChatLine {
         id: found.chat.into(),
         name: found.person.into(),

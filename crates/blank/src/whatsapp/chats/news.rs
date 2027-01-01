@@ -4,7 +4,7 @@ use blank_ui::icons;
 use blank_whatsapp::SystemNews;
 
 use super::NewsLine;
-use crate::whatsapp::parts::When;
+use crate::whatsapp::parts::{When, written_phone};
 
 /// The line for `news`, which came `at`. Missing for what the chat shows elsewhere: a changed
 /// security code stands at the box for writing until somebody has looked at it.
@@ -31,7 +31,11 @@ pub fn news_line(news: &SystemNews, at: When) -> Option<NewsLine> {
         ),
         SystemNews::NumberChanged { phone } => (
             icons::PHONE,
-            format!("They changed their number to {phone} on {}", at.full_date()),
+            format!(
+                "They changed their number to {} on {}",
+                written_phone(phone),
+                at.full_date()
+            ),
         ),
         SystemNews::FreeUntil { at } => (
             icons::TAG,

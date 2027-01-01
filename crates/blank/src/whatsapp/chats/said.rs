@@ -16,7 +16,7 @@ use super::{
     pieces::{PICTURE_WIDTH, button_line, contact, file, footer, link_line, picture, quote, video},
     voice::{Voice, what_was_said},
 };
-use crate::whatsapp::parts::amount::file_size;
+use crate::whatsapp::parts::{amount::file_size, written_phone};
 
 /// What somebody asked for with a press inside a message.
 #[derive(Clone, Debug, PartialEq)]
@@ -285,7 +285,10 @@ fn document(given: &FileRef, around: &Around, cx: &App) -> AnyElement {
 
 /// A contact. Somebody the customer sent can be written to.
 fn somebody(person: &Contact, around: &Around, cx: &App) -> Vec<AnyElement> {
-    let (name, phone) = (person.name.clone().into(), person.phone.clone().into());
+    let (name, phone) = (
+        person.name.clone().into(),
+        written_phone(&person.phone).into(),
+    );
     let mut pieces = vec![contact(name, phone, around.mine, cx).into_any_element()];
     if !around.mine {
         let (person, pressed) = (person.clone(), around.pressed.clone());

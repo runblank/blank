@@ -10,7 +10,9 @@ use gpui::{
 
 use crate::whatsapp::{
     Somebody,
-    parts::{FindEvent, FindField, FindKey, Pages, PagesEvent, amount::count, found},
+    parts::{
+        FindEvent, FindField, FindKey, Pages, PagesEvent, amount::count, found, written_phone,
+    },
 };
 
 /// Somebody with a phone number.
@@ -213,7 +215,7 @@ impl People {
                 let said = (
                     person.name.clone(),
                     person.lists.join(", ").into(),
-                    person.phone.clone(),
+                    written_phone(&person.phone).into(),
                 );
                 let to = (person.name.to_string(), person.phone.to_string());
                 self.row(index, said, to, &words, cx).into_any_element()
