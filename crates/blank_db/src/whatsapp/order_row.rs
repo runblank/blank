@@ -76,8 +76,8 @@ pub(super) async fn order_row(
     Ok(None)
 }
 
-/// The first rows with this order number in one of their columns with words, each by its key and
-/// with its phone number.
+/// The first rows with this order number in one of their columns with words, or in one that
+/// numbers the rows, each by its key and with its phone number.
 async fn with_number(
     conn: &mut PgConnection,
     declared: &HandDecl,
@@ -88,9 +88,24 @@ async fn with_number(
         let columns = declared.columns.iter();
         columns.filter(move |column| column.spec.kind == kind)
     };
-    let same: Vec<String> = of_kind(FieldKind::Text)
-        .map(|column| format!("t.{}::text = $1", quote_identifier(&column.table_column)))
-        .collect();
+    let once: Vec<String> = sqlx::query_scalar(
+        "SELECT a.attname::text FROM pg_index i \
+           JOIN pg_class c ON c.oid = i.indrelid \
+           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] \
+          WHERE c.relnamespace = 'org'::regnamespace AND c.relname = $1 \
+            AND i.indisunique AND i.indnkeyatts = 1",
+    )
+    .bind(&declared.table)
+    .fetch_all(&mut *conn)
+    .await
+    .context("read which columns hold everything only once")?;
+    let words = of_kind(FieldKind::Text)
+        .map(|column| format!("t.{}::text = $1", quote_identifier(&column.table_column)));
+    let numbers = of_kind(FieldKind::Number)
+        .filter(|column| once.contains(&column.table_column))
+        .map(|column| quote_identifier(&column.table_column))
+        .map(|column| format!("trim_scale(t.{column}::numeric)::text = $1"));
+    let same: Vec<String> = words.chain(numbers).collect();
     if keys.is_empty() || same.is_empty() {
         return Ok(Vec::new());
     }
