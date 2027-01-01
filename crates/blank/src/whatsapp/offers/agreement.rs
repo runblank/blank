@@ -346,6 +346,10 @@ impl PlaceView for PriceAgreement {
     fn refused(&self, _cx: &App) -> Option<SharedString> {
         first_why(&self.refused)
     }
+
+    fn has_words(&self) -> bool {
+        true
+    }
 }
 
 impl Render for PriceAgreement {

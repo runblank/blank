@@ -1,20 +1,30 @@
 //! Places that were closed while something that was sent from them has no answer yet. They go
 //! on until it is there, so that nothing stops half way. What was refused then is told in the
-//! window.
+//! window, and stands in the place again when somebody comes back to it.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
-use gpui::{App, Entity, Global, Subscription};
+use blank_protocol::whatsapp::{Part, WhatsAppNews};
+use gpui::{App, Entity, EntityId, Global, Subscription};
 
 use super::{Place, frame::AnyPlace};
 use crate::store::{Store, StoreEvent};
+
+/// How many closed places with something refused in them are kept.
+const MOST_REFUSED: usize = 20;
 
 /// One place that was closed.
 struct Left {
     place: Place,
     /// The workspace it is about, as [`Store::world`] counts them.
     world: u64,
+    /// The window it was in, while that is open.
+    window: Option<EntityId>,
     view: Rc<dyn AnyPlace>,
+    /// Keeps the place from opening or closing something else in the window.
+    gone: Rc<Cell<bool>>,
+    /// It has its answer, and stays only for what was written in it.
+    answered: bool,
     _answer: Subscription,
 }
 
@@ -25,7 +35,12 @@ struct Leaving(Vec<Left>);
 impl Global for Leaving {}
 
 /// Lets a place that was closed go on, when something was sent from it.
-pub(super) fn leave((place, view): (Place, Rc<dyn AnyPlace>), store: &Entity<Store>, cx: &mut App) {
+pub(super) fn leave(
+    (place, view): (Place, Rc<dyn AnyPlace>),
+    window: Option<EntityId>,
+    store: &Entity<Store>,
+    cx: &mut App,
+) {
     let Some(gone) = view.waits(cx) else {
         return;
     };
@@ -36,7 +51,10 @@ pub(super) fn leave((place, view): (Place, Rc<dyn AnyPlace>), store: &Entity<Sto
     cx.default_global::<Leaving>().0.push(Left {
         place,
         world,
+        window,
         view,
+        gone,
+        answered: false,
         _answer: answer,
     });
 }
@@ -44,13 +62,22 @@ pub(super) fn leave((place, view): (Place, Rc<dyn AnyPlace>), store: &Entity<Sto
 /// Looks which of them have their answer by now, and tells what was refused.
 pub(super) fn look(store: &Entity<Store>, cx: &mut App) {
     let mut told = Vec::new();
-    for left in std::mem::take(&mut cx.default_global::<Leaving>().0) {
-        if left.view.waits(cx).is_some() {
-            cx.global_mut::<Leaving>().0.push(left);
-            continue;
+    for mut left in std::mem::take(&mut cx.default_global::<Leaving>().0) {
+        if !left.answered && left.view.waits(cx).is_none() {
+            left.answered = true;
+            let refused = left.view.refused(cx);
+            let stays = refused.is_some() && left.window.is_some() && left.view.has_words(cx);
+            told.extend(refused.map(|why| about(&left.place.title(), &why)));
+            if !stays {
+                continue;
+            }
         }
-        let refused = left.view.refused(cx);
-        told.extend(refused.map(|why| about(&left.place.title(), &why)));
+        cx.global_mut::<Leaving>().0.push(left);
+    }
+    let all = &mut cx.global_mut::<Leaving>().0;
+    while all.iter().filter(|left| left.answered).count() > MOST_REFUSED {
+        let first = all.iter().position(|left| left.answered);
+        all.remove(first.unwrap_or_default());
     }
     for words in told {
         store.update(cx, |_, cx| cx.emit(StoreEvent::NotDone(words)));
@@ -63,6 +90,20 @@ pub(super) fn about(what: &str, why: &str) -> String {
         "" => why.to_string(),
         what => format!("{what}: {why}"),
     }
+}
+
+/// A place that somebody comes back to, with what was written in it and refused after it was
+/// closed.
+pub(super) fn come_back(place: &Place, window: EntityId, cx: &mut App) -> Option<Rc<dyn AnyPlace>> {
+    let all = &mut cx.default_global::<Leaving>().0;
+    let same = |left: &Left| left.place == *place && left.window == Some(window);
+    let at = all.iter().position(|left| left.answered && same(left))?;
+    let left = all.remove(at);
+    left.gone.set(false);
+    // Much may have changed since it was closed.
+    let parts = Part::ALL.to_vec();
+    left.view.heard(&WhatsAppNews { parts, chat: None }, cx);
+    Some(left.view)
 }
 
 /// Forgets the places that are about another workspace than the one that is open now.

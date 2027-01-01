@@ -179,6 +179,10 @@ impl PlaceView for LinkForm {
     fn refused(&self, _cx: &App) -> Option<SharedString> {
         self.progress.why()
     }
+
+    fn has_words(&self) -> bool {
+        true
+    }
 }
 
 impl Render for LinkForm {

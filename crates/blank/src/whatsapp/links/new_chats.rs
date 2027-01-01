@@ -169,6 +169,10 @@ impl PlaceView for NewChats {
     fn refused(&self, _cx: &App) -> Option<SharedString> {
         self.progress.why()
     }
+
+    fn has_words(&self) -> bool {
+        true
+    }
 }
 
 impl NewChats {

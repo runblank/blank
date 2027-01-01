@@ -96,7 +96,7 @@ impl WhatsAppView {
         let closed = cx.on_release(|this, cx| {
             if let Some(store) = &this.store {
                 for open in this.all_open() {
-                    leaving::leave(open, store, cx);
+                    leaving::leave(open, None, store, cx);
                 }
             }
         });
@@ -163,7 +163,7 @@ impl WhatsAppView {
                 .as_ref()
                 .filter(|_| !here.contains(&id(&closed.1)))
             {
-                leaving::leave(closed, store, cx);
+                leaving::leave(closed, Some(cx.entity_id()), store, cx);
             }
         }
     }
@@ -230,6 +230,9 @@ impl WhatsAppView {
     }
 
     fn make(&self, place: &Place, cx: &mut Context<Self>) -> Rc<dyn AnyPlace> {
+        if let Some(view) = leaving::come_back(place, cx.entity_id(), cx) {
+            return view;
+        }
         view_of(
             place,
             Frame::new(cx.weak_entity(), self.store.clone()),
@@ -316,7 +319,9 @@ impl WhatsAppView {
         dialog: Entity<V>,
         cx: &mut Context<Self>,
     ) {
-        self.dialog = Some((place, Rc::new(dialog)));
+        let before = leaving::come_back(&place, cx.entity_id(), cx);
+        let dialog = before.unwrap_or_else(|| Rc::new(dialog));
+        self.dialog = Some((place, dialog));
         self.keyboard_due = true;
         cx.notify();
     }
