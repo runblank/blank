@@ -19,8 +19,8 @@ mod list_views;
 pub use list_pages::{PageMark, page_count, page_marks, page_of_row, page_words};
 
 use blank_core::{
-    Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Filter, Json, JsonMap, ListColumn,
-    ListLook, ListPage, Origin, SavedView, SheetRef, SortBy, ValueCount,
+    ActionWhatsApp, Block, ColumnKind, ColumnRoom, FieldKind, FieldSpec, Filter, Json, JsonMap,
+    ListColumn, ListLook, ListPage, Origin, SavedView, SheetRef, SortBy, ValueCount,
 };
 use blank_protocol::{Cell, ContextItem};
 use blank_theme::ActiveTheme;
@@ -106,6 +106,8 @@ pub enum ListEvent {
         words: String,
         before: ListLook,
     },
+    /// The WhatsApp button of a row was clicked: open the chat or the template.
+    WhatsApp(ActionWhatsApp),
     /// The add-column form asks the AI for a new column in these words.
     Asked { words: String },
 }
@@ -123,6 +125,13 @@ pub(crate) fn shown_text(kind: ColumnKind, value: Option<&str>) -> String {
         },
         _ => value.unwrap_or_default().to_string(),
     }
+}
+
+/// The words of a row's WhatsApp button and whom it writes to, when the row has one.
+fn whom_of(page: &ListPage, row_index: usize) -> Option<(String, ActionWhatsApp)> {
+    let offered = page.whatsapp.as_ref()?;
+    let whom = offered.rows.get(row_index)?.clone()?;
+    Some((offered.label.clone(), whom))
 }
 
 /// A row's menu and the subscription to what is taken from it.
@@ -1873,10 +1882,22 @@ impl ListView {
         if let Some(entry) = self.row_menus.borrow().get(&row_index) {
             return entry.menu.clone();
         }
-        let menu = cx.new(|cx| RowMenu::new(vec![RowMenuItem::new("Delete").dangerous()], cx));
+        let page = self.page.as_ref();
+        let whom = page.and_then(|page| whom_of(page, row_index));
+        let write = whom
+            .as_ref()
+            .map(|(label, _)| RowMenuItem::new(label.clone()));
+        let can_delete = page.and_then(|page| page.edit.as_ref());
+        let can_delete = can_delete.is_some_and(|edit| edit.can_delete);
+        let delete = can_delete.then(|| RowMenuItem::new("Delete").dangerous());
+        let items = write.into_iter().chain(delete).collect();
+        let menu = cx.new(|cx| RowMenu::new(items, cx));
         let events = cx.subscribe(&menu, move |this, _, event: &RowMenuEvent, cx| {
-            if let RowMenuEvent::Taken(0) = event {
-                this.delete_row(row_index, cx);
+            match (event, &whom) {
+                (RowMenuEvent::Taken(0), Some((_, whom))) => {
+                    cx.emit(ListEvent::WhatsApp(whom.clone()));
+                }
+                _ => this.delete_row(row_index, cx),
             }
         });
         self.row_menus.borrow_mut().insert(
@@ -2117,7 +2138,7 @@ impl ListView {
             .borrow()
             .get(&row_index)
             .is_some_and(|entry| entry.menu.read(cx).is_open());
-        let show_menu = can_delete
+        let show_menu = (can_delete || whom_of(page, row_index).is_some())
             && (self.hovered_row == Some(row_index) || self.cursor == Some(row_index) || menu_open);
         let menu = show_menu.then(|| self.ensure_row_menu(row_index, cx));
         let picked = self.picked_row == Some(row_index);

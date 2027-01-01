@@ -454,6 +454,7 @@ impl BlankWindow {
             window,
             |this, _, event: &ListEvent, window, cx| match event {
                 ListEvent::Opened(at) => this.open_list_row(at.clone(), cx),
+                ListEvent::WhatsApp(whom) => this.write_on_whatsapp(whom, cx),
                 ListEvent::Told { words, tone, undo } => this.told(words.clone(), *tone, *undo, cx),
                 ListEvent::Arranged {
                     list,
