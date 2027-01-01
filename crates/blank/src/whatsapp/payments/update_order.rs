@@ -5,7 +5,14 @@ use blank_protocol::{
     whatsapp::{Listed, PaymentLine},
 };
 use blank_ui::whatsapp::Said;
-use blank_whatsapp::{Content, OrderState, OrderStatus, rules::message::LONGEST_BODY};
+use blank_whatsapp::{
+    ChangeOrder, Content, OrderState, OrderStatus, Refusal,
+    refusals::selling::no_cancel_when_paid,
+    rules::{
+        message::{LONGEST_BODY, LONGEST_FOOTER},
+        selling::LONGEST_REASON,
+    },
+};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render, Subscription,
     Task, Window, div, prelude::*,
@@ -17,7 +24,7 @@ use super::{
 };
 use crate::whatsapp::{
     Frame, PlaceView,
-    parts::{FormArea, FormCell, Menu, MenuEvent, MenuLine, ask, phone},
+    parts::{FormArea, FormCell, FormText, Menu, MenuEvent, MenuLine, ask, phone},
     template_form::choice_box::choice_box,
     write::{fields::MESSAGE_HEIGHT, say::Sent},
 };
@@ -33,7 +40,9 @@ const WIDTH: f32 = 680.0;
 struct Fields {
     menu: Entity<Menu>,
     text: Entity<FormArea>,
-    _heard: [Subscription; 2],
+    reason: Entity<FormText>,
+    footer: Entity<FormText>,
+    _heard: [Subscription; 4],
 }
 
 /// The window that tells the customer another state of their order.
@@ -94,6 +103,8 @@ impl UpdateOrder {
             area.set_text(&words, cx);
             area
         });
+        let mut counted = |max| cx.new(|cx| FormText::counted(max, window, cx).in_dialog());
+        let (reason, footer) = (counted(LONGEST_REASON), counted(LONGEST_FOOTER));
         let heard = [
             cx.subscribe(&menu, |this, _, event, cx| {
                 let MenuEvent::Taken(key) = event;
@@ -104,14 +115,23 @@ impl UpdateOrder {
             }),
             cx.subscribe(&text, |this, area, _, cx| {
                 this.text = area.read(cx).text(cx).to_string();
-                cx.notify();
+                this.changed(cx);
             }),
+            cx.subscribe(&reason, |this, _, _, cx| this.changed(cx)),
+            cx.subscribe(&footer, |this, _, _, cx| this.changed(cx)),
         ];
         self.fields = Some(Fields {
             menu,
             text,
+            reason,
+            footer,
             _heard: heard,
         });
+    }
+
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.out.changed();
+        cx.notify();
     }
 
     /// Chooses another state. The words follow it as long as nobody wrote their own.
@@ -124,23 +144,55 @@ impl UpdateOrder {
             }
         }
         self.state = state;
-        cx.notify();
+        self.changed(cx);
+    }
+
+    /// What can't be told the customer.
+    fn wrong(&self) -> Option<Refusal> {
+        let paid = self.now.as_ref().is_some_and(OrderNow::was_paid);
+        (paid && self.state == OrderState::Canceled).then(no_cancel_when_paid)
     }
 
     /// The message as it goes out.
-    fn status(&self) -> OrderStatus {
+    fn status(&self, cx: &App) -> OrderStatus {
+        let text = |field: fn(&Fields) -> &Entity<FormText>| {
+            let field = self.fields.as_ref().map(field);
+            field.map_or("", |field| field.read(cx).text(cx)).trim()
+        };
+        let canceled = self.state == OrderState::Canceled;
+        let reason = text(|fields| &fields.reason);
         OrderStatus {
             order: self.order.clone(),
             state: self.state,
             text: self.text.trim().to_string(),
-            footer: String::new(),
-            reason: String::new(),
+            footer: text(|fields| &fields.footer).to_string(),
+            reason: if canceled { reason } else { "" }.to_string(),
         }
     }
 
+    fn is_ready(&self) -> bool {
+        self.now.is_some() && self.wrong().is_none() && !self.text.trim().is_empty()
+    }
+
+    fn send(&mut self, cx: &mut Context<Self>) {
+        if !self.is_ready() {
+            return;
+        }
+        let status = self.status(cx);
+        let change = ChangeOrder {
+            order: status.order,
+            state: status.state,
+            text: Some(status.text),
+            reason: status.reason,
+            footer: status.footer,
+        };
+        self.send_with::<ChangeOrder>(&change, cx);
+    }
+
     fn form(&self, fields: &Fields, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let wrong = self.wrong();
         let (menu, up) = (fields.menu.clone(), fields.menu.read(cx).is_open());
-        let state = choice_box("order-state", self.state.name(), false, up, cx);
+        let state = choice_box("order-state", self.state.name(), wrong.is_some(), up, cx);
         let state = state.on_click(cx.listener(move |this, click, window, cx| {
             let steps = this.now.as_ref().map(OrderNow::steps).unwrap_or_default();
             let (chosen, steps) = (this.state.name(), steps.into_iter());
@@ -152,11 +204,29 @@ impl UpdateOrder {
             menu.update(cx, |menu, cx| menu.toggle(steps, click, window, cx));
         }));
         let state = div().relative().child(state).child(fields.menu.clone());
-        let order = FormCell::new(format!("Order {}", self.order)).close();
-        let message = FormCell::new("Message").close();
-        [order.child(state), message.child(fields.text.clone())]
-            .map(IntoElement::into_any_element)
-            .into()
+        let canceled = self.state == OrderState::Canceled;
+        let reason = canceled.then(|| {
+            let cell = FormCell::new("Reason on the order page").close();
+            cell.optional().child(fields.reason.clone())
+        });
+        let cells = [
+            Some(
+                FormCell::new(format!("Order {}", self.order))
+                    .close()
+                    .mistakes(&wrong)
+                    .child(state),
+            ),
+            Some(FormCell::new("Message").close().child(fields.text.clone())),
+            reason,
+            Some(
+                FormCell::new("Footer")
+                    .close()
+                    .optional()
+                    .child(fields.footer.clone()),
+            ),
+        ];
+        let cells = cells.into_iter().flatten();
+        cells.map(IntoElement::into_any_element).collect()
     }
 }
 
@@ -181,13 +251,16 @@ impl Render for UpdateOrder {
         }
         let fields = self.fields.as_ref();
         let form = fields.map(|fields| self.form(fields, cx));
-        let says = Said::from(Content::OrderStatus(self.status()));
+        let says = Said::from(Content::OrderStatus(self.status(cx)));
         let phone = phone("order-phone", self.out.business()).says([says]);
+        let send = self.out.send_button(self.is_ready());
+        let send = send.on_click(cx.listener(|this, _, _, cx| this.send(cx)));
         self.out.window(
             "Update the order",
             WIDTH,
             form.unwrap_or_default(),
             phone,
+            send,
             cx,
         )
     }

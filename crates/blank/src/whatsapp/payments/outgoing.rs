@@ -1,17 +1,20 @@
-//! What the windows that write about an order have in common: who they write to, and the phone
-//! beside the form.
+//! What the windows that write about an order have in common: who they write to, what stood in
+//! the way, and the phone beside the form.
 
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, whatsapp::Phone};
+use blank_whatsapp::{Function, Refusal};
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, Subscription, Task, div, prelude::*, px,
+    AnyElement, App, Context, EventEmitter, FocusHandle, FontWeight, Subscription, Task, div,
+    prelude::*, px,
 };
 
 use crate::whatsapp::{
     Frame, PlaceView,
-    parts::Dialog,
+    parts::{Dialog, Notice},
     write::{
         say::Sent,
+        send::run,
         to_whom::{ToWhom, once_known},
     },
 };
@@ -26,8 +29,11 @@ pub struct Outgoing {
     /// The id of the chat, or the phone number of the person.
     chat: Option<String>,
     pub to: Option<ToWhom>,
+    /// What stood in the way when it was sent.
+    refused: Vec<Refusal>,
     known: Option<Subscription>,
     reading: Option<Task<()>>,
+    sending: Option<Task<()>>,
 }
 
 impl Outgoing {
@@ -37,9 +43,28 @@ impl Outgoing {
             focus,
             chat: None,
             to: None,
+            refused: Vec::new(),
             known: None,
             reading: None,
+            sending: None,
         }
+    }
+
+    /// It is known who it goes to, and nothing is on its way yet.
+    pub fn is_free(&self) -> bool {
+        self.to.is_some() && self.sending.is_none()
+    }
+
+    /// Something was changed, so what was refused is about something else.
+    pub fn changed(&mut self) {
+        self.refused.clear();
+    }
+
+    /// The button that sends it, when it is `ready`.
+    pub fn send_button(&self, ready: bool) -> Button {
+        Button::new("order-send", "Send")
+            .working(self.sending.is_some())
+            .disabled(!(ready && self.is_free()))
     }
 
     /// The name over the chat on the customer's phone.
@@ -48,16 +73,18 @@ impl Outgoing {
         to.map(ToWhom::business_name).unwrap_or_default()
     }
 
-    /// The window, `width` wide: the form and the phone.
+    /// The window, `width` wide: the form with what was refused over it, and the phone.
     pub fn window(
         &self,
         title: &'static str,
         width: f32,
         form: Vec<AnyElement>,
         phone: Phone,
+        send: Button,
         cx: &App,
     ) -> Dialog {
         let colors = cx.theme().colors;
+        let refused = self.refused.iter().map(|refusal| refusal.why.clone());
         let form = div()
             .id("order-form")
             .flex()
@@ -70,6 +97,7 @@ impl Outgoing {
             .px(px(20.0))
             .pb(px(20.0))
             .gap(px(16.0))
+            .children(refused.map(Notice::new))
             .children(form.into_iter().map(|cell| div().flex_none().child(cell)));
         let phone = div()
             .flex_none()
@@ -80,16 +108,26 @@ impl Outgoing {
             .border_color(colors.line)
             .bg(colors.band)
             .child(phone);
+        let from = self.to.as_ref().map(|to| {
+            let number = div().font_weight(FontWeight::SEMIBOLD);
+            div()
+                .flex()
+                .gap(px(4.0))
+                .text_color(colors.soft)
+                .child("From")
+                .child(number.child(to.chat.number.clone()))
+        });
         let (close, cancel) = (self.frame.clone(), self.frame.clone());
         Dialog::new(title, &self.focus, move |_, cx| close.close_dialog(cx))
             .size(width, HEIGHT)
             .child(div().flex().flex_1().min_h_0().child(form).child(phone))
-            .footer(div().flex_1())
+            .footer(div().flex_1().children(from))
             .footer(
                 Button::new("order-cancel", "Cancel")
                     .plain()
                     .on_click(move |_, _, cx| cancel.close_dialog(cx)),
             )
+            .footer(send)
     }
 }
 
@@ -123,5 +161,34 @@ pub trait AboutOrder: PlaceView + EventEmitter<Sent> {
             })
             .ok();
         }));
+    }
+
+    /// Runs the function that sends it, and closes the window once it is done.
+    fn send_with<F: Function>(&mut self, with: &F::With, cx: &mut Context<Self>)
+    where
+        F::Gives: Send + 'static,
+    {
+        let out = self.out();
+        let Some(store) = out.frame.store().filter(|_| out.sending.is_none()) else {
+            return;
+        };
+        let sent = run::<F>(store, with, cx);
+        out.sending = Some(cx.spawn(async move |this, cx| {
+            let refused = sent.await;
+            this.update(cx, |this, cx| {
+                let out = this.out();
+                out.sending = None;
+                let done = refused.is_empty();
+                out.refused = refused;
+                if done {
+                    let frame = out.frame.clone();
+                    cx.emit(Sent);
+                    frame.close_dialog(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 }
