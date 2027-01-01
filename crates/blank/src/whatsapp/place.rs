@@ -534,6 +534,9 @@ impl Place {
             Self::TemplateForm {
                 start: TemplateStart::Edit(_),
             }
+            | Self::CampaignForm {
+                start: CampaignStart::Edit(_),
+            }
             | Self::Product { .. }
             | Self::GroupInfo { .. } => SharedString::default(),
             Self::Connect { .. } => "Connect WhatsApp".into(),
@@ -545,11 +548,7 @@ impl Place {
                 form(group.is_some(), "Edit group", "New group")
             }
             Self::CompareTemplates { .. } => "Compare templates".into(),
-            Self::CampaignForm { start } => form(
-                matches!(start, CampaignStart::Edit(_)),
-                "Edit campaign",
-                "New campaign",
-            ),
+            Self::CampaignForm { .. } => "New campaign".into(),
             Self::Offers => "Offers".into(),
             Self::SignUpForm { link } => {
                 form(link.is_some(), "Edit sign-up link", "Create sign-up link")

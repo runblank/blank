@@ -228,6 +228,14 @@ fn first_number(frame: &Frame, cx: &App) -> String {
 }
 
 impl PlaceView for CampaignForm {
+    fn title(&self, _cx: &App) -> Option<SharedString> {
+        self.draft.name.as_ref()?;
+        Some(match self.scheduled {
+            true => "Edit campaign".into(),
+            false => "New campaign".into(),
+        })
+    }
+
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         self.finish_buttons(cx)
     }
