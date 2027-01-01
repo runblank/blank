@@ -52,6 +52,7 @@ pub struct Button {
     large: bool,
     round: bool,
     low: Option<f32>,
+    small: bool,
     full: bool,
     on_click: Option<ClickHandler>,
 }
@@ -70,6 +71,7 @@ impl Button {
             large: false,
             round: false,
             low: None,
+            small: false,
             full: false,
             on_click: None,
         }
@@ -146,6 +148,12 @@ impl Button {
         self
     }
 
+    /// Writes the label in small letters, for a button in a notice.
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+
     /// Makes the button as wide as what it stands in.
     pub fn full(mut self) -> Self {
         self.full = true;
@@ -176,6 +184,7 @@ impl RenderOnce for Button {
             large,
             round,
             low,
+            small,
             full,
             on_click,
         } = self;
@@ -302,6 +311,7 @@ impl RenderOnce for Button {
                     .font_weight(FontWeight::SEMIBOLD)
             })
             .when(!large, |this| this.text_button())
+            .when(small, |this| this.text_size(px(12.0)))
             .text_color(text_color)
             .whitespace_nowrap()
             .when(!disabled && !working, |this| {
