@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use blank_db::{
     Database, WhatsAppAccount, WhatsAppBy, WhatsAppChat, WhatsAppFlow, WhatsAppGroup,
-    WhatsAppMessage, WhatsAppNumber, WhatsAppPaymentAccount, WhatsAppTemplate,
+    WhatsAppMessage, WhatsAppNumber, WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppTemplate,
 };
-use blank_whatsapp::{Clock, Content, MetaIds, SentSpecial, SentTemplate, Template};
+use blank_whatsapp::{BY_UPI, Clock, Content, MetaIds, SentSpecial, SentTemplate, Template};
 use serde_json::{Map, Value, json};
 
 use super::{post_to, to};
@@ -226,8 +226,19 @@ impl Going {
         if let Some(payment) = paid {
             let key = [payment.through.as_str()];
             let row = db.whatsapp_row::<WhatsAppPaymentAccount>(by, &key).await;
-            let through = row.map_err(lost)?.map(|account| account.through);
-            ids.paid_through = through.filter(|company| company != "upi");
+            // Without its account the money would have nowhere to go.
+            let account = row.map_err(lost)?.ok_or(MetaError::NotReached)?;
+            ids.paid_through = Some(account.through).filter(|company| company != BY_UPI);
+        }
+        let news = match (content, special) {
+            (Content::OrderStatus(news), _) | (_, Some(SentSpecial::OrderStatus(news))) => {
+                Some(&news.order)
+            }
+            _ => None,
+        };
+        if let Some(order) = news.or(paid.map(|payment| &payment.order)) {
+            let row = db.whatsapp_row::<WhatsAppPayment>(by, &[order]).await;
+            ids.order = row.map_err(lost)?.map(|payment| payment.reference);
         }
         let sells = matches!(
             content,
