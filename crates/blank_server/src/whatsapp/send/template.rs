@@ -16,7 +16,10 @@ use super::{
     values::fill,
     whom::Whom,
 };
-use crate::whatsapp::functions::{Answer, Came, Step, Work, broke, nothing_stops};
+use crate::whatsapp::{
+    functions::{Answer, Came, Step, Work, broke, nothing_stops},
+    templates::file,
+};
 
 /// From October 13, 2027, Meta sends offers only for businesses that accepted its terms.
 const TERMS_NEEDED_FROM: i64 = 1_823_385_600;
@@ -30,7 +33,12 @@ pub(in crate::whatsapp) async fn send_template(
 ) -> Answer<SendTemplate> {
     let whom = Whom::find(work, &with.to, with.from.as_deref()).await?;
     let stands = Stands::now(work).await?;
-    let (row, template) = find(work, (&with.template, with.language.as_deref())).await?;
+    let (row, mut template) = find(work, (&with.template, with.language.as_deref())).await?;
+    if step == Step::Do {
+        // One that was made somewhere else may not have its files here yet.
+        let here = file::here(&work.shared, &work.db, &row).await;
+        template = here.map_err(broke)?;
+    }
     let mark = put::mark(&whom, &(&row.name, &row.language, &with.values));
     let mut found = stands.in_the_way(&whom);
     found.extend(wrong_template(&stands, &whom, &row, &template));
