@@ -3,12 +3,13 @@
 
 use std::{rc::Rc, time::Duration};
 
+use blank_core::Json;
 use blank_protocol::{
     call,
-    whatsapp::{Chat, ChatOf, Line, MessagePage, MessagesOf, Part, Place, WhatsAppNews},
+    whatsapp::{Chat, ChatOf, DoOf, Line, MessagePage, MessagesOf, Part, Place, WhatsAppNews},
 };
 use blank_ui::{Toast, ToastHolder, ToastTone};
-use blank_whatsapp::FileRef;
+use blank_whatsapp::{FileRef, stops};
 use gpui::{
     App, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription, Task,
     Window, div, prelude::*, px,
@@ -21,7 +22,7 @@ use super::{
 };
 use crate::{
     cloud_file::now_secs,
-    whatsapp::{Frame, Somebody, write::write_box::WriteBox},
+    whatsapp::{self, Frame, Somebody, write::write_box::WriteBox},
 };
 
 /// How many messages are read at once, and the most that are read again after a change.
@@ -42,6 +43,8 @@ pub enum Who {
 pub enum OpenChatEvent {
     /// The chat with somebody is the one with this id.
     Found(SharedString),
+    /// Write to somebody whose contact stands in a message.
+    WriteTo(Somebody),
 }
 
 /// The open chat.
@@ -372,11 +375,86 @@ impl OpenChat {
     fn asked(&mut self, _: Entity<ChatView>, event: &ChatEvent, cx: &mut Context<Self>) {
         match event.clone() {
             ChatEvent::Older => self.read_older(cx),
+            ChatEvent::Call => {
+                if let Some(chat) = &self.chat {
+                    let chat = chat.id.clone();
+                    self.frame.open(whatsapp::Place::AskToCall { chat }, cx);
+                }
+            }
+            ChatEvent::Block => self.change_person("block", cx),
+            ChatEvent::Unblock => self.change_person("unblock", cx),
+            ChatEvent::Unlock => {
+                let blocked = self
+                    .chat
+                    .as_ref()
+                    .is_some_and(|chat| chat.blocked_at.is_some());
+                self.change_person(if blocked { "unblock" } else { "same person" }, cx);
+            }
+            ChatEvent::Again(message) => {
+                self.run("send_again", [("message", message.to_string())], cx);
+            }
+            ChatEvent::React(message, emoji) => {
+                let message = ("message", message.to_string());
+                if emoji.is_empty() {
+                    let take_off = ("do", "take reaction off".to_string());
+                    self.run("mark_message", [message, take_off], cx);
+                } else {
+                    let react = ("do", "react".to_string());
+                    self.run("mark_message", [message, react, ("emoji", emoji)], cx);
+                }
+            }
             ChatEvent::Open(file) | ChatEvent::Play(_, file) => {
                 self.files.update(cx, |files, cx| files.open(file, cx));
             }
-            _ => {}
+            ChatEvent::Reply(_) => {}
+            ChatEvent::WriteTo(person) => {
+                let Some(chat) = &self.chat else { return };
+                cx.emit(OpenChatEvent::WriteTo(Somebody {
+                    name: person.name,
+                    phone: person.phone,
+                    number: chat.number.clone(),
+                }));
+            }
         }
+    }
+
+    fn change_person(&mut self, what: &str, cx: &mut Context<Self>) {
+        if let Some(chat) = &self.chat {
+            let with = [("chat", chat.id.clone()), ("do", what.to_string())];
+            self.run("change_person", with, cx);
+        }
+    }
+
+    /// Runs one function of WhatsApp and says what stood in its way.
+    fn run<const N: usize>(
+        &mut self,
+        name: &str,
+        with: [(&str, String); N],
+        cx: &mut Context<Self>,
+    ) {
+        let asked = DoOf {
+            name: name.to_string(),
+            with: Json::from_iter(with),
+        };
+        let store = self.frame.store().map(|store| store.read(cx));
+        let Some(done) = store.and_then(|store| store.whatsapp_ask::<call::WhatsAppDo>(asked, cx))
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let done = done.await;
+            this.update(cx, |this, cx| match done {
+                Ok(done) if stops(&done.refused) => {
+                    for refusal in done.refused.into_iter().filter(|refusal| !refusal.warns) {
+                        this.say(refusal.why, ToastTone::Bad, cx);
+                    }
+                }
+                Ok(_) => this.read(cx),
+                Err(_) => this.say("That didn't work. Try again.", ToastTone::Bad, cx),
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 
