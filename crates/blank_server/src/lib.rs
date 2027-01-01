@@ -26,6 +26,7 @@ mod night_ai_run;
 mod packing;
 pub mod pass;
 mod person;
+mod private_file;
 mod schedule;
 mod shared;
 mod sign_in;

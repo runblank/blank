@@ -1,6 +1,6 @@
 //! One person's mailbox secret, kept in a private file in the workspace's own folder.
 
-use std::{io::Write, path::Path};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -46,43 +46,8 @@ fn secret_path(state_dir: &Path, person: &str) -> Option<std::path::PathBuf> {
 pub(crate) fn keep(state_dir: &Path, person: &str, secret: &MailSecret) -> std::io::Result<()> {
     let path = secret_path(state_dir, person)
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad login"))?;
-    let folder = path.parent().unwrap_or(state_dir);
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.recursive(true).create(folder)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
-    }
     let bytes = serde_json::to_vec(secret).map_err(std::io::Error::other)?;
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("secret.json");
-    let temp = folder.join(format!(".{name}.{}.tmp", std::process::id()));
-    let _ = std::fs::remove_file(&temp);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let written = (|| {
-        let mut file = options.open(&temp)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&temp, &path)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    written
+    crate::private_file::write(&path, &bytes)
 }
 
 /// Reads `person`'s secret, or `None` when none is kept or it cannot be read. Nothing it
@@ -111,9 +76,5 @@ pub(crate) fn read(state_dir: &Path, person: &str) -> Option<MailSecret> {
 pub(crate) fn forget(state_dir: &Path, person: &str) -> std::io::Result<()> {
     let path = secret_path(state_dir, person)
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad login"))?;
-    match std::fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
+    crate::private_file::remove(&path)
 }
