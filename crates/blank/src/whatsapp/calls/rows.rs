@@ -3,13 +3,24 @@
 use blank_protocol::whatsapp::CallKind;
 use blank_theme::ActiveTheme;
 use blank_ui::{TextStyles, icons};
-use gpui::{AnyElement, App, Div, div, prelude::*, px, svg};
+use gpui::{AnyElement, App, Div, SharedString, div, prelude::*, px, svg};
 
 use super::list::CallList;
-use crate::whatsapp::parts::{ColumnWidth, TableColumn, When, when::running, written_phone};
+use crate::whatsapp::parts::{
+    ColumnWidth, FilterValue, TableColumn, When, found, when::running, written_phone,
+};
 
 /// The column with the time, by which the list is ordered at first.
 pub(super) const TIME: &str = "started_at";
+
+/// The kinds of calls as the filter knows them, in the order they are offered.
+const KINDS: [(&str, CallKind); 5] = [
+    ("incoming", CallKind::Incoming),
+    ("outgoing", CallKind::Outgoing),
+    ("missed", CallKind::Missed),
+    ("voicemail", CallKind::Voicemail),
+    ("no_answer", CallKind::NoAnswer),
+];
 
 pub(super) fn columns() -> Vec<TableColumn> {
     use ColumnWidth::{Fixed, Share};
@@ -40,6 +51,25 @@ fn not_taken(kind: CallKind) -> bool {
     matches!(kind, CallKind::Missed | CallKind::Voicemail)
 }
 
+/// The words for a value of the filter `key`.
+pub(super) fn value_name(key: &str, value: &str) -> SharedString {
+    let mut kinds = KINDS.iter().filter(|(known, _)| *known == value);
+    match (key, kinds.next()) {
+        ("kind", Some((_, kind))) => kind_shown(*kind).0.into(),
+        _ => value.to_string().into(),
+    }
+}
+
+/// Puts the values of the filter `key` in the order they are offered in, without the calls
+/// that have none.
+pub(super) fn put_in_order(key: &str, values: &mut Vec<FilterValue>) {
+    values.retain(|value| !value.key.is_empty());
+    if key == "kind" {
+        let place = |value: &FilterValue| KINDS.iter().position(|(known, _)| value.key == *known);
+        values.sort_by_key(place);
+    }
+}
+
 /// The kind of a call with its sign, red when nobody took it.
 fn kind_mark(kind: CallKind, cx: &App) -> Div {
     let colors = cx.theme().colors;
@@ -60,6 +90,7 @@ impl CallList {
             return Vec::new();
         };
         let soft = cx.theme().colors.soft;
+        let search = self.find.read(cx).words(cx);
         let phone = call.phone.as_deref().map(written_phone).unwrap_or_default();
         // Somebody without a name is called by their phone number.
         let (name, phone) = match call.person.is_empty() {
@@ -72,8 +103,11 @@ impl CallList {
         };
         let quiet = |words: String| div().text_color(soft).child(words);
         let cells = [
-            div().truncate().text_strong().child(name),
-            quiet(phone),
+            div()
+                .truncate()
+                .text_strong()
+                .child(found(name, search, cx)),
+            div().text_color(soft).child(found(phone, search, cx)),
             kind_mark(call.kind, cx),
             div().truncate().child(call.number.clone()),
             div()

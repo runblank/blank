@@ -40,7 +40,7 @@ impl PlaceView for CallsView {
     /// The tab of the title row shows every call again.
     fn go(&mut self, _place: &Place, cx: &mut Context<Self>) {
         if let Some(list) = &self.list {
-            list.update(cx, |list, cx| list.show_newest(cx));
+            list.update(cx, |list, cx| list.show_all(cx));
         }
     }
 

@@ -10,27 +10,49 @@ use super::rows::{TIME, columns};
 use crate::whatsapp::{
     Frame, Place,
     parts::{
-        Pages, PagesEvent, Table, TableEvent, TableOrder, amount::count, list_bar, list_count,
+        Filter, FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent, Table, TableEvent,
+        TableOrder, amount::count, list_bar, list_count,
     },
 };
 
-/// The list with its pages.
+/// How wide the search field is.
+const FIND_WIDTH: f32 = 252.0;
+
+/// The list with its search field, filters and pages.
 pub(super) struct CallList {
     pub(super) frame: Frame,
+    pub(super) find: Entity<FindField>,
+    pub(super) filters: Entity<FilterRow>,
     pub(super) pages: Entity<Pages>,
     pub(super) table: Entity<Table>,
     /// The calls of the page shown.
     pub(super) rows: Vec<Call>,
-    /// How many there are. Missing until the first page was read.
+    /// How many the search and the filters leave. Missing until the first page was read.
     total: Option<u64>,
     /// The page that is being read is shown from its top.
     pub(super) from_top: bool,
     pub(super) reading: Option<Task<()>>,
+    pub(super) values_read: Option<Task<()>>,
     _heard: Vec<Subscription>,
+}
+
+/// The filters over the list.
+fn filters_offered() -> Vec<Filter> {
+    vec![
+        Filter::values("kind", "Call"),
+        Filter::values("number", "Number"),
+        Filter::values("taken_by", "Taken by"),
+        Filter::days(TIME, "Date"),
+    ]
 }
 
 impl CallList {
     pub(super) fn new(frame: Frame, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let find = cx.new(|cx| {
+            let find = FindField::new("Search name or number", window, cx);
+            find.width(FIND_WIDTH)
+        });
+        let filters = cx.new(|cx| FilterRow::new(filters_offered(), cx).wraps());
         let pages = cx.new(|cx| Pages::new(window, cx));
         let list = cx.weak_entity();
         let table = cx.new(|cx| {
@@ -46,6 +68,15 @@ impl CallList {
                 .keys_reach(|_, _| false)
         });
         let heard = vec![
+            cx.subscribe(&find, |this, _, event, cx| {
+                if *event == FindEvent::Changed {
+                    this.search(cx);
+                }
+            }),
+            cx.subscribe(&filters, |this, _, event, cx| match event {
+                FilterEvent::Opened(key) => this.read_values(key, cx),
+                FilterEvent::Changed => this.search(cx),
+            }),
             cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.read(true, cx)),
             cx.subscribe(&table, |this, _, event, cx| match event {
                 TableEvent::Ordered(_) => this.search(cx),
@@ -55,20 +86,29 @@ impl CallList {
         ];
         let mut this = Self {
             frame,
+            find,
+            filters,
             pages,
             table,
             rows: Vec::new(),
             total: None,
             from_top: false,
             reading: None,
+            values_read: None,
             _heard: heard,
         };
         this.read(true, cx);
         this
     }
 
-    /// Shows the newest calls first again.
-    pub(super) fn show_newest(&mut self, cx: &mut Context<Self>) {
+    /// Shows every call, with nothing searched or filtered.
+    pub(super) fn show_all(&mut self, cx: &mut Context<Self>) {
+        self.find.update(cx, |find, cx| find.set_words("", cx));
+        self.filters.update(cx, |filters, cx| {
+            // Nothing stays picked for a filter that was gone.
+            filters.set_filters(Vec::new(), cx);
+            filters.set_filters(filters_offered(), cx);
+        });
         let newest = TableOrder {
             key: TIME.into(),
             falls: true,
@@ -102,7 +142,7 @@ impl CallList {
         cx.notify();
     }
 
-    /// The line over the list: how many there are.
+    /// The line over the list: the search field, the filters and how many there are.
     fn bar(&self, cx: &Context<Self>) -> Div {
         // The line with the pages says it too.
         let shown = self.pages.read(cx).is_shown();
@@ -110,7 +150,10 @@ impl CallList {
             1 => "1 call".to_string(),
             total => format!("{} calls", count(total)),
         });
-        list_bar().children(words.map(|words| list_count(words, cx)))
+        list_bar()
+            .child(self.find.clone())
+            .child(self.filters.clone())
+            .children(words.map(|words| list_count(words, cx)))
     }
 }
 
