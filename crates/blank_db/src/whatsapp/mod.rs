@@ -50,7 +50,7 @@ pub use campaign_results::WhatsAppCampaignCounted;
 pub use campaigns::{WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns};
 pub use chats::{WhatsAppChat, WhatsAppChatLine, WhatsAppChats};
 pub use events::WhatsAppEvent;
-pub use files::WhatsAppFile;
+pub use files::{WhatsAppFile, WhatsAppFileOf};
 pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
 pub use first::WhatsAppFirst;
 pub use flows::{WhatsAppFlow, WhatsAppFlowAnswer};

@@ -2,9 +2,10 @@
 
 use anyhow::Context;
 use serde_json::{Map, Value};
+use sqlx::PgConnection;
 
 use super::kept::{get, save};
-use super::{WhatsAppBy, WhatsAppChat, WhatsAppMessage, write};
+use super::{WhatsAppBy, WhatsAppCall, WhatsAppChat, WhatsAppMessage, write};
 use crate::Database;
 
 /// A file that has to be fetched.
@@ -13,14 +14,69 @@ pub struct WhatsAppFile {
     pub place: i64,
     /// The name of the number it came to.
     pub number: String,
-    /// The message it is in. Otherwise it is the picture of an ad.
-    pub message: Option<String>,
-    /// What the file is called.
+    pub of: WhatsAppFileOf,
+    /// What the file is called, or for a call what the customer is called.
     pub name: String,
     /// Meta's id of the file, or the address of the picture.
     pub at_meta: String,
     /// How many seconds ago it came in.
     pub age: i64,
+}
+
+/// What a file belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhatsAppFileOf {
+    Message,
+    /// The picture of an ad that brought somebody here.
+    Ad,
+    /// What a customer said after the tone, when nobody took their call.
+    Voicemail,
+    /// The sound of a call.
+    Recording,
+    /// What was said in a call.
+    Transcript,
+}
+
+impl WhatsAppFileOf {
+    /// What the file of a call is, as its table has it.
+    fn part(self) -> Option<&'static str> {
+        Some(match self {
+            WhatsAppFileOf::Message | WhatsAppFileOf::Ad => return None,
+            WhatsAppFileOf::Voicemail => "voicemail",
+            WhatsAppFileOf::Recording => "recording",
+            WhatsAppFileOf::Transcript => "transcript",
+        })
+    }
+
+    fn read(part: Option<&str>, message: bool) -> WhatsAppFileOf {
+        match part {
+            Some("voicemail") => WhatsAppFileOf::Voicemail,
+            Some("recording") => WhatsAppFileOf::Recording,
+            Some(_) => WhatsAppFileOf::Transcript,
+            None if message => WhatsAppFileOf::Message,
+            None => WhatsAppFileOf::Ad,
+        }
+    }
+}
+
+/// Keeps that a file of a call has to be fetched.
+pub(super) async fn wanted(
+    conn: &mut PgConnection,
+    call: &str,
+    of: WhatsAppFileOf,
+    at_meta: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO blank_core.whatsapp_files (call, part, at_meta) VALUES ($1, $2, $3) \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(call)
+    .bind(of.part())
+    .bind(at_meta)
+    .execute(conn)
+    .await
+    .context("keep that the file of a call has to be fetched")?;
+    Ok(())
 }
 
 impl Database {
@@ -31,25 +87,30 @@ impl Database {
     ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppFile>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
-            type Row = (i64, String, Option<String>, String, String, i64);
+            type Row = (i64, String, Option<String>, bool, String, String, i64);
             let rows: Vec<Row> = sqlx::query_as(
-                "SELECT f.place, coalesce(m.number, c.number), f.message, \
-                        coalesce(m.content->'file'->>'name', ''), f.at_meta, \
+                "SELECT f.place, coalesce(m.number, c.number, k.number), f.part, \
+                        f.message IS NOT NULL, \
+                        coalesce(m.content->'file'->>'name', nullif(o.person, ''), o.phone, \
+                                 o.username, ''), f.at_meta, \
                         floor(extract(epoch FROM now() - f.came_at))::bigint \
                    FROM blank_core.whatsapp_files f \
                    LEFT JOIN whatsapp.messages m ON m.id = f.message \
                    LEFT JOIN whatsapp.chats c ON c.id = f.chat \
-                  WHERE f.next_try_at <= now() AND coalesce(m.number, c.number) IS NOT NULL \
+                   LEFT JOIN whatsapp.calls k ON k.id = f.call \
+                   LEFT JOIN whatsapp.chats o ON o.id = k.chat \
+                  WHERE f.next_try_at <= now() \
+                    AND coalesce(m.number, c.number, k.number) IS NOT NULL \
                   ORDER BY f.place DESC LIMIT $1",
             )
             .bind(i64::from(count))
             .fetch_all(db.core())
             .await
             .context("read the files that have to be fetched")?;
-            let file = |(place, number, message, name, at_meta, age)| WhatsAppFile {
+            let file = |(place, number, part, message, name, at_meta, age): Row| WhatsAppFile {
                 place,
                 number,
-                message,
+                of: WhatsAppFileOf::read(part.as_deref(), message),
                 name,
                 at_meta,
                 age,
@@ -113,6 +174,55 @@ impl Database {
                     }
                     _ => Ok(None),
                 }
+            })
+            .await
+        })
+    }
+
+    /// Keeps that a file of a call has to be fetched.
+    pub fn whatsapp_call_file(
+        &self,
+        call: &str,
+        of: WhatsAppFileOf,
+        at_meta: &str,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let (db, call, at_meta) = (self.clone(), call.to_string(), at_meta.to_string());
+        self.run(async move {
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                wanted(conn, &call, of, &at_meta).await
+            })
+            .await
+        })
+    }
+
+    /// Takes out a fetched file of a call and lets `change` put it into the call. Gives the
+    /// chat's id, or nothing when the call isn't there any more.
+    pub fn whatsapp_call_file_came(
+        &self,
+        place: i64,
+        change: impl FnOnce(&mut WhatsAppCall) + Send + 'static,
+    ) -> impl Future<Output = anyhow::Result<Option<String>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                let of: Option<Option<String>> = sqlx::query_scalar(
+                    "DELETE FROM blank_core.whatsapp_files WHERE place = $1 RETURNING call",
+                )
+                .bind(place)
+                .fetch_optional(&mut *conn)
+                .await
+                .context("take out a file of a call that is there")?;
+                let Some(call) = of.flatten() else {
+                    return Ok(None);
+                };
+                let key = [call];
+                let Some(before) = get::<WhatsAppCall>(&mut *conn, &key, true).await? else {
+                    return Ok(None);
+                };
+                let mut call = before.clone();
+                change(&mut call);
+                save(&mut *conn, &key, &before, &call).await?;
+                Ok(Some(call.chat))
             })
             .await
         })

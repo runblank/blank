@@ -9,10 +9,13 @@ use std::{
     time::Duration,
 };
 
-use blank_db::{Database, WhatsAppBy, WhatsAppFile, WhatsAppNumber};
+use blank_db::{
+    Database, Stored, WhatsAppBy, WhatsAppCall, WhatsAppFile, WhatsAppFileOf, WhatsAppNumber,
+};
 use blank_protocol::whatsapp::Part;
+use blank_whatsapp::events::{Spoken, spoken};
 use futures_util::{StreamExt, stream};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{files, meta::Meta, news};
 use crate::shared::Shared;
@@ -94,21 +97,20 @@ async fn fetch(
     let number = number.await.map_err(|_| "its number could not be read")?;
     let account = number.and_then(|number| number.account_id);
     let account = account.ok_or("its number has no account")?;
-    let name = match &file.message {
-        Some(_) => safe(&file.name),
-        None => "ad.jpg".to_string(),
+    let name = match file.of {
+        WhatsAppFileOf::Message => safe(&file.name),
+        WhatsAppFileOf::Ad => "ad.jpg".to_string(),
+        WhatsAppFileOf::Voicemail => "voicemail.ogg".to_string(),
+        WhatsAppFileOf::Recording => "call.ogg".to_string(),
+        WhatsAppFileOf::Transcript => "call.json".to_string(),
     };
     let (folder, path) = files::new_place(workspace).map_err(|_| "it has no place")?;
     let at = folder.join(&name);
     let fetched = async {
         let mut into = fs::File::create_new(&at).map_err(|_| "it can't be written")?;
         let meta = Meta::of(shared, &account).map_err(|_| "Meta can't be asked")?;
-        let mime = match &file.message {
-            Some(_) => {
-                let took = meta.file(&file.at_meta, &mut into, MOST_BYTES).await;
-                took.map_err(|_| "Meta did not give it")?
-            }
-            None => {
+        let mime = match file.of {
+            WhatsAppFileOf::Ad => {
                 let line = &shared.whatsapp.meta;
                 let picture = line.fetch(&file.at_meta, MOST_PICTURE).await;
                 let picture = picture.ok_or("the picture is not there")?;
@@ -116,15 +118,32 @@ async fn fetch(
                     .map_err(|_| "it can't be written")?;
                 Some("image/jpeg".to_string())
             }
+            _ => {
+                let took = meta.file(&file.at_meta, &mut into, MOST_BYTES).await;
+                took.map_err(|_| "Meta did not give it")?
+            }
         };
-        let (known, seconds) = about(&at, &name, format!("{path}/{name}"), mime);
-        db.whatsapp_file_came(file.place, known, seconds)
-            .await
-            .map_err(|_| "its message could not be changed")
+        let path = format!("{path}/{name}");
+        let kept = match file.of {
+            WhatsAppFileOf::Message | WhatsAppFileOf::Ad => {
+                let (known, seconds) = about(&at, &name, path, mime);
+                db.whatsapp_file_came(file.place, known, seconds).await
+            }
+            _ => of_call(db, &file, &at, path).await,
+        };
+        kept.map_err(|_| "what it belongs to could not be changed")
     };
     match fetched.await {
         Ok(Some(chat)) => {
-            news::changed(shared, &[Part::Chats, Part::Messages], Some(&chat));
+            if file.of == WhatsAppFileOf::Transcript {
+                // Its words stand with the call now.
+                let _ = fs::remove_dir_all(&folder);
+            }
+            let parts = match file.of {
+                WhatsAppFileOf::Message | WhatsAppFileOf::Ad => &[Part::Chats, Part::Messages][..],
+                _ => &[Part::Calls, Part::Chats, Part::Messages],
+            };
+            news::changed(shared, parts, Some(&chat));
             Ok(())
         }
         // The message was taken back meanwhile.
@@ -137,6 +156,39 @@ async fn fetch(
             Err(why)
         }
     }
+}
+
+/// Puts a file into the call it belongs to. Of what was said only the words are kept.
+async fn of_call(
+    db: &Database,
+    file: &WhatsAppFile,
+    at: &Path,
+    path: String,
+) -> anyhow::Result<Option<String>> {
+    let (of, customer) = (file.of, file.name.clone());
+    let lasts = seconds(at).ok().flatten();
+    let said = match of {
+        WhatsAppFileOf::Transcript => spoken(&serde_json::from_slice(&fs::read(at)?)?),
+        _ => None,
+    };
+    let change = move |call: &mut WhatsAppCall| match of {
+        WhatsAppFileOf::Voicemail => {
+            call.voicemail_file = Some(path);
+            call.voicemail_seconds = lasts.and_then(|seconds| seconds.try_into().ok());
+        }
+        WhatsAppFileOf::Recording => call.recording = Some(path),
+        _ => {
+            let team = call.taken_by.clone().unwrap_or_default();
+            let who = |by_customer| if by_customer { &customer } else { &team };
+            let said = said.unwrap_or_default();
+            let whole = said.iter().map(|said| said.text.as_str());
+            let whole = whole.collect::<Vec<_>>().join("\n");
+            call.transcript = (!whole.is_empty()).then_some(whole);
+            let line = |said: &Spoken| json!({ "who": who(said.by_customer), "text": said.text });
+            call.lines = Stored(said.iter().map(line).collect());
+        }
+    };
+    db.whatsapp_call_file_came(file.place, change).await
 }
 
 /// What is known of a file once it is here, and how long it lasts when it is sound.

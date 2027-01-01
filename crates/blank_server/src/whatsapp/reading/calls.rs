@@ -60,7 +60,7 @@ fn line(line: &serde_json::Value) -> Option<Said> {
     })
 }
 
-/// A recording of a call, which Blank makes itself.
+/// A recording of a call or a voicemail, which Meta makes in this kind.
 fn sound_file(path: String) -> FileRef {
     FileRef {
         mime: "audio/ogg".to_string(),
