@@ -12,7 +12,7 @@ use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{AccountNews, AccountSaid, Held, Stop, Stopped, WhyLeft, digits};
 
 use super::{
-    account::without_template,
+    account::{self, blue_tick, without_template},
     calls, links, look,
     meta::{Meta, MetaError},
     news, offers, profile, set_up,
@@ -51,6 +51,19 @@ pub(super) async fn hear(shared: &Arc<Shared>, told: AccountNews) -> anyhow::Res
         AccountSaid::Stopped(stops) => {
             held(shared, &db, account, &told).await?;
             calls_stopped(&db, &told.account, stops).await?;
+        }
+        AccountSaid::BlueTick { number, given } => {
+            let (at, given) = (told.at, *given);
+            let number = db.whatsapp_row_of_meta::<WhatsAppNumber>(by, number);
+            if let Some(number) = number.await? {
+                let decided = move |row: &mut WhatsAppNumber| blue_tick::decided(row, given, at);
+                db.change_whatsapp_row(by, &[&number.name], decided).await?;
+            }
+        }
+        AccountSaid::Username { phone } => {
+            if let Some(number) = number_with(&db, &told.account, phone).await? {
+                account::look::look(shared, &number).await;
+            }
         }
         AccountSaid::WithoutTemplate(said) => {
             without_template::heard(&db, &told.account, told.at, *said).await?;
@@ -319,6 +332,7 @@ pub(super) async fn look_again(
         let Some(row) = changed.await?.filter(|row| row.state != "disconnected") else {
             continue;
         };
+        account::look::look(shared, &row).await;
         links::new_chat::look(shared, &row).await;
         calls::look(shared, &row).await;
         // The profile of a number on a phone stays on the phone.

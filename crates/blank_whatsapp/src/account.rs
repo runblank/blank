@@ -4,12 +4,13 @@
 use serde_json::Value;
 
 /// The kinds of change that are about the account or one of its numbers.
-pub const ACCOUNT_FIELDS: [&str; 7] = [
+pub const ACCOUNT_FIELDS: [&str; 8] = [
     "account_update",
     "account_settings_update",
     "account_alerts",
     "account_review_update",
     "business_capability_update",
+    "business_username_updates",
     "phone_number_name_update",
     "phone_number_quality_update",
 ];
@@ -42,6 +43,10 @@ pub enum AccountSaid {
     /// Meta decided about the name customers see. An approved one only counts once the number
     /// is registered again.
     NameDecided { phone: String, approved: bool },
+    /// Meta gave the number with this id the blue tick, or said no.
+    BlueTick { number: String, given: bool },
+    /// The username of a number is another one now, or none. Meta has to be asked which.
+    Username { phone: String },
     /// Whether the business may go on writing without a template once the 24 hours are over.
     WithoutTemplate(WithoutTemplate),
     /// The business accepted Meta's terms for offers.
@@ -172,6 +177,8 @@ impl AccountNews {
                 "account_update" => update(value),
                 "account_settings_update" => calls_set(value),
                 "phone_number_name_update" => name_decided(value),
+                "account_alerts" => alert(value),
+                "business_username_updates" => username(value),
                 _ => AccountSaid::Changed,
             },
         })
@@ -277,6 +284,28 @@ fn stopped(value: &Value) -> AccountSaid {
     match stops.is_empty() {
         true => AccountSaid::Nothing,
         false => AccountSaid::Stopped(stops),
+    }
+}
+
+fn alert(value: &Value) -> AccountSaid {
+    let given = match value["alert_info"]["alert_type"].as_str() {
+        Some("OBA_APPROVED") => true,
+        Some("OBA_REJECTED") => false,
+        _ => return AccountSaid::Changed,
+    };
+    let number = match &value["entity_id"] {
+        Value::Number(id) => id.to_string(),
+        id => id.as_str().unwrap_or_default().to_string(),
+    };
+    AccountSaid::BlueTick { number, given }
+}
+
+fn username(value: &Value) -> AccountSaid {
+    match value["display_phone_number"].as_str() {
+        Some(phone) => AccountSaid::Username {
+            phone: digits(phone),
+        },
+        None => AccountSaid::Nothing,
     }
 }
 
