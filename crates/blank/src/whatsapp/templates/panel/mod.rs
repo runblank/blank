@@ -20,6 +20,7 @@ use super::rows::{quality_name, state_mark};
 use crate::whatsapp::{
     Frame, Place, PlaceView, TemplateKey,
     chats::files::Files,
+    flows::behind_button::FlowBehindButton,
     parts::{Menu, Notice, Pictures, SidePanel, TemplateSource, template_phone},
 };
 
@@ -36,6 +37,8 @@ pub struct TemplatePanel {
     business: SharedString,
     /// The pictures in the template.
     pictures: Pictures,
+    /// The flow its button opens.
+    flow: Entity<FlowBehindButton>,
     /// Offers go out only once somebody accepted Meta's terms for them.
     sends_offers: bool,
     /// What Meta takes for an offer, in the smallest unit of a currency.
@@ -60,8 +63,11 @@ impl TemplatePanel {
     pub fn new(template: TemplateKey, frame: Frame, cx: &mut Context<Self>) -> Self {
         let files = cx.new(|_| Files::new(frame.store().cloned()));
         let pictured = cx.observe(&files, |_, _, cx| cx.notify());
+        let flow = cx.new(|cx| FlowBehindButton::new(frame.clone(), cx));
+        cx.observe(&flow, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             frame,
+            flow,
             template,
             found: None,
             business: SharedString::default(),
@@ -99,7 +105,11 @@ impl TemplatePanel {
             this.update(cx, |this, cx| {
                 this.reading = None;
                 match found {
-                    Ok(Some(found)) => this.found = Some(found),
+                    Ok(Some(found)) => {
+                        let template = &found.template;
+                        this.flow.update(cx, |flow, cx| flow.follow(template, cx));
+                        this.found = Some(found);
+                    }
                     Ok(None) => this.frame.close_side(cx),
                     Err(_) => tracing::warn!("a template could not be read"),
                 }
@@ -229,6 +239,8 @@ impl Render for TemplatePanel {
         panel = self.actions(found, panel, menu, cx);
         let figures = self.figures(found, cx);
         let over = if figures.is_some() { 10.0 } else { 12.0 };
+        let (business, pictures) = (self.business.clone(), Some(&self.pictures));
+        let phone = template_phone("template-phone", business, template, pictures, cx);
         panel.children(figures).child(
             div()
                 .flex()
@@ -238,13 +250,7 @@ impl Render for TemplatePanel {
                 .overflow_hidden()
                 .pt(px(over))
                 .pb(px(12.0))
-                .child(template_phone(
-                    "template-phone",
-                    self.business.clone(),
-                    template,
-                    Some(&self.pictures),
-                    cx,
-                )),
+                .child(self.flow.read(cx).play_on(phone, cx)),
         )
     }
 }
