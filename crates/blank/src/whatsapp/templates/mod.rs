@@ -63,11 +63,6 @@ impl PlaceView for TemplatesView {
         }
     }
 
-    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
-        let list = self.list.as_ref();
-        list.is_some_and(|list| list.update(cx, |list, cx| list.dismiss(cx)))
-    }
-
     fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
         self.list.as_ref().map(|list| list.focus_handle(cx))
     }

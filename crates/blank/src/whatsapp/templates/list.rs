@@ -93,11 +93,6 @@ impl TemplateList {
             self.search(cx);
         }
     }
-
-    /// Closes the filter that is open. Returns whether one was.
-    pub(super) fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
-        self.filters.update(cx, |filters, cx| filters.dismiss(cx))
-    }
 }
 
 impl Focusable for TemplateList {
