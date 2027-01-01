@@ -136,6 +136,16 @@ impl Pages {
         }
     }
 
+    /// Goes to the next page, or back to the one before, for keys that go past a page's end.
+    pub fn turn(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let page = if forward {
+            self.page + 1
+        } else {
+            self.page.saturating_sub(1)
+        };
+        self.go(page, cx);
+    }
+
     fn arrow(&self, forward: bool, cx: &mut Context<Self>) -> Div {
         let (id, icon, to, off) = if forward {
             let off = self.page >= self.last();
