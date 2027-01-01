@@ -1,5 +1,5 @@
 //! The frame of one message: its bubble, the line under it with the time and the ticks, what
-//! went wrong and a reaction.
+//! went wrong, a reaction, and the tools that show while the pointer is over it.
 
 use blank_theme::ActiveTheme;
 use blank_ui::{icons, sizes::CORNER_CONTAINER};
@@ -42,6 +42,9 @@ pub struct Bubble {
     wrong: Option<Wrong>,
     later: Option<SharedString>,
     reaction: Option<SharedString>,
+    held: bool,
+    on_react: Option<Press>,
+    on_reply: Option<Press>,
     children: Vec<AnyElement>,
 }
 
@@ -58,6 +61,9 @@ impl Bubble {
             wrong: None,
             later: None,
             reaction: None,
+            held: false,
+            on_react: None,
+            on_reply: None,
             children: Vec::new(),
         }
     }
@@ -115,6 +121,30 @@ impl Bubble {
         self.reaction = emoji;
         self
     }
+
+    /// Keeps the tools in sight, while the reactions of this message are open.
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
+        self
+    }
+
+    /// The tool that reacts to it.
+    pub fn on_react(
+        mut self,
+        press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_react = Some(Box::new(press));
+        self
+    }
+
+    /// The tool that answers it.
+    pub fn on_reply(
+        mut self,
+        press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_reply = Some(Box::new(press));
+        self
+    }
 }
 
 impl ParentElement for Bubble {
@@ -136,10 +166,30 @@ fn small_line(color: Hsla) -> gpui::Div {
         .text_color(color)
 }
 
+/// A tool beside a bubble: an icon in a square that fills under the pointer.
+fn tool(id: &'static str, icon: &'static [u8], held: bool, press: Press, cx: &App) -> AnyElement {
+    let colors = cx.theme().colors;
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(26.0))
+        .rounded(px(5.0))
+        .text_color(if held { colors.ink } else { colors.soft })
+        .when(held, |this| this.bg(colors.fill))
+        .hover(|style| style.bg(colors.fill).text_color(colors.ink))
+        .cursor_pointer()
+        .on_click(press)
+        .child(svg().data(icon).size(px(15.0)))
+        .into_any_element()
+}
+
 impl RenderOnce for Bubble {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let mine = self.mine;
+        let group = SharedString::from(format!("bubble-{:?}", self.id));
+        let (mine, held) = (self.mine, self.held);
         let (fill, line) = if self.bare {
             (gpui::transparent_black(), gpui::transparent_black())
         } else if mine {
@@ -188,6 +238,32 @@ impl RenderOnce for Bubble {
                 })
         });
 
+        let tools = (self.on_react.is_some() || self.on_reply.is_some()).then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .flex()
+                .gap(px(2.0))
+                .map(|this| {
+                    if mine {
+                        this.right(relative(1.0)).pr(px(6.0))
+                    } else {
+                        this.left(relative(1.0)).pl(px(6.0))
+                    }
+                })
+                .when(!held, |this| {
+                    this.opacity(0.0)
+                        .group_hover(group.clone(), |style| style.opacity(1.0))
+                        .hover(|style| style.opacity(1.0))
+                })
+                .when_some(self.on_react, |this, press| {
+                    this.child(tool("react", icons::SMILE, held, press, cx))
+                })
+                .when_some(self.on_reply, |this, press| {
+                    this.child(tool("reply", icons::REPLY, false, press, cx))
+                })
+        });
+
         let reaction = self.reaction.map(|emoji| {
             div()
                 .absolute()
@@ -211,6 +287,7 @@ impl RenderOnce for Bubble {
             .child(
                 div()
                     .id(self.id)
+                    .group(group)
                     .relative()
                     .flex()
                     .flex_col()
@@ -232,7 +309,8 @@ impl RenderOnce for Bubble {
                     .child(time)
                     .children(wrong)
                     .children(self.later.map(|words| small_line(colors.soft).child(words)))
-                    .children(reaction),
+                    .children(reaction)
+                    .children(tools),
             )
     }
 }
