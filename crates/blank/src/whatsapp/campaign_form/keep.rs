@@ -13,8 +13,8 @@ use crate::{
 
 /// How long after the last change a draft is kept.
 const PAUSE: Duration = Duration::from_millis(700);
-/// How long after it couldn't be kept it is tried again.
-const TRY_AGAIN: Duration = Duration::from_secs(5);
+/// How long after it couldn't be kept or read it is tried again.
+pub(super) const TRY_AGAIN: Duration = Duration::from_secs(5);
 
 /// What a campaign is called that nobody gave a name.
 pub const NO_NAME: &str = "No name";

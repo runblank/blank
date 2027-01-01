@@ -20,6 +20,7 @@ use super::{
     by_meta::{first_begin, written_by},
     chosen::{Chosen, Narrowed, Ticks},
     columns::Columns,
+    keep::TRY_AGAIN,
     merge::merge,
     send::not_sent,
     when::GoesOut,
@@ -282,7 +283,8 @@ fn come_from(why: WhyNot, campaign: &str) -> SharedString {
 }
 
 impl CampaignForm {
-    /// Reads what the form begins with. What somebody does before it is there stays.
+    /// Reads what the form begins with, again and again until it is there. What somebody does
+    /// before stays.
     pub(super) fn begin(&mut self, start: CampaignStart, cx: &mut Context<Self>) {
         let Some(store) = self.frame.store().cloned() else {
             return;
@@ -291,13 +293,17 @@ impl CampaignForm {
             return;
         }
         self.beginning = Some(cx.spawn(async move |this, cx| {
-            let begun = Begun::read(&store, start, cx).await;
+            let begun = loop {
+                match Begun::read(&store, start.clone(), cx).await {
+                    Ok(begun) => break begun,
+                    Err(NotRead) => tracing::warn!("a campaign could not be read"),
+                }
+                cx.background_executor().timer(TRY_AGAIN).await;
+            };
             this.update(cx, |this, cx| {
                 this.beginning = None;
-                match begun {
-                    Ok(Some(begun)) if this.written == this.begun => this.show(begun, cx),
-                    Ok(_) => {}
-                    Err(NotRead) => tracing::warn!("a campaign could not be read"),
+                if let Some(begun) = begun.filter(|_| this.written == this.begun) {
+                    this.show(begun, cx);
                 }
             })
             .ok();
