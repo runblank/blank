@@ -1,7 +1,7 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window, div,
-    prelude::*, px, svg,
+    App, ClickEvent, ElementId, FontWeight, Hsla, IntoElement, RenderOnce, SharedString, Window,
+    div, prelude::*, px, rgb, svg,
 };
 
 use crate::TextStyles;
@@ -23,6 +23,12 @@ const LARGE_CORNER: f32 = 8.0;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// The green of a button that takes a call, and under the pointer.
+const ANSWER: [u32; 2] = [0x1a8a4b, 0x157740];
+
+/// The red of a button that ends a call, and under the pointer.
+const END: [u32; 2] = [0xc2362a, 0xa92d22];
+
 /// Visual style variant for [`Button`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -37,6 +43,10 @@ pub enum ButtonVariant {
     Quiet,
     /// A plain button for a problem or Delete, with red text.
     Danger,
+    /// Green with white text, to take a call.
+    Answer,
+    /// Red with white text, to end a call.
+    End,
 }
 
 /// A themed clickable button component.
@@ -56,6 +66,7 @@ pub struct Button {
     full: bool,
     soft: bool,
     red: bool,
+    on: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -77,6 +88,7 @@ impl Button {
             full: false,
             soft: false,
             red: false,
+            on: false,
             on_click: None,
         }
     }
@@ -116,6 +128,12 @@ impl Button {
     /// Writes the words in red, for something that takes away.
     pub fn red(mut self) -> Self {
         self.red = true;
+        self
+    }
+
+    /// Marks a plain button whose action is on, until it is pressed again.
+    pub fn on(mut self, on: bool) -> Self {
+        self.on = on;
         self
     }
 
@@ -186,6 +204,13 @@ impl Button {
     }
 }
 
+/// The colors of a button with a fill of its own: at rest, its line, its text, under the
+/// pointer and while pressed, each with its line.
+fn filled_with([rest, over]: [u32; 2]) -> (Option<Hsla>, Hsla, Hsla, Hsla, Hsla, Hsla, Hsla) {
+    let (rest, over) = (rgb(rest).into(), rgb(over).into());
+    (Some(rest), rest, gpui::white(), over, over, over, over)
+}
+
 impl RenderOnce for Button {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
@@ -204,6 +229,7 @@ impl RenderOnce for Button {
             full,
             soft,
             red,
+            on,
             on_click,
         } = self;
 
@@ -237,7 +263,7 @@ impl RenderOnce for Button {
         let (rest_bg, rest_border, text_color, hover_bg, hover_border, down_bg, down_border) =
             if disabled {
                 match variant {
-                    ButtonVariant::Filled => (
+                    ButtonVariant::Filled | ButtonVariant::Answer | ButtonVariant::End => (
                         Some(colors.off_fill),
                         colors.off_fill,
                         if round { colors.off } else { colors.off_ink },
@@ -275,6 +301,17 @@ impl RenderOnce for Button {
                         colors.over,
                         colors.down,
                         colors.down,
+                    ),
+                    ButtonVariant::Answer => filled_with(ANSWER),
+                    ButtonVariant::End => filled_with(END),
+                    ButtonVariant::Plain if on => (
+                        Some(colors.pick),
+                        colors.pick_line,
+                        colors.ink,
+                        colors.pick,
+                        colors.pick_line,
+                        colors.pick,
+                        colors.pick_line,
                     ),
                     ButtonVariant::Plain => (
                         Some(colors.btn),

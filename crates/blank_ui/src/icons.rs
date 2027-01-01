@@ -112,6 +112,8 @@ pub const MEGAPHONE: &[u8] = include_bytes!("../assets/icons/megaphone.svg");
 pub const MESSAGE_CIRCLE: &[u8] = include_bytes!("../assets/icons/message-circle.svg");
 /// A microphone.
 pub const MIC: &[u8] = include_bytes!("../assets/icons/mic.svg");
+/// A microphone with a line through it.
+pub const MIC_OFF: &[u8] = include_bytes!("../assets/icons/mic-off.svg");
 /// A minus.
 pub const MINUS: &[u8] = include_bytes!("../assets/icons/minus.svg");
 /// A pointer that clicks.
@@ -374,6 +376,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "mic",
         svg: MIC,
+    },
+    Icon {
+        name: "mic-off",
+        svg: MIC_OFF,
     },
     Icon {
         name: "minus",
