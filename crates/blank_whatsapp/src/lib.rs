@@ -4,7 +4,7 @@
 
 mod account;
 mod at_meta;
-mod catalog;
+pub mod catalog;
 mod clock;
 mod content;
 mod countries;
