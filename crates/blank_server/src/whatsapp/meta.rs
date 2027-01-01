@@ -2,13 +2,17 @@
 //! gets into a log from here.
 
 use std::{
+    io,
+    path::Path,
     sync::{Mutex, PoisonError},
     time::Duration,
 };
 
 use blank_whatsapp::{Refusal, failures::NotDelivered};
-use reqwest::{Client, Method, RequestBuilder, Response, Url, redirect::Policy};
+use futures_util::{Stream, StreamExt, stream};
+use reqwest::{Body, Client, Method, RequestBuilder, Response, Url, header, redirect::Policy};
 use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
 
 use super::key;
 use crate::shared::{Shared, unix_secs};
@@ -24,6 +28,12 @@ const TIME_LIMIT: Duration = Duration::from_secs(30);
 
 /// How long a file may take.
 const FILE_TIME_LIMIT: Duration = Duration::from_secs(300);
+
+/// How long Meta has to take a file of a message, which may be a large one.
+const UPLOAD_LIMIT: Duration = Duration::from_secs(15 * 60);
+
+/// The most bytes of such a file that are in memory at once.
+const MOST_PART_BYTES: u64 = 64 * 1024;
 
 /// The most bytes one answer may have.
 const MOST_ANSWER_BYTES: usize = 32 * 1024 * 1024;
@@ -168,6 +178,16 @@ impl<'a> Meta<'a> {
         })
     }
 
+    /// Meta's address with this path behind the version.
+    fn url(&self, path: &str) -> Result<Url, MetaError> {
+        let mut url = self.address.clone();
+        url.path_segments_mut()
+            .map_err(|()| MetaError::NotReached)?
+            .pop_if_empty()
+            .extend(path.split('/'));
+        Ok(url)
+    }
+
     /// Asks Meta for one thing. `path` goes on after the version, such as `1234/messages`.
     /// What is asked with goes into the address of a `GET` or `DELETE` and into the body
     /// otherwise.
@@ -177,11 +197,7 @@ impl<'a> Meta<'a> {
         path: &str,
         with: &Value,
     ) -> Result<Value, MetaError> {
-        let mut url = self.address.clone();
-        url.path_segments_mut()
-            .map_err(|()| MetaError::NotReached)?
-            .pop_if_empty()
-            .extend(path.split('/'));
+        let mut url = self.url(path)?;
         let in_address = method == Method::GET || method == Method::DELETE;
         if in_address && let Some(with) = with.as_object().filter(|with| !with.is_empty()) {
             url.query_pairs_mut()
@@ -231,6 +247,47 @@ impl<'a> Meta<'a> {
         Ok(handle.to_string())
     }
 
+    /// Hands a file of a message over and gives Meta's id of it. `number` is Meta's id of the number that
+    /// it is sent from.
+    #[allow(dead_code)]
+    pub(super) async fn upload(
+        &self,
+        number: &str,
+        at: &Path,
+        (name, mime): (&str, &str),
+    ) -> Result<String, MetaError> {
+        let lost = |_| MetaError::NotReached;
+        let file = tokio::fs::File::open(at).await.map_err(lost)?;
+        let size = file.metadata().await.map_err(lost)?.len();
+        let edge = format!("blank-{:032x}", rand::random::<u128>());
+        // A name can't close its own quotes or begin a line.
+        let name = name.replace(['"', '\r', '\n', '\\'], "_");
+        let before = format!(
+            "--{edge}\r\nContent-Disposition: form-data; name=\"messaging_product\"\r\n\r\n\
+             whatsapp\r\n--{edge}\r\nContent-Disposition: form-data; name=\"type\"\r\n\r\n\
+             {mime}\r\n--{edge}\r\nContent-Disposition: form-data; name=\"file\"; \
+             filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n"
+        );
+        let after = format!("\r\n--{edge}--\r\n");
+        let whole = before.len() as u64 + size + after.len() as u64;
+        let once = |text: String| stream::once(async move { io::Result::Ok(text.into_bytes()) });
+        let parts = once(before).chain(parts(file, size)).chain(once(after));
+        let asked = self
+            .http
+            .post(self.url(&format!("{number}/media"))?)
+            .bearer_auth(&self.key.token)
+            .timeout(UPLOAD_LIMIT)
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={edge}"),
+            )
+            .header(header::CONTENT_LENGTH, whole)
+            .body(Body::wrap_stream(parts));
+        let said = self.answer(asked).await?;
+        let id = said["id"].as_str().map(str::to_string);
+        id.ok_or(MetaError::NoAnswer)
+    }
+
     /// Sends what is asked and reads what Meta says.
     async fn answer(&self, asked: RequestBuilder) -> Result<Value, MetaError> {
         let answer = asked.send().await;
@@ -254,6 +311,22 @@ impl<'a> Meta<'a> {
             None => Err(MetaError::NoAnswer),
         }
     }
+}
+
+/// The next bytes of a file, until all of it was given.
+fn parts(file: tokio::fs::File, size: u64) -> impl Stream<Item = io::Result<Vec<u8>>> + Send {
+    stream::try_unfold((file, size), async |(mut file, left)| {
+        if left == 0 {
+            return Ok(None);
+        }
+        let mut part = vec![0; left.min(MOST_PART_BYTES) as usize];
+        let count = file.read(&mut part).await?;
+        if count == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        part.truncate(count);
+        Ok(Some((part, (file, left - count as u64))))
+    })
 }
 
 /// Everything an answer holds, when it isn't more than `most` bytes.
