@@ -4,7 +4,7 @@
 use blank_db::{WhatsAppBy, WhatsAppCampaign};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
-    CampaignAction, ChangeCampaign, Chooses, EndCampaign, EndedCampaign, Refusal,
+    CampaignAction, ChangeCampaign, Chooses, ChosenHas, EndCampaign, EndedCampaign, Refusal,
     Stands as StandsNow, StartCampaign, StartedCampaign, Turns, refusals::campaigns::nobody_waits,
     rules::campaigns::too_short,
 };
@@ -46,7 +46,8 @@ fn runs() -> Refusal {
         .next("end_campaign, then a duplicate with the change")
 }
 
-/// Changes the row as the person, then tells Meta, and puts the row back when Meta says no.
+/// Changes the row as the person, then tells Meta, and puts the row back when Meta didn't do it.
+/// When nobody knows whether it did, what Meta has is read again until it can be.
 pub(super) async fn change_both(
     work: &Work,
     before: &WhatsAppCampaign,
@@ -59,7 +60,7 @@ pub(super) async fn change_both(
     let changed = changed.await.map_err(broke)?.ok_or_else(not_allowed)?;
     let told = match spec.as_object().is_some_and(|spec| spec.is_empty()) {
         true => Ok(()),
-        false => tell(work, before, spec).await,
+        false => tell(work, before, &spec).await,
     };
     if let Err(no) = told {
         let (by, before) = (WhatsAppBy::Blank, before.clone());
@@ -67,6 +68,9 @@ pub(super) async fn change_both(
         let back = move |row: &mut WhatsAppCampaign| *row = before;
         let back = work.db.change_whatsapp_row(by, &[&name], back);
         back.await.map_err(broke)?;
+        if no == MetaError::NoAnswer {
+            work.shared.whatsapp.at_meta.look_until_known(&name);
+        }
         news::changed(&work.shared, &[Part::Campaigns], None);
         return Err(vec![no.refusal()]);
     }
@@ -75,14 +79,32 @@ pub(super) async fn change_both(
     Ok(changed)
 }
 
-async fn tell(work: &Work, row: &WhatsAppCampaign, spec: Value) -> Result<(), MetaError> {
+async fn tell(work: &Work, row: &WhatsAppCampaign, spec: &Value) -> Result<(), MetaError> {
     let account = work.db.whatsapp_account(WhatsAppBy::Blank).await;
     let account = account.map_err(|_| MetaError::NotReached)?;
     let meta = Meta::of(&work.shared, &account.ok_or(MetaError::NoKey)?.id)?;
     // Its answer hasn't come yet.
     let id = row.meta_id.as_ref().ok_or(MetaError::NoAnswer)?;
+    change_at_meta(&meta, id, spec).await
+}
+
+/// Tells Meta a change of the campaign with this id. When the answer gets lost, the campaign
+/// says whether Meta made it.
+pub(super) async fn change_at_meta(
+    meta: &Meta<'_>,
+    id: &str,
+    spec: &Value,
+) -> Result<(), MetaError> {
     let with = json!({ Chooses::AT_META: spec });
-    meta.ask(Method::POST, id, &with).await.map(drop)
+    match meta.ask(Method::POST, id, &with).await {
+        Err(MetaError::NoAnswer) => {}
+        said => return said.map(drop),
+    }
+    let fields = json!({ "fields": format!("status,{}", Chooses::AT_META) });
+    match meta.ask(Method::GET, id, &fields).await {
+        Ok(said) if ChosenHas::took(&said, spec) => Ok(()),
+        _ => Err(MetaError::NoAnswer),
+    }
 }
 
 /// Lets one begin at another time that hasn't begun.

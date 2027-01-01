@@ -17,7 +17,7 @@ use blank_whatsapp::{
 use reqwest::Method;
 use serde_json::json;
 
-use super::{AtMeta, asked_of, lists, shop, values_of, write};
+use super::{AtMeta, asked_of, change::change_at_meta, lists, shop, values_of, write};
 use crate::{
     shared::{Shared, unix_secs},
     whatsapp::{
@@ -227,8 +227,8 @@ pub(super) async fn forget(
         (None, None) => None,
     };
     if let Some(id) = id {
-        let ends = json!({ Chooses::AT_META: blank_whatsapp::Turns::ToItsEnd.for_meta() });
-        match meta.ask(Method::POST, &id, &ends).await {
+        let ends = blank_whatsapp::Turns::ToItsEnd.for_meta();
+        match change_at_meta(&meta, &id, &ends).await {
             Ok(_) => {}
             // It is gone already.
             Err(MetaError::No(gone)) if gone.number == 100 => {}

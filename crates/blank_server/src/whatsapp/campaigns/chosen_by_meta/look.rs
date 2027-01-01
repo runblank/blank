@@ -4,13 +4,13 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
 use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppCampaign};
-use blank_protocol::whatsapp::Part;
-use blank_whatsapp::{Chooses, ChosenStands, TemplateNews};
+use blank_protocol::whatsapp::{MetaChooses, Part};
+use blank_whatsapp::{Chooses, ChosenHas, ChosenStands, TemplateNews};
 use reqwest::Method;
 use serde_json::json;
 use tokio::sync::Notify;
@@ -45,6 +45,8 @@ const JUST: i64 = 10 * 60;
 pub(crate) struct Looking {
     woken: Notify,
     last: Mutex<HashMap<String, Instant>>,
+    /// The campaigns whose last change has no answer yet.
+    unsure: Mutex<HashSet<String>>,
     /// What Meta said last why the template with this id stands as it does.
     titles: Mutex<HashMap<String, String>>,
     /// Which list at Meta somebody was taken out of. Asking Meta twice does no harm.
@@ -57,6 +59,17 @@ impl Looking {
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
         last.remove(campaign);
         self.woken.notify_one();
+    }
+
+    /// Nobody knows whether Meta made a change of this campaign, so it is looked at soon, and
+    /// again until Meta says what it has.
+    pub(super) fn look_until_known(&self, campaign: &str) {
+        self.unsure().insert(campaign.to_string());
+        self.wake(campaign);
+    }
+
+    fn unsure(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.unsure.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether this campaign was looked at long enough ago. Its next turn counts from now, so that
@@ -120,12 +133,13 @@ async fn round(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<()> {
     };
     for campaign in campaigns {
         let just = unix_secs() as i64 - campaign.state_at < JUST;
+        let looking = &shared.whatsapp.at_meta;
         let wait = match campaign.state.as_str() {
-            _ if just => SOON,
+            _ if just || looking.unsure().contains(&campaign.name) => SOON,
             "finished" => OVER,
             _ => EVERY,
         };
-        if !shared.whatsapp.at_meta.has_turn(&campaign.name, wait) {
+        if !looking.has_turn(&campaign.name, wait) {
             continue;
         }
         if let Err(error) = look_at(shared, db, &account, campaign).await {
@@ -151,11 +165,13 @@ async fn look_at(
         let titles = titles.lock().unwrap_or_else(PoisonError::into_inner);
         titles.get(&id).cloned()
     };
-    let (stands, place) = match meta.ask(Method::GET, &id, &with).await {
+    let unsure = shared.whatsapp.at_meta.unsure().remove(&row.name);
+    let (stands, has, place) = match meta.ask(Method::GET, &id, &with).await {
         Ok(said) => {
             let stands = ChosenStands::read(&said);
             let stands = stands.map(|stands| stands.because(title.as_deref()));
-            (stands, said["ad_adset_id"].as_str().map(str::to_string))
+            let place = said["ad_adset_id"].as_str().map(str::to_string);
+            (stands, ChosenHas::read(&said), place)
         }
         // Somebody deleted it at Meta.
         Err(MetaError::No(no)) if no.number == 100 => {
@@ -163,9 +179,14 @@ async fn look_at(
                 state: "stopped",
                 why: Some("TEMPLATE_DELETED".to_string()),
             };
-            (Some(gone), None)
+            (Some(gone), None, None)
         }
-        Err(no) => return Err(why(no)),
+        Err(no) => {
+            if unsure && no.is_for_now() {
+                shared.whatsapp.at_meta.unsure().insert(row.name.clone());
+            }
+            return Err(why(no));
+        }
     };
     let now = unix_secs() as i64;
     let stands = stands.filter(|_| row.state != "finished");
@@ -186,7 +207,13 @@ async fn look_at(
         false => None,
     };
     let list = AtMeta::of(&row).list;
+    let had = asked_of(&row);
     let change = move |row: &mut WhatsAppCampaign| {
+        // Somebody may be changing it at this moment, and then what Meta had is old.
+        let asked = asked_of(row).filter(|asked| had.as_ref().is_some_and(|had| same(had, asked)));
+        if let Some((has, asked)) = has.zip(asked).filter(|_| row.state != "finished") {
+            take_in(row, has, asked);
+        }
         if let Some(stands) = stands.filter(|_| row.state != "finished" && row.meta_id == Some(id))
         {
             if row.state != stands.state {
@@ -224,6 +251,31 @@ async fn look_at(
         None => {}
     }
     Ok(())
+}
+
+/// Whether the same is asked of Meta.
+fn same(one: &MetaChooses, other: &MetaChooses) -> bool {
+    let of = |asked: &MetaChooses| {
+        let budget = (asked.budget.amount, asked.each_day);
+        (budget, asked.starts, asked.ends)
+    };
+    of(one) == of(other)
+}
+
+/// Writes onto a campaign the budget and the time that Meta has for it.
+fn take_in(row: &mut WhatsAppCampaign, has: ChosenHas, before: MetaChooses) {
+    let mut asked = before.clone();
+    (asked.budget.amount, asked.each_day) = (has.budget, has.each_day);
+    // A budget in total always has an end.
+    asked.ends = has.ends.or(asked.ends.filter(|_| !has.each_day));
+    if let Some(starts) = has.starts.filter(|_| row.started_at.is_none()) {
+        asked.starts = starts;
+    }
+    if !same(&before, &asked) {
+        row.goes_out_at = Some(asked.starts);
+        let at_meta = AtMeta::of(row);
+        write(row, &asked, &at_meta);
+    }
 }
 
 /// Takes whoever doesn't want offers any more out of the list of a campaign.
