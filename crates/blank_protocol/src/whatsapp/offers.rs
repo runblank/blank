@@ -42,6 +42,13 @@ pub enum Agreement {
     },
 }
 
+/// Who signs the agreement.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signer {
+    pub name: String,
+    pub email: String,
+}
+
 /// Asks what Meta expects at different highest prices.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PricesOf {

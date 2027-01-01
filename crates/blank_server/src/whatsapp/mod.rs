@@ -136,6 +136,7 @@ pub(crate) fn changes(method: &str) -> bool {
         call::WhatsAppFilePut::NAME,
         call::WhatsAppConnectBegin::NAME,
         call::WhatsAppDisconnect::NAME,
+        call::WhatsAppSendAgreement::NAME,
     ]
     .contains(&method)
 }
@@ -325,6 +326,12 @@ pub(crate) async fn answer(
         }
         call::WhatsAppOffersLook::NAME => {
             reply::<call::WhatsAppOffersLook, _>(params, |_| offers::look_now(shared, db)).await
+        }
+        call::WhatsAppSendAgreement::NAME => {
+            reply::<call::WhatsAppSendAgreement, _>(params, |signer| {
+                offers::send_agreement(shared, db, signer)
+            })
+            .await
         }
         call::WhatsAppPrices::NAME => {
             reply::<call::WhatsAppPrices, _>(params, |asked| offers::prices(shared, db, asked))

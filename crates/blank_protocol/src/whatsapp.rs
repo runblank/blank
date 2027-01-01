@@ -49,7 +49,7 @@ pub use numbers::{
     Hours, KeptIn, NewChat, NumberFound, PhoneSystem, Profile, Recording, SpecialDay, Usernames,
     Voicemail,
 };
-pub use offers::{Agreement, Estimate, Offers, Prices, PricesOf};
+pub use offers::{Agreement, Estimate, Offers, Prices, PricesOf, Signer};
 pub use page::{ByName, ListName, ListOf, Listed, MOST_ROWS, ValuesOf};
 pub use selling::{
     BusinessDetails, CatalogFrom, CatalogNumber, CatalogSetup, PaymentAccount, PaymentAccounts,

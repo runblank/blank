@@ -12,7 +12,7 @@ use crate::{
         FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, Group, GroupLine, GroupOf, InChat,
         Insights, InsightsOf, LinkLine, ListOf, Listed, MessagePage, MessagesOf, NumberFound,
         Offers, PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf, ProductLine,
-        ReadyTemplate, SignupLink, Standing, TemplateFound, TemplateGroup, TemplateOf,
+        ReadyTemplate, Signer, SignupLink, Standing, TemplateFound, TemplateGroup, TemplateOf,
         TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
@@ -340,6 +340,15 @@ impl Method for WhatsAppOffersLook {
     const NAME: &'static str = "whatsapp_offers_look";
     type Params = Nothing;
     type Answer = Offers;
+}
+
+/// Has Meta send the agreement for a highest price to who signs it.
+pub struct WhatsAppSendAgreement;
+
+impl Method for WhatsAppSendAgreement {
+    const NAME: &'static str = "whatsapp_send_agreement";
+    type Params = Signer;
+    type Answer = DoneOr;
 }
 
 /// What Meta expects at different highest prices, or nothing when it does not say.

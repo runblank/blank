@@ -5,11 +5,13 @@ use blank_protocol::whatsapp::Agreement;
 use blank_whatsapp::OfferChanges;
 use serde::de::DeserializeOwned;
 
+mod agreement;
 mod prices;
 mod set;
 mod settings;
 mod standing;
 
+pub(super) use agreement::send_agreement;
 pub(super) use prices::prices;
 pub(super) use set::set_offers;
 pub(super) use settings::look;
