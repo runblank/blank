@@ -1,7 +1,7 @@
 //! The button at an order in a chat: what can be done with the order, and giving money back.
 
 use blank_ui::{Button, icons};
-use blank_whatsapp::{Money, OrderState};
+use blank_whatsapp::{Money, OrderState, RefundSpeed};
 use gpui::{
     ClickEvent, Context, Entity, EventEmitter, Focusable, IntoElement, Pixels, Point, Render,
     SharedString, Subscription, Window, div, prelude::*,
@@ -22,7 +22,7 @@ pub enum OrderEvent {
     /// Tell the customer that the order is this far.
     Update(OrderState),
     /// Give this much back, in the whole unit of the currency.
-    Refund(f64),
+    Refund(f64, RefundSpeed),
 }
 
 /// The button of one order.
@@ -106,8 +106,8 @@ impl OrderMenu {
         let heard = cx.subscribe(&asked, |this, _, event, cx| {
             this.refund = None;
             match event {
-                RefundEvent::Refund(amount) => {
-                    cx.emit(OrderEvent::Refund(*amount));
+                RefundEvent::Refund(amount, speed) => {
+                    cx.emit(OrderEvent::Refund(*amount, *speed));
                 }
                 RefundEvent::Left(place) => this.closed_by = Some(*place),
             }

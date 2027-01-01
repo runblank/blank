@@ -1,8 +1,8 @@
-//! Giving money back.
+//! Giving money back: how much and how fast.
 
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles};
-use blank_whatsapp::{Money, Refusal, rules::selling::wrong_refund};
+use blank_ui::{Button, PickChoice, Segmented, SegmentedEvent, TextStyles};
+use blank_whatsapp::{Money, RefundSpeed, Refusal, rules::selling::wrong_refund};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
     MouseDownEvent, Pixels, Point, Render, Subscription, Window, div, prelude::*, px,
@@ -17,10 +17,16 @@ use crate::whatsapp::parts::{
 /// How much fits into the field.
 const LONGEST_AMOUNT: usize = 12;
 
+/// How fast the money goes back, by the word for it.
+const SPEEDS: [(&str, RefundSpeed); 2] = [
+    ("Normal", RefundSpeed::Normal),
+    ("Instant", RefundSpeed::Instant),
+];
+
 /// What came of the question.
 pub enum RefundEvent {
     /// Give this much back, in the whole unit of the currency.
-    Refund(f64),
+    Refund(f64, RefundSpeed),
     /// It was left with a press at this place.
     Left(Point<Pixels>),
 }
@@ -29,7 +35,9 @@ pub enum RefundEvent {
 pub struct RefundAsked {
     paid: Money,
     amount: Entity<FormText>,
-    _heard: Subscription,
+    speed: Entity<Segmented>,
+    chosen: RefundSpeed,
+    _heard: [Subscription; 2],
 }
 
 impl EventEmitter<RefundEvent> for RefundAsked {}
@@ -43,16 +51,31 @@ impl RefundAsked {
             field.set_text(&in_field(&paid), cx);
             field
         });
-        let heard = cx.subscribe(&amount, |this, _, event, cx| {
-            if *event == FormFieldEvent::Changed {
-                let bad = this.wrong(cx).is_some();
-                this.amount.update(cx, |field, cx| field.set_bad(bad, cx));
-                cx.notify();
-            }
+        let speed = cx.new(|cx| {
+            let choices = SPEEDS.map(|(word, _)| PickChoice::new(word, word));
+            let speed = Segmented::new(cx).like_field().full().tall();
+            speed.with_choices(choices.into()).with_chosen(SPEEDS[0].0)
         });
+        let heard = [
+            cx.subscribe(&amount, |this, _, event, cx| {
+                if *event == FormFieldEvent::Changed {
+                    let bad = this.wrong(cx).is_some();
+                    this.amount.update(cx, |field, cx| field.set_bad(bad, cx));
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&speed, |this, _, event, cx| {
+                let SegmentedEvent::Picked(word) = event;
+                let picked = SPEEDS.iter().find(|(speed, _)| *speed == word.as_ref());
+                this.chosen = picked.map(|(_, speed)| *speed).unwrap_or_default();
+                cx.notify();
+            }),
+        ];
         Self {
             paid,
             amount,
+            speed,
+            chosen: RefundSpeed::default(),
             _heard: heard,
         }
     }
@@ -71,7 +94,7 @@ impl RefundAsked {
         if self.wrong(cx).is_none()
             && let Some(typed) = self.typed(cx)
         {
-            cx.emit(RefundEvent::Refund(units(&typed)));
+            cx.emit(RefundEvent::Refund(units(&typed), self.chosen));
         }
     }
 }
@@ -104,7 +127,7 @@ impl Render for RefundAsked {
             .px(px(14.0))
             .pb(px(14.0))
             .child(FormCell::new("Amount").close().child(self.amount.clone()))
-            .child(div().h(px(9.0)))
+            .child(div().my(px(9.0)).child(self.speed.clone()))
             .children(why)
             .child(refund)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
