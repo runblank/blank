@@ -94,7 +94,8 @@ impl WhatsAppListed for WhatsAppTemplate {
 kept! {
     "whatsapp.template_days",
     "template = {} AND language = {} AND day = {}::text::date",
-    "template language ~day sent delivered read replied tapped blocked $cost currency",
+    "template language ~day sent delivered read replied tapped blocked $cost currency \
+     added_to_cart purchases $sales",
     /// What became of a template's messages on one day.
     #[derive(Debug)]
     pub struct WhatsAppTemplateDay {
@@ -111,6 +112,10 @@ kept! {
         /// In ten-thousandths of the currency.
         pub cost: i64,
         pub currency: Option<String>,
+        /// What people did on the website afterwards. The sales are in ten-thousandths too.
+        pub added_to_cart: i32,
+        pub purchases: i32,
+        pub sales: i64,
     }
 }
 

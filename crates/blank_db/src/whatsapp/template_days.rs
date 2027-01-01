@@ -19,7 +19,8 @@ pub struct WhatsAppTemplateAtMeta {
 
 /// Puts what was counted over what is there. The rows come from a query named `counted`.
 const TAKE_IN: &str = "INSERT INTO whatsapp.template_days AS d
-        (template, language, day, sent, delivered, read, replied, tapped, blocked, cost, currency)
+        (template, language, day, sent, delivered, read, replied, tapped, blocked, cost, currency,
+         added_to_cart, purchases, sales)
     SELECT * FROM counted ON CONFLICT (template, language, day) DO UPDATE SET
         sent = greatest(d.sent, EXCLUDED.sent),
         delivered = greatest(d.delivered, EXCLUDED.delivered),
@@ -27,10 +28,14 @@ const TAKE_IN: &str = "INSERT INTO whatsapp.template_days AS d
         replied = greatest(d.replied, EXCLUDED.replied),
         tapped = greatest(d.tapped, EXCLUDED.tapped),
         cost = greatest(d.cost, EXCLUDED.cost),
-        currency = coalesce(EXCLUDED.currency, d.currency)
+        currency = coalesce(EXCLUDED.currency, d.currency),
+        added_to_cart = greatest(d.added_to_cart, EXCLUDED.added_to_cart),
+        purchases = greatest(d.purchases, EXCLUDED.purchases),
+        sales = greatest(d.sales, EXCLUDED.sales)
     WHERE EXCLUDED.sent > d.sent OR EXCLUDED.delivered > d.delivered OR EXCLUDED.read > d.read
         OR EXCLUDED.replied > d.replied OR EXCLUDED.tapped > d.tapped OR EXCLUDED.cost > d.cost
-        OR d.currency IS NULL AND EXCLUDED.currency IS NOT NULL";
+        OR EXCLUDED.added_to_cart > d.added_to_cart OR EXCLUDED.purchases > d.purchases
+        OR EXCLUDED.sales > d.sales OR d.currency IS NULL AND EXCLUDED.currency IS NOT NULL";
 
 /// Brings the sums on the templates up to their days. Of what Meta counted only the day is
 /// known, and its middle is the same day almost everywhere.
@@ -95,7 +100,7 @@ impl Database {
                                (count(*) FILTER (WHERE state <> 'accepted'))::int,
                                (count(*) FILTER (WHERE state = 'read'))::int,
                                count(replied)::int, (count(*) FILTER (WHERE tapped))::int,
-                               0, 0::numeric, NULL::text
+                               0, 0::numeric, NULL::text, 0, 0, 0::numeric
                           FROM sent GROUP BY template, language, day)
                      {TAKE_IN}"
                 );
@@ -128,11 +133,13 @@ impl Database {
                 let sql = format!(
                     "WITH counted AS (
                         SELECT n.template, n.language, n.day::date, n.sent, n.delivered, n.read,
-                               0, n.tapped, 0, n.cost / 10000.0, n.currency
+                               0, n.tapped, 0, n.cost / 10000.0, n.currency,
+                               n.added_to_cart, n.purchases, n.sales / 10000.0
                           FROM unnest($1::text[], $2::text[], $3::text[], $4::int[], $5::int[],
-                                      $6::int[], $7::int[], $8::bigint[], $9::text[])
+                                      $6::int[], $7::int[], $8::bigint[], $9::text[],
+                                      $10::int[], $11::int[], $12::bigint[])
                                AS n(template, language, day, sent, delivered, read, tapped, cost,
-                                    currency)
+                                    currency, added_to_cart, purchases, sales)
                           JOIN whatsapp.templates t
                             ON t.name = n.template AND t.language = n.language)
                      {TAKE_IN}"
@@ -147,6 +154,9 @@ impl Database {
                     .bind(all(&days, |day| day.tapped))
                     .bind(all(&days, |day| day.cost))
                     .bind(all(&days, |day| day.currency.clone()))
+                    .bind(all(&days, |day| day.added_to_cart))
+                    .bind(all(&days, |day| day.purchases))
+                    .bind(all(&days, |day| day.sales))
                     .execute(&mut *conn)
                     .await
                     .context("take in the days that Meta counted")?;
