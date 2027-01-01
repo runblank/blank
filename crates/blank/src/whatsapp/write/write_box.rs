@@ -3,6 +3,7 @@
 
 use std::{
     collections::HashMap,
+    mem,
     time::{Duration, Instant},
 };
 
@@ -22,7 +23,7 @@ use gpui::{
 
 use super::{
     attached::Attachment,
-    drafts::{Drafts, Key},
+    drafts::{Draft, Drafts, Key},
     plus_menu::{Offers, PlusMenu},
     recording::Recording,
     upload::Uploads,
@@ -83,7 +84,7 @@ pub struct WriteBox {
 
 impl WriteBox {
     pub fn new(frame: Frame, cx: &mut Context<Self>) -> Self {
-        let uploads = cx.new(|_| Uploads::new(frame.store().cloned()));
+        let uploads = Drafts::uploads(frame.store(), cx);
         let emoji = cx.new(|cx| EmojiMenu::new(28.0, cx).with(EMOJI));
         let menu = cx.new(PlusMenu::new);
         let whose = frame.store().map(|store| store.read(cx).whose());
@@ -147,10 +148,10 @@ impl WriteBox {
         if let (true, Some(before), Some(key)) = (same_person, &before, &key) {
             // There is a chat with them after all, or another one took theirs in, so what was
             // written belongs to it.
-            let words = Drafts::of(before, cx);
-            Drafts::keep(before, "", cx);
-            if Drafts::of(key, cx).is_empty() {
-                Drafts::keep(key, &words, cx);
+            let mut draft = Draft::default();
+            Drafts::change(before, cx, |here| draft = mem::take(here));
+            if Drafts::of(key, cx).is_none() {
+                Drafts::change(key, cx, |here| *here = draft);
             }
             self.show_draft(cx);
             cx.notify();
@@ -162,7 +163,7 @@ impl WriteBox {
     /// Puts away what stood in the box for `before`, and takes out what is kept for the chat
     /// and the person it is for now.
     fn turn(&mut self, before: Option<Key>, cx: &mut Context<Self>) {
-        let beside = std::mem::take(&mut self.beside);
+        let beside = mem::take(&mut self.beside);
         if let Some(before) = before {
             self.others.insert(before.clone(), beside);
             self.keep_recording(before, cx);
@@ -278,21 +279,25 @@ impl WriteBox {
         words
     }
 
+    /// What was written in this chat and not sent yet.
+    pub(super) fn draft<'a>(&self, cx: &'a App) -> Option<&'a Draft> {
+        Drafts::of(&self.key()?, cx)
+    }
+
     /// Puts what was being written in this chat into the field.
     pub(super) fn show_draft(&mut self, cx: &mut Context<Self>) {
-        let draft = self.key().map(|key| Drafts::of(&key, cx));
+        let draft = self.draft(cx).map(|draft| draft.words.clone());
         if let Some(words) = &self.words {
-            let draft = draft.unwrap_or_default();
-            words.update(cx, |words, cx| words.set_text(draft, cx));
+            words.update(cx, |words, cx| {
+                words.set_text(draft.unwrap_or_default(), cx)
+            });
         }
     }
 
     /// Takes what was written or sent in this chat in another box, such as on a record.
     fn draft_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.key().filter(|_| self.words.is_some()) else {
-            return;
-        };
-        if Drafts::of(&key, cx).trim() != self.text(cx).trim() {
+        let words = self.draft(cx).map_or("", |draft| draft.words.trim());
+        if self.words.is_some() && self.key().is_some() && words != self.text(cx).trim() {
             self.show_draft(cx);
             cx.notify();
         }
@@ -306,11 +311,12 @@ impl WriteBox {
     fn typed(&mut self, cx: &mut Context<Self>) {
         let text = self.text(cx);
         if let Some(key) = self.key() {
-            if Drafts::of(&key, cx) != text {
+            let words = self.draft(cx).map_or("", |draft| &draft.words);
+            if words != text {
                 self.refused.clear();
                 self.tell_typing(&text, cx);
+                Drafts::change(&key, cx, |draft| draft.words = text);
             }
-            Drafts::keep(&key, &text, cx);
         }
         cx.notify();
     }

@@ -1,7 +1,7 @@
 //! Messages on their way out of the box: what was written leaves the box at once, waits for
 //! its file, and comes back when it is refused.
 
-use std::path::PathBuf;
+use std::{mem, path::PathBuf};
 
 use blank_whatsapp::{Content, FileRef, Refusal, SendMessage, rules::files::Attached};
 use gpui::{AppContext, Context, Entity, EventEmitter, Task};
@@ -39,9 +39,9 @@ impl WriteBox {
             return;
         }
         let text = self.text(cx).trim().to_string();
-        let beside = std::mem::take(&mut self.beside);
+        let beside = mem::take(&mut self.beside);
         if let Some(going) = self.going_out(text, beside) {
-            Drafts::keep(&going.key, "", cx);
+            Drafts::change(&going.key, cx, |draft| draft.words.clear());
             self.show_draft(cx);
             self.refused.clear();
             self.hand_out(going, cx);
@@ -161,10 +161,11 @@ impl WriteBox {
     /// Puts a message that didn't go out back into the box of its chat, in front of what was
     /// written there since.
     fn take_back(&mut self, going: GoingOut, refused: Vec<Refusal>, cx: &mut Context<Self>) {
-        let since = Drafts::of(&going.key, cx);
-        let parts = [going.text, since];
-        let parts: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-        Drafts::keep(&going.key, &parts.join("\n"), cx);
+        Drafts::change(&going.key, cx, |draft| {
+            let parts = [going.text, mem::take(&mut draft.words)];
+            let parts = parts.into_iter().filter(|part| !part.is_empty());
+            draft.words = parts.collect::<Vec<_>>().join("\n");
+        });
         let here = self.beside_of(&going.key);
         here.answers = here.answers.take().or(going.beside.answers);
         here.file = here.file.take().or(going.beside.file);
@@ -195,7 +196,7 @@ impl WriteBox {
         {
             here.file = file_named(file, &here.file);
         }
-        let waiting = std::mem::take(&mut self.waiting);
+        let waiting = mem::take(&mut self.waiting);
         for mut going in waiting {
             if !is_it(&going.beside.file) {
                 self.waiting.push(going);

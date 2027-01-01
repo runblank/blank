@@ -4,12 +4,13 @@
 use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
 
 use blank_core::Json;
-use gpui::{App, Global, Task, prelude::*};
+use gpui::{App, Entity, Global, Task, prelude::*};
 
+use super::upload::Uploads;
 use crate::{
     cloud::write_whole,
     cloud_file::make_private,
-    store::{HERE, state_folder},
+    store::{HERE, Store, state_folder},
 };
 
 const DRAFTS_FILE: &str = "whatsapp-drafts.json";
@@ -24,9 +25,23 @@ pub struct Key {
     pub chat: String,
 }
 
-/// The words that were not sent yet.
+/// What was written in one chat and not sent yet.
+#[derive(Clone, Default)]
+pub struct Draft {
+    pub words: String,
+}
+
+impl Draft {
+    fn is_empty(&self) -> bool {
+        self.words.trim().is_empty()
+    }
+}
+
+/// Everything that was not sent yet, for the boxes of all windows.
 pub struct Drafts {
-    words: BTreeMap<Key, String>,
+    drafts: BTreeMap<Key, Draft>,
+    /// What hands the files over.
+    uploads: Option<Entity<Uploads>>,
     file: Option<PathBuf>,
     writing: Option<Task<()>>,
 }
@@ -38,21 +53,22 @@ impl Default for Drafts {
         let file = state_folder().map(|folder| folder.join(DRAFTS_FILE));
         let text = file.as_ref().and_then(|file| fs::read_to_string(file).ok());
         let kept = text.and_then(|text| text.parse::<Json>().ok());
-        let mut words = BTreeMap::new();
+        let mut drafts = BTreeMap::new();
         if let Some(Json::Object(kept)) = kept {
             // Words without a person were kept by an older Blank. Nobody knows whose they are.
             for (whose, chats) in kept {
                 let Json::Object(chats) = chats else {
                     continue;
                 };
-                words.extend(chats.into_iter().filter_map(|(chat, text)| {
-                    let whose = whose.clone();
-                    Some((Key { whose, chat }, text.as_str()?.to_string()))
+                drafts.extend(chats.into_iter().filter_map(|(chat, text)| {
+                    let (whose, words) = (whose.clone(), text.as_str()?.to_string());
+                    Some((Key { whose, chat }, Draft { words }))
                 }));
             }
         }
         Self {
-            words,
+            drafts,
+            uploads: None,
             file,
             writing: None,
         }
@@ -60,35 +76,43 @@ impl Default for Drafts {
 }
 
 impl Drafts {
-    /// What was being written there.
-    pub fn of(key: &Key, cx: &mut App) -> String {
-        // Only a change may tell the boxes that look at the drafts.
-        if !cx.has_global::<Self>() {
-            cx.set_global(Self::default());
-        }
-        let words = &cx.global::<Self>().words;
-        words.get(key).cloned().unwrap_or_default()
+    /// What was being written there. Nothing before [`Self::uploads`] was asked for.
+    pub fn of<'a>(key: &Key, cx: &'a App) -> Option<&'a Draft> {
+        cx.try_global::<Self>()?.drafts.get(key)
     }
 
-    /// Keeps what is being written there.
-    pub fn keep(key: &Key, text: &str, cx: &mut App) {
-        if Self::of(key, cx) == text {
-            return;
+    /// What hands over the files of the drafts.
+    pub fn uploads(store: Option<&Entity<Store>>, cx: &mut App) -> Entity<Uploads> {
+        // Only a change may tell the boxes that look at the drafts.
+        let here = cx.try_global::<Self>();
+        if let Some(uploads) = here.and_then(|drafts| drafts.uploads.clone()) {
+            return uploads;
         }
+        let uploads = cx.new(|_| Uploads::new(store.cloned()));
+        cx.default_global::<Self>().uploads = Some(uploads.clone());
+        uploads
+    }
+
+    /// Changes what is being written there.
+    pub fn change(key: &Key, cx: &mut App, change: impl FnOnce(&mut Draft)) {
         let drafts = cx.default_global::<Self>();
-        if text.trim().is_empty() {
-            drafts.words.remove(key);
-        } else {
-            drafts.words.insert(key.clone(), text.to_string());
+        let mut draft = drafts.drafts.remove(key).unwrap_or_default();
+        let before = draft.words.clone();
+        change(&mut draft);
+        let same = draft.words == before;
+        if !draft.is_empty() {
+            drafts.drafts.insert(key.clone(), draft);
         }
-        Self::write(cx);
+        if !same {
+            Self::write(cx);
+        }
     }
 
     /// Forgets what was written in the workspace on this computer. Another one is in its place.
     pub fn forget_here(cx: &mut App) {
         if cx.has_global::<Self>() {
-            let words = &mut cx.global_mut::<Self>().words;
-            words.retain(|key, _| !key.whose.starts_with(HERE));
+            let drafts = cx.global_mut::<Self>();
+            drafts.drafts.retain(|key, _| !key.whose.starts_with(HERE));
             Self::write(cx);
         }
     }
@@ -99,7 +123,10 @@ impl Drafts {
         let Some(file) = drafts.file.clone() else {
             return;
         };
-        let words = drafts.words.clone();
+        let all = drafts.drafts.iter();
+        let words: Vec<(Key, String)> = all
+            .map(|(key, draft)| (key.clone(), draft.words.clone()))
+            .collect();
         let pause = cx.background_executor().timer(PAUSE);
         let writing = cx.background_spawn(async move {
             pause.await;
