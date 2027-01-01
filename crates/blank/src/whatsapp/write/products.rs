@@ -3,19 +3,19 @@
 use blank_protocol::whatsapp::{Listed, ProductLine};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    icons,
+    Button, icons,
     sizes::{CONTROL_HEIGHT, CORNER_SMALL},
 };
 use blank_whatsapp::{
     Content, FileRef, Product,
-    rules::message::{FEWEST_CARDS, LONGEST_BODY, MOST_CARDS},
+    rules::message::{FEWEST_CARDS, LONGEST_BODY, LONGEST_HEADER, MOST_CARDS, MOST_PRODUCTS},
 };
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, ImageSource, Subscription, Task,
     Window, div, prelude::*, px, svg,
 };
 
-use super::say::SayDialog;
+use super::{fields::counted, say::SayDialog};
 use crate::whatsapp::{
     Frame, Show,
     catalog::{
@@ -33,6 +33,9 @@ const PRODUCT: &str = "product";
 
 /// The products of a message with cards.
 const PRODUCTS: &str = "products";
+
+/// The most sections the products of one message can stand in.
+const MOST_SECTIONS: usize = 10;
 
 /// How high the field with one product is.
 const FIELD_HEIGHT: f32 = 38.0;
@@ -128,13 +131,21 @@ impl SayDialog {
         self.changed(cx);
     }
 
-    /// How many products can be chosen together.
-    fn many(&self) -> Option<Many> {
+    /// How many products can be chosen together for the field `at`.
+    fn many(&mut self, at: &str) -> Option<Many> {
         match &self.written.content {
             Content::ProductCards { .. } => Some(Many {
                 least: FEWEST_CARDS,
                 most: MOST_CARDS,
             }),
+            Content::Products { .. } => {
+                let here = self.written.products(at).map_or(0, |it| it.len());
+                let others = self.products_in_all() - here;
+                Some(Many {
+                    least: 1,
+                    most: MOST_PRODUCTS.saturating_sub(others),
+                })
+            }
             _ => None,
         }
     }
@@ -142,6 +153,9 @@ impl SayDialog {
     fn products_in_all(&self) -> usize {
         match &self.written.content {
             Content::ProductCards { products, .. } => products.len(),
+            Content::Products { sections, .. } => {
+                sections.iter().map(|section| section.products.len()).sum()
+            }
             _ => 0,
         }
     }
@@ -164,8 +178,8 @@ impl SayDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let many = self.many();
-        let chosen = match self.written.products() {
+        let many = self.many(at);
+        let chosen = match self.written.products(at) {
             Some(products) => products.clone(),
             None => self.product().cloned().into_iter().collect(),
         };
@@ -191,7 +205,7 @@ impl SayDialog {
     }
 
     fn take_products(&mut self, at: &str, chosen: &[Product], cx: &mut Context<Self>) {
-        if let Some(products) = self.written.products() {
+        if let Some(products) = self.written.products(at) {
             *products = chosen.to_vec();
         } else if let Some(chosen) = chosen.first() {
             match &mut self.written.content {
@@ -230,11 +244,14 @@ impl SayDialog {
                 self.footer(window, cx).into_any_element(),
             ],
             Show::SeveralProducts => {
-                let footer = self.footer(window, cx).into_any_element();
-                vec![message.into_any_element(), footer]
+                let header = self.cell("Header", "header", counted(LONGEST_HEADER), window, cx);
+                let mut all = vec![header.into_any_element(), message.into_any_element()];
+                all.extend(self.product_sections(window, cx));
+                all.push(self.footer(window, cx).into_any_element());
+                all
             }
             Show::ProductCards => {
-                let rows = self.product_rows(PRODUCTS, "Choose products", cx);
+                let rows = self.product_rows(PRODUCTS, "Choose products", false, cx);
                 let products = FormCell::new("Products")
                     .close()
                     .mistakes(self.mistakes.at(PRODUCTS))
@@ -283,17 +300,24 @@ impl SayDialog {
     }
 
     /// The products chosen for the field `at`, and the button that chooses them.
-    fn product_rows(&mut self, at: &str, words: &'static str, cx: &mut Context<Self>) -> Div {
-        let products = self.written.products().cloned().unwrap_or_default();
+    fn product_rows(
+        &mut self,
+        at: &str,
+        words: &'static str,
+        full: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let products = self.written.products(at).cloned().unwrap_or_default();
         let rows = products.iter().enumerate();
         let rows: Vec<Div> = rows
             .map(|(place, product)| self.product_row(format!("{at}.{place}"), product, cx))
             .collect();
         let name = at.to_string();
-        let more = self.more_button(at, words, false, cx);
-        let more = more.on_click(cx.listener(move |this, click, window, cx| {
-            this.choose_products(&name, CONTROL_HEIGHT, click, window, cx);
-        }));
+        let more = self.more_button(at, words, full, cx).when(!full, |this| {
+            this.on_click(cx.listener(move |this, click, window, cx| {
+                this.choose_products(&name, CONTROL_HEIGHT, click, window, cx);
+            }))
+        });
         let more = div().relative().child(more).children(self.picker(at));
         let more = div().flex().ml(px(-8.0)).child(more);
         div()
@@ -345,5 +369,39 @@ impl SayDialog {
                     .map(|it| div().flex_none().child(price(it))),
             )
             .child(cross)
+    }
+
+    /// The sections with products, each in its box, and under them how many products there are.
+    fn product_sections(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let sections: Vec<usize> = match &self.written.content {
+            Content::Products { sections, .. } => {
+                let sections = sections.iter();
+                sections.map(|section| section.products.len()).collect()
+            }
+            _ => Vec::new(),
+        };
+        let count = self.products_in_all();
+        let mut all = Vec::new();
+        for (place, products) in sections.iter().enumerate() {
+            let at = format!("sections.{place}.products");
+            let full = count >= MOST_PRODUCTS && *products == 0;
+            let rows = self.product_rows(&at, "Add products", full, cx);
+            let section = self.section_box(place, sections.len() < 2, rows, window, cx);
+            all.push(section.into_any_element());
+        }
+        let more = Button::new("add-sections", "Add section")
+            .plain()
+            .icon(icons::PLUS)
+            .disabled(sections.len() >= MOST_SECTIONS)
+            .on_click(cx.listener(|this, _, _, cx| this.add("sections", cx)));
+        let end = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .text_color(cx.theme().colors.soft)
+            .child(more)
+            .child(format!("{count} of {MOST_PRODUCTS} products"));
+        all.push(end.into_any_element());
+        all
     }
 }

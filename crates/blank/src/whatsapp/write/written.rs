@@ -205,6 +205,10 @@ impl Written {
                     (sections.len() - 1, ".title")
                 }
             },
+            Content::Products { sections, .. } => {
+                sections.push(ProductSection::default());
+                (sections.len() - 1, ".title")
+            }
             Content::Cards { cards, .. } => {
                 let answers = cards.first().map_or(0, |card| card.answers.len());
                 cards.push(Card {
@@ -246,14 +250,30 @@ impl Written {
             Content::ProductCards { products, .. } if place < products.len() => {
                 products.remove(place);
             }
+            Content::Products { sections, .. } if place < sections.len() => {
+                let products = &mut sections[place].products;
+                match next(&mut path.skip(1)) {
+                    Some(product) if product < products.len() => {
+                        products.remove(product);
+                    }
+                    Some(_) => {}
+                    None => {
+                        sections.remove(place);
+                    }
+                }
+            }
             _ => {}
         }
     }
 
-    /// The products of a message with several of them.
-    pub fn products(&mut self) -> Option<&mut Vec<Product>> {
+    /// The products of a message with several of them: all, or those of one section.
+    pub fn products(&mut self, at: &str) -> Option<&mut Vec<Product>> {
         match &mut self.content {
             Content::ProductCards { products, .. } => Some(products),
+            Content::Products { sections, .. } => {
+                let section = next(&mut at.split('.').skip(1))?;
+                Some(&mut sections.get_mut(section)?.products)
+            }
             _ => None,
         }
     }
