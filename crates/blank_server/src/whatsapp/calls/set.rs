@@ -172,9 +172,10 @@ async fn heard(work: &Work, path: &str) -> Result<Heard, Refusal> {
         ..FileRef::default()
     };
     let found = files::given(work, &file).await;
-    let Some(found) = found.filter(|found| found.file.size <= files::MOST_READ) else {
+    let found = found.ok_or_else(|| files::not_there(work, at, &file))?;
+    if found.file.size > files::MOST_READ {
         return Err(files::wont_work(at, &file.name));
-    };
+    }
     let place = found.at;
     let sound = tokio::task::spawn_blocking(move || voice::of(std::fs::read(place).ok()?));
     let sound = sound.await.ok().flatten();

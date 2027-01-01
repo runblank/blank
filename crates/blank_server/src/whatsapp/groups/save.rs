@@ -124,12 +124,12 @@ fn fixed(with: &SaveGroup, row: &WhatsAppGroup) -> Vec<Refusal> {
 
 /// A photo that somebody chose, once nothing is wrong with it.
 async fn a_photo(work: &Work, path: &str) -> Result<Found, Refusal> {
-    let missing = || Refusal::at("photo", format!("There is no file {path}."));
     let file = FileRef {
         path: Some(path.to_string()),
         ..FileRef::default()
     };
-    let mut found = files::given(work, &file).await.ok_or_else(missing)?;
+    let found = files::given(work, &file).await;
+    let mut found = found.ok_or_else(|| files::not_there(work, "photo", &file))?;
     let at = found.at.clone();
     let small = found.file.size <= files::MOST_READ;
     // Its size is looked up apart, because that takes a while.

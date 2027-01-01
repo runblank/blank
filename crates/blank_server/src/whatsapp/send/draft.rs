@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use blank_db::{WhatsAppBy, WhatsAppFlow};
 use blank_whatsapp::{
-    Content, FileRef, Header, Location, Refusal,
+    Content, Header, Location, Refusal,
     refusals::business::flow_stopped,
     rules::{
         files::Attached,
@@ -152,7 +152,7 @@ async fn find_files(
     let places = places(content);
     for (file, (at, goes)) in content.files_mut().into_iter().zip(places) {
         let Some(found) = files::given(work, file).await else {
-            wrong.push(no_file(work, &at, file));
+            wrong.push(files::not_there(work, &at, file));
             continue;
         };
         // What the rules for messages leave out.
@@ -163,14 +163,6 @@ async fn find_files(
         all.push((found, goes));
     }
     all
-}
-
-fn no_file(work: &Work, at: &str, file: &FileRef) -> Refusal {
-    match work.by {
-        By::Hand => wont_work(at, &file.name),
-        By::Agent { .. } => Refusal::at(at, "There is no file with this name.")
-            .next("the full path of a file you may use"),
-    }
 }
 
 /// A place may come as a link from Google Maps, or as numbers, where its address stands.

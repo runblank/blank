@@ -65,6 +65,20 @@ pub(super) async fn given(work: &Work, file: &FileRef) -> Option<Found> {
     }
 }
 
+/// What [`given`] finds nothing for is refused with the same words whether it is there or not.
+pub(super) fn not_there(work: &Work, at: &str, file: &FileRef) -> Refusal {
+    match (work.by, &file.path) {
+        (By::Agent { .. }, Some(path)) => {
+            let why = format!("There is no file {path} in the folders you may use.");
+            Refusal::at(at, why).next("the full path of a file you may use: the guide on files")
+        }
+        (_, Some(path)) if file.name.is_empty() => {
+            Refusal::at(at, format!("There is no file {path}."))
+        }
+        _ => wont_work(at, &file.name),
+    }
+}
+
 /// Whether the person may open this file of messages.
 async fn opens(db: &Database, path: &str) -> bool {
     let opens = db.whatsapp_opens(path).await;

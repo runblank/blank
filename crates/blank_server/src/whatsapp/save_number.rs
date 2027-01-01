@@ -283,7 +283,7 @@ impl Photo {
             path: Some(path.to_string()),
             ..FileRef::default()
         };
-        let missing = || Refusal::at("profile.photo", format!("There is no file {path}."));
+        let missing = || files::not_there(work, "profile.photo", &file);
         let found = files::given(work, &file).await.ok_or_else(missing)?;
         let rule = FileRule::header(&Header::Image { file: None });
         if let Some(why) = rule.and_then(|rule| rule.wrong(&found.file)) {

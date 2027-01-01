@@ -11,7 +11,7 @@ use crate::{
     shared::Shared,
     whatsapp::{
         files::{self, Found, Goes},
-        functions::{Work, broke},
+        functions::{By, Work, broke},
         photo,
     },
 };
@@ -23,8 +23,12 @@ pub(super) struct Picture {
 }
 
 /// Looks for the pictures that the flow didn't have before. One that isn't there is taken out,
-/// so that the rules ask for it.
-pub(super) async fn find(work: &Work, flow: &mut Flow, before: &Flow) -> Vec<Picture> {
+/// so that the rules ask for it, and an agent hears which one it is.
+pub(super) async fn find(
+    work: &Work,
+    flow: &mut Flow,
+    before: &Flow,
+) -> Result<Vec<Picture>, Vec<Refusal>> {
     let kept: Vec<&String> = before
         .screens
         .iter()
@@ -32,7 +36,7 @@ pub(super) async fn find(work: &Work, flow: &mut Flow, before: &Flow) -> Vec<Pic
         .filter(|part| part.kind == FlowPartKind::Image)
         .map(|part| &part.ask)
         .collect();
-    let mut new = Vec::new();
+    let (mut new, mut gone) = (Vec::new(), Vec::new());
     for (at, part) in pictures(flow) {
         if part.ask.is_empty() || kept.contains(&&part.ask) {
             continue;
@@ -43,10 +47,17 @@ pub(super) async fn find(work: &Work, flow: &mut Flow, before: &Flow) -> Vec<Pic
         };
         match files::given(work, &file).await {
             Some(found) => new.push(Picture { at, found }),
-            None => part.ask.clear(),
+            None => {
+                let field = format!("screens.{}.parts.{}.ask", at.0, at.1);
+                gone.push(files::not_there(work, &field, &file));
+                part.ask.clear();
+            }
         }
     }
-    new
+    match work.by {
+        By::Agent { .. } if !gone.is_empty() => Err(gone),
+        _ => Ok(new),
+    }
 }
 
 /// Keeps them as Meta takes them, and takes out what is no picture.

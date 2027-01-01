@@ -169,17 +169,6 @@ impl FileTurn {
         lock(&self.folders).clone()
     }
 
-    /// Whether the file at this path lies in a folder this request may use. Links are
-    /// followed first, so a link in such a folder opens nothing outside.
-    pub(crate) fn reaches(&self, path: &Path) -> bool {
-        let Ok(file) = fs::canonicalize(path) else {
-            return false;
-        };
-        let holds =
-            |folder: &PathBuf| fs::canonicalize(folder).is_ok_and(|at| file.starts_with(at));
-        self.folders().iter().any(holds)
-    }
-
     /// Adds a folder this request may use, ending running editors so the next call starts
     /// them anew with it. A folder inside one already given changes nothing.
     pub(crate) fn add_root(&self, folder: PathBuf) {

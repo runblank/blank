@@ -5,7 +5,6 @@
 pub(super) mod call;
 pub(crate) mod came_in;
 mod chat_lines;
-pub(super) mod files;
 mod one_chat;
 mod open;
 pub(crate) mod today;

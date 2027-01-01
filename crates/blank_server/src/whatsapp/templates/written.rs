@@ -20,7 +20,7 @@ use super::{
 };
 use crate::whatsapp::{
     files::{self, Found, wont_work},
-    functions::{By, Work},
+    functions::Work,
 };
 
 /// A template, before it is checked.
@@ -112,13 +112,7 @@ impl Written {
                 self.files.push(SampleFile { at, goes, file });
                 continue;
             }
-            self.wrong.push(match (work.by, &file.path) {
-                (By::Agent { .. }, Some(path)) => {
-                    let why = format!("There is no file {path} in the folders you may use.");
-                    Refusal::at(at, why)
-                }
-                _ => wont_work(&at, &file.name),
-            });
+            self.wrong.push(files::not_there(work, &at, file));
             file.path = None;
         }
     }
