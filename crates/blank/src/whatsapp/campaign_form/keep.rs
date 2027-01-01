@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use blank_whatsapp::{Refusal, SaveCampaign};
-use gpui::{App, Context, Task};
+use gpui::{App, AsyncApp, Context, Entity, Task};
 
 use super::CampaignForm;
-use crate::whatsapp::write::send::run;
+use crate::{store::Store, whatsapp::write::send::run};
 
 /// How long after the last change a draft is kept.
 const PAUSE: Duration = Duration::from_millis(700);
@@ -15,6 +15,32 @@ const TRY_AGAIN: Duration = Duration::from_secs(5);
 
 /// What a campaign is called that nobody gave a name.
 pub const NO_NAME: &str = "No name";
+/// How many numbers are tried behind a name that others have.
+const MOST_NUMBERS: u32 = 50;
+
+/// Saves a campaign when nobody can be asked for another name: while others have the name it
+/// gets a number, such as `No name 2`. Gives what stood in the way.
+pub async fn save_numbered(
+    store: &Entity<Store>,
+    save: &mut SaveCampaign,
+    cx: &mut AsyncApp,
+) -> Vec<Refusal> {
+    let name = save.name.clone();
+    let mut number = 1;
+    loop {
+        let refused = cx.update(|cx| run::<SaveCampaign>(store, save, cx)).await;
+        if number == MOST_NUMBERS || !refused.iter().any(is_about_name) {
+            return refused;
+        }
+        number += 1;
+        save.name = format!("{name} {number}");
+    }
+}
+
+/// Whether the name of the campaign is what stands in the way.
+pub fn is_about_name(refusal: &Refusal) -> bool {
+    refusal.at.as_deref() == Some("name")
+}
 
 /// The campaign as the workspace has it.
 #[derive(Default)]
@@ -62,7 +88,7 @@ impl Draft {
         let refused = self.refused.iter();
         let refused = refused.filter(|(written, _)| written.name == name.trim());
         let refused = refused.flat_map(|(_, why)| why);
-        let of_name = refused.filter(|why| why.at.as_deref() == Some("name"));
+        let of_name = refused.filter(|why| is_about_name(why));
         of_name.cloned().collect()
     }
 
@@ -143,7 +169,7 @@ impl CampaignForm {
     }
 
     /// Nobody looks at the form any more: what was changed last is kept too, also without a
-    /// name.
+    /// name or with one that others have.
     pub(super) fn left(&mut self, cx: &mut App) {
         if self.scheduled || self.done || self.written == self.begun {
             return;
@@ -152,7 +178,11 @@ impl CampaignForm {
         if written.name.is_empty() {
             written.name = NO_NAME.to_string();
         }
-        let Some(store) = self.frame.store().filter(|_| self.draft.is_due(&written)) else {
+        let Some(store) = self
+            .frame
+            .store()
+            .filter(|_| self.draft.kept.as_ref() != Some(&written))
+        else {
             return;
         };
         let store = store.clone();
@@ -165,8 +195,7 @@ impl CampaignForm {
             {
                 written.was = Some(name);
             }
-            cx.update(|cx| run::<SaveCampaign>(&store, &written, cx))
-                .await;
+            save_numbered(&store, &mut written, cx).await;
         })
         .detach();
     }

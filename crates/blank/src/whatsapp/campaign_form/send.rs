@@ -6,7 +6,10 @@ use blank_ui::Button;
 use blank_whatsapp::{CampaignAction, ChangeCampaign, Refusal, SaveCampaign, StartCampaign};
 use gpui::{AnyElement, App, AsyncApp, Context, Entity, prelude::*};
 
-use super::{CampaignForm, keep::NO_NAME};
+use super::{
+    CampaignForm,
+    keep::{NO_NAME, is_about_name, save_numbered},
+};
 use crate::{
     cloud_file::now_secs,
     store::Store,
@@ -24,6 +27,16 @@ struct Finish {
     start: Option<Option<String>>,
 }
 
+/// What came of it.
+#[derive(Default)]
+struct Finished {
+    /// It is a draft now.
+    moved: bool,
+    /// The campaign as it was saved.
+    saved: Option<SaveCampaign>,
+    refused: Vec<Refusal>,
+}
+
 impl Finish {
     /// Where the campaign is found afterwards.
     fn goes_to(&self) -> Place {
@@ -34,39 +47,43 @@ impl Finish {
         }
     }
 
-    /// Does it. Gives what stood in the way, and whether the campaign was saved all the same.
-    async fn run(self, store: &Entity<Store>, cx: &mut AsyncApp) -> (bool, Vec<Refusal>) {
+    /// Does it, as far as nothing stands in the way.
+    async fn run(self, store: &Entity<Store>, cx: &mut AsyncApp) -> Finished {
+        let mut came = Finished::default();
         if let Some(campaign) = self.was.clone().filter(|_| self.scheduled) {
             let change = ChangeCampaign {
                 campaign,
                 action: CampaignAction::MoveToDrafts,
             };
-            let refused = cx.update(|cx| run::<ChangeCampaign>(store, &change, cx));
-            let refused = refused.await;
-            if !refused.is_empty() {
-                return (false, refused);
+            let moving = cx.update(|cx| run::<ChangeCampaign>(store, &change, cx));
+            came.refused = moving.await;
+            came.moved = came.refused.is_empty();
+            if !came.moved {
+                return came;
             }
         }
-        let save = SaveCampaign {
+        let mut save = SaveCampaign {
             was: self.was,
             ..self.written
         };
-        let refused = cx.update(|cx| run::<SaveCampaign>(store, &save, cx)).await;
-        if !refused.is_empty() {
-            return (false, refused);
+        came.refused = if save.name.is_empty() {
+            save.name = NO_NAME.to_string();
+            save_numbered(store, &mut save, cx).await
+        } else {
+            cx.update(|cx| run::<SaveCampaign>(store, &save, cx)).await
+        };
+        if !came.refused.is_empty() {
+            return came;
         }
-        let Some(at) = self.start else {
-            return (true, Vec::new());
-        };
-        let start = StartCampaign {
-            campaign: save.name,
-            at,
-        };
-        (
-            true,
-            cx.update(|cx| run::<StartCampaign>(store, &start, cx))
-                .await,
-        )
+        save.was = None;
+        if let Some(at) = self.start {
+            let campaign = save.name.clone();
+            let start = StartCampaign { campaign, at };
+            let starting = cx.update(|cx| run::<StartCampaign>(store, &start, cx));
+            came.refused = starting.await;
+        }
+        came.saved = Some(save);
+        came
     }
 }
 
@@ -115,10 +132,7 @@ impl CampaignForm {
         };
         let store = store.clone();
         self.refused.clear();
-        let mut written = self.written.save(None);
-        if written.name.is_empty() {
-            written.name = NO_NAME.to_string();
-        }
+        let written = self.written.save(None);
         let scheduled = self.scheduled;
         let start = send.then(|| self.goes_out.written());
         let keeping = self.draft.hold();
@@ -136,10 +150,10 @@ impl CampaignForm {
                 start,
             };
             let goes_to = finish.goes_to();
-            let (saved, refused) = finish.run(&store, cx).await;
+            let came = finish.run(&store, cx).await;
             this.update(cx, |this, cx| {
                 this.finishing = None;
-                this.finished(written, saved, refused, cx);
+                this.finished(written, came, cx);
                 if this.done {
                     this.frame.open(goes_to, cx);
                 }
@@ -149,23 +163,21 @@ impl CampaignForm {
         cx.notify();
     }
 
-    fn finished(
-        &mut self,
-        written: SaveCampaign,
-        saved: bool,
-        refused: Vec<Refusal>,
-        cx: &mut Context<Self>,
-    ) {
-        if saved {
-            self.scheduled = false;
-            self.draft.is_kept(written);
-        } else {
-            self.draft.is_refused(written, refused.clone());
+    fn finished(&mut self, written: SaveCampaign, came: Finished, cx: &mut Context<Self>) {
+        let Finished {
+            moved,
+            saved,
+            refused,
+        } = came;
+        self.scheduled = self.scheduled && !moved;
+        match saved {
+            Some(saved) => self.draft.is_kept(saved),
+            None => self.draft.is_refused(written, refused.clone()),
         }
         self.done = refused.is_empty();
         // What is wrong with the name stands under it.
-        let of_name = |refused: &Refusal| refused.at.as_deref() == Some("name");
-        self.refused = refused.into_iter().filter(|it| !of_name(it)).collect();
+        let others = refused.into_iter().filter(|why| !is_about_name(why));
+        self.refused = others.collect();
         cx.notify();
     }
 }
