@@ -2,14 +2,16 @@
 
 use blank_protocol::{
     call,
-    whatsapp::{Group, GroupOf, LinkPerson, Part, WhatsAppNews},
+    whatsapp::{DoneOr, Group, GroupOf, LinkPerson, Part, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
 use blank_ui::Button;
-use blank_whatsapp::{Content, FileRef, group_link_text, rules::groups::MOST_PEOPLE};
+use blank_whatsapp::{
+    Content, FileRef, Money, SendGroupLink as Send, group_link_text, rules::groups::MOST_PEOPLE,
+};
 use gpui::{
     App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement, Render,
-    Subscription, Task, Window, div, prelude::*, px,
+    SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -20,7 +22,12 @@ use crate::whatsapp::{
     Frame, PlaceView,
     chats::Files,
     links::one::read_shown_name,
-    parts::{Dialog, amount::count, ask},
+    parts::{
+        Dialog,
+        amount::{charged, count},
+        ask,
+    },
+    write::send::run,
 };
 
 /// How wide the picture of the group is on the phone.
@@ -37,6 +44,12 @@ pub struct SendGroupLink {
     business: String,
     /// It needs a window, so it is made when it is first drawn.
     people: Option<(Entity<LinkPeople>, Subscription)>,
+    /// What it costs to send the link to those who are picked, once it is known.
+    price: Option<Money>,
+    pricing: Option<Task<()>>,
+    sending: Option<Task<()>>,
+    /// Why it didn't go out the last time.
+    refused: Option<SharedString>,
     /// Where the photo of the group comes from.
     files: Entity<Files>,
     reading: Option<Task<()>>,
@@ -55,6 +68,10 @@ impl SendGroupLink {
             group: None,
             business: String::new(),
             people: None,
+            price: None,
+            pricing: None,
+            sending: None,
+            refused: None,
             files,
             reading: None,
             reading_name: None,
@@ -99,13 +116,70 @@ impl SendGroupLink {
         people.map_or(&[], |(people, _)| people.read(cx).picked())
     }
 
-    /// How many are picked, or how many could still join.
+    /// What sends the link to everybody who is picked.
+    fn filled(&self, cx: &App) -> Send {
+        let picked = self.picked(cx).iter();
+        Send {
+            group: self.id.clone(),
+            to: picked.map(|person| person.phone.clone()).collect(),
+            new_link: false,
+        }
+    }
+
+    /// Asks what the link costs, which is nothing for those who wrote lately.
+    fn ask_price(&mut self, cx: &mut Context<Self>) {
+        (self.price, self.pricing, self.refused) = (None, None, None);
+        cx.notify();
+        if self.picked(cx).iter().all(|one| one.wrote_at.is_some()) {
+            return;
+        }
+        let with = self.filled(cx);
+        let store = self.frame.store().map(|store| store.read(cx));
+        let Some(asked) = store.and_then(|store| store.whatsapp_check::<Send>(&with, cx)) else {
+            return;
+        };
+        self.pricing = Some(cx.spawn(async move |this, cx| {
+            let price = asked.await.ok().and_then(|would| cost(&would));
+            this.update(cx, |this, cx| {
+                this.price = price;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn send(&mut self, cx: &mut Context<Self>) {
+        let with = self.filled(cx);
+        let Some(store) = self.frame.store().filter(|_| self.sending.is_none()) else {
+            return;
+        };
+        let run = run::<Send>(store, &with, cx);
+        self.refused = None;
+        self.sending = Some(cx.spawn(async move |this, cx| {
+            let refused = run.await;
+            this.update(cx, |this, cx| {
+                this.sending = None;
+                match refused.into_iter().next() {
+                    Some(refused) => this.refused = Some(refused.why.into()),
+                    None => this.frame.close_dialog(cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// How many are picked and what it costs, or how many could still join.
     fn stands(&self, group: &Group, cx: &App) -> Div {
         let colors = cx.theme().colors;
         let line = div().flex_1().min_w_0();
-        let many = self.picked(cx).len();
+        if let Some(refused) = &self.refused {
+            return line.text_color(colors.bad).child(refused.clone());
+        }
+        let (picked, number) = (self.picked(cx), &group.line.number);
         let places = MOST_PEOPLE.saturating_sub(group.members.len());
-        let one = places == 1;
+        let (many, one) = (picked.len(), places == 1);
         let line = line.text_color(colors.soft);
         if many == 0 {
             let words = if one { "place" } else { "places" };
@@ -122,7 +196,17 @@ impl SendGroupLink {
                     .child(over),
             );
         }
-        line.child(many_picked)
+        let cost = match &self.price {
+            _ if picked.iter().all(|one| one.wrote_at.is_some()) => {
+                format!(" Free, because they all wrote to {number} in the last 24 hours.")
+            }
+            Some(Money { amount, currency }) => {
+                let about = if *amount == 0 { "" } else { "about " };
+                format!(" Meta charges {about}{}.", charged(*amount, currency))
+            }
+            None => String::new(),
+        };
+        line.child(format!("{many_picked}{cost}"))
     }
 
     /// The link on the phone of somebody who gets it.
@@ -155,6 +239,15 @@ impl SendGroupLink {
     }
 }
 
+/// What sending the link would cost. Missing while nobody knows Meta's price.
+fn cost(would: &DoneOr) -> Option<Money> {
+    let cost = would.would.as_ref()?.get("cost")?;
+    Some(Money {
+        amount: cost.get("amount")?.as_i64()?,
+        currency: cost.get("currency")?.as_str()?.to_string(),
+    })
+}
+
 impl PlaceView for SendGroupLink {
     fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
         let people = self.people.as_ref();
@@ -177,7 +270,7 @@ impl Render for SendGroupLink {
             let (id, frame) = (self.id.clone(), self.frame.clone());
             let people = cx.new(|cx| LinkPeople::new(id, frame, window, cx));
             window.focus(&people.focus_handle(cx), cx);
-            let heard = cx.subscribe(&people, |_, _, _: &PickedOthers, cx| cx.notify());
+            let heard = cx.subscribe(&people, |this, _, _: &PickedOthers, cx| this.ask_price(cx));
             self.people = Some((people, heard));
             self.tell_people(cx);
         }
@@ -215,6 +308,12 @@ impl Render for SendGroupLink {
                 Button::new("link-cancel", "Cancel")
                     .plain()
                     .on_click(move |_, _, cx| close.close_dialog(cx)),
+            )
+            .footer(
+                Button::new("link-send", "Send")
+                    .disabled(self.picked(cx).is_empty())
+                    .working(self.sending.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
             )
     }
 }
