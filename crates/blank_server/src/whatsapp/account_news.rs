@@ -13,7 +13,7 @@ use blank_whatsapp::{AccountNews, AccountSaid, Held, Stop, Stopped, WhyLeft, dig
 
 use super::{
     account::{self, blue_tick, without_template},
-    calls, groups, links, look,
+    calls, catalog, groups, links, look,
     meta::{Meta, MetaError},
     news, offers, profile, set_up, templates,
 };
@@ -340,6 +340,7 @@ pub(super) async fn look_again(
         links::new_chat::look(shared, &row).await;
         calls::look(shared, &row).await;
         groups::look(shared, &row).await;
+        catalog::look(shared, &row).await;
         // The profile of a number on a phone stays on the phone.
         if !row.on_phone {
             profile::look(shared.clone(), row).await;
