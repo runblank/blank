@@ -7,6 +7,7 @@ mod brush;
 mod bubble;
 mod cards;
 mod colors;
+mod flow;
 mod formatted;
 mod group;
 mod list;

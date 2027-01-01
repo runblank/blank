@@ -160,6 +160,9 @@ fn message(content: &Content, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
                 )),
             }
         }
+        Content::Flow { text, label, .. } => bubble
+            .text(&Formatted::new(text))
+            .button(brush.flow_button(label)),
         Content::CallPermission { text, .. } => {
             let before =
                 (!text.trim().is_empty()).then(|| bubble.text(&Formatted::new(text)).draw());

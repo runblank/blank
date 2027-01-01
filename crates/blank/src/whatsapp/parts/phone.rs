@@ -8,7 +8,7 @@ use gpui::{App, ElementId, ImageSource, SharedString};
 
 use super::{
     amount::money,
-    when::{When, day_begins},
+    when::{When, day_after, day_begins},
 };
 
 /// Gives the picture behind a file, when it is there.
@@ -29,6 +29,7 @@ pub fn phone(id: impl Into<ElementId>, business: impl Into<SharedString>) -> Pho
             // A day on which the clock changes is an hour shorter or longer.
             (days + 12 * 60 * 60).div_euclid(24 * 60 * 60)
         },
+        day: |days| day_after(When::now().day(), days),
     })
 }
 

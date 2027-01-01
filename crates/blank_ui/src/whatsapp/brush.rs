@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use blank_whatsapp::{FileRef, Product};
+use blank_whatsapp::{FileRef, Flow, Product};
 use gpui::{
     App, Div, Entity, ImageSource, ObjectFit, SharedString, Stateful, Svg, Window, div, img,
     prelude::*,
@@ -25,6 +25,8 @@ pub struct Words {
     /// How many days lie between today and the day of that moment. Less than 0 when it has
     /// passed.
     pub days_until: fn(i64) -> i64,
+    /// The day so many days from today, as a form shows it: `Tue, Jan 5, 2027`.
+    pub day: fn(i64) -> String,
 }
 
 /// What every part of the chat needs to draw itself.
@@ -36,6 +38,8 @@ pub(super) struct Brush {
     pub(super) pictures: Option<Pictures>,
     /// What a person sees who opens the catalog.
     pub(super) catalog: Rc<[Product]>,
+    /// The flow that opens from a button in the chat.
+    pub(super) flow: Option<Rc<Flow>>,
     pub(super) touched: Entity<Touched>,
     /// Which message of the chat is drawn, counted from the top.
     pub(super) message: usize,

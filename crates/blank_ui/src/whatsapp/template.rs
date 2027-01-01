@@ -129,6 +129,9 @@ fn plain(sent: &SentTemplate, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
     let more = sent.buttons.len() > MOST_BUTTONS;
     let shown = if more { MOST_BUTTONS - 1 } else { MOST_BUTTONS };
     let bubble = sent.buttons.iter().take(shown).fold(bubble, |bubble, one| {
+        if one.kind == ButtonKind::Flow {
+            return bubble.button(brush.flow_button(&one.text));
+        }
         // A code that fills itself in has nothing to copy.
         let fills_itself = sent.category == Category::Authentication && one.value.is_empty();
         let icon = (!fills_itself).then(|| button_icon(one.kind));

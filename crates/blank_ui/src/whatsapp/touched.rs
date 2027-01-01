@@ -15,6 +15,8 @@ pub(super) struct Touched {
     chosen: HashMap<usize, usize>,
     /// How far the cards of a message are pushed aside.
     cards: HashMap<usize, ScrollHandle>,
+    /// The screen of the flow that is open.
+    pub(super) screen: Option<usize>,
 }
 
 impl Touched {
@@ -24,6 +26,7 @@ impl Touched {
             self.said = said.to_vec();
             self.open = None;
             self.chosen.clear();
+            self.screen = None;
         }
     }
 

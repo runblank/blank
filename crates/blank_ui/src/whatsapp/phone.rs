@@ -1,16 +1,17 @@
 use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
-use blank_whatsapp::{FileRef, Product};
+use blank_whatsapp::{FileRef, Flow, Product};
 use gpui::{
-    App, BoxShadow, Div, ElementId, FontWeight, Hsla, ImageSource, IntoElement, RenderOnce,
-    SharedString, Stateful, Svg, Window, container_query, div, prelude::*, px, svg,
+    AnyElement, App, BoxShadow, Div, ElementId, FontWeight, Hsla, ImageSource, IntoElement,
+    RenderOnce, SharedString, Stateful, Svg, Window, container_query, div, prelude::*, px, svg,
 };
 
 use super::{
     Said, Words,
     brush::{Brush, Pictures},
     colors,
+    flow::flow_screen,
     touched::Touched,
     zoom::{PHONE_HEIGHT, Zoom},
 };
@@ -40,6 +41,7 @@ pub struct Phone {
     words: Option<Words>,
     pictures: Option<Pictures>,
     catalog: Rc<[Product]>,
+    flow: Option<Rc<Flow>>,
 }
 
 impl Phone {
@@ -57,6 +59,7 @@ impl Phone {
             words: None,
             pictures: None,
             catalog: Rc::new([]),
+            flow: None,
         }
     }
 
@@ -87,9 +90,22 @@ impl Phone {
         self
     }
 
+    /// The flow that opens from a button in the chat.
+    pub fn flow(mut self, flow: impl Into<Rc<Flow>>) -> Self {
+        self.flow = Some(flow.into());
+        self
+    }
+
+    /// The open screen of the flow.
+    fn open_screen(&self, brush: &Brush, cx: &App) -> Option<AnyElement> {
+        let at = brush.touched.read(cx).screen;
+        flow_screen(self.flow.as_ref()?, at?, brush)
+    }
+
     /// The phone at one size.
     fn frame(self, mut brush: Brush, shade: Hsla, cx: &mut App) -> Stateful<Div> {
         let zoom = brush.zoom;
+        let screen = self.open_screen(&brush, cx);
         let sheet = brush.touched.read(cx).opened().and_then(|(message, card)| {
             brush.message = message;
             self.said.get(message)?.sheet(card, &brush)
@@ -129,7 +145,8 @@ impl Phone {
                     .child(status_bar(zoom))
                     .child(self.head(zoom))
                     .child(self.chat(brush, cx))
-                    .children(sheet),
+                    .children(sheet)
+                    .children(screen),
             )
             .child(
                 div()
@@ -221,6 +238,7 @@ impl RenderOnce for Phone {
                 words: self.words,
                 pictures: self.pictures.clone(),
                 catalog: self.catalog.clone(),
+                flow: self.flow.clone(),
                 touched: touched.clone(),
                 message: 0,
             };
