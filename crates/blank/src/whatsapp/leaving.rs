@@ -2,16 +2,21 @@
 //! on until it is there, so that nothing stops half way. What was refused then is told in the
 //! window, and stands in the place again when somebody comes back to it.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use blank_protocol::whatsapp::{Part, WhatsAppNews};
-use gpui::{App, Entity, EntityId, Global, Subscription};
+use gpui::{App, AsyncApp, Entity, EntityId, Global, Subscription};
 
 use super::{Place, frame::AnyPlace};
 use crate::store::{Store, StoreEvent};
 
 /// How many closed places with something refused in them are kept.
 const MOST_REFUSED: usize = 20;
+
+/// How long after the draft of a closed form couldn't be kept it is tried again, and how many
+/// times while the workspace can be reached.
+const TRY_AGAIN: Duration = Duration::from_secs(5);
+const MOST_TRIES: usize = 20;
 
 /// One place that was closed.
 struct Left {
@@ -115,4 +120,25 @@ pub(super) fn forget_others(store: &Entity<Store>, cx: &mut App) {
         let all = &mut cx.global_mut::<Leaving>().0;
         all.retain(|left| left.world == world);
     }
+}
+
+/// Keeps the draft of a form that was opened in `world` and is closed now. `keep` says whether
+/// that is settled. Otherwise it is tried again once the workspace can be reached, and never in
+/// another one.
+pub(super) async fn keep_trying(
+    (store, world): (&Entity<Store>, Option<u64>),
+    cx: &mut AsyncApp,
+    mut keep: impl AsyncFnMut(&mut AsyncApp) -> bool,
+) {
+    let mut tries = 0;
+    while tries < MOST_TRIES {
+        let (now, open) =
+            store.read_with(cx, |store, _| (store.world(), store.open_link().is_some()));
+        if Some(now) != world || open && keep(cx).await {
+            return;
+        }
+        tries += usize::from(open);
+        cx.background_executor().timer(TRY_AGAIN).await;
+    }
+    tracing::warn!("the draft of a closed form was given up");
 }

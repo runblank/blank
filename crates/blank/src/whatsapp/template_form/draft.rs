@@ -17,7 +17,7 @@ use gpui::{App, Context, Entity, Task};
 use super::{TemplateForm, asking::ask, kind_words::OF_KIND, merge::merge};
 use crate::{
     store::Store,
-    whatsapp::{TemplateKey, TemplateStart},
+    whatsapp::{TemplateKey, TemplateStart, leaving::keep_trying},
 };
 
 /// How long after the last change a draft is kept.
@@ -416,7 +416,7 @@ impl TemplateForm {
         let Some(store) = self.frame.store().filter(|_| self.draft.touched && !kept) else {
             return;
         };
-        let store = store.clone();
+        let (store, world) = (store.clone(), self.frame.world());
         let was = self.draft.key.clone();
         let mut was = was.map(|was| (was.name, was.language));
         let keeping = self.draft.hold();
@@ -431,17 +431,23 @@ impl TemplateForm {
                 template.name = NO_NAME.to_string();
             }
             let name = template.name.clone();
-            for number in 2..=MOST_NUMBERS {
-                let save = SaveTemplate {
-                    was: was.clone(),
-                    ..SaveTemplate::from_form(template.clone())
-                };
-                let kept = cx.update(|cx| keep_as(store.clone(), save, cx));
-                if !matches!(kept.await, Kept::Taken) {
-                    return;
+            keep_trying((&store, world), cx, async |cx| {
+                let mut template = template.clone();
+                for number in 2..=MOST_NUMBERS {
+                    let save = SaveTemplate {
+                        was: was.clone(),
+                        ..SaveTemplate::from_form(template.clone())
+                    };
+                    match cx.update(|cx| keep_as(store.clone(), save, cx)).await {
+                        Kept::Saved(_) => return true,
+                        Kept::Failed => return false,
+                        Kept::Taken => {}
+                    }
+                    template.name = numbered(&name, number);
                 }
-                template.name = numbered(&name, number);
-            }
+                true
+            })
+            .await;
         })
         .detach();
     }

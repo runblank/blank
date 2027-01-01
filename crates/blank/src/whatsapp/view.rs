@@ -251,7 +251,7 @@ impl WhatsAppView {
         if let Some(view) = leaving::come_back(place, cx.entity_id(), cx) {
             return view;
         }
-        let frame = Frame::new(cx.weak_entity(), self.store.clone());
+        let frame = Frame::new(cx.weak_entity(), self.store.clone()).opened_now(cx);
         let view = view_of(place, frame.clone(), &mut *cx);
         frame.is_of(view.view().entity_id());
         view

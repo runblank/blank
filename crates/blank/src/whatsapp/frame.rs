@@ -192,6 +192,8 @@ pub struct Frame {
     gone: Rc<Cell<bool>>,
     /// The view of its place. `None` for a dialog that a place made, and outside of WhatsApp.
     of: Rc<Cell<Option<EntityId>>>,
+    /// The workspace its place was opened in, as [`Store::world`] counts them.
+    world: Option<u64>,
 }
 
 impl Frame {
@@ -202,7 +204,14 @@ impl Frame {
             store,
             gone,
             of,
+            world: None,
         }
+    }
+
+    /// The same frame for a place that is opened now.
+    pub(super) fn opened_now(mut self, cx: &App) -> Self {
+        self.world = self.store.as_ref().map(|store| store.read(cx).world());
+        self
     }
 
     /// Lets the frame know the view of its place, once that is made.
@@ -229,6 +238,12 @@ impl Frame {
     /// The workspace's store, when the window has one.
     pub fn store(&self) -> Option<&Entity<Store>> {
         self.store.as_ref()
+    }
+
+    /// The workspace its place was opened in. By the time the place is closed another one may
+    /// be open.
+    pub fn world(&self) -> Option<u64> {
+        self.world
     }
 
     /// Whether its place was closed.

@@ -21,9 +21,12 @@ use super::{
 };
 use crate::{
     store::Store,
-    whatsapp::template_form::{
-        asking::ask,
-        submit::{did_not_work, run},
+    whatsapp::{
+        leaving::keep_trying,
+        template_form::{
+            asking::ask,
+            submit::{did_not_work, run},
+        },
     },
 };
 
@@ -355,12 +358,12 @@ impl FlowForm {
     /// Nobody looks at the form any more: what was changed last is kept too, also without a
     /// name or with one that others have.
     pub(super) fn left(&mut self, cx: &mut App) {
-        let mut flow = self.to_send();
+        let flow = self.to_send();
         let kept = self.draft.is_out || flow == self.draft.kept;
         let Some(store) = self.frame.store().filter(|_| self.draft.touched && !kept) else {
             return;
         };
-        let store = store.clone();
+        let (store, world) = (store.clone(), self.frame.world());
         let mut was = self.draft.name.clone();
         let keeping = self.draft.hold();
         cx.spawn(async move |cx| {
@@ -369,14 +372,22 @@ impl FlowForm {
                 was = keeping.await.or(was);
             }
             // Without a name the workspace gives it one.
-            let name = flow.name.clone();
-            for number in 2..=MOST_NUMBERS {
-                let kept = cx.update(|cx| keep_as(store.clone(), flow.clone(), was.clone(), cx));
-                if !matches!(kept.await, Kept::Taken) {
-                    return;
+            keep_trying((&store, world), cx, async |cx| {
+                let (mut flow, name) = (flow.clone(), flow.name.clone());
+                for number in 2..=MOST_NUMBERS {
+                    let keeps =
+                        |cx: &mut App| keep_as(store.clone(), flow.clone(), was.clone(), cx);
+                    let kept = cx.update(keeps);
+                    match kept.await {
+                        Kept::Saved(_) => return true,
+                        Kept::Refused(why) => return why.iter().any(|why| why.at.is_some()),
+                        Kept::Taken => {}
+                    }
+                    flow.name = numbered(&name, number);
                 }
-                flow.name = numbered(&name, number);
-            }
+                true
+            })
+            .await;
         })
         .detach();
     }

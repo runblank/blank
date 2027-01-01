@@ -6,7 +6,10 @@ use blank_whatsapp::{Refusal, SaveCampaign};
 use gpui::{App, AsyncApp, Context, Entity, Task};
 
 use super::{CampaignForm, written::Written};
-use crate::{store::Store, whatsapp::write::send::run};
+use crate::{
+    store::Store,
+    whatsapp::{leaving::keep_trying, write::send::run},
+};
 
 /// How long after the last change a draft is kept.
 const PAUSE: Duration = Duration::from_millis(700);
@@ -206,7 +209,7 @@ impl CampaignForm {
         else {
             return;
         };
-        let store = store.clone();
+        let (store, world) = (store.clone(), self.frame.world());
         written.was = self.draft.name.clone();
         let keeping = self.draft.hold();
         cx.spawn(async move |cx| {
@@ -216,7 +219,11 @@ impl CampaignForm {
             {
                 written.was = Some(name);
             }
-            save_numbered(&store, &mut written, cx).await;
+            keep_trying((&store, world), cx, async |cx| {
+                let refused = save_numbered(&store, &mut written.clone(), cx).await;
+                refused.is_empty() || refused.iter().any(|why| why.at.is_some())
+            })
+            .await;
         })
         .detach();
     }
