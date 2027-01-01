@@ -97,6 +97,7 @@ functions! {
     blank_whatsapp::ChangePerson => super::send::change_person,
     blank_whatsapp::SaveNumber => super::save_number::save_number,
     blank_whatsapp::SaveTemplate => super::templates::save::save_template,
+    blank_whatsapp::SubmitTemplate => super::templates::submit::submit_template,
 }
 
 fn refused(why: String) -> Vec<Refusal> {
