@@ -23,7 +23,7 @@
     "fields": {
       "to": "Who gets it: the chat's id, a group's id, or a phone number with its country code for somebody who has no chat yet.",
       "text": "One friendly sentence.",
-      "order": "Order number, up to 35 letters and numbers. Use the one from the records.",
+      "order": "Order number. Use the one from the records, as it is written there.",
       "items": "What they pay for.",
       "items.name": "Up to 60 characters.",
       "items.quantity": "Quantity.",

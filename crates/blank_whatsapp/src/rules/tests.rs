@@ -341,10 +341,7 @@ fn payments() {
     assert_eq!(asked(thirds).sums("INR").unwrap().total, 10_000);
     let huge = json!({"items": [{"name": "Shelf", "quantity": 9_999_999, "price": 9e12}]});
     assert!(asked(huge).sums("INR").is_none());
-    assert_eq!(
-        check(json!({"order": "10/81"})),
-        ["order: Use only letters, numbers, dashes, dots and underscores."]
-    );
+    assert!(check(json!({"order": "INV/26-27/001"})).is_empty());
     assert_eq!(
         check(json!({"items": [{"name": "Shelf", "quantity": 1.5, "price": 100}]})),
         ["items.0: The quantity has to be a whole number, 1 or more."]

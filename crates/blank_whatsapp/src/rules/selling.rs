@@ -11,7 +11,8 @@ use crate::{
     },
 };
 
-pub const LONGEST_ORDER: usize = 35;
+/// As the owner writes it. What Meta gets for it is shorter.
+pub const LONGEST_ORDER: usize = 100;
 pub const LONGEST_ITEM: usize = 60;
 pub const LONGEST_REASON: usize = 120;
 /// Who gets the goods, and where.
@@ -133,17 +134,13 @@ fn check_delivery(place: &DeliverTo, wrong: &mut Vec<Refusal>) {
     }
 }
 
-/// What is wrong with an order number.
+/// What is wrong with an order number. It can be written in any way: Meta gets one of its own
+/// for it, with only the signs that Meta takes.
 pub fn wrong_order(order: &str) -> Option<Refusal> {
-    let fits = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '.' | '-');
     if order.trim().is_empty() {
-        Some(Refusal::empty("order", EMPTY))
-    } else if !order.chars().all(fits) {
-        let why = "Use only letters, numbers, dashes, dots and underscores.";
-        Some(Refusal::at("order", why))
-    } else {
-        too_long("order", order, LONGEST_ORDER)
+        return Some(Refusal::empty("order", EMPTY));
     }
+    too_long("order", order, LONGEST_ORDER)
 }
 
 /// An order with this number was there before.
