@@ -1,11 +1,12 @@
-//! A flow as Meta keeps it: its own JSON, with a name for every question.
+//! A flow as Meta keeps it: its own JSON, with a name for every question, and where in the form
+//! something stands that Meta finds wrong.
 
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Map, Value, json};
 
 use super::Asked;
-use crate::{AnswerKind, Flow, FlowPart, FlowPartKind, rules::flow::MOST_FILES};
+use crate::{AnswerKind, Flow, FlowPart, FlowPartKind, Refusal, rules::flow::MOST_FILES};
 
 /// The version of Meta's JSON that Blank writes.
 pub(super) const VERSION: &str = "7.3";
@@ -241,4 +242,51 @@ fn name_of(part: &FlowPart) -> String {
     format!("{}_{number:08x}", slug.trim_end_matches('_'))
         .trim_start_matches('_')
         .to_string()
+}
+
+/// What Meta finds wrong in a flow, each at the part of the form it is about, in Meta's words.
+pub fn flow_mistakes(flow: &Flow, said: &Value) -> Vec<Refusal> {
+    let all = said["validation_errors"].as_array();
+    let all = all.into_iter().flatten().filter_map(|wrong| {
+        let why = wrong["message"].as_str()?;
+        let paths = wrong["pointers"].as_array();
+        let path = paths.and_then(|all| all.first()?["path"].as_str());
+        let path = path.or(wrong["path"].as_str()).unwrap_or_default();
+        Some(match place_in(flow, path) {
+            Some(at) => Refusal::at(at, why),
+            None => Refusal::new(why),
+        })
+    });
+    all.collect()
+}
+
+/// Where in the form stands what Meta calls `screens[0].layout.children[1].label`.
+fn place_in(flow: &Flow, path: &str) -> Option<String> {
+    let number = |part: &str| -> Option<usize> {
+        let (_, after) = path.split_once(part)?;
+        after.split(']').next()?.parse().ok()
+    };
+    let screen = number("screens[")?;
+    let parts = &flow.screens.get(screen)?.parts;
+    let at = format!("screens.{screen}");
+    let Some(part) = number("children[") else {
+        let field = if path.ends_with("title") {
+            "title"
+        } else {
+            "parts"
+        };
+        return Some(format!("{at}.{field}"));
+    };
+    // The button comes after all others.
+    if part >= parts.len() {
+        return Some(format!("{at}.button"));
+    }
+    let field = if path.contains("data-source") {
+        "options"
+    } else if path.ends_with("helper-text") {
+        "helper"
+    } else {
+        "ask"
+    };
+    Some(format!("{at}.parts.{part}.{field}"))
 }

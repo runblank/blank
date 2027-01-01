@@ -44,7 +44,7 @@ pub use filled::Found;
 pub use flow::{
     AnswerKind, Answered, Flow, FlowAnswer, FlowAnswers, FlowPart, FlowPartKind, FlowScreen,
 };
-pub use flows::{Asked, NO_NAME, in_words};
+pub use flows::{Asked, NO_NAME, flow_mistakes, in_words};
 pub use function::{Function, Reach, Right};
 pub use functions::*;
 pub use kinds::{

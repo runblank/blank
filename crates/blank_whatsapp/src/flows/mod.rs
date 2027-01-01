@@ -2,9 +2,12 @@
 //! again, and what people fill in.
 
 mod answers;
+#[cfg(test)]
+mod tests;
 mod to_meta;
 
 pub use answers::{Asked, in_words};
+pub use to_meta::flow_mistakes;
 
 use crate::{Flow, FlowPart, FlowPartKind, rules::flow};
 
