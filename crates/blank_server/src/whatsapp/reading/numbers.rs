@@ -4,13 +4,14 @@ use blank_db::{Database, WhatsAppBy, WhatsAppChat, WhatsAppChats, WhatsAppFind, 
 use blank_protocol::{
     Failure,
     whatsapp::{
-        BlockedOf, BlockedPerson, BlueTick, BlueTickAnswer, CallSettings, KeptIn, Listed, Number,
-        NumberFound, NumberState, Profile, Usernames,
+        Account, AccountNumber, BlockedOf, BlockedPerson, BlueTick, BlueTickAnswer, CallSettings,
+        KeptIn, Listed, Number, NumberFound, NumberState, Offers, Paying, Profile, Usernames,
     },
 };
+use blank_whatsapp::Money;
 use serde::de::DeserializeOwned;
 
-use super::{failed, filled, find, listed};
+use super::{failed, filled, find, listed, quality, whole};
 
 /// One connected number as most screens show it.
 pub(super) fn number(number: WhatsAppNumber) -> Number {
@@ -116,4 +117,54 @@ pub(in crate::whatsapp) async fn blocked(
         person: chat.person,
         phone: chat.phone,
     }))
+}
+
+/// How the account at Meta stands, once a number is connected.
+pub(in crate::whatsapp) async fn account(db: &Database) -> Result<Option<Account>, Failure> {
+    let by = WhatsAppBy::Person;
+    let Some(account) = db.whatsapp_account(by).await.map_err(failed)? else {
+        return Ok(None);
+    };
+    let numbers = db.whatsapp_numbers(by).await.map_err(failed)?;
+    // Meta counts the people of a day over all numbers, so each number says the same.
+    let most = numbers.iter().find_map(|number| number.people_a_day);
+    let left = numbers.iter().find_map(|number| number.people_left_today);
+    let today = most.zip(left).map_or(0, |(most, left)| whole(most - left));
+    let added = account.money_left.zip(account.currency);
+    Ok(Some(Account {
+        business: account.business,
+        verified_at: account.verified_at,
+        people_a_day: most.and_then(|most| most.try_into().ok()),
+        people_today: today.try_into().unwrap_or(u32::MAX),
+        paying: match (account.pays_by.as_deref(), added) {
+            (Some("card"), _) => Paying::Card { ends_in: None },
+            (Some("money added"), Some((amount, currency))) => Paying::Added {
+                left: Money { amount, currency },
+            },
+            _ => Paying::Unknown,
+        },
+        numbers: numbers
+            .into_iter()
+            .map(|found| AccountNumber {
+                quality: found.quality.as_deref().and_then(quality),
+                shown_name: found.shown_name.clone(),
+                number: number(found),
+            })
+            .collect(),
+    }))
+}
+
+/// How the business stands with Meta's service for offers.
+pub(in crate::whatsapp) async fn offers(db: &Database) -> Result<Offers, Failure> {
+    let account = db.whatsapp_account(WhatsAppBy::Person);
+    let account = account.await.map_err(failed)?.unwrap_or_default();
+    let offers = &account.offers;
+    Ok(Offers {
+        terms_accepted_at: account.offer_terms_at,
+        changes: field(offers, "changes").unwrap_or_default(),
+        shares_taps: field(offers, "shares_taps").unwrap_or_default(),
+        website: field(offers, "website"),
+        agreement: field(offers, "agreement").unwrap_or_default(),
+        meta_chooses: field(offers, "meta_chooses").unwrap_or_default(),
+    })
 }

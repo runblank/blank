@@ -144,6 +144,12 @@ pub(crate) async fn answer(
         call::WhatsAppBlocked::NAME => {
             reply::<call::WhatsAppBlocked, _>(params, |asked| numbers::blocked(db, asked)).await
         }
+        call::WhatsAppAccount::NAME => {
+            reply::<call::WhatsAppAccount, _>(params, |_| numbers::account(db)).await
+        }
+        call::WhatsAppOffers::NAME => {
+            reply::<call::WhatsAppOffers, _>(params, |_| numbers::offers(db)).await
+        }
         _ => Err(Failure::new(
             code::UNKNOWN_METHOD,
             format!("There is no call named {method}."),
