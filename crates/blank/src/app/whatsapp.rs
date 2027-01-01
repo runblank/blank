@@ -1,17 +1,21 @@
-//! WhatsApp in the window, as a view of its own.
+//! WhatsApp in the window: as a view of its own, in its part of Settings, and its dialog
+//! over everything.
 
 use blank_ui::motion::{Leave, OPEN, Side};
-use gpui::{AnyElement, Context, Entity, Subscription, div, prelude::*};
+use gpui::{AnyElement, App, Context, Entity, Subscription, div, prelude::*};
 
 use super::BlankWindow;
+use crate::settings::SettingsPart;
 use crate::store::Store;
-use crate::whatsapp::{WhatsAppEvent, WhatsAppView};
+use crate::whatsapp::{Place, SettingsPane, ShownIn, WhatsAppEvent, WhatsAppView};
 
 /// WhatsApp as one window has it. It keeps its tabs and pages while it is closed.
 pub(super) struct WindowWhatsApp {
     pub(super) view: Entity<WhatsAppView>,
     /// Its view, while open or fading away.
     layer: Leave<()>,
+    /// Whether Settings opened over it and leads back to it.
+    under_settings: bool,
     _events: [Subscription; 2],
 }
 
@@ -26,6 +30,7 @@ impl WindowWhatsApp {
         Self {
             view,
             layer: Self::layer(),
+            under_settings: false,
             _events: [events, changes],
         }
     }
@@ -43,9 +48,19 @@ impl WindowWhatsApp {
         Leave::new().appearing(Side::Below, 8.0, OPEN)
     }
 
+    /// Takes the view away at once, for Settings to show in its place.
+    fn hide(&mut self) {
+        self.layer = Self::layer();
+    }
+
     /// Whether WhatsApp shows as a view of its own.
     pub(super) fn is_open(&self) -> bool {
         self.layer.is_open()
+    }
+
+    /// The part of Settings that shows WhatsApp's pages.
+    pub(super) fn settings_pane(&self, cx: &mut Context<BlankWindow>) -> Entity<SettingsPane> {
+        cx.new(|cx| SettingsPane::new(self.view.clone(), cx))
     }
 
     /// WhatsApp's view over the workspace.
@@ -75,15 +90,41 @@ impl BlankWindow {
         self.whatsapp.view.update(cx, |view, cx| view.show(cx));
     }
 
-    /// Shows WhatsApp over the workspace when it opened a place.
+    /// Opens one place of WhatsApp, wherever it shows.
+    pub fn open_in_whatsapp(&mut self, place: Place, cx: &mut Context<Self>) {
+        self.whatsapp
+            .view
+            .update(cx, |view, cx| view.open(place, cx));
+    }
+
+    /// Shows the place WhatsApp has open where it belongs: in its view or in Settings.
     fn follow_whatsapp(&mut self, cx: &mut Context<Self>) {
         if self.preview || self.moving.is_some() || self.sign_in_screen(cx).is_some() {
             return;
         }
-        if !self.whatsapp.is_open() {
-            self.close_covers(cx);
-            self.make_room(cx);
-            self.whatsapp.layer.show(());
+        match self.whatsapp.view.read(cx).shown_in() {
+            ShownIn::Window => {
+                let from_settings = self.settings.is_open();
+                if !self.whatsapp.is_open() {
+                    self.close_covers(cx);
+                    self.make_room(cx);
+                    if from_settings {
+                        self.whatsapp.layer.skip_next_appear();
+                    }
+                    self.whatsapp.layer.show(());
+                }
+                self.whatsapp.under_settings = false;
+            }
+            ShownIn::Settings => {
+                if let Some(open) = self.settings.get() {
+                    open.view
+                        .update(cx, |view, cx| view.open_on(SettingsPart::WhatsApp, cx));
+                    self.whatsapp.hide();
+                } else {
+                    self.open_settings_on(Some(SettingsPart::WhatsApp), cx);
+                }
+            }
+            ShownIn::OverSettings => self.whatsapp.layer.show(()),
         }
         cx.notify();
     }
@@ -103,12 +144,70 @@ impl BlankWindow {
         if self.whatsapp.is_open() {
             self.whatsapp.layer.close(cx);
         }
+        self.whatsapp.under_settings = false;
+        self.whatsapp
+            .view
+            .update(cx, |view, cx| view.leave_settings(cx));
+    }
+
+    /// Puts WhatsApp under Settings, where Settings leads back to.
+    pub(super) fn put_whatsapp_under_settings(&mut self) {
+        if self.whatsapp.is_open() {
+            self.whatsapp.hide();
+            self.whatsapp.under_settings = true;
+        }
+    }
+
+    /// Whether Settings leads back to WhatsApp.
+    pub(super) fn whatsapp_is_under_settings(&self) -> bool {
+        self.whatsapp.under_settings
+    }
+
+    /// Shows WhatsApp again when Settings that lay over it closes.
+    pub(super) fn whatsapp_after_settings(&mut self, cx: &mut Context<Self>) {
+        let back = std::mem::take(&mut self.whatsapp.under_settings);
+        self.whatsapp
+            .view
+            .update(cx, |view, cx| view.leave_settings(cx));
+        if back {
+            self.whatsapp.layer.skip_next_appear();
+            self.whatsapp.layer.show(());
+            cx.notify();
+        }
+    }
+
+    /// Whether the WhatsApp part of Settings shows.
+    pub(super) fn whatsapp_in_settings(&self, cx: &App) -> bool {
+        !self.whatsapp.is_open()
+            && self
+                .settings
+                .get()
+                .is_some_and(|open| open.view.read(cx).shows(SettingsPart::WhatsApp))
+    }
+
+    /// Whether what is open takes the keys that would go to the bar.
+    pub(super) fn bar_is_covered(&self, cx: &App) -> bool {
+        let settings =
+            self.settings.is_open() && !self.whatsapp.is_open() && !self.whatsapp_in_settings(cx);
+        settings || self.mail.is_open()
+    }
+
+    /// Whether the top bar marks WhatsApp, and whether it marks Settings.
+    pub(super) fn marks_at_the_end(&self, cx: &App) -> (bool, bool) {
+        if self.whatsapp.is_open() {
+            let settings = self.whatsapp.view.read(cx).marks_settings();
+            (!settings, settings)
+        } else {
+            (false, self.settings.is_open())
+        }
     }
 
     /// Escape inside WhatsApp: closes the topmost thing there. Returns whether there was one.
     pub(super) fn dismiss_in_whatsapp(&mut self, cx: &mut Context<Self>) -> bool {
         let view = self.whatsapp.view.clone();
-        let here = self.whatsapp.is_open() || view.read(cx).dialog().is_some();
+        let here = self.whatsapp.is_open()
+            || self.whatsapp_in_settings(cx)
+            || view.read(cx).dialog().is_some();
         here && !self.upgrade.is_open() && view.update(cx, |view, cx| view.dismiss(cx))
     }
 }

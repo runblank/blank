@@ -23,6 +23,7 @@ use crate::restore::DataState;
 use crate::store::Store;
 use crate::update::{UpdatePhase, UpdateStatus};
 use crate::voice_language::{self, LanguageStanding};
+use crate::whatsapp::SettingsPane;
 
 /// The width of the Settings side list, and the narrowest it may shrink to in a narrow
 /// window.
@@ -191,6 +192,8 @@ pub struct CodeBox {
 pub enum SettingsEvent {
     /// The back link was clicked.
     Back,
+    /// WhatsApp was chosen in the side list.
+    WhatsApp,
     /// `Check again` was clicked.
     CheckAgain,
     /// `Open the setup page` was clicked. Carries the address.
@@ -267,6 +270,8 @@ pub enum SettingsPart {
     Account,
     /// The person's mailbox.
     Email,
+    /// The numbers on WhatsApp.
+    WhatsApp,
     /// Light or dark.
     Look,
     /// The language the microphone listens in.
@@ -285,9 +290,10 @@ pub enum SettingsPart {
 
 impl SettingsPart {
     /// Every part, in the order the side list shows them.
-    const ALL: [SettingsPart; 9] = [
+    const ALL: [SettingsPart; 10] = [
         Self::Account,
         Self::Email,
+        Self::WhatsApp,
         Self::Look,
         Self::Voice,
         Self::Ai,
@@ -302,6 +308,7 @@ impl SettingsPart {
         match self {
             Self::Account => "Account",
             Self::Email => "Email",
+            Self::WhatsApp => "WhatsApp",
             Self::Look => "Look",
             Self::Voice => "Voice",
             Self::Ai => "AI",
@@ -316,7 +323,7 @@ impl SettingsPart {
     /// a part shows on both sides of it.
     fn group(self) -> u8 {
         match self {
-            Self::Account | Self::Email | Self::Look | Self::Voice => 0,
+            Self::Account | Self::Email | Self::WhatsApp | Self::Look | Self::Voice => 0,
             Self::Ai | Self::Plan | Self::People | Self::Data => 1,
             Self::About => 2,
         }
@@ -584,7 +591,7 @@ pub struct SettingsView {
     /// The part Settings was opened on, while it waits to show.
     opening: Option<SettingsPart>,
     /// The keyboard's handles on the names in the side list.
-    part_focus: [FocusHandle; 9],
+    part_focus: [FocusHandle; 10],
     /// The keyboard's handles on the controls of the parts.
     control_focus: [FocusHandle; 20],
     /// The keyboard's handles on the buttons that pick another AI.
@@ -639,6 +646,8 @@ pub struct SettingsView {
     data: Option<DataState>,
     /// The person's mailbox, when there is one.
     mail: Option<Mailbox>,
+    /// WhatsApp's own pages, when the window has them.
+    whatsapp: Option<Entity<SettingsPane>>,
     /// Whether the mailbox asks before it is disconnected.
     disconnect_asking: bool,
     /// The toasts this view shows, such as the one that says the AI changed.
@@ -743,6 +752,7 @@ impl SettingsView {
             pick_failure: None,
             data: None,
             mail: None,
+            whatsapp: None,
             disconnect_asking: false,
             toasts,
             cloud: crate::settings_cloud::CloudUi::new(cx),
@@ -816,6 +826,7 @@ impl SettingsView {
             SettingsPart::Email => {
                 matches!(&self.mail, Some(Mailbox::Connected { .. } | Mailbox::None))
             }
+            SettingsPart::WhatsApp => self.whatsapp.is_some(),
             SettingsPart::Look | SettingsPart::Voice | SettingsPart::Ai | SettingsPart::About => {
                 true
             }
@@ -869,9 +880,22 @@ impl SettingsView {
         self.sync_chosen(cx);
     }
 
+    /// Hands the view WhatsApp's own pages.
+    pub fn set_whatsapp(&mut self, pane: Entity<SettingsPane>) {
+        self.whatsapp = Some(pane);
+    }
+
+    /// Whether `part` is the one that shows.
+    pub fn shows(&self, part: SettingsPart) -> bool {
+        self.shown_part == part
+    }
+
     /// Chooses the part shown, when it has something to show.
     fn choose_part(&mut self, part: SettingsPart, cx: &mut Context<Self>) {
         if self.part_available(part) {
+            if part == SettingsPart::WhatsApp {
+                cx.emit(SettingsEvent::WhatsApp);
+            }
             self.opening = None;
             if self.shown_part != part {
                 self.shown_part = part;
@@ -2938,6 +2962,10 @@ impl SettingsView {
         match part {
             SettingsPart::Account => Some(self.account_section(window, cx)),
             SettingsPart::Email => self.mail_section(window, cx),
+            SettingsPart::WhatsApp => {
+                let pane = self.whatsapp.clone()?;
+                Some(div().flex().flex_col().child(pane))
+            }
             SettingsPart::Look => Some(div().flex().flex_col().child(self.look_row(cx))),
             SettingsPart::Voice => Some(div().flex().flex_col().child(self.voice_row(window, cx))),
             SettingsPart::Ai => Some(self.ai_section(window, cx)),
@@ -3078,13 +3106,14 @@ impl Render for SettingsView {
             )
             .child(nav);
 
-        let heading = self.part_heading(self.shown_part, cx);
-        let mut column = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .max_w(px(COLUMN_WIDTH))
-            .child(heading);
+        // WhatsApp's pages have their own names and widths.
+        let own_heading = self.shown_part == SettingsPart::WhatsApp;
+        let mut column = div().flex().flex_col().w_full();
+        if !own_heading {
+            column = column
+                .max_w(px(COLUMN_WIDTH))
+                .child(self.part_heading(self.shown_part, cx));
+        }
         if let Some(body) = self.part_body(self.shown_part, window, cx) {
             column = column.child(body);
         }

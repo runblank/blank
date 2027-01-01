@@ -2318,8 +2318,13 @@ impl BlankWindow {
         }
     }
 
-    /// Opens Settings over what the window shows. Does nothing while Settings is open.
+    /// Opens Settings over what the window shows, on WhatsApp when it shows that. Does
+    /// nothing while Settings is open.
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
+        if self.whatsapp.is_open() {
+            self.open_in_whatsapp(crate::whatsapp::Place::Numbers, cx);
+            return;
+        }
         self.open_settings_on(None, cx);
     }
 
@@ -2338,6 +2343,7 @@ impl BlankWindow {
         if self.mail.is_open() {
             self.mail.close(cx);
         }
+        self.put_whatsapp_under_settings();
         if let Some(store) = &self.store {
             store.update(cx, |store, cx| {
                 store.look_again(cx);
@@ -2345,10 +2351,16 @@ impl BlankWindow {
                 store.cloud_refresh(cx);
             });
         }
-        let back = self.back_title(cx);
+        let back = if self.whatsapp_is_under_settings() {
+            "WhatsApp".to_string()
+        } else {
+            self.back_title(cx)
+        };
         let values = self.settings_values(cx);
+        let pane = self.whatsapp.settings_pane(cx);
         let view = cx.new(|cx| SettingsView::new(back, cx));
         view.update(cx, |view, cx| {
+            view.set_whatsapp(pane);
             view.show(values, cx);
             if let Some(part) = part {
                 view.open_on(part, cx);
@@ -2376,6 +2388,7 @@ impl BlankWindow {
         }
         if self.settings.is_open() {
             self.settings.close(cx);
+            self.whatsapp_after_settings(cx);
             self.screen_still();
             self.skip_hidden_pane();
             self.refocus_window = true;
@@ -3307,6 +3320,9 @@ impl BlankWindow {
                 if let Some(store) = self.store.clone() {
                     store.update(cx, |store, cx| store.sign_out(cx));
                 }
+            }
+            SettingsEvent::WhatsApp => {
+                self.open_in_whatsapp(crate::whatsapp::Place::Numbers, cx);
             }
             SettingsEvent::ConnectMail => self.open_mail(cx),
             SettingsEvent::DisconnectMail => {
@@ -5197,11 +5213,7 @@ impl BlankWindow {
             cx.stop_propagation();
             return;
         }
-        if self.upgrade.is_open()
-            || self.moving.is_some()
-            || self.mail.is_open()
-            || self.settings.is_open()
-        {
+        if self.upgrade.is_open() || self.moving.is_some() || self.bar_is_covered(cx) {
             return;
         }
         let keystroke = &event.keystroke;
@@ -5242,8 +5254,7 @@ impl BlankWindow {
         if self.sign_in_screen(cx).is_some()
             || self.bar.read(cx).has_keyboard(window, cx)
             || Self::text_field_has_keys(window)
-            || self.mail.is_open()
-            || self.settings.is_open()
+            || self.bar_is_covered(cx)
         {
             return;
         }
@@ -6038,7 +6049,7 @@ impl Render for BlankWindow {
                 .as_ref()
                 .map(|store| store.read(cx).mail_unread())
                 .unwrap_or(0);
-            let marks_whatsapp = self.whatsapp.is_open();
+            let (marks_whatsapp, marks_settings) = self.marks_at_the_end(cx);
             let chats_waiting = self
                 .store
                 .as_ref()
@@ -6053,7 +6064,7 @@ impl Render for BlankWindow {
                 .record_tabs(self.top_bar_bounds.clone())
                 .email(mail_unread, self.mail.is_open())
                 .on_email_click(cx.listener(|this, _, _, cx| this.open_mail(cx)))
-                .settings(self.settings.is_open())
+                .settings(marks_settings)
                 .on_settings_click(cx.listener(|this, _, _, cx| this.open_settings(cx)));
         }
 
@@ -6220,7 +6231,7 @@ impl Render for BlankWindow {
             && ai_allowed
             && !moving_open
             && !mail_open
-            && !settings_open;
+            && (!settings_open || self.whatsapp.is_open() || self.whatsapp_in_settings(cx));
         let whatsapp_open = self.whatsapp.is_open();
         let whatsapp_view = self.whatsapp.draw();
 
