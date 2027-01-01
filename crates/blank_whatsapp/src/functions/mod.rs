@@ -3,10 +3,12 @@
 //!
 //! A field that only a form fills in says so; an agent never needs it.
 
+mod chats;
 mod links;
 
 use serde::{Deserialize, Serialize};
 
+pub use chats::*;
 pub use links::*;
 
 /// Makes a type one function of the library: what it is called, how far it reaches, which right
