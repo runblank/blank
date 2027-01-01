@@ -1893,11 +1893,11 @@ impl ListView {
         let items = write.into_iter().chain(delete).collect();
         let menu = cx.new(|cx| RowMenu::new(items, cx));
         let events = cx.subscribe(&menu, move |this, _, event: &RowMenuEvent, cx| {
-            match (event, &whom) {
-                (RowMenuEvent::Taken(0), Some((_, whom))) => {
-                    cx.emit(ListEvent::WhatsApp(whom.clone()));
-                }
-                _ => this.delete_row(row_index, cx),
+            let RowMenuEvent::Taken(which) = event;
+            match (which, &whom) {
+                (0, Some((_, whom))) => cx.emit(ListEvent::WhatsApp(whom.clone())),
+                (0, None) | (1, Some(_)) => this.delete_row(row_index, cx),
+                _ => {}
             }
         });
         self.row_menus.borrow_mut().insert(
