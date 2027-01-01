@@ -185,12 +185,7 @@ async fn find_place(place: &mut Location) -> Option<Refusal> {
         return (!real).then(|| Refusal::at("address", NOT_A_PLACE));
     }
     for text in [&mut place.address, &mut place.name] {
-        let point = match read_place(text) {
-            Some(Place::Link(link)) => maps::point(&link).await,
-            Some(Place::Point(latitude, longitude)) => Some((latitude, longitude)),
-            None => None,
-        };
-        if let Some(point) = point {
+        if let Some(point) = point_of(text).await {
             (place.latitude, place.longitude) = point;
             // It said where the place is, and is no address to show.
             text.clear();
@@ -198,6 +193,14 @@ async fn find_place(place: &mut Location) -> Option<Refusal> {
         }
     }
     Some(Refusal::at("address", NOT_A_PLACE))
+}
+
+/// Where the place is that somebody pasted.
+pub(super) async fn point_of(text: &str) -> Option<(f64, f64)> {
+    match read_place(text)? {
+        Place::Link(link) => maps::point(&link).await,
+        Place::Point(latitude, longitude) => Some((latitude, longitude)),
+    }
 }
 
 /// A flow has to be published. What wasn't said stands in the flow: its words and its button.

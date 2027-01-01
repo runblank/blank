@@ -1,10 +1,19 @@
 //! Sends one message to one person or one group.
 
 use blank_db::{WhatsAppBy, WhatsAppMessage};
-use blank_whatsapp::{Content, Refusal, SendMessage, Sent, refusals::chats::calls_on_the_phone};
+use blank_whatsapp::{
+    Content, Refusal, SendMessage, Sent, refusals::chats::calls_on_the_phone,
+    rules::place::NOT_A_PLACE,
+};
 use serde_json::json;
 
-use super::{add, draft::Draft, put, stands::Stands, whom::Whom};
+use super::{
+    add,
+    draft::{Draft, point_of},
+    put,
+    stands::Stands,
+    whom::Whom,
+};
 use crate::whatsapp::functions::{Answer, Came, Step, Work, broke, nothing_stops};
 
 /// The longest text at the top of a message, which the name of the business stands in.
@@ -75,7 +84,15 @@ async fn drafts(
     let business: String = business.chars().take(LONGEST_HEADER).collect();
     let (mut drafts, mut wrong) = (Vec::new(), Vec::new());
     for added in add::messages(with.text.clone(), with.add.clone(), &business)? {
-        match Draft::of(work, added.content.clone()).await {
+        let mut content = added.content.clone();
+        if let (Content::Location(place), Some(map)) = (&mut content, &added.map) {
+            let Some(point) = point_of(map).await else {
+                wrong.push(Refusal::at("add.location.link", NOT_A_PLACE));
+                continue;
+            };
+            (place.latitude, place.longitude) = point;
+        }
+        match Draft::of(work, content).await {
             Ok(draft) => drafts.push(draft),
             Err(more) => wrong.extend(more.into_iter().map(|wrong| added.at(wrong))),
         }

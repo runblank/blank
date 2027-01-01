@@ -11,13 +11,19 @@ use crate::whatsapp::files::wont_work;
 pub(super) struct Added {
     pub(super) content: Content,
     places: Vec<(&'static str, String)>,
+    /// The link that says where its place is.
+    pub(super) map: Option<String>,
 }
 
 impl Added {
     fn new<const N: usize>(content: Content, places: [(&'static str, &str); N]) -> Added {
         let places = places.map(|(form, agent)| (form, format!("add.{agent}")));
         let places = places.into();
-        Added { content, places }
+        Added {
+            content,
+            places,
+            map: None,
+        }
     }
 
     /// The same refusal, at the place an agent knows.
@@ -125,7 +131,9 @@ pub(super) fn messages(
             address: place.address,
             ..Location::default()
         });
-        alone.push(Added::new(content, [("address", "location.address")]));
+        let mut added = Added::new(content, [("address", "location.address")]);
+        added.map = place.link;
+        alone.push(added);
     }
     if let Some(person) = contact {
         let content = Content::Contact(Contact {
