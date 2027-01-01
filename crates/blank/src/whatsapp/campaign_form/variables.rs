@@ -24,6 +24,7 @@ use crate::{
             FormCell, When,
             moment_fields::{MomentFields, MomentPart, TIMES, in_words},
         },
+        payments::value::{OrderValue, OrderValueChanged, OrderValueField},
     },
 };
 
@@ -35,6 +36,8 @@ enum Fields {
     Time(Entity<PickList>),
     /// Products of the catalog, and the value that was put in last.
     Products(Entity<ProductsField>, String),
+    /// The account that takes the payment.
+    Account(Entity<OrderValueField>),
     /// Products that Meta picks for each person, and the parts of the catalog it can pick from.
     Picked(Entity<PickList>, Vec<String>),
 }
@@ -63,7 +66,10 @@ impl VariableFields {
                         return true;
                     }
                 }
-                Fields::Time(_) | Fields::Products(..) | Fields::Picked(..) => {}
+                Fields::Time(_)
+                | Fields::Products(..)
+                | Fields::Account(_)
+                | Fields::Picked(..) => {}
             }
         }
         false
@@ -208,6 +214,16 @@ impl CampaignForm {
                 let cell = cell(label).mistakes(wrong).child(field.clone());
                 vec![cell.into_any_element()]
             }
+            Fields::Account(field) => {
+                field.update(cx, |field, cx| {
+                    if field.value() != text {
+                        field.set(text, cx);
+                    }
+                    field.set_bad(!wrong.is_empty(), cx);
+                });
+                let cell = cell(label).mistakes(wrong).child(field.clone());
+                vec![cell.into_any_element()]
+            }
             Fields::Picked(list, known) => {
                 let mut parts = self.by_meta.parts.clone();
                 // Also while Meta doesn't say, or when somebody removed it there.
@@ -345,6 +361,15 @@ fn make_fields(
         Takes::Product => products_field(key, ProductsOf::One, window, cx),
         Takes::Products => products_field(key, ProductsOf::Cards, window, cx),
         Takes::Sections => products_field(key, ProductsOf::Sections, window, cx),
+        Takes::Account => {
+            let account = OrderValue::Account;
+            let field = cx.new(|cx| OrderValueField::new(account, "", "", window, cx));
+            let heard = cx.subscribe(&field, move |this, field, _: &OrderValueChanged, cx| {
+                let account = field.read(cx).value().to_string();
+                this.set_value(&key, ValueFrom::Text(account), cx);
+            });
+            (Fields::Account(field), Some(heard))
+        }
         _ => {
             let (most, sample) = (slot.most, slot.sample.clone());
             let field = cx.new(|cx| ValueField::new(most, sample, window, cx));
