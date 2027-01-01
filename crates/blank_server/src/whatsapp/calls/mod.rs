@@ -14,6 +14,7 @@ use blank_protocol::{
 };
 
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use super::{meta::MetaError, news, reading::failed, send};
 use crate::{
@@ -41,6 +42,8 @@ pub(super) struct Calls {
     /// Held from asking Meta to call somebody until the call is in the list, so that what Meta
     /// tells about it can wait for that.
     making: tokio::sync::Mutex<()>,
+    /// Meta told something about a call.
+    pub(super) came: Notify,
 }
 
 #[derive(Clone, Default)]

@@ -37,10 +37,11 @@ impl Database {
         })
     }
 
-    /// The events whose time has come, in the order they came in. Large ones come a few at a
-    /// time, so that they fit into memory.
+    /// The events whose time has come, in the order they came in: the ones about calls, or the
+    /// others. Large ones come a few at a time, so that they fit into memory.
     pub fn whatsapp_events_due(
         &self,
+        calls: bool,
         count: u32,
     ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppEvent>>> + Send + 'static {
         let db = self.clone();
@@ -51,11 +52,12 @@ impl Database {
                             sum(pg_column_size(body)) OVER (ORDER BY place) \
                                 - pg_column_size(body) AS before \
                        FROM blank_core.whatsapp_events \
-                      WHERE next_try_at <= now() ORDER BY place LIMIT $1) due \
+                      WHERE calls = $3 AND next_try_at <= now() ORDER BY place LIMIT $1) due \
                   WHERE before < $2 ORDER BY place",
             )
             .bind(i64::from(count))
             .bind(MOST_AT_ONCE)
+            .bind(calls)
             .fetch_all(db.core())
             .await
             .context("read the events from Meta that wait")?;
@@ -86,16 +88,19 @@ impl Database {
         })
     }
 
-    /// In how many seconds the next event is due, and nothing when none waits.
+    /// In how many seconds the next event about calls, or the next other one, is due, and
+    /// nothing when none waits.
     pub fn whatsapp_events_next(
         &self,
+        calls: bool,
     ) -> impl Future<Output = anyhow::Result<Option<u32>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
             let seconds: Option<i64> = sqlx::query_scalar(
                 "SELECT ceil(extract(epoch FROM min(next_try_at) - now()))::bigint \
-                   FROM blank_core.whatsapp_events",
+                   FROM blank_core.whatsapp_events WHERE calls = $1",
             )
+            .bind(calls)
             .fetch_one(db.core())
             .await
             .context("ask when the next event from Meta is due")?;

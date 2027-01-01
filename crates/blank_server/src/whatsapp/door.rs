@@ -169,6 +169,7 @@ impl Door {
         match db.whatsapp_event_came(event(&bytes)).await {
             Ok(_) => {
                 self.shared.whatsapp.came.notify_one();
+                self.shared.whatsapp.calls.came.notify_one();
                 StatusCode::OK
             }
             Err(error) => {

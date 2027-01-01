@@ -71,13 +71,20 @@ impl Why {
 }
 
 /// Works off what Meta sent for as long as the server runs, on any computer that has the
-/// business.
+/// business. Calls don't wait for anything else, because somebody hears it ring.
 pub(crate) async fn work(shared: Arc<Shared>) {
+    tokio::join!(work_off(&shared, false), work_off(&shared, true));
+}
+
+async fn work_off(shared: &Arc<Shared>, calls: bool) {
     let mut watch = shared.workspace_watch();
     loop {
-        let came = shared.whatsapp.came.notified();
+        let came = match calls {
+            true => shared.whatsapp.calls.came.notified(),
+            false => shared.whatsapp.came.notified(),
+        };
         let rest = match shared.database().filter(|_| !shared.is_moving()) {
-            Some(db) => match some(&shared, &db).await {
+            Some(db) => match some(shared, &db, calls).await {
                 Ok(Some(rest)) => rest,
                 Ok(None) => continue,
                 Err(error) => {
@@ -97,10 +104,14 @@ pub(crate) async fn work(shared: Arc<Shared>) {
 
 /// Works off the events that are due. Gives how long until the next one is, or nothing when
 /// there can be more at once.
-async fn some(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<Option<Duration>> {
-    let due = db.whatsapp_events_due(AT_ONCE).await?;
+async fn some(
+    shared: &Arc<Shared>,
+    db: &Database,
+    calls: bool,
+) -> anyhow::Result<Option<Duration>> {
+    let due = db.whatsapp_events_due(calls, AT_ONCE).await?;
     if due.is_empty() {
-        let next = db.whatsapp_events_next().await?;
+        let next = db.whatsapp_events_next(calls).await?;
         let next = next.map(|seconds| Duration::from_secs(u64::from(seconds.max(1))));
         return Ok(Some(next.unwrap_or(REST).min(REST)));
     }
