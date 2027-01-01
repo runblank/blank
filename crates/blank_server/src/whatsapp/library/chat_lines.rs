@@ -37,6 +37,13 @@ pub(super) struct Line {
     fresh: bool,
 }
 
+impl Line {
+    /// Whether the customer wrote it. Lines about them or their group stand on their side too.
+    fn is_written(&self) -> bool {
+        self.from_customer && !matches!(self.kind.as_str(), "system" | "group_news")
+    }
+}
+
 /// The newest messages of a chat, the newest first.
 pub(super) async fn lines(db: &Database, chat: &str) -> anyhow::Result<Vec<Line>> {
     let sql = format!(
@@ -64,13 +71,13 @@ pub(super) async fn lines(db: &Database, chat: &str) -> anyhow::Result<Vec<Line>
 pub(super) fn mark_new(lines: &mut [Line], before: Option<i64>) {
     let (mut answered, mut by_person) = (false, false);
     for line in lines {
-        if line.from_customer {
+        if line.is_written() {
             line.new = line.fresh
                 && match before {
                     Some(before) => !by_person && line.place > before,
                     None => !answered,
                 };
-        } else {
+        } else if !line.from_customer {
             answered = true;
             by_person |= !line.by_agent;
         }
@@ -82,15 +89,16 @@ mod tests {
     use super::*;
 
     /// Messages in the order they came: `c` from the customer, `o` from before the number was
-    /// connected, `a` by the AI and `p` by a person. Gives the places of the new ones.
+    /// connected, `s` a line about them, `a` by the AI and `p` by a person. Gives the places of
+    /// the new ones.
     fn new(came: &str, before: Option<i64>) -> Vec<i64> {
         let line = |(place, who): (usize, char)| Line {
             id: String::new(),
             at: String::new(),
-            from_customer: matches!(who, 'c' | 'o'),
+            from_customer: matches!(who, 'c' | 'o' | 's'),
             new: false,
             sent_by: None,
-            kind: "text".to_string(),
+            kind: if who == 's' { "system" } else { "text" }.to_string(),
             text: None,
             has_file: false,
             answers: None,
@@ -112,6 +120,8 @@ mod tests {
         assert_eq!(new("cpcc", None), [2, 3]);
         assert!(new("oocp", None).is_empty());
         assert_eq!(new("ooc", None), [2]);
+        assert_eq!(new("pscs", None), [2]);
+        assert!(new("cps", None).is_empty());
         // It was given 0, and 1 came before its answer went out.
         assert_eq!(new("cca", Some(0)), [1]);
         assert!(new("cca", Some(1)).is_empty());
