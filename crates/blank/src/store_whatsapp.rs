@@ -52,7 +52,9 @@ impl Store {
     /// Takes that something in WhatsApp changed, and tells the windows which parts to read
     /// again.
     pub(crate) fn whatsapp_changed(&mut self, news: WhatsAppNews, cx: &mut Context<Self>) {
-        if news.parts.contains(&Part::Standing) {
+        // How it stands holds the count on the tab of the templates.
+        let counted = |part: &Part| matches!(part, Part::Standing | Part::Templates);
+        if news.parts.iter().any(counted) {
             self.read_whatsapp(cx);
         }
         cx.emit(StoreEvent::WhatsApp(news));
