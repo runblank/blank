@@ -3,7 +3,7 @@
 
 use blank_protocol::whatsapp::CampaignTab;
 use blank_ui::{PickChoice, Segmented};
-use gpui::{App, Context, Div, Entity, SharedString, prelude::*};
+use gpui::{App, Context, Div, Entity, SharedString, prelude::*, px};
 
 use super::list::CampaignList;
 use crate::whatsapp::parts::{Filter, SpanChoice, amount::count, list_bar, list_count};
@@ -95,6 +95,8 @@ impl CampaignList {
             }
         });
         list_bar()
+            // Beside a panel the filters stay in one line for as long as they can.
+            .when(self.beside.is_some(), |bar| bar.pr(px(10.0)))
             .child(self.find.clone())
             .child(self.tabs.clone())
             .child(self.filters.clone())
