@@ -12,7 +12,7 @@ use blank_protocol::{
 };
 use blank_ui::{LongTextInput, LongTextInputEvent};
 use blank_whatsapp::{
-    Content, Refusal,
+    Content,
     rules::message::{LONGEST_BODY, LONGEST_TEXT, check},
     stops,
 };
@@ -58,8 +58,6 @@ pub struct WriteBox {
     pub(super) menu: Entity<PlusMenu>,
     /// Messages whose file the workspace doesn't have yet.
     pub(super) waiting: Vec<super::going_out::GoingOut>,
-    /// Why the last message didn't go out.
-    pub(super) refused: Vec<Refusal>,
     /// The microphone can't be used.
     pub(super) no_microphone: bool,
     /// The field gets the keys with the next picture of the box.
@@ -103,7 +101,6 @@ impl WriteBox {
             emoji,
             menu,
             waiting: Vec::new(),
-            refused: Vec::new(),
             no_microphone: false,
             hold: false,
             choosing: None,
@@ -135,9 +132,7 @@ impl WriteBox {
             // written belongs to it.
             let mut draft = Draft::default();
             Drafts::change(before, cx, |here| draft = mem::take(here));
-            if Drafts::of(key, cx).is_none() {
-                Drafts::change(key, cx, |here| *here = draft);
-            }
+            Drafts::give_back(key, draft, cx);
             self.show_draft(cx);
             cx.notify();
         } else {
@@ -153,7 +148,6 @@ impl WriteBox {
         }
         self.recording = None;
         self.no_microphone = false;
-        self.refused.clear();
         self.choosing = None;
         self.typing_told = None;
         self.show_draft(cx);
@@ -296,9 +290,11 @@ impl WriteBox {
         if let Some(key) = self.key() {
             let words = self.draft(cx).map_or("", |draft| &draft.words);
             if words != text {
-                self.refused.clear();
                 self.tell_typing(&text, cx);
-                Drafts::change(&key, cx, |draft| draft.words = text);
+                Drafts::change(&key, cx, |draft| {
+                    draft.words = text;
+                    draft.refused.clear();
+                });
             }
         }
         cx.notify();

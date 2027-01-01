@@ -1,7 +1,7 @@
 //! Messages on their way out of the box: what was written leaves the box at once, waits for
 //! its file, and comes back when it is refused.
 
-use std::{mem, path::PathBuf};
+use std::path::PathBuf;
 
 use blank_whatsapp::{FileRef, Refusal, SendMessage, rules::files::Attached};
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Task};
@@ -38,8 +38,7 @@ impl WriteBox {
             return;
         }
         if let Some(mut going) = self.going_out() {
-            Drafts::change(&going.key, cx, |draft| going.draft = mem::take(draft));
-            self.refused.clear();
+            going.draft = Drafts::take(&going.key, cx);
             self.hand_out(going, cx);
         }
         cx.notify();
@@ -103,9 +102,11 @@ impl WriteBox {
         cx.spawn(async move |this, cx| {
             let recorded = recorded.await;
             this.update(cx, |_, cx| {
-                Drafts::change(&key, cx, |draft| {
-                    draft.file = draft.file.take().or(recorded);
-                });
+                let draft = Draft {
+                    file: recorded,
+                    ..Draft::default()
+                };
+                Drafts::give_back(&key, draft, cx);
             })
             .ok();
         })
@@ -148,21 +149,10 @@ impl WriteBox {
         .detach();
     }
 
-    /// Puts a message that didn't go out back into the box of its chat, in front of what was
-    /// written there since.
-    fn take_back(&mut self, going: GoingOut, refused: Vec<Refusal>, cx: &mut Context<Self>) {
-        Drafts::change(&going.key, cx, |draft| {
-            let back = going.draft;
-            let parts = [back.words, mem::take(&mut draft.words)];
-            let parts = parts.into_iter().filter(|part| !part.trim().is_empty());
-            draft.words = parts.collect::<Vec<_>>().join("\n");
-            draft.answers = draft.answers.take().or(back.answers);
-            draft.file = draft.file.take().or(back.file);
-        });
-        if self.key().as_ref() == Some(&going.key) {
-            self.refused = refused;
-        }
-        cx.notify();
+    /// Puts a message that didn't go out back into the box of its chat, with what was wrong.
+    fn take_back(&mut self, mut going: GoingOut, refused: Vec<Refusal>, cx: &mut App) {
+        going.draft.refused = refused;
+        Drafts::give_back(&going.key, going.draft, cx);
     }
 
     /// Takes what came of handing a file over.
@@ -188,7 +178,7 @@ impl WriteBox {
                 }
             });
         }
-        let waiting = mem::take(&mut self.waiting);
+        let waiting = std::mem::take(&mut self.waiting);
         for mut going in waiting {
             if !is_it(&going.draft.file) {
                 self.waiting.push(going);
@@ -234,6 +224,7 @@ impl WriteBox {
         let (file, mut fits) = (attachment.file.clone(), false);
         Drafts::change(&key, cx, |draft| {
             draft.file = Some(attachment);
+            draft.refused.clear();
             fits = draft.file_refused().is_none();
         });
         self.uploads.update(cx, |uploads, cx| {
@@ -242,7 +233,6 @@ impl WriteBox {
                 uploads.start(&file, cx);
             }
         });
-        self.refused.clear();
         self.hold = true;
         cx.notify();
     }

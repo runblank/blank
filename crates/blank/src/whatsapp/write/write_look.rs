@@ -206,7 +206,9 @@ impl WriteBox {
 
     fn start_recording(&mut self, cx: &mut Context<Self>) {
         self.no_microphone = false;
-        self.refused.clear();
+        if let Some(key) = self.key().filter(|key| Drafts::of(key, cx).is_some()) {
+            Drafts::change(&key, cx, |draft| draft.refused.clear());
+        }
         let recording = cx.new(Recording::start);
         cx.observe(&recording, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&recording, |this, recording, NoSound(problem), cx| {
@@ -317,7 +319,7 @@ impl WriteBox {
         });
         let words = (recording.is_none() && takes_words)
             .then(|| div().pt(px(10.0)).px(px(12.0)).pb(px(8.0)).child(field));
-        let refused = self.refused.iter();
+        let refused = draft.refused.iter();
         let refused = refused.map(|refusal| over(Notice::new(refusal.why.clone())));
         let refused: Vec<Div> = refused.collect();
         let no_microphone = self.no_microphone.then(|| {

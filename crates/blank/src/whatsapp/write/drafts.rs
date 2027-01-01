@@ -1,7 +1,7 @@
 //! What somebody was writing in each chat. It stays when they look at another chat, and after
 //! a restart. It belongs to one person in one workspace, as chats of two can have the same id.
 
-use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, fs, mem, path::PathBuf, time::Duration};
 
 use blank_core::Json;
 use blank_whatsapp::{Content, Refusal, rules::message::check};
@@ -35,6 +35,8 @@ pub struct Draft {
     pub answers: Option<(SharedString, Quoted)>,
     /// The file that goes out with the words.
     pub file: Option<Attachment>,
+    /// Why it didn't go out, when it came back.
+    pub refused: Vec<Refusal>,
 }
 
 impl Draft {
@@ -127,12 +129,41 @@ impl Drafts {
         let before = draft.words.clone();
         change(&mut draft);
         let same = draft.words == before;
-        if !draft.is_empty() {
+        if !draft.is_empty() || !draft.refused.is_empty() {
             drafts.drafts.insert(key.clone(), draft);
         }
         if !same {
             Self::write(cx);
         }
+    }
+
+    /// Takes out what goes out now. Words that can't go out with the file stay.
+    pub fn take(key: &Key, cx: &mut App) -> Draft {
+        let mut gone = Draft::default();
+        Self::change(key, cx, |draft| {
+            gone = mem::take(draft);
+            let file = gone.file.as_ref();
+            if file.is_some_and(|file| !file.takes_words()) {
+                draft.words = mem::take(&mut gone.words);
+            }
+        });
+        gone.refused.clear();
+        gone
+    }
+
+    /// Puts something that was written there back, in front of what was written since.
+    pub fn give_back(key: &Key, back: Draft, cx: &mut App) {
+        Self::change(key, cx, |draft| {
+            let since = mem::replace(draft, back);
+            let words = [mem::take(&mut draft.words), since.words];
+            let words = words.into_iter().filter(|words| !words.trim().is_empty());
+            draft.words = words.collect::<Vec<_>>().join("\n");
+            draft.answers = draft.answers.take().or(since.answers);
+            draft.file = draft.file.take().or(since.file);
+            if draft.refused.is_empty() {
+                draft.refused = since.refused;
+            }
+        });
     }
 
     /// Forgets what was written in the workspace on this computer. Another one is in its place.
