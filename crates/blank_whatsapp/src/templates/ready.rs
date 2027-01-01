@@ -4,7 +4,10 @@ use std::{cmp::Reverse, collections::BTreeMap};
 
 use serde_json::Value;
 
-use crate::{ButtonKind, Category, Header, ReadyTemplate, Template, TemplateButton};
+use crate::{
+    ButtonKind, Category, Header, ReadyTemplate, Template, TemplateButton,
+    rules::template::HeaderKind,
+};
 
 use super::from_meta::language;
 
@@ -67,6 +70,24 @@ impl ReadyAtMeta {
                 .map(words)
                 .collect(),
         })
+    }
+
+    /// Whether a template still says what Meta wrote. Only then it needs no review. The file at
+    /// its top and what is behind its buttons are the business's own.
+    pub fn is_unchanged(&self, template: &Template) -> bool {
+        let says = |template: &Template| {
+            let header = match &template.header {
+                Header::Text { text } => text.trim().to_string(),
+                _ => String::new(),
+            };
+            let of_buttons =
+                |button: &TemplateButton| (button.kind, button.text.trim().to_string());
+            let buttons: Vec<_> = template.buttons.iter().map(of_buttons).collect();
+            let texts = [&template.body, &template.footer].map(|text| text.trim().to_string());
+            let header = (HeaderKind::of(&template.header), header);
+            (template.category, header, texts, buttons)
+        };
+        says(&self.template) == says(template)
     }
 
     /// The same for an agent.
