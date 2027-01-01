@@ -1,5 +1,6 @@
-//! Messages on their way out of the box: what was written leaves the box at once, waits for
-//! its file, and comes back when it is refused.
+//! Messages on their way out of the box. What was written leaves the box at once, and from then
+//! on it belongs to the app: it waits for its file and goes out although the box is closed
+//! meanwhile, and it comes back into the box of its chat when it is refused.
 
 use std::path::PathBuf;
 
@@ -12,7 +13,7 @@ use super::{
     plus_menu::{Add, PlusMenu},
     say::{SayDialog, Sent},
     send::{did_not_work, run},
-    upload::{UploadEvent, Uploads, choose_file, local_file},
+    upload::{choose_file, local_file},
     write_box::WriteBox,
 };
 use crate::{
@@ -21,13 +22,73 @@ use crate::{
 };
 
 /// A message that left the box.
-#[derive(Clone)]
-pub(super) struct GoingOut {
-    /// The chat it was written in, as its words are kept.
+struct GoingOut {
+    /// Where it was written.
     key: Key,
     to: String,
     from: String,
     draft: Draft,
+    store: Entity<Store>,
+}
+
+impl GoingOut {
+    /// Hands its file over first, when it has one, and then sends it.
+    fn go(self, cx: &mut App) {
+        let Some(file) = self.draft.file.clone() else {
+            return self.send(None, cx);
+        };
+        let uploads = Drafts::uploads(Some(&self.store), cx);
+        uploads.update(cx, |uploads, cx| {
+            let here = file.file.clone();
+            let then = move |arrived: Option<FileRef>, cx: &mut App| {
+                let Some(arrived) = arrived else {
+                    return self.come_back(vec![did_not_work()], cx);
+                };
+                let kind = file.kind;
+                let file = FileRef {
+                    name: file.file.name,
+                    ..arrived
+                };
+                self.send(Some(Attachment { kind, file }), cx);
+            };
+            uploads.once_here(&here, then, cx);
+        });
+    }
+
+    /// Sends it with the file that the workspace has.
+    fn send(self, file: Option<Attachment>, cx: &mut App) {
+        if self.store.read(cx).whose() != self.key.whose {
+            // Another workspace was opened meanwhile, and its chats are of others.
+            return self.come_back(vec![did_not_work()], cx);
+        }
+        let draft = Draft {
+            file,
+            ..self.draft.clone()
+        };
+        let answers = draft.answers.as_ref();
+        let message = SendMessage {
+            to: self.to.clone(),
+            from: Some(self.from.clone()),
+            reply_to: answers.map(|(id, _)| id.to_string()),
+            content: Some(Box::new(draft.content())),
+            ..SendMessage::default()
+        };
+        let sent = run::<SendMessage>(&self.store, &message, cx);
+        cx.spawn(async move |cx| {
+            let refused = sent.await;
+            cx.update(|cx| match refused.is_empty() {
+                true => let_go(&self.store, self.draft.file.as_ref(), cx),
+                false => self.come_back(refused, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Goes back into the box of its chat, which shows what was wrong.
+    fn come_back(mut self, refused: Vec<Refusal>, cx: &mut App) {
+        self.draft.refused = refused;
+        Drafts::give_back(&self.key, self.draft, cx);
+    }
 }
 
 /// Holds a file for a message that is being written.
@@ -52,14 +113,30 @@ impl WriteBox {
         if !self.can_send(cx) {
             return;
         }
-        if self.recording.is_some() {
-            self.send_recording(cx);
+        let recorded = self.recorded(cx);
+        let Some(mut going) = self.going_out() else {
             return;
-        }
-        if let Some(mut going) = self.going_out() {
+        };
+        let Some(recorded) = recorded else {
             going.draft = Drafts::take(&going.key, cx);
-            self.hand_out(going, cx);
-        }
+            return going.go(cx);
+        };
+        // What was written before somebody spoke stays in the box.
+        Drafts::change(&going.key, cx, |draft| {
+            going.draft.answers = draft.answers.take();
+        });
+        App::spawn(cx, async move |cx| {
+            let recorded = recorded.await;
+            cx.update(|cx| {
+                let Some(recorded) = recorded else {
+                    return going.come_back(vec![did_not_work()], cx);
+                };
+                hold(&going.store, &recorded, cx);
+                going.draft.file = Some(recorded);
+                going.go(cx);
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -70,13 +147,17 @@ impl WriteBox {
             to: self.to()?,
             from: self.from(),
             draft: Draft::default(),
+            store: self.frame.store()?.clone(),
         })
     }
 
     /// Ends the recording and writes it into a file that a message can take.
-    fn recorded(&mut self, cx: &mut Context<Self>) -> Option<Task<Option<Attachment>>> {
+    fn recorded(&mut self, cx: &mut App) -> Option<Task<Option<Attachment>>> {
         let recording = self.recording.take()?;
         let recording = recording.read(cx);
+        if recording.is_empty() {
+            return None;
+        }
         let seconds = u32::try_from(recording.seconds().max(1)).unwrap_or(u32::MAX);
         let saved = recording.save(cx);
         Some(cx.background_spawn(async move {
@@ -84,33 +165,6 @@ impl WriteBox {
             let kind = Kind::Voice(seconds);
             Some(Attachment { kind, file })
         }))
-    }
-
-    /// Ends the recording and sends it as a voice message.
-    fn send_recording(&mut self, cx: &mut Context<Self>) {
-        let Some(recorded) = self.recorded(cx) else {
-            return;
-        };
-        let Some(mut going) = self.going_out() else {
-            return;
-        };
-        // What was written before somebody spoke stays in the box.
-        Drafts::change(&going.key, cx, |draft| {
-            going.draft.answers = draft.answers.take();
-        });
-        cx.spawn(async move |this, cx| {
-            let recorded = recorded.await;
-            this.update(cx, |this, cx| {
-                if recorded.is_none() {
-                    return this.take_back(going, vec![did_not_work()], cx);
-                }
-                going.draft.file = recorded;
-                this.hand_out(going, cx);
-            })
-            .ok();
-        })
-        .detach();
-        cx.notify();
     }
 
     /// Ends the recording and leaves it in the box of its chat, to be sent from there later.
@@ -130,87 +184,6 @@ impl WriteBox {
             .ok();
         })
         .detach();
-    }
-
-    /// Sends a message, or hands its file over first.
-    fn hand_out(&mut self, going: GoingOut, cx: &mut Context<Self>) {
-        let file = going.draft.file.as_ref().map(|file| file.file.clone());
-        if let Some(file) = file.filter(|file| !self.uploads.read(cx).has(file)) {
-            self.waiting.push(going);
-            self.uploads
-                .update(cx, |uploads, cx| uploads.start(&file, cx));
-            return;
-        }
-        let Some(store) = self.frame.store() else {
-            return;
-        };
-        let answers = going.draft.answers.as_ref();
-        let message = SendMessage {
-            to: going.to.clone(),
-            from: Some(going.from.clone()),
-            reply_to: answers.map(|(id, _)| id.to_string()),
-            content: Some(Box::new(going.draft.content())),
-            ..SendMessage::default()
-        };
-        let sent = run::<SendMessage>(store, &message, cx);
-        cx.spawn(async move |this, cx| {
-            let refused = sent.await;
-            this.update(cx, |this, cx| {
-                if !refused.is_empty() {
-                    this.take_back(going, refused, cx);
-                } else if let Some(store) = this.frame.store().cloned() {
-                    let_go(&store, going.draft.file.as_ref(), cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Puts a message that didn't go out back into the box of its chat, with what was wrong.
-    fn take_back(&mut self, mut going: GoingOut, refused: Vec<Refusal>, cx: &mut App) {
-        going.draft.refused = refused;
-        Drafts::give_back(&going.key, going.draft, cx);
-    }
-
-    /// Takes what came of handing a file over.
-    pub(super) fn uploaded(
-        &mut self,
-        _: Entity<Uploads>,
-        event: &UploadEvent,
-        cx: &mut Context<Self>,
-    ) {
-        let (local, arrived) = match event {
-            UploadEvent::Arrived(local, file) => (local, Some(file)),
-            UploadEvent::Failed(local) => (local, None),
-        };
-        let is_it = |file: &Option<Attachment>| {
-            let path = file.as_ref().and_then(|file| file.file.path.as_ref());
-            path == Some(local)
-        };
-        let here = self.draft(cx).is_some_and(|draft| is_it(&draft.file));
-        if let (true, Some(file), Some(key)) = (here, arrived, self.key()) {
-            Drafts::change(&key, cx, |draft| {
-                if let Some(here) = &mut draft.file {
-                    here.file = file_named(file, &here.file);
-                }
-            });
-        }
-        let waiting = std::mem::take(&mut self.waiting);
-        for mut going in waiting {
-            if !is_it(&going.draft.file) {
-                self.waiting.push(going);
-                continue;
-            }
-            match (arrived, &mut going.draft.file) {
-                (Some(file), Some(here)) => {
-                    here.file = file_named(file, &here.file);
-                    self.hand_out(going, cx);
-                }
-                _ => self.take_back(going, vec![did_not_work()], cx),
-            }
-        }
-        cx.notify();
     }
 
     /// Puts a file of this computer into the box. What it goes out as is read from its name,
@@ -331,13 +304,5 @@ impl WriteBox {
         })
         .detach();
         self.frame.open_dialog(place, dialog, cx);
-    }
-}
-
-/// The file the workspace has, with the name it had on this computer.
-fn file_named(file: &FileRef, here: &FileRef) -> FileRef {
-    FileRef {
-        name: here.name.clone(),
-        ..file.clone()
     }
 }

@@ -56,8 +56,6 @@ pub struct WriteBox {
     pub(super) uploads: Entity<Uploads>,
     pub(super) emoji: Entity<EmojiMenu>,
     pub(super) menu: Entity<PlusMenu>,
-    /// Messages whose file the workspace doesn't have yet.
-    pub(super) waiting: Vec<super::going_out::GoingOut>,
     /// The microphone can't be used.
     pub(super) no_microphone: bool,
     /// The field gets the keys with the next picture of the box.
@@ -74,7 +72,6 @@ impl WriteBox {
         let menu = cx.new(PlusMenu::new);
         let whose = frame.store().map(|store| store.read(cx).whose());
         let mut heard = vec![
-            cx.subscribe(&uploads, Self::uploaded),
             cx.observe(&uploads, |_, _, cx| cx.notify()),
             cx.subscribe(&menu, Self::add),
             cx.observe_global::<Drafts>(Self::draft_changed),
@@ -100,7 +97,6 @@ impl WriteBox {
             uploads,
             emoji,
             menu,
-            waiting: Vec::new(),
             no_microphone: false,
             hold: false,
             choosing: None,
@@ -262,7 +258,7 @@ impl WriteBox {
     }
 
     /// Puts what was being written in this chat into the field.
-    pub(super) fn show_draft(&mut self, cx: &mut Context<Self>) {
+    fn show_draft(&mut self, cx: &mut Context<Self>) {
         let draft = self.draft(cx).map(|draft| draft.words.clone());
         if let Some(words) = &self.words {
             words.update(cx, |words, cx| {
@@ -271,7 +267,8 @@ impl WriteBox {
         }
     }
 
-    /// Takes what was written or sent in this chat in another box, such as on a record.
+    /// Takes what was written or sent in this chat in another box, such as on a record, and
+    /// what came back into it.
     fn draft_changed(&mut self, cx: &mut Context<Self>) {
         let words = self.draft(cx).map_or("", |draft| draft.words.trim());
         if self.words.is_some() && self.key().is_some() && words != self.text(cx).trim() {
