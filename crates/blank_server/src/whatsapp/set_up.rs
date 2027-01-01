@@ -116,7 +116,7 @@ async fn number(
     };
     let kept = kept.map_err(|_| "the number could not be kept")?;
     if kept.on_phone {
-        tokio::spawn(from_the_phone(shared.clone(), kept.clone()));
+        tokio::spawn(from_the_phone(shared.clone(), kept.clone(), false));
     }
     tokio::spawn(look_at_all(shared.clone(), account.to_string()));
     Ok((kept.name, kept.phone))
@@ -242,30 +242,33 @@ fn works_again(row: &mut WhatsAppNumber, account: &str) {
 }
 
 /// Asks a number's phone for its contacts and then for its old chats. Meta takes each of them
-/// once, and only on the first day.
-pub(super) async fn from_the_phone(shared: Arc<Shared>, number: WhatsAppNumber) {
+/// once, and only on the first day. `asked` says that Blank may have asked already, so what
+/// Meta was asked for before is still on its way.
+pub(super) async fn from_the_phone(shared: Arc<Shared>, number: WhatsAppNumber, asked: bool) {
     let (Some(account), Some(id)) = (&number.account_id, &number.meta_id) else {
         return;
     };
     let path = format!("{id}/smb_app_data");
     for what in ["smb_app_state_sync", "history"] {
         let with = json!({ "messaging_product": "whatsapp", "sync_type": what });
-        let mut asked = Err(MetaError::NotReached);
+        let mut answer = Err(MetaError::NotReached);
+        let mut asked = asked;
         for time in 0..TRIES {
             if time > 0 {
                 tokio::time::sleep(BETWEEN).await;
             }
-            asked = match Meta::of(&shared, account) {
+            answer = match Meta::of(&shared, account) {
                 Ok(meta) => meta.ask(Method::POST, &path, &with).await,
                 Err(error) => Err(error),
             };
-            if !matches!(asked, Err(MetaError::NotReached | MetaError::NoAnswer)) {
+            if !matches!(answer, Err(MetaError::NotReached | MetaError::NoAnswer)) {
                 break;
             }
+            asked |= matches!(answer, Err(MetaError::NoAnswer));
         }
-        let coming = match asked {
+        let coming = match answer {
             Ok(_) => true,
-            Err(MetaError::No(no)) => no.sub == Some(ASKED_BEFORE),
+            Err(MetaError::No(no)) => asked && no.sub == Some(ASKED_BEFORE),
             Err(_) => false,
         };
         if what == "history"

@@ -75,7 +75,7 @@ async fn resume(shared: &Arc<Shared>, db: &Database) {
     for number in numbers.unwrap_or_default() {
         let new = number.state == "working" && number.state_at > since;
         if new && number.on_phone && number.history_percent == Some(0) {
-            tokio::spawn(set_up::from_the_phone(shared.clone(), number));
+            tokio::spawn(set_up::from_the_phone(shared.clone(), number, true));
         }
     }
 }
