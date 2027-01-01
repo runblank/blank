@@ -49,15 +49,18 @@ impl ChatsView {
     }
 }
 
+/// The button in the title row that starts a chat with somebody.
+fn new_chat_button(frame: &Frame) -> AnyElement {
+    frame
+        .opens("new-chat", "New chat", Place::NewChat)
+        .plain()
+        .icon(icons::PLUS)
+        .into_any_element()
+}
+
 impl PlaceView for ChatsView {
     fn buttons(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![
-            self.frame
-                .opens("new-chat", "New chat", Place::NewChat)
-                .plain()
-                .icon(icons::PLUS)
-                .into_any_element(),
-        ]
+        vec![new_chat_button(&self.frame)]
     }
 }
 
