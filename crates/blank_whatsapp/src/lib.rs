@@ -5,6 +5,7 @@
 mod account;
 mod at_meta;
 mod clock;
+mod content;
 pub mod events;
 pub mod failures;
 mod file;
