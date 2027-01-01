@@ -3,8 +3,11 @@
 
 use anyhow::Context;
 
-use super::Stored;
+use super::{Stored, WhatsAppBy, quickly, write};
 use crate::Database;
+
+/// Once the events read at once have this many bytes, the rest waits for the next time.
+const MOST_AT_ONCE: i64 = 2 * 1024 * 1024;
 
 /// One event that waits. It has no `Debug`, because of the words and numbers in it.
 #[derive(Clone, PartialEq)]
@@ -12,8 +15,8 @@ pub struct WhatsAppEvent {
     /// Its place in the order they came in.
     pub place: i64,
     pub body: serde_json::Value,
-    /// How often it was tried without success.
-    pub tries: i32,
+    /// How many seconds ago it came in.
+    pub age: i64,
 }
 
 impl Database {
@@ -34,49 +37,78 @@ impl Database {
         })
     }
 
-    /// The events whose time has come, in the order they came in.
+    /// The events whose time has come, in the order they came in. Large ones come a few at a
+    /// time, so that they fit into memory.
     pub fn whatsapp_events_due(
         &self,
         count: u32,
     ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppEvent>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
-            let rows: Vec<(i64, Stored<serde_json::Value>, i32)> = sqlx::query_as(
-                "SELECT place, body, tries FROM blank_core.whatsapp_events \
-                  WHERE next_try_at <= now() ORDER BY place LIMIT $1",
+            let rows: Vec<(i64, Stored<serde_json::Value>, i64)> = sqlx::query_as(
+                "SELECT place, body, floor(extract(epoch FROM now() - came_at))::bigint FROM \
+                    (SELECT place, body, came_at, \
+                            sum(pg_column_size(body)) OVER (ORDER BY place) \
+                                - pg_column_size(body) AS before \
+                       FROM blank_core.whatsapp_events \
+                      WHERE next_try_at <= now() ORDER BY place LIMIT $1) due \
+                  WHERE before < $2 ORDER BY place",
             )
             .bind(i64::from(count))
+            .bind(MOST_AT_ONCE)
             .fetch_all(db.core())
             .await
             .context("read the events from Meta that wait")?;
             Ok(rows
                 .into_iter()
-                .map(|(place, Stored(body), tries)| WhatsAppEvent { place, body, tries })
+                .map(|(place, Stored(body), age)| WhatsAppEvent { place, body, age })
                 .collect())
         })
     }
 
-    /// Takes out an event that is worked off.
-    pub fn whatsapp_event_done(
+    /// Takes out events that are worked off.
+    pub fn whatsapp_events_done(
         &self,
-        place: i64,
+        places: Vec<i64>,
     ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
-            sqlx::query("DELETE FROM blank_core.whatsapp_events WHERE place = $1")
-                .bind(place)
-                .execute(db.core())
-                .await
-                .context("take out an event from Meta")?;
-            Ok(())
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                quickly(conn).await?;
+                sqlx::query("DELETE FROM blank_core.whatsapp_events WHERE place = ANY ($1)")
+                    .bind(&places)
+                    .execute(conn)
+                    .await
+                    .context("take out events from Meta")?;
+                Ok(())
+            })
+            .await
         })
     }
 
-    /// Keeps an event that couldn't be worked off, with why, and tries it again after some
+    /// In how many seconds the next event is due, and nothing when none waits.
+    pub fn whatsapp_events_next(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<Option<u32>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let seconds: Option<i64> = sqlx::query_scalar(
+                "SELECT ceil(extract(epoch FROM min(next_try_at) - now()))::bigint \
+                   FROM blank_core.whatsapp_events",
+            )
+            .fetch_one(db.core())
+            .await
+            .context("ask when the next event from Meta is due")?;
+            Ok(seconds.map(|seconds| seconds.clamp(0, i64::from(u32::MAX)) as u32))
+        })
+    }
+
+    /// Keeps what couldn't be worked off of an event, with why, and tries it again after some
     /// seconds. Why must hold no name, no number and no words of a message.
     pub fn whatsapp_event_failed(
         &self,
         place: i64,
+        left: serde_json::Value,
         why: &str,
         seconds: u32,
     ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
@@ -84,13 +116,14 @@ impl Database {
         self.run(async move {
             sqlx::query(
                 "UPDATE blank_core.whatsapp_events \
-                    SET tries = tries + 1, error = $2, \
+                    SET body = $4, tries = tries + 1, error = $2, \
                         next_try_at = now() + make_interval(secs => $3) \
                   WHERE place = $1",
             )
             .bind(place)
             .bind(&why)
             .bind(f64::from(seconds))
+            .bind(Stored(left))
             .execute(db.core())
             .await
             .context("put off an event from Meta")?;

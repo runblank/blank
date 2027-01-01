@@ -107,6 +107,16 @@ async fn write<T>(
     }
 }
 
+/// Doesn't wait for the disk at the end of this change. What is lost when the computer stops
+/// at that moment is taken in again, because the event it came with is then still there.
+async fn quickly(conn: &mut PgConnection) -> anyhow::Result<()> {
+    sqlx::query("SET LOCAL synchronous_commit = off")
+        .execute(conn)
+        .await
+        .context("write without waiting for the disk")?;
+    Ok(())
+}
+
 /// Whether Postgres refused this because the person has no right to it.
 fn not_allowed(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
