@@ -159,6 +159,9 @@ pub struct RefundNow {
     /// It goes at once, and not within days.
     pub instant: bool,
     pub at: i64,
+    /// What to say when it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

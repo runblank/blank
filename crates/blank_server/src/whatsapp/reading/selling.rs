@@ -12,7 +12,7 @@ use blank_protocol::{
         ProductState, RefundNow, RefundState,
     },
 };
-use blank_whatsapp::{BY_UPI, Money, OrderState};
+use blank_whatsapp::{BY_UPI, Money, OrderState, refusals::selling::REFUND_FAILED};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -152,6 +152,7 @@ fn payment_now(payment: &WhatsAppPayment) -> PaymentNow {
         },
         instant: refund.instant,
         at: refund.at,
+        why: (refund.state == RefundStands::Failed).then(|| REFUND_FAILED.to_string()),
     });
     PaymentNow {
         state: state(&payment.state),

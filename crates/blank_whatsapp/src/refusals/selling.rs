@@ -71,6 +71,9 @@ pub fn refund_by_hand() -> Refusal {
         .next("tell the person: this money never went through a payment company")
 }
 
+/// What stands at a refund that the payment company didn't do.
+pub const REFUND_FAILED: &str = "The refund didn't go through. Try again.";
+
 /// The account it was paid to was removed. `through` is the payment company, or the account.
 pub fn refund_there(through: &str) -> Refusal {
     Refusal::new(format!(
