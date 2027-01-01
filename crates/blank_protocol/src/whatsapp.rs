@@ -55,8 +55,9 @@ pub use numbers::{
 pub use offers::{Agreement, CountWebsite, Estimate, Offers, Prices, PricesOf, Signer};
 pub use page::{ByName, ListName, ListOf, Listed, MOST_ROWS, ValuesOf};
 pub use selling::{
-    BusinessDetails, CatalogFrom, CatalogNumber, CatalogSetup, PaymentAccount, PaymentAccounts,
-    PaymentLine, PaymentState, ProductColumns, ProductLine, ProductState, Reachable,
+    BusinessDetails, CatalogFrom, CatalogNumber, CatalogSetup, NewPaymentAccount, PaymentAccount,
+    PaymentAccounts, PaymentLine, PaymentSignIn, PaymentState, ProductColumns, ProductLine,
+    ProductState, Reachable,
 };
 pub use standing::{Counts, Number, NumberState, Problem, Ringing, Standing};
 pub use templates::{

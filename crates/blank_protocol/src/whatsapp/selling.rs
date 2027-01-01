@@ -142,6 +142,27 @@ pub struct PaymentAccount {
     pub waiting: u64,
 }
 
+/// A way to take payments that is to be added.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewPaymentAccount {
+    pub name: String,
+    /// The payment service as Meta calls it, or `upi` for a UPI ID.
+    pub service: String,
+    /// Empty for a payment service.
+    #[serde(default)]
+    pub upi_id: String,
+    pub merchant_code: String,
+    pub purpose_code: String,
+}
+
+/// Where the browser goes, so that somebody signs in to the payment service there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaymentSignIn {
+    /// Missing for a UPI ID, which takes payments at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
 /// What a business that sells online in India has to say about itself.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

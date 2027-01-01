@@ -11,10 +11,10 @@ use crate::{
         CatalogSetup, Chat, ChatLine, ChatOf, ConnectBegin, ConnectState, ConnectUrl, CountWebsite,
         DoOf, DoneOr, FileOf, FilePart, FilePut, FileTaken, FlowAnswerLine, FlowAnswersOf,
         FlowFound, FlowLine, Group, GroupLine, GroupOf, InChat, Insights, InsightsOf, LinkLine,
-        LinkPeopleOf, LinkPerson, ListOf, Listed, MessagePage, MessagesOf, NewPin, NumberFound,
-        Offers, PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf, ProductLine,
-        ReadyTemplate, Record, Signer, SignupLink, Standing, TemplateFound, TemplateGroup,
-        TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
+        LinkPeopleOf, LinkPerson, ListOf, Listed, MessagePage, MessagesOf, NewPaymentAccount,
+        NewPin, NumberFound, Offers, PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf,
+        ProductLine, ReadyTemplate, Record, Signer, SignupLink, Standing, TemplateFound,
+        TemplateGroup, TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -109,6 +109,25 @@ impl Method for WhatsAppPaymentAccounts {
     const NAME: &'static str = "whatsapp_payment_accounts";
     type Params = Nothing;
     type Answer = PaymentAccounts;
+}
+
+/// Adds a way to take payments. What it gives is a [`PaymentSignIn`](crate::whatsapp::PaymentSignIn).
+pub struct WhatsAppAddPaymentAccount;
+
+impl Method for WhatsAppAddPaymentAccount {
+    const NAME: &'static str = "whatsapp_add_payment_account";
+    type Params = NewPaymentAccount;
+    type Answer = DoneOr;
+}
+
+/// Asks for a new address to sign in to the payment service of the account with this name.
+/// What it gives is a [`PaymentSignIn`](crate::whatsapp::PaymentSignIn).
+pub struct WhatsAppConnectPaymentAccount;
+
+impl Method for WhatsAppConnectPaymentAccount {
+    const NAME: &'static str = "whatsapp_connect_payment_account";
+    type Params = ByName;
+    type Answer = DoneOr;
 }
 
 /// What a business that sells online has to say about itself, or nothing when nobody has filled

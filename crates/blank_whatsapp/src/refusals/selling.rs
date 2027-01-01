@@ -21,6 +21,11 @@ pub fn no_account() -> Refusal {
     .next("ask_person with connect payments")
 }
 
+/// Nobody has accepted Meta's terms for payments in chats.
+pub fn accept_payment_terms() -> Refusal {
+    Refusal::new("Accept the WhatsApp Payments terms at Meta first.")
+}
+
 pub fn only_indian_numbers() -> Refusal {
     Refusal::new("Meta takes payments in chats only from Indian numbers.")
         .next("send_message with a payment link of their own")

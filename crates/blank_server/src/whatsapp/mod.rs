@@ -173,6 +173,8 @@ pub(crate) fn changes(method: &str) -> bool {
         call::WhatsAppChangePin::NAME,
         call::WhatsAppSendAgreement::NAME,
         call::WhatsAppCountWebsite::NAME,
+        call::WhatsAppAddPaymentAccount::NAME,
+        call::WhatsAppConnectPaymentAccount::NAME,
     ]
     .contains(&method)
 }
@@ -371,6 +373,18 @@ pub(crate) async fn answer(
             payments::accounts::opened(shared);
             reply::<call::WhatsAppPaymentAccounts, _>(params, |_| selling::accounts(shared, db))
                 .await
+        }
+        call::WhatsAppAddPaymentAccount::NAME => {
+            reply::<call::WhatsAppAddPaymentAccount, _>(params, |asked| {
+                payments::set_up::add(shared, db, asked)
+            })
+            .await
+        }
+        call::WhatsAppConnectPaymentAccount::NAME => {
+            reply::<call::WhatsAppConnectPaymentAccount, _>(params, async |asked| {
+                payments::set_up::connect(shared, db, &asked.name).await
+            })
+            .await
         }
         call::WhatsAppBusinessDetails::NAME => {
             reply::<call::WhatsAppBusinessDetails, _>(params, |_| selling::details(db)).await

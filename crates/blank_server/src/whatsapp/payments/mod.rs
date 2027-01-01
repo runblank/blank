@@ -14,6 +14,7 @@ mod goes_on;
 pub(crate) mod look;
 mod refund;
 mod refunds;
+pub(super) mod set_up;
 mod stands;
 
 pub(super) use goes_on::{order_in, steps_told};
