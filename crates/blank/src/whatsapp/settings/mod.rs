@@ -6,27 +6,103 @@ pub mod connect;
 mod doing;
 pub mod move_number;
 mod number_name;
+mod number_row;
 pub mod profile;
 mod steps;
 mod where_used;
 
-use gpui::{Context, Empty, IntoElement, Render, Window};
+use blank_theme::ActiveTheme;
+use blank_ui::TextStyles;
+use gpui::{
+    App, Context, Div, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px,
+};
 
-use crate::whatsapp::{Frame, PlaceView};
+use number_row::NumberRow;
+
+use crate::whatsapp::{Frame, Place, PlaceView};
+
+/// The height of a line of text in a row.
+const LINE: f32 = 20.0;
 
 /// The connected numbers.
-pub struct Numbers;
+pub struct Numbers {
+    frame: Frame,
+    rows: Vec<Entity<NumberRow>>,
+    _standing: Option<Subscription>,
+}
 
 impl Numbers {
-    pub fn new(_frame: Frame, _cx: &mut Context<Self>) -> Self {
-        Self
+    pub fn new(frame: Frame, cx: &mut Context<Self>) -> Self {
+        let standing = frame.store().cloned().map(|store| {
+            cx.observe(&store, |this, _, cx| {
+                this.match_rows(cx);
+                cx.notify();
+            })
+        });
+        let mut this = Self {
+            frame,
+            rows: Vec::new(),
+            _standing: standing,
+        };
+        this.match_rows(cx);
+        this
     }
+
+    /// Gives every connected number its row. What somebody does in a row goes on.
+    fn match_rows(&mut self, cx: &mut Context<Self>) {
+        let standing = self
+            .frame
+            .store()
+            .and_then(|store| store.read(cx).whatsapp());
+        let Some(numbers) = standing.map(|standing| standing.numbers.clone()) else {
+            return;
+        };
+        let old = std::mem::take(&mut self.rows);
+        for number in numbers {
+            let same = |row: &&Entity<NumberRow>| row.read(cx).number.name == number.name;
+            let row = match old.iter().find(same).cloned() {
+                Some(row) => {
+                    row.update(cx, |row, cx| {
+                        if row.number != number {
+                            row.number = number;
+                            cx.notify();
+                        }
+                    });
+                    row
+                }
+                None => cx.new(|_| NumberRow::new(number, self.frame.clone())),
+            };
+            self.rows.push(row);
+        }
+    }
+}
+
+/// A row of Settings with a line above it, and `room` above and under what stands in it.
+fn setting_row(room: f32, cx: &App) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(20.0))
+        .py(px(room))
+        .border_t_1()
+        .border_color(cx.theme().colors.line)
+        .text_body()
+        .line_height(px(LINE))
 }
 
 impl PlaceView for Numbers {}
 
 impl Render for Numbers {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        Empty
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let another = self.frame.opens(
+            "connect-another",
+            "Connect another number",
+            Place::Connect { again: None },
+        );
+        div()
+            .flex()
+            .flex_col()
+            .children(self.rows.iter().cloned())
+            .child(setting_row(14.0, cx).child(another.plain()))
     }
 }
