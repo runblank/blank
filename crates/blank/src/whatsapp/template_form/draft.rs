@@ -59,6 +59,13 @@ impl Draft {
         self.found_wrong = wrong;
     }
 
+    /// Keeps nothing more by itself. Gives what is being kept right now.
+    pub fn hold(&mut self) -> Option<Task<Option<TemplateKey>>> {
+        self.pause = None;
+        self.again = false;
+        self.keeping.take()
+    }
+
     /// Whether another template has the name and the language of this one.
     pub fn is_taken(&self, template: &Template) -> bool {
         self.taken.as_ref() == Some(&key_of(template))
@@ -194,7 +201,7 @@ impl TemplateForm {
     }
 
     /// The workspace says this now. What was changed here since then stays.
-    fn take_over(&mut self, theirs: Template, cx: &mut Context<Self>) {
+    pub(super) fn take_over(&mut self, theirs: Template, cx: &mut Context<Self>) {
         let buttons = self.template.buttons.clone();
         merge(&mut self.template, &self.draft.kept, &theirs);
         self.draft.kept = theirs;
@@ -289,6 +296,9 @@ impl TemplateForm {
 
     /// Keeps the draft now, when it has a name that is free.
     fn keep(&mut self, cx: &mut Context<Self>) {
+        if self.submitting.is_some() {
+            return;
+        }
         if self.draft.keeping.is_some() {
             self.draft.again = true;
             return;
@@ -350,7 +360,7 @@ impl TemplateForm {
     }
 
     /// The function that saves `template` in place of the draft that is there.
-    fn save_as(&self, template: Template) -> SaveTemplate {
+    pub(super) fn save_as(&self, template: Template) -> SaveTemplate {
         let was = self.draft.key.clone();
         SaveTemplate {
             was: was.map(|was| (was.name, was.language)),

@@ -16,6 +16,7 @@ mod merge;
 mod message;
 pub mod ready;
 mod special;
+mod submit;
 pub mod use_ready;
 mod words;
 
@@ -23,14 +24,14 @@ use std::collections::{BTreeMap, HashMap};
 
 use blank_protocol::whatsapp::{Part, WhatsAppNews};
 use blank_theme::ActiveTheme;
-use blank_ui::Segmented;
+use blank_ui::{Button, Segmented};
 use blank_whatsapp::{
     Category, Fix, Header, Refusal, Template,
     rules::template::{Known, check, fix, settle},
 };
 use gpui::{
-    App, Context, Div, Entity, IntoElement, Pixels, Point, Render, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, Entity, IntoElement, Pixels, Point, Render, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
 use self::{
@@ -40,7 +41,7 @@ use self::{
 };
 use crate::whatsapp::{
     Frame, PlaceView, TemplateStart,
-    parts::{Menu, Mistakes, ValueFields, form_page, template_phone},
+    parts::{Menu, Mistakes, Notice, ValueFields, form_page, template_phone},
 };
 
 /// The width of the band with the phone.
@@ -66,6 +67,9 @@ pub struct TemplateForm {
     own_footer: Option<String>,
     beside: Beside,
     mistakes: Mistakes,
+    /// What stood in the way of submitting it, when that belongs to no field.
+    refused: Vec<Refusal>,
+    submitting: Option<Task<()>>,
     /// The fields drawn so far, by what the rules call them.
     fields: HashMap<String, (Field, Subscription)>,
     picks: HashMap<String, Pick>,
@@ -94,6 +98,8 @@ impl TemplateForm {
             own_footer: None,
             beside: Beside::default(),
             mistakes: Mistakes::default(),
+            refused: Vec::new(),
+            submitting: None,
             fields: HashMap::new(),
             picks: HashMap::new(),
             menus: HashMap::new(),
@@ -198,7 +204,23 @@ fn phone_band(phone: impl IntoElement, cx: &App) -> Div {
         .child(phone)
 }
 
+/// What stood in the way and belongs to no field, over the fields.
+fn notices(refused: &[Refusal]) -> impl Iterator<Item = Div> + use<'_> {
+    let notice = |refusal: &Refusal| {
+        let notice = Notice::new(refusal.why.clone());
+        div().pt(px(16.0)).child(notice)
+    };
+    refused.iter().map(notice)
+}
+
 impl PlaceView for TemplateForm {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let submit = Button::new("submit-template", "Submit for review")
+            .working(self.submitting.is_some())
+            .on_click(cx.listener(|this, _, _, cx| this.submit(cx)));
+        vec![submit.into_any_element()]
+    }
+
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
         for part in &news.parts {
             match part {
@@ -237,6 +259,7 @@ impl Render for TemplateForm {
             .min_h_0()
             .child(
                 form_page()
+                    .children(notices(&self.refused))
                     .child(about)
                     .children(rest)
                     .children(self.special(window, cx)),
