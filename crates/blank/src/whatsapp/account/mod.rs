@@ -4,6 +4,7 @@ pub mod blue_tick;
 mod people_a_day;
 pub mod pin_and_storage;
 mod problems;
+mod seen;
 mod table;
 pub mod username;
 
