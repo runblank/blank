@@ -70,7 +70,10 @@ pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
 pub use came::WhatsAppMoved;
 pub use campaign_results::WhatsAppCampaignCounted;
 pub use campaigns::{WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns};
-pub use catalog::{WhatsAppInCatalog, WhatsAppProductPicture};
+pub use catalog::{
+    WhatsAppInCatalog, WhatsAppProductColumns, WhatsAppProductList, WhatsAppProductPicture,
+    WhatsAppProductRow,
+};
 pub use chats::{WhatsAppChat, WhatsAppChatLine, WhatsAppChats};
 pub use days::{
     WhatsAppCallDay, WhatsAppCostDay, WhatsAppCounted, WhatsAppDays, WhatsAppMessageDay,
