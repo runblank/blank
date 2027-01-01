@@ -2,6 +2,7 @@
 
 mod figures;
 mod reasons;
+mod stands;
 
 use std::rc::Rc;
 
@@ -10,14 +11,15 @@ use blank_protocol::{
     whatsapp::{Account, ByName, Campaign, Part, TemplateFound, WhatsAppNews},
 };
 use gpui::{
-    App, Context, Div, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px,
+    App, Context, Div, IntoElement, Render, SharedString, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 
 use super::rows::state_mark;
 use crate::whatsapp::{
     Frame, Place, PlaceView,
     chats::Files,
-    parts::{Pictures, SidePanel, TemplateSource, ask, sent_phone, template_phone},
+    parts::{Notice, Pictures, SidePanel, TemplateSource, ask, sent_phone, template_phone},
 };
 
 /// The side panel of one campaign.
@@ -32,10 +34,14 @@ pub struct CampaignPanel {
     sends_offers: bool,
     /// The pictures in its message.
     pictures: Pictures,
+    /// What was asked last was not done, and why.
+    refused: Option<SharedString>,
     reading: Option<Task<()>>,
     /// Something changed while the campaign was being read, so it has to be read again.
     stale: bool,
     around: Vec<Task<()>>,
+    /// The rest is being sent.
+    sending: Option<Task<()>>,
     _pictured: Subscription,
 }
 
@@ -56,9 +62,11 @@ impl CampaignPanel {
             account: None,
             sends_offers: false,
             pictures: Rc::new(move |file, cx| Files::picture(&files, file, cx)),
+            refused: None,
             reading: None,
             stale: false,
             around: Vec::new(),
+            sending: None,
             _pictured: pictured,
         };
         this.read(cx);
@@ -164,6 +172,7 @@ impl PlaceView for CampaignPanel {
         };
         if self.campaign != *campaign {
             self.campaign = campaign.clone();
+            (self.refused, self.sending) = (None, None);
             self.read(cx);
         }
         true
@@ -194,7 +203,11 @@ impl Render for CampaignPanel {
             return SidePanel::new(self.campaign.clone(), close);
         };
         let line = &shown.campaign.line;
-        let panel = SidePanel::new(line.name.clone(), close).mark(state_mark(line.state));
+        let mut panel = SidePanel::new(line.name.clone(), close).mark(state_mark(line.state));
+        panel = self.stands(shown, panel, cx);
+        if let Some(why) = &self.refused {
+            panel = panel.notice(Notice::new(why.clone()));
+        }
         panel
             .children(self.figures(shown, cx))
             .children(self.reasons(&shown.campaign, cx))
