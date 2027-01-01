@@ -162,3 +162,90 @@ pub enum CampaignAction {
 }
 
 library!(ChangeCampaign, "change_campaign", Inside, Change "campaigns", Stands);
+
+/// Ends a campaign for good. Nobody else gets it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndCampaign {
+    pub campaign: String,
+}
+
+/// How many people got it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndedCampaign {
+    pub sent: u64,
+}
+
+library!(EndCampaign, "end_campaign", Final, Change "campaigns", EndedCampaign);
+
+/// Sends a campaign to the people who are still waiting for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendRest {
+    pub campaign: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentRest {
+    /// How many go out now.
+    pub going_out: u64,
+    pub left_out: u64,
+}
+
+library!(SendRest, "send_rest", Many, Change "campaigns", SentRest);
+
+/// Says what Meta may change in offers by itself, what it is told, and what one may cost.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SetOffers {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_may: Option<MetaMay>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_taps: Option<bool>,
+    /// The template the price is for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    /// For one delivery, in the whole unit of the currency. Zero means Meta's price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub highest_price: Option<f64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub other_countries: BTreeMap<String, f64>,
+}
+
+/// Meta's own changes, each on or off. What is missing stays as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MetaMay {
+    #[serde(rename = "image filtering", skip_serializing_if = "Option::is_none")]
+    pub image_filtering: Option<bool>,
+    #[serde(
+        rename = "headline extraction",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub headline_extraction: Option<bool>,
+    #[serde(
+        rename = "tap-target title extraction",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tap_target_title: Option<bool>,
+    #[serde(rename = "text formatting", skip_serializing_if = "Option::is_none")]
+    pub text_formatting: Option<bool>,
+    #[serde(rename = "auto promotion tag", skip_serializing_if = "Option::is_none")]
+    pub promotion_tag: Option<bool>,
+    #[serde(
+        rename = "hyperlink formatting",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub hyperlink_formatting: Option<bool>,
+}
+
+/// The settings as they stand, and what Meta expects of a price.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OffersStand {
+    pub settings: SetOffers,
+    /// Of the people it is sent to, how many get it: from and to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<(u64, u64)>,
+}
+
+library!(SetOffers, "set_offers", Inside, Change "templates", OffersStand);
