@@ -1,24 +1,50 @@
-//! The flow in the form and in the workspace. It is read again when somebody else changed it,
-//! such as an AI that makes it while the form stands open.
+//! The draft of a flow. It is kept by itself while somebody writes, and read again when
+//! somebody else changed it, such as an AI that makes it while the form stands open.
+
+use std::time::Duration;
 
 use blank_core::{Filter, ListQuery};
 use blank_protocol::{
     call,
-    whatsapp::{ByName, FlowFound, ListOf},
+    whatsapp::{ByName, FlowFound, FlowState, ListOf},
 };
-use blank_whatsapp::{Flow, FlowPartKind, FlowScreen};
-use gpui::Context;
+use blank_whatsapp::{Flow, FlowPartKind, FlowScreen, SaveFlow, SavedFlow};
+use gpui::{App, Context, Entity, Task};
 
 use super::{FlowForm, FlowStart, merge::merge};
-use crate::whatsapp::template_form::asking::ask;
+use crate::{
+    store::Store,
+    whatsapp::template_form::{asking::ask, submit::run},
+};
+
+/// How long after the last change a draft is kept.
+const PAUSE: Duration = Duration::from_millis(700);
 
 /// The flow as the workspace has it.
 pub struct Draft {
     /// Its name there. `None` while it isn't there.
     pub name: Option<String>,
     pub kept: Flow,
+    /// People can open it already, so it changes only when somebody says so.
+    is_out: bool,
+    /// The wait before it is kept.
+    pause: Option<Task<()>>,
+    /// Being kept.
+    keeping: Option<Task<()>>,
+    /// It was changed while it was being kept.
+    again: bool,
+    /// A name that another flow has.
+    taken: Option<String>,
     /// When the newest draft was written that stood there before the form was opened.
     before: Option<i64>,
+}
+
+/// What came of keeping a draft.
+enum Kept {
+    Saved(Box<SavedFlow>),
+    /// Another flow is called that.
+    Taken,
+    Failed,
 }
 
 /// What kinds of parts stand on the screens.
@@ -33,8 +59,19 @@ impl Draft {
         Self {
             name: None,
             kept,
+            is_out: false,
+            pause: None,
+            keeping: None,
+            again: false,
+            taken: None,
             before: None,
         }
+    }
+
+    /// Whether another flow has this name.
+    pub fn is_taken(&self, name: &str) -> bool {
+        let same = |taken: &String| taken.trim().eq_ignore_ascii_case(name.trim());
+        self.taken.as_ref().is_some_and(same)
     }
 }
 
@@ -91,7 +128,8 @@ impl FlowForm {
     fn read_draft(&mut self, name: String, cx: &mut Context<Self>) {
         let asked = ByName { name };
         ask::<call::WhatsAppFlow, _>(&self.frame, asked, cx, |this, found, cx| {
-            if let Some(found) = found {
+            let busy = this.draft.keeping.is_some();
+            if let Some(found) = found.filter(|_| !busy) {
                 this.take(found, cx);
             }
         });
@@ -103,6 +141,7 @@ impl FlowForm {
             // Somebody began to make something of their own.
             return;
         }
+        self.draft.is_out = found.state != FlowState::Draft;
         self.draft.name = Some(found.flow.name.clone());
         self.take_over(found.flow, cx);
     }
@@ -132,6 +171,30 @@ impl FlowForm {
         }
     }
 
+    /// Keeps the draft once nothing was changed for a moment.
+    pub(super) fn keep_soon(&mut self, cx: &mut Context<Self>) {
+        self.draft.pause = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            this.update(cx, |this, cx| this.keep(cx)).ok();
+        }));
+    }
+
+    /// Keeps the draft now, when it has a name that is free.
+    fn keep(&mut self, cx: &mut Context<Self>) {
+        if self.draft.keeping.is_some() {
+            self.draft.again = true;
+            return;
+        }
+        let (Some(flow), Some(store)) = (self.to_keep(), self.frame.store().cloned()) else {
+            return;
+        };
+        let kept = keep_as(store, flow.clone(), self.draft.name.clone(), cx);
+        self.draft.keeping = Some(cx.spawn(async move |this, cx| {
+            let kept = kept.await;
+            this.update(cx, |this, cx| this.kept(flow, kept, cx)).ok();
+        }));
+    }
+
     /// The flow as the workspace can keep it.
     pub(super) fn to_send(&self) -> Flow {
         let mut flow = self.flow.clone();
@@ -139,4 +202,82 @@ impl FlowForm {
         self.pictures.without_uploads(&mut flow);
         flow
     }
+
+    /// What has to be kept, when something has to be and can be.
+    fn to_keep(&self) -> Option<Flow> {
+        let flow = self.to_send();
+        let keeps = !self.draft.is_out && !flow.name.is_empty() && flow != self.draft.kept;
+        keeps.then_some(flow)
+    }
+
+    fn kept(&mut self, sent: Flow, kept: Kept, cx: &mut Context<Self>) {
+        self.draft.keeping = None;
+        self.saved(sent, &kept, cx);
+        if std::mem::take(&mut self.draft.again) {
+            self.keep(cx);
+        }
+        cx.notify();
+    }
+
+    /// Takes what became of the flow that was sent.
+    fn saved(&mut self, sent: Flow, kept: &Kept, cx: &mut Context<Self>) {
+        self.draft.taken = None;
+        match kept {
+            Kept::Saved(saved) => {
+                self.draft.name = Some(saved.draft.name.clone());
+                self.draft.is_out = false;
+                self.draft.kept = sent;
+                self.take_over(saved.draft.clone(), cx);
+            }
+            Kept::Taken => self.draft.taken = Some(sent.name),
+            Kept::Failed => {}
+        }
+        self.check();
+    }
+
+    /// Nobody looks at the form any more: what was changed last is kept too.
+    pub(super) fn left(&mut self, cx: &mut App) {
+        if self.draft.pause.is_none() {
+            return;
+        }
+        if let (Some(flow), Some(store)) = (self.to_keep(), self.frame.store().cloned()) {
+            keep_as(store, flow, self.draft.name.clone(), cx).detach();
+        }
+    }
+}
+
+/// Saves `flow` in place of the one called `was`, unless another one has its name.
+fn keep_as(store: Entity<Store>, flow: Flow, was: Option<String>, cx: &App) -> Task<Kept> {
+    cx.spawn(async move |cx| {
+        if was.as_ref() != Some(&flow.name) {
+            let asked = ByName {
+                name: flow.name.clone(),
+            };
+            let found = cx.update(|cx| {
+                let store = store.read(cx);
+                store.whatsapp_ask::<call::WhatsAppFlow>(asked, cx)
+            });
+            let Some(found) = found else {
+                return Kept::Failed;
+            };
+            match found.await {
+                Ok(None) => {}
+                Ok(Some(_)) => return Kept::Taken,
+                Err(_) => return Kept::Failed,
+            }
+        }
+        let save = SaveFlow {
+            name: flow.name,
+            answers_go_to: flow.answers_go_to,
+            screens: flow.screens,
+            text: flow.text,
+            label: flow.label,
+            was,
+        };
+        let saved = store.update(cx, |store, cx| run::<SaveFlow>(store, &save, cx));
+        match saved.await {
+            Ok(saved) => Kept::Saved(Box::new(saved)),
+            Err(_) => Kept::Failed,
+        }
+    })
 }

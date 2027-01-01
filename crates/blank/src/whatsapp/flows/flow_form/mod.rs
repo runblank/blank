@@ -80,7 +80,7 @@ pub struct FlowForm {
     handles: Vec<FocusHandle>,
     /// Where the fields and the parts stand in the window, by what the rules call them.
     places: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
-    _heard: Option<Subscription>,
+    _heard: Vec<Subscription>,
 }
 
 fn new_screen(button: &str) -> FlowScreen {
@@ -124,7 +124,10 @@ impl FlowForm {
             dragged: None,
             handles: Vec::new(),
             places: Rc::default(),
-            _heard: heard,
+            _heard: heard
+                .into_iter()
+                .chain([cx.on_release(Self::left)])
+                .collect(),
             start,
             frame,
         };
@@ -142,16 +145,18 @@ impl FlowForm {
         });
     }
 
-    /// Somebody changed the flow: looks again at what is wrong, and shows it on the phone.
+    /// Somebody changed the flow: looks again at what is wrong, shows it on the phone, and
+    /// keeps the draft.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.playing = true;
         self.check();
+        self.keep_soon(cx);
         cx.notify();
     }
 
     /// Looks at what is wrong by the rules.
     fn check(&mut self) {
-        let wrong = rules::check(&self.flow, false);
+        let wrong = rules::check(&self.flow, self.draft.is_taken(&self.flow.name));
         let (warned, wrong): (Vec<_>, Vec<_>) = wrong.into_iter().partition(|one| one.warns);
         self.warned = warned;
         self.mistakes.set(wrong);
