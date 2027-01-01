@@ -3,8 +3,10 @@
 use std::rc::Rc;
 
 use blank_protocol::{
-    call,
-    whatsapp::{Prices, PricesOf, TemplateFound, TemplateOf, TemplateState},
+    Nothing, call,
+    whatsapp::{
+        Agreement, Offers, Prices, PricesOf, TemplateFound, TemplateOf, TemplateState, WhatsAppNews,
+    },
 };
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, PickChoice, PickList, PickListEvent, SegmentedEvent, TextStyles};
@@ -17,6 +19,7 @@ use gpui::{
 };
 
 use super::{
+    agreement::{PriceAgreement, Signed},
     estimates::{TakePrice, country_name, estimates},
     price_fields::{PRICE, PriceFields, kept, metas_price},
 };
@@ -48,13 +51,16 @@ pub struct HighestPrice {
     is_active: bool,
     /// What the fields wait for was read.
     is_read: bool,
+    /// The agreement, until somebody has signed it.
+    agreement: Option<(Entity<PriceAgreement>, Subscription)>,
+    is_signed: bool,
     prices: Option<Prices>,
     /// From how many days Meta's estimate is.
     days: Option<(Entity<PickList>, Subscription)>,
     fields: Option<PriceFields>,
     heard: Vec<Subscription>,
     progress: Progress,
-    reading: [Option<Task<()>>; 2],
+    reading: [Option<Task<()>>; 3],
 }
 
 impl HighestPrice {
@@ -66,18 +72,21 @@ impl HighestPrice {
             template,
             was: None,
             is_active: false,
+            agreement: None,
+            is_signed: false,
             prices: None,
             days: None,
             fields: None,
             heard: Vec::new(),
             progress: Progress::default(),
-            reading: [None, None],
+            reading: [None, None, None],
         };
+        let offers = ask::<call::WhatsAppOffers, _>(&this.frame, Nothing {}, cx, Self::take_offers);
         let asked = this.template_of();
         let template = asked.and_then(|asked| {
             ask::<call::WhatsAppTemplate, _>(&this.frame, asked, cx, Self::take_template)
         });
-        this.reading = [template, None];
+        this.reading = [offers, template, None];
         this.read_prices(FIRST_DAYS, cx);
         this
     }
@@ -85,6 +94,21 @@ impl HighestPrice {
     fn template_of(&self) -> Option<TemplateOf> {
         let TemplateKey { name, language } = self.template.clone()?;
         Some(TemplateOf { name, language })
+    }
+
+    fn take_offers(&mut self, offers: Offers, cx: &mut Context<Self>) {
+        self.is_signed = matches!(offers.agreement, Agreement::Signed { .. });
+        if !self.is_signed {
+            let frame = self.frame.clone();
+            let agreement = cx.new(|cx| PriceAgreement::new(frame, cx).before_price());
+            let signed = cx.subscribe(&agreement, |this, _, _: &Signed, cx| {
+                this.agreement = None;
+                this.is_signed = true;
+                cx.notify();
+            });
+            self.agreement = Some((agreement, signed));
+        }
+        cx.notify();
     }
 
     fn take_template(&mut self, found: Option<TemplateFound>, cx: &mut Context<Self>) {
@@ -104,7 +128,7 @@ impl HighestPrice {
             this.prices = prices;
             cx.notify();
         };
-        self.reading[1] = ask::<call::WhatsAppPrices, _>(&self.frame, asked, cx, take);
+        self.reading[2] = ask::<call::WhatsAppPrices, _>(&self.frame, asked, cx, take);
     }
 
     /// Makes the fields once everything they begin with was read.
@@ -240,6 +264,12 @@ impl Form for HighestPrice {
 }
 
 impl PlaceView for HighestPrice {
+    fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        if let Some((agreement, _)) = &self.agreement {
+            agreement.update(cx, |agreement, cx| agreement.heard(news, cx));
+        }
+    }
+
     fn keyboard(&self, _cx: &App) -> Option<FocusHandle> {
         Some(self.focus.clone())
     }
@@ -320,13 +350,16 @@ impl HighestPrice {
 
 impl Render for HighestPrice {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((agreement, _)) = &self.agreement {
+            return agreement.clone().into_any_element();
+        }
         if self.fields.is_none() {
             self.make(window, cx);
         }
         let colors = cx.theme().colors;
         let mut left = div();
         let mut right = div();
-        if let (Some(prices), Some(fields)) = (&self.prices, &self.fields) {
+        if let (true, Some(prices), Some(fields)) = (self.is_signed, &self.prices, &self.fields) {
             left = self.own(prices, fields, cx);
             right = self.estimate(prices, fields, cx);
         }
@@ -368,5 +401,6 @@ impl Render for HighestPrice {
         .footer(self.says(cx))
         .footer(cancel)
         .footer(save)
+        .into_any_element()
     }
 }
