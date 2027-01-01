@@ -6,7 +6,7 @@ use blank_protocol::whatsapp::{
 };
 use blank_whatsapp::{Content, OrderState, Payment, SentSpecial};
 
-use crate::whatsapp::parts::{StateTone, When};
+use crate::whatsapp::parts::{MenuChoice, StateTone, When};
 
 /// The order that a message asks to be paid, when it is such a message.
 pub fn order_in(content: &Content) -> Option<&Payment> {
@@ -131,6 +131,20 @@ impl OrderNow {
             (_, Some(step)) => step.next(),
             (_, None) => OrderState::ALL.to_vec(),
         }
+    }
+
+    /// The lines of a menu with the states that can come next.
+    pub fn steps(&self) -> Vec<MenuChoice> {
+        let steps = self.next().into_iter().map(|state| {
+            let choice = MenuChoice::new(state.name(), state.name());
+            match state {
+                OrderState::Canceled if self.was_paid() => {
+                    choice.disabled(true).more("Already paid")
+                }
+                _ => choice,
+            }
+        });
+        steps.collect()
     }
 }
 

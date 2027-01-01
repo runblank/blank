@@ -17,7 +17,7 @@ use crate::whatsapp::{
 };
 
 /// How high the field for the message is.
-const MESSAGE_HEIGHT: f32 = 88.0;
+pub const MESSAGE_HEIGHT: f32 = 88.0;
 
 /// One field of a window.
 pub struct Field {
