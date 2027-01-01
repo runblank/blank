@@ -16,6 +16,7 @@ use super::{
     ask_person, figures, key,
     meta::{Meta, MetaError},
     news,
+    reading::failed,
     service::Service,
     set_up, templates,
 };
@@ -149,20 +150,11 @@ pub(super) async fn disconnect(
     db: &Database,
     name: &str,
 ) -> Result<Nothing, Failure> {
-    let failed = |error: anyhow::Error| match error.is::<blank_db::WhatsAppNotAllowed>() {
-        true => Failure::new(code::FAILED, blank_db::NOT_ALLOWED),
-        false => Failure::new(code::FAILED, format!("{error:#}")),
-    };
     let _alone = shared.whatsapp.alone.lock().await;
-    let may = db.whatsapp_allows("whatsapp.numbers", "UPDATE");
+    let not_allowed = || Failure::new(code::FAILED, blank_db::NOT_ALLOWED);
     let found = db.whatsapp_row::<WhatsAppNumber>(WhatsAppBy::Person, &[name]);
-    let (true, Some(number)) = (may.await.map_err(failed)?, found.await.map_err(failed)?) else {
-        return Err(Failure::new(code::FAILED, blank_db::NOT_ALLOWED));
-    };
-    if let Some(account) = &number.account_id {
-        leave_meta(shared, db, &number, account).await?;
-    }
-    let changed = db.change_whatsapp_row::<WhatsAppNumber>(WhatsAppBy::Person, &[name], |row| {
+    let number = found.await.map_err(failed)?.ok_or_else(not_allowed)?;
+    let leaves = |row: &mut WhatsAppNumber| {
         // Without Meta's ids nothing that comes from Meta is about this number any more.
         row.meta_id = None;
         row.account_id = None;
@@ -171,8 +163,16 @@ pub(super) async fn disconnect(
         row.stopped_until = None;
         row.stopped_why = None;
         row.history_percent = None;
-    });
-    changed.await.map_err(failed)?;
+    };
+    let may = db.whatsapp_may_change(vec![vec![name.to_string()]], leaves);
+    if !may.await.map_err(failed)? {
+        return Err(not_allowed());
+    }
+    if let Some(account) = &number.account_id {
+        leave_meta(shared, db, &number, account).await?;
+    }
+    let changed = db.change_whatsapp_row(WhatsAppBy::Person, &[name], leaves);
+    changed.await.map_err(failed)?.ok_or_else(not_allowed)?;
     ask_person::done(shared, db, &[PersonStep::DisconnectNumber], name).await;
     news::changed(shared, &[Part::Standing, Part::Number, Part::Chats], None);
     Ok(Nothing {})

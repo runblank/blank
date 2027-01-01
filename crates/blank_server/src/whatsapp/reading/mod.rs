@@ -26,7 +26,10 @@ pub(super) mod standing;
 pub(super) mod templates;
 
 pub(super) fn failed(error: anyhow::Error) -> Failure {
-    Failure::new(code::FAILED, format!("{error:#}"))
+    match error.is::<blank_db::WhatsAppNotAllowed>() {
+        true => Failure::new(code::FAILED, blank_db::NOT_ALLOWED),
+        false => Failure::new(code::FAILED, format!("{error:#}")),
+    }
 }
 
 fn find(asked: ListOf) -> WhatsAppFind {
