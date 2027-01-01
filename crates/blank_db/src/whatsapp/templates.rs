@@ -14,7 +14,7 @@ kept! {
     "name = {} AND language = {}",
     "name language category state why text variables parts group_name @sendable_again_at \
      @editable_again_at sent read tapped moves_to @moves_on meta_id content kind quality \
-     delivered !state_at !edited_at *edits @used_at moved_from @moved_at compared",
+     delivered !state_at !edited_at *edits @used_at moved_from @moved_at compared edit",
     /// One template. Its name and its language belong to it together. Moments are seconds
     /// since 1970 (UTC).
     #[derive(Debug)]
@@ -55,6 +55,8 @@ kept! {
         pub moved_from: Option<String>,
         pub moved_at: Option<i64>,
         pub compared: Option<StoredObject>,
+        /// What replaces it once that is submitted. Only for a template that Meta has already.
+        pub edit: Option<StoredObject>,
     }
 }
 
