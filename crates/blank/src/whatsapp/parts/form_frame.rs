@@ -20,6 +20,8 @@ pub enum FormFieldEvent {
     Left,
     /// "Add variable" was clicked. Put one in with `insert`.
     VariableWanted,
+    /// The cross in the field was clicked, which takes the field away.
+    Removed,
 }
 
 /// How a field stands.

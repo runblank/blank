@@ -4,8 +4,8 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{TextInput, TextInputEvent, TextStyles, icons, sizes::CORNER_SMALL};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Render, SharedString,
-    Subscription, Task, Window, div, prelude::*, px, svg,
+    App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Render,
+    SharedString, Stateful, Subscription, Task, Window, div, prelude::*, px, svg,
 };
 
 use super::form_frame::{FieldLook, FormFieldEvent, TYPING_PAUSE, form_count, form_frame};
@@ -20,6 +20,7 @@ pub struct FormText {
     in_dialog: bool,
     /// The counter shows only while somebody types in the field.
     quiet_count: bool,
+    cross: bool,
     pause: Option<Task<()>>,
     _heard: [Subscription; 2],
 }
@@ -60,6 +61,7 @@ impl FormText {
             before: None,
             in_dialog: false,
             quiet_count: false,
+            cross: false,
             pause: None,
             _heard: [typed, left],
         }
@@ -126,11 +128,41 @@ impl FormText {
         cx.notify();
     }
 
+    /// Has a cross at its right that takes the field away.
+    pub fn set_cross(&mut self, cross: bool, cx: &mut Context<Self>) {
+        if self.cross != cross {
+            self.cross = cross;
+            cx.notify();
+        }
+    }
+
     /// Shows a variable as a small tag in front of the text, such as the end of an address
     /// that differs for everybody.
     pub fn set_before(&mut self, tag: Option<SharedString>, cx: &mut Context<Self>) {
         self.before = tag;
         cx.notify();
+    }
+
+    /// The cross that takes the field away.
+    fn draw_cross(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = cx.theme().colors;
+        div()
+            .id("remove-field")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(22.0))
+            .ml(px(6.0))
+            .mr(px(-6.0))
+            .rounded(px(CORNER_SMALL))
+            .cursor_pointer()
+            .hover(move |style| style.bg(colors.fill))
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(FormFieldEvent::Removed);
+            }))
+            .child(svg().data(icons::X).size(px(12.0)).text_color(colors.soft))
     }
 
     fn typed(&mut self, cx: &mut Context<Self>) {
@@ -165,6 +197,7 @@ impl Render for FormText {
                     this.text_size(px(12.0)).text_color(colors.soft)
                 })
         });
+        let cross = self.cross.then(|| self.draw_cross(cx));
         let tag = self.before.clone().map(|tag| {
             div()
                 .flex_none()
@@ -217,6 +250,6 @@ impl Render for FormText {
                 }))
                 .child(div().flex_1().min_w_0().child(input))
         };
-        frame.children(count).children(variable)
+        frame.children(count).children(cross).children(variable)
     }
 }
