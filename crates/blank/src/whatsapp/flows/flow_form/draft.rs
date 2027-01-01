@@ -24,7 +24,7 @@ use crate::{
     whatsapp::{
         leaving::keep_trying,
         template_form::{
-            asking::ask,
+            asking::{ask, ask_until_it_comes},
             submit::{did_not_work, run},
         },
     },
@@ -172,7 +172,20 @@ impl FlowForm {
     pub(super) fn begin(&mut self, cx: &mut Context<Self>) {
         match self.start.clone() {
             FlowStart::New => self.look_for_written(cx),
-            FlowStart::Edit(name) => self.read_draft(name, cx),
+            FlowStart::Edit(name) => {
+                // An empty form under "Edit flow" would be taken for an empty flow.
+                let asked = ByName { name };
+                ask_until_it_comes::<call::WhatsAppFlow, _>(
+                    &self.frame,
+                    asked,
+                    cx,
+                    |this, found, cx| {
+                        if this.draft.name.is_none() {
+                            this.take_found(found, cx);
+                        }
+                    },
+                );
+            }
             FlowStart::Copy(name) => {
                 let asked = ByName { name };
                 ask::<call::WhatsAppFlow, _>(&self.frame, asked, cx, |this, found, cx| {
@@ -219,12 +232,14 @@ impl FlowForm {
 
     fn read_draft(&mut self, name: String, cx: &mut Context<Self>) {
         let asked = ByName { name };
-        ask::<call::WhatsAppFlow, _>(&self.frame, asked, cx, |this, found, cx| {
-            let busy = this.draft.keeping.is_some() || this.finishing.is_some();
-            if let Some(found) = found.filter(|_| !busy) {
-                this.take(found, cx);
-            }
-        });
+        ask::<call::WhatsAppFlow, _>(&self.frame, asked, cx, Self::take_found);
+    }
+
+    fn take_found(&mut self, found: Option<FlowFound>, cx: &mut Context<Self>) {
+        let busy = self.draft.keeping.is_some() || self.finishing.is_some();
+        if let Some(found) = found.filter(|_| !busy) {
+            self.take(found, cx);
+        }
     }
 
     fn take(&mut self, found: FlowFound, cx: &mut Context<Self>) {
