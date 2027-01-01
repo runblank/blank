@@ -6,14 +6,15 @@ use crate::{
     Nothing,
     whatsapp::{
         Account, AdGreeting, AttemptOf, Audience, AudienceList, AudienceOf, BlockedOf,
-        BlockedPerson, BusinessDetails, ByName, Call, CallsOf, Campaign, CampaignLine,
-        CampaignPeople, CampaignPeopleOf, CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf,
-        ConnectBegin, ConnectState, ConnectUrl, CountWebsite, DoOf, DoneOr, FileOf, FilePart,
-        FilePut, FileTaken, FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, Group, GroupLine,
-        GroupOf, InChat, Insights, InsightsOf, LinkLine, ListOf, Listed, MessagePage, MessagesOf,
-        NumberFound, Offers, PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf,
-        ProductLine, ReadyTemplate, Signer, SignupLink, Standing, TemplateFound, TemplateGroup,
-        TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
+        BlockedPerson, BusinessDetails, ByName, Call, CallNow, CallOf, CallStep, CallStepped,
+        CallsOf, Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf, CampaignsOf,
+        CatalogSetup, Chat, ChatLine, ChatOf, ConnectBegin, ConnectState, ConnectUrl, CountWebsite,
+        DoOf, DoneOr, FileOf, FilePart, FilePut, FileTaken, FlowAnswerLine, FlowAnswersOf,
+        FlowFound, FlowLine, Group, GroupLine, GroupOf, InChat, Insights, InsightsOf, LinkLine,
+        ListOf, Listed, MessagePage, MessagesOf, NumberFound, Offers, PaymentAccounts, PaymentLine,
+        PersonFound, Prices, PricesOf, ProductLine, ReadyTemplate, Signer, SignupLink, Standing,
+        TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf,
+        ValuesOf,
     },
 };
 
@@ -42,6 +43,26 @@ impl Method for WhatsAppCalls {
     const NAME: &'static str = "whatsapp_calls";
     type Params = CallsOf;
     type Answer = Listed<Call>;
+}
+
+/// Does one thing with a call: takes it, passes on what this computer says of its
+/// sound, or ends it.
+pub struct WhatsAppCallStep;
+
+impl Method for WhatsAppCallStep {
+    const NAME: &'static str = "whatsapp_call_step";
+    type Params = CallStep;
+    type Answer = CallStepped;
+}
+
+/// How one call stands, with what Meta says of its sound. Asked again when a notice says that
+/// calls changed. Nothing when there is no such call.
+pub struct WhatsAppCallNow;
+
+impl Method for WhatsAppCallNow {
+    const NAME: &'static str = "whatsapp_call_now";
+    type Params = CallOf;
+    type Answer = Option<CallNow>;
 }
 
 /// A part of the products of the catalog.

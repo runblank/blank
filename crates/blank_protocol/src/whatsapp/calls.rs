@@ -1,6 +1,11 @@
-//! Calls, in their list and in a chat.
+//! Calls, in their list and in a chat, and the one that goes on.
+//!
+//! The voices of a call never come through the server. They go between the computer of whoever
+//! is on the call and Meta. For that the two tell each other once how they can be reached and
+//! which sound they understand, in the words of WebRTC (SDP). Those words, called the sound
+//! here, are all that is passed on.
 
-use blank_whatsapp::FileRef;
+use blank_whatsapp::{FileRef, Refusal};
 use serde::{Deserialize, Serialize};
 
 use super::ListOf;
@@ -65,4 +70,67 @@ pub struct Said {
     /// Who said it. Empty when that isn't known, as in a voicemail.
     pub by: String,
     pub text: String,
+}
+
+/// Does one thing with a call.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum CallStep {
+    /// Takes a call that rings. Only the first one to do it gets it, and the answer holds
+    /// Meta's offer.
+    Take { call: String },
+    /// Ends a call, or declines one that rings.
+    End { call: String },
+}
+
+/// What came of a step.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallStepped {
+    /// How the call stands now. Missing when there is no such call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<CallNow>,
+    /// Why the step was not done.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<Refusal>,
+}
+
+/// Names one call.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallOf {
+    pub call: String,
+}
+
+/// How one call stands for the person who asks.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallNow {
+    pub call: String,
+    pub chat: String,
+    /// The other person's name. Empty when only their phone number is known.
+    pub person: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<String>,
+    /// The number of the business.
+    pub number: String,
+    pub from_customer: bool,
+    pub state: CallState,
+    /// What Meta said of its sound: its offer, once a call is taken. Only whoever is on the
+    /// call gets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
+}
+
+/// How far a call is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CallState {
+    /// It rings, here or at the customer.
+    Ringing,
+    /// The person who asks has taken it, and its sound isn't connected yet.
+    Taken,
+    /// Somebody else of the team has it.
+    Elsewhere,
+    Talking {
+        since: i64,
+    },
+    Ended,
 }

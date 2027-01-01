@@ -27,7 +27,7 @@ mod templates;
 
 pub use account::{Account, AccountNumber, Paying};
 pub use audience::{Audience, AudienceList, AudienceOf, AudiencePerson, LeftOut, LeftOutWhy};
-pub use calls::{Call, CallKind, CallsOf, Said};
+pub use calls::{Call, CallKind, CallNow, CallOf, CallState, CallStep, CallStepped, CallsOf, Said};
 pub use campaigns::{
     Campaign, CampaignLine, CampaignPeople, CampaignPeopleOf, CampaignPerson, CampaignState,
     CampaignTab, CampaignsOf, LooksFor, MetaChooses, OnWebsite,
