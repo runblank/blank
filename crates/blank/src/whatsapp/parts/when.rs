@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use jiff::{civil, tz::TimeZone};
 
+use super::asked::day_read;
 use crate::{
     cloud_time::{LocalDay, LocalTime, clock_text, day_number, full_date_text, local_time},
     days::{MONTH_NAMES, WEEKDAY_SHORT},
@@ -128,6 +129,11 @@ pub fn date_span(from: LocalDay, to: LocalDay) -> String {
         return format!("{} {} to {}", month(from.month), from.day, short_date(to));
     }
     format!("{} to {}", short_date(from), short_date(to))
+}
+
+/// A day the database gives as `2027-01-05`, as a sentence has it: `January 5, 2027`.
+pub fn written_day(day: &str) -> String {
+    day_read(day).map_or(day.to_string(), full_date_text)
 }
 
 /// A day in a table: `Jan 2, 2027`.

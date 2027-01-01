@@ -10,11 +10,13 @@ use blank_protocol::{
     },
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{PickChoice, Segmented, SegmentedEvent, TextStyles, icons, sizes::CORNER_CONTROL};
-use blank_whatsapp::Template;
+use blank_ui::{
+    DayChart, PickChoice, Segmented, SegmentedEvent, TextStyles, icons, sizes::CORNER_CONTROL,
+};
+use blank_whatsapp::{Money, Template};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, Render, Subscription, Task,
-    Window, div, prelude::*, px, svg,
+    AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, Render, Stateful, Subscription,
+    Task, Window, div, prelude::*, px, svg,
 };
 
 use crate::whatsapp::{
@@ -26,7 +28,9 @@ use crate::whatsapp::{
         amount::{count, money, price, rough_cost},
         ask, form_page, form_section, phone_side,
         taps::tap_words,
-        template_phone, why_words,
+        template_phone,
+        when::written_day,
+        why_words,
     },
     templates::rows::percent,
 };
@@ -85,6 +89,8 @@ pub struct TemplateResults {
     time: Entity<Segmented>,
     /// What became of its messages in that time.
     results: Option<Results>,
+    /// The figure that is shown day by day.
+    shown: Figure,
     reading: [Option<Task<()>>; 3],
     _heard: [Subscription; 2],
 }
@@ -109,6 +115,7 @@ impl TemplateResults {
             pictures: Rc::new(move |file, cx| Files::picture(&files, file, cx)),
             time,
             results: None,
+            shown: Figure::Delivered,
             reading: Default::default(),
             _heard: [fetched, picked],
         };
@@ -169,8 +176,8 @@ impl PlaceView for TemplateResults {
 }
 
 impl TemplateResults {
-    /// Every figure of the whole time.
-    fn figures(&self, results: &Results, template: &Template, cx: &App) -> Div {
+    /// Every figure of the whole time. A click shows it day by day.
+    fn figures(&self, results: &Results, template: &Template, cx: &mut Context<Self>) -> Div {
         let sum = |figure: Figure| figure.sum(&results.days);
         let (sent, delivered) = (sum(Figure::Sent), sum(Figure::Delivered));
         let tiles = Figure::ALL.map(|figure| {
@@ -192,7 +199,7 @@ impl TemplateResults {
                 Figure::Cost => cost(value as i64, &results.currency),
                 _ => count(value),
             };
-            tile(words, value, under, cx)
+            self.tile(figure, words, value, under, cx)
         });
         div()
             .col_span(4)
@@ -200,6 +207,83 @@ impl TemplateResults {
             .grid_cols(5)
             .gap(px(8.0))
             .children(tiles)
+    }
+
+    fn tile(
+        &self,
+        figure: Figure,
+        words: &'static str,
+        value: String,
+        under: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let colors = cx.theme().colors;
+        let is_shown = self.shown == figure;
+        let small = || {
+            div()
+                .h(px(16.0))
+                .text_meta()
+                .line_height(px(16.0))
+                .text_color(colors.soft)
+                .truncate()
+        };
+        // The thicker line of the figure that is shown lies inside of its box.
+        let inner = div()
+            .absolute()
+            .inset_0()
+            .rounded(px(CORNER_CONTROL - 1.0))
+            .border_1()
+            .border_color(colors.main);
+        div()
+            .id(words)
+            .relative()
+            .min_w_0()
+            .pt(px(9.0))
+            .px(px(12.0))
+            .pb(px(8.0))
+            .rounded(px(CORNER_CONTROL))
+            .border_1()
+            .border_color(if is_shown { colors.main } else { colors.edge })
+            .bg(colors.field)
+            .cursor_pointer()
+            .when(!is_shown, |tile| {
+                tile.hover(|style| style.border_color(colors.mark))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.shown = figure;
+                cx.notify();
+            }))
+            .when(is_shown, |tile| tile.child(inner))
+            .child(small().child(words))
+            .child(
+                div()
+                    .text_size(px(17.0))
+                    .line_height(px(24.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(value),
+            )
+            .child(small().children(under))
+    }
+
+    /// The figure that is shown, day by day.
+    fn by_day(&self, results: &Results) -> Div {
+        let currency = results.currency.clone();
+        let is_cost = self.shown == Figure::Cost;
+        let unit = Money::of(1.0, &currency).map_or(1, |unit| unit.amount);
+        let unit = if is_cost { unit.max(1) as f64 } else { 1.0 };
+        let days = results.days.iter().map(|day| {
+            let value = self.shown.of(day) as f64 / unit;
+            (written_day(&day.day).into(), value)
+        });
+        let chart = DayChart::new(
+            "results-by-day",
+            days.collect(),
+            move |value| match is_cost {
+                true => cost((value * unit).round() as i64, &currency),
+                false => count(value as u64),
+            },
+        );
+        div().col_span(4).child(chart)
     }
 
     /// Why messages did not arrive.
@@ -238,37 +322,6 @@ impl TemplateResults {
     }
 }
 
-/// One figure, with its share under it.
-fn tile(words: &'static str, value: String, under: Option<String>, cx: &App) -> Div {
-    let colors = cx.theme().colors;
-    let small = || {
-        div()
-            .h(px(16.0))
-            .text_meta()
-            .line_height(px(16.0))
-            .text_color(colors.soft)
-            .truncate()
-    };
-    div()
-        .min_w_0()
-        .pt(px(9.0))
-        .px(px(12.0))
-        .pb(px(8.0))
-        .rounded(px(CORNER_CONTROL))
-        .border_1()
-        .border_color(colors.edge)
-        .bg(colors.field)
-        .child(small().child(words))
-        .child(
-            div()
-                .text_size(px(17.0))
-                .line_height(px(24.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(value),
-        )
-        .child(small().children(under))
-}
-
 /// What messages cost, to the whole unit from ten on.
 fn cost(smallest: i64, currency: &str) -> String {
     match smallest {
@@ -284,7 +337,9 @@ impl Render for TemplateResults {
             return row;
         };
         let template = &found.template;
-        let figures = form_section(true, cx).child(self.figures(results, template, cx));
+        let by_day = form_section(true, cx)
+            .child(self.figures(results, template, cx))
+            .child(self.by_day(results));
         let why = form_section(false, cx).child(self.not_delivered(&results.not_delivered, cx));
         let business = self.business.clone();
         let phone = template_phone(
@@ -294,7 +349,7 @@ impl Render for TemplateResults {
             Some(&self.pictures),
             cx,
         );
-        row.child(form_page().child(figures).child(why))
+        row.child(form_page().child(by_day).child(why))
             .child(phone_side(phone, cx))
     }
 }
