@@ -10,11 +10,12 @@ use super::kept::kept;
 kept! {
     "whatsapp.groups",
     "id = {}",
-    "id name about number state link =people =@can_write_until meta_id !state_at why approves photo",
+    "id name about number state link =people =@can_write_until meta_id !state_at why approves photo \
+     request new_photo @changed_at",
     /// One group. Moments are seconds since 1970 (UTC).
     #[derive(Debug)]
     pub struct WhatsAppGroup {
-        /// The id of its chat.
+        /// The id of its chat. A new group leaves it empty and gets a chat.
         pub id: String,
         pub name: String,
         pub about: String,
@@ -27,10 +28,17 @@ kept! {
         pub can_write_until: Option<i64>,
         pub meta_id: Option<String>,
         pub state_at: i64,
+        /// Why Meta didn't do what it was asked last.
         pub why: Option<String>,
         /// Whether each person is approved before they are in.
         pub approves: bool,
         pub photo: Option<String>,
+        /// Meta's id of what it was asked and hasn't answered, and `asked` until it gave one.
+        pub request: Option<String>,
+        /// The photo it has once Meta takes it.
+        pub new_photo: Option<String>,
+        /// When Meta last changed its name, its photo or what it is for.
+        pub changed_at: Option<i64>,
     }
 }
 
@@ -59,14 +67,15 @@ impl WhatsAppListed for WhatsAppGroup {
 kept! {
     "whatsapp.group_members",
     "place = {}::text::bigint",
-    "=place group_id person state number phone meta_id !at request why",
+    "=place group_id person state number phone meta_id !at request why waits",
     /// Somebody in a group, or who wants to be. It has no `Debug`, so that nobody's name or
     /// phone number is printed by accident.
     pub struct WhatsAppMember {
         pub place: i64,
         pub group_id: String,
         pub person: String,
-        /// `in`, `asked to join`, `left` or `removed`, and since when.
+        /// `in`, `asked to join`, `left`, `removed`, `turned away` or `took it back`, and since
+        /// when. Of a wish to join, when they asked.
         pub state: String,
         pub number: String,
         pub phone: Option<String>,
@@ -74,7 +83,10 @@ kept! {
         pub at: i64,
         /// Meta's id of their wish to join.
         pub request: Option<String>,
+        /// Why Meta didn't do with them what it was asked.
         pub why: Option<String>,
+        /// What Meta was asked and hasn't done yet: `approve`, `reject` or `remove`.
+        pub waits: Option<String>,
     }
 }
 
