@@ -146,6 +146,12 @@ pub struct ThemeColors {
     pub bad_down: Hsla,
     /// Line of Delete under the pointer.
     pub bad_line: Hsla,
+    /// Fill of a yellow notice: something outside Blank stops or limits what is shown.
+    pub note_fill: Hsla,
+    /// Line around a yellow notice.
+    pub note_line: Hsla,
+    /// The icon of a yellow notice, and words that warn without stopping.
+    pub note_ink: Hsla,
     /// Status square, neutral.
     pub status_new: Hsla,
     /// Status square, under way.
@@ -233,6 +239,9 @@ impl ThemeColors {
             bad_fill: rgb(0x312e35).into(),
             bad_down: rgb(0x44383e).into(),
             bad_line: rgb(0x704f51).into(),
+            note_fill: rgb(0x3b3421).into(),
+            note_line: rgb(0x665630).into(),
+            note_ink: rgb(0xe3b04a).into(),
             status_new: rgb(0x7f868f).into(),
             status_talk: rgb(0xccd1d7).into(),
             status_sent: rgb(0xe3a233).into(),
@@ -308,6 +317,9 @@ impl ThemeColors {
             bad_fill: rgb(0xfbefee).into(),
             bad_down: rgb(0xf6dcda).into(),
             bad_line: rgb(0xe2b0ab).into(),
+            note_fill: rgb(0xfdf2cf).into(),
+            note_line: rgb(0xecd08a).into(),
+            note_ink: rgb(0x8a5a00).into(),
             status_new: rgb(0x9aa2ac).into(),
             status_talk: rgb(0x4b5461).into(),
             status_sent: rgb(0xdc8e00).into(),
@@ -401,6 +413,9 @@ impl ThemeColors {
             bad_fill,
             bad_down,
             bad_line,
+            note_fill,
+            note_line,
+            note_ink,
             status_new,
             status_talk,
             status_sent,
