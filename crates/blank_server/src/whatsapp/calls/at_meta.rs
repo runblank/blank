@@ -17,6 +17,11 @@ pub(super) const HOURS_AT_META: &str = "hours_at_meta";
 
 /// The settings as Meta takes them, each under Meta's name.
 pub(super) fn for_meta(settings: &CallSettings, clock: &Clock, zone: &str) -> Map<String, Value> {
+    let (shown, countries) = match &settings.button_for {
+        ButtonFor::Everyone => ("DEFAULT", &[][..]),
+        ButtonFor::Nobody => ("DISABLE_ALL", &[][..]),
+        ButtonFor::Countries(codes) => ("DEFAULT", &codes[..]),
+    };
     let hours = match hours_for_meta(settings, clock) {
         Some(week) => json!({
             "status": "ENABLED",
@@ -27,6 +32,11 @@ pub(super) fn for_meta(settings: &CallSettings, clock: &Clock, zone: &str) -> Ma
     };
     let all = [
         ("status", json!(on_or_off(settings.on))),
+        ("call_icon_visibility", json!(shown)),
+        (
+            "call_icons",
+            json!({ "restrict_to_user_countries": countries }),
+        ),
         ("call_hours", hours),
         (
             "callback_permission_status",

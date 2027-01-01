@@ -2,8 +2,8 @@
 //! the business is open.
 
 use blank_db::WhatsAppNumber;
-use blank_protocol::whatsapp::{CallSettings, PhoneSystem};
-use blank_whatsapp::{Clock, SetCalls, SpecialDay, Weekday, rules::numbers::minutes};
+use blank_protocol::whatsapp::{ButtonFor, CallSettings, PhoneSystem};
+use blank_whatsapp::{Clock, SetCalls, SpecialDay, Weekday, country_name, rules::numbers::minutes};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
@@ -82,6 +82,14 @@ pub(super) fn as_given(name: &str, settings: &CallSettings) -> SetCalls {
         on: Some(settings.on),
         hours: Some(Weekday::ALL.into_iter().zip(hours).collect()),
         special_days: Some(special.collect()),
+        button_for: Some(match &settings.button_for {
+            ButtonFor::Everyone => "everyone".to_string(),
+            ButtonFor::Nobody => "nobody".to_string(),
+            ButtonFor::Countries(codes) => {
+                let names = codes.iter().map(|code| country_name(code).unwrap_or(code));
+                names.collect::<Vec<_>>().join(", ")
+            }
+        }),
         offer_call_back: Some(settings.offer_call_back),
         ..SetCalls::default()
     }

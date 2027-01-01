@@ -1,7 +1,7 @@
 //! What a change makes of the settings for calls.
 
-use blank_protocol::whatsapp::{CallSettings, SpecialDay};
-use blank_whatsapp::{Clock, Refusal, SetCalls, Weekday};
+use blank_protocol::whatsapp::{ButtonFor, CallSettings, SpecialDay};
+use blank_whatsapp::{Clock, Refusal, SetCalls, Weekday, country_code};
 
 use super::moment;
 use crate::whatsapp::functions::{By, Work};
@@ -51,5 +51,34 @@ pub(super) fn merged(
         }
         now.special_days.sort_by(|a, b| a.day.cmp(&b.day));
     }
+    if let Some(who) = &with.button_for {
+        match button_for(who) {
+            Ok(who) => now.button_for = who,
+            Err(why) => wrong.push(why),
+        }
+    }
     now
+}
+
+fn button_for(who: &str) -> Result<ButtonFor, Refusal> {
+    Ok(match who.trim().to_lowercase().as_str() {
+        "everyone" => ButtonFor::Everyone,
+        "nobody" => ButtonFor::Nobody,
+        _ => {
+            let code = |named: &str| {
+                let why = format!("There is no country {}.", named.trim());
+                let why = Refusal::at("button_for", why);
+                let code = country_code(named).map(str::to_string);
+                code.ok_or_else(|| why.next("everyone, nobody, or countries by name"))
+            };
+            let named = who.split(',').filter(|named| !named.trim().is_empty());
+            let mut codes = named.map(code).collect::<Result<Vec<_>, _>>()?;
+            codes.sort();
+            codes.dedup();
+            match codes.is_empty() {
+                true => ButtonFor::Nobody,
+                false => ButtonFor::Countries(codes),
+            }
+        }
+    })
 }
