@@ -1,9 +1,12 @@
 //! What Meta reports about a call. It tells it late, twice and in any order.
 
-use super::chat_with;
+use sqlx::PgConnection;
+
+use super::{WhatsAppTaken, chat_with};
 use crate::Database;
+use crate::whatsapp::files::wanted;
 use crate::whatsapp::kept::{add_many, by_meta_id, save};
-use crate::whatsapp::{WhatsAppBy, WhatsAppCall, WhatsAppChat, write};
+use crate::whatsapp::{WhatsAppBy, WhatsAppCall, WhatsAppChat, WhatsAppFileOf, write};
 
 /// A call as it is now that Meta told something about it.
 #[derive(Clone, PartialEq)]
@@ -58,4 +61,20 @@ impl Database {
             .await
         })
     }
+}
+
+/// Keeps that the voicemail of a call has to be fetched.
+pub(super) async fn voicemail(
+    conn: &mut PgConnection,
+    call: &str,
+    file: &str,
+) -> anyhow::Result<WhatsAppTaken> {
+    let Some(call) = by_meta_id::<WhatsAppCall>(&mut *conn, call, false).await? else {
+        return Ok(WhatsAppTaken::Unknown);
+    };
+    if call.voicemail_file.is_some() {
+        return Ok(WhatsAppTaken::Same);
+    }
+    wanted(conn, &call.id, WhatsAppFileOf::Voicemail, file).await?;
+    Ok(WhatsAppTaken::Voicemail)
 }

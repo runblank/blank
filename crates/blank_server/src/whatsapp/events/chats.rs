@@ -175,6 +175,7 @@ async fn follow(shared: &Arc<Shared>, db: &Database, taken: WhatsAppTaken) -> Op
         WhatsAppTaken::Unknown => return Some(Why::NotHere),
         WhatsAppTaken::Same => {}
         WhatsAppTaken::Changed(chat) => news::changed(shared, &chats, Some(&chat)),
+        WhatsAppTaken::Voicemail => shared.whatsapp.files.notify_one(),
         WhatsAppTaken::Moved(message) => {
             news::changed(shared, &chats, Some(&message.chat));
             if message.campaign.is_some() {

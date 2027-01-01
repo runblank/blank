@@ -44,6 +44,9 @@ pub struct WhatsAppReport {
 pub enum WhatsAppReported {
     /// A message, with Meta's id of the file in it. What it answers is Meta's id too.
     Message(Box<WhatsAppMessage>, Option<String>),
+    /// What somebody said after the tone, because nobody took their call: Meta's ids of the call
+    /// and of the sound.
+    Voicemail { call: String, file: String },
     /// How far a message of the business got.
     Status(Box<WhatsAppStatus>),
     /// A reaction to a message, or none any more.
@@ -84,6 +87,8 @@ pub enum WhatsAppTaken {
     Again(Box<WhatsAppMessage>),
     /// A message of the business got further, or Meta said what it counts as.
     Moved(Box<WhatsAppMessage>),
+    /// A call has a voicemail, which has to be fetched.
+    Voicemail,
     /// A message in the chat with this id was taken back, and this file of it isn't needed
     /// any more.
     TakenBack(String, Option<String>),
@@ -126,6 +131,7 @@ async fn take(conn: &mut PgConnection, report: &WhatsAppReport) -> anyhow::Resul
         WhatsAppReported::Message(message, file) => {
             messages::came(conn, report, message, file.as_deref()).await
         }
+        WhatsAppReported::Voicemail { call, file } => calls::voicemail(conn, call, file).await,
         WhatsAppReported::Status(status) => statuses::came(conn, report, status).await,
         WhatsAppReported::Reaction {
             to,

@@ -14,6 +14,9 @@ use serde_json::{Map, Value};
 /// Meta's number for a message that was not sent because the security code is another one.
 const OTHER_CODE: i64 = 137_000;
 
+/// How Meta's ids of calls begin.
+const CALL: &str = "wacid.";
+
 /// The chat with this person on a number, as far as Meta says.
 pub(super) fn with(number: &str, who: Who) -> WhatsAppChat {
     WhatsAppChat {
@@ -63,6 +66,13 @@ fn message(number: &str, came: MessageCame, state: Option<&str>) -> WhatsAppRepo
     };
     let from_customer = came.from_customer;
     let what = match came.said {
+        // What somebody says after the tone has the id of their call.
+        Said::Message {
+            file: Some(file), ..
+        } if from_customer && came.id.starts_with(CALL) => WhatsAppReported::Voicemail {
+            call: came.id,
+            file,
+        },
         Said::Message { content, file, .. } => {
             let row = WhatsAppMessage {
                 from_customer,
