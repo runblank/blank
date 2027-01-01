@@ -3,6 +3,8 @@
 
 use blank_whatsapp::{Header, Template, TemplateButton};
 
+use super::kind_words::{OF_KIND, words_of};
+
 /// The field for the minutes after which a login code expires.
 pub const MINUTES: &str = "code.expires_minutes";
 
@@ -28,6 +30,9 @@ pub fn read(template: &Template, at: &str) -> Option<String> {
                 0 => String::new(),
                 minutes => minutes.to_string(),
             });
+        }
+        _ if at.starts_with(OF_KIND) => {
+            return words_of(&mut template.kind.clone(), at).cloned();
         }
         _ => {
             let (place, field) = button_field(at)?;
@@ -59,6 +64,10 @@ pub fn write(template: &mut Template, at: &str, words: String) {
             template.code.expires_minutes = Some(digits.parse().unwrap_or(0));
             return;
         }
+        _ if at.starts_with(OF_KIND) => match words_of(&mut template.kind, at) {
+            Some(words) => words,
+            None => return,
+        },
         _ => {
             let found = button_field(at)
                 .and_then(|(place, field)| Some((template.buttons.get_mut(place)?, field)));

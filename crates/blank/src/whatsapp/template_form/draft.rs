@@ -11,7 +11,7 @@ use blank_protocol::{
 use blank_whatsapp::{ButtonKind, Category, Refusal, SaveTemplate, SavedTemplate, Template};
 use gpui::{App, Context, Task};
 
-use super::{TemplateForm, asking::ask, merge::merge};
+use super::{TemplateForm, asking::ask, kind_words::OF_KIND, merge::merge};
 use crate::whatsapp::{TemplateKey, TemplateStart};
 
 /// How long after the last change a draft is kept.
@@ -209,11 +209,14 @@ impl TemplateForm {
 
     /// The workspace says this now. What was changed here since then stays.
     pub(super) fn take_over(&mut self, theirs: Template, cx: &mut Context<Self>) {
-        let buttons = self.template.buttons.clone();
+        let (buttons, kind) = (self.template.buttons.clone(), self.template.kind.clone());
         merge(&mut self.template, &self.draft.kept, &theirs);
         self.draft.kept = theirs;
         if self.template.buttons != buttons {
-            self.forget_button_fields();
+            self.forget_fields("buttons.");
+        }
+        if self.template.kind != kind {
+            self.forget_fields(OF_KIND);
         }
         self.check();
         cx.notify();

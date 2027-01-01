@@ -131,6 +131,7 @@ impl TemplateForm {
             && let Some(usual) = kinds.into_iter().next()
         {
             self.template.kind = usual;
+            self.forget_kind();
         }
         // A login code has Meta's own words. The others stay in the form for the way back.
         if category != Category::Authentication {
@@ -159,9 +160,7 @@ impl TemplateForm {
                 if let Some(kind) = taken
                     && kind.name() != this.template.kind.name()
                 {
-                    this.template.kind = kind;
-                    settle(&mut this.template);
-                    this.changed(cx);
+                    this.set_kind(kind, cx);
                 }
             },
             window,

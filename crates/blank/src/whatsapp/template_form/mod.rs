@@ -3,6 +3,7 @@
 mod about;
 mod asking;
 pub mod beside;
+mod booking;
 mod button_kinds;
 mod button_row;
 mod buttons;
@@ -11,6 +12,7 @@ mod choice_box;
 mod draft;
 mod fields;
 mod header_file;
+mod kind_words;
 pub mod library;
 mod login;
 mod merge;
@@ -33,7 +35,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::{Button, Segmented};
 use blank_whatsapp::{
     Category, Fix, Header, Refusal, Template,
-    rules::template::{Known, check, fix, settle},
+    rules::template::{Known, check, fix, keeps, settle},
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, Pixels, Point, Render, ScrollHandle,
@@ -292,9 +294,11 @@ impl PlaceView for TemplateForm {
 impl Render for TemplateForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let about = self.about(window, cx);
+        let has_buttons = keeps(&self.template.kind, self.template.category).buttons;
         let rest = match self.template.category {
             Category::Authentication => vec![self.login(window, cx)],
-            _ => vec![self.message(window, cx), self.buttons_section(window, cx)],
+            _ if has_buttons => vec![self.message(window, cx), self.buttons_section(window, cx)],
+            _ => vec![self.message(window, cx)],
         };
         div()
             .flex()

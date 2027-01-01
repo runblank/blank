@@ -145,14 +145,15 @@ impl TemplateForm {
             (false, None) if self.template.footer == STOP_FOOTER => self.template.footer.clear(),
             (false, None) => {}
         }
-        self.forget_button_fields();
+        self.forget_fields("buttons.");
         self.changed(cx);
     }
 
-    /// A field belongs to a place, and another button may stand there now.
-    pub(super) fn forget_button_fields(&mut self) {
-        self.fields.retain(|at, _| !at.starts_with("buttons."));
-        self.picks.retain(|at, _| !at.starts_with("buttons."));
+    /// Lets go of the fields whose names begin with `start`. A field belongs to a place, and
+    /// another button or another card may stand there now.
+    pub(super) fn forget_fields(&mut self, start: &str) {
+        self.fields.retain(|at, _| !at.starts_with(start));
+        self.picks.retain(|at, _| !at.starts_with(start));
     }
 
     /// The open part of a menu. `taken` takes the key of what was chosen in it.
