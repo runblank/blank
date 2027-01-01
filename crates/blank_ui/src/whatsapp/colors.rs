@@ -172,6 +172,16 @@ pub(super) fn mine() -> Hsla {
     rgb(0xd9fdd3).into()
 }
 
+/// The line around the ways on from a business's page.
+pub(super) fn way_line() -> Hsla {
+    rgb(0xe2e6e9).into()
+}
+
+/// The icons in them.
+pub(super) fn way() -> Hsla {
+    rgb(0x00805f).into()
+}
+
 /// The chat behind the invite of a group.
 pub(super) fn lighter_dim() -> Hsla {
     rgba(0x0b141a6b).into()

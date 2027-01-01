@@ -13,6 +13,7 @@ use super::{
     colors,
     flow::{flow_screen, response_sent},
     offer::{SignUp, sign_up_sheet},
+    page::{Page, page},
     touched::Touched,
     writing::{commands, questions, writing_box},
     zoom::{PHONE_HEIGHT, Zoom},
@@ -43,6 +44,7 @@ pub struct Phone {
     words: Option<Words>,
     pictures: Option<Pictures>,
     catalog: Rc<[Product]>,
+    page: Option<Page>,
     typed: SharedString,
     questions: Vec<SharedString>,
     /// The commands of the business and what each does.
@@ -71,6 +73,7 @@ impl Phone {
             words: None,
             pictures: None,
             catalog: Rc::new([]),
+            page: None,
             typed: SharedString::default(),
             questions: Vec::new(),
             commands: Vec::new(),
@@ -105,6 +108,12 @@ impl Phone {
     /// The first products of the catalog, for a message that opens it.
     pub fn catalog(mut self, products: impl Into<Rc<[Product]>>) -> Self {
         self.catalog = products.into();
+        self
+    }
+
+    /// Shows something else than the chat.
+    pub fn page(mut self, page: Page) -> Self {
+        self.page = Some(page);
         self
     }
 
@@ -202,6 +211,13 @@ impl Phone {
             self.said.get(message)?.sheet(card, &brush)
         });
         let sheet = sheet.or_else(|| self.own_sheet(&brush, cx));
+        let shown = match &self.page {
+            Some(shown) => vec![page(shown, &self.name, &self.letters, &brush)],
+            None => vec![
+                self.head(zoom).into_any_element(),
+                self.chat(brush, cx).into_any_element(),
+            ],
+        };
         div()
             .id(self.id.clone())
             .relative()
@@ -235,8 +251,7 @@ impl Phone {
                     .flex()
                     .flex_col()
                     .child(status_bar(zoom))
-                    .child(self.head(zoom))
-                    .child(self.chat(brush, cx))
+                    .children(shown)
                     .children(sheet)
                     .children(screen),
             )
