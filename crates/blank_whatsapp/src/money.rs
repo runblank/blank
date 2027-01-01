@@ -67,6 +67,19 @@ impl Money {
         })
     }
 
+    /// The amount in the whole unit, brought to the nearest one the currency has.
+    pub fn near(units: f64, currency: &str) -> Option<Money> {
+        let unit = 10_f64.powi(decimals(currency) as i32);
+        Money::of((units * unit).round() / unit, currency)
+    }
+
+    /// As a program reads it, with nothing but digits and a point: `3200.00`.
+    pub fn plain(&self) -> String {
+        let decimals = decimals(&self.currency) as usize;
+        let units = self.amount as f64 / 10_f64.powi(decimals as i32);
+        format!("{units:.decimals$}")
+    }
+
     /// Reads what somebody typed, such as `18,400` or `₹0.95`. An empty field is no amount.
     pub fn read(typed: &str, currency: &str) -> Option<Money> {
         let sign = sign(currency).unwrap_or_default();
