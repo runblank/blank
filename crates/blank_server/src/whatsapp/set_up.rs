@@ -314,13 +314,14 @@ pub(super) async fn from_the_phone(shared: Arc<Shared>, number: WhatsAppNumber, 
     }
 }
 
-/// Whether nobody connected this number anew or took it out of use since.
+/// Whether nobody connected this number anew or took it out of use since. Meta can have locked
+/// or stopped it meanwhile, which ends again.
 async fn connected_as_before(shared: &Shared, before: &WhatsAppNumber) -> bool {
     let (Some(db), Some(id)) = (shared.database(), &before.meta_id) else {
         return false;
     };
     let number = db.whatsapp_row_of_meta::<WhatsAppNumber>(WhatsAppBy::Blank, id);
-    let now = |row: WhatsAppNumber| (row.state, row.state_at);
-    let number = number.await.ok().flatten().map(now);
-    number == Some((before.state.clone(), before.state_at))
+    number.await.ok().flatten().is_some_and(|now| {
+        now.state_at == before.state_at || matches!(&*now.state, "locked" | "stopped")
+    })
 }
