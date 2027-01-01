@@ -14,7 +14,10 @@ use blank_protocol::{
 use blank_whatsapp::Refusal;
 use serde_json::{Value, json};
 
-use super::{ENDED, RINGING, TALKING, ask, make::make, moment, now, over, told};
+use super::{
+    ENDED, RINGING, TALKING, ask, at_meta::recorded, make::make, moment, now, over, settings_of,
+    told,
+};
 use crate::whatsapp::functions::{Work, broke};
 
 type Done = Result<(), Vec<Refusal>>;
@@ -107,8 +110,10 @@ async fn connected(work: &Work, call: &str) -> Done {
     let (Some(row), Some(ours)) = (row, ours) else {
         return Ok(());
     };
-    let with = json!({ "session": session(&ours) });
-    if let Err(no) = ask(&work.shared, &row, "accept", with).await {
+    let settings = settings_of(&work.db, &row.number).await.map_err(broke)?;
+    let mut with = recorded(&settings);
+    with.insert("session".to_string(), session(&ours));
+    if let Err(no) = ask(&work.shared, &row, "accept", with.into()).await {
         // Nobody else can take it once one computer is connected.
         end(work, call).await?;
         return Err(vec![no.refusal()]);

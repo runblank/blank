@@ -7,7 +7,7 @@ use blank_whatsapp::{
 };
 use serde_json::{Value, json};
 
-use super::{RINGING, ask, moment, step::not_on_a_call, told};
+use super::{RINGING, ask, at_meta::recorded, moment, settings::known, step::not_on_a_call, told};
 use crate::whatsapp::{
     functions::{Work, broke, not_allowed},
     meta::MetaError,
@@ -54,6 +54,7 @@ pub(super) async fn make(work: &Work, chat: &str, sound: String) -> Result<Strin
         "session".into(),
         json!({ "sdp_type": "offer", "sdp": sound }),
     );
+    with.extend(recorded(&known(&number, &clock, moment())));
     let meta_id = match connect(work, &number, with.into()).await {
         Ok(meta_id) => meta_id,
         Err(no) => {
