@@ -96,6 +96,55 @@ impl AccountNews {
     }
 }
 
+/// What Meta holds back from an account, as far as it has told. News can come late, twice or
+/// in the wrong order, and this is the same in the end.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// Since when nothing can be sent until a review ends well.
+    pub locked_at: Option<i64>,
+    /// When a review last ended well.
+    pub unlocked_at: Option<i64>,
+    /// Until when only templates, or every message, are held back.
+    pub templates_until: Option<i64>,
+    pub messages_until: Option<i64>,
+    /// When Meta last told one of the two.
+    pub stopped_at: Option<i64>,
+}
+
+impl Held {
+    /// Takes in what Meta told at this moment. What is not about holding back changes nothing.
+    pub fn hear(&mut self, at: i64, said: &AccountSaid) {
+        if self.unlocked_at.is_some_and(|ended| at <= ended) {
+            return;
+        }
+        match said {
+            AccountSaid::Locked => {
+                self.locked_at = self.locked_at.max(Some(at));
+            }
+            AccountSaid::Unlocked => {
+                self.unlocked_at = Some(at);
+                self.locked_at = self.locked_at.filter(|since| *since > at);
+                if self.stopped_at.is_none_or(|told| told <= at) {
+                    self.templates_until = None;
+                    self.messages_until = None;
+                }
+            }
+            AccountSaid::Stopped(stops) => {
+                for stop in stops {
+                    let until = match stop.what {
+                        Stopped::Templates => &mut self.templates_until,
+                        Stopped::Messages => &mut self.messages_until,
+                        Stopped::Calls { .. } => continue,
+                    };
+                    *until = (*until).max(Some(stop.until));
+                    self.stopped_at = self.stopped_at.max(Some(at));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn update(value: &Value) -> AccountSaid {
     match value["event"].as_str().unwrap_or_default() {
         "PARTNER_REMOVED" | "ACCOUNT_DELETED" => AccountSaid::Disconnected {
@@ -234,5 +283,35 @@ mod tests {
         assert!(ban("DISABLE") == Some(AccountSaid::Locked));
         assert!(ban("REINSTATE") == Some(AccountSaid::Unlocked));
         assert!(ban("SCHEDULE_FOR_DISABLE") == Some(AccountSaid::Nothing));
+    }
+
+    #[test]
+    fn what_is_held_back_is_the_same_in_any_order() {
+        let stop = |until| {
+            let what = Stopped::Templates;
+            AccountSaid::Stopped(vec![Stop { what, until }])
+        };
+        let news = [
+            (10, stop(500)),
+            (20, AccountSaid::Locked),
+            (30, AccountSaid::Unlocked),
+            (40, stop(900)),
+            (50, stop(700)),
+            (60, AccountSaid::Locked),
+        ];
+        let hear = |order: &[usize]| {
+            let mut held = Held::default();
+            for at in order {
+                held.hear(news[*at].0, &news[*at].1);
+            }
+            held
+        };
+        let in_order = hear(&[0, 1, 2, 3, 4, 5]);
+        assert_eq!(in_order.locked_at, Some(60));
+        assert_eq!(in_order.templates_until, Some(900));
+        assert_eq!(hear(&[2, 1, 0, 1, 4, 3, 3, 5, 5]), in_order);
+        assert_eq!(hear(&[5, 1, 4, 3, 0, 2]), in_order);
+        // A lock that is heard of after its end doesn't come back.
+        assert_eq!(hear(&[2, 1]).locked_at, None);
     }
 }

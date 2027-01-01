@@ -17,7 +17,7 @@ mod selling;
 mod sent;
 mod template;
 
-pub use account::{ACCOUNT_FIELDS, AccountNews, AccountSaid, Stop, Stopped, digits};
+pub use account::{ACCOUNT_FIELDS, AccountNews, AccountSaid, Held, Stop, Stopped, digits};
 pub use file::{FileRef, Header};
 pub use flow::{
     AnswerKind, Answered, Flow, FlowAnswer, FlowAnswers, FlowPart, FlowPartKind, FlowScreen,
