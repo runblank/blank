@@ -70,6 +70,17 @@ impl TemplateState {
     }
 }
 
+/// Why Meta rejected a template, in Meta's words: its code for it and what it says besides.
+pub(super) fn rejected_because(code: &str, words: &str) -> Option<String> {
+    if matches!(code, "" | "NONE") {
+        return None;
+    }
+    let code = code.to_lowercase().replace('_', " ");
+    let words = words.trim();
+    let space = if words.is_empty() { "" } else { " " };
+    Some(format!("Reason from Meta: {code}.{space}{words}"))
+}
+
 /// From when on a template can be edited again. `edits` are the moments Meta counted, in any
 /// order, and only for a template that was active then.
 pub fn editable_again(edits: &[i64], now: i64) -> Option<i64> {

@@ -60,5 +60,6 @@ pub use template::{
     Category, CodeText, HighestPrice, OfferChanges, Template, TemplateButton, VariableKind,
 };
 pub use templates::{
-    ARCHIVED_FOR, MOST_EDITS, NAME_TAKEN_FOR, TemplateIds, TemplateState, editable_again,
+    ARCHIVED_FOR, MOST_EDITS, NAME_TAKEN_FOR, TemplateAtMeta, TemplateIds, TemplateState,
+    editable_again,
 };
