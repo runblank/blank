@@ -95,10 +95,10 @@ pub use whatsapp::{
     WhatsAppInGroup, WhatsAppLine, WhatsAppLines, WhatsAppLink, WhatsAppLinkPerson, WhatsAppLinks,
     WhatsAppList, WhatsAppListed, WhatsAppMember, WhatsAppMessage, WhatsAppMessageDay,
     WhatsAppMoved, WhatsAppNewColumn, WhatsAppNotAllowed, WhatsAppNumber, WhatsAppOrderList,
-    WhatsAppPart, WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppPerson, WhatsAppPhoneList,
-    WhatsAppPlace, WhatsAppProduct, WhatsAppProductAtMeta, WhatsAppProductColumns,
-    WhatsAppProductList, WhatsAppProductPicture, WhatsAppProductRow, WhatsAppReport,
-    WhatsAppReported, WhatsAppRow, WhatsAppStatus, WhatsAppTaken, WhatsAppTemplate,
+    WhatsAppOrdered, WhatsAppPart, WhatsAppPayment, WhatsAppPaymentAccount, WhatsAppPerson,
+    WhatsAppPhoneList, WhatsAppPlace, WhatsAppProduct, WhatsAppProductAtMeta,
+    WhatsAppProductColumns, WhatsAppProductList, WhatsAppProductPicture, WhatsAppProductRow,
+    WhatsAppReport, WhatsAppReported, WhatsAppRow, WhatsAppStatus, WhatsAppTaken, WhatsAppTemplate,
     WhatsAppTemplateAtMeta, WhatsAppTemplateDay, WhatsAppTemplateGroup, WhatsAppWith,
 };
 pub use workspace::{MOST_READ_ROWS, ReadOutcome, ReadRows};

@@ -94,6 +94,7 @@ pub use links::{WhatsAppLink, WhatsAppLinks};
 pub use list_columns::WhatsAppNewColumn;
 pub use messages::{WhatsAppLine, WhatsAppLines, WhatsAppMessage, WhatsAppPlace};
 pub use numbers::{WhatsAppAccount, WhatsAppNumber};
+pub use order_into_list::WhatsAppOrdered;
 pub use order_row::WhatsAppOrderList;
 pub use people::WhatsAppPerson;
 pub use reported::{

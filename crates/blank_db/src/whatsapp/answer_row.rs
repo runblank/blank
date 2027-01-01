@@ -14,10 +14,10 @@ use crate::Database;
 use crate::edits::{apply_hand_changes_with, list_declaration};
 
 /// What is written into a list.
-struct Plan {
-    changes: Vec<Value>,
+pub(super) struct Plan {
+    pub(super) changes: Vec<Value>,
     /// The row that changes, when it is there already.
-    key: Option<Value>,
+    pub(super) key: Option<Value>,
 }
 
 impl Database {
@@ -124,7 +124,7 @@ async fn answers(db: &Database, message: &str) -> anyhow::Result<Option<WhatsApp
 }
 
 /// Works out what to write. Nothing when the list doesn't let anybody add a row.
-async fn plan(
+pub(super) async fn plan(
     conn: &mut PgConnection,
     list: &str,
     who: &WhatsAppAnswering,
