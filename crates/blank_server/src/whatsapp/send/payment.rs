@@ -17,10 +17,7 @@ use super::{
     stands::Stands,
     whom::Whom,
 };
-use crate::whatsapp::{
-    functions::{Answer, Came, Step, Work, broke, nothing_stops},
-    payments,
-};
+use crate::whatsapp::functions::{Answer, Came, Step, Work, broke, nothing_stops};
 
 /// What the message says when nobody wrote anything.
 const TEXT: &str = "Here is the amount for your order.";
@@ -76,7 +73,6 @@ pub(in crate::whatsapp) async fn ask_for_payment(
     let Some(first) = rows.into_iter().next() else {
         return Err(broke(anyhow::anyhow!("a message that was added")));
     };
-    payments::changed(&work.shared, &first.chat);
     let (row, more) = put::stands(work, first).await?;
     let gives = Sent {
         message: row.id,

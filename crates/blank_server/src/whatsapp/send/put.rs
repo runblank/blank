@@ -121,6 +121,20 @@ pub(super) fn hand_over(work: &Work, whom: &Whom, rows: &[WhatsAppMessage]) {
     let chat = rows.first().map(|row| row.chat.as_str());
     work.shared.whatsapp.typing.over(chat);
     news::changed(&work.shared, &[Part::Messages, Part::Chats], chat);
+    if rows.iter().any(is_about_an_order) {
+        news::changed(&work.shared, &[Part::Payments], chat);
+    }
+}
+
+/// The payment or the step of an order changes together with such a message.
+fn is_about_an_order(row: &WhatsAppMessage) -> bool {
+    let special = row
+        .content
+        .0
+        .get("special")
+        .and_then(|of| of["kind"].as_str());
+    let kind = special.unwrap_or(&row.kind);
+    matches!(kind, "payment" | "order_status")
 }
 
 /// How a message stands: at once for somebody who sees it in the chat, and for an agent once
