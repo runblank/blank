@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use blank_whatsapp::{
-    ButtonKind, Clock, Header, Refusal, Template, TemplateKind,
+    ButtonKind, Clock, Header, Location, Refusal, Template, TemplateKind,
     rules::{
         text::variables,
         values::{Sending, Slot, Takes, check, slots},
@@ -18,7 +18,10 @@ const IN_RULES: &str = "values.";
 
 /// Whether the value is simply typed. A day, a product or an account is chosen instead.
 fn is_typed(slot: &Slot) -> bool {
-    matches!(slot.takes, Takes::Text | Takes::Phone | Takes::Email)
+    matches!(
+        slot.takes,
+        Takes::Text | Takes::Phone | Takes::Email | Takes::Place
+    )
 }
 
 /// A field for each value of `template` that is typed, with its sample in it.
@@ -43,6 +46,17 @@ pub fn template_with(template: &Template, values: &BTreeMap<String, String>) -> 
             if let Some(value) = values.get(&format!("header.{variable}")) {
                 filled.header_samples.insert(variable, value.clone());
             }
+        }
+    }
+    if let Header::Location { place } = &mut filled.header {
+        let value = |key: &str| values.get(key).cloned().unwrap_or_default();
+        let (name, address) = (value("header.name"), value("header.address"));
+        if !(name.is_empty() && address.is_empty()) {
+            *place = Some(Location {
+                name,
+                address,
+                ..Location::default()
+            });
         }
     }
     for variable in variables(&template.body) {
