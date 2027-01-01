@@ -39,7 +39,7 @@ mod templates;
 pub use account::{ACCOUNT_FIELDS, AccountNews, AccountSaid, Held, Stop, Stopped, digits};
 pub use at_meta::{AccountAtMeta, NumberAtMeta, PeopleADay, Quality, just_connected};
 pub use clock::Clock;
-pub use countries::{countries, country_code, country_name};
+pub use countries::{countries, country_code, country_name, country_of_phone};
 pub use file::{FileRef, Header};
 pub use filled::Found;
 pub use flow::{
