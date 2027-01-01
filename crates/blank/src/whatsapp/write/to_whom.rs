@@ -4,7 +4,7 @@ use blank_protocol::{
     call,
     whatsapp::{ByName, Chat, ChatOf, Profile},
 };
-use gpui::{App, Entity, Task};
+use gpui::{App, AppContext, Entity, Task};
 
 use crate::store::Store;
 
@@ -18,10 +18,7 @@ pub struct ToWhom {
 impl ToWhom {
     /// The name their phone shows above the chat.
     pub fn business_name(&self) -> String {
-        match self.business.name.is_empty() {
-            true => self.chat.number.clone(),
-            false => self.business.name.clone(),
-        }
+        name_on_phone(&self.business, &self.chat.number)
     }
 
     /// Reads a chat by its id, or by a phone number when there is none of that name yet.
@@ -49,20 +46,32 @@ impl ToWhom {
                 }
             }
             let chat = found?;
-            let named = ByName {
-                name: chat.number.clone(),
-            };
-            let number = cx.update(|cx| {
-                store
-                    .read(cx)
-                    .whatsapp_ask::<call::WhatsAppNumber>(named, cx)
-            });
-            let number = match number {
-                Some(number) => number.await.ok().flatten(),
-                None => None,
-            };
-            let business = number.map(|number| number.profile).unwrap_or_default();
+            let business = cx.update(|cx| business_on(&store, &chat.number, cx)).await;
             Some(Self { chat, business })
         })
+    }
+}
+
+/// What the business says about itself on the number with this name.
+pub fn business_on(store: &Entity<Store>, number: &str, cx: &App) -> Task<Profile> {
+    let named = ByName {
+        name: number.to_string(),
+    };
+    let store = store.read(cx);
+    let asked = store.whatsapp_ask::<call::WhatsAppNumber>(named, cx);
+    cx.background_spawn(async move {
+        let found = match asked {
+            Some(asked) => asked.await.ok().flatten(),
+            None => None,
+        };
+        found.map(|number| number.profile).unwrap_or_default()
+    })
+}
+
+/// The name a phone shows above a chat with the business: its own, or the one of the number.
+pub fn name_on_phone(business: &Profile, number: &str) -> String {
+    match business.name.is_empty() {
+        true => number.to_string(),
+        false => business.name.clone(),
     }
 }

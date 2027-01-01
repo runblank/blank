@@ -11,7 +11,10 @@ use gpui::{
     Task, Window, prelude::*,
 };
 
-use super::{send::run, to_whom::ToWhom};
+use super::{
+    send::run,
+    to_whom::{ToWhom, business_on, name_on_phone},
+};
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{ChooseFor, ChooserEvent, Dialog, Judge, SendingTo, TakenTemplate, TemplateChooser},
@@ -32,6 +35,8 @@ pub struct ChooseTemplate {
     /// The id of the chat, or a phone number when there is no chat yet.
     chat: String,
     to: Option<ToWhom>,
+    /// What their phone shows above the chat.
+    business: String,
     /// It is known by now whether there is a chat.
     looked: bool,
     chooser: Option<(Entity<TemplateChooser>, Subscription)>,
@@ -47,6 +52,7 @@ impl ChooseTemplate {
             focus: cx.focus_handle(),
             chat,
             to: None,
+            business: String::new(),
             looked: false,
             chooser: None,
             refused: Rc::default(),
@@ -58,14 +64,26 @@ impl ChooseTemplate {
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
-        let Some(store) = self.frame.store() else {
+        let Some(store) = self.frame.store().cloned() else {
             return;
         };
-        let to = ToWhom::read(store, &self.chat, cx);
+        let to = ToWhom::read(&store, &self.chat, cx);
         self.reading = Some(cx.spawn(async move |this, cx| {
             let to = to.await;
-            this.update(cx, |this, cx| {
+            let known = this.update(cx, |this, cx| {
+                let business = to.as_ref().map(|to| to.business.clone());
                 this.to = to;
+                (this.from(cx), business)
+            });
+            let Ok((from, business)) = known else {
+                return;
+            };
+            let business = match business {
+                Some(business) => business,
+                None => cx.update(|cx| business_on(&store, &from, cx)).await,
+            };
+            this.update(cx, |this, cx| {
+                this.business = name_on_phone(&business, &from);
                 this.looked = true;
                 cx.notify();
             })
@@ -73,28 +91,39 @@ impl ChooseTemplate {
         }));
     }
 
+    /// The names of the numbers of the business.
+    fn numbers(&self, cx: &App) -> Vec<String> {
+        let standing = self
+            .frame
+            .store()
+            .and_then(|store| store.read(cx).whatsapp());
+        let numbers = standing.into_iter().flat_map(|standing| &standing.numbers);
+        numbers.map(|number| number.name.clone()).collect()
+    }
+
+    /// The number the chat is on, or the first one.
+    fn from(&self, cx: &App) -> String {
+        let chat = self.to.as_ref().map(|to| to.chat.number.clone());
+        chat.or_else(|| self.numbers(cx).into_iter().next())
+            .unwrap_or_default()
+    }
+
     /// Makes the chooser once it is known who gets the template.
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(store) = self.frame.store().cloned().filter(|_| self.looked) else {
             return;
         };
-        let standing = store.read(cx).whatsapp();
-        let numbers = standing.into_iter().flat_map(|standing| &standing.numbers);
-        let numbers: Vec<String> = numbers.map(|number| number.name.clone()).collect();
         let chat = self.to.as_ref().map(|to| &to.chat);
-        let from = chat.map(|chat| &chat.number).or(numbers.first());
-        let from = from.cloned().unwrap_or_default();
         let named = chat.filter(|chat| !chat.is_group).map(|chat| &chat.person);
         let first = named.and_then(|name| name.split_whitespace().next());
         let sending = SendingTo {
-            numbers,
-            from: from.clone(),
+            numbers: self.numbers(cx),
+            from: self.from(cx),
             person: first.map(str::to_string),
             judge: Some(self.judge()),
         };
-        let business = self.to.as_ref().map_or(from, ToWhom::business_name);
         let why = ChooseFor {
-            business: business.into(),
+            business: self.business.clone().into(),
             sending: Some(sending),
             ..ChooseFor::default()
         };
