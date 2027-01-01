@@ -249,7 +249,11 @@ async fn change(
     {
         return Err(vec![refusal(no)]);
     }
-    let before = group.row;
+    // What was wrong with an earlier change is over.
+    let before = WhatsAppGroup {
+        why: None,
+        ..group.row
+    };
     let row = went(work, before.clone()).await?;
     let why = row.why.clone().filter(|_| row.request.is_none());
     let same = (&row.name, &row.about, &row.photo) == (&before.name, &before.about, &before.photo);
