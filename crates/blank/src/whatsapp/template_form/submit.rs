@@ -159,6 +159,7 @@ impl TemplateForm {
         let first = self.mistakes.first().and_then(|first| first.at.clone());
         cx.notify();
         if let Some(at) = first {
+            self.open_card_of(&at);
             self.go_to(at, Self::scroll_to, window, cx);
         }
     }

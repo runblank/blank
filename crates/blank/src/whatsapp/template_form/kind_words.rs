@@ -13,6 +13,18 @@ pub fn words_of<'a>(kind: &'a mut TemplateKind, at: &str) -> Option<&'a mut Stri
         (TemplateKind::Booking(booking), "join") => &mut booking.join,
         (TemplateKind::Booking(booking), "change") => &mut booking.change,
         (TemplateKind::Booking(booking), "notes") => &mut booking.notes,
+        (TemplateKind::Carousel(carousel), field) => {
+            let (place, field) = field.strip_prefix("cards.")?.split_once('.')?;
+            let card = carousel.cards.get_mut(place.parse::<usize>().ok()?)?;
+            match field {
+                "text" => &mut card.text,
+                "labels.0" => &mut card.labels[0],
+                "labels.1" => &mut card.labels[1],
+                "values.0" => &mut card.values[0],
+                "values.1" => &mut card.values[1],
+                _ => return None,
+            }
+        }
         (TemplateKind::LimitedOffer(offer), field) => match field {
             "offer" => &mut offer.offer,
             "code" => &mut offer.code,

@@ -1,10 +1,16 @@
-//! The fields of cards to slide through: what every card has.
+//! The fields of cards to slide through: what every card has, and the card that is open.
 
 use blank_ui::{PickChoice, PickList};
-use blank_whatsapp::{ButtonKind, Carousel, CarouselCard, TemplateKind};
-use gpui::{Context, Div, Entity, Window, prelude::*};
+use blank_whatsapp::{
+    ButtonKind, Carousel, CarouselCard, TemplateKind,
+    rules::{
+        address::LONGEST_ADDRESS,
+        template::{LONGEST_CARD, LONGEST_CARD_BUTTON},
+    },
+};
+use gpui::{AnyElement, Context, Div, Entity, Window, div, prelude::*};
 
-use super::{TemplateForm, fields::Offer};
+use super::{TemplateForm, button_row::LONGEST_PHONE, fields::Offer};
 use crate::whatsapp::parts::{CardChips, CardClick, FormCell, form_section};
 
 /// What stands in front of the name of every field of a card.
@@ -66,7 +72,11 @@ impl TemplateForm {
             .child(FormCell::new("Text on every card").child(text))
             .child(first)
             .child(second);
-        vec![about, form_section(false, cx).child(cards.child(chips))]
+        let mut section = form_section(false, cx).child(cards.child(chips));
+        if open < count {
+            section = section.children(self.card_fields(open, window, cx));
+        }
+        vec![about, section]
     }
 
     /// A field with a few words to choose from.
@@ -175,5 +185,60 @@ impl TemplateForm {
         self.stop_uploads(cx);
         self.forget_fields(OF_CARD);
         self.changed(cx);
+    }
+
+    /// The fields of the card at `place`.
+    fn card_fields(
+        &mut self,
+        place: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let TemplateKind::Carousel(carousel) = &self.template.kind else {
+            return Vec::new();
+        };
+        let (has_text, buttons) = (carousel.has_text, carousel.buttons);
+        let label = match carousel.video {
+            true => "Sample video",
+            false => "Sample image",
+        };
+        let mut all = vec![self.file_cell(label, of_card(place, "file"), cx)];
+        if has_text {
+            all.push(self.kind_line("Text", &of_card(place, "text"), LONGEST_CARD, window, cx));
+        }
+        let mut all: Vec<AnyElement> = all.into_iter().map(IntoElement::into_any_element).collect();
+        for (side, kind) in buttons.iter().enumerate() {
+            let Some(kind) = kind else { continue };
+            let label = match (side, buttons[1]) {
+                (0, None) => "Button text",
+                (0, Some(_)) => "First button text",
+                _ => "Second button text",
+            };
+            let at = of_card(place, &format!("labels.{side}"));
+            let text = self.kind_line(label, &at, LONGEST_CARD_BUTTON, window, cx);
+            let behind = match kind {
+                ButtonKind::Website => Some(("Website URL", LONGEST_ADDRESS)),
+                ButtonKind::PhoneNumber => Some(("Phone number", LONGEST_PHONE)),
+                _ => None,
+            };
+            let at = of_card(place, &format!("values.{side}"));
+            all.push(text.into_any_element());
+            all.push(match behind {
+                Some((label, most)) => {
+                    let value = self.kind_line(label, &at, most, window, cx);
+                    value.into_any_element()
+                }
+                None => div().col_span(2).into_any_element(),
+            });
+        }
+        all
+    }
+
+    /// Opens the card that the field at `at` belongs to.
+    pub(super) fn open_card_of(&mut self, at: &str) {
+        let place = at.strip_prefix(OF_CARD).and_then(|at| at.split_once('.'));
+        if let Some(place) = place.and_then(|(place, _)| place.parse().ok()) {
+            self.card = place;
+        }
     }
 }

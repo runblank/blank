@@ -14,6 +14,7 @@ fn is_ready(kind: &TemplateKind) -> bool {
     matches!(
         kind,
         TemplateKind::Default
+            | TemplateKind::Carousel(_)
             | TemplateKind::LimitedOffer(_)
             | TemplateKind::Booking(_)
             | TemplateKind::CopyCode
