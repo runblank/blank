@@ -124,6 +124,10 @@ impl OpenChat {
         }
     }
 
+    pub fn who(&self) -> Option<&Who> {
+        self.who.as_ref()
+    }
+
     /// Opens another chat.
     pub fn open(&mut self, who: Who, cx: &mut Context<Self>) {
         if self.who.as_ref() == Some(&who) {

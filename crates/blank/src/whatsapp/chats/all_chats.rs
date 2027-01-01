@@ -121,10 +121,23 @@ impl ChatsView {
                 };
                 let rows = found.rows.into_iter().map(shown::chat_line).collect();
                 list.update(cx, |list, cx| list.set_rows(from, rows, found.total, cx));
+                this.open_first(cx);
             })
             .ok();
         });
         self.reading.insert(from, task);
+    }
+
+    /// Opens the newest chat while none is open.
+    fn open_first(&mut self, cx: &mut Context<Self>) {
+        let Some(parts) = &self.parts else {
+            return;
+        };
+        if parts.open.read(cx).who().is_none()
+            && let Some(first) = parts.list.read(cx).rows().first()
+        {
+            self.show(Who::Chat(first.id.to_string()), cx);
+        }
     }
 }
 
