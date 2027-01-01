@@ -278,7 +278,12 @@ impl ChatView {
         let last = index + 1 == self.messages.rows().len();
         div()
             .px(px(22.0))
-            .pt(px(if index == 0 { 14.0 } else { 6.0 }))
+            // The day line has room of its own above it, which the first one doesn't need.
+            .pt(px(match (index, &day) {
+                (0, Some(_)) => 4.0,
+                (0, None) => 14.0,
+                _ => 6.0,
+            }))
             .when(last, |this| this.pb(px(14.0)))
             .children(day.map(|day| div().pb(px(6.0)).child(day)))
             .child(self.draw_message(&message, window, cx))
