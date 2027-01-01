@@ -18,7 +18,7 @@ use serde_json::json;
 use super::{
     at_meta, details, keeping,
     list::{self, Products},
-    parts,
+    orders, parts,
     setup::Setup,
 };
 use crate::whatsapp::{
@@ -74,6 +74,9 @@ pub(in crate::whatsapp) async fn set_catalog(
     for number in &numbers {
         show(work, &account, &with, number).await?;
     }
+    orders::has_column(&work.shared, &work.db)
+        .await
+        .map_err(broke)?;
     work.shared.whatsapp.catalog.ask_soon();
     let parts = [Part::Catalog, Part::Number, Part::Standing];
     news::changed(&work.shared, &parts, None);
@@ -225,6 +228,9 @@ async fn keep(
         }
         setup.list = list;
         setup.columns = chosen.columns;
+        if setup.orders_go_to != chosen.orders {
+            setup.products_in = None;
+        }
         setup.orders_go_to = chosen.orders;
         row.catalog = setup.kept().ok().or(row.catalog.take());
     };

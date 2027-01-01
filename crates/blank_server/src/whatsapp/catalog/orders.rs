@@ -2,12 +2,58 @@
 
 use std::sync::Arc;
 
-use blank_db::{Database, WhatsAppMessage, WhatsAppOrdered};
+use blank_core::FieldKind;
+use blank_db::{Database, WhatsAppMessage, WhatsAppNewColumn, WhatsAppOrdered};
 use blank_protocol::Notice;
 use blank_whatsapp::Order;
 
 use super::setup;
 use crate::{shared::Shared, whatsapp::flows::answers::behind};
+
+/// Sees that the list for orders has a column that says what was ordered: the one called like
+/// the products are, which is made when there is none. Orders are saved without it too, so it is
+/// no trouble when the list doesn't take one.
+pub(super) async fn has_column(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<()> {
+    let Some((account, setup)) = setup::read(db).await? else {
+        return Ok(());
+    };
+    let Some(goes_to) = &setup.orders_go_to else {
+        return Ok(());
+    };
+    let Some(mut list) = db.whatsapp_product_list(Some(goes_to), goes_to).await? else {
+        return Ok(());
+    };
+    let known = setup.products_in.as_deref();
+    if known.is_some_and(|known| list.in_table(known).is_some()) {
+        return Ok(());
+    }
+    let name = match &setup.list {
+        Some(id) => {
+            let products = db.whatsapp_product_list(Some(id), id).await?;
+            products.map(|products| products.name)
+        }
+        None => setup.name,
+    };
+    let Some(name) = name else {
+        return Ok(());
+    };
+    if list.in_table(&name).is_none() {
+        let new = WhatsAppNewColumn {
+            name: name.clone(),
+            kind: FieldKind::LongText,
+        };
+        let title = format!("New column: {name}");
+        let added = db.whatsapp_add_columns(&list.id, vec![new], title).await?;
+        if added.is_some() {
+            shared.recheck_people().await;
+            shared.tell(Notice::Changed);
+        }
+        let now = db.whatsapp_product_list(Some(&list.id), goes_to).await?;
+        list = now.unwrap_or(list);
+    }
+    let found = list.in_table(&name).map(str::to_string);
+    setup::change(db, &account.id, |setup| setup.products_in = found).await
+}
 
 /// Writes it into the list. When there is none, or it doesn't take the order, the order stays in
 /// the chat alone.

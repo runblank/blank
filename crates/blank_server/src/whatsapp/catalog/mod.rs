@@ -1,4 +1,5 @@
-//! The products the business sells on WhatsApp, and what customers ask about them and order.
+//! The products the business sells on WhatsApp: Meta's catalog is kept the same as one of the
+//! owner's lists. And what customers ask about products and order.
 
 mod at_meta;
 pub(super) mod came;
