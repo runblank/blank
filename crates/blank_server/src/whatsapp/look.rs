@@ -87,6 +87,12 @@ pub(super) fn fill(row: &mut WhatsAppNumber, at_meta: &NumberAtMeta) {
     if !at_meta.name.is_empty() {
         row.shown_name = Some(at_meta.name.clone());
     }
+    match &at_meta.name_in_review {
+        Some(name) => row
+            .profile
+            .insert("name_in_review".to_string(), name.as_str().into()),
+        None => row.profile.remove("name_in_review"),
+    };
     if let Some(quality) = at_meta.quality {
         row.quality = Some(quality.name().to_string());
     }

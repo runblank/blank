@@ -216,11 +216,6 @@ async fn name_decided(
             Err(_) => return Ok(()),
         }
     }
-    let by = WhatsAppBy::Blank;
-    let changed = db.change_whatsapp_row::<WhatsAppNumber>(by, &[&number.name], |row| {
-        row.profile.remove("name_in_review");
-    });
-    changed.await?;
     look_again(shared, db, account, None).await?;
     Ok(())
 }

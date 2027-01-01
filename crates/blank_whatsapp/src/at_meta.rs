@@ -13,8 +13,9 @@ pub struct NumberAtMeta {
     pub id: String,
     /// As Meta writes it, such as `+1 555-010-0100`.
     pub phone: String,
-    /// The name customers see.
+    /// The name customers see, and a new one that Meta is still checking.
     pub name: String,
+    pub name_in_review: Option<String>,
     /// It is also used on a phone, in the WhatsApp Business app.
     pub on_phone: bool,
     /// Messages go through Meta's service for it, and so through Blank.
@@ -75,7 +76,8 @@ impl NumberAtMeta {
     /// What Meta has to be asked for, so that a number can be read.
     pub const FIELDS: &'static str = "id,display_phone_number,verified_name,status,\
          platform_type,is_on_biz_app,quality_rating,is_official_business_account,\
-         whatsapp_business_manager_messaging_limit,last_onboarded_time";
+         whatsapp_business_manager_messaging_limit,last_onboarded_time,\
+         new_display_name,new_name_status";
 
     pub fn read(said: &Value) -> Option<NumberAtMeta> {
         let text = |name: &str| said[name].as_str().unwrap_or_default();
@@ -92,6 +94,8 @@ impl NumberAtMeta {
             id: id.to_string(),
             phone: phone.to_string(),
             name: text("verified_name").to_string(),
+            name_in_review: (text("new_name_status") == "PENDING_REVIEW")
+                .then(|| text("new_display_name").to_string()),
             on_phone: said["is_on_biz_app"] == true,
             works: text("platform_type") == "CLOUD_API" && !gone,
             quality: match text("quality_rating") {
