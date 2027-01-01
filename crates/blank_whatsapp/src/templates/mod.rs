@@ -4,6 +4,8 @@
 mod from_meta;
 mod special;
 mod state;
+#[cfg(test)]
+mod tests;
 mod to_meta;
 
 pub use from_meta::TemplateAtMeta;
