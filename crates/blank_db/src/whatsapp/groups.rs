@@ -35,7 +35,7 @@ kept! {
         pub photo: Option<String>,
         /// Meta's id of what it was asked and hasn't answered, and `asked` until it gave one.
         pub request: Option<String>,
-        /// The photo it has once Meta takes it.
+        /// The photo it gets, until Meta took it.
         pub new_photo: Option<String>,
         /// When Meta last changed its name, its photo or what it is for.
         pub changed_at: Option<i64>,

@@ -154,7 +154,8 @@ fn hear(group: &mut WhatsAppGroup, report: &WhatsAppGroupReport) -> Option<&'sta
                 group.about.clone_from(&made.about);
                 group.link.clone_from(&made.link);
                 group.approves = made.approves;
-                answered(group, None);
+                // Its photo is still to come, because a group is made without one.
+                (group.request, group.why) = (None, None);
             }
             return Some("made");
         }
