@@ -13,6 +13,9 @@ pub struct Asked {
     pub kind: FlowPartKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<String>,
+    /// The id of the list that the answer goes to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<String>,
     /// Which question it is, counted from the first.
     #[serde(default)]
     pub place: u32,

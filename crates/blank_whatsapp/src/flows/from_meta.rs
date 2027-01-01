@@ -174,6 +174,7 @@ impl FlowInside {
                 ask: part.ask.clone(),
                 kind,
                 column: None,
+                list: None,
                 place: u32::try_from(self.asked.len()).unwrap_or(u32::MAX),
                 options,
             };

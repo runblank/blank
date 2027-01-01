@@ -79,7 +79,7 @@ pub(in crate::whatsapp) async fn publish_flow(
         }
         return Err(no(why));
     }
-    is_out(work, &before, Some(made)).await?;
+    is_out(work, &before, Some((made, lists.map(|list| list.id)))).await?;
     Ok((published, warned))
 }
 
@@ -136,12 +136,12 @@ async fn allowed(work: &Work, name: &str) -> Result<(), Vec<Refusal>> {
 async fn is_out(
     work: &Work,
     before: &WhatsAppFlow,
-    made: Option<Flow>,
+    made: Option<(Flow, Option<String>)>,
 ) -> Result<(), Vec<Refusal>> {
     let edited_at = before.edited_at;
     let kept = keep(work, &before.name, move |row| {
-        if let Some(made) = made {
-            row.asked = Stored(asked(row, &made));
+        if let Some((made, list)) = made {
+            row.asked = Stored(asked(row, &made, list));
         }
         row.state_at_meta = Some(FlowStands::Published.name().to_string());
         // Somebody may have changed it again meanwhile.
@@ -319,9 +319,12 @@ fn kind_of(part: &FlowPart) -> FieldKind {
 
 /// Everything that customers may still be asked: the questions of this version and of those
 /// before it, which some people still have open.
-fn asked(row: &WhatsAppFlow, flow: &Flow) -> Map<String, Value> {
+fn asked(row: &WhatsAppFlow, flow: &Flow, list: Option<String>) -> Map<String, Value> {
     let mut asked = row.asked.0.clone();
     let new = flow.asked().into_iter();
-    asked.extend(new.map(|(name, asked)| (name, json!(asked))));
+    asked.extend(new.map(|(name, mut asked)| {
+        asked.list.clone_from(&list);
+        (name, json!(asked))
+    }));
     asked
 }

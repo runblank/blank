@@ -109,6 +109,7 @@ impl Flow {
                 ask: part.ask.trim().to_string(),
                 kind: part.kind,
                 column: part.column.clone(),
+                list: None,
                 place: u32::try_from(place).unwrap_or(u32::MAX),
                 options: BTreeMap::new(),
             };
