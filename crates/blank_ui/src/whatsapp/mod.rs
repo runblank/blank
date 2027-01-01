@@ -29,7 +29,7 @@ mod zoom;
 pub use brush::Words;
 pub use formatted::{Formatted, Look};
 pub use offer::{ChangedOffer, SignUp};
-pub use page::{Page, Profile};
+pub use page::{Details, Page, Profile, Reached};
 pub use phone::Phone;
 pub use place::{first_letters, small_map};
 pub use said::Said;

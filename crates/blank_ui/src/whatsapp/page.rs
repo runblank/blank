@@ -20,6 +20,8 @@ const CHECK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" heig
 pub enum Page {
     /// The business, as a person sees it who taps on its name.
     Profile(Profile),
+    /// What a business that sells online says about itself.
+    Details(Details),
 }
 
 /// What stands on the page of a business, beside its name.
@@ -40,10 +42,30 @@ pub struct Profile {
     pub about: String,
 }
 
+/// A business's own words about who it is and how to reach it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Details {
+    pub legal_name: String,
+    /// The kind of business, such as Private company.
+    pub kind: String,
+    pub grievance_officer: Reached,
+    pub care: Reached,
+}
+
+/// How somebody is reached. What is empty isn't shown.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reached {
+    pub name: String,
+    pub email: String,
+    pub landline: String,
+    pub mobile: String,
+}
+
 /// The screen under the status bar that shows `page`.
 pub(super) fn page(page: &Page, name: &str, round: &SharedString, brush: &Brush) -> AnyElement {
     let drawn = match page {
         Page::Profile(profile) => profile_page(profile, name, round, brush),
+        Page::Details(details) => details_page(details, brush),
     };
     drawn
         .flex_1()
@@ -231,4 +253,32 @@ fn way(drawing: &[u8], words: &'static str, zoom: Zoom) -> Div {
         .text_size(zoom.px(11.5))
         .child(icon(drawing, 16.0, colors::way(), zoom))
         .child(words)
+}
+
+fn details_page(details: &Details, brush: &Brush) -> Div {
+    let zoom = brush.zoom;
+    let titled = |title: &str| {
+        let title = line(title, zoom).map(|title| title.font_weight(FontWeight::SEMIBOLD));
+        section(zoom).children(title)
+    };
+    let reached = |title: &str, who: &Reached| {
+        titled(title)
+            .children(row(icons::CONTACT_ROUND, &who.name, zoom))
+            .children(row(icons::MAIL, &who.email, zoom))
+            .children(row(icons::PHONE, &who.landline, zoom))
+            .children(row(icons::PHONE, &who.mobile, zoom))
+    };
+    let name = if details.legal_name.is_empty() {
+        "Legal name"
+    } else {
+        &details.legal_name
+    };
+    sheet(colors::box_fill(), zoom)
+        .child(head(Some("Business details"), brush))
+        .child(body([
+            titled(name).children(row(icons::STORE, &details.kind, zoom)),
+            reached("Grievance officer", &details.grievance_officer),
+            reached("Customer care", &details.care),
+        ]))
+        .child(corners(zoom))
 }
