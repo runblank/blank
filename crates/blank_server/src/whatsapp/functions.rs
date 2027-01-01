@@ -88,6 +88,7 @@ macro_rules! functions {
 }
 
 functions! {
+    blank_whatsapp::AskPerson => super::ask_person::ask_person,
     blank_whatsapp::MarkMessage => super::mark::mark_message,
 }
 

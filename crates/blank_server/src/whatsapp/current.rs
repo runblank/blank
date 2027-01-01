@@ -6,12 +6,13 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use blank_db::{Database, WhatsAppBy, WhatsAppNumber};
 use blank_protocol::{Failure, Nothing, code, whatsapp::Part};
+use blank_whatsapp::PersonStep;
 use reqwest::Method;
 use serde_json::json;
 
 use super::{
     account_news::look_again,
-    key,
+    ask_person, key,
     meta::{Meta, MetaError},
     news,
     service::Service,
@@ -168,6 +169,7 @@ pub(super) async fn disconnect(
         row.history_percent = None;
     });
     changed.await.map_err(failed)?;
+    ask_person::done(shared, db, &[PersonStep::DisconnectNumber], name).await;
     news::changed(shared, &[Part::Standing, Part::Number, Part::Chats], None);
     Ok(Nothing {})
 }

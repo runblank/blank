@@ -6,14 +6,14 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use blank_db::{Database, WhatsAppBy, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::{NumberAtMeta, just_connected};
+use blank_whatsapp::{NumberAtMeta, PersonStep, just_connected};
 use rand::RngExt;
 use reqwest::Method;
 use serde_json::json;
 
 use super::{
     account_news::look_again,
-    key, look,
+    ask_person, key, look,
     meta::{Meta, MetaError},
     news,
     service::ServiceError,
@@ -119,6 +119,12 @@ async fn number(
         tokio::spawn(from_the_phone(shared.clone(), kept.clone(), false));
     }
     tokio::spawn(look_at_all(shared.clone(), account.to_string()));
+    let steps: &[PersonStep] = match (&chosen.number, kept.on_phone) {
+        (None, _) => &[PersonStep::ConnectNumber],
+        (Some(_), true) => &[PersonStep::ConnectAgain],
+        (Some(_), false) => &[PersonStep::ConnectAgain, PersonStep::MoveNumber],
+    };
+    ask_person::done(shared, &chosen.db, steps, &kept.name).await;
     Ok((kept.name, kept.phone))
 }
 

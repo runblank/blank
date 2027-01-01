@@ -17,6 +17,7 @@ use crate::{
 
 #[allow(dead_code)]
 mod account_news;
+mod ask_person;
 mod connect;
 mod current;
 mod functions;
