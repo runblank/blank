@@ -98,14 +98,21 @@ impl CampaignForm {
 
     /// The buttons at the right of the title.
     pub(super) fn finish_buttons(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let people = self.reached.people();
         let can_go = self.written.template.is_some()
-            && people > 0
             && self.wrong_values().is_empty()
-            && self.goes_out.wrong().is_none()
-            && !self.is_stopped(cx);
+            && !self.is_stopped(cx)
+            && match self.meta_chooses() {
+                true => self.can_submit(),
+                false => {
+                    let wrong = self.goes_out.wrong().or_else(|| self.wrong_price());
+                    self.reached.people() > 0 && wrong.is_none()
+                }
+            };
+        let submitted = self.by_meta.submitted.is_some();
         let last = self.reached.last().map_or(0, |reach| reach.gets_it);
         let words = match (self.goes_out.later, last) {
+            _ if submitted => "Save changes".to_string(),
+            _ if self.meta_chooses() => "Submit for review".to_string(),
             (true, _) => format!("Schedule for {}", self.goes_out.day_in_words()),
             (false, 0) => "Send".to_string(),
             (false, people) => format!("Send to {}", count(people)),
@@ -122,7 +129,8 @@ impl CampaignForm {
             .disabled(!can_go)
             .working(working)
             .on_click(cx.listener(|this, _, _, cx| this.finish(true, cx)));
-        vec![keep.into_any_element(), send.into_any_element()]
+        let keep = (!submitted).then(|| keep.into_any_element());
+        keep.into_iter().chain([send.into_any_element()]).collect()
     }
 
     /// Keeps the campaign as a draft, or sends it.
@@ -133,8 +141,10 @@ impl CampaignForm {
         let store = store.clone();
         self.refused.clear();
         let written = self.written.save(None);
-        let scheduled = self.scheduled;
-        let start = send.then(|| self.goes_out.written());
+        // Meta gets the changes of a campaign that it has already.
+        let scheduled = self.scheduled && self.by_meta.submitted.is_none();
+        let start = (send && self.begins_anew()).then(|| self.goes_out.written());
+        let by_meta = send && self.meta_chooses();
         let keeping = self.draft.hold();
         self.finishing = Some(cx.spawn(async move |this, cx| {
             if let Some(keeping) = keeping {
@@ -149,13 +159,23 @@ impl CampaignForm {
                 scheduled,
                 start,
             };
-            let goes_to = finish.goes_to();
+            let goes_to = match by_meta {
+                true => Place::Campaigns,
+                false => finish.goes_to(),
+            };
             let came = finish.run(&store, cx).await;
+            let saved = came.saved.as_ref().filter(|_| by_meta);
+            let beside = saved.map(|saved| Place::Campaign {
+                campaign: saved.name.clone(),
+            });
             this.update(cx, |this, cx| {
                 this.finishing = None;
                 this.finished(written, came, cx);
                 if this.done {
                     this.frame.open(goes_to, cx);
+                    if let Some(beside) = beside {
+                        this.frame.open(beside, cx);
+                    }
                 }
             })
             .ok();

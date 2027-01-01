@@ -231,6 +231,20 @@ impl CampaignForm {
         wrong
     }
 
+    /// Whether Meta can get the campaign as it stands.
+    pub fn can_submit(&self) -> bool {
+        let chooses = self.written.meta_chooses.as_ref();
+        let counted = self.reached.now().is_some() && self.to_choose_from() > 0;
+        let paid = chooses.is_some_and(|chooses| chooses.budget > 0.0);
+        counted && paid && self.wrong_by_meta().is_empty()
+    }
+
+    /// Whether Meta has to be told when it begins: not when it knows that already.
+    pub fn begins_anew(&self) -> bool {
+        let submitted = self.by_meta.submitted.as_ref();
+        submitted.is_none_or(|(_, begins)| *begins != self.goes_out)
+    }
+
     /// What is wrong with the highest price that was typed.
     pub fn wrong_price(&self) -> Option<Refusal> {
         let typed = self
