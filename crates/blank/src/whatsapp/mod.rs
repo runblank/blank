@@ -7,6 +7,7 @@ pub mod campaigns;
 pub mod chats;
 mod draw;
 mod empty;
+pub mod flows;
 mod frame;
 mod in_settings;
 pub mod links;
