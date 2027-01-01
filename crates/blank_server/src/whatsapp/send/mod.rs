@@ -36,10 +36,13 @@ pub(super) use again::send_again;
 use ask::Going;
 pub(super) use message::send_message;
 pub(super) use person::change_person;
+pub(super) use products::for_sale;
 pub(super) use put::Sent;
+pub(super) use stands::Stands;
 pub(super) use syncing::Syncing;
 pub(super) use template::send_template;
 pub(super) use typing::{Typing, typing};
+pub(super) use values::look_up;
 pub(super) use why::{Why, learn, why};
 
 /// Meta's number for an offer whose template it is still making ready.

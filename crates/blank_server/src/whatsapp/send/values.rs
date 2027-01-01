@@ -24,15 +24,10 @@ pub(super) async fn fill(
     template: &Template,
     mut values: BTreeMap<String, String>,
 ) -> Result<SentTemplate, Vec<Refusal>> {
-    let currency = stands
-        .account
-        .as_ref()
-        .and_then(|account| account.currency.clone())
-        .unwrap_or_default();
     let sending = Sending {
         at: stands.now,
         clock: &stands.clock,
-        currency: &currency,
+        currency: stands.currency(),
     };
     let mut wrong = values::check(template, &values, &sending);
     let (products, gone) = look_up(work, template, &mut values).await?;

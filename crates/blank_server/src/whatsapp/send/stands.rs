@@ -56,6 +56,13 @@ impl Stands {
         })
     }
 
+    /// The currency the account pays in. Empty when it isn't known.
+    pub(in crate::whatsapp) fn currency(&self) -> &str {
+        let account = self.account.as_ref();
+        let currency = account.and_then(|account| account.currency.as_deref());
+        currency.unwrap_or_default()
+    }
+
     /// What stops everything that this number sends.
     pub(in crate::whatsapp) fn of_number(&self, number: &WhatsAppNumber) -> Vec<(Stops, Refusal)> {
         let (mut found, clock) = (Vec::new(), &self.clock);
