@@ -38,9 +38,13 @@ pub fn open_step(asked: &PersonsStep, frame: &Frame, cx: &mut App) {
         return;
     };
     match (step, asked.about.clone()) {
-        (PersonStep::ConnectNumber, _) => frame.open(Place::Connect { again: None }, cx),
+        (PersonStep::ConnectNumber, _) => {
+            open_from_settings(Place::Connect { again: None }, frame, cx);
+        }
         (PersonStep::ConnectAgain, Some(number)) => Help::ConnectAgain(number).open(frame, cx),
-        (PersonStep::MoveNumber, Some(number)) => frame.open(Place::MoveNumber { number }, cx),
+        (PersonStep::MoveNumber, Some(number)) => {
+            open_from_settings(Place::MoveNumber { number }, frame, cx);
+        }
         (PersonStep::AddCard, _) => Help::AddCard.open(frame, cx),
         (PersonStep::AddMoney, _) => Help::AddMoney.open(frame, cx),
         (PersonStep::AskForReview, _) => Help::Review.open(frame, cx),
@@ -50,4 +54,10 @@ pub fn open_step(asked: &PersonsStep, frame: &Frame, cx: &mut App) {
         }
         _ => frame.open(Place::Numbers, cx),
     }
+}
+
+/// Opens a page that belongs to Settings and leads back there.
+fn open_from_settings(page: Place, frame: &Frame, cx: &mut App) {
+    frame.open(Place::Numbers, cx);
+    frame.open(page, cx);
 }
