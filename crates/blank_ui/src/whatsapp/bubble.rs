@@ -3,7 +3,7 @@ use gpui::{AnyElement, BoxShadow, Div, FontWeight, IntoElement, div, prelude::*,
 use super::{Formatted, Zoom, colors, phone::icon};
 
 /// The width of a message with a picture or with buttons.
-const WIDE: f32 = 232.0;
+pub(super) const WIDE: f32 = 232.0;
 
 /// The width of one card among others to slide through.
 pub(super) const CARD: f32 = 202.0;

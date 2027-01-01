@@ -9,7 +9,7 @@ use super::{
     list::{address_sheet, list_sheet},
     permission::{permission, permission_sheet},
     place::{contact, place, place_words},
-    shop::{catalog, catalog_sheet},
+    shop::{catalog, catalog_sheet, one_product, product_sheet},
     template::{template, template_sheet},
 };
 use crate::icons;
@@ -54,6 +54,7 @@ impl Said {
             } => address_sheet(brush),
             Content::CallPermission { .. } => permission_sheet(brush),
             Content::Catalog { .. } => catalog_sheet(brush),
+            Content::Product { product, .. } => product_sheet(product, brush),
             Content::Template(sent) => return template_sheet(sent, brush),
             _ => return None,
         })
@@ -155,6 +156,11 @@ fn message(content: &Content, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
                 (!text.trim().is_empty()).then(|| bubble.text(&Formatted::new(text)).draw());
             return before.into_iter().chain([permission(brush, cx)]).collect();
         }
+        Content::Product {
+            product,
+            text,
+            footer,
+        } => return vec![one_product(product, text, footer, brush)],
         Content::Catalog {
             text,
             footer,

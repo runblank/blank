@@ -4,10 +4,16 @@ use gpui::{AnyElement, Div, FontWeight, div, prelude::*};
 use super::{
     Formatted,
     brush::Brush,
-    bubble::{Bubble, button},
+    bubble::{Bubble, WIDE, button},
     colors,
     sheet::Sheet,
 };
+
+/// A picture of a product is this much wider than high.
+const WIDER: f32 = 1.5;
+
+/// The width of the phone's screen.
+const SCREEN: f32 = 254.0;
 
 impl Brush {
     /// An amount as the screens write it.
@@ -29,6 +35,33 @@ impl Brush {
             .flex_none()
             .size(zoom.px(size))
             .bg(colors::row_line())
+    }
+
+    /// A product's picture over the whole width of what it stands in.
+    fn wide_picture(&self, file: Option<&FileRef>, wide: f32, round: f32) -> Div {
+        self.picture(file, (round, 0.0), 14.0)
+            .flex_none()
+            .h(self.zoom.px(wide / WIDER))
+    }
+
+    /// The name of a product and its price, under its picture.
+    fn name_and_price(&self, product: &Product) -> Div {
+        let zoom = self.zoom;
+        div()
+            .pt(zoom.px(7.0))
+            .px(zoom.px(9.0))
+            .line_height(zoom.px(17.0))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(product.name.clone()),
+            )
+            .child(
+                div()
+                    .text_size(zoom.px(12.5))
+                    .text_color(colors::soft())
+                    .child(self.price(product.price.as_ref())),
+            )
     }
 
     /// The box at the top of a message about products or an order: a picture, a title and
@@ -138,4 +171,49 @@ fn rows(sheet: Sheet, products: &[Product], brush: &Brush) -> Sheet {
             brush.price(product.price.as_ref()),
         ))
     })
+}
+
+/// A message about one product.
+pub(super) fn one_product(
+    product: &Product,
+    text: &str,
+    footer: &str,
+    brush: &Brush,
+) -> AnyElement {
+    Bubble::new(brush.zoom)
+        .part(brush.wide_picture(product.picture.as_ref(), WIDE, 7.0))
+        .part(brush.name_and_price(product))
+        .text(&Formatted::new(text))
+        .footer(footer)
+        .button(brush.opens(0, button(None, "View", brush.zoom)))
+        .draw()
+}
+
+/// One product, opened.
+pub(super) fn product_sheet(product: &Product, brush: &Brush) -> AnyElement {
+    let zoom = brush.zoom;
+    let words = div()
+        .flex_none()
+        .pt(zoom.px(10.0))
+        .px(zoom.px(16.0))
+        .pb(zoom.px(14.0))
+        .child(
+            div()
+                .text_size(zoom.px(15.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(product.name.clone()),
+        )
+        .child(brush.price(product.price.as_ref()))
+        .child(
+            div()
+                .mt(zoom.px(3.0))
+                .text_size(zoom.px(12.5))
+                .text_color(colors::soft())
+                .child(product.description.clone()),
+        );
+    Sheet::new(brush.business.clone(), brush)
+        .part(brush.wide_picture(product.picture.as_ref(), SCREEN, 0.0))
+        .part(words)
+        .button("Add to cart", 12.0)
+        .draw()
 }
