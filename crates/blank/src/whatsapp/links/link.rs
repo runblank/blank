@@ -96,6 +96,12 @@ impl PlaceView for LinkPanel {
     }
 
     fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some((menu, _)) = &self.menu
+            && menu.read(cx).is_open()
+        {
+            menu.update(cx, |menu, cx| menu.close(cx));
+            return true;
+        }
         self.question.update(cx, |question, cx| question.close(cx))
     }
 }
