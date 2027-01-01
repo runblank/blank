@@ -80,4 +80,4 @@ pub use tick::{Tick, popup_line, tick_box, tick_mark};
 pub use trouble::{Help, Trouble};
 pub use value_fields::{ValueEvent, ValueFields, ValueSlot};
 pub use variables::{next_variable, variable_name};
-pub use when::When;
+pub use when::{When, short_date};

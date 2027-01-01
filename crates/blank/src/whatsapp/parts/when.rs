@@ -39,7 +39,7 @@ impl When {
 
     /// In a table: `Jan 2, 2027`.
     pub fn date(self) -> String {
-        short(self.0.day)
+        short_date(self.0.day)
     }
 
     /// In a table: `Dec 29, 2026 at 4:56 pm`.
@@ -114,7 +114,7 @@ pub fn day_after(day: LocalDay, days: i64) -> String {
             month: after.month() as u8,
             day: after.day() as u8,
         };
-        format!("{weekday}, {}", short(day))
+        format!("{weekday}, {}", short_date(day))
     })
 }
 
@@ -122,15 +122,16 @@ pub fn day_after(day: LocalDay, days: i64) -> String {
 /// differ, or one date when they are the same day.
 pub fn date_span(from: LocalDay, to: LocalDay) -> String {
     if from == to {
-        return short(from);
+        return short_date(from);
     }
     if from.year == to.year {
-        return format!("{} {} to {}", month(from.month), from.day, short(to));
+        return format!("{} {} to {}", month(from.month), from.day, short_date(to));
     }
-    format!("{} to {}", short(from), short(to))
+    format!("{} to {}", short_date(from), short_date(to))
 }
 
-fn short(day: LocalDay) -> String {
+/// A day in a table: `Jan 2, 2027`.
+pub fn short_date(day: LocalDay) -> String {
     format!("{} {}, {}", month(day.month), day.day, day.year)
 }
 
