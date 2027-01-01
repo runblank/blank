@@ -111,11 +111,15 @@ pub fn filter_words(value: &str) -> SharedString {
         "in review" => state_word(ProductState::InReview).into(),
         "rejected" => state_word(ProductState::Rejected).into(),
         NOT_SENT => state_word(ProductState::NotSent).into(),
-        "sold out" => SOLD_OUT.into(),
-        "in stock" => "In stock".into(),
+        NONE_LEFT => SOLD_OUT.into(),
+        SOME_LEFT => "In stock".into(),
         other => other.to_string().into(),
     }
 }
 
 /// How the filter over the state names the products that Meta doesn't have.
 pub const NOT_SENT: &str = "not sent";
+
+/// How the filter over how many there are names the products of which some are left, and none.
+pub const SOME_LEFT: &str = "in stock";
+pub const NONE_LEFT: &str = "sold out";

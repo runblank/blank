@@ -1,5 +1,6 @@
 //! The Catalog tab: every product as Meta has it.
 
+mod bar;
 pub mod business;
 mod list;
 pub mod picture;
