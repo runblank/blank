@@ -7,12 +7,13 @@ use blank_whatsapp::Content;
 use gpui::{App, Context, EventEmitter, FocusHandle, IntoElement, Render, Subscription, Window};
 
 use super::{
+    ask_fields::Picks,
     asked::Asked,
     outgoing::{AboutOrder, Outgoing},
 };
 use crate::whatsapp::{
     Frame, PlaceView,
-    parts::{FormFieldEvent, Mistakes, phone},
+    parts::{FormFieldEvent, Mistakes, phone, when::unix_now},
     write::{fields::Shape, say::Sent},
 };
 
@@ -26,6 +27,8 @@ pub struct AskForPayment {
     pub(super) mistakes: Mistakes,
     /// The fields that were shown so far, by the name of what stands in them.
     pub(super) fields: BTreeMap<String, (Shape, Subscription)>,
+    /// They need a window, so they are made when it is first drawn.
+    pub(super) picks: Option<Picks>,
 }
 
 impl EventEmitter<Sent> for AskForPayment {}
@@ -44,6 +47,7 @@ impl AskForPayment {
             asked: Asked::new(ordered.is_some()),
             mistakes: Mistakes::default(),
             fields: BTreeMap::new(),
+            picks: None,
         };
         this.write_to(chat, cx);
         this
@@ -108,8 +112,11 @@ impl PlaceView for AskForPayment {
 
 impl Render for AskForPayment {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.picks.is_none() {
+            self.make_picks(window, cx);
+        }
         let form = self.form(window, cx);
-        let says = Said::from(Content::Payment(Box::new(self.asked.payment())));
+        let says = Said::from(Content::Payment(Box::new(self.asked.payment(unix_now()))));
         let phone = phone("payment-phone", self.out.business()).says([says]);
         let send = self.out.send_button(false);
         let title = "Ask for a payment";

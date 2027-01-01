@@ -12,6 +12,12 @@ use crate::{
     days::{MONTH_NAMES, WEEKDAY_SHORT},
 };
 
+/// This moment, in seconds since 1970.
+pub fn unix_now() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_secs() as i64)
+}
+
 /// A moment as the screens write it, on this computer's clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct When(LocalTime);
@@ -24,8 +30,7 @@ impl When {
 
     /// This moment.
     pub fn now() -> Self {
-        let since = SystemTime::now().duration_since(UNIX_EPOCH);
-        Self::at(since.map_or(0, |since| since.as_secs() as i64))
+        Self::at(unix_now())
     }
 
     /// The moment `unix` in the zone named `zone`, for a number that keeps another clock.

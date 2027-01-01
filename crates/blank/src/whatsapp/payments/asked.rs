@@ -1,15 +1,22 @@
 //! What somebody writes down to ask for a payment: the order, its sums and where it goes.
 
 use blank_whatsapp::{
-    AskForPayment, Money, PayButton, Payment, Refusal, rules::selling::check_payment,
+    AskForPayment, Money, PayButton, Payment, Refusal,
+    rules::selling::{check_payment, pay_within},
 };
 
 use super::CURRENCY;
 
+/// How long an order can be paid.
+pub const PAY_WITHIN: [&str; 5] = ["No limit", "1 hour", "1 day", "3 days", "7 days"];
+
 /// An order as it stands in the fields.
 pub struct Asked {
     pub order: String,
+    /// One of [`PAY_WITHIN`].
+    pub pay_within: String,
     pub text: String,
+    pub button: PayButton,
     pub footer: String,
 }
 
@@ -22,7 +29,9 @@ impl Asked {
         };
         Self {
             order: String::new(),
+            pay_within: PAY_WITHIN[2].to_string(),
             text: text.to_string(),
+            button: PayButton::default(),
             footer: String::new(),
         }
     }
@@ -45,11 +54,11 @@ impl Asked {
             order: self.order.trim().to_string(),
             items: Vec::new(),
             extra: None,
-            pay_within: None,
+            pay_within: Some(self.pay_within.clone()),
             through: None,
             deliver_to: None,
             footer: self.footer.trim().to_string(),
-            button: None,
+            button: Some(self.button),
         }
     }
 
@@ -58,10 +67,11 @@ impl Asked {
         check_payment(&self.filled(""), CURRENCY)
     }
 
-    /// The message as the phone shows it.
-    pub fn payment(&self) -> Payment {
+    /// The message as the phone shows it, for somebody who asks at the moment `now`.
+    pub fn payment(&self, now: i64) -> Payment {
         let filled = self.filled("");
         let sums = filled.sums(CURRENCY).unwrap_or_default();
+        let limit = pay_within(&self.pay_within).ok().flatten();
         Payment {
             order: filled.order,
             text: filled.text,
@@ -71,9 +81,9 @@ impl Asked {
             delivery: sums.delivery,
             discount: sums.discount,
             total: rupees(sums.total),
-            pay_before: None,
+            pay_before: limit.map(|limit| now + limit),
             through: String::new(),
-            button: PayButton::default(),
+            button: self.button,
             deliver_to: None,
         }
     }
