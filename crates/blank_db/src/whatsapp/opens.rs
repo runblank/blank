@@ -9,11 +9,16 @@ use crate::Database;
 
 /// The tables whose rows have files, how a row is told from others, and which rows have the file
 /// at `$1`. A path that somebody could have written into a row themselves doesn't count.
-const HAVE_FILES: [(&str, &str, &str); 9] = [
+const HAVE_FILES: [(&str, &str, &str); 10] = [
     (
         "whatsapp.messages t",
         "t.id",
         "whatsapp.files_in(t.content) <> '[]' AND whatsapp.files_in(t.content) ? $1",
+    ),
+    (
+        "whatsapp.messages t",
+        "t.id",
+        "t.page IN (SELECT address FROM blank_core.whatsapp_pages WHERE picture = $1)",
     ),
     (
         "whatsapp.calls t",

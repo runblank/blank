@@ -49,6 +49,7 @@ mod numbers;
 mod opens;
 mod order_into_list;
 mod order_row;
+mod pages;
 mod payments;
 mod people;
 pub(crate) mod records;
@@ -100,6 +101,7 @@ pub use messages::{WhatsAppLine, WhatsAppLines, WhatsAppMessage, WhatsAppPlace};
 pub use numbers::{WhatsAppAccount, WhatsAppNumber};
 pub use order_into_list::{WhatsAppOrderRow, WhatsAppOrdered};
 pub use order_row::WhatsAppOrderList;
+pub use pages::WhatsAppPage;
 pub use people::WhatsAppPerson;
 pub use reported::{
     WHATSAPP_ASKED, WhatsAppCalled, WhatsAppContact, WhatsAppGroupReport, WhatsAppGroupSaid,
