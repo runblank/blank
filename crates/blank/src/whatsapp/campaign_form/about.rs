@@ -61,6 +61,7 @@ impl CampaignForm {
             .map(|number| number.name.clone())
             .collect();
         let written = (self.written.name.clone(), self.written.from.clone());
+        let wrong = self.draft.wrong_name(&written.0);
         let fields = self
             .about
             .get_or_insert_with(|| AboutFields::new(window, cx));
@@ -68,6 +69,7 @@ impl CampaignForm {
             if name.text(cx) != written.0 {
                 name.set_text(&written.0, cx);
             }
+            name.set_bad(!wrong.is_empty(), cx);
         });
         let other = fields.numbers != offered;
         fields.from.update(cx, |from, cx| {
@@ -83,7 +85,7 @@ impl CampaignForm {
         fields.numbers = offered;
         let (name, from) = (fields.name.clone(), fields.from.clone());
         form_section(true, cx)
-            .child(FormCell::new("Campaign name").child(name))
+            .child(FormCell::new("Campaign name").mistakes(&wrong).child(name))
             .child(FormCell::new("From").child(from))
     }
 }

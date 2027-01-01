@@ -1,0 +1,162 @@
+//! The draft of a campaign. It is kept by itself while somebody writes.
+
+use std::time::Duration;
+
+use blank_whatsapp::{Refusal, SaveCampaign};
+use gpui::{App, Context, Task};
+
+use super::CampaignForm;
+
+/// How long after the last change a draft is kept.
+const PAUSE: Duration = Duration::from_millis(700);
+/// How long after it couldn't be kept it is tried again.
+const TRY_AGAIN: Duration = Duration::from_secs(5);
+
+/// What a campaign is called that nobody gave a name.
+pub const NO_NAME: &str = "No name";
+
+/// The campaign as the workspace has it.
+#[derive(Default)]
+pub struct Draft {
+    /// What it is called there. `None` while it isn't there.
+    pub name: Option<String>,
+    /// What is there.
+    kept: Option<SaveCampaign>,
+    /// The wait before it is kept.
+    pause: Option<Task<()>>,
+    keeping: Option<Task<()>>,
+    /// It was changed while it was being kept.
+    again: bool,
+    /// What the workspace didn't take, and why.
+    refused: Option<(SaveCampaign, Vec<Refusal>)>,
+    /// The workspace couldn't be reached. It is tried again.
+    pub failed: bool,
+}
+
+impl Draft {
+    /// The workspace has it as `written`, under the name that is in it.
+    pub fn is_kept(&mut self, written: SaveCampaign) {
+        self.name = Some(written.name.clone());
+        self.kept = Some(written);
+        self.refused = None;
+        self.failed = false;
+    }
+
+    /// The workspace said no to `written`.
+    pub fn is_refused(&mut self, written: SaveCampaign, why: Vec<Refusal>) {
+        self.refused = Some((written, why));
+        self.failed = false;
+    }
+
+    /// Keeps nothing more by itself. Gives what is being kept right now.
+    pub fn hold(&mut self) -> Option<Task<()>> {
+        self.pause = None;
+        self.again = false;
+        self.keeping.take()
+    }
+
+    /// What is wrong with `name`, as far as only the workspace knows.
+    pub fn wrong_name(&self, name: &str) -> Vec<Refusal> {
+        let refused = self.refused.iter();
+        let refused = refused.filter(|(written, _)| written.name == name.trim());
+        let refused = refused.flat_map(|(_, why)| why);
+        let of_name = refused.filter(|why| why.at.as_deref() == Some("name"));
+        of_name.cloned().collect()
+    }
+
+    /// Whether `written` still has to be kept and may be taken.
+    fn is_due(&self, written: &SaveCampaign) -> bool {
+        let refused = self.refused.as_ref().map(|(refused, _)| refused);
+        self.kept.as_ref() != Some(written) && refused != Some(written)
+    }
+}
+
+impl CampaignForm {
+    /// Keeps the draft once nothing was changed for a moment.
+    pub(super) fn keep_soon(&mut self, cx: &mut Context<Self>) {
+        self.keep_after(PAUSE, cx);
+    }
+
+    fn keep_after(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        self.draft.pause = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| {
+                this.draft.pause = None;
+                this.keep(cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// What has to be kept, when something has to be.
+    fn to_keep(&self) -> Option<SaveCampaign> {
+        let written = self.written.save(None);
+        let empty = written.name.is_empty();
+        let due = self.draft.is_due(&written) && !empty;
+        due.then_some(written)
+    }
+
+    fn keep(&mut self, cx: &mut Context<Self>) {
+        if self.draft.keeping.is_some() {
+            self.draft.again = true;
+            return;
+        }
+        let Some((written, store)) = self.to_keep().zip(self.frame.store()) else {
+            return;
+        };
+        let save = SaveCampaign {
+            was: self.draft.name.clone(),
+            ..written.clone()
+        };
+        let asked = store.read(cx).whatsapp_do::<SaveCampaign>(&save, cx);
+        self.draft.keeping = Some(cx.spawn(async move |this, cx| {
+            let done = match asked {
+                Some(asked) => asked.await.ok(),
+                None => None,
+            };
+            this.update(cx, |this, cx| {
+                this.draft.keeping = None;
+                match done {
+                    Some(done) if done.gave.is_some() => this.draft.is_kept(written),
+                    Some(done) => this.draft.is_refused(written, done.refused),
+                    None => {
+                        this.draft.failed = true;
+                        this.keep_after(TRY_AGAIN, cx);
+                    }
+                }
+                cx.notify();
+                if std::mem::take(&mut this.draft.again) {
+                    this.keep(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Nobody looks at the form any more: what was changed last is kept too, also without a
+    /// name.
+    pub(super) fn left(&mut self, cx: &mut App) {
+        if self.written == self.begun {
+            return;
+        }
+        let mut written = self.written.save(None);
+        if written.name.is_empty() {
+            written.name = NO_NAME.to_string();
+        }
+        let Some(store) = self.frame.store().filter(|_| self.draft.is_due(&written)) else {
+            return;
+        };
+        written.was = self.draft.name.clone();
+        let save = store.read(cx).whatsapp_do::<SaveCampaign>(&written, cx);
+        let keeping = self.draft.hold();
+        if let Some(save) = save {
+            cx.spawn(async move |_| {
+                if let Some(keeping) = keeping {
+                    keeping.await;
+                }
+                save.await.ok();
+            })
+            .detach();
+        }
+    }
+}

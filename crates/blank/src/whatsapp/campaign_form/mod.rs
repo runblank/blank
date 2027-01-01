@@ -5,6 +5,7 @@ pub mod audience;
 mod cards;
 pub mod chosen;
 pub mod columns;
+mod keep;
 mod moment;
 pub mod people_words;
 mod reach;
@@ -27,6 +28,7 @@ use gpui::{
 
 use self::{
     about::AboutFields,
+    keep::Draft,
     reach::Reached,
     variables::VariableFields,
     when::{GoesOut, WhenFields},
@@ -35,7 +37,7 @@ use self::{
 use crate::whatsapp::{
     CampaignStart, Frame, PlaceView,
     chats::files::Files,
-    parts::{FormCell, Pictures, ask, form_page, form_section},
+    parts::{FormCell, Notice, Pictures, ask, form_page, form_section},
     template_form::beside::business_name,
 };
 
@@ -46,7 +48,10 @@ use crate::whatsapp::{
 pub struct CampaignForm {
     frame: Frame,
     written: Written,
+    /// What stood in the form before anybody changed something.
+    begun: Written,
     goes_out: GoesOut,
+    draft: Draft,
     reached: Reached,
     /// The name customers see, over the message on the phone.
     business: String,
@@ -66,7 +71,10 @@ impl CampaignForm {
     pub fn new(_start: CampaignStart, frame: Frame, cx: &mut Context<Self>) -> Self {
         let store = frame.store().cloned();
         let files = cx.new(|_| Files::new(store.clone()));
-        let mut heard = vec![cx.observe(&files, |_, _, cx| cx.notify())];
+        let mut heard = vec![
+            cx.observe(&files, |_, _, cx| cx.notify()),
+            cx.on_release(Self::left),
+        ];
         // The numbers, and how many people can be written to today.
         heard.extend(store.map(|store| cx.observe(&store, |_, _, cx| cx.notify())));
         let written = Written {
@@ -75,8 +83,10 @@ impl CampaignForm {
         };
         let mut this = Self {
             frame,
+            begun: written.clone(),
             written,
             goes_out: GoesOut::default(),
+            draft: Draft::default(),
             reached: Reached::default(),
             business: String::new(),
             account_read: None,
@@ -102,9 +112,10 @@ impl CampaignForm {
         self.account_read = asked;
     }
 
-    /// Somebody changed the campaign: looks again who gets it.
+    /// Somebody changed the campaign: looks again who gets it, and keeps the draft.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.read_reach(cx);
+        self.keep_soon(cx);
         cx.notify();
     }
 
@@ -128,6 +139,13 @@ impl CampaignForm {
     fn pictures(&self) -> Pictures {
         let files = self.files.clone();
         Rc::new(move |file, cx| Files::picture(&files, file, cx))
+    }
+
+    /// What stood in the way, over the fields.
+    fn notices(&self) -> Option<Div> {
+        let failed = self.draft.failed;
+        let failed = failed.then_some("Blank couldn't keep this draft. Trying again.");
+        failed.map(|words| div().pt(px(16.0)).child(Notice::new(words)))
     }
 
     /// The section with the audience, the template and its variables.
@@ -187,6 +205,7 @@ impl Render for CampaignForm {
         if self.written.from.is_empty() {
             // The numbers came after the form was opened.
             self.written.from = first_number(&self.frame, cx);
+            self.begun.from.clone_from(&self.written.from);
             self.read_reach(cx);
         }
         let about = self.about(window, cx);
@@ -196,7 +215,13 @@ impl Render for CampaignForm {
             .flex()
             .flex_1()
             .min_h_0()
-            .child(form_page().child(about).child(middle).child(when))
+            .child(
+                form_page()
+                    .children(self.notices())
+                    .child(about)
+                    .child(middle)
+                    .child(when),
+            )
             .child(self.phone(cx))
     }
 }
