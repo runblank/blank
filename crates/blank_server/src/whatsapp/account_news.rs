@@ -62,6 +62,16 @@ pub(super) async fn hear(shared: &Arc<Shared>, told: AccountNews) -> anyhow::Res
                 });
             accepted.await?;
         }
+        AccountSaid::CallsSet { number } => {
+            let number = db.whatsapp_row_of_meta::<WhatsAppNumber>(by, number);
+            if let Some(number) = number.await? {
+                calls::look(shared, &number).await;
+            }
+            return Ok(());
+        }
+        AccountSaid::VoicemailForced { phone } => {
+            voicemail_forced(shared, &db, &told, phone).await?;
+        }
         AccountSaid::NameDecided { phone, approved } => {
             name_decided(shared, &db, &told.account, phone, *approved).await?;
         }
@@ -181,6 +191,26 @@ async fn calls_stopped(db: &Database, account: &str, stops: &[Stop]) -> anyhow::
                 });
             changed.await?;
         }
+    }
+    Ok(())
+}
+
+/// Meta turned on the voicemail of a number by itself. How it is set, Meta has to be asked.
+async fn voicemail_forced(
+    shared: &Arc<Shared>,
+    db: &Database,
+    told: &AccountNews,
+    phone: &str,
+) -> anyhow::Result<()> {
+    let Some(number) = number_with(db, &told.account, phone).await? else {
+        return Ok(());
+    };
+    let (by, at) = (WhatsAppBy::Blank, told.at);
+    let changed = db.change_whatsapp_row::<WhatsAppNumber>(by, &[&number.name], move |row| {
+        row.voicemail_forced_at = Some(at);
+    });
+    if let Some(row) = changed.await? {
+        calls::look(shared, &row).await;
     }
     Ok(())
 }

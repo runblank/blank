@@ -4,8 +4,9 @@
 use serde_json::Value;
 
 /// The kinds of change that are about the account or one of its numbers.
-pub const ACCOUNT_FIELDS: [&str; 6] = [
+pub const ACCOUNT_FIELDS: [&str; 7] = [
     "account_update",
+    "account_settings_update",
     "account_alerts",
     "account_review_update",
     "business_capability_update",
@@ -46,6 +47,11 @@ pub enum AccountSaid {
     NameDecided { phone: String, approved: bool },
     /// The business accepted Meta's terms for offers.
     OfferTerms,
+    /// How the number with this id at Meta takes calls is different now. Meta also tells it
+    /// when Blank changed it.
+    CallsSet { number: String },
+    /// Meta turned on the voicemail of a number, because too many calls went unanswered.
+    VoicemailForced { phone: String },
     /// Nothing that Blank shows or does anything about.
     Nothing,
 }
@@ -88,9 +94,11 @@ impl AccountNews {
             .or_else(|| entry["id"].as_str())?;
         Some(AccountNews {
             account: account.to_string(),
-            at: moment(&entry["time"])?,
+            // What is said of the settings for calls has its time inside.
+            at: moment(&entry["time"]).or_else(|| moment(&value["timestamp"]))?,
             said: match field {
                 "account_update" => update(value),
+                "account_settings_update" => calls_set(value),
                 "phone_number_name_update" => name_decided(value),
                 _ => AccountSaid::Changed,
             },
@@ -163,6 +171,12 @@ fn update(value: &Value) -> AccountSaid {
         },
         "ACCOUNT_RESTRICTION" => stopped(value),
         "MM_LITE_TERMS_SIGNED" => AccountSaid::OfferTerms,
+        "CALLING_VOICEMAIL_AUTO_ENABLED" => match value["phone_number"].as_str() {
+            Some(phone) => AccountSaid::VoicemailForced {
+                phone: digits(phone),
+            },
+            None => AccountSaid::Changed,
+        },
         _ => AccountSaid::Nothing,
     }
 }
@@ -190,6 +204,15 @@ fn stopped(value: &Value) -> AccountSaid {
     match stops.is_empty() {
         true => AccountSaid::Nothing,
         false => AccountSaid::Stopped(stops),
+    }
+}
+
+fn calls_set(value: &Value) -> AccountSaid {
+    match value["phone_number_settings"]["phone_number_id"].as_str() {
+        Some(number) => AccountSaid::CallsSet {
+            number: number.to_string(),
+        },
+        None => AccountSaid::Nothing,
     }
 }
 
