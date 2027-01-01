@@ -502,6 +502,7 @@ impl ChatView {
                 .map(|words| (words, self.told.contains(&id))),
             shop: &self.shop,
             call_answer: message.call_answer(),
+            order: message.order.clone(),
             note: message.note.clone(),
             picture: &|file| (self.pictures)(file, cx),
             pressed,

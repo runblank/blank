@@ -227,7 +227,7 @@ impl OpenChat {
         if news.parts.contains(&Part::Catalog) {
             self.shop.update(cx, ShopHere::read_again);
         }
-        let parts = [Part::Chats, Part::Messages, Part::Groups];
+        let parts = [Part::Chats, Part::Messages, Part::Groups, Part::Payments];
         if about_it && news.parts.iter().any(|part| parts.contains(part)) {
             self.read(cx);
         }

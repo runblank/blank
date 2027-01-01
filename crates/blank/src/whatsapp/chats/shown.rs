@@ -8,7 +8,10 @@ use gpui::SharedString;
 use super::{
     ChatLine, ChatMessage, Head, LastLine, Lock, Quoted, Reached, Way, Wrong, in_short::in_short,
 };
-use crate::whatsapp::parts::{NoticeSign, Trouble, When, when::length, written_phone};
+use crate::whatsapp::{
+    parts::{NoticeSign, Trouble, When, when::length, written_phone},
+    payments::order::OrderNow,
+};
 
 /// How long after somebody wrote they can be written to.
 const DAY: i64 = 24 * 60 * 60;
@@ -138,6 +141,11 @@ pub fn message(found: server::Message, person: &str, group: bool, now: i64) -> C
         found.content,
         Content::Products { .. } | Content::ProductCards { .. }
     );
+    let order = match &found.content {
+        // Nothing stands at the workspace before the message is on its way.
+        Content::Payment(_) if found.payment.is_none() => Some(OrderNow::waiting(found.at)),
+        _ => found.payment.map(OrderNow::from),
+    };
     let went_out = reached.is_some_and(|state| state <= MessageState::Read);
     let note = found
         .why
@@ -154,6 +162,7 @@ pub fn message(found: server::Message, person: &str, group: bool, now: i64) -> C
         quoted,
         reactions: found.reactions,
         call_answer: None,
+        order,
         note: note.map(Into::into),
         way,
         reached: members,

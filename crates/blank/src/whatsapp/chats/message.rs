@@ -4,7 +4,7 @@ use blank_whatsapp::{CallAnswer, Content, Reaction};
 use gpui::SharedString;
 
 use super::{Quoted, Tick};
-use crate::whatsapp::parts::When;
+use crate::whatsapp::{parts::When, payments::order::OrderNow};
 
 /// One message of a chat, ready to be drawn.
 #[derive(Clone, PartialEq)]
@@ -27,6 +27,8 @@ pub struct ChatMessage {
     pub reactions: Vec<Reaction>,
     /// How a template that asks whether the business may call was answered.
     pub call_answer: Option<CallAnswer>,
+    /// How the order stands that it asks to be paid.
+    pub order: Option<OrderNow>,
     /// What was left out of a message that went out without it.
     pub note: Option<SharedString>,
     /// How far a message of the business came.
