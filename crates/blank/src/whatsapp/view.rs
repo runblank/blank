@@ -232,9 +232,13 @@ impl WhatsAppView {
                 }
                 self.dialog = None;
             }
+            // It lies over whatever the window shows, such as a record with a chat on it.
             Kind::Dialog => {
                 let view = self.make(&place, cx);
                 self.dialog = Some((place, view));
+                self.keyboard_due = true;
+                cx.notify();
+                return;
             }
         }
         self.keyboard_due = true;
@@ -451,7 +455,7 @@ impl WhatsAppView {
 
 impl WhatsAppView {
     /// Gives the keyboard to what was opened last.
-    pub(super) fn give_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn give_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.keyboard_due) {
             return;
         }

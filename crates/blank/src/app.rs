@@ -6599,7 +6599,7 @@ impl Render for BlankWindow {
                     .child(self.mail_write.clone()),
             );
         }
-        if let Some(dialog) = self.whatsapp_dialog(cx) {
+        if let Some(dialog) = self.whatsapp_dialog(window, cx) {
             root = root.child(dialog);
         }
         if !self.preview

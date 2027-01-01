@@ -7,8 +7,8 @@ use blank_core::{ActionWhatsApp, PersonsStep};
 use blank_theme::ActiveTheme;
 use blank_ui::motion::{Leave, OPEN, Side};
 use gpui::{
-    AnyElement, AnyView, App, Context, Div, Entity, Pixels, Subscription, canvas, div, prelude::*,
-    px,
+    AnyElement, AnyView, App, Context, Div, Entity, Pixels, Subscription, Window, canvas, div,
+    prelude::*, px,
 };
 
 use super::BlankWindow;
@@ -30,6 +30,8 @@ pub(super) struct WindowWhatsApp {
     call_height: Rc<Cell<Pixels>>,
     /// Whether Settings opened over it and leads back to it.
     under_settings: bool,
+    /// Whether a dialog of it lay over the window when it was last looked at.
+    had_dialog: bool,
     _events: [Subscription; 2],
 }
 
@@ -40,13 +42,20 @@ impl WindowWhatsApp {
             WhatsAppEvent::Opened => this.follow_whatsapp(cx),
         });
         // The window draws its dialog, so it has to hear when one opens or closes.
-        let changes = cx.observe(&view, |_, _, cx| cx.notify());
+        let changes = cx.observe(&view, |this, view, cx| {
+            let dialog = view.read(cx).dialog().is_some();
+            let closed = std::mem::replace(&mut this.whatsapp.had_dialog, dialog) && !dialog;
+            // What it lay over takes the keys back.
+            this.refocus_window |= closed && !this.whatsapp.is_open();
+            cx.notify();
+        });
         Self {
             call: Self::call_bar(&view, cx),
             call_height: Rc::default(),
             view,
             layer: Self::layer(),
             under_settings: false,
+            had_dialog: false,
             _events: [events, changes],
         }
     }
@@ -319,8 +328,15 @@ impl BlankWindow {
         self.whatsapp.view.read(cx).dialog_keeps_bar(cx)
     }
 
-    /// The dialog WhatsApp has open.
-    pub(super) fn whatsapp_dialog(&self, cx: &App) -> Option<AnyView> {
-        self.whatsapp.view.read(cx).dialog()
+    /// The dialog WhatsApp has open. It takes the keyboard also where WhatsApp doesn't show.
+    pub(super) fn whatsapp_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyView> {
+        let dialog = self.whatsapp.view.read(cx).dialog()?;
+        let view = self.whatsapp.view.clone();
+        view.update(cx, |view, cx| view.give_keyboard(window, cx));
+        Some(dialog)
     }
 }
