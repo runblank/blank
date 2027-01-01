@@ -2,6 +2,7 @@
 //! template that is chosen, and how it will look on a phone.
 
 mod draw;
+mod groups;
 mod keys;
 mod reading;
 mod row;
@@ -57,6 +58,9 @@ pub struct TemplateChooser {
     filters: Entity<FilterRow>,
     pages: Entity<Pages>,
     rows: Vec<TemplateLine>,
+    /// The templates that were sent last, and how many active ones there are.
+    recent: Vec<TemplateLine>,
+    active: Option<u64>,
     /// How many the search and the filters leave. `None` until the first page is there.
     total: Option<u64>,
     chosen: Option<TemplateOf>,
@@ -103,6 +107,8 @@ impl TemplateChooser {
             filters,
             pages,
             rows: Vec::new(),
+            recent: Vec::new(),
+            active: None,
             total: None,
             chosen: None,
             open: None,
@@ -116,13 +122,8 @@ impl TemplateChooser {
         if let Some(chosen) = this.why.chosen.clone() {
             this.choose(chosen, window, cx);
         }
-        this.read_page(window, cx);
+        this.read_again(window, cx);
         this
-    }
-
-    /// Whether nothing narrows the list.
-    fn is_plain(&self, cx: &App) -> bool {
-        self.find.read(cx).words(cx).is_empty() && self.filters.read(cx).is_empty()
     }
 }
 

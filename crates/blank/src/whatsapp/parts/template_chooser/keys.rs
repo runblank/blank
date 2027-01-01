@@ -45,16 +45,17 @@ impl TemplateChooser {
             FindKey::Down => true,
             FindKey::Up => false,
         };
+        let rows = self.rows_shown(cx);
         let here = self.chosen.as_ref();
-        let here = here.and_then(|chosen| self.rows.iter().position(|line| is(line, chosen)));
+        let here = here.and_then(|chosen| rows.iter().position(|line| is(line, chosen)));
         let next = match here {
             Some(at) if down => Some(at + 1),
             Some(at) => at.checked_sub(1),
             None => Some(0),
         };
-        if let Some((at, line)) = next.and_then(|at| Some((at, self.rows.get(at)?))) {
-            self.scroll.scroll_to_item(at);
-            self.choose(named(line), window, cx);
+        if let Some((at, template)) = next.and_then(|at| Some((at, named(rows.get(at)?)))) {
+            self.show_row(at, cx);
+            self.choose(template, window, cx);
             return;
         }
         let before = self.pages.read(cx).offset();

@@ -1,14 +1,14 @@
 //! What a chooser reads, and when.
 
-use blank_core::{Filter, ListQuery};
-use blank_protocol::whatsapp::{ListName, TemplateOf, TemplatePage};
+use blank_core::{Filter, ListQuery, SortBy};
+use blank_protocol::whatsapp::{ListName, ListOf, TemplateOf, TemplatePage};
 use gpui::{Context, SharedString, Window};
 
-use super::{
-    TemplateChooser,
-    keys::{is, named},
-};
+use super::{Reading, TemplateChooser, keys::named};
 use crate::whatsapp::parts::{list_asked, query_asked, values_asked, values_offered};
+
+/// How many of the templates used recently stand first.
+const RECENT: u64 = 4;
 
 impl TemplateChooser {
     /// The active templates this chooser may offer, before anybody narrows them.
@@ -40,16 +40,55 @@ impl TemplateChooser {
 
     /// Reads the page shown, from its top.
     pub(super) fn read_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.read(None, true, window, cx);
+    }
+
+    /// Reads everything again, such as after a template changed. What is chosen stays.
+    pub fn read_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let recent = ListOf {
+            find: ListQuery {
+                sort: Some(SortBy {
+                    column: "used_at".to_string(),
+                    descending: true,
+                }),
+                search: None,
+                filters: self.offered(),
+            },
+            from: 0,
+            count: RECENT,
+        };
+        let recent = self.source.templates(recent, cx);
+        self.read(recent, false, window, cx);
+    }
+
+    /// Reads the page shown, and takes it together with the ones used recently, so that the
+    /// list doesn't jump.
+    fn read(
+        &mut self,
+        recent: Reading<TemplatePage>,
+        from_top: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let asked = list_asked(self.query(None, cx), None, &self.pages, cx);
         let Some(page) = self.source.templates(asked, cx) else {
             return;
         };
         self.list_read = Some(cx.spawn_in(window, async move |this, cx| {
             let page = page.await;
+            let recent = match recent {
+                Some(recent) => Some(recent.await),
+                None => None,
+            };
             this.update_in(cx, |this, window, cx| {
                 this.list_read = None;
+                if let Some(Ok(recent)) = recent {
+                    this.active = Some(recent.list.total);
+                    this.recent = recent.list.rows;
+                    this.recent.retain(|line| line.used_at.is_some());
+                }
                 match page {
-                    Ok(page) => this.came(page, window, cx),
+                    Ok(page) => this.came(page, from_top, window, cx),
                     Err(_) => tracing::warn!("the templates could not be read"),
                 }
             })
@@ -57,7 +96,13 @@ impl TemplateChooser {
         }));
     }
 
-    fn came(&mut self, page: TemplatePage, window: &mut Window, cx: &mut Context<Self>) {
+    fn came(
+        &mut self,
+        page: TemplatePage,
+        from_top: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let total = page.list.total;
         let pages = &self.pages;
         if pages.update(cx, |pages, cx| pages.set_total(total, cx)) {
@@ -65,7 +110,9 @@ impl TemplateChooser {
         }
         self.rows = page.list.rows;
         self.total = Some(total);
-        self.scroll.scroll_to_item(0);
+        if from_top {
+            self.show_row(0, cx);
+        }
         self.choose_from_page(window, cx);
         cx.notify();
     }
@@ -74,23 +121,25 @@ impl TemplateChooser {
     /// stays while the whole list is shown, also when it is on another page. A search leaves
     /// it only when it is found.
     fn choose_from_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(last) = self.rows.len().checked_sub(1) else {
+        let rows: Vec<TemplateOf> = self.rows_shown(cx).into_iter().map(named).collect();
+        let Some(last) = rows.len().checked_sub(1) else {
             self.chosen = None;
             self.open = None;
             self.template_read = None;
             return;
         };
-        let stays = self.chosen.as_ref().is_some_and(|chosen| {
-            self.is_plain(cx) || self.rows.iter().any(|line| is(line, chosen))
-        });
+        let stays = self
+            .chosen
+            .as_ref()
+            .is_some_and(|chosen| self.is_plain(cx) || rows.contains(chosen));
         let at = match self.toward.take() {
             Some(true) => 0,
             Some(false) => last,
             None if stays => return,
             None => 0,
         };
-        self.scroll.scroll_to_item(at);
-        self.choose(named(&self.rows[at]), window, cx);
+        self.show_row(at, cx);
+        self.choose(rows[at].clone(), window, cx);
     }
 
     /// Reads the whole of one template. The one before it stays until this one is there.
