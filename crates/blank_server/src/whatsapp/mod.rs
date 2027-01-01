@@ -351,6 +351,10 @@ pub(crate) async fn answer(
         call::WhatsAppCatalogSetup::NAME => {
             reply::<call::WhatsAppCatalogSetup, _>(params, |_| selling::setup(db)).await
         }
+        call::WhatsAppCatalogParts::NAME => {
+            reply::<call::WhatsAppCatalogParts, _>(params, |_| catalog::parts::names(shared, db))
+                .await
+        }
         call::WhatsAppPayments::NAME => {
             reply::<call::WhatsAppPayments, _>(params, |asked| selling::payments(db, asked)).await
         }

@@ -5,13 +5,13 @@ use blank_db::{
     WhatsAppNumber, WhatsAppPaymentAccount, WhatsAppTemplate,
 };
 use blank_whatsapp::{Clock, Content, MetaIds, SentSpecial, SentTemplate, Template};
-use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use super::{post_to, to};
 use crate::{
     shared::Shared,
     whatsapp::{
+        catalog::parts,
         meta::{Meta, MetaError, MetaNo},
         offers,
         uploads::{self, lost},
@@ -210,9 +210,5 @@ async fn catalog(shared: &Shared, account: &WhatsAppAccount) -> Result<Option<St
     if let Some(id) = kept.and_then(Value::as_str) {
         return Ok(Some(id.to_string()));
     }
-    let path = format!("{}/product_catalogs", account.id);
-    let said = Meta::of(shared, &account.id)?
-        .ask(Method::GET, &path, &json!({ "fields": "id" }))
-        .await?;
-    Ok(said["data"][0]["id"].as_str().map(str::to_string))
+    parts::connected(&Meta::of(shared, &account.id)?, &account.id).await
 }

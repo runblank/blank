@@ -8,13 +8,11 @@ use serde_json::{Value, json};
 
 use super::values_of;
 use crate::whatsapp::{
+    catalog::parts::{self, IN_STOCK},
     files::wont_work,
     meta::{Meta, MetaError},
     profile,
 };
-
-/// What the part of a catalog is called that has every product somebody can buy now.
-const IN_STOCK: &str = "all in stock";
 
 /// Takes the products out of what is wrong with the values, because Meta picks them.
 pub(in crate::whatsapp::campaigns) fn without_products(
@@ -68,30 +66,19 @@ async fn part_of(
     account: &WhatsAppAccount,
     name: &str,
 ) -> Result<Option<String>, MetaError> {
-    let id = |said: &Value| said["id"].as_str().map(str::to_string);
-    let path = format!("{}/product_catalogs", account.id);
-    let with = json!({ "fields": "id" });
-    let said = meta.ask(Method::GET, &path, &with).await?;
-    let Some(catalog) = id(&said["data"][0]) else {
+    let Some(catalog) = parts::connected(meta, &account.id).await? else {
         return Ok(None);
     };
-    let path = format!("{catalog}/product_sets");
-    let mut with = json!({ "fields": "id,name", "limit": 100 });
-    loop {
-        let said = meta.ask(Method::GET, &path, &with).await?;
-        let mut all = said["data"].as_array().into_iter().flatten();
-        if let Some(found) = all.find(|one| one["name"] == name) {
-            return Ok(id(found));
-        }
-        if said["paging"]["next"].is_null() {
-            break;
-        }
-        with["after"] = said["paging"]["cursors"]["after"].clone();
+    let mut all = parts::parts(meta, &catalog).await?.into_iter();
+    if let Some(found) = all.find(|part| part.name == name) {
+        return Ok(Some(found.id));
     }
     if name != IN_STOCK {
         return Ok(None);
     }
     let filter = json!({ "availability": { "eq": "in stock" } });
     let with = json!({ "name": name, "filter": filter.to_string() });
-    Ok(id(&meta.ask(Method::POST, &path, &with).await?))
+    let path = format!("{catalog}/product_sets");
+    let said = meta.ask(Method::POST, &path, &with).await?;
+    Ok(said["id"].as_str().map(str::to_string))
 }

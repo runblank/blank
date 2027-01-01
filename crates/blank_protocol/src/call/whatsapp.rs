@@ -83,6 +83,16 @@ impl Method for WhatsAppCatalogSetup {
     type Answer = Option<CatalogSetup>;
 }
 
+/// What the parts of the catalog at Meta are called, such as all shelves. Meta can pick products
+/// for each person from one of them.
+pub struct WhatsAppCatalogParts;
+
+impl Method for WhatsAppCatalogParts {
+    const NAME: &'static str = "whatsapp_catalog_parts";
+    type Params = Nothing;
+    type Answer = Vec<String>;
+}
+
 /// A part of the payments that were asked for.
 pub struct WhatsAppPayments;
 
