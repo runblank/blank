@@ -10,8 +10,9 @@ use std::{
 use blank_db::{Database, WhatsAppBy, WhatsAppCall, WhatsAppChat, WhatsAppNumber};
 use blank_protocol::{
     Failure,
-    whatsapp::{CallNow, CallState, Part},
+    whatsapp::{CallNow, CallSettings, CallState, Part},
 };
+use blank_whatsapp::Clock;
 
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -25,6 +26,7 @@ use crate::{
 mod came;
 mod ends;
 mod make;
+mod settings;
 mod step;
 
 use came::RINGS_AT_MOST;
@@ -138,6 +140,14 @@ fn over(row: &mut WhatsAppCall, at: i64) {
 fn told(shared: &Arc<Shared>, row: &WhatsAppCall) {
     let parts = [Part::Standing, Part::Calls, Part::Chats, Part::Messages];
     news::changed(shared, &parts, Some(&row.chat));
+}
+
+/// How a number takes calls.
+async fn settings_of(db: &Database, number: &str) -> anyhow::Result<CallSettings> {
+    let number = db.whatsapp_row::<WhatsAppNumber>(WhatsAppBy::Blank, &[number]);
+    let number = number.await?.unwrap_or_default();
+    let clock = Clock::of(Some(db.time_zone()));
+    Ok(settings::known(&number, &clock, moment()))
 }
 
 /// Asks Meta to do something with a call.

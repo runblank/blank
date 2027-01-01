@@ -34,6 +34,20 @@ impl Clock {
         self.write(at, "%Y-%m-%dT%H:%M:%S%:z")
     }
 
+    /// The day, like `2027-01-31`.
+    pub fn day(&self, at: i64) -> String {
+        self.write(at, "%Y-%m-%d")
+    }
+
+    /// Which day of the week it is, from 0 for Monday, and the minutes since its midnight.
+    pub fn in_week(&self, at: i64) -> (usize, u32) {
+        let at = Timestamp::from_second(at).unwrap_or_default();
+        let at = at.to_zoned(self.0.clone());
+        let day = at.weekday().to_monday_zero_offset();
+        let minutes = i32::from(at.hour()) * 60 + i32::from(at.minute());
+        (day.unsigned_abs().into(), minutes.unsigned_abs())
+    }
+
     /// Reads a moment written like `2027-01-31 20:00`, or a day like `2027-01-31`.
     pub fn read(&self, written: &str) -> Option<i64> {
         let moment: DateTime = written.trim().parse().ok()?;
@@ -66,5 +80,7 @@ mod tests {
         assert_eq!(clock.stamp(at), "2027-01-01T11:30:00+05:30");
         assert_eq!(clock.read("2027-01-01"), Some(at - 11 * 3_600 - 1_800));
         assert_eq!(clock.read("next week"), None);
+        assert_eq!(clock.day(at), "2027-01-01");
+        assert_eq!(clock.in_week(at), (4, 11 * 60 + 30));
     }
 }

@@ -4,9 +4,13 @@
 use std::sync::Arc;
 
 use blank_db::{Database, WhatsAppCall, WhatsAppChat, WhatsAppFileOf};
-use blank_whatsapp::events::{CallCame, CallSaid};
+use blank_whatsapp::{
+    Clock,
+    events::{CallCame, CallSaid},
+};
+use serde_json::json;
 
-use super::{ENDED, RINGING, TALKING, moment, over, told};
+use super::{ENDED, RINGING, TALKING, ask, moment, over, settings::open_at, settings_of, told};
 use crate::shared::Shared;
 
 /// How long a call can ring, in seconds. Meta gives up after a minute at most.
@@ -34,6 +38,13 @@ pub(in crate::whatsapp) async fn came(
     let (said, at) = (came.said.clone(), came.at);
     let from_customer = came.from_customer.unwrap_or_default();
     let now = moment();
+    let closed = match &who {
+        Some(who) if from_customer && matches!(said, CallSaid::Begun { .. }) => {
+            let settings = settings_of(db, &who.number).await?;
+            !open_at(&settings, &Clock::of(Some(db.time_zone())), at)
+        }
+        _ => false,
+    };
     let called = db.whatsapp_call_came(&came.id, who, move |call| {
         if call.id.is_empty() {
             call.from_customer = from_customer;
@@ -41,6 +52,9 @@ pub(in crate::whatsapp) async fn came(
             call.started_at = at;
         }
         hear(call, &said, at, now);
+        if closed && call.state == RINGING {
+            over(call, at);
+        }
     });
     let Some(called) = called.await? else {
         return Ok(false);
@@ -60,6 +74,9 @@ pub(in crate::whatsapp) async fn came(
         shared.whatsapp.files.notify_one();
     }
     let mut new = called.changed;
+    if new && closed && !call.answered {
+        turn_away(shared, call.clone());
+    }
     if call.state == ENDED {
         calls.sounds().remove(&call.id);
     } else if let CallSaid::Begun { sound } = came.said {
@@ -73,6 +90,16 @@ pub(in crate::whatsapp) async fn came(
         calls.began.notify_one();
     }
     Ok(true)
+}
+
+/// The business is closed, so nothing rings here and the customer hears that nobody is there,
+/// or the voicemail.
+fn turn_away(shared: &Arc<Shared>, call: WhatsAppCall) {
+    let shared = shared.clone();
+    // Other calls don't wait for Meta's answer.
+    tokio::spawn(async move {
+        let _ = ask(&shared, &call, "reject", json!({})).await;
+    });
 }
 
 /// Puts what Meta told into a call.

@@ -131,7 +131,7 @@ pub fn wrong_times(times: &[Times]) -> Option<&'static str> {
 }
 
 /// Minutes since midnight. A day can end at `24:00`.
-fn minutes(time: &str) -> Option<u32> {
+pub fn minutes(time: &str) -> Option<u32> {
     let (hours, minutes) = time.split_once(':')?;
     let (hours, minutes): (u32, u32) = (hours.parse().ok()?, minutes.parse().ok()?);
     let all = hours * 60 + minutes;
