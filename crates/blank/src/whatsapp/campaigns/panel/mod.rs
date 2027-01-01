@@ -1,6 +1,7 @@
 //! One campaign beside the list: how it went, whom it did not reach, and its message.
 
 mod figures;
+mod reasons;
 
 use std::rc::Rc;
 
@@ -196,6 +197,7 @@ impl Render for CampaignPanel {
         let panel = SidePanel::new(line.name.clone(), close).mark(state_mark(line.state));
         panel
             .children(self.figures(shown, cx))
+            .children(self.reasons(&shown.campaign, cx))
             .child(self.phone(shown, cx))
     }
 }
