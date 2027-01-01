@@ -13,6 +13,7 @@ pub(super) mod delete;
 pub(super) mod figures;
 pub(super) mod file;
 mod given;
+pub(super) mod groups;
 pub(super) mod library;
 mod meta_groups;
 mod now;

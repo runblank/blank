@@ -21,6 +21,9 @@ const FIELDS: &str = "id,name,description,whatsapp_business_templates.limit(1000
 /// The most parts that are read.
 const MOST_PARTS: usize = 50;
 
+/// Meta's number and subcode for something that isn't there.
+const NOT_THERE: (i64, Option<i64>) = (100, Some(33));
+
 /// A group at Meta with the ids of its templates.
 pub(super) struct AtMeta {
     pub(super) id: String,
@@ -174,6 +177,14 @@ async fn change(
             .await?;
     }
     Ok(here.id.clone())
+}
+
+/// Takes the group away at Meta. One that isn't there any more is fine too.
+pub(super) async fn delete(meta: &Meta<'_>, id: &str) -> Result<(), MetaError> {
+    match meta.ask(Method::DELETE, id, &json!({})).await {
+        Err(MetaError::No(no)) if (no.number, no.sub) == NOT_THERE => Ok(()),
+        gone => gone.map(drop),
+    }
 }
 
 /// Takes over the groups that Meta has. Gives whether anything is another way now.
