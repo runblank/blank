@@ -11,7 +11,9 @@ use super::{
     phone::icon,
     said::top,
     sheet::Sheet,
-    shop::{catalog, catalog_sheet, one_product, product_sheet},
+    shop::{
+        catalog, catalog_sheet, one_product, product_cards, product_sheet, products, products_sheet,
+    },
 };
 use crate::icons;
 
@@ -64,6 +66,13 @@ pub(super) fn template(sent: &SentTemplate, brush: &Brush, cx: &mut App) -> Vec<
         Some(SentSpecial::Product { product }) => {
             vec![one_product(product, &sent.body, &sent.footer, brush)]
         }
+        Some(SentSpecial::Products { sections }) => {
+            let title = header_words(&sent.header);
+            vec![products(title, sections, &sent.body, &sent.footer, brush)]
+        }
+        Some(SentSpecial::ProductCards { products, label }) => {
+            product_cards(products, label.as_deref(), &sent.body, brush, cx)
+        }
         _ => plain(sent, brush, cx),
     }
 }
@@ -114,11 +123,21 @@ fn asks_to_call(sent: &SentTemplate) -> bool {
 }
 
 /// The sheet that opens from a button of a template.
-pub(super) fn template_sheet(sent: &SentTemplate, brush: &Brush) -> Option<AnyElement> {
+pub(super) fn template_sheet(
+    sent: &SentTemplate,
+    card: usize,
+    brush: &Brush,
+) -> Option<AnyElement> {
     Some(match &sent.special {
         Some(SentSpecial::Booking(booking)) => booking_sheet(booking, &sent.header, brush),
         Some(SentSpecial::Catalog { .. }) => catalog_sheet(brush),
         Some(SentSpecial::Product { product }) => product_sheet(product, brush),
+        Some(SentSpecial::Products { sections }) => {
+            products_sheet(header_words(&sent.header), sections, brush)
+        }
+        Some(SentSpecial::ProductCards { products, .. }) => {
+            product_sheet(products.get(card)?, brush)
+        }
         None if asks_to_call(sent) => permission_sheet(brush),
         None => sent
             .buttons

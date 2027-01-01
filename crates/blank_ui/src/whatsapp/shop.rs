@@ -1,13 +1,15 @@
-use blank_whatsapp::{FileRef, Money, Product};
-use gpui::{AnyElement, Div, FontWeight, div, prelude::*};
+use blank_whatsapp::{FileRef, Money, Product, ProductSection};
+use gpui::{AnyElement, App, Div, FontWeight, div, prelude::*};
 
 use super::{
     Formatted,
     brush::Brush,
-    bubble::{Bubble, WIDE, button},
+    bubble::{Bubble, CARD, WIDE, button},
+    cards::cards,
     colors,
     sheet::Sheet,
 };
+use crate::icons;
 
 /// A picture of a product is this much wider than high.
 const WIDER: f32 = 1.5;
@@ -137,6 +139,14 @@ impl Brush {
     }
 }
 
+/// How many things there are.
+pub(super) fn items(count: usize) -> String {
+    match count {
+        1 => "1 item".to_owned(),
+        count => format!("{count} items"),
+    }
+}
+
 /// A message that shows the whole catalog.
 pub(super) fn catalog(
     product: Option<&Product>,
@@ -216,4 +226,65 @@ pub(super) fn product_sheet(product: &Product, brush: &Brush) -> AnyElement {
         .part(words)
         .button("Add to cart", 12.0)
         .draw()
+}
+
+/// A message about several products.
+pub(super) fn products(
+    header: &str,
+    sections: &[ProductSection],
+    text: &str,
+    footer: &str,
+    brush: &Brush,
+) -> AnyElement {
+    let all = || sections.iter().flat_map(|section| &section.products);
+    let title = if header.is_empty() { "Header" } else { header };
+    let picture = all().next().and_then(|product| product.picture.as_ref());
+    Bubble::new(brush.zoom)
+        .lower(5.0)
+        .part(brush.picture_box(picture, title.to_owned(), [items(all().count())]))
+        .text(&Formatted::new(text))
+        .footer(footer)
+        .button(brush.opens(0, button(None, "View items", brush.zoom)))
+        .draw()
+}
+
+/// The opened list of several products under their titles.
+pub(super) fn products_sheet(
+    header: &str,
+    sections: &[ProductSection],
+    brush: &Brush,
+) -> AnyElement {
+    sections
+        .iter()
+        .fold(Sheet::new(header.to_owned(), brush), |sheet, section| {
+            rows(sheet.heading(&section.title), &section.products, brush)
+        })
+        .button("View cart", 12.0)
+        .draw()
+}
+
+/// A message with a card for each product. The cards open the product, or a website when they
+/// have a `label` for it.
+pub(super) fn product_cards(
+    products: &[Product],
+    label: Option<&str>,
+    text: &str,
+    brush: &Brush,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    let zoom = brush.zoom;
+    let all = products.iter().enumerate().map(|(place, product)| {
+        let card = Bubble::new(zoom)
+            .card()
+            .part(brush.wide_picture(product.picture.as_ref(), CARD, 7.0))
+            .part(brush.name_and_price(product));
+        match label {
+            Some(label) => card.button(button(Some(icons::EXTERNAL_LINK), label, zoom)),
+            None => card.button(brush.opens(place, button(None, "View", zoom))),
+        }
+    });
+    vec![
+        Bubble::new(zoom).text(&Formatted::new(text)).draw(),
+        cards(brush, all.collect(), cx),
+    ]
 }

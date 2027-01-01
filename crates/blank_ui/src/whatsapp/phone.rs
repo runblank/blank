@@ -90,9 +90,9 @@ impl Phone {
     /// The phone at one size.
     fn frame(self, mut brush: Brush, shade: Hsla, cx: &mut App) -> Stateful<Div> {
         let zoom = brush.zoom;
-        let sheet = brush.touched.read(cx).opened().and_then(|(message, _)| {
+        let sheet = brush.touched.read(cx).opened().and_then(|(message, card)| {
             brush.message = message;
-            self.said.get(message)?.sheet(&brush)
+            self.said.get(message)?.sheet(card, &brush)
         });
         div()
             .id(self.id.clone())

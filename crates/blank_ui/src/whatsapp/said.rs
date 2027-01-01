@@ -9,7 +9,9 @@ use super::{
     list::{address_sheet, list_sheet},
     permission::{permission, permission_sheet},
     place::{contact, place, place_words},
-    shop::{catalog, catalog_sheet, one_product, product_sheet},
+    shop::{
+        catalog, catalog_sheet, one_product, product_cards, product_sheet, products, products_sheet,
+    },
     template::{template, template_sheet},
 };
 use crate::icons;
@@ -42,7 +44,7 @@ impl Said {
     }
 
     /// The sheet that opens from one of its buttons.
-    pub(super) fn sheet(&self, brush: &Brush) -> Option<AnyElement> {
+    pub(super) fn sheet(&self, card: usize, brush: &Brush) -> Option<AnyElement> {
         let Self::Message(content) = self;
         Some(match content {
             Content::List {
@@ -55,7 +57,11 @@ impl Said {
             Content::CallPermission { .. } => permission_sheet(brush),
             Content::Catalog { .. } => catalog_sheet(brush),
             Content::Product { product, .. } => product_sheet(product, brush),
-            Content::Template(sent) => return template_sheet(sent, brush),
+            Content::Products {
+                header, sections, ..
+            } => products_sheet(header, sections, brush),
+            Content::ProductCards { products, .. } => product_sheet(products.get(card)?, brush),
+            Content::Template(sent) => return template_sheet(sent, card, brush),
             _ => return None,
         })
     }
@@ -161,6 +167,16 @@ fn message(content: &Content, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
             text,
             footer,
         } => return vec![one_product(product, text, footer, brush)],
+        Content::Products {
+            header,
+            text,
+            footer,
+            sections,
+        } => return vec![products(header, sections, text, footer, brush)],
+        Content::ProductCards {
+            text,
+            products: all,
+        } => return product_cards(all, None, text, brush, cx),
         Content::Catalog {
             text,
             footer,
