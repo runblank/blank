@@ -63,6 +63,7 @@ pub(in crate::whatsapp) async fn standing(
     }
     Ok(Standing {
         problems,
+        review_asked_at: account.as_ref().and_then(|account| account.review_asked_at),
         templates_coming: account
             .and_then(|account| account.templates_copying)
             .and_then(|count| count.try_into().ok()),

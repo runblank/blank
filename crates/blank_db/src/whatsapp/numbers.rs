@@ -82,7 +82,7 @@ kept! {
     "id = {}",
     "id business_id business !connected_at @verified_at currency country \
      @templates_stopped_until templates_stopped_why @stopped_until stopped_why @locked_at \
-     templates_most @templates_copied_at templates_copying pays_by money_left @money_at \
+     @review_asked_at templates_most @templates_copied_at templates_copying pays_by money_left @money_at \
      @no_card_at @card_failed_at problem @without_template_told_at \
      @without_template_warned_at @without_template_stopped_until \
      @offer_terms_at offers catalog details",
@@ -102,6 +102,8 @@ kept! {
         pub stopped_until: Option<i64>,
         pub stopped_why: Option<String>,
         pub locked_at: Option<i64>,
+        /// When somebody asked Meta to look at that again.
+        pub review_asked_at: Option<i64>,
         pub templates_most: Option<i32>,
         /// When Blank's copy of the templates was last whole, and how many have come in
         /// while it is made.

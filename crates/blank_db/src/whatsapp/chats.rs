@@ -21,7 +21,7 @@ kept! {
      @may_call_until @blocked_at @code_changed_at @offers_stopped_at @free_until from_ad \
      waiting meta_id ad @from_ad_at unanswered_calls @asked_to_call_at \
      @asked_to_call_before @call_answer_at unread @seen_at \
-     !last_at last_message last_call in_list @read_as_offer_at code",
+     !last_at last_message last_call in_list @read_as_offer_at @review_asked_at code",
     /// One chat: a person or a group on one number. It has no `Debug`, so that nobody's name
     /// or phone number is printed by accident. Moments are seconds since 1970 (UTC).
     pub struct WhatsAppChat {
@@ -63,6 +63,8 @@ kept! {
         /// False while it only holds messages of campaigns.
         pub in_list: bool,
         pub read_as_offer_at: Option<i64>,
+        /// When somebody asked Meta to look at that again.
+        pub review_asked_at: Option<i64>,
         /// Stands for their security code, and is another one once that changes.
         pub code: Option<String>,
     }
@@ -134,7 +136,9 @@ impl Database {
             write(&db, WhatsAppBy::Blank, async |conn| {
                 sqlx::query_scalar(
                     "UPDATE whatsapp.chats c \
-                        SET read_as_offer_at = greatest(c.read_as_offer_at, m.at) \
+                        SET read_as_offer_at = greatest(c.read_as_offer_at, m.at), \
+                            review_asked_at = CASE WHEN m.at <= c.read_as_offer_at \
+                                                   THEN c.review_asked_at END \
                        FROM (SELECT chat, max(at) AS at FROM whatsapp.messages \
                               WHERE made_template = $1 GROUP BY chat) m \
                       WHERE c.id = m.chat RETURNING c.id",

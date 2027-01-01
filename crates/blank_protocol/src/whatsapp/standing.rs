@@ -17,6 +17,9 @@ pub struct Standing {
     pub templates_coming: Option<u64>,
     /// What has to be known or fixed, the most serious first.
     pub problems: Vec<Problem>,
+    /// When somebody asked Meta to look again at what it holds back from the account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_asked_at: Option<i64>,
 }
 
 /// One connected number.

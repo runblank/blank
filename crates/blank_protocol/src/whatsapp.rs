@@ -35,7 +35,7 @@ pub use campaigns::{
 pub use chats::{
     Chat, ChatLine, ChatOf, FromAd, LastLine, MayCall, PersonFound, Pinned, Record, RecordValue,
 };
-pub use connecting::{AttemptOf, ConnectBegin, ConnectState, ConnectUrl, InChat};
+pub use connecting::{AttemptOf, ConnectBegin, ConnectState, ConnectUrl, InChat, ReviewAsked};
 pub use doing::{DoOf, DoneOr};
 pub use files::{FileOf, FilePart, FilePut, FileTaken, MOST_PART_BYTES};
 pub use flows::{FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, FlowState, SavedRow};

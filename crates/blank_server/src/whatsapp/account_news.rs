@@ -143,6 +143,20 @@ async fn held(
     };
     let by = WhatsAppBy::Blank;
     let changed = db.change_whatsapp_row::<WhatsAppAccount>(by, &[&told.account], move |row| {
+        let had = (
+            row.locked_at,
+            row.templates_stopped_until,
+            row.stopped_until,
+        );
+        let has = (
+            now_held.locked_at,
+            now_held.templates_until,
+            now_held.messages_until,
+        );
+        if had != has {
+            // What was asked before was about something else.
+            row.review_asked_at = None;
+        }
         row.locked_at = now_held.locked_at;
         row.templates_stopped_until = now_held.templates_until;
         row.stopped_until = now_held.messages_until;
@@ -308,6 +322,7 @@ pub(super) async fn look_again(
         // The news that a lock is over can get lost.
         if can_send && row.locked_at.is_some_and(|at| at < now - LOCK_SHOWS) {
             row.locked_at = None;
+            row.review_asked_at = None;
         }
     });
     let Some(kept) = kept.await? else {

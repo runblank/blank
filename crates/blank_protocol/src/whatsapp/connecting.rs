@@ -46,3 +46,12 @@ pub enum ConnectState {
 pub struct InChat {
     pub chat: String,
 }
+
+/// Somebody goes to Meta to ask for a review.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewAsked {
+    /// The chat with the message that Meta read as an offer. Missing: what Meta holds back
+    /// from the account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+}

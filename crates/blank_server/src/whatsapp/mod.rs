@@ -167,6 +167,7 @@ pub(crate) fn changes(method: &str) -> bool {
         call::WhatsAppDo::NAME,
         call::WhatsAppCallStep::NAME,
         call::WhatsAppSeen::NAME,
+        call::WhatsAppReviewAsked::NAME,
         call::WhatsAppFilePut::NAME,
         call::WhatsAppConnectBegin::NAME,
         call::WhatsAppDisconnect::NAME,
@@ -209,6 +210,10 @@ pub(crate) async fn answer(
         }
         call::WhatsAppSeen::NAME => {
             reply::<call::WhatsAppSeen, _>(params, |asked| seen(shared, db, asked.chat)).await
+        }
+        call::WhatsAppReviewAsked::NAME => {
+            let asked = |of| account::review::asked(shared, db, of);
+            reply::<call::WhatsAppReviewAsked, _>(params, asked).await
         }
         call::WhatsAppTyping::NAME => {
             reply::<call::WhatsAppTyping, _>(params, async |asked| {

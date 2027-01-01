@@ -13,8 +13,9 @@ use crate::{
         FlowFound, FlowLine, Group, GroupLine, GroupOf, InChat, Insights, InsightsOf, LinkLine,
         LinkPeopleOf, LinkPerson, ListOf, Listed, MessagePage, MessagesOf, NewPaymentAccount,
         NewPin, NumberFound, Offers, PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf,
-        ProductLine, ReadyTemplate, Record, Signer, SignupLink, Standing, TemplateFound,
-        TemplateGroup, TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
+        ProductLine, ReadyTemplate, Record, ReviewAsked, Signer, SignupLink, Standing,
+        TemplateFound, TemplateGroup, TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf,
+        ValuesOf,
     },
 };
 
@@ -490,6 +491,15 @@ pub struct WhatsAppSeen;
 impl Method for WhatsAppSeen {
     const NAME: &'static str = "whatsapp_seen";
     type Params = InChat;
+    type Answer = Nothing;
+}
+
+/// Somebody goes to Meta to ask for a review, so nobody is told to do it again.
+pub struct WhatsAppReviewAsked;
+
+impl Method for WhatsAppReviewAsked {
+    const NAME: &'static str = "whatsapp_review_asked";
+    type Params = ReviewAsked;
     type Answer = Nothing;
 }
 

@@ -180,7 +180,7 @@ pub(in crate::whatsapp) async fn one(
         without_template: number.as_ref().is_some_and(allowed),
         read_as_offer_at: chat
             .read_as_offer_at
-            .filter(|at| *at > now - REVIEWED_WITHIN),
+            .filter(|at| *at > now - REVIEWED_WITHIN && chat.review_asked_at.is_none()),
         free_until: chat.free_until,
     }))
 }
