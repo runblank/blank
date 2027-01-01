@@ -1,7 +1,10 @@
 //! The fields of the window that asks for a payment.
 
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, PickChoice, PickList, PickListEvent, PickListSize, TextInput, icons};
+use blank_ui::{
+    Button, PickChoice, PickList, PickListEvent, PickListSize, Segmented, SegmentedEvent,
+    TextInput, icons,
+};
 use blank_whatsapp::{
     PayButton,
     rules::{
@@ -10,13 +13,14 @@ use blank_whatsapp::{
     },
 };
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, Subscription, Window, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, FontWeight, IntoElement, Subscription, Window, div,
+    prelude::*, px,
 };
 
 use super::{
     CURRENCY,
     ask::AskForPayment,
-    asked::{Asked, PAY_WITHIN},
+    asked::{Asked, LONGEST_ADDRESS, PAY_WITHIN},
 };
 use crate::whatsapp::{
     parts::{FormArea, FormCell, FormText, amount::sign},
@@ -32,11 +36,18 @@ pub(super) const TEXT: &str = "text";
 /// The room between two cells.
 const GAP: f32 = 16.0;
 
+/// The longest name of a person, a city and a state.
+const LONGEST_NAME: usize = 200;
+
 /// What the button of the message can say, in WhatsApp's own words.
 const BUTTONS: [(PayButton, &str); 2] = [
     (PayButton::ReviewAndPay, "Review and Pay"),
     (PayButton::PayNow, "Pay Now"),
 ];
+
+/// What customers buy, as the window calls it.
+const GOODS: &str = "Goods";
+const SERVICE: &str = "Service or digital";
 
 /// How a field of one line is made.
 #[derive(Clone, Copy)]
@@ -68,7 +79,8 @@ impl Look {
 pub(super) struct Picks {
     within: Entity<PickList>,
     button: Entity<PickList>,
-    _heard: [Subscription; 2],
+    sold: Entity<Segmented>,
+    _heard: [Subscription; 3],
 }
 
 fn same(words: &'static str) -> PickChoice {
@@ -93,6 +105,14 @@ impl AskForPayment {
         let button = chosen.map_or("", |(_, words)| words).to_string();
         let button = list(&buttons, button, cx);
         let within = list(&PAY_WITHIN, self.asked.pay_within.clone(), cx);
+        let sold = cx.new(|cx| {
+            Segmented::new(cx)
+                .with_choices(vec![same(GOODS), same(SERVICE)])
+                .with_chosen(if self.asked.goods { GOODS } else { SERVICE })
+                .like_field()
+                .full()
+                .tall()
+        });
         let heard = [
             cx.subscribe(&within, |this, _, event, cx| {
                 this.picked(event, cx, |asked, words| asked.pay_within = words);
@@ -103,10 +123,16 @@ impl AskForPayment {
                     asked.button = taken.map(|(button, _)| *button).unwrap_or_default();
                 });
             }),
+            cx.subscribe(&sold, |this, _, event, cx| {
+                let SegmentedEvent::Picked(words) = event;
+                this.asked.goods = words.as_ref() == GOODS;
+                this.changed(cx);
+            }),
         ];
         self.picks = Some(Picks {
             within,
             button,
+            sold,
             _heard: heard,
         });
     }
@@ -236,12 +262,32 @@ impl AskForPayment {
         beside(cells.into_iter().chain([total]))
     }
 
+    /// Where the goods go.
+    fn delivery(&mut self, window: &mut Window, cx: &mut Context<Self>) -> [Div; 2] {
+        let mut cell = |label, field: &str, max| {
+            let at = format!("deliver_to.{field}");
+            self.cell(label, &at, Look::Short(max), window, cx)
+        };
+        [
+            beside([
+                cell("Deliver to", "name", LONGEST_NAME),
+                cell("Address", "address", LONGEST_ADDRESS),
+            ]),
+            beside([
+                cell("City", "city", LONGEST_NAME),
+                cell("State", "state", LONGEST_NAME),
+                cell("Pin code", "pin", 6),
+            ]),
+        ]
+    }
+
     /// All fields, from top to bottom.
     pub(super) fn form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(picks) = &self.picks else {
             return Vec::new();
         };
         let (within, button) = (picks.within.clone(), picks.button.clone());
+        let sold = picks.sold.clone();
         let pick = |label, field: AnyElement| FormCell::new(label).close().child(field);
         let order = self.cell(
             "Order number",
@@ -255,7 +301,12 @@ impl AskForPayment {
             self.message(window, cx).into_any_element(),
             self.items(window, cx).into_any_element(),
             self.sums(window, cx).into_any_element(),
+            pick("What you sell", sold.into_any_element()).into_any_element(),
         ];
+        if self.asked.goods {
+            let delivery = self.delivery(window, cx);
+            rows.extend(delivery.map(IntoElement::into_any_element));
+        }
         let footer = self.cell(
             "Footer",
             "footer",

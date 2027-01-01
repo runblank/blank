@@ -1,7 +1,8 @@
 //! What somebody writes down to ask for a payment: the order, its sums and where it goes.
 
 use blank_whatsapp::{
-    AskForPayment, AskedItem, Extra, Money, OrderItem, PayButton, Payment, Refusal,
+    AskForPayment, AskedItem, DeliverTo, Delivery, Extra, Money, OrderItem, PayButton, Payment,
+    Refusal,
     rules::selling::{check_payment, pay_within},
 };
 
@@ -10,6 +11,9 @@ use crate::whatsapp::parts::amount::units;
 
 /// How long an order can be paid.
 pub const PAY_WITHIN: [&str; 5] = ["No limit", "1 hour", "1 day", "3 days", "7 days"];
+
+/// The longest address Meta takes.
+pub const LONGEST_ADDRESS: usize = 100;
 
 /// An order as it stands in the fields.
 pub struct Asked {
@@ -21,6 +25,9 @@ pub struct Asked {
     pub tax: String,
     pub delivery: String,
     pub discount: String,
+    /// Goods are delivered somewhere. Services and what is digital are not.
+    pub goods: bool,
+    pub deliver_to: DeliverTo,
     pub button: PayButton,
     pub footer: String,
 }
@@ -59,6 +66,8 @@ impl Asked {
             tax: String::new(),
             delivery: String::new(),
             discount: String::new(),
+            goods: true,
+            deliver_to: DeliverTo::default(),
             button: PayButton::default(),
             footer: String::new(),
         }
@@ -66,6 +75,7 @@ impl Asked {
 
     /// The words of the field `at`, by the name its mistakes have.
     pub fn words(&mut self, at: &str) -> Option<&mut String> {
+        let to = &mut self.deliver_to;
         Some(match at {
             "order" => &mut self.order,
             "text" => &mut self.text,
@@ -73,6 +83,11 @@ impl Asked {
             "extra.tax" => &mut self.tax,
             "extra.delivery" => &mut self.delivery,
             "extra.discount" => &mut self.discount,
+            "deliver_to.name" => &mut to.name,
+            "deliver_to.address" => &mut to.address,
+            "deliver_to.city" => &mut to.city,
+            "deliver_to.state" => &mut to.state,
+            "deliver_to.pin" => &mut to.pin,
             _ => {
                 let (place, what) = at.strip_prefix("items.")?.split_once('.')?;
                 let item = self.items.get_mut(place.parse::<usize>().ok()?)?;
@@ -94,6 +109,14 @@ impl Asked {
             price: amount(&item.price),
             code: None,
         });
+        let to = &self.deliver_to;
+        let to = DeliverTo {
+            name: to.name.trim().to_string(),
+            address: to.address.trim().to_string(),
+            city: to.city.trim().to_string(),
+            state: to.state.trim().to_string(),
+            pin: to.pin.trim().to_string(),
+        };
         AskForPayment {
             to: chat.to_string(),
             text: self.text.trim().to_string(),
@@ -106,7 +129,7 @@ impl Asked {
             }),
             pay_within: Some(self.pay_within.clone()),
             through: None,
-            deliver_to: None,
+            deliver_to: self.goods.then_some(Delivery::Parts(to)),
             footer: self.footer.trim().to_string(),
             button: Some(self.button),
         }

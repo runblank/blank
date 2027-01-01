@@ -136,7 +136,13 @@ impl AboutOrder for AskForPayment {
         &mut self.out
     }
 
-    fn met(&mut self, _cx: &mut Context<Self>) {}
+    fn met(&mut self, cx: &mut Context<Self>) {
+        let Some(to) = &self.out.to else {
+            return;
+        };
+        self.asked.deliver_to.name = to.chat.person.clone();
+        self.fill_again(cx);
+    }
 }
 
 impl PlaceView for AskForPayment {
