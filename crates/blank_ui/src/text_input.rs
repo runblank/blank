@@ -3,10 +3,10 @@ use std::{borrow::Cow, ops::Range, time::Duration};
 use blank_theme::ActiveTheme;
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, Subscription, Task, TextRun, UTF16Selection, UnderlineStyle,
-    Window, actions, div, fill, point, prelude::*, px, relative, size,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
+    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    Pixels, Point, ShapedLine, SharedString, Style, Subscription, Task, TextRun, UTF16Selection,
+    UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -52,6 +52,8 @@ pub struct TextInput {
     placeholder: SharedString,
     /// Whether what is typed is drawn as dots, as for a password.
     hidden: bool,
+    /// The color of the text and the caret, where it isn't Blank's own.
+    ink: Option<Hsla>,
     /// The most UTF-16 units that can be typed.
     max_length: Option<usize>,
     /// What each typed letter becomes.
@@ -88,6 +90,7 @@ impl TextInput {
             content: "".into(),
             placeholder: "".into(),
             hidden: false,
+            ink: None,
             max_length: None,
             letters: None,
             selected_range: 0..0,
@@ -126,6 +129,12 @@ impl TextInput {
     /// name that can't have spaces.
     pub fn with_letters(mut self, letters: fn(char) -> char) -> Self {
         self.letters = Some(letters);
+        self
+    }
+
+    /// Builder: another color for the text and the caret, on a ground that isn't Blank's.
+    pub fn with_ink(mut self, ink: Hsla) -> Self {
+        self.ink = Some(ink);
         self
     }
 
@@ -765,7 +774,7 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let (content, selected_range, cursor, marked_range, display_text, placeholder) = {
+        let (content, selected_range, cursor, marked_range, display_text, placeholder, ink) = {
             let input = self.input.read(cx);
             let selected = input.selected_range.clone();
             let cursor = input.cursor_offset();
@@ -779,15 +788,17 @@ impl Element for TextElement {
                 }),
                 input.display_text(),
                 input.placeholder.clone(),
+                input.ink,
             )
         };
         let style = window.text_style();
         let colors = cx.theme().colors;
+        let ink = ink.unwrap_or(colors.ink);
 
         let (display_text, text_color) = if content.is_empty() {
             (placeholder, colors.hint)
         } else {
-            (display_text, colors.ink)
+            (display_text, ink)
         };
 
         let run = TextRun {
@@ -854,7 +865,7 @@ impl Element for TextElement {
                         ),
                         size(px(1.), window.line_height() - px(2.0)),
                     ),
-                    colors.ink,
+                    ink,
                 )),
             )
         } else {
