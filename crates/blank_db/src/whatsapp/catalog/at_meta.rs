@@ -4,7 +4,7 @@ use anyhow::Context;
 
 use super::kept::ASKED_AGAIN;
 use crate::Database;
-use crate::whatsapp::{WhatsAppBy, write};
+use crate::whatsapp::{WhatsAppBy, read, write};
 
 /// How long Meta takes to have all of a product that it was given.
 const SETTLES_IN: &str = "interval '10 minutes'";
@@ -213,6 +213,27 @@ impl Database {
                 .await
                 .context("begin anew with the products of the catalog")?;
                 Ok(())
+            })
+            .await
+        })
+    }
+
+    /// Where the picture lies in the files folder that Meta knows under this name.
+    pub fn whatsapp_product_picture(
+        &self,
+        name: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<String>>> + Send + 'static {
+        let (db, name) = (self.clone(), name.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Blank, async |conn| {
+                sqlx::query_scalar(
+                    "SELECT picture_file FROM blank_core.whatsapp_catalog \
+                      WHERE picture = $1 AND picture_file IS NOT NULL LIMIT 1",
+                )
+                .bind(&name)
+                .fetch_optional(conn)
+                .await
+                .context("look for the picture of a product")
             })
             .await
         })
