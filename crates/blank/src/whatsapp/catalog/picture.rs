@@ -3,8 +3,8 @@
 
 use blank_theme::ActiveTheme;
 use blank_ui::icons;
-use blank_whatsapp::FileRef;
-use gpui::{App, Div, Entity, ObjectFit, div, img, prelude::*, px, svg};
+use blank_whatsapp::{FileRef, Product};
+use gpui::{App, Div, Entity, ImageSource, ObjectFit, div, img, prelude::*, px, svg};
 
 use crate::whatsapp::{Frame, chats::Files};
 
@@ -51,6 +51,18 @@ pub fn product_picture(
                 .rounded(px(corners))
                 .object_fit(ObjectFit::Cover)
         }))
+}
+
+/// The pictures of these products that are here by now.
+pub fn pictures_here<'a>(
+    files: &Entity<Files>,
+    products: impl IntoIterator<Item = &'a Product>,
+    cx: &App,
+) -> Vec<(FileRef, ImageSource)> {
+    let pictures = products.into_iter().filter_map(|it| it.picture.as_ref());
+    pictures
+        .filter_map(|file| Some((file.clone(), Files::picture(files, file, cx)?)))
+        .collect()
 }
 
 /// The small picture at the start of a row.
