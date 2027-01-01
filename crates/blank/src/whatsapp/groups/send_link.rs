@@ -7,7 +7,8 @@ use blank_protocol::{
 use blank_theme::ActiveTheme;
 use blank_ui::Button;
 use blank_whatsapp::{
-    Content, FileRef, Money, SendGroupLink as Send, group_link_text, rules::groups::MOST_PEOPLE,
+    Content, FileRef, Money, Refusal, SendGroupLink as Send, group_link_text,
+    rules::groups::MOST_PEOPLE,
 };
 use gpui::{
     App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement, Render,
@@ -25,7 +26,7 @@ use crate::whatsapp::{
     parts::{
         Dialog,
         amount::{charged, count},
-        ask,
+        ask, written_phone,
     },
     write::send::run,
 };
@@ -154,13 +155,14 @@ impl SendGroupLink {
             return;
         };
         let run = run::<Send>(store, &with, cx);
+        let people = self.picked(cx).to_vec();
         self.refused = None;
         self.sending = Some(cx.spawn(async move |this, cx| {
             let refused = run.await;
             this.update(cx, |this, cx| {
                 this.sending = None;
                 match refused.into_iter().next() {
-                    Some(refused) => this.refused = Some(refused.why.into()),
+                    Some(refused) => this.refused = Some(why_of(refused, &people)),
                     None => this.frame.close_dialog(cx),
                 }
                 cx.notify();
@@ -236,6 +238,18 @@ impl SendGroupLink {
             .bg(colors.band)
             .overflow_hidden()
             .children(phone)
+    }
+}
+
+/// Why the link didn't go to `people`, with the name of the one it is about when it is for
+/// several.
+fn why_of(refused: Refusal, people: &[LinkPerson]) -> SharedString {
+    let place = refused.at.as_deref().and_then(|at| at.strip_prefix("to."));
+    let place = place.and_then(|place| place.parse::<usize>().ok());
+    let about = place.and_then(|place| people.get(place));
+    match about.filter(|_| people.len() > 1) {
+        Some(about) => format!("{}: {}", written_phone(&about.person), refused.why).into(),
+        None => refused.why.into(),
     }
 }
 
