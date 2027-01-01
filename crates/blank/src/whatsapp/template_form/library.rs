@@ -1,22 +1,218 @@
 //! Meta's library of ready templates.
 
-use gpui::{Context, Empty, IntoElement, Render, Window};
+use blank_protocol::{
+    call,
+    whatsapp::{Listed, ReadyTemplate},
+};
+use blank_theme::ActiveTheme;
+use blank_ui::TextStyles;
+use gpui::{
+    AnyElement, App, Context, Div, Entity, IntoElement, Render, Subscription, Window, div,
+    prelude::*,
+};
 
-use crate::whatsapp::{Frame, PlaceView};
+use super::asking::ask;
+use crate::{
+    list_choices::grouped,
+    whatsapp::{
+        Frame, Place, PlaceView,
+        parts::{
+            ColumnWidth::{Fixed, Share},
+            FilterRow, FindEvent, FindField, Pages, PagesEvent, Table, TableColumn, TableEvent,
+            TableOrder, found, list_asked, list_bar, list_count, query_asked,
+        },
+    },
+};
+
+/// The width of the search field.
+const FIND_WIDTH: f32 = 252.0;
 
 /// All ready templates.
-pub struct TemplateLibrary;
+pub struct TemplateLibrary {
+    frame: Frame,
+    /// Made when the list is drawn first, because they belong to a window.
+    parts: Option<Parts>,
+    read: Option<Listed<ReadyTemplate>>,
+    /// Counts what was asked, so that an older answer doesn't replace a newer one.
+    asked: usize,
+}
+
+/// What the list consists of.
+struct Parts {
+    find: Entity<FindField>,
+    filters: Entity<FilterRow>,
+    table: Entity<Table>,
+    pages: Entity<Pages>,
+    _heard: [Subscription; 3],
+}
 
 impl TemplateLibrary {
-    pub fn new(_frame: Frame, _cx: &mut Context<Self>) -> Self {
-        Self
+    pub fn new(frame: Frame, _cx: &mut Context<Self>) -> Self {
+        Self {
+            frame,
+            parts: None,
+            read: None,
+            asked: 0,
+        }
     }
+
+    fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let find = cx.new(|cx| FindField::new("Search the library", window, cx).width(FIND_WIDTH));
+        let filters = cx.new(|cx| FilterRow::new(Vec::new(), cx));
+        let this = cx.weak_entity();
+        let table = cx.new(|cx| {
+            let cells = move |at, _: &mut Window, cx: &mut App| {
+                let cells = this.read_with(cx, |this, cx| this.cells(at, cx));
+                cells.unwrap_or_default()
+            };
+            Table::new(columns(), cells, cx)
+        });
+        let pages = cx.new(|cx| Pages::new(window, cx));
+        let heard = [
+            cx.subscribe(&find, |this, _, event, cx| {
+                if matches!(event, FindEvent::Changed) {
+                    this.search(cx);
+                }
+            }),
+            cx.subscribe(&table, |this, _, event, cx| this.table_said(event, cx)),
+            cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.read_page(cx)),
+        ];
+        self.parts = Some(Parts {
+            find,
+            filters,
+            table,
+            pages,
+            _heard: heard,
+        });
+        self.read_page(cx);
+    }
+
+    fn table_said(&mut self, event: &TableEvent, cx: &mut Context<Self>) {
+        match event {
+            TableEvent::Picked(at) => {
+                let row = self.read.as_ref().and_then(|read| read.rows.get(*at));
+                if let Some(ready) = row {
+                    let name = ready.template.name.clone();
+                    self.frame.open(Place::ReadyTemplate { name }, cx);
+                }
+            }
+            TableEvent::Unmarked => self.frame.close_side(cx),
+            TableEvent::PastEnd(forward) => {
+                if let Some(parts) = &self.parts {
+                    parts.pages.update(cx, |pages, cx| pages.turn(*forward, cx));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Reads the first page of what is searched and filtered now.
+    fn search(&mut self, cx: &mut Context<Self>) {
+        if let Some(parts) = &self.parts {
+            parts.pages.update(cx, |pages, cx| pages.restart(cx));
+        }
+        self.read_page(cx);
+    }
+
+    /// Reads the page shown, from its top.
+    fn read_page(&mut self, cx: &mut Context<Self>) {
+        let Some(parts) = &self.parts else {
+            return;
+        };
+        let by_name = TableOrder {
+            key: "name".into(),
+            falls: false,
+        };
+        let query = query_asked(&parts.find, &parts.filters, None, cx);
+        let asked = list_asked(query, Some(&by_name), &parts.pages, cx);
+        self.asked += 1;
+        let turn = self.asked;
+        ask::<call::WhatsAppReadyTemplates, _>(&self.frame, asked, cx, move |this, read, cx| {
+            if this.asked == turn {
+                this.came(read, cx);
+            }
+        });
+    }
+
+    fn came(&mut self, read: Listed<ReadyTemplate>, cx: &mut Context<Self>) {
+        let (rows, total) = (read.rows.len(), read.total);
+        self.read = Some(read);
+        let Some(parts) = &self.parts else {
+            return;
+        };
+        if parts
+            .pages
+            .update(cx, |pages, cx| pages.set_total(total, cx))
+        {
+            return self.read_page(cx);
+        }
+        let table = &parts.table;
+        table.update(cx, |table, cx| table.set_rows(rows, None, true, cx));
+        cx.notify();
+    }
+
+    fn cells(&self, at: usize, cx: &App) -> Vec<AnyElement> {
+        let row = self.read.as_ref().and_then(|read| read.rows.get(at));
+        let Some((ready, parts)) = row.zip(self.parts.as_ref()) else {
+            return Vec::new();
+        };
+        let search = parts.find.read(cx).words(cx);
+        let cell = |words: String| div().truncate().child(found(words, search, cx));
+        let name = cell(ready.template.name.clone()).text_name();
+        let use_case = cell(ready.use_case.clone());
+        let message = {
+            let lines = ready.template.body.lines().map(str::trim);
+            let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
+            cell(lines.join(" ").replace('*', "")).text_color(cx.theme().colors.soft)
+        };
+        let cells = [name, message, use_case];
+        cells.map(Div::into_any_element).into()
+    }
+
+    /// How many templates there are, and how many of them the search and the filters leave.
+    fn count(&self, parts: &Parts, cx: &App) -> Option<Div> {
+        let read = self
+            .read
+            .as_ref()
+            .filter(|_| !parts.pages.read(cx).is_shown())?;
+        let (total, all) = (grouped(read.total), grouped(read.all));
+        let words = match read.total == read.all {
+            true => format!("{all} templates"),
+            false => format!("{total} of {all}"),
+        };
+        Some(list_count(words, cx))
+    }
+}
+
+/// The columns, in the order of Meta's library.
+fn columns() -> Vec<TableColumn> {
+    let columns = [
+        TableColumn::new("name", "Name", Fixed(240.0)),
+        TableColumn::new("body", "Message", Share(1.0)),
+        TableColumn::new("use_case", "Use case", Fixed(190.0)),
+    ];
+    columns.map(TableColumn::without_order).into()
 }
 
 impl PlaceView for TemplateLibrary {}
 
 impl Render for TemplateLibrary {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        Empty
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.parts.is_none() {
+            self.make(window, cx);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .children(self.parts.as_ref().map(|parts| {
+                list_bar()
+                    .child(parts.find.clone())
+                    .children(self.count(parts, cx))
+            }))
+            .children(self.parts.as_ref().map(|parts| parts.table.clone()))
+            .children(self.parts.as_ref().map(|parts| parts.pages.clone()))
     }
 }
