@@ -38,7 +38,7 @@ pub(super) use person::change_person;
 pub(super) use put::Sent;
 pub(super) use template::send_template;
 pub(super) use typing::{Typing, typing};
-pub(super) use why::{Why, why};
+pub(super) use why::{Why, learn, why};
 
 /// How long Meta may take to get a new template ready for offers, in seconds.
 const TEMPLATE_READY: i64 = 15 * 60;
@@ -92,7 +92,10 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
     }
     let now = unix_secs() as i64;
     let why = match &said {
-        Err(MetaError::No(no)) => Some(why(&db, &going.message, no.number, now).await),
+        Err(MetaError::No(no)) => {
+            learn(&db, &going.chat.id, no.number, now).await;
+            Some(why(&db, &going.message, no.number, now).await)
+        }
         _ => None,
     };
     let kept = db.change_whatsapp_row::<WhatsAppMessage>(by, &[id], move |row| {

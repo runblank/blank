@@ -1,12 +1,16 @@
 //! Why a message didn't get through, in the words that stand under it, and from when it may
 //! be sent once more.
 
-use blank_db::{Database, WhatsAppBy, WhatsAppMessage, WhatsAppNumber, WhatsAppTemplate};
+use blank_db::{
+    Database, WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppNumber, WhatsAppTemplate,
+};
 use blank_whatsapp::{
-    Clock,
+    Clock, SystemNews,
     failures::NotDelivered,
     refusals::{business, chats, templates},
 };
+
+use super::person::line;
 
 /// How many replies a month Meta sends for nothing.
 const FREE_REPLIES: u64 = 1_000;
@@ -20,6 +24,32 @@ pub(in crate::whatsapp) struct Why {
     pub(in crate::whatsapp) words: Option<String>,
     /// Missing when the same message can't get through later either.
     pub(in crate::whatsapp) again_at: Option<i64>,
+}
+
+/// Meta's number for a Marketing template to somebody who stopped offers.
+const OFFERS_STOPPED: i64 = 131_050;
+
+/// Keeps what a failure tells about a person: Meta says only like this that they stopped
+/// offers.
+pub(in crate::whatsapp) async fn learn(db: &Database, chat: &str, number: i64, at: i64) {
+    if number == OFFERS_STOPPED
+        && let Err(error) = stopped(db, chat, at).await
+    {
+        tracing::warn!(reason = %format!("{error:#}"), "a stop of offers was not kept");
+    }
+}
+
+async fn stopped(db: &Database, chat: &str, at: i64) -> anyhow::Result<()> {
+    let by = WhatsAppBy::Blank;
+    let chat = db.whatsapp_row::<WhatsAppChat>(by, &[chat]).await?;
+    let Some(chat) = chat.filter(|chat| chat.offers_stopped_at.is_none()) else {
+        return Ok(());
+    };
+    let stop = move |chat: &mut WhatsAppChat| chat.offers_stopped_at = Some(at);
+    db.change_whatsapp_row(by, &[&chat.id], stop).await?;
+    db.add_whatsapp_row(by, line(&chat, SystemNews::OffersStopped))
+        .await?;
+    Ok(())
 }
 
 /// What `number` of Meta's means for a message that failed at this moment.
