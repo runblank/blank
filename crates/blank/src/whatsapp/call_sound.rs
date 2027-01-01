@@ -12,8 +12,8 @@ use std::{
 
 use blank_call::{Call, Event, Ringing};
 use blank_protocol::{
-    call::WhatsAppCallStep,
-    whatsapp::{CallNow, CallState, CallStep, CallStepped},
+    call::{WhatsAppCallNow, WhatsAppCallStep},
+    whatsapp::{CallNow, CallOf, CallState, CallStep, CallStepped, Part},
 };
 use blank_whatsapp::Refusal;
 use gpui::{App, AppContext, AsyncApp, Context, Entity, Global, Subscription, Task, WeakEntity};
@@ -21,13 +21,17 @@ use gpui::{App, AppContext, AsyncApp, Context, Entity, Global, Subscription, Tas
 pub use blank_call::Problem;
 
 use super::write::send::did_not_work;
-use crate::store::Store;
+use crate::store::{Store, StoreEvent};
 
 /// How often what the sound tells is taken over.
 const LISTEN: Duration = Duration::from_millis(20);
 
 /// Nobody lets it ring longer. It only takes so long when the server is gone.
 const LONGEST_RING: Duration = Duration::from_secs(120);
+
+/// How long the server has to say that the other person hung up, when the connection ends. Only
+/// then is it known that nothing is wrong.
+const GOODBYE: Duration = Duration::from_secs(3);
 
 /// The call of this computer, when there is one, and the sound of those that ring.
 pub struct CallSound {
@@ -39,7 +43,7 @@ pub struct CallSound {
     ringing: Option<(Ringing, Task<()>)>,
     /// Counts the calls, so that an answer for an earlier one is known.
     number: u64,
-    _store: Subscription,
+    _store: [Subscription; 2],
 }
 
 /// The call that goes on.
@@ -57,10 +61,20 @@ struct Current {
     _listening: Task<()>,
 }
 
+/// How far the call of this computer is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// It is being connected.
+    Connecting,
+    /// The two hear each other since this moment.
+    Talking { since: i64 },
+}
+
 /// What is wrong with a call, or why there is none any more.
 #[derive(Clone)]
 pub enum Trouble {
-    /// The sound.
+    /// The sound. With [`Problem::NoMicrophone`] and [`Problem::NoLoudspeaker`] a call that is
+    /// connected goes on.
     Sound(Problem),
     /// Somebody else of the team has taken it.
     Elsewhere,
@@ -71,6 +85,13 @@ pub enum Trouble {
 impl CallSound {
     fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         let standing = cx.observe(&store, |this, _, cx| this.follow_ringing(cx));
+        let news = cx.subscribe(&store, |this, _, event: &StoreEvent, cx| {
+            if let StoreEvent::WhatsApp(news) = event
+                && news.parts.contains(&Part::Calls)
+            {
+                this.ask_how_it_stands(cx);
+            }
+        });
         Self {
             store,
             current: None,
@@ -78,7 +99,7 @@ impl CallSound {
             quiet: HashSet::new(),
             ringing: None,
             number: 0,
-            _store: standing,
+            _store: [standing, news],
         }
     }
 
@@ -86,6 +107,15 @@ impl CallSound {
     pub fn shared(cx: &App) -> Option<Entity<Self>> {
         cx.try_global::<SharedSound>()
             .map(|shared| shared.0.clone())
+    }
+
+    /// How far the call of this computer is, or `None` without one.
+    pub fn stage(&self) -> Option<Stage> {
+        let current = self.current.as_ref()?;
+        Some(match current.now.as_ref().map(|now| now.state) {
+            Some(CallState::Talking { since }) => Stage::Talking { since },
+            _ => Stage::Connecting,
+        })
     }
 
     /// The call as the server knows it, once it has said.
@@ -143,13 +173,29 @@ impl CallSound {
         let Some(current) = &self.current else {
             return;
         };
+        let begun = current.now.is_some();
         let call = current.wish.clone();
         match event {
             Event::Ready => self.step(CallStep::Take { call }, cx),
             Event::Ours(sound) => self.step(CallStep::Answer { call, sound }, cx),
             Event::Connected => self.step(CallStep::Connected { call }, cx),
-            Event::Problem(None) => {}
-            Event::Problem(Some(problem)) => self.end_here(Some(Trouble::Sound(problem)), cx),
+            Event::Problem(None) => {
+                self.trouble = None;
+                cx.notify();
+            }
+            Event::Problem(Some(problem)) => {
+                let trouble = Some(Trouble::Sound(problem));
+                match problem {
+                    Problem::Lost => self.end_soon(trouble, cx),
+                    // Without a microphone a call doesn't even begin.
+                    Problem::Refused => self.end_here(trouble, cx),
+                    Problem::NoMicrophone if !begun => self.end_here(trouble, cx),
+                    Problem::NoMicrophone | Problem::NoLoudspeaker => {
+                        self.trouble = trouble;
+                        cx.notify();
+                    }
+                }
+            }
         }
     }
 
@@ -219,7 +265,13 @@ impl CallSound {
             // It was given back, and rings again for everybody.
             Some(CallState::Ringing) => return self.over(None, cx),
             Some(CallState::Talking { .. }) => current.sound.speak(),
-            Some(CallState::Taken) => {}
+            Some(CallState::Taken) => {
+                let before = current.now.as_ref().map(|now| now.state);
+                // What was asked earlier can be answered later.
+                if matches!(before, Some(CallState::Talking { .. })) {
+                    return;
+                }
+            }
         }
         let theirs = now.as_ref().and_then(|now| now.sound.clone());
         if let Some(theirs) = theirs.filter(|_| !current.met) {
@@ -228,6 +280,30 @@ impl CallSound {
         }
         current.now = now;
         cx.notify();
+    }
+
+    /// Asks how the call stands, after something about calls has changed.
+    fn ask_how_it_stands(&mut self, cx: &mut Context<Self>) {
+        let Some(now) = self.now() else {
+            return;
+        };
+        let (number, call) = (self.number, now.call.clone());
+        let asked = self.store.read(cx);
+        let Some(asked) = asked.whatsapp_ask::<WhatsAppCallNow>(CallOf { call }, cx) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            // A call goes on without the server as long as its sound does.
+            if let Ok(now) = asked.await {
+                this.update(cx, |this, cx| {
+                    if this.number == number {
+                        this.stands(now, cx);
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     /// The call is over here, and nobody is heard any more.
@@ -245,6 +321,21 @@ impl CallSound {
         if let Some(call) = call {
             self.end(call, cx);
         }
+    }
+
+    /// Ends the call from here, unless the server says first that the other person hung up.
+    fn end_soon(&mut self, trouble: Option<Trouble>, cx: &mut Context<Self>) {
+        let number = self.number;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(GOODBYE).await;
+            this.update(cx, |this, cx| {
+                if this.current.is_some() && this.number == number {
+                    this.end_here(trouble, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn end(&self, call: String, cx: &App) {
