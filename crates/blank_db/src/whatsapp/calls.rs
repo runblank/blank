@@ -100,7 +100,12 @@ impl WhatsAppListed for WhatsAppWith<WhatsAppCall> {
             ),
             ("number", "t.number"),
             ("taken_by", "t.taken_by"),
-            ("#seconds", "t.seconds"),
+            // A call that nobody took is as long as its voicemail.
+            (
+                "#seconds",
+                "CASE WHEN t.from_customer AND NOT t.answered AND t.state = 'ended' \
+                      THEN coalesce(t.voicemail_seconds, 0) ELSE t.seconds END",
+            ),
             ("@started_at", "t.started_at"),
         ],
         words: "c.person, c.phone",
