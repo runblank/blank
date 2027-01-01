@@ -9,6 +9,8 @@ mod logo;
 mod open;
 pub mod parts;
 mod place;
+pub mod template_form;
+pub mod templates;
 mod view;
 pub mod write;
 
