@@ -3,6 +3,7 @@
 mod account_row;
 pub mod add;
 pub mod ask;
+mod asked;
 pub mod order;
 pub mod order_card;
 pub mod order_menu;
@@ -25,6 +26,9 @@ use crate::whatsapp::{
     persons_step::MANAGER_PAGE,
     settings::setting_row,
 };
+
+/// Meta takes payments in a chat only in rupees.
+pub const CURRENCY: &str = "INR";
 
 /// What a way to take payments is called, by Meta's word for it.
 fn service_name(service: &str) -> &str {

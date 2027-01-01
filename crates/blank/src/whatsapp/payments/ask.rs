@@ -1,40 +1,64 @@
-//! Asking for a payment in a chat.
+//! Asking for a payment in a chat: the window with the order, and the phone beside it.
 
-use gpui::{App, Context, FocusHandle, IntoElement, Render, Window};
+use blank_ui::whatsapp::Said;
+use blank_whatsapp::Content;
+use gpui::{App, Context, EventEmitter, FocusHandle, IntoElement, Render, Window};
 
-use crate::whatsapp::{Frame, PlaceView, parts::Dialog};
+use super::{
+    asked::Asked,
+    outgoing::{AboutOrder, Outgoing},
+};
+use crate::whatsapp::{Frame, PlaceView, parts::phone, write::say::Sent};
+
+/// How wide the window is.
+const WIDTH: f32 = 860.0;
 
 /// The window that asks one person for a payment.
 pub struct AskForPayment {
-    frame: Frame,
-    focus: FocusHandle,
+    out: Outgoing,
+    asked: Asked,
 }
 
+impl EventEmitter<Sent> for AskForPayment {}
+
 impl AskForPayment {
+    /// The window for the chat with this id, or for the person with this phone number.
+    /// `ordered` is the id of the message with the order that is to be paid.
     pub fn new(
-        _chat: String,
-        _order: Option<String>,
+        chat: String,
+        ordered: Option<String>,
         frame: Frame,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self {
-            frame,
-            focus: cx.focus_handle(),
-        }
+        let mut this = Self {
+            out: Outgoing::new(frame, cx.focus_handle()),
+            asked: Asked::new(ordered.is_some()),
+        };
+        this.write_to(chat, cx);
+        this
     }
+}
+
+impl AboutOrder for AskForPayment {
+    fn out(&mut self) -> &mut Outgoing {
+        &mut self.out
+    }
+
+    fn met(&mut self, _cx: &mut Context<Self>) {}
 }
 
 impl PlaceView for AskForPayment {
     fn keyboard(&self, _cx: &App) -> Option<FocusHandle> {
-        Some(self.focus.clone())
+        Some(self.out.focus.clone())
     }
 }
 
 impl Render for AskForPayment {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let frame = self.frame.clone();
-        Dialog::new("Ask for a payment", &self.focus, move |_, cx| {
-            frame.close_dialog(cx)
-        })
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let says = Said::from(Content::Payment(Box::new(self.asked.payment())));
+        let phone = phone("payment-phone", self.out.business()).says([says]);
+        let send = self.out.send_button(false);
+        let title = "Ask for a payment";
+        self.out.window(title, WIDTH, Vec::new(), phone, send, cx)
     }
 }
