@@ -109,31 +109,39 @@ impl Files {
         .detach();
     }
 
-    /// Reads a whole file, part by part.
-    fn read(&self, path: String, cx: &mut Context<Self>) -> Task<anyhow::Result<Vec<u8>>> {
-        cx.spawn(async move |this, cx| {
-            let mut bytes = Vec::new();
-            loop {
-                let asked = FileOf {
-                    path: path.clone(),
-                    from: bytes.len() as u64,
-                };
-                let part = this
-                    .update(cx, |this, cx| {
-                        let store = this.store.as_ref()?.read(cx);
-                        store.whatsapp_ask::<call::WhatsAppFile>(asked, cx)
-                    })?
-                    .context("the workspace is not open")?
-                    .await?;
-                let more = decode_base64(&part.bytes).context("the part can't be read")?;
-                let is_last = more.is_empty() || (bytes.len() + more.len()) as u64 >= part.size;
-                bytes.extend(more);
-                if is_last {
-                    return Ok(bytes);
-                }
-            }
-        })
+    fn read(&self, path: String, cx: &App) -> Task<anyhow::Result<Vec<u8>>> {
+        match &self.store {
+            Some(store) => read_file(store, path, cx),
+            None => Task::ready(Err(anyhow::anyhow!("the workspace is not open"))),
+        }
     }
+}
+
+/// Reads a whole file of a message, part by part.
+pub fn read_file(store: &Entity<Store>, path: String, cx: &App) -> Task<anyhow::Result<Vec<u8>>> {
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        let mut bytes = Vec::new();
+        loop {
+            let asked = FileOf {
+                path: path.clone(),
+                from: bytes.len() as u64,
+            };
+            let part = cx
+                .update(|cx| {
+                    let store = store.read(cx);
+                    store.whatsapp_ask::<call::WhatsAppFile>(asked, cx)
+                })
+                .context("the workspace is not open")?
+                .await?;
+            let more = decode_base64(&part.bytes).context("the part can't be read")?;
+            let is_last = more.is_empty() || (bytes.len() + more.len()) as u64 >= part.size;
+            bytes.extend(more);
+            if is_last {
+                return Ok(bytes);
+            }
+        }
+    })
 }
 
 impl Files {
