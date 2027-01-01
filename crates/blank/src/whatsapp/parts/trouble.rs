@@ -27,6 +27,8 @@ pub enum Help {
     AddCard,
     AddMoney,
     Verify,
+    /// See how Meta is paid, and change it there.
+    Pay,
 }
 
 impl Help {
@@ -38,6 +40,7 @@ impl Help {
             Self::AddCard => "Add a card at Meta",
             Self::AddMoney => "Add money at Meta",
             Self::Verify => "Verify with Meta",
+            Self::Pay => "Open Meta",
         }
     }
 
@@ -52,7 +55,7 @@ impl Help {
     pub fn open(&self, frame: &Frame, cx: &mut App) {
         match self {
             Self::Review => cx.open_url(REVIEW_PAGE),
-            Self::AddCard | Self::AddMoney => cx.open_url(BILLING_PAGE),
+            Self::AddCard | Self::AddMoney | Self::Pay => cx.open_url(BILLING_PAGE),
             Self::Verify => cx.open_url(SECURITY_PAGE),
             Self::ConnectAgain(number) => {
                 // Connecting belongs to Settings, and leads back there.
@@ -205,6 +208,14 @@ impl Trouble {
 
     fn unpaid(problem: &Problem) -> Option<Self> {
         match problem {
+            Problem::CardFailed { at } => {
+                let day = When::at(*at).full_date();
+                let words = format!(
+                    "Meta couldn't charge your card on {day}. You can't send anything until you \
+                     pay."
+                );
+                Some(Self::new(words, Help::Pay))
+            }
             Problem::NoCard => {
                 let today = When::now().day();
                 let words = format!(
