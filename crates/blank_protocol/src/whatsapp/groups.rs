@@ -68,7 +68,7 @@ pub struct Group {
     #[serde(default)]
     pub link_in_review: bool,
     pub members: Vec<Member>,
-    /// Who wants to join, the longest waiting first.
+    /// Who wants to join, who asked last first.
     pub asked: Vec<Member>,
 }
 
