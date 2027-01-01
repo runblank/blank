@@ -136,6 +136,8 @@ pub const PHONE_MISSED: &[u8] = include_bytes!("../assets/icons/phone-missed.svg
 pub const PHONE_OFF: &[u8] = include_bytes!("../assets/icons/phone-off.svg");
 /// A phone with an arrow going out.
 pub const PHONE_OUTGOING: &[u8] = include_bytes!("../assets/icons/phone-outgoing.svg");
+/// A pin that holds something in its place.
+pub const PIN: &[u8] = include_bytes!("../assets/icons/pin.svg");
 /// A play triangle.
 pub const PLAY: &[u8] = include_bytes!("../assets/icons/play.svg");
 /// A plus.
@@ -424,6 +426,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "phone-outgoing",
         svg: PHONE_OUTGOING,
+    },
+    Icon {
+        name: "pin",
+        svg: PIN,
     },
     Icon {
         name: "play",
