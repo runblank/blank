@@ -104,6 +104,13 @@ pub fn asked_to_call(at: i64, again_at: i64, clock: &Clock) -> Refusal {
     .next("send_message")
 }
 
+/// The company's own phone system has the calls of this number.
+pub fn calls_in_the_phone_system(number: &str) -> Refusal {
+    Refusal::new(format!(
+        "Calls to {number} ring in your phone system instead of Blank."
+    ))
+}
+
 pub fn calls_stopped(number: &str, until: i64, clock: &Clock) -> Refusal {
     let until = clock.date(until);
     Refusal::new(format!(

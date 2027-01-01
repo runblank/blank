@@ -44,6 +44,9 @@ pub(super) async fn make(work: &Work, chat: &str, sound: String) -> Result<Strin
     if let Some(why) = in_the_way(&number, &clock) {
         return Err(vec![why]);
     }
+    if number.phone_system.is_some() {
+        return Err(vec![chats::calls_in_the_phone_system(&number.name)]);
+    }
     if let Some(at) = chat.blocked_at {
         return Err(vec![chats::blocked(at, &number.name, &clock)]);
     }

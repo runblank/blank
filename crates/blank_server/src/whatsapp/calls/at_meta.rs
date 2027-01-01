@@ -63,7 +63,7 @@ pub(super) fn for_meta(
         .collect()
 }
 
-fn on_or_off(on: bool) -> &'static str {
+pub(super) fn on_or_off(on: bool) -> &'static str {
     match on {
         true => "ENABLED",
         false => "DISABLED",
@@ -89,7 +89,7 @@ pub(super) fn recorded(settings: &CallSettings) -> Map<String, Value> {
 /// The hours of the week that Meta can keep. Blank looks at every call itself, so Meta only
 /// gets hours that never turn anybody away whom Blank would let through: none while a
 /// voicemail has to work outside of them, or while a special day is open longer.
-fn hours_for_meta<'a>(settings: &'a CallSettings, clock: &Clock) -> Option<&'a [Hours]> {
+pub(super) fn hours_for_meta<'a>(settings: &'a CallSettings, clock: &Clock) -> Option<&'a [Hours]> {
     let week = settings.hours.as_deref()?;
     let inside = |(from, to): &(String, String), day: &Hours| {
         day.iter().any(|(opens, closes)| {
