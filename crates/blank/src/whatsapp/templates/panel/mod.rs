@@ -1,6 +1,7 @@
 //! One template beside the list: how it stands, what can be done, and how it looks on a phone.
 
 mod actions;
+mod figures;
 mod groups;
 mod stands;
 
@@ -8,7 +9,9 @@ use std::rc::Rc;
 
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Account, ListOf, Part, TemplateFound, TemplateGroup, TemplateOf, WhatsAppNews},
+    whatsapp::{
+        Account, ListOf, Part, PricesOf, TemplateFound, TemplateGroup, TemplateOf, WhatsAppNews,
+    },
 };
 use blank_whatsapp::{Template, TemplateKind};
 use gpui::{App, Context, Entity, SharedString, Subscription, Task, Window, div, prelude::*, px};
@@ -20,6 +23,9 @@ use crate::whatsapp::{
     parts::{Menu, Notice, Pictures, SidePanel, TemplateSource, template_phone},
 };
 
+/// Over how many days Meta's price is asked for.
+const PRICE_DAYS: u32 = 28;
+
 /// The side panel of one template.
 pub struct TemplatePanel {
     frame: Frame,
@@ -30,6 +36,10 @@ pub struct TemplatePanel {
     business: SharedString,
     /// The pictures in the template.
     pictures: Pictures,
+    /// Offers go out only once somebody accepted Meta's terms for them.
+    sends_offers: bool,
+    /// What Meta takes for an offer, in the smallest unit of a currency.
+    meta_price: Option<(i64, String)>,
     /// Meta takes no more templates.
     is_full: bool,
     /// The menu under the dots, which also offers the groups.
@@ -56,6 +66,8 @@ impl TemplatePanel {
             found: None,
             business: SharedString::default(),
             pictures: Rc::new(move |file, cx| Files::picture(&files, file, cx)),
+            sends_offers: false,
+            meta_price: None,
             is_full: false,
             menu: None,
             groups: Vec::new(),
@@ -102,6 +114,16 @@ impl TemplatePanel {
         let account = self.ask::<call::WhatsAppAccount>(Nothing {}, cx, |this, account| {
             this.business = account.as_ref().map(business_name).unwrap_or_default();
         });
+        let offers = self.ask::<call::WhatsAppOffers>(Nothing {}, cx, |this, offers| {
+            this.sends_offers = offers.terms_accepted_at.is_some();
+        });
+        let price = PricesOf {
+            template: None,
+            days: PRICE_DAYS,
+        };
+        let price = self.ask::<call::WhatsAppPrices>(price, cx, |this, prices| {
+            this.meta_price = prices.map(|prices| (prices.meta, prices.currency));
+        });
         let counted = ListOf {
             count: 1,
             ..ListOf::default()
@@ -109,7 +131,7 @@ impl TemplatePanel {
         let counted = self.ask::<call::WhatsAppTemplates>(counted, cx, |this, page| {
             this.is_full = page.most > 0 && page.list.all >= page.most;
         });
-        let asked = [account, counted];
+        let asked = [account, offers, price, counted];
         self.around = asked.into_iter().flatten().collect();
     }
 
@@ -178,7 +200,7 @@ impl PlaceView for TemplatePanel {
         if told(Part::Templates) {
             self.read(cx);
         }
-        if told(Part::Templates) || told(Part::Standing) {
+        if told(Part::Templates) || told(Part::Offers) || told(Part::Standing) {
             self.read_around(cx);
         }
     }
@@ -205,14 +227,17 @@ impl Render for TemplatePanel {
             panel = panel.notice(Notice::new(why.clone()));
         }
         panel = self.actions(found, panel, menu, cx);
-        panel.child(
+        let figures = self.figures(found, cx);
+        let over = if figures.is_some() { 10.0 } else { 12.0 };
+        panel.children(figures).child(
             div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .justify_center()
                 .overflow_hidden()
-                .py(px(12.0))
+                .pt(px(over))
+                .pb(px(12.0))
                 .child(template_phone(
                     "template-phone",
                     self.business.clone(),
