@@ -4,7 +4,7 @@
 use blank_protocol::whatsapp::CampaignTab;
 use blank_ui::Button;
 use blank_whatsapp::{CampaignAction, ChangeCampaign, Refusal, SaveCampaign, StartCampaign};
-use gpui::{AnyElement, App, AsyncApp, Context, Entity, prelude::*};
+use gpui::{AnyElement, App, AsyncApp, Context, Entity, Point, prelude::*};
 
 use super::{
     CampaignForm,
@@ -195,6 +195,10 @@ impl CampaignForm {
             None => self.draft.is_refused(written, refused.clone()),
         }
         self.done = refused.is_empty();
+        if !self.done {
+            // What is wrong stands at the top.
+            self.scroll.set_offset(Point::default());
+        }
         // What is wrong with the name stands under it.
         let others = refused.into_iter().filter(|why| !is_about_name(why));
         self.refused = others.collect();

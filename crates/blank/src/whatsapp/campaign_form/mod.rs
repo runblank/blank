@@ -29,8 +29,8 @@ use blank_protocol::{
 };
 use blank_whatsapp::{Refusal, ValueFrom};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, IntoElement, Render, Subscription, Task, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, Entity, IntoElement, Render, ScrollHandle, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
 use self::{
@@ -67,6 +67,7 @@ pub struct CampaignForm {
     reached: Reached,
     /// What stood in the way of sending it.
     refused: Vec<Refusal>,
+    scroll: ScrollHandle,
     /// It is being kept or sent.
     finishing: Option<Task<()>>,
     /// It was, and the form is about to close.
@@ -110,6 +111,7 @@ impl CampaignForm {
             draft: Draft::default(),
             reached: Reached::default(),
             refused: Vec::new(),
+            scroll: ScrollHandle::new(),
             finishing: None,
             done: false,
             business: String::new(),
@@ -272,6 +274,7 @@ impl Render for CampaignForm {
             .min_h_0()
             .child(
                 form_page()
+                    .track_scroll(&self.scroll)
                     .children(self.notices())
                     .child(about)
                     .child(middle)
