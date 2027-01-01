@@ -141,6 +141,9 @@ pub struct CampaignPeople {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CampaignPerson {
     pub chat: String,
+    /// The message they got or should have got, to open the chat where it stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
     pub person: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phone: Option<String>,

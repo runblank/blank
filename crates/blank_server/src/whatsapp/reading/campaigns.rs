@@ -153,6 +153,7 @@ pub(in crate::whatsapp) async fn people(
         people: listed(people, |person| CampaignPerson {
             sent_again: !matches!(person.state.as_str(), "failed" | "held"),
             chat: person.chat.unwrap_or_default(),
+            message: person.message,
             person: person.person,
             phone: person.phone,
         }),
