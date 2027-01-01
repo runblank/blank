@@ -122,6 +122,10 @@ fn signup_links() {
         check("Hi.", "", "a.example"),
         ["privacy_policy: The address must start with http:// or https://."]
     );
+    assert!(links::can_sign_up_with("+919000000001"));
+    assert!(links::can_sign_up_with("+12015550100"));
+    assert!(!links::can_sign_up_with("+447700900000"));
+    assert!(!links::can_sign_up_with("+35312345678"));
 }
 
 #[test]

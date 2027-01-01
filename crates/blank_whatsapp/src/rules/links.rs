@@ -1,7 +1,7 @@
 //! What can be wrong with links, new chats, greetings for ads and sign-up links.
 
 use crate::{
-    ChatCommand, Refusal, SaveAdGreeting, SaveLink, SaveSignupLink, SetNewChat,
+    ChatCommand, Refusal, SaveAdGreeting, SaveLink, SaveSignupLink, SetNewChat, digits, refusals,
     rules::{
         EMPTY,
         emoji::has_emoji,
@@ -32,10 +32,8 @@ pub fn check_link(link: &SaveLink, name_taken: bool) -> Vec<Refusal> {
         let why = "Enter a name, like the place where you'll put it.";
         wrong.push(Refusal::empty("name", why));
     } else if name_taken {
-        wrong.push(Refusal::at(
-            "name",
-            "You already have a link with this name.",
-        ));
+        let taken = refusals::name_taken("a link");
+        wrong.push(taken.next("change that one, or another name"));
     }
     wrong.extend(too_long("name", &link.name, LONGEST_NAME));
     wrong.extend(too_long(
@@ -55,6 +53,7 @@ pub fn too_many_links(number: &str) -> Refusal {
              or choose another number."
         ),
     )
+    .next("remove_link")
 }
 
 pub fn check_new_chat(chat: &SetNewChat) -> Vec<Refusal> {
@@ -112,10 +111,7 @@ pub fn check_ad_greeting(greeting: &SaveAdGreeting, name_taken: bool) -> Vec<Ref
         let why = "Enter a name. You'll look for it in Ads Manager.";
         wrong.push(Refusal::empty("name", why));
     } else if name_taken {
-        wrong.push(Refusal::at(
-            "name",
-            "You already have a greeting with this name.",
-        ));
+        wrong.push(refusals::name_taken("a greeting"));
     }
     wrong.extend(too_long("name", &greeting.name, LONGEST_NAME));
     if greeting.text.trim().is_empty() {
@@ -201,6 +197,20 @@ pub fn check_signup_link(link: &SaveSignupLink) -> Vec<Refusal> {
     }
     wrong.extend(too_long("code", &link.code, LONGEST_PROMO_CODE));
     wrong
+}
+
+/// The calling codes of the countries in which nobody can sign up: the European Economic Area,
+/// the United Kingdom, Brazil, Japan, South Korea, Nigeria, South Africa and Turkey.
+const NO_SIGNUP: [&str; 37] = [
+    "30", "31", "32", "33", "34", "36", "39", "40", "43", "45", "46", "47", "48", "49", "351",
+    "352", "353", "354", "356", "357", "358", "359", "370", "371", "372", "385", "386", "420",
+    "421", "423", "44", "55", "81", "82", "234", "27", "90",
+];
+
+/// Whether Meta lets people sign up through a link with this phone number of the business.
+pub fn can_sign_up_with(phone: &str) -> bool {
+    let digits = digits(phone);
+    !NO_SIGNUP.iter().any(|code| digits.starts_with(code))
 }
 
 /// An address with one of these starts, a name, and something after a dot.
