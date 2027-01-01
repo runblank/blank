@@ -1,20 +1,28 @@
 //! Making and changing a template.
 
+mod about;
 mod asking;
 mod beside;
+mod fields;
 pub mod library;
 pub mod ready;
 pub mod use_ready;
+mod words;
+
+use std::collections::HashMap;
 
 use blank_protocol::whatsapp::{Part, WhatsAppNews};
 use blank_theme::ActiveTheme;
-use blank_whatsapp::{Template, rules::template::settle};
-use gpui::{App, Context, Div, IntoElement, Render, Window, div, prelude::*, px};
+use blank_whatsapp::{
+    Fix, Template,
+    rules::template::{Known, check, fix, settle},
+};
+use gpui::{App, Context, Div, IntoElement, Render, Subscription, Window, div, prelude::*, px};
 
-use self::beside::Beside;
+use self::{beside::Beside, fields::Field};
 use crate::whatsapp::{
     Frame, PlaceView, TemplateStart,
-    parts::{form_page, template_phone},
+    parts::{Mistakes, form_page, template_phone},
 };
 
 /// The width of the band with the phone.
@@ -26,23 +34,48 @@ const PHONE_BAND: f32 = 334.0;
 /// follows from it.
 pub struct TemplateForm {
     frame: Frame,
+    start: TemplateStart,
     template: Template,
     beside: Beside,
+    mistakes: Mistakes,
+    /// The fields drawn so far, by what the rules call them.
+    fields: HashMap<String, (Field, Subscription)>,
 }
 
 impl TemplateForm {
-    pub fn new(_start: TemplateStart, frame: Frame, cx: &mut Context<Self>) -> Self {
+    pub fn new(start: TemplateStart, frame: Frame, cx: &mut Context<Self>) -> Self {
         let template = Template {
             language: "English".to_string(),
             ..Template::default()
         };
         let mut this = Self {
             frame,
+            start,
             template,
             beside: Beside::default(),
+            mistakes: Mistakes::default(),
+            fields: HashMap::new(),
         };
+        this.check();
         this.read_business(cx);
         this
+    }
+
+    /// Somebody changed the template: looks again at what is wrong.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.check();
+        cx.notify();
+    }
+
+    /// Looks at what is wrong.
+    fn check(&mut self) {
+        self.mistakes.set(check(&self.template, &Known::default()));
+    }
+
+    /// Puts one mistake right for the person.
+    fn put_right(&mut self, at: &str, put: Fix, cx: &mut Context<Self>) {
+        fix(&mut self.template, at, put);
+        self.changed(cx);
     }
 
     /// The template as Meta would get it: a kind has only the parts it can have.
@@ -90,12 +123,13 @@ impl PlaceView for TemplateForm {
 }
 
 impl Render for TemplateForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let about = self.about(window, cx);
         div()
             .flex()
             .flex_1()
             .min_h_0()
-            .child(form_page())
+            .child(form_page().child(about))
             .child(self.phone(cx))
     }
 }
