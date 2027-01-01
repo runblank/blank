@@ -9,6 +9,10 @@ use super::{
     LONGEST_BUTTON, LONGEST_CARD_BUTTON, MOST_APPS, MOST_MINUTES, buttons::check_text, kinds::push,
 };
 
+pub const LONGEST_PACKAGE: usize = 224;
+/// A signature hash has neither more nor fewer characters.
+pub const HASH_LENGTH: usize = 11;
+
 const NO_PACKAGE: &str = "Enter the package name of your Android app.";
 
 pub(super) fn check(template: &Template, wrong: &mut Vec<Refusal>) {
@@ -66,10 +70,10 @@ fn check_apps(code: &CodeApps, zero_tap: bool, wrong: &mut Vec<Refusal>) {
 fn is_package(name: &str) -> bool {
     let is_part =
         |part: &str| is_word(part) && part.starts_with(|first: char| first.is_ascii_alphabetic());
-    name.contains('.') && length(name) <= 224 && name.split('.').all(is_part)
+    name.contains('.') && length(name) <= LONGEST_PACKAGE && name.split('.').all(is_part)
 }
 
 fn is_hash(hash: &str) -> bool {
     let fits = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=');
-    hash.len() == 11 && hash.bytes().all(fits)
+    hash.len() == HASH_LENGTH && hash.bytes().all(fits)
 }

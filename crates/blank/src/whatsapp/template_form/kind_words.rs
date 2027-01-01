@@ -1,7 +1,7 @@
 //! Where the words of the special kinds stand, by the names that the rules have for them, such
 //! as `kind.notes` or `kind.cards.0.text`.
 
-use blank_whatsapp::TemplateKind;
+use blank_whatsapp::{CodeApps, TemplateKind};
 
 /// What stands in front of the name of every field that only one kind of template has.
 pub const OF_KIND: &str = "kind.";
@@ -21,6 +21,23 @@ pub fn words_of<'a>(kind: &'a mut TemplateKind, at: &str) -> Option<&'a mut Stri
             "sample" => &mut offer.sample,
             _ => return None,
         },
-        _ => return None,
+        (kind, "label") => &mut apps_of(kind)?.label,
+        (kind, field) => {
+            let (place, field) = field.strip_prefix("apps.")?.split_once('.')?;
+            let app = apps_of(kind)?.apps.get_mut(place.parse::<usize>().ok()?)?;
+            match field {
+                "package" => &mut app.package,
+                "hash" => &mut app.hash,
+                _ => return None,
+            }
+        }
     })
+}
+
+/// The apps of a login code, when it is one that an app fills in.
+pub fn apps_of(kind: &mut TemplateKind) -> Option<&mut CodeApps> {
+    match kind {
+        TemplateKind::OneTap(code) | TemplateKind::ZeroTap(code) => Some(code),
+        _ => None,
+    }
 }

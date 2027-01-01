@@ -1,6 +1,7 @@
 //! Making and changing a template.
 
 mod about;
+mod apps;
 mod asking;
 pub mod beside;
 mod booking;

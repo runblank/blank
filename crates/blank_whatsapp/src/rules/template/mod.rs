@@ -23,6 +23,7 @@ use crate::{
 };
 
 pub use buttons::most_button_text;
+pub use codes::{HASH_LENGTH, LONGEST_PACKAGE};
 pub use groups::{LONGEST_GROUP_NAME, LONGEST_GROUP_NOTE, check_group};
 pub use kinds::{
     FEWEST_CARDS, LONGEST_CARD, LONGEST_CARD_BUTTON, LONGEST_NOTES, LONGEST_OFFER,

@@ -17,6 +17,8 @@ fn is_ready(kind: &TemplateKind) -> bool {
             | TemplateKind::LimitedOffer(_)
             | TemplateKind::Booking(_)
             | TemplateKind::CopyCode
+            | TemplateKind::OneTap(_)
+            | TemplateKind::ZeroTap(_)
     )
 }
 
@@ -33,6 +35,9 @@ impl TemplateForm {
         match &self.template.kind {
             TemplateKind::LimitedOffer(_) => self.limited_offer(window, cx),
             TemplateKind::Booking(_) => vec![self.booking(window, cx)],
+            TemplateKind::OneTap(_) | TemplateKind::ZeroTap(_) => {
+                self.apps(window, cx).into_iter().collect()
+            }
             _ => Vec::new(),
         }
     }
