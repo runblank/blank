@@ -57,6 +57,7 @@ pub fn open_step(asked: &PersonsStep, frame: &Frame, cx: &mut App) {
             open_from_settings(Place::Offers, frame, cx);
             frame.open(Place::PriceAgreement, cx);
         }
+        (PersonStep::ConnectPayments, _) => open_from_settings(Place::Payments, frame, cx),
         (PersonStep::CallSomebody | PersonStep::AnswerCustomer, chat) => {
             frame.open(Place::Chats { chat }, cx);
         }
