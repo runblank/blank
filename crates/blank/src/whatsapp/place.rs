@@ -1,5 +1,7 @@
 //! Every place of WhatsApp: its tabs, full pages, side panels, dialogs and Settings pages.
 
+use std::mem::discriminant;
+
 use gpui::SharedString;
 
 /// One tab of the title row, in the order the row shows them.
@@ -178,6 +180,16 @@ pub enum CampaignStart {
     Template(TemplateKey),
 }
 
+/// Somebody to write to, perhaps for the first time.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Somebody {
+    /// Empty when only their phone number is known.
+    pub name: String,
+    pub phone: String,
+    /// The number of the business it is from.
+    pub number: String,
+}
+
 /// A place of WhatsApp. It has no `Debug`, so that names and numbers in it are never
 /// printed by accident.
 ///
@@ -190,7 +202,10 @@ pub enum Place {
     Chats {
         chat: Option<String>,
     },
-    /// The people a campaign did not reach for one reason, in place of all chats.
+    /// The chat with somebody, whether there is one already or not.
+    ChatWith(Somebody),
+    /// The people a campaign did not reach for one reason, in place of all chats. The reason
+    /// is named as the server writes it, such as `held_back`.
     Missed {
         campaign: String,
         why: String,
@@ -363,7 +378,7 @@ impl Place {
     /// How the place is shown.
     pub fn kind(&self) -> Kind {
         match self {
-            Self::Chats { .. } | Self::Missed { .. } => Kind::Tab(Tab::Chats),
+            Self::Chats { .. } | Self::ChatWith(_) | Self::Missed { .. } => Kind::Tab(Tab::Chats),
             Self::Calls => Kind::Tab(Tab::Calls),
             Self::Templates => Kind::Tab(Tab::Templates),
             Self::Flows => Kind::Tab(Tab::Flows),
@@ -424,6 +439,12 @@ impl Place {
             | Self::PinAndStorage { .. }
             | Self::Payments => Kind::Settings,
         }
+    }
+
+    /// Whether the same view shows both, such as two chats.
+    pub(super) fn shares_view(&self, other: &Self) -> bool {
+        let is_chat = |place: &Self| matches!(place, Self::Chats { .. } | Self::ChatWith(_));
+        discriminant(self) == discriminant(other) || is_chat(self) && is_chat(other)
     }
 
     /// The tab or page a side panel stands beside.
@@ -534,6 +555,7 @@ impl Place {
             Self::PinAndStorage { number } => format!("PIN and storage of {number}").into(),
             Self::Payments => "Payments".into(),
             Self::Chats { .. }
+            | Self::ChatWith(_)
             | Self::Calls
             | Self::Templates
             | Self::Flows

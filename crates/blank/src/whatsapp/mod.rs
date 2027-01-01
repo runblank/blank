@@ -31,6 +31,7 @@ pub use frame::{Frame, PlaceView};
 pub use in_settings::SettingsPane;
 pub use logo::logo;
 pub use place::{
-    CampaignStart, InsightsPart, Kind, LinksPart, Place, Say, Show, Tab, TemplateKey, TemplateStart,
+    CampaignStart, InsightsPart, Kind, LinksPart, Place, Say, Show, Somebody, Tab, TemplateKey,
+    TemplateStart,
 };
 pub use view::{ShownIn, WhatsAppEvent, WhatsAppView};

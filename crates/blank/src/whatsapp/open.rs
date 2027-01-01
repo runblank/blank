@@ -16,6 +16,7 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
         Place::Chats { chat } => {
             Rc::new(cx.new(|cx| chats::ChatsView::new(chat.clone(), frame, cx)))
         }
+        Place::ChatWith(_) => Rc::new(cx.new(|cx| chats::ChatsView::new(None, frame, cx))),
         Place::Missed { campaign, why } => Rc::new(
             cx.new(|cx| chats::missed::MissedView::new(campaign.clone(), why.clone(), frame, cx)),
         ),

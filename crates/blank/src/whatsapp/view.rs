@@ -2,7 +2,6 @@
 //! over it or stands beside it.
 
 use std::collections::HashMap;
-use std::mem::discriminant;
 use std::rc::Rc;
 
 use blank_protocol::whatsapp::{Standing, WhatsAppNews};
@@ -247,7 +246,7 @@ impl WhatsAppView {
         let under = self.trail.last_mut().or(self.tab.as_mut());
         match under {
             Some(under) if under.place == beside => {}
-            Some(under) if discriminant(&under.place) == discriminant(&beside) => {
+            Some(under) if under.place.shares_view(&beside) => {
                 under.view.go(&beside, cx);
                 under.place = beside;
             }
@@ -257,7 +256,7 @@ impl WhatsAppView {
 
     /// Shows a tab, with what it kept from the last time.
     fn show_tab(&mut self, tab: Tab, place: Place, cx: &mut Context<Self>) {
-        let same = |open: &Opened| discriminant(&open.place) == discriminant(&place);
+        let same = |open: &Opened| open.place.shares_view(&place);
         let (kept, left) = match self.tab.take() {
             Some(open) if same(&open) => (Some(open), None),
             shown => (self.resting.remove(&tab), shown),
