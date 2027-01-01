@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Part, WhatsAppNews},
+    whatsapp::{Part, TemplateOf, WhatsAppNews},
 };
 use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
 use blank_whatsapp::{
@@ -20,12 +20,12 @@ use super::{
     about::name_letter,
     asking::ask,
     beside::business_name,
-    draft::{named, own_name},
+    draft::{key_of, named, own_name},
     phone_band,
     words::{read, write},
 };
 use crate::whatsapp::{
-    Frame, PlaceView,
+    Frame, PlaceView, TemplateKey,
     parts::{
         FormCell, FormFieldEvent, FormText, Mistakes, form_page, form_section, template_phone,
     },
@@ -39,6 +39,8 @@ pub struct UseReady {
     template: Option<Template>,
     /// The name customers see over the phone's chat.
     business: String,
+    /// A name and a language that another template has.
+    taken: Option<TemplateKey>,
     mistakes: Mistakes,
     fields: HashMap<String, (Entity<FormText>, Subscription)>,
     language: Option<(Entity<PickList>, Subscription)>,
@@ -57,14 +59,14 @@ impl UseReady {
                     ..ready.template
                 });
                 this.mistakes.reached("name");
-                this.check();
-                cx.notify();
+                this.look_for_name(cx);
             }
         });
         let mut this = Self {
             frame,
             template: None,
             business: String::new(),
+            taken: None,
             mistakes: Mistakes::default(),
             fields: HashMap::new(),
             language: None,
@@ -82,12 +84,36 @@ impl UseReady {
         });
     }
 
+    /// Looks whether the name is free.
+    fn look_for_name(&mut self, cx: &mut Context<Self>) {
+        self.check();
+        cx.notify();
+        let Some(key) = self.template.as_ref().map(key_of) else {
+            return;
+        };
+        let asked = TemplateOf {
+            name: key.name.clone(),
+            language: key.language.clone(),
+        };
+        ask::<call::WhatsAppTemplate, _>(&self.frame, asked, cx, move |this, found, cx| {
+            if this.template.as_ref().map(key_of).as_ref() == Some(&key) {
+                this.taken = found.map(|_| key);
+                this.check();
+                cx.notify();
+            }
+        });
+    }
+
     /// Looks at what is wrong with the name. The rest is Meta's own.
     fn check(&mut self) {
         let Some(template) = &self.template else {
             return;
         };
-        let mut wrong = check(template, &Known::default());
+        let known = Known {
+            name_taken: self.taken.as_ref() == Some(&key_of(template)),
+            ..Known::default()
+        };
+        let mut wrong = check(template, &known);
         wrong.retain(|refusal| refusal.at.as_deref() == Some("name"));
         for refusal in &mut wrong {
             // A name has to be there from the start.
@@ -107,8 +133,7 @@ impl UseReady {
         }
         write(template, at, words);
         self.mistakes.reached(at);
-        self.check();
-        cx.notify();
+        self.look_for_name(cx);
     }
 }
 
@@ -160,8 +185,7 @@ impl UseReady {
                 let template = this.template.as_mut();
                 if let (PickListEvent::Picked(Some(key)), Some(template)) = (event, template) {
                     template.language = key.to_string();
-                    this.check();
-                    cx.notify();
+                    this.look_for_name(cx);
                 }
             });
             (list, heard)
@@ -205,6 +229,9 @@ impl UseReady {
 
 impl PlaceView for UseReady {
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        if news.parts.contains(&Part::Templates) {
+            self.look_for_name(cx);
+        }
         if news.parts.contains(&Part::Number) {
             self.read_business(cx);
         }
