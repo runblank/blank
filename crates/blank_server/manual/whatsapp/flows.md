@@ -10,6 +10,7 @@
 
 - Few questions. Two screens with one to three questions each get more answers than one long screen.
 - Don't ask for what the records already have. Their name and phone number come by themselves, and fill the list's own columns for them.
+- A column of the list that must be filled needs a question they have to answer. Without it no row is added, and the answers stay with the flow.
 - All choices are fixed when it is published. Free times of the day can't be looked up live.
 - Saving a published flow makes it a draft again. Publish it again, or it stops working for new people.
 - To duplicate a flow, read its `screens` and save them under a new name.
