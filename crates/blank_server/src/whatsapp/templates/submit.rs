@@ -5,7 +5,7 @@ use blank_db::{WhatsAppBy, WhatsAppTemplate};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
     Category, Refusal, SubmitTemplate, TemplateState,
-    refusals::{templates::all_used, to_fix},
+    refusals::{business::no_price_agreement, templates::all_used, to_fix},
 };
 use serde_json::{Value, json};
 
@@ -15,12 +15,13 @@ use super::{
     given::as_given,
     meta_groups, named,
     now::{Now, name_in_use},
+    offer::{OfferSetting, set_offer},
     row, stands,
 };
 use crate::whatsapp::{
     functions::{Answer, By, Came, Step, Work, broke, not_allowed, nothing_stops},
     meta::MetaError,
-    news,
+    news, offers,
 };
 
 /// Meta's subcodes for a template it can't take in: there is no room, or the name is in use.
@@ -50,6 +51,20 @@ pub(in crate::whatsapp) async fn submit_template(
     let template = edit.unwrap_or_else(|| row::template(&before));
     let new = before.meta_id.is_none();
     let mut now = Now::of(work).await?;
+    let account = now.account.as_ref();
+    let usual = account.map(offers::usual).unwrap_or_default();
+    let mine = (!new).then(|| row::template(&before));
+    let setting = OfferSetting::between(mine.as_ref(), &template, usual);
+    let no_agreement = setting.has_price() && !account.is_some_and(offers::takes_prices);
+    let no_agreement = no_agreement.then(no_price_agreement);
+    if has_it && mine.is_some_and(|mine| setting.is_all(&mine, &template)) {
+        let warned = nothing_stops(now.stopped().into_iter().chain(no_agreement).collect())?;
+        if step == Step::Check {
+            return Ok((Came::Would(json!(stands(&before))), warned));
+        }
+        let row = set_offer(work, &before, &setting).await?;
+        return Ok((Came::Done(stands(&row)), warned));
+    }
     let mut checked = now.check(work, &template, false, !new).await?;
     if matches!(work.by, By::Agent { .. }) {
         checked.iter_mut().for_each(as_given);
@@ -57,6 +72,7 @@ pub(in crate::whatsapp) async fn submit_template(
     let mut found = now.stopped();
     found.extend(now.not_editable(&before));
     found.extend(now.no_room().filter(|_| new));
+    found.extend(no_agreement);
     let mistakes = checked.iter().filter(|no| !no.warns).count();
     if mistakes > 0 {
         found.push(to_fix(mistakes, "save_template"));
@@ -69,7 +85,7 @@ pub(in crate::whatsapp) async fn submit_template(
         return Ok((Came::Would(json!(will_be)), warned));
     }
 
-    let asked = Asked::prepare(work, &now, &before, &template).await?;
+    let asked = Asked::prepare(work, &now, &before, &template, &setting).await?;
     // It is written first, so that Postgres says no before Meta hears of it.
     let at = now.at;
     let key = [before.name.as_str(), before.language.as_str()];

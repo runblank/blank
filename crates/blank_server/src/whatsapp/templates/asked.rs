@@ -8,7 +8,7 @@ use blank_whatsapp::{ButtonKind, Refusal, Template, TemplateButton, TemplateIds}
 use reqwest::Method;
 use serde_json::Value;
 
-use super::{library, now::Now, written::workspace};
+use super::{library, now::Now, offer::OfferSetting, written::workspace};
 use crate::whatsapp::{
     files::wont_work,
     functions::{Work, broke},
@@ -29,6 +29,7 @@ impl Asked {
         now: &Now,
         row: &WhatsAppTemplate,
         template: &Template,
+        setting: &OfferSetting,
     ) -> Result<Asked, Vec<Refusal>> {
         let no = |no: MetaError| vec![no.refusal()];
         let account = now.account.as_ref().ok_or(MetaError::NoKey).map_err(no)?;
@@ -79,10 +80,14 @@ impl Asked {
             }
         };
         let kind = template.kind.name();
+        let mut with = with.ok_or_else(|| vec![wont_work("kind", kind)])?;
+        if let Value::Object(with) = &mut with {
+            setting.put(with);
+        }
         Ok(Asked {
             account: account.id.clone(),
             path,
-            with: with.ok_or_else(|| vec![wont_work("kind", kind)])?,
+            with,
         })
     }
 

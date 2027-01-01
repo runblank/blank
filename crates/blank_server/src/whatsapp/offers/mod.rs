@@ -1,6 +1,7 @@
 //! Offers: how the business stands with Meta's service for them, and what is set there.
 
 use blank_db::WhatsAppAccount;
+use blank_protocol::whatsapp::Agreement;
 use blank_whatsapp::OfferChanges;
 use serde::de::DeserializeOwned;
 
@@ -28,4 +29,9 @@ pub(super) fn usual(account: &WhatsAppAccount) -> OfferChanges {
 /// is as the account is set at Meta.
 pub(super) fn chosen_to_share(account: &WhatsAppAccount) -> Option<bool> {
     kept(account, SHARES_TAPS)
+}
+
+/// Whether the business signed what Meta wants before a highest price can be set.
+pub(super) fn takes_prices(account: &WhatsAppAccount) -> bool {
+    matches!(kept(account, AGREEMENT), Some(Agreement::Signed { .. }))
 }
