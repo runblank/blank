@@ -74,12 +74,16 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
             pieces.push(document(file, around, cx));
             pieces.extend(written(text, cx));
         }
-        Content::Sticker { file } => pieces.extend((around.picture)(file).map(|source| {
-            gpui::img(source)
+        Content::Sticker { file } => pieces.push(
+            div()
                 .size(px(112.0))
-                .object_fit(gpui::ObjectFit::Contain)
-                .into_any_element()
-        })),
+                .children((around.picture)(file).map(|source| {
+                    gpui::img(source)
+                        .size_full()
+                        .object_fit(gpui::ObjectFit::Contain)
+                }))
+                .into_any_element(),
+        ),
         Content::Voice { file, seconds } => {
             let (file, pressed) = (file.clone(), around.pressed.clone());
             let play = Voice::new(u64::from(*seconds), move |_, window, cx| {
