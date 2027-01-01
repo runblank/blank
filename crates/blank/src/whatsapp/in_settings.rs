@@ -45,8 +45,9 @@ impl Render for SettingsPane {
             .flex()
             .items_center()
             .gap(px(if over { 8.0 } else { 10.0 }))
-            .mb(px(14.0))
+            .mb(px(12.0))
             .text_plan()
+            .line_height(px(24.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(cx.theme().colors.ink)
             .when_some(back, |this, back| {

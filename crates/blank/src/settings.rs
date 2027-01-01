@@ -3129,7 +3129,8 @@ impl Render for SettingsView {
             .overflow_y_scroll()
             .track_scroll(&self.part_scroll)
             .px(px(40.0))
-            .py(px(26.0))
+            .pt(px(if own_heading { 24.0 } else { 26.0 }))
+            .pb(px(26.0))
             .child(column);
 
         div()
