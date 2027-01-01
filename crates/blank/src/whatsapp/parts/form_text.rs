@@ -95,6 +95,12 @@ impl FormText {
         self
     }
 
+    /// Is as high as the other fields of its page.
+    pub fn high(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
     /// Shows the counter only while somebody types in the field.
     pub fn with_quiet_count(mut self) -> Self {
         self.quiet_count = true;

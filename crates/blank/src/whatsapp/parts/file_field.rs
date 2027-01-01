@@ -18,6 +18,7 @@ pub struct FileField {
     name: Option<SharedString>,
     empty: SharedString,
     bad: bool,
+    height: f32,
     choose: Choose,
 }
 
@@ -32,6 +33,7 @@ impl FileField {
             name: None,
             empty: "No file chosen".into(),
             bad: false,
+            height: 30.0,
             choose: Box::new(choose),
         }
     }
@@ -45,6 +47,12 @@ impl FileField {
     /// What it says while it holds no file.
     pub fn empty(mut self, words: impl Into<SharedString>) -> Self {
         self.empty = words.into();
+        self
+    }
+
+    /// Is as high as the other fields of its page.
+    pub fn high(mut self, height: f32) -> Self {
+        self.height = height;
         self
     }
 
@@ -64,7 +72,7 @@ impl RenderOnce for FileField {
         let name = self.name.unwrap_or(self.empty);
         let wait = cx.theme().colors.wait;
         form_frame(look, false, cx)
-            .h(px(30.0))
+            .h(px(self.height))
             .px(px(9.0))
             .gap(px(10.0))
             .child(div().flex_1().min_w_0().truncate().child(name))
