@@ -6,7 +6,7 @@ use blank_whatsapp::{FUNCTIONS, Listed};
 use serde_json::{Map, Value, json};
 
 use super::{
-    one_chat::reaches_one,
+    one_chat::is_open,
     words::{self, PARTS, Part},
 };
 use crate::whatsapp::functions::RUNS;
@@ -117,8 +117,8 @@ pub(super) fn start() -> String {
     format!("{text}{missing}{note}")
 }
 
-/// One part, for the person the database is opened as, with only the functions that reach one
-/// customer when the AI reads `one_chat`. The error says what to open instead.
+/// One part, for the person the database is opened as, with only the functions that are
+/// open to it when the AI reads `one_chat`. The error says what to open instead.
 pub(super) async fn part(
     db: &Database,
     name: &str,
@@ -133,7 +133,7 @@ pub(super) async fn part(
         let why = format!("There is no part named {name}.");
         return Err((why, format!("one of: {}", named.join(", "))));
     };
-    let open = running(part).filter(|function| !one_chat || reaches_one(function));
+    let open = running(part).filter(|function| !one_chat || is_open(function));
     let functions: Vec<String> = open.map(words::describe).collect();
     if functions.is_empty() && one_chat {
         let why = format!("Nothing in {name} is open while you read a chat.");

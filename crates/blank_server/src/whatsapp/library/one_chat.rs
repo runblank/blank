@@ -1,13 +1,15 @@
 //! What an AI may do while it reads what a customer wrote. Nobody asked it for anything and
-//! nobody looks on, so it has only the functions that reach this one customer.
+//! nobody looks on, so it has only the functions that reach this one customer, and the one that
+//! hands the customer to a person.
 
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicI64, Ordering},
 };
 
-use blank_db::{Database, WhatsAppBy, WhatsAppMessage, WhatsAppPayment};
-use blank_whatsapp::{Listed, Reach};
+use blank_db::{Database, WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppPayment};
+use blank_whatsapp::{AskPerson, Function, Listed, PersonStep, Reach};
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::call::no;
@@ -56,9 +58,12 @@ impl OneChat {
         with: &Value,
     ) -> Result<(), Value> {
         let name = function.name;
-        if !reaches_one(function) {
+        if !is_open(function) {
             let why = format!("{name} isn't open while you read a chat.");
             return Err(no(&why, INSTEAD));
+        }
+        if name == AskPerson::NAME {
+            return self.may_ask(db, with).await;
         }
         // Another number, or a link that ends the one others have, is more than an answer.
         let more = ["from", "new_link"];
@@ -93,11 +98,33 @@ impl OneChat {
             }
         }
     }
+
+    /// Lets a person be asked for what this customer needs, and for nothing else.
+    async fn may_ask(&self, db: &Database, with: &Value) -> Result<(), Value> {
+        let found = db.whatsapp_row::<WhatsAppChat>(WhatsAppBy::Person, &[&self.chat]);
+        let Some(chat) = found.await.ok().flatten() else {
+            return Err(no("The chat isn't there any more.", "nothing"));
+        };
+        let called = [Some(chat.person), chat.phone, chat.username];
+        let called = called.into_iter().flatten().filter(|name| !name.is_empty());
+        let called: Vec<String> = called.collect();
+        let for_them = matches!(
+            PersonStep::deserialize(&with["step"]),
+            Ok(PersonStep::AnswerCustomer | PersonStep::CallSomebody)
+        );
+        if for_them && called.iter().any(|name| with["about"] == *name) {
+            return Ok(());
+        }
+        let who = called.first().map(String::as_str).unwrap_or_default();
+        let why = "While you read a chat, a person can only be asked about this customer.";
+        let instead = format!("the step answer a customer or call somebody, about {who}");
+        Err(no(why, &instead))
+    }
 }
 
-/// Whether a function reaches one person, and nothing else.
-pub(super) fn reaches_one(function: &Listed) -> bool {
-    function.reach == Reach::Person
+/// Whether the AI has this function while it reads a chat.
+pub(super) fn is_open(function: &Listed) -> bool {
+    function.reach == Reach::Person || function.name == AskPerson::NAME
 }
 
 fn given(value: &Value) -> bool {
