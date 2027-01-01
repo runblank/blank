@@ -2,32 +2,62 @@
 
 use std::collections::BTreeMap;
 
+use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize, icons};
 use blank_whatsapp::{
     Refusal, ValueFrom,
-    rules::values::{Slot, slots},
+    rules::values::{Slot, Takes, slots},
 };
 use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, prelude::*, px};
 
 use super::{
     CampaignForm,
+    moment::{MomentFields, MomentPart, in_words},
     value_field::{ValueChanged, ValueField},
+    values::{day_and_time, moment},
 };
-use crate::whatsapp::parts::FormCell;
+use crate::{
+    cloud_time::full_date_text,
+    whatsapp::parts::{FormCell, When},
+};
+
+/// The times of day that something can end or begin at.
+const TIMES: [&str; 9] = [
+    "09:00", "10:00", "11:00", "12:00", "14:00", "16:00", "18:00", "21:00", "23:59",
+];
+
+/// The fields of one variable.
+enum Fields {
+    Value(Entity<ValueField>),
+    Moment(MomentFields),
+    /// A time on the day of another value.
+    Time(Entity<PickList>),
+}
 
 /// The fields of the variables, by their keys.
 #[derive(Default)]
 pub struct VariableFields {
-    fields: BTreeMap<String, (Slot, Entity<ValueField>, Subscription)>,
+    fields: BTreeMap<String, (Slot, Fields, Option<Subscription>)>,
 }
 
 impl VariableFields {
-    /// Whether a menu of one of them is open. It is closed.
+    /// Whether a menu or a calendar of one of them is open. It is closed.
     pub fn dismiss(&self, cx: &mut Context<CampaignForm>) -> bool {
-        for (_, field, _) in self.fields.values() {
-            let menu = field.read(cx).menu().clone();
-            if menu.read(cx).is_open() {
-                menu.update(cx, |menu, cx| menu.close(cx));
-                return true;
+        for (_, fields, _) in self.fields.values() {
+            match fields {
+                Fields::Value(field) => {
+                    let menu = field.read(cx).menu().clone();
+                    if menu.read(cx).is_open() {
+                        menu.update(cx, |menu, cx| menu.close(cx));
+                        return true;
+                    }
+                }
+                Fields::Moment(moment) => {
+                    if moment.day.read(cx).is_open() {
+                        moment.day.update(cx, |day, cx| day.close(cx));
+                        return true;
+                    }
+                }
+                Fields::Time(_) => {}
             }
         }
         false
@@ -51,7 +81,7 @@ impl CampaignForm {
         if slots.is_empty() {
             return None;
         }
-        let cells = slots.into_iter().filter_map(|slot| {
+        let cells = slots.into_iter().flat_map(|slot| {
             let at = Some(slot.key.as_str());
             let wrong = wrong.iter().filter(|refusal| refusal.at.as_deref() == at);
             let wrong: Vec<Refusal> = wrong.cloned().collect();
@@ -66,16 +96,16 @@ impl CampaignForm {
         )
     }
 
-    /// The cell of one variable.
+    /// The cell of one variable, or both of a day with its time.
     fn variable(
         &mut self,
         slot: Slot,
         wrong: &[Refusal],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Vec<AnyElement> {
         let (key, label) = (slot.key.clone(), SharedString::from(slot.label.clone()));
-        let optional = slot.optional;
+        let (takes, optional) = (slot.takes, slot.optional);
         let cell = |label: SharedString| {
             let cell = FormCell::new(label).columns(1).small();
             if optional { cell.optional() } else { cell }
@@ -83,33 +113,141 @@ impl CampaignForm {
         let from = self.written.values.get(&key).cloned();
         let from = from.unwrap_or_else(|| ValueFrom::Text(String::new()));
         if !self.variables.fields.contains_key(&key) {
-            let (field, heard) = make_field(&slot, window, cx);
-            let known = (slot, field, heard);
+            let (fields, heard) = make_fields(&slot, window, cx);
+            let known = (slot, fields, heard);
             self.variables.fields.insert(key.clone(), known);
         }
-        let (_, field, _) = self.variables.fields.get(&key)?;
-        let columns = self.written.audience.iter();
-        let columns = columns.flat_map(|chosen| chosen.columns.for_values());
-        let columns = columns.map(|it| (it.name.clone().into(), it.title.clone()));
-        let columns = columns.collect();
-        field.update(cx, |field, cx| {
-            field.show(&from, columns, !wrong.is_empty(), cx);
-        });
-        let cell = cell(label).mistakes(wrong).child(field.clone());
-        Some(cell.into_any_element())
+        let text = match &from {
+            ValueFrom::Text(text) => text.as_str(),
+            ValueFrom::Column(_) => "",
+        };
+        let Some((_, fields, _)) = self.variables.fields.get(&key) else {
+            return Vec::new();
+        };
+        match fields {
+            Fields::Value(field) => {
+                let columns = self.written.audience.iter();
+                let columns = columns.flat_map(|chosen| chosen.columns.for_values());
+                let columns = columns.map(|it| (it.name.clone().into(), it.title.clone()));
+                let columns = columns.collect();
+                field.update(cx, |field, cx| {
+                    field.show(&from, columns, !wrong.is_empty(), cx);
+                });
+                let cell = cell(label).mistakes(wrong).child(field.clone());
+                vec![cell.into_any_element()]
+            }
+            Fields::Moment(moment) => {
+                let known = day_and_time(text);
+                let day = known.map(|(day, _)| day);
+                let words = day.map_or_else(|| "Choose a date".to_string(), full_date_text);
+                let id = SharedString::from(format!("day-{key}"));
+                let bad = !wrong.is_empty();
+                let day = moment.day(id, (words, icons::CHEVRON_DOWN), bad, day, cx);
+                let time = known.map_or(LAST, |(_, time)| time);
+                let time = moment.time(time, cx);
+                let name = match takes {
+                    Takes::Moment(name) => name,
+                    _ => "",
+                };
+                vec![
+                    cell(label).mistakes(wrong).child(day).into_any_element(),
+                    cell(name.into()).child(time).into_any_element(),
+                ]
+            }
+            Fields::Time(list) => {
+                let time = day_and_time(text).map(|(_, time)| SharedString::from(time.to_string()));
+                list.update(cx, |list, cx| {
+                    if list.chosen() != time.as_deref() {
+                        list.set_chosen(time, cx);
+                    }
+                });
+                let cell = cell(label).mistakes(wrong).child(list.clone());
+                vec![cell.into_any_element()]
+            }
+        }
+    }
+
+    /// The day that the value `key` has, or today.
+    fn day_of(&self, key: &str) -> crate::cloud_time::LocalDay {
+        let day = match self.written.values.get(key) {
+            Some(ValueFrom::Text(text)) => day_and_time(text).map(|(day, _)| day),
+            _ => None,
+        };
+        day.unwrap_or_else(|| When::now().day())
+    }
+
+    /// Takes a day or a time for the value `key`.
+    fn choose_moment(&mut self, key: &str, part: MomentPart, cx: &mut Context<Self>) {
+        let time = match self.written.values.get(key) {
+            Some(ValueFrom::Text(text)) => day_and_time(text).map(|(_, time)| time.to_string()),
+            _ => None,
+        };
+        let time = time.unwrap_or_else(|| LAST.to_string());
+        let (day, time) = match part {
+            MomentPart::Day(day) => (day, time),
+            MomentPart::Time(time) => (self.day_of(key), time),
+        };
+        self.set_value(key, ValueFrom::Text(moment(day, &time)), cx);
+        // What ends on the same day goes along with it.
+        let same_day = self.variables.fields.iter();
+        let same_day = same_day.filter(|(_, (_, fields, _))| matches!(fields, Fields::Time(_)));
+        let same_day: Vec<String> = same_day.map(|(key, _)| key.clone()).collect();
+        for other in same_day {
+            let text = match self.written.values.get(&other) {
+                Some(ValueFrom::Text(text)) => text.clone(),
+                _ => continue,
+            };
+            if let Some((_, time)) = day_and_time(&text) {
+                self.set_value(&other, ValueFrom::Text(moment(day, time)), cx);
+            }
+        }
     }
 }
 
-fn make_field(
+/// The time that stands beside a day until somebody chooses another.
+const LAST: &str = "23:59";
+/// The value with the day that a [`Takes::SameDay`] goes along with.
+const STARTS: &str = "starts";
+
+fn make_fields(
     slot: &Slot,
     window: &mut Window,
     cx: &mut Context<CampaignForm>,
-) -> (Entity<ValueField>, Subscription) {
+) -> (Fields, Option<Subscription>) {
     let key = slot.key.clone();
-    let (most, sample) = (slot.most, slot.sample.clone());
-    let field = cx.new(|cx| ValueField::new(most, sample, window, cx));
-    let heard = cx.subscribe(&field, move |this, _, ValueChanged(from), cx| {
-        this.set_value(&key, from.clone(), cx);
-    });
-    (field, heard)
+    match slot.takes {
+        Takes::Moment(_) => {
+            let then = move |this: &mut CampaignForm, part, cx: &mut Context<CampaignForm>| {
+                this.choose_moment(&key, part, cx);
+            };
+            (
+                Fields::Moment(MomentFields::new(&TIMES, then, window, cx)),
+                None,
+            )
+        }
+        Takes::SameDay => {
+            let choices = TIMES.map(|time| PickChoice::new(time, in_words(time)));
+            let list = cx.new(|cx| {
+                PickList::new(window, cx)
+                    .with_choices(choices.to_vec())
+                    .with_size(PickListSize::Tall)
+            });
+            let heard = cx.subscribe(&list, move |this, _, event, cx| {
+                if let PickListEvent::Picked(time) = event {
+                    let day = this.day_of(STARTS);
+                    let time = time.as_ref().map(|time| moment(day, time));
+                    this.set_value(&key, ValueFrom::Text(time.unwrap_or_default()), cx);
+                }
+            });
+            (Fields::Time(list), Some(heard))
+        }
+        _ => {
+            let (most, sample) = (slot.most, slot.sample.clone());
+            let field = cx.new(|cx| ValueField::new(most, sample, window, cx));
+            let heard = cx.subscribe(&field, move |this, _, ValueChanged(from), cx| {
+                this.set_value(&key, from.clone(), cx);
+            });
+            (Fields::Value(field), Some(heard))
+        }
+    }
 }
