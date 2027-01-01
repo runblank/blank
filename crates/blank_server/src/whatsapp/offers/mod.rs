@@ -6,9 +6,11 @@ use blank_whatsapp::OfferChanges;
 use serde::de::DeserializeOwned;
 
 mod prices;
+mod set;
 mod settings;
 
 pub(super) use prices::prices;
+pub(super) use set::set_offers;
 pub(super) use settings::look;
 
 /// The names under which an account keeps what is set for offers.
@@ -27,8 +29,12 @@ pub(super) fn usual(account: &WhatsAppAccount) -> OfferChanges {
     kept(account, CHANGES).unwrap_or_default()
 }
 
-/// Whether Meta is told who read and tapped, when somebody chose that in Blank. Otherwise it
-/// is as the account is set at Meta.
+/// Whether Meta is told who read and tapped. It is, as long as nobody says no.
+fn shares_taps(account: &WhatsAppAccount) -> bool {
+    chosen_to_share(account).unwrap_or(true)
+}
+
+/// The same as somebody chose it in Blank. Otherwise it is as the account is set at Meta.
 pub(super) fn chosen_to_share(account: &WhatsAppAccount) -> Option<bool> {
     kept(account, SHARES_TAPS)
 }

@@ -143,3 +143,11 @@ fn read(said: &Value) -> Vec<Estimate> {
     read.dedup_by_key(|one| one.price);
     read
 }
+
+/// How many of a thousand get an offer at this price: as Meta expects at the nearest price that
+/// isn't higher.
+pub(super) fn expected(estimates: &[Estimate], price: i64) -> Option<(u64, u64)> {
+    let below = estimates.iter().rfind(|one| one.price <= price);
+    let (from, to) = below.or(estimates.first())?.delivered;
+    Some((from.into(), to.into()))
+}
