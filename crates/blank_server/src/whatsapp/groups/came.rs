@@ -28,6 +28,15 @@ pub(in crate::whatsapp) async fn came(
         at: came.at,
         what: said(db, came.said).await?,
     };
+    take_in(shared, db, report).await
+}
+
+/// Takes in what Meta reports about a group. Gives false when Blank doesn't know it.
+pub(super) async fn take_in(
+    shared: &Arc<Shared>,
+    db: &Database,
+    report: WhatsAppGroupReport,
+) -> anyhow::Result<bool> {
     let made = matches!(report.what, Said::Made(_));
     let Some(now) = db.whatsapp_group_told(report).await? else {
         return Ok(false);

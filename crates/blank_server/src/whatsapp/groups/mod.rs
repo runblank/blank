@@ -23,12 +23,14 @@ use crate::shared::Shared;
 
 mod came;
 mod delete;
+mod look;
 mod members;
 mod save;
 
 pub(super) use came::came;
 use came::words;
 pub(super) use delete::delete_group;
+pub(super) use look::look;
 pub(super) use members::change_members;
 pub(super) use save::save_group;
 

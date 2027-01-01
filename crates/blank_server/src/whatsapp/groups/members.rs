@@ -25,8 +25,8 @@ use crate::{
 };
 
 /// How somebody stands who is in a group, and who wants to be.
-const IN: &str = "in";
-const ASKED: &str = "asked to join";
+pub(super) const IN: &str = "in";
+pub(super) const ASKED: &str = "asked to join";
 
 /// Meta's own words for somebody who isn't there.
 const NOT_IN: &str = "Participant is not a part of the group.";
