@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::{
     audience::Asked,
-    chosen_by_meta,
+    chosen_by_meta::{self, is_at_meta},
     save::{keep_reach, not_begun, to_drafts},
     start::{named, never_began},
 };
@@ -37,7 +37,7 @@ pub(in crate::whatsapp) async fn change_campaign(
         },
         CampaignAction::MoveToDrafts => return Err(vec![going_out()]),
         CampaignAction::Pause | CampaignAction::Resume if row.meta_chooses.is_some() => {
-            return chosen_by_meta::change(&row, with.action);
+            return chosen_by_meta::change(work, row, with.action, step).await;
         }
         CampaignAction::Pause | CampaignAction::Resume => return Err(vec![only_by_meta(&row)]),
     };
@@ -58,8 +58,8 @@ pub(in crate::whatsapp) async fn end_campaign(
     step: Step,
 ) -> Answer<EndCampaign> {
     let row = named(work, &with.campaign).await?;
-    if row.meta_chooses.is_some() && !not_begun(&row) {
-        return chosen_by_meta::end(&row);
+    if is_at_meta(&row) {
+        return chosen_by_meta::end(work, row, step).await;
     }
     if !not_begun(&row) && row.state != "stopped" {
         return Err(vec![going_out()]);

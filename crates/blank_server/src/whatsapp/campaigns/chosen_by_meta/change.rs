@@ -1,0 +1,154 @@
+//! What a person does with a campaign that Meta has: another start, a pause, going on, its end,
+//! and taking it back.
+
+use blank_db::{WhatsAppBy, WhatsAppCampaign};
+use blank_protocol::whatsapp::Part;
+use blank_whatsapp::{
+    CampaignAction, ChangeCampaign, Chooses, EndCampaign, EndedCampaign, Refusal,
+    Stands as StandsNow, Turns, refusals::campaigns::nobody_waits,
+};
+use reqwest::Method;
+use serde_json::{Value, json};
+
+use super::{AtMeta, asked_of, lists, write};
+use crate::{
+    shared::unix_secs,
+    whatsapp::{
+        files::wont_work,
+        functions::{Answer, Came, Step, Work, broke, not_allowed},
+        meta::{Meta, MetaError},
+        news,
+    },
+};
+
+/// Whether Meta has it, or looks at it right now.
+pub(super) fn at_meta(row: &WhatsAppCampaign) -> bool {
+    row.meta_id.is_some() || row.state == "in review"
+}
+
+/// Whether Meta has it and it isn't over, so that it can be changed there.
+pub(in crate::whatsapp::campaigns) fn is_at_meta(row: &WhatsAppCampaign) -> bool {
+    row.meta_chooses.is_some()
+        && at_meta(row)
+        && !matches!(row.state.as_str(), "draft" | "finished")
+}
+
+/// People get it already, so that only its budget, its end and its people can change.
+fn runs(row: &WhatsAppCampaign) -> Refusal {
+    wont_work("campaign", &row.name)
+}
+
+/// Changes the row as the person, then tells Meta, and puts the row back when Meta says no.
+pub(super) async fn change_both(
+    work: &Work,
+    before: &WhatsAppCampaign,
+    change: impl FnOnce(&mut WhatsAppCampaign) + Send + 'static,
+    spec: Value,
+) -> Result<WhatsAppCampaign, Vec<Refusal>> {
+    let changed = work
+        .db
+        .change_whatsapp_row(WhatsAppBy::Person, &[&before.name], change);
+    let changed = changed.await.map_err(broke)?.ok_or_else(not_allowed)?;
+    let told = match spec.as_object().is_some_and(|spec| spec.is_empty()) {
+        true => Ok(()),
+        false => tell(work, before, spec).await,
+    };
+    if let Err(no) = told {
+        let (by, before) = (WhatsAppBy::Blank, before.clone());
+        let name = changed.name.clone();
+        let back = move |row: &mut WhatsAppCampaign| *row = before;
+        let back = work.db.change_whatsapp_row(by, &[&name], back);
+        back.await.map_err(broke)?;
+        news::changed(&work.shared, &[Part::Campaigns], None);
+        return Err(vec![no.refusal()]);
+    }
+    work.shared.whatsapp.at_meta.wake(&changed.name);
+    news::changed(&work.shared, &[Part::Campaigns, Part::Standing], None);
+    Ok(changed)
+}
+
+async fn tell(work: &Work, row: &WhatsAppCampaign, spec: Value) -> Result<(), MetaError> {
+    let account = work.db.whatsapp_account(WhatsAppBy::Blank).await;
+    let account = account.map_err(|_| MetaError::NotReached)?;
+    let meta = Meta::of(&work.shared, &account.ok_or(MetaError::NoKey)?.id)?;
+    // Its answer hasn't come yet.
+    let id = row.meta_id.as_ref().ok_or(MetaError::NoAnswer)?;
+    let with = json!({ Chooses::AT_META: spec });
+    meta.ask(Method::POST, id, &with).await.map(drop)
+}
+
+/// Pauses it, or lets it go on.
+pub(in crate::whatsapp::campaigns) async fn change(
+    work: &Work,
+    row: WhatsAppCampaign,
+    action: CampaignAction,
+    step: Step,
+) -> Answer<ChangeCampaign> {
+    if matches!(row.state.as_str(), "draft" | "rejected" | "finished") || !at_meta(&row) {
+        return Err(vec![nobody_waits()]);
+    }
+    let pause = action == CampaignAction::Pause;
+    let state = match row.state.as_str() {
+        // Meta looks at it first all the same.
+        "in review" => "in review",
+        _ if pause => "paused",
+        "paused" if row.started_at.is_none() => "scheduled",
+        "paused" => "sending",
+        same => same,
+    };
+    let gives = StandsNow {
+        name: row.name.clone(),
+        state: state.to_string(),
+    };
+    if step == Step::Check {
+        return Ok((Came::Would(json!(gives)), Vec::new()));
+    }
+    let (turns, state) = (
+        if pause { Turns::Off } else { Turns::On },
+        state.to_string(),
+    );
+    let change = move |row: &mut WhatsAppCampaign| {
+        if row.state != state {
+            (row.state, row.state_at, row.why) = (state, 0, None);
+        }
+    };
+    change_both(work, &row, change, turns.for_meta()).await?;
+    Ok((Came::Done(gives), Vec::new()))
+}
+
+/// Ends it for good. Nobody else gets it.
+pub(in crate::whatsapp::campaigns) async fn end(
+    work: &Work,
+    row: WhatsAppCampaign,
+    step: Step,
+) -> Answer<EndCampaign> {
+    if row.state == "finished" {
+        return Err(vec![nobody_waits()]);
+    }
+    let gives = EndedCampaign {
+        sent: u64::try_from(row.sent).unwrap_or_default(),
+    };
+    if step == Step::Check {
+        return Ok((Came::Would(json!(gives)), Vec::new()));
+    }
+    let now = unix_secs() as i64;
+    let change = move |row: &mut WhatsAppCampaign| {
+        row.state = "finished".to_string();
+        (row.state_at, row.ended_at, row.why) = (0, Some(now), None);
+        if let Some(asked) = asked_of(row) {
+            let at_meta = AtMeta {
+                list: None,
+                ..AtMeta::of(row)
+            };
+            write(row, &asked, &at_meta);
+        }
+    };
+    change_both(work, &row, change, Turns::ToItsEnd.for_meta()).await?;
+    if let Some(list) = AtMeta::of(&row).list
+        && let Ok(Some(account)) = work.db.whatsapp_account(WhatsAppBy::Blank).await
+        && let Ok(meta) = Meta::of(&work.shared, &account.id)
+    {
+        lists::forget(&meta, &list).await;
+    }
+    Ok((Came::Done(gives), Vec::new()))
+}

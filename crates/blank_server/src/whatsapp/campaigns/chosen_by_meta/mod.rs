@@ -7,8 +7,7 @@ use std::collections::BTreeMap;
 use blank_db::{StoredObject, WhatsAppCampaign};
 use blank_protocol::whatsapp::{LooksFor, MetaChooses};
 use blank_whatsapp::{
-    BudgetIs, CampaignAction, ChangeCampaign, EndCampaign, LooksFor as Looks, MetaChooses as Asked,
-    Money, Refusal, StartCampaign, ValueFrom,
+    BudgetIs, LooksFor as Looks, MetaChooses as Asked, Money, Refusal, StartCampaign, ValueFrom,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,12 +16,14 @@ use super::kept::object;
 use crate::whatsapp::{functions::Answer, send::Stands};
 
 mod came;
+mod change;
 mod hand_over;
 mod lists;
 pub(crate) mod look;
 mod shop;
 
 pub(in crate::whatsapp) use came::were_chosen;
+pub(super) use change::{change, end, is_at_meta};
 pub(crate) use hand_over::Handing;
 pub(in crate::whatsapp) use look::heard;
 pub(super) use shop::without_products;
@@ -118,16 +119,6 @@ fn not_yet<T>() -> Result<T, Vec<Refusal>> {
 
 /// Hands it to Meta, which looks at it before it goes out. `at` is missing for now.
 pub(super) fn start(_row: &WhatsAppCampaign, _at: Option<i64>) -> Answer<StartCampaign> {
-    not_yet()
-}
-
-/// Pauses it at Meta, or lets it go on.
-pub(super) fn change(_row: &WhatsAppCampaign, _to: CampaignAction) -> Answer<ChangeCampaign> {
-    not_yet()
-}
-
-/// Ends it at Meta for good.
-pub(super) fn end(_row: &WhatsAppCampaign) -> Answer<EndCampaign> {
     not_yet()
 }
 
