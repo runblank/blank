@@ -12,7 +12,10 @@ use blank_whatsapp::{
 use super::columns::Columns;
 use crate::{
     cloud_time::LocalDay,
-    whatsapp::parts::{When, day_read, day_written, greeted_slots, month::days_after},
+    whatsapp::{
+        parts::{When, day_read, day_written, greeted_slots, month::days_after},
+        payments::CURRENCY,
+    },
 };
 
 /// So many days after today an offer ends until somebody chooses a day, at this time.
@@ -110,7 +113,7 @@ fn sending(at: i64, clock: &Clock) -> Sending<'_> {
     Sending {
         at,
         clock,
-        currency: "",
+        currency: CURRENCY,
     }
 }
 
