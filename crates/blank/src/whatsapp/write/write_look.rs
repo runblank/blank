@@ -309,9 +309,11 @@ impl WriteBox {
                 }
             }));
         let bottom = self.bottom(cx);
-        let bottom = match &recording {
-            Some(_) => bottom,
-            None => bottom.child(self.tools(cx)),
+        let file = self.beside.file.as_ref();
+        let spoken = file.is_some_and(|file| matches!(file.kind, Kind::Voice(_)));
+        let bottom = match spoken || recording.is_some() {
+            true => bottom,
+            false => bottom.child(self.tools(cx)),
         };
         let notice = self.notice(cx);
         let file = self.file(cx);
