@@ -18,7 +18,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Part, WhatsAppNews},
+    whatsapp::{Part, Problem, WhatsAppNews},
 };
 use blank_ui::{Button, TextInput};
 use blank_whatsapp::{Content, Flow, FlowScreen, Refusal, rules::flow as rules};
@@ -37,7 +37,8 @@ use self::{
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{
-        FormText, Menu, Mistakes, Notice, form_page, form_section, phone, phone_side, pictures_of,
+        FormText, Help, Menu, Mistakes, Notice, form_page, form_section, phone, phone_side,
+        pictures_of,
     },
     template_form::{asking::ask, beside::business_name, fields::Field, to_fix::to_fix},
 };
@@ -46,6 +47,8 @@ use crate::whatsapp::{
 const GOES_ON: &str = "Continue";
 const SENDS: &str = "Send";
 
+const NOT_VERIFIED: &str = "You can publish a flow once Meta has verified your business. \
+     Until then, you can make one and save it as a draft.";
 const LOST: &str = "Blank couldn't keep this draft. Trying again.";
 
 /// What a form begins with.
@@ -113,7 +116,7 @@ impl FlowForm {
             screens: vec![new_screen(GOES_ON)],
             ..Flow::default()
         };
-        // The lists and their columns come from there.
+        // The lists, their columns and how WhatsApp stands come from there.
         let heard = store.as_ref().map(|store| {
             cx.observe(store, |this, _, cx| {
                 this.read_columns(cx);
@@ -194,6 +197,13 @@ impl FlowForm {
         cx.notify();
     }
 
+    /// Whether Meta lets this business publish flows.
+    fn is_verified(&self, cx: &App) -> bool {
+        let store = self.frame.store().map(|store| store.read(cx));
+        let standing = store.and_then(|store| store.whatsapp());
+        standing.is_none_or(|standing| !standing.problems.contains(&Problem::NotVerified))
+    }
+
     /// The flow on a phone. A tap there goes to the same screen in the form.
     fn phone(&self, cx: &mut Context<Self>) -> Div {
         let or = |words: &String, other: &str| match words.is_empty() {
@@ -240,11 +250,14 @@ impl FlowForm {
             .child(self.save_in(window, cx))
     }
 
-    /// What stands over the fields: that the draft couldn't be kept, and what stood in the way.
-    fn notices(&self) -> impl Iterator<Item = Div> + use<> {
+    /// What stands over the fields: that it can't be published yet, that the draft couldn't
+    /// be kept, and what stood in the way.
+    fn notices(&self, cx: &App) -> impl Iterator<Item = Div> + use<> {
+        let verify = (!self.is_verified(cx))
+            .then(|| Notice::new(NOT_VERIFIED).button(Help::Verify.button(&self.frame)));
         let lost = self.draft.is_lost().then(|| Notice::new(LOST));
         let refused = self.refused.iter().map(|one| Notice::new(one.why.clone()));
-        let notices: Vec<Notice> = lost.into_iter().chain(refused).collect();
+        let notices: Vec<Notice> = verify.into_iter().chain(lost).chain(refused).collect();
         let over = |notice| div().flex_none().pt(px(16.0)).child(notice);
         notices.into_iter().map(over)
     }
@@ -261,6 +274,7 @@ impl PlaceView for FlowForm {
             .working(busy && !publishing)
             .on_click(cx.listener(|this, _, _, cx| this.finish(false, cx)));
         let publish = Button::new("publish-flow", "Publish")
+            .disabled(!self.is_verified(cx))
             .working(publishing)
             .on_click(cx.listener(|this, _, _, cx| this.publish(cx)));
         let rest = [save.into_any_element(), publish.into_any_element()];
@@ -297,7 +311,7 @@ impl Render for FlowForm {
             .child(
                 form_page()
                     .track_scroll(&self.scroll)
-                    .children(self.notices())
+                    .children(self.notices(cx))
                     .child(about)
                     .child(screens),
             )
