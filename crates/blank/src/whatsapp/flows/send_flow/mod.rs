@@ -19,6 +19,7 @@ pub struct SendFlow {
     rows: Vec<FlowLine>,
     /// How many there are. Missing until they are read.
     total: Option<u64>,
+    chosen: Option<String>,
     /// The page that is being read is shown from its top.
     from_top: bool,
     scroll: ScrollHandle,
@@ -36,12 +37,21 @@ impl SendFlow {
             pages,
             rows: Vec::new(),
             total: None,
+            chosen: None,
             from_top: false,
             scroll: ScrollHandle::new(),
             list_read: None,
         };
         this.read_page(cx);
         this
+    }
+
+    /// Chooses the flow of this name.
+    fn choose(&mut self, name: String, cx: &mut Context<Self>) {
+        if self.chosen.as_ref() != Some(&name) {
+            self.chosen = Some(name);
+            cx.notify();
+        }
     }
 }
 

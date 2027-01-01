@@ -53,6 +53,16 @@ impl SendFlow {
         if std::mem::take(&mut self.from_top) {
             self.scroll.scroll_to_item(0);
         }
+        self.choose_from_page(cx);
         cx.notify();
+    }
+
+    /// Chooses the first row of the page that came, unless a flow is chosen already.
+    fn choose_from_page(&mut self, cx: &mut Context<Self>) {
+        if self.chosen.is_none()
+            && let Some(first) = self.rows.first()
+        {
+            self.choose(first.name.clone(), cx);
+        }
     }
 }
