@@ -3,7 +3,7 @@
 
 use blank_theme::ActiveTheme;
 use blank_ui::{icons, sizes::CORNER_CONTROL};
-use blank_whatsapp::FlowPart;
+use blank_whatsapp::{FlowPart, FlowPartKind};
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, DragMoveEvent, FocusHandle, FontWeight, IntoElement,
     KeyDownEvent, Pixels, Render, Stateful, Window, div, prelude::*, px, svg,
@@ -128,6 +128,10 @@ impl FlowForm {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let colors = cx.theme().colors;
+        let says = match part.kind {
+            FlowPartKind::Image => self.picture_name((self.screen, place)).unwrap_or_default(),
+            _ => part.ask.clone(),
+        };
         let goes_to = part.kind.rule().asks.then(|| self.goes_to(part)).flatten();
         let arrow = match open {
             true => icons::CHEVRON_UP,
@@ -160,7 +164,7 @@ impl FlowForm {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(part.ask.replace('\n', " ")),
+                    .child(says.replace('\n', " ")),
             )
             .children(goes_to.map(|words| {
                 div()
@@ -293,6 +297,7 @@ impl FlowForm {
     fn parts_moved(&mut self, cx: &mut Context<Self>) {
         self.mistakes
             .forget(&format!("screens.{}.parts.", self.screen));
+        self.pictures.forget_wrong();
         self.forget_parts();
         self.changed(cx);
     }

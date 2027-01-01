@@ -22,7 +22,7 @@ mod message;
 pub mod ready;
 mod sample_files;
 mod special;
-mod submit;
+pub mod submit;
 mod to_fix;
 pub mod use_ready;
 mod words;

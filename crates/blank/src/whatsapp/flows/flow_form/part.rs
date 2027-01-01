@@ -49,7 +49,7 @@ impl FlowForm {
             .gap_x(px(16.0))
             .gap_y(px(12.0))
             .children(match part.kind {
-                FlowPartKind::Image => Vec::new(),
+                FlowPartKind::Image => vec![self.picture_cell(spot, cx).into_any_element()],
                 _ if rule.asks => self.question(spot, part, rule, window, cx),
                 _ => vec![
                     self.text(spot, part.kind, rule, window, cx)

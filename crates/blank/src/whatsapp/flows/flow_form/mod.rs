@@ -8,6 +8,7 @@ mod draft;
 mod fields;
 mod part;
 mod parts;
+mod picture;
 mod screens;
 mod words;
 
@@ -21,13 +22,15 @@ use blank_ui::TextInput;
 use blank_whatsapp::{Content, Flow, FlowScreen, Refusal, rules::flow as rules};
 use gpui::{
     App, Bounds, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Render, Subscription,
-    Window, div, prelude::*,
+    Window, div, prelude::*, px,
 };
 
-use self::{columns::Columns, parts::Dragged};
+use self::{columns::Columns, parts::Dragged, picture::FlowPictures};
 use crate::whatsapp::{
     Frame, PlaceView,
-    parts::{FormText, Menu, Mistakes, form_page, form_section, phone, phone_side},
+    parts::{
+        FormText, Menu, Mistakes, Notice, form_page, form_section, phone, phone_side, pictures_of,
+    },
     template_form::{asking::ask, beside::business_name, fields::Field},
 };
 
@@ -61,9 +64,12 @@ pub struct FlowForm {
     /// The phone shows the screen, and not the chat.
     playing: bool,
     columns: Columns,
+    pictures: FlowPictures,
     mistakes: Mistakes,
     /// What only warns. It shows at once.
     warned: Vec<Refusal>,
+    /// What didn't work and belongs to no field.
+    refused: Vec<Refusal>,
     /// The fields drawn so far, by what the rules call them.
     fields: HashMap<String, (Field, Subscription)>,
     menus: HashMap<String, (Entity<Menu>, Subscription)>,
@@ -106,8 +112,10 @@ impl FlowForm {
             part: None,
             playing: true,
             columns: Columns::default(),
+            pictures: FlowPictures::new(store, cx),
             mistakes: Mistakes::default(),
             warned: Vec::new(),
+            refused: Vec::new(),
             fields: HashMap::new(),
             menus: HashMap::new(),
             dragged: None,
@@ -178,6 +186,7 @@ impl FlowForm {
             went.ok();
         };
         let phone = phone("flow-phone", self.business.clone())
+            .pictures(pictures_of(flow, &self.pictures.shown(), cx))
             .flow(flow.clone())
             .screen(self.playing.then_some(self.screen), go)
             .says([message]);
@@ -197,6 +206,14 @@ impl FlowForm {
         form_section(true, cx)
             .child(self.cell("Flow name", "name").child(name))
             .child(self.save_in(window, cx))
+    }
+
+    /// What stands over the fields: what stood in the way.
+    fn notices(&self) -> impl Iterator<Item = Div> + use<> {
+        let refused = self.refused.iter().map(|one| Notice::new(one.why.clone()));
+        let notices: Vec<Notice> = refused.collect();
+        let over = |notice| div().flex_none().pt(px(16.0)).child(notice);
+        notices.into_iter().map(over)
     }
 }
 
@@ -224,7 +241,12 @@ impl Render for FlowForm {
         let screens = self.screens(window, cx);
         let form = div().flex().flex_1().min_h_0();
         self.takes_drags(form, cx)
-            .child(form_page().child(about).child(screens))
+            .child(
+                form_page()
+                    .children(self.notices())
+                    .child(about)
+                    .child(screens),
+            )
             .child(self.phone(cx))
     }
 }
