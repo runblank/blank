@@ -1,6 +1,7 @@
 //! What goes to Meta, beside the examples on Meta's own pages.
 
 use super::*;
+use crate::{Clock, Found, Template, rules::values::Sending};
 
 fn ids(files: &[(&str, &str)]) -> MetaIds {
     let files = files.iter();
@@ -239,4 +240,175 @@ fn an_order_to_pay_goes_as_meta_shows_it() {
     parameters["payment_configuration"] = "payment-config-id".into();
     let wanted = Some(("interactive", example(&parameters)));
     assert_eq!(sent.for_meta(&ids), wanted);
+}
+
+/// What Meta is sent for a template with these values.
+fn template(kept: Value, values: &[(&str, &str)], ids: &MetaIds) -> Value {
+    let template: Template = serde_json::from_value(kept).unwrap();
+    let values = values.iter();
+    let values = values.map(|(key, value)| (key.to_string(), value.to_string()));
+    let clock = Clock::of(Some("Asia/Kolkata"));
+    let product = |code: &str| {
+        let product = json!({ "code": code, "name": code });
+        (code.to_string(), serde_json::from_value(product).unwrap())
+    };
+    let found = Found {
+        sending: Sending {
+            at: 0,
+            clock: &clock,
+            currency: "INR",
+        },
+        products: &["2lc20305pt", "nseiw1x3ch", "n6k6x0y7oe"]
+            .map(product)
+            .into(),
+    };
+    let sent = template.filled(&values.collect(), &found);
+    sent.for_meta(&template, ids, &clock).unwrap()
+}
+
+fn texts(values: &[&str]) -> Value {
+    let values = values.iter();
+    let values = values.map(|value| json!({ "type": "text", "text": value }));
+    values.collect()
+}
+
+#[test]
+fn an_offer_goes_as_meta_shows_it() {
+    let kept = json!({
+        "name": "limited_time_offer_caribbean_pkg_2023",
+        "language": "English (US)",
+        "kind": {
+            "kind": "limited_offer",
+            "offer": "Expiring offer!",
+            "shows_end": true,
+            "code": "CARIBE25",
+            "label": "Book now!",
+            "address": "https://awesomedestinations.com/offers?code=",
+            "dynamic": true
+        },
+        "header": { "kind": "image", "file": file("beach.jpg") },
+        "body": "Good news, {{1}}! Use code {{2}} to get 25% off."
+    });
+    let values = [
+        ("1", "Pablo"),
+        ("2", "CARIBE25"),
+        ("ends", "1970-01-15 05:30"),
+        ("code", "CARIBE25"),
+        ("button.0", "n3mtql"),
+    ];
+    let example = json!({
+        "name": "limited_time_offer_caribbean_pkg_2023",
+        "language": { "code": "en_US" },
+        "components": [
+            {
+                "type": "header",
+                "parameters": [{ "type": "image", "image": { "id": "1602186516975000" } }]
+            },
+            { "type": "body", "parameters": texts(&["Pablo", "CARIBE25"]) },
+            {
+                "type": "button",
+                "sub_type": "copy_code",
+                "index": "0",
+                "parameters": [{ "type": "coupon_code", "coupon_code": "CARIBE25" }]
+            },
+            {
+                "type": "button",
+                "sub_type": "url",
+                "index": "1",
+                "parameters": texts(&["n3mtql"])
+            },
+            {
+                "type": "limited_time_offer",
+                "parameters": [{
+                    "type": "limited_time_offer",
+                    "limited_time_offer": { "expiration_time_ms": 1_209_600_000 }
+                }]
+            }
+        ]
+    });
+    let ids = ids(&[("beach.jpg", "1602186516975000")]);
+    assert_eq!(template(kept, &values, &ids), example);
+}
+
+#[test]
+fn a_login_code_goes_twice() {
+    let kept = json!({
+        "name": "verification_code",
+        "language": "English (US)",
+        "category": "Authentication",
+        "kind": { "kind": "copy_code" },
+        "body": "*{{1}}* is your verification code."
+    });
+    let example = json!({
+        "name": "verification_code",
+        "language": { "code": "en_US" },
+        "components": [
+            { "type": "body", "parameters": texts(&["J$FpnYnP"]) },
+            {
+                "type": "button",
+                "sub_type": "url",
+                "index": "0",
+                "parameters": texts(&["J$FpnYnP"])
+            }
+        ]
+    });
+    let sent = template(kept, &[("1", "J$FpnYnP")], &MetaIds::default());
+    assert_eq!(sent, example);
+}
+
+#[test]
+fn several_products_go_as_meta_shows_them() {
+    let kept = json!({
+        "name": "abandoned_cart",
+        "language": "English (US)",
+        "kind": { "kind": "several_products" },
+        "variables": "name",
+        "header": { "kind": "text", "text": "Forget something, {{name}}?" },
+        "body": "Use {{code}}\nto get 10% off, {{name}}."
+    });
+    let values = [
+        ("header.name", "Pablo"),
+        ("code", "10OFF\nnow"),
+        ("name", "Pablo"),
+        (
+            "products",
+            "Popular Bundles:2lc20305pt,nseiw1x3ch;Premium Packages:n6k6x0y7oe",
+        ),
+    ];
+    let named =
+        |name: &str, text: &str| json!({ "type": "text", "parameter_name": name, "text": text });
+    let code = |code: &str| json!({ "product_retailer_id": code });
+    let example = json!({
+        "name": "abandoned_cart",
+        "language": { "code": "en_US" },
+        "components": [
+            { "type": "header", "parameters": [named("name", "Pablo")] },
+            {
+                "type": "body",
+                "parameters": [named("code", "10OFF now"), named("name", "Pablo")]
+            },
+            {
+                "type": "button",
+                "sub_type": "mpm",
+                "index": "0",
+                "parameters": [{
+                    "type": "action",
+                    "action": {
+                        "thumbnail_product_retailer_id": "2lc20305pt",
+                        "sections": [
+                            {
+                                "title": "Popular Bundles",
+                                "product_items": [code("2lc20305pt"), code("nseiw1x3ch")]
+                            },
+                            {
+                                "title": "Premium Packages",
+                                "product_items": [code("n6k6x0y7oe")]
+                            }
+                        ]
+                    }
+                }]
+            }
+        ]
+    });
+    assert_eq!(template(kept, &values, &MetaIds::default()), example);
 }
