@@ -8,11 +8,12 @@ use crate::{
         Account, AdGreeting, AttemptOf, Audience, AudienceList, AudienceOf, BlockedOf,
         BlockedPerson, BusinessDetails, Call, CallsOf, Campaign, CampaignLine, CampaignPeople,
         CampaignPeopleOf, CampaignsOf, CatalogSetup, Chat, ChatLine, ChatOf, ConnectBegin,
-        ConnectState, ConnectUrl, FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, Group,
-        GroupLine, GroupOf, InChat, Insights, InsightsOf, LinkLine, ListOf, Listed, MessagePage,
-        MessagesOf, NumberFound, Offers, PaymentAccounts, PaymentLine, PersonFound, Prices,
-        PricesOf, ProductLine, ReadyTemplate, SignupLink, Standing, TemplateFound, TemplateGroup,
-        TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, ValuesOf,
+        ConnectState, ConnectUrl, FileOf, FilePart, FilePut, FileTaken, FlowAnswerLine,
+        FlowAnswersOf, FlowFound, FlowLine, Group, GroupLine, GroupOf, InChat, Insights,
+        InsightsOf, LinkLine, ListOf, Listed, MessagePage, MessagesOf, NumberFound, Offers,
+        PaymentAccounts, PaymentLine, PersonFound, Prices, PricesOf, ProductLine, ReadyTemplate,
+        SignupLink, Standing, TemplateFound, TemplateGroup, TemplateOf, TemplatePage,
+        TemplateResults, TemplateResultsOf, ValuesOf,
     },
 };
 
@@ -384,4 +385,22 @@ impl Method for WhatsAppTyping {
     const NAME: &'static str = "whatsapp_typing";
     type Params = InChat;
     type Answer = Nothing;
+}
+
+/// A part of a file of a message.
+pub struct WhatsAppFile;
+
+impl Method for WhatsAppFile {
+    const NAME: &'static str = "whatsapp_file";
+    type Params = FileOf;
+    type Answer = FilePart;
+}
+
+/// Hands over a part of a file that a message or template will take.
+pub struct WhatsAppFilePut;
+
+impl Method for WhatsAppFilePut {
+    const NAME: &'static str = "whatsapp_file_put";
+    type Params = FilePut;
+    type Answer = FileTaken;
 }
