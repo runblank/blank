@@ -1,0 +1,178 @@
+//! Everybody who can get the link of a group.
+
+use blank_core::ListQuery;
+use blank_protocol::{
+    call,
+    whatsapp::{LinkPeopleOf, LinkPerson, ListOf, Listed},
+};
+use blank_theme::ActiveTheme;
+use gpui::{
+    App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement, Render,
+    ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
+};
+
+use crate::whatsapp::{
+    Frame,
+    parts::{FindEvent, FindField, Pages, PagesEvent, When, ask, found, written_phone},
+};
+
+/// The list of people with its pages.
+pub struct LinkPeople {
+    frame: Frame,
+    /// The group's id.
+    group: String,
+    pub find: Entity<FindField>,
+    pages: Entity<Pages>,
+    /// The people of the page shown. Missing until they are read.
+    shown: Option<Listed<LinkPerson>>,
+    scroll: ScrollHandle,
+    reading: Option<Task<()>>,
+    _heard: [Subscription; 2],
+}
+
+impl LinkPeople {
+    pub fn new(group: String, frame: Frame, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let find = cx.new(|cx| FindField::new("Search name or number", window, cx).width(292.0));
+        let pages = cx.new(|_| Pages::narrow());
+        let heard = [
+            cx.subscribe(&find, |this, _, event, cx| {
+                if *event == FindEvent::Changed {
+                    this.pages.update(cx, |pages, cx| pages.restart(cx));
+                    this.turned(cx);
+                }
+            }),
+            cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.turned(cx)),
+        ];
+        let mut this = Self {
+            frame,
+            group,
+            find,
+            pages,
+            shown: None,
+            scroll: ScrollHandle::new(),
+            reading: None,
+            _heard: heard,
+        };
+        this.read(cx);
+        this
+    }
+
+    /// Shows another part of the list from its top.
+    fn turned(&mut self, cx: &mut Context<Self>) {
+        self.scroll.set_offset(gpui::Point::default());
+        self.read(cx);
+    }
+
+    /// Reads the people of the page that shows.
+    pub fn read(&mut self, cx: &mut Context<Self>) {
+        let words = self.find.read(cx).words(cx);
+        let search = (!words.is_empty()).then(|| words.to_string());
+        let pages = self.pages.read(cx);
+        let list = ListOf {
+            from: pages.offset(),
+            count: pages.limit(),
+            find: ListQuery {
+                search,
+                ..ListQuery::default()
+            },
+        };
+        let asked = LinkPeopleOf {
+            group: self.group.clone(),
+            list,
+        };
+        let frame = self.frame.clone();
+        let came = |this: &mut Self, found: Listed<LinkPerson>, cx: &mut Context<Self>| {
+            let total = found.total;
+            let gone = this
+                .pages
+                .update(cx, |pages, cx| pages.set_total(total, cx));
+            this.shown = Some(found);
+            if gone {
+                this.read(cx);
+            }
+            cx.notify();
+        };
+        self.reading = ask::<call::WhatsAppLinkPeople, _>(&frame, asked, cx, came);
+    }
+
+    fn row(person: &LinkPerson, search: &str, cx: &App) -> Div {
+        let colors = cx.theme().colors;
+        let wrote = person.wrote_at.map(|at| {
+            let day = When::at(at).day_line(When::now());
+            format!("Wrote {}", day.to_lowercase())
+        });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.0))
+            .h(px(36.0))
+            .px(px(20.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(found(written_phone(&person.person), search, cx)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(140.0))
+                    .text_color(colors.soft)
+                    .child(found(written_phone(&person.phone), search, cx)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(92.0))
+                    .whitespace_nowrap()
+                    .text_color(colors.soft)
+                    .children(wrote),
+            )
+    }
+}
+
+impl Focusable for LinkPeople {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.find.focus_handle(cx)
+    }
+}
+
+impl Render for LinkPeople {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let search = self.find.read(cx).words(cx).to_string();
+        let people = self.shown.iter().flat_map(|shown| shown.rows.clone());
+        let people: Vec<LinkPerson> = people.collect();
+        let rows = people.iter().map(|person| Self::row(person, &search, cx));
+        let rows: Vec<_> = rows.collect();
+        let none = (self.shown.is_some() && rows.is_empty()).then(|| {
+            div()
+                .p(px(26.0))
+                .text_color(cx.theme().colors.soft)
+                .child("Nothing found.")
+        });
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                div()
+                    .id("link-people")
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .children(none),
+            )
+            .child(self.pages.clone())
+    }
+}

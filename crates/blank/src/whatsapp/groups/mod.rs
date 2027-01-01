@@ -4,6 +4,7 @@ mod group_fields;
 pub mod group_form;
 pub mod info;
 mod info_top;
+mod link_people;
 mod people;
 mod picture;
 pub mod send_link;
