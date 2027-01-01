@@ -1,8 +1,8 @@
 //! Looks after the campaigns that Meta has, as long as the server runs: how each stands and
-//! why. Meta tells only some of that by itself.
+//! why, and who doesn't want it any more. Meta tells only some of that by itself.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -42,6 +42,8 @@ const JUST: i64 = 10 * 60;
 pub(crate) struct Looking {
     woken: Notify,
     last: Mutex<HashMap<String, Instant>>,
+    /// Which list at Meta somebody was taken out of. Asking Meta twice does no harm.
+    taken_out: Mutex<HashSet<(String, String)>>,
 }
 
 impl Looking {
@@ -163,9 +165,38 @@ async fn look_at(
     if changed.is_some_and(|now| now != before) {
         news::changed(shared, &[Part::Campaigns], None);
     }
-    if let Some(list) = list.filter(|_| over) {
-        lists::forget(&meta, &list).await;
+    match list {
+        Some(list) if over => lists::forget(&meta, &list).await,
+        Some(list) => who_stopped(shared, db, &meta, (&row.name, &list)).await?,
+        None => {}
     }
+    Ok(())
+}
+
+/// Takes whoever doesn't want offers any more out of the list of a campaign.
+async fn who_stopped(
+    shared: &Arc<Shared>,
+    db: &Database,
+    meta: &Meta<'_>,
+    (campaign, list): (&str, &str),
+) -> anyhow::Result<()> {
+    let taken_out = || {
+        let all = &shared.whatsapp.at_meta.taken_out;
+        all.lock().unwrap_or_else(PoisonError::into_inner)
+    };
+    let of = |phone: &String| (list.to_string(), phone.clone());
+    let mut gone = db.whatsapp_choices_gone(campaign).await?;
+    {
+        let known = taken_out();
+        gone.retain(|phone| !known.contains(&of(phone)));
+    }
+    if gone.is_empty() {
+        return Ok(());
+    }
+    lists::take_out(meta, list, &gone).await.map_err(why)?;
+    taken_out().extend(gone.iter().map(of));
+    db.whatsapp_leave_out_choices(campaign, gone).await?;
+    news::changed(shared, &[Part::Campaigns], None);
     Ok(())
 }
 
