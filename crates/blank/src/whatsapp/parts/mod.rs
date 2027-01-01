@@ -31,6 +31,7 @@ pub mod pages;
 pub mod phone;
 pub mod phone_number;
 pub mod popup;
+pub mod sample_products;
 pub mod side_panel;
 pub mod state_mark;
 pub mod steps;

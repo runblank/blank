@@ -4,14 +4,16 @@ use std::rc::Rc;
 
 use blank_theme::ActiveTheme;
 use blank_ui::whatsapp::{Phone, Said, Words, first_letters, with_samples};
-use blank_whatsapp::{FileRef, Flow, FlowPartKind, SentSpecial, SentTemplate, Template};
+use blank_whatsapp::{FileRef, Flow, FlowPartKind, Product, SentSpecial, SentTemplate, Template};
 use gpui::{App, Div, ElementId, ImageSource, SharedString, div, prelude::*, px};
 
 use super::{
     amount::money,
+    sample_products::show_products,
     side_panel::SIDE_PANEL_WIDTH,
     when::{When, day_after, day_begins},
 };
+use crate::store::Store;
 
 /// How wide the choice under a phone is.
 const CHOICE_WIDTH: f32 = 268.0;
@@ -126,6 +128,13 @@ pub fn template_phone(
     cx: &App,
 ) -> Phone {
     let mut sent = with_samples(template);
+    if let Some(store) = Store::shared(cx) {
+        show_products(
+            &mut sent,
+            &template.kind,
+            store.read(cx).whatsapp_products(),
+        );
+    }
     if let Some(SentSpecial::Booking(booking)) = &mut sent.special {
         let day = day_begins(When::at(booking.starts).day());
         booking.starts = day + BEGINS * HOUR;
@@ -142,14 +151,39 @@ pub fn sent_phone(
     pictures: Option<&Pictures>,
     cx: &App,
 ) -> Phone {
-    let cards = match &sent.special {
-        Some(SentSpecial::Carousel { cards }) => cards.as_slice(),
-        _ => &[],
-    };
-    let files = cards.iter().filter_map(|card| card.file.as_ref());
-    let files = sent.header.file().into_iter().chain(files);
-    let pictures = found_pictures(files.cloned(), pictures, cx);
+    let files: Vec<FileRef> = files_of(&sent).cloned().collect();
+    let pictures = found_pictures(files.into_iter(), pictures, cx);
     phone(id, business)
         .pictures(among(pictures))
         .says([Said::from(sent)])
+}
+
+fn pictures_in<'a>(
+    products: impl IntoIterator<Item = &'a Product>,
+) -> impl Iterator<Item = &'a FileRef> {
+    products
+        .into_iter()
+        .filter_map(|product| product.picture.as_ref())
+}
+
+/// The files whose pictures a template shows.
+fn files_of(sent: &SentTemplate) -> impl Iterator<Item = &FileRef> {
+    let mut files: Vec<&FileRef> = sent.header.file().into_iter().collect();
+    match &sent.special {
+        Some(SentSpecial::Carousel { cards }) => {
+            files.extend(cards.iter().filter_map(|card| card.file.as_ref()));
+        }
+        Some(SentSpecial::Catalog { product }) => files.extend(pictures_in(product)),
+        Some(SentSpecial::Product { product }) => files.extend(&product.picture),
+        Some(SentSpecial::Products { sections }) => {
+            let products = sections.iter().flat_map(|section| &section.products);
+            files.extend(pictures_in(products));
+        }
+        Some(SentSpecial::ProductCards { products, .. }) => files.extend(pictures_in(products)),
+        Some(SentSpecial::Payment(order)) => {
+            files.extend(order.items.iter().filter_map(|item| item.picture.as_ref()));
+        }
+        _ => {}
+    }
+    files.into_iter()
 }
