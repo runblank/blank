@@ -9,6 +9,8 @@ use gpui::{
     Render, SharedString, Subscription, Task, Window, div, prelude::*, px, svg,
 };
 
+use crate::actions::Dismiss;
+
 /// How long after the last letter the list is read again.
 const PAUSE: Duration = Duration::from_millis(250);
 
@@ -130,11 +132,19 @@ impl FindField {
         cx.notify();
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// Escape clears the field. In an empty one it is for what holds the list.
+    fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input.read(cx).is_empty() {
+            cx.propagate();
+        } else {
+            self.clear(window, cx);
+        }
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "up" => cx.emit(FindEvent::Key(FindKey::Up)),
             "down" => cx.emit(FindEvent::Key(FindKey::Down)),
-            "escape" if !self.input.read(cx).is_empty() => self.clear(window, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -163,6 +173,7 @@ impl Render for FindField {
                     BoxShadow::new(px(0.0), px(0.0), colors.halo).spread_radius(px(3.0)),
                 ])
             })
+            .on_action(cx.listener(Self::dismiss))
             .on_key_down(cx.listener(Self::key_down))
             .when(!empty, |this| {
                 this.child(
