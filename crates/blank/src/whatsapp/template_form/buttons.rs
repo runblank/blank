@@ -51,7 +51,8 @@ impl TemplateForm {
             }
             rows.push(self.button_row(place, *kind, window, cx).into_any_element());
         }
-        let list = self.cell("Buttons", "buttons", cx).columns(4).optional();
+        let list = self.cell("Buttons", "buttons", cx);
+        let list = list.columns(4).optional_beside();
         let add = self.add_button(window, cx);
         form_section(false, cx).child(
             list.child(div().flex().flex_col().children(rows))

@@ -51,6 +51,7 @@ type TakeFix = Rc<dyn Fn(Fix, &mut Window, &mut App)>;
 pub struct FormCell {
     label: SharedString,
     optional: bool,
+    beside: bool,
     small: bool,
     soft: bool,
     close: bool,
@@ -67,6 +68,7 @@ impl FormCell {
         Self {
             label: label.into(),
             optional: false,
+            beside: false,
             small: false,
             soft: false,
             close: false,
@@ -82,6 +84,12 @@ impl FormCell {
     pub fn optional(mut self) -> Self {
         self.optional = true;
         self
+    }
+
+    /// Says "Optional" a little closer to the label, in the form of a template.
+    pub fn optional_beside(mut self) -> Self {
+        self.beside = true;
+        self.optional()
     }
 
     /// Makes the label a small quiet one, for the fields that belong to one thing.
@@ -129,8 +137,9 @@ impl FormCell {
 
     fn label(&self, cx: &App) -> Div {
         let colors = cx.theme().colors;
-        // A space stands before "Optional" too.
+        // A space stands before "Optional" too, unless it is right beside the label.
         let gap = match (self.small, self.close) {
+            _ if self.beside => 6.0,
             (true, _) => 8.5,
             (false, true) => 7.5,
             (false, false) => 9.5,

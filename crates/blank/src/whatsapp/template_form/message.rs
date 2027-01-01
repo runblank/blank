@@ -65,7 +65,7 @@ impl TemplateForm {
         let samples = self.samples_field(window, cx);
         let footer = keeps.footer.then(|| self.footer_field(window, cx));
         form_section(false, cx)
-            .children(header.map(|field| FormCell::new("Header").optional().child(field)))
+            .children(header.map(|field| FormCell::new("Header").optional_beside().child(field)))
             .child(FormCell::new("Type of variable").child(variables))
             .children(top)
             .child(
@@ -250,7 +250,7 @@ impl TemplateForm {
         field.update(cx, |field, cx| field.set_disabled(locked, cx));
         self.cell("Footer", "footer", cx)
             .columns(4)
-            .optional()
+            .optional_beside()
             .child(field)
     }
 }
