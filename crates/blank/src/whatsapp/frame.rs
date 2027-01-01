@@ -105,6 +105,11 @@ impl Frame {
         Self { view, store }
     }
 
+    /// The frame of WhatsApp for something outside of its view, such as a ringing call.
+    pub fn of(view: &Entity<WhatsAppView>, cx: &App) -> Self {
+        Self::new(view.downgrade(), view.read(cx).store().cloned())
+    }
+
     /// The workspace's store, when the window has one.
     pub fn store(&self) -> Option<&Entity<Store>> {
         self.store.as_ref()

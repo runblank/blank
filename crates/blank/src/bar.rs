@@ -32,6 +32,15 @@ const PLACEHOLDER: &str = "Ask for anything";
 /// The height of one line inside the bar's field.
 const FIELD_LINE_HEIGHT: f32 = 20.0;
 
+/// What the bar at the bottom of the window stands on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarGround {
+    /// The window, with a line above it.
+    Window,
+    /// The call above it, which has the line.
+    Call,
+}
+
 /// What the bar tells the window.
 #[derive(Clone, PartialEq, Eq)]
 pub enum BarEvent {
@@ -81,6 +90,8 @@ pub struct Bar {
     /// Whether the bar is drawn without its bottom-strip frame, so that its field can sit
     /// inside a screen.
     frameless: bool,
+    /// What the bar stands on.
+    ground: BarGround,
     /// Where the reply is scrolled to while it is shown.
     reply_scroll: ScrollHandle,
     /// Where the plus button was last drawn, in window coordinates.
@@ -159,6 +170,7 @@ impl Bar {
             focus_handle: cx.focus_handle(),
             state: BarState::Ready,
             frameless: false,
+            ground: BarGround::Window,
             reply_scroll: ScrollHandle::new(),
             plus_bounds: Rc::new(RefCell::new(None)),
             status_gen: 0,
@@ -353,6 +365,14 @@ impl Bar {
     /// not on screen.
     pub fn plus_bounds(&self) -> Option<Bounds<Pixels>> {
         *self.plus_bounds.borrow()
+    }
+
+    /// Sets what the bar stands on.
+    pub fn set_ground(&mut self, ground: BarGround, cx: &mut Context<Self>) {
+        if self.ground != ground {
+            self.ground = ground;
+            cx.notify();
+        }
     }
 
     /// Draws the bar without its bottom strip: no background, top line or padding, so the field
@@ -1041,8 +1061,9 @@ impl Render for Bar {
         } else {
             strip
                 .bg(colors.bg)
-                .border_t_1()
-                .border_color(colors.line)
+                .when(self.ground != BarGround::Call, |this| {
+                    this.border_t_1().border_color(colors.line)
+                })
                 .px(px(16.0))
                 .pt(px(8.0))
                 .pb(px(12.0))

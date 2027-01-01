@@ -1,19 +1,31 @@
 //! WhatsApp in the window: as a view of its own, in its part of Settings, and its dialog
 //! over everything.
 
+use std::{cell::Cell, rc::Rc};
+
+use blank_theme::ActiveTheme;
 use blank_ui::motion::{Leave, OPEN, Side};
-use gpui::{AnyElement, App, Context, Entity, Subscription, div, prelude::*};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, Pixels, Subscription, canvas, div, prelude::*, px,
+};
 
 use super::BlankWindow;
+use crate::bar::BarGround;
 use crate::settings::SettingsPart;
 use crate::store::Store;
-use crate::whatsapp::{Place, SettingsPane, ShownIn, WhatsAppEvent, WhatsAppView};
+use crate::whatsapp::{
+    Frame, Place, SettingsPane, ShownIn, WhatsAppEvent, WhatsAppView, call::bar::CallBar,
+};
 
 /// WhatsApp as one window has it. It keeps its tabs and pages while it is closed.
 pub(super) struct WindowWhatsApp {
     pub(super) view: Entity<WhatsAppView>,
     /// Its view, while open or fading away.
     layer: Leave<()>,
+    /// The row of a ringing call, over every screen.
+    call: Entity<CallBar>,
+    /// How high that row was last drawn.
+    call_height: Rc<Cell<Pixels>>,
     /// Whether Settings opened over it and leads back to it.
     under_settings: bool,
     _events: [Subscription; 2],
@@ -28,11 +40,20 @@ impl WindowWhatsApp {
         // The window draws its dialog, so it has to hear when one opens or closes.
         let changes = cx.observe(&view, |_, _, cx| cx.notify());
         Self {
+            call: Self::call_bar(&view, cx),
+            call_height: Rc::default(),
             view,
             layer: Self::layer(),
             under_settings: false,
             _events: [events, changes],
         }
+    }
+
+    fn call_bar(view: &Entity<WhatsAppView>, cx: &mut Context<BlankWindow>) -> Entity<CallBar> {
+        let frame = Frame::of(view, cx);
+        let call = cx.new(|cx| CallBar::new(frame, cx));
+        cx.observe(&call, |_, _, cx| cx.notify()).detach();
+        call
     }
 
     /// Hands WhatsApp the workspace's store and forgets what it showed of another one.
@@ -42,6 +63,7 @@ impl WindowWhatsApp {
         cx: &mut Context<BlankWindow>,
     ) {
         self.view.update(cx, |view, cx| view.set_store(store, cx));
+        self.call = Self::call_bar(&self.view, cx);
     }
 
     fn layer() -> Leave<()> {
@@ -209,5 +231,52 @@ impl BlankWindow {
             || self.whatsapp_in_settings(cx)
             || view.read(cx).dialog().is_some();
         here && !self.upgrade.is_open() && view.update(cx, |view, cx| view.dismiss(cx))
+    }
+
+    /// The row of a call above the bar, with what the bar stands on then.
+    pub(super) fn call_row(&self, bar_showing: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let call = self.whatsapp.call.clone();
+        let shows = call.read(cx).shows();
+        let ground = if shows {
+            BarGround::Call
+        } else {
+            BarGround::Window
+        };
+        let bar = self.bar.clone();
+        cx.defer(move |cx| bar.update(cx, |bar, cx| bar.set_ground(ground, cx)));
+        let colors = cx.theme().colors;
+        let height = self.whatsapp.call_height.clone();
+        if !shows {
+            height.set(px(0.0));
+        }
+        shows.then(|| {
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .px(px(16.0))
+                .pt(px(8.0))
+                .when(!bar_showing, |this| this.pb(px(12.0)))
+                .border_t_1()
+                .border_color(colors.line)
+                .bg(colors.bg)
+                .child(call)
+                .child(
+                    canvas(
+                        move |bounds, _, _| height.set(bounds.size.height),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+        })
+    }
+
+    /// How high the row of a call is, for what floats above it.
+    pub(super) fn call_height(&self) -> Pixels {
+        self.whatsapp.call_height.get()
     }
 }

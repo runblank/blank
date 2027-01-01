@@ -6234,6 +6234,7 @@ impl Render for BlankWindow {
             && (!settings_open || self.whatsapp.is_open() || self.whatsapp_in_settings(cx));
         let whatsapp_open = self.whatsapp.is_open();
         let whatsapp_view = self.whatsapp.draw();
+        let call_row = self.call_row(bar_showing, cx);
 
         if first_run_showing {
             self.screen_skip = true;
@@ -6540,6 +6541,7 @@ impl Render for BlankWindow {
                         )
                     }),
             )
+            .children(call_row)
             .when(bar_showing, |this| {
                 let drawn = self.bar_bounds.clone();
                 this.child(
@@ -6573,7 +6575,7 @@ impl Render for BlankWindow {
                 div()
                     .absolute()
                     .right(px(16.0))
-                    .bottom(above_bar + px(12.0))
+                    .bottom(above_bar + self.call_height() + px(12.0))
                     .child(self.mail_write.clone()),
             );
         }

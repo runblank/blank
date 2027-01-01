@@ -100,6 +100,11 @@ impl WhatsAppView {
         cx.notify();
     }
 
+    /// The workspace's store, when the window has one.
+    pub(super) fn store(&self) -> Option<&Entity<Store>> {
+        self.store.as_ref()
+    }
+
     /// Hears from the store what changed in WhatsApp.
     fn hear(store: &Entity<Store>, cx: &mut Context<Self>) -> [Subscription; 2] {
         [
