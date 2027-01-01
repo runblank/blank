@@ -119,10 +119,26 @@ impl ChatsView {
 
     fn listed(&mut self, _: Entity<ChatList>, event: &ListEvent, cx: &mut Context<Self>) {
         match event {
-            ListEvent::Open(chat) => self.show(Who::Chat(chat.to_string()), cx),
+            ListEvent::Open(chat) => {
+                let chat = chat.to_string();
+                if self.has_side {
+                    self.move_side(chat.clone(), cx);
+                }
+                self.show(Who::Chat(chat), cx);
+            }
             ListEvent::Changed => self.reading.clear(),
             ListEvent::Read(from) => self.read(*from, cx),
             ListEvent::Back | ListEvent::SendAgain => {}
+        }
+    }
+
+    /// Lets the panel at the right follow to another group. Nobody else has one.
+    fn move_side(&self, chat: String, cx: &mut Context<Self>) {
+        let rows = self.parts.as_ref().map(|parts| parts.list.read(cx).rows());
+        let mut rows = rows.into_iter().flatten();
+        match rows.any(|row| row.group && row.id == chat) {
+            true => self.frame.open(Place::GroupInfo { group: chat }, cx),
+            false => self.frame.close_side(cx),
         }
     }
 
@@ -194,6 +210,17 @@ impl ChatsView {
 }
 
 impl ChatsView {
+    /// Tells the list and the chat whether a side panel takes room beside them.
+    fn tell_side(&self, cx: &mut Context<Self>) {
+        let (Some(parts), has_side) = (&self.parts, self.has_side) else {
+            return;
+        };
+        parts
+            .list
+            .update(cx, |list, cx| list.set_narrow(has_side, cx));
+        parts.open.update(cx, |open, _| open.set_side(has_side));
+    }
+
     /// Looks whether there is any group.
     fn look_for_groups(&mut self, cx: &mut Context<Self>) {
         let wanted = Wanted {
@@ -274,10 +301,7 @@ impl PlaceView for ChatsView {
 
     fn beside(&mut self, side: Option<&Place>, cx: &mut Context<Self>) {
         self.has_side = side.is_some();
-        if let Some(parts) = &self.parts {
-            let has_side = self.has_side;
-            parts.open.update(cx, |open, _| open.set_side(has_side));
-        }
+        self.tell_side(cx);
         cx.notify();
     }
 
@@ -315,6 +339,7 @@ impl Render for ChatsView {
             let parts = self.make(window, cx);
             let list = parts.list.clone();
             self.parts = Some(parts);
+            self.tell_side(cx);
             self.show_standing(cx);
             self.look_for_groups(cx);
             if let Some(place) = self.wanted.take() {

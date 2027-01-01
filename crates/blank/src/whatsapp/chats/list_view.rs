@@ -20,8 +20,9 @@ use crate::{
     },
 };
 
-/// How wide the list is.
+/// How wide the list is, and how wide beside a side panel.
 pub const LIST_WIDTH: f32 = 288.0;
+const NARROW_WIDTH: f32 = 262.0;
 /// The keys of the menu that are not a number. A number's key is its name after a `#`.
 const ALL_NUMBERS: &str = "all";
 const GROUPS: &str = "groups";
@@ -88,6 +89,8 @@ pub struct ChatList {
     not_answered: u64,
     numbers: Vec<SharedString>,
     has_groups: bool,
+    /// A side panel takes room, so the list gives up some and its tabs.
+    narrow: bool,
     open: Option<SharedString>,
     /// The open chat still has to be brought into sight.
     out_of_sight: bool,
@@ -126,6 +129,7 @@ impl ChatList {
             not_answered: 0,
             numbers: Vec::new(),
             has_groups: false,
+            narrow: false,
             open: None,
             out_of_sight: false,
             scroll: UniformListScrollHandle::new(),
@@ -188,6 +192,14 @@ impl ChatList {
         self.numbers = numbers;
         self.has_groups = has_groups;
         cx.notify();
+    }
+
+    /// Gives up room for a side panel, or takes it back.
+    pub fn set_narrow(&mut self, narrow: bool, cx: &mut Context<Self>) {
+        if self.narrow != narrow {
+            self.narrow = narrow;
+            cx.notify();
+        }
     }
 
     /// Which campaign did not reach these people, and why.
@@ -499,7 +511,11 @@ impl Render for ChatList {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(LIST_WIDTH))
+            .w(px(if self.narrow {
+                NARROW_WIDTH
+            } else {
+                LIST_WIDTH
+            }))
             .h_full()
             .min_h_0()
             .border_r_1()
@@ -509,14 +525,17 @@ impl Render for ChatList {
                 div()
                     .flex_none()
                     .pt(px(if missed.is_some() { 10.0 } else { 12.0 }))
-                    .pb(px(8.0))
+                    .pb(px(if self.narrow { 10.0 } else { 8.0 }))
                     .pl(px(20.0))
                     .pr(px(12.0))
+                    .when(self.narrow, |this| {
+                        this.border_b_1().border_color(colors.line)
+                    })
                     .child(self.find.clone()),
             )
-            .child(match &missed {
-                Some(missed) => Self::send_again(missed, cx),
-                None => self.tabs(cx),
+            .children(match &missed {
+                Some(missed) => Some(Self::send_again(missed, cx)),
+                None => (!self.narrow).then(|| self.tabs(cx)),
             })
             .map(|this| {
                 if nothing {
