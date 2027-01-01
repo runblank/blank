@@ -13,6 +13,7 @@ pub use sqlx::types::Json as Stored;
 
 use crate::Database;
 
+pub(crate) mod about;
 mod answer_list;
 mod answer_person;
 mod answer_row;
