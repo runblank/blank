@@ -84,7 +84,7 @@ impl Numbers {
 }
 
 /// A row of Settings with a line above it, and `room` above and under what stands in it.
-fn setting_row(room: f32, cx: &App) -> Div {
+pub(in crate::whatsapp) fn setting_row(room: f32, cx: &App) -> Div {
     div()
         .flex()
         .items_center()

@@ -3,6 +3,7 @@
 pub mod ask_to_call;
 pub mod bar;
 mod row;
+pub mod stopped;
 
 use super::parts::written_phone;
 
