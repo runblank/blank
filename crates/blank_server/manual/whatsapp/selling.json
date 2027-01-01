@@ -1,0 +1,104 @@
+{
+  "set_catalog": {
+    "does": "Says which of the owner's lists holds the products and which numbers show them. Blank keeps Meta's catalog the same as that list. To change a product, change its row in the list with propose_rows.",
+    "fields": {
+      "list": "Name of the list with the products.",
+      "columns": "Which column is the name, price, picture, description and stock.",
+      "orders_go_to": "Name of the list for orders.",
+      "show_on": "Numbers that show the catalog and the cart.",
+      "columns.name": "The column with the product's name.",
+      "columns.price": "The column with its price.",
+      "columns.picture": "The column with its picture.",
+      "columns.code": "The column with its code. Leave it out to use the row's own key.",
+      "columns.description": "The column with its description.",
+      "columns.stock": "The column that says how many there are, or whether there are any."
+    },
+    "form": ["cart_on"],
+    "example": {"list": "Products", "columns": {"name": "name", "price": "price", "picture": "photo", "stock": "in_stock"}, "orders_go_to": "Orders", "show_on": ["Sales"]},
+    "gives": "How many products go to Meta and which can't, with the reason.",
+    "later": "approved or rejected, in whatsapp.products"
+  },
+  "ask_for_payment": {
+    "does": "Sends somebody an order they can pay inside WhatsApp. India only, in rupees. Read the names and prices from the records.",
+    "fields": {
+      "to": "Who gets it: the chat's id, a group's id, or a phone number with its country code for somebody who has no chat yet.",
+      "text": "One friendly sentence.",
+      "order": "Order number, up to 35 letters and numbers. Use the one from the records.",
+      "items": "What they pay for.",
+      "items.name": "Up to 60 characters.",
+      "items.quantity": "Quantity.",
+      "items.price": "Price of one, in rupees.",
+      "items.code": "Product code, when it is in the catalog.",
+      "extra": "In rupees.",
+      "extra.tax": "Tax.",
+      "extra.delivery": "Delivery.",
+      "extra.discount": "Discount.",
+      "pay_within": "Like 1 day or 3 hours. 1 day when you leave it out.",
+      "through": "Name of a payment account. Leave it out when there is one.",
+      "deliver_to": "Address, for goods."
+    },
+    "form": ["footer", "button"],
+    "example": {"to": "Dana Wells", "text": "Thank you for your order. You can pay here.", "order": "1081", "items": [{"name": "Open shelf, walnut, 90 cm", "quantity": 1, "price": 3200}]},
+    "gives": "The message's id.",
+    "later": "paid, failed or not paid in time, in whatsapp.payments. Only that row means paid, never a screenshot or a message"
+  },
+  "change_order": {
+    "does": "Tells the customer how far their order is: getting ready, part shipped, shipped, completed or canceled. Completed and canceled are the last step.",
+    "fields": {
+      "order": "Order number.",
+      "state": "The new state.",
+      "text": "One sentence for the customer. Blank has one for each state when you leave it out."
+    },
+    "form": ["reason", "footer"],
+    "example": {"order": "1081", "state": "Shipped"},
+    "gives": "The message's id."
+  },
+  "refund": {
+    "does": "Gives back money for a paid order, all of it or a part.",
+    "fields": {
+      "order": "Order number.",
+      "amount": "In rupees. Leave it out for everything.",
+      "speed": "Instant depends on the payment company."
+    },
+    "example": {"order": "1081", "amount": 400},
+    "gives": "Processing.",
+    "later": "refunded or failed, in whatsapp.payments"
+  },
+  "ask_product_review": {
+    "does": "Asks Meta for another review of a product it rejected. Read why it was rejected first, and change its row in the list if something is wrong there.",
+    "fields": {
+      "product": "Its code."
+    },
+    "example": {"product": "HK-121"},
+    "gives": "In review.",
+    "later": "approved or rejected, in whatsapp.products"
+  },
+  "remove_payment_account": {
+    "does": "Removes an account that payments in chats go to. People can't pay new orders that way any more. Paid orders stay as they are.",
+    "fields": {
+      "account": "Its name."
+    },
+    "example": {"account": "Shop UPI"},
+    "gives": "Removed, and how many orders were still waiting to be paid there."
+  },
+  "set_business_details": {
+    "does": "Keeps the details India asks of businesses that sell online: legal name, kind of business, complaints and care contacts. Ask for what the records don't hold: never fill it in from a guess.",
+    "fields": {
+      "legal_name": "Legal name.",
+      "kind": "Like Private company.",
+      "grievance_officer": "Grievance officer.",
+      "grievance_officer.name": "Name.",
+      "grievance_officer.email": "Email.",
+      "grievance_officer.phone": "Phone.",
+      "care": "Care.",
+      "care.email": "Email.",
+      "care.phone": "Phone.",
+      "grievance_officer.landline": "Landline with country code.",
+      "care.name": "Name, when it is one person.",
+      "care.landline": "Landline with country code."
+    },
+    "form": ["registered"],
+    "example": {"legal_name": "Hillside Kitchens Private Limited", "kind": "Private company"},
+    "gives": "What is still missing."
+  }
+}

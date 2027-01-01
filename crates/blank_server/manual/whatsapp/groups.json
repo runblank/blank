@@ -1,0 +1,46 @@
+{
+  "save_group": {
+    "does": "Makes a WhatsApp group or changes its name, description or photo. Up to 8 people besides the business. People join by link only, so nobody can be added: send them the link afterwards.",
+    "fields": {
+      "group": "The group's id, to change one. Leave it out to make a new one.",
+      "name": "Up to 128 characters.",
+      "about": "Up to 2,048 characters.",
+      "photo": "Path of a square picture.",
+      "number": "Name of a number with the blue tick that is only in Blank.",
+      "joining": "Fixed once the group is made."
+    },
+    "example": {"name": "Corner Bakery, counter", "number": "Service", "about": "Dates and photos for the new counter.", "joining": "people you approve"},
+    "gives": "The group's id, good for send_group_link at once. Meta confirms a moment later.",
+    "later": "made or refused, in whatsapp.groups"
+  },
+  "send_group_link": {
+    "does": "Sends the link that lets people join. In the last 24 hours it goes as a message, otherwise as a template that Meta charges for.",
+    "fields": {
+      "group": "The group's id.",
+      "to": "Chats or phone numbers.",
+      "new_link": "Make a new link first. The old one stops working."
+    },
+    "example": {"group": "Harbor Cafe, new kitchen", "to": ["Ella Moore"]},
+    "gives": "The messages' ids.",
+    "later": "who joined or asked to join, in whatsapp.group_members"
+  },
+  "change_members": {
+    "does": "Says yes or no to people who asked to join, or removes somebody. Somebody who was removed can't come back by link.",
+    "fields": {
+      "group": "The group's id.",
+      "people": "Who.",
+      "do": "What to do."
+    },
+    "example": {"group": "Harbor Cafe, new kitchen", "people": ["Noah Reed"], "do": "approve"},
+    "gives": "Who is in it now."
+  },
+  "delete_group": {
+    "does": "Deletes a group for everyone in it. The chat stays in Blank.",
+    "fields": {
+      "group": "The group's id."
+    },
+    "example": {"group": "Old shop fitting"},
+    "gives": "Deleted.",
+    "later": "Meta's confirmation, in whatsapp.groups"
+  }
+}
