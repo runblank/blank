@@ -120,6 +120,9 @@ fn of_number(number: &WhatsAppNumber, problems: &mut Vec<Problem>) {
             until,
         });
     }
+    if number.profile.contains_key("name_in_review") {
+        problems.push(Problem::NameInReview { number: name() });
+    }
     if number.quality.as_deref() == Some("Low") {
         problems.push(Problem::LowQuality { number: name() });
     }
