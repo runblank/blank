@@ -4,6 +4,9 @@ use blank_theme::ActiveTheme;
 use blank_ui::{icons, sizes::CORNER_SMALL};
 use gpui::{App, Div, ElementId, Stateful, div, prelude::*, px, svg};
 
+/// How wide and high a tick box is.
+pub const TICK: f32 = 15.0;
+
 /// One line to click. It is marked while `lit`, for the one the keys are on.
 pub fn popup_line(id: impl Into<ElementId>, lit: bool, cx: &App) -> Stateful<Div> {
     let colors = cx.theme().colors;
@@ -22,25 +25,44 @@ pub fn popup_line(id: impl Into<ElementId>, lit: bool, cx: &App) -> Stateful<Div
         .hover(move |style| style.bg(colors.hover))
 }
 
+/// How a tick box stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tick {
+    #[default]
+    Empty,
+    Ticked,
+    /// Some of the lines it stands for are ticked.
+    Some,
+    /// It can't be ticked.
+    Off,
+}
+
 /// A tick box that is only drawn, for a line that is clicked as a whole.
 pub fn tick_mark(ticked: bool, cx: &App) -> Div {
+    tick_box(if ticked { Tick::Ticked } else { Tick::Empty }, cx)
+}
+
+/// The same for every way a tick box can stand.
+pub fn tick_box(tick: Tick, cx: &App) -> Div {
     let colors = cx.theme().colors;
-    let (line, fill) = match ticked {
-        true => (colors.main, colors.main),
-        false => (colors.mark, colors.field),
+    let (line, fill, icon) = match tick {
+        Tick::Empty => (colors.mark, colors.field, None),
+        Tick::Ticked => (colors.main, colors.main, Some(icons::CHECK)),
+        Tick::Some => (colors.main, colors.main, Some(icons::MINUS)),
+        Tick::Off => (colors.line, colors.shut, None),
     };
     div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(15.0))
+        .size(px(TICK))
         .rounded(px(4.0))
         .border_1()
         .border_color(line)
         .bg(fill)
-        .when(ticked, |this| {
-            let check = svg().data(icons::CHECK).flex_none().size(px(15.0));
-            this.child(check.text_color(colors.on_main))
-        })
+        .children(icon.map(|icon| {
+            let icon = svg().data(icon).flex_none().size(px(TICK));
+            icon.text_color(colors.on_main)
+        }))
 }

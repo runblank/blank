@@ -58,7 +58,7 @@ pub use side_panel::{SIDE_PANEL_WIDTH, SidePanel, reason_box};
 pub use state_mark::{StateMark, StateTone};
 pub use table::{Table, TableEvent};
 pub use template_chooser::{greet, missing_values, template_slots, template_with};
-pub use tick::{popup_line, tick_mark};
+pub use tick::{Tick, popup_line, tick_box, tick_mark};
 pub use value_fields::{ValueEvent, ValueFields, ValueSlot};
 pub use variables::{next_variable, variable_name};
 pub use when::When;
