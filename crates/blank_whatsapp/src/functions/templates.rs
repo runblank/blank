@@ -49,7 +49,8 @@ pub struct SaveTemplate {
     /// From a form: the whole template, in place of the fields above.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<Box<Template>>,
-    /// From a form: the name and the language it had before, when they change.
+    /// From a form: the name and the language of the template it was opened with. Missing for a
+    /// new one, so that it never takes the place of another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<(String, String)>,
 }
