@@ -109,6 +109,7 @@ functions! {
     blank_whatsapp::ChangePerson => super::send::change_person,
     blank_whatsapp::ChangeTemplate => super::templates::change::change_template,
     blank_whatsapp::CompareTemplates => super::templates::compare::compare_templates,
+    blank_whatsapp::DeleteGroup => super::groups::delete_group,
     blank_whatsapp::DeleteTemplate => super::templates::delete::delete_template,
     blank_whatsapp::DeleteTemplateGroup => super::templates::groups::delete_template_group,
     blank_whatsapp::EndCampaign => super::campaigns::end_campaign,

@@ -144,10 +144,15 @@ impl Stands {
     }
 
     fn of_group(&self, group: &WhatsAppGroup) -> Option<Refusal> {
+        let nobody = || (group.people == 0).then(groups::nobody_joined);
+        self.ended(group).or_else(nobody)
+    }
+
+    /// Why nothing happens in a group any more.
+    pub(in crate::whatsapp) fn ended(&self, group: &WhatsAppGroup) -> Option<Refusal> {
         Some(match group.state.as_str() {
             "closed" => groups::closed(group.state_at, &self.clock),
             "deleted" | "deleting" => groups::deleted(group.state_at, &self.clock),
-            _ if group.people == 0 => groups::nobody_joined(),
             _ => return None,
         })
     }
