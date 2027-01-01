@@ -14,7 +14,8 @@ kept! {
     "name = {}",
     "name state template number list filters =people =left_out =sent =delivered =read =replied \
      =failed @goes_out_at $cost why meta_id language currency values by_hand meta_chooses \
-     tapped made_by !edited_at !state_at @started_at @ended_at website",
+     tapped made_by !edited_at !state_at @started_at @ended_at website list_id login started_by \
+     by_agent $highest_price",
     /// One campaign. Its figures follow from its people. Moments are seconds since 1970
     /// (UTC).
     #[derive(Debug)]
@@ -56,6 +57,14 @@ kept! {
         pub ended_at: Option<i64>,
         /// What people did on the website.
         pub website: Option<StoredObject>,
+        /// The id of the list, which stays when the list gets another name.
+        pub list_id: Option<String>,
+        /// The login and the name of who started it, and whether an agent did it for them.
+        pub login: Option<String>,
+        pub started_by: Option<String>,
+        pub by_agent: bool,
+        /// The most one delivery may cost, in ten-thousandths of the currency.
+        pub highest_price: Option<i64>,
     }
 }
 
@@ -111,7 +120,7 @@ kept! {
     "whatsapp.campaign_people",
     "campaign = {} AND place = {}::text::int",
     "campaign place number person phone row values state reason why ~goes_out_on chat message \
-     @sent_at @delivered_at @read_at @replied_at @failed_at @try_again_at",
+     @sent_at @delivered_at @read_at @replied_at @failed_at @try_again_at @taken_at",
     /// One person of a campaign. It has no `Debug`, so that nobody's name or phone number is
     /// printed by accident.
     pub struct WhatsAppCampaignPerson {
@@ -139,6 +148,8 @@ kept! {
         pub replied_at: Option<i64>,
         pub failed_at: Option<i64>,
         pub try_again_at: Option<i64>,
+        /// When it was their turn.
+        pub taken_at: Option<i64>,
     }
 }
 

@@ -94,7 +94,7 @@ fn to_the_queue(row: &mut WhatsAppMessage, now: i64) {
     row.state = Some("sending".to_string());
     row.at = now;
     (row.meta_id, row.error, row.why) = (None, None, None);
-    (row.failed_at, row.try_again_at) = (None, None);
+    (row.failed_at, row.try_again_at, row.handed_at) = (None, None, None);
 }
 
 /// It is the newest line of its chat now.
