@@ -4,10 +4,11 @@ mod about;
 pub mod audience;
 pub mod chosen;
 pub mod columns;
-pub mod moment;
+mod moment;
 pub mod people_words;
 pub mod value_field;
 pub mod values;
+mod when;
 pub mod written;
 
 use blank_protocol::{
@@ -16,7 +17,11 @@ use blank_protocol::{
 };
 use gpui::{App, Context, IntoElement, Render, Subscription, Task, Window, div, prelude::*};
 
-use self::{about::AboutFields, written::Written};
+use self::{
+    about::AboutFields,
+    when::{GoesOut, WhenFields},
+    written::Written,
+};
 use crate::whatsapp::{
     CampaignStart, Frame, PlaceView,
     parts::{ask, form_page, phone, phone_side},
@@ -30,11 +35,13 @@ use crate::whatsapp::{
 pub struct CampaignForm {
     frame: Frame,
     written: Written,
+    goes_out: GoesOut,
     /// The name customers see, over the message on the phone.
     business: String,
     account_read: Option<Task<()>>,
     /// The fields need a window, so they are made when they are first drawn.
     about: Option<AboutFields>,
+    when: Option<WhenFields>,
     _heard: Vec<Subscription>,
 }
 
@@ -51,9 +58,11 @@ impl CampaignForm {
         let mut this = Self {
             frame,
             written,
+            goes_out: GoesOut::default(),
             business: String::new(),
             account_read: None,
             about: None,
+            when: None,
             _heard: heard,
         };
         this.read_business(cx);
@@ -96,6 +105,15 @@ impl PlaceView for CampaignForm {
             self.read_business(cx);
         }
     }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let day = self.when.as_ref().map(|when| when.moment.day.clone());
+        if let Some(day) = day.filter(|day| day.read(cx).is_open()) {
+            day.update(cx, |day, cx| day.close(cx));
+            return true;
+        }
+        false
+    }
 }
 
 impl Render for CampaignForm {
@@ -105,11 +123,12 @@ impl Render for CampaignForm {
             self.written.from = first_number(&self.frame, cx);
         }
         let about = self.about(window, cx);
+        let when = self.when(window, cx);
         div()
             .flex()
             .flex_1()
             .min_h_0()
-            .child(form_page().child(about))
+            .child(form_page().child(about).child(when))
             .child(phone_side(
                 phone("campaign-phone", self.business.clone()),
                 cx,
