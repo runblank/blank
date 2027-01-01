@@ -139,7 +139,7 @@ fn refusal(no: &MetaError) -> Refusal {
 }
 
 /// Says that a group changed, to everybody who sees it.
-fn told(shared: &Arc<Shared>, group: &str) {
+pub(super) fn told(shared: &Arc<Shared>, group: &str) {
     let parts = [Part::Groups, Part::Chats, Part::Messages];
     news::changed(shared, &parts, Some(group));
 }

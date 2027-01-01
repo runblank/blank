@@ -126,14 +126,18 @@ async fn write_down(work: &Work, whom: &Whom, action: PersonAction) -> Result<()
 
 /// A line of a chat that is no message.
 pub(super) fn line(chat: &WhatsAppChat, news: SystemNews) -> WhatsAppMessage {
-    let content = Content::System(news);
-    let holds = match serde_json::to_value(&content) {
+    news_line(&chat.id, &chat.number, &Content::System(news))
+}
+
+/// The same for anything that stands in a chat and that nobody wrote.
+pub(super) fn news_line(chat: &str, number: &str, content: &Content) -> WhatsAppMessage {
+    let holds = match serde_json::to_value(content) {
         Ok(Value::Object(holds)) => holds,
         _ => serde_json::Map::new(),
     };
     WhatsAppMessage {
-        chat: chat.id.clone(),
-        number: chat.number.clone(),
+        chat: chat.to_string(),
+        number: number.to_string(),
         // Only what goes out to them has a state.
         from_customer: true,
         kind: content.kind().to_string(),

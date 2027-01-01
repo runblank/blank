@@ -5,7 +5,7 @@ use blank_db::{
     WhatsAppBy, WhatsAppFind, WhatsAppGroup, WhatsAppMember, WhatsAppMessage, WhatsAppTemplate,
 };
 use blank_whatsapp::{
-    Charge, Content, Money, Refusal, SendGroupLink, SentLinks, TAKES_GROUP, Template,
+    Charge, Content, GroupNews, Money, Refusal, SendGroupLink, SentLinks, TAKES_GROUP, Template,
     group_link_text,
     refusals::groups::{full, link_in_review, places_left, was_removed},
     rules::{self, groups::MOST_PEOPLE},
@@ -14,13 +14,14 @@ use serde_json::json;
 
 use super::{
     people::{count_people, too_many_people},
+    person::news_line,
     put,
     stands::Stands,
     whom::{Whom, no_chat},
 };
 use crate::whatsapp::{
-    functions::{Answer, Came, Step, Work, broke, nothing_stops},
-    groups::Group,
+    functions::{Answer, By, Came, Step, Work, broke, nothing_stops},
+    groups::{Group, told},
     meta::MetaError,
     prices::PriceList,
     reading, templates,
@@ -176,7 +177,7 @@ impl Link {
         Ok(prices.sum(Charge::Template(template.category), &who))
     }
 
-    /// Puts it into everybody's chat.
+    /// Puts it into everybody's chat, and a line about that into the group's.
     async fn send(&self, work: &Work, to: &[To]) -> Result<Vec<WhatsAppMessage>, Vec<Refusal>> {
         let row = &self.group.row;
         let link = row.link.clone();
@@ -212,6 +213,19 @@ impl Link {
             if *by_template {
                 count_people(work, whom).await;
             }
+        }
+        if !sent.is_empty() {
+            let people = u32::try_from(sent.len()).unwrap_or(u32::MAX);
+            let news = Content::GroupNews(GroupNews::LinkSent { people });
+            let line = WhatsAppMessage {
+                sent_by: work.name().await,
+                login: Some(work.person.login().to_string()),
+                by_agent: work.by != By::Hand,
+                ..news_line(&row.id, &row.number, &news)
+            };
+            let added = work.db.add_whatsapp_row(WhatsAppBy::Blank, line).await;
+            added.map_err(broke)?;
+            told(&work.shared, &row.id);
         }
         Ok(sent)
     }
