@@ -39,6 +39,8 @@ use crate::whatsapp::{
 const GOES_ON: &str = "Continue";
 const SENDS: &str = "Send";
 
+const LOST: &str = "Blank couldn't keep this draft. Trying again.";
+
 /// What a form begins with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FlowStart {
@@ -216,10 +218,11 @@ impl FlowForm {
             .child(self.save_in(window, cx))
     }
 
-    /// What stands over the fields: what stood in the way.
+    /// What stands over the fields: that the draft couldn't be kept, and what stood in the way.
     fn notices(&self) -> impl Iterator<Item = Div> + use<> {
+        let lost = self.draft.is_lost().then(|| Notice::new(LOST));
         let refused = self.refused.iter().map(|one| Notice::new(one.why.clone()));
-        let notices: Vec<Notice> = refused.collect();
+        let notices: Vec<Notice> = lost.into_iter().chain(refused).collect();
         let over = |notice| div().flex_none().pt(px(16.0)).child(notice);
         notices.into_iter().map(over)
     }

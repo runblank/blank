@@ -19,6 +19,8 @@ use crate::{
 
 /// How long after the last change a draft is kept.
 const PAUSE: Duration = Duration::from_millis(700);
+/// How long after it could not be kept it is tried again.
+const AGAIN: Duration = Duration::from_secs(5);
 
 /// The flow as the workspace has it.
 pub struct Draft {
@@ -33,6 +35,8 @@ pub struct Draft {
     keeping: Option<Task<()>>,
     /// It was changed while it was being kept.
     again: bool,
+    /// It couldn't be kept the last time, and is tried again.
+    lost: bool,
     /// A name that another flow has.
     taken: Option<String>,
     /// When the newest draft was written that stood there before the form was opened.
@@ -63,6 +67,7 @@ impl Draft {
             pause: None,
             keeping: None,
             again: false,
+            lost: false,
             taken: None,
             before: None,
         }
@@ -72,6 +77,10 @@ impl Draft {
     pub fn is_taken(&self, name: &str) -> bool {
         let same = |taken: &String| taken.trim().eq_ignore_ascii_case(name.trim());
         self.taken.as_ref().is_some_and(same)
+    }
+
+    pub fn is_lost(&self) -> bool {
+        self.lost
     }
 }
 
@@ -173,8 +182,12 @@ impl FlowForm {
 
     /// Keeps the draft once nothing was changed for a moment.
     pub(super) fn keep_soon(&mut self, cx: &mut Context<Self>) {
+        self.keep_after(PAUSE, cx);
+    }
+
+    fn keep_after(&mut self, pause: Duration, cx: &mut Context<Self>) {
         self.draft.pause = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PAUSE).await;
+            cx.background_executor().timer(pause).await;
             this.update(cx, |this, cx| this.keep(cx)).ok();
         }));
     }
@@ -212,8 +225,12 @@ impl FlowForm {
 
     fn kept(&mut self, sent: Flow, kept: Kept, cx: &mut Context<Self>) {
         self.draft.keeping = None;
+        self.draft.lost = false;
         self.saved(sent, &kept, cx);
-        if std::mem::take(&mut self.draft.again) {
+        if matches!(kept, Kept::Failed) {
+            self.draft.lost = true;
+            self.keep_after(AGAIN, cx);
+        } else if std::mem::take(&mut self.draft.again) {
             self.keep(cx);
         }
         cx.notify();
