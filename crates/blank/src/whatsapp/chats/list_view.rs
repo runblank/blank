@@ -337,6 +337,7 @@ impl ChatList {
                     .child(
                         div()
                             .truncate()
+                            .line_height(px(20.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(missed.campaign.clone()),
                     )
