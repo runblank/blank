@@ -32,6 +32,8 @@ pub struct Draft {
     found_wrong: Vec<Refusal>,
     /// A name that another template has.
     taken: Option<TemplateKey>,
+    /// When the newest draft was written that stood there before the form was opened.
+    before: Option<i64>,
 }
 
 impl Draft {
@@ -45,6 +47,7 @@ impl Draft {
             again: false,
             found_wrong: Vec::new(),
             taken: None,
+            before: None,
         }
     }
 
@@ -141,7 +144,7 @@ impl TemplateForm {
     /// Reads what the form begins with.
     pub(super) fn begin(&mut self, start: &TemplateStart, cx: &mut Context<Self>) {
         match start {
-            TemplateStart::New => self.find_left(cx),
+            TemplateStart::New => self.look_for_written(cx),
             TemplateStart::Edit(key) => self.read_draft(key.clone(), cx),
             TemplateStart::Copy(key) => {
                 let asked = template_of(key);
@@ -158,11 +161,15 @@ impl TemplateForm {
         }
     }
 
-    /// Opens the draft that was left, when there is one.
-    fn find_left(&mut self, cx: &mut Context<Self>) {
+    /// Opens a draft that was written while the form stood open, such as by an AI. Those
+    /// that were there before are opened from the list.
+    fn look_for_written(&mut self, cx: &mut Context<Self>) {
         let newest = only("state", "draft", 1);
         ask::<call::WhatsAppTemplates, _>(&self.frame, newest, cx, |this, page, cx| {
-            if let Some(line) = page.list.rows.into_iter().next()
+            let line = page.list.rows.into_iter().next();
+            let written = line.as_ref().map_or(i64::MIN, |line| line.edited_at);
+            let before = *this.draft.before.get_or_insert(written);
+            if let Some(line) = line.filter(|_| written > before)
                 && this.draft.key.is_none()
             {
                 let key = TemplateKey {
@@ -259,7 +266,7 @@ impl TemplateForm {
     pub(super) fn read_again(&mut self, cx: &mut Context<Self>) {
         match self.draft.key.clone() {
             Some(key) => self.read_draft(key, cx),
-            None if self.start == TemplateStart::New => self.find_left(cx),
+            None if self.start == TemplateStart::New => self.look_for_written(cx),
             None => {}
         }
     }

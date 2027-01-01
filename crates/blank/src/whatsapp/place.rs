@@ -158,7 +158,7 @@ pub struct TemplateKey {
 /// What a form that makes a template begins with.
 #[derive(Clone, PartialEq, Eq)]
 pub enum TemplateStart {
-    /// Nothing, or the draft that was left.
+    /// Nothing.
     New,
     /// The template itself, to change it.
     Edit(TemplateKey),
