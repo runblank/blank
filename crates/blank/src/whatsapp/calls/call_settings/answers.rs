@@ -12,6 +12,9 @@ use super::{
     row,
 };
 
+/// How wide the fields under a setting are.
+const WIDE: f32 = 300.0;
+
 /// The fields under a setting.
 fn fields() -> Div {
     let fields = div().flex().flex_col().gap(px(5.0));
@@ -48,10 +51,13 @@ impl CallSettings {
         let mut rows = vec![row("Who sees the call button", choice, cx).into_any_element()];
         rows.extend(self.refusal(Part::Button, cx).map(Div::into_any_element));
         if draft.button == Button::Some {
-            let names = countries_named(&draft.countries);
+            let (words, ticked) = (countries_named(&draft.countries), &draft.countries);
+            self.countries
+                .update(cx, |menu, cx| menu.show(words, ticked, cx));
+            let menu = div().flex_none().w(px(WIDE)).child(self.countries.clone());
             rows.push(
                 fields()
-                    .child(field("Countries", names, cx))
+                    .child(field("Countries", menu, cx))
                     .into_any_element(),
             );
         }

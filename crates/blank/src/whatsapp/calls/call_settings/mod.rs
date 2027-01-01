@@ -2,6 +2,7 @@
 
 mod answers;
 mod choices;
+mod countries;
 mod draft;
 mod saving;
 
@@ -27,6 +28,7 @@ use crate::whatsapp::{
 };
 
 use choices::Pick;
+use countries::{CountryMenu, CountryTurned};
 use draft::{Draft, Part};
 
 /// How high the fields are, and how wide a choice at the right of a row is.
@@ -54,6 +56,7 @@ pub struct CallSettings {
     call_back: Entity<Switch>,
     /// The fields with choices, each made when it is first drawn.
     picks: HashMap<Pick, (Entity<PickList>, Subscription)>,
+    countries: Entity<CountryMenu>,
     _heard: Vec<Subscription>,
 }
 
@@ -61,6 +64,7 @@ impl CallSettings {
     pub fn new(number: String, frame: Frame, cx: &mut Context<Self>) -> Self {
         let on = cx.new(|cx| Switch::new(false, cx));
         let call_back = cx.new(|cx| Switch::new(false, cx));
+        let countries = cx.new(|_| CountryMenu::new());
         let mut heard = vec![
             cx.subscribe(&on, |this, switch, _: &Switched, cx| {
                 let on = switch.read(cx).is_on();
@@ -69,6 +73,9 @@ impl CallSettings {
             cx.subscribe(&call_back, |this, switch, _: &Switched, cx| {
                 let on = switch.read(cx).is_on();
                 this.change(Part::CallBack, cx, |draft| draft.call_back = on);
+            }),
+            cx.subscribe(&countries, |this, _, CountryTurned(code), cx| {
+                this.change(Part::Button, cx, |draft| draft.turn_country(code));
             }),
             cx.on_release(Self::left),
         ];
@@ -87,6 +94,7 @@ impl CallSettings {
             on,
             call_back,
             picks: HashMap::new(),
+            countries,
             _heard: heard,
         };
         this.read(cx);
@@ -125,6 +133,10 @@ impl PlaceView for CallSettings {
             true => self.behind = true,
             false => self.read(cx),
         }
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        self.countries.update(cx, |menu, cx| menu.close(cx))
     }
 }
 

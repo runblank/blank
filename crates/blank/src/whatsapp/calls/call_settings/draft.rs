@@ -133,4 +133,15 @@ impl Draft {
             }
         }
     }
+
+    /// Ticks a country or takes its tick away.
+    pub fn turn_country(&mut self, code: &str) {
+        match self.countries.iter().position(|known| known == code) {
+            Some(place) => {
+                self.countries.remove(place);
+            }
+            None => self.countries.push(code.to_string()),
+        }
+        self.countries.sort();
+    }
 }
