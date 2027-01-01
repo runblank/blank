@@ -8,12 +8,13 @@ use blank_protocol::{
         TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, TemplateState, WhyNot,
     },
 };
-use blank_whatsapp::{Category, Template};
+use blank_whatsapp::{Category, Charge, Template};
 use jiff::{ToSpan, civil::Date};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::{added_up, ahead, cost, failed, filled, find, listed, quality, whole};
+use crate::{shared::Shared, whatsapp::prices::PriceList};
 
 /// The seconds of a day.
 const DAY: i64 = 24 * 60 * 60;
@@ -71,12 +72,22 @@ fn category(name: &str) -> Category {
 
 /// One template with everything that is known about it, when it is there.
 pub(in crate::whatsapp) async fn one(
+    shared: &Shared,
     db: &Database,
     asked: TemplateOf,
 ) -> Result<Option<TemplateFound>, Failure> {
     let key = [asked.name.as_str(), asked.language.as_str()];
     let found = db.whatsapp_row::<WhatsAppTemplate>(WhatsAppBy::Person, &key);
-    Ok(found.await.map_err(failed)?.map(found_one))
+    let mut found = found.await.map_err(failed)?.map(found_one);
+    if let Some(found) = &mut found
+        && let Some(moves) = &mut found.moves
+        && moves.to != found.template.category
+        && let Some(prices) = PriceList::now(shared, db).await.map_err(failed)?
+    {
+        let each = |category| prices.at_home(Charge::Template(category));
+        moves.price = each(found.template.category).zip(each(moves.to));
+    }
+    Ok(found)
 }
 
 fn found_one(found: WhatsAppTemplate) -> TemplateFound {
