@@ -1,6 +1,7 @@
 //! What the two buttons of the form do: keep the campaign as a draft, or send it, now or on a
 //! day.
 
+use blank_protocol::whatsapp::CampaignTab;
 use blank_ui::Button;
 use blank_whatsapp::{CampaignAction, ChangeCampaign, Refusal, SaveCampaign, StartCampaign};
 use gpui::{AnyElement, App, AsyncApp, Context, Entity, prelude::*};
@@ -24,6 +25,15 @@ struct Finish {
 }
 
 impl Finish {
+    /// Where the campaign is found afterwards.
+    fn goes_to(&self) -> Place {
+        match &self.start {
+            None => Place::CampaignsIn(CampaignTab::Drafts),
+            Some(None) => Place::Campaigns,
+            Some(Some(_)) => Place::CampaignsIn(CampaignTab::Scheduled),
+        }
+    }
+
     /// Does it. Gives what stood in the way, and whether the campaign was saved all the same.
     async fn run(self, store: &Entity<Store>, cx: &mut AsyncApp) -> (bool, Vec<Refusal>) {
         if let Some(campaign) = self.was.clone().filter(|_| self.scheduled) {
@@ -125,10 +135,14 @@ impl CampaignForm {
                 scheduled,
                 start,
             };
+            let goes_to = finish.goes_to();
             let (saved, refused) = finish.run(&store, cx).await;
             this.update(cx, |this, cx| {
                 this.finishing = None;
                 this.finished(written, saved, refused, cx);
+                if this.done {
+                    this.frame.open(goes_to, cx);
+                }
             })
             .ok();
         }));
@@ -148,10 +162,7 @@ impl CampaignForm {
         } else {
             self.draft.is_refused(written, refused.clone());
         }
-        if refused.is_empty() {
-            self.done = true;
-            self.frame.open(Place::Campaigns, cx);
-        }
+        self.done = refused.is_empty();
         // What is wrong with the name stands under it.
         let of_name = |refused: &Refusal| refused.at.as_deref() == Some("name");
         self.refused = refused.into_iter().filter(|it| !of_name(it)).collect();
