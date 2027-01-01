@@ -1,6 +1,6 @@
 //! WhatsApp groups and who is in them.
 
-use blank_core::Filter;
+use blank_core::{Filter, SortBy};
 use blank_db::{Database, WhatsAppBy, WhatsAppFind, WhatsAppGroup, WhatsAppMember};
 use blank_protocol::{
     Failure,
@@ -53,7 +53,7 @@ fn line(group: &WhatsAppGroup, asked: u64) -> GroupLine {
     }
 }
 
-/// The people of a group who stand like this, the longest first.
+/// The people of a group who stand like this, the longest first, and who asked last first.
 async fn people(
     db: &Database,
     group: &str,
@@ -64,6 +64,10 @@ async fn people(
         count,
         ..WhatsAppFind::default()
     };
+    asked.find.sort = (state == "asked to join").then(|| SortBy {
+        column: "at".to_string(),
+        descending: true,
+    });
     asked.find.filters.push(Filter {
         column: "state".to_string(),
         keep: vec![state.to_string()],
