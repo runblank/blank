@@ -72,6 +72,17 @@ impl OfferSetting {
         }
     }
 
+    /// Only what the template doesn't have yet.
+    fn new_for(&self, template: &Template) -> Self {
+        let price = self.price.clone();
+        OfferSetting {
+            changes: self
+                .changes
+                .filter(|changes| template.changes != Some(*changes)),
+            price: price.filter(|price| *price != template.highest_price),
+        }
+    }
+
     fn set(&self, mut template: Template) -> Template {
         template.changes = self.changes.or(template.changes);
         if let Some(price) = &self.price {
@@ -120,7 +131,8 @@ pub(in crate::whatsapp) async fn set_offer(
     before: &WhatsAppTemplate,
     setting: &OfferSetting,
 ) -> Result<WhatsAppTemplate, Vec<Refusal>> {
-    if *setting == OfferSetting::default() {
+    let for_meta = setting.new_for(&row::template(before));
+    if for_meta == OfferSetting::default() && before.edit.is_none() {
         return Ok(before.clone());
     }
     let key = [before.name.as_str(), before.language.as_str()];
@@ -136,7 +148,7 @@ pub(in crate::whatsapp) async fn set_offer(
     };
     let begun = work.db.change_whatsapp_row(WhatsAppBy::Person, &key, begin);
     let begun = begun.await.map_err(broke)?.ok_or_else(not_allowed)?;
-    let told = tell(work, before, setting).await;
+    let told = tell(work, before, &for_meta).await;
     if told.is_err() {
         let (begun, before) = (begun.clone(), before.clone());
         let back = move |row: &mut WhatsAppTemplate| {
@@ -163,6 +175,9 @@ async fn tell(
     let Some(id) = &row.meta_id else {
         return Ok(());
     };
+    if *setting == OfferSetting::default() {
+        return Ok(());
+    }
     let account = work.db.whatsapp_account(WhatsAppBy::Blank).await;
     let account = account.map_err(|_| MetaError::NotReached)?;
     let meta = Meta::of(&work.shared, &account.ok_or(MetaError::NoKey)?.id)?;
