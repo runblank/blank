@@ -24,6 +24,8 @@ const NARROW_HEIGHT: f32 = 20.0;
 /// The width of a wave bar.
 const BAR_WIDTH: f32 = 2.0;
 
+/// Blank may not use the microphone, or there is none.
+pub const MICROPHONE_OFF: &str = "The microphone is off for Blank.";
 /// The words an off microphone message shows on the Mac.
 #[cfg(target_os = "macos")]
 pub const SETTINGS_LABEL: &str = "Open System Settings";
@@ -239,7 +241,7 @@ fn pill_element(
                     .flex_none()
                     .whitespace_nowrap()
                     .text_meta()
-                    .child("The microphone is off for Blank."),
+                    .child(MICROPHONE_OFF),
             )
             .child(
                 Button::new("voice-pill-settings", SETTINGS_LABEL)

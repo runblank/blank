@@ -5,18 +5,25 @@ use std::{cell::Cell, rc::Rc};
 
 use blank_core::{ActionWhatsApp, Json, PersonsStep};
 use blank_theme::ActiveTheme;
-use blank_ui::motion::{Leave, OPEN, Side};
+use blank_ui::{
+    ToastTone,
+    motion::{Leave, OPEN, Side},
+};
 use gpui::{
     AnyElement, AnyView, App, Context, Div, Entity, Pixels, Subscription, Window, canvas, div,
     prelude::*, px,
 };
 
 use super::BlankWindow;
+use crate::attention::ToastAction;
 use crate::bar::BarGround;
 use crate::settings::SettingsPart;
 use crate::store::Store;
+use crate::voice_pill::MICROPHONE_OFF;
 use crate::whatsapp::{
-    Frame, Place, SettingsPane, ShownIn, WhatsAppEvent, WhatsAppView, call::bar::CallBar, open_step,
+    Frame, Place, SettingsPane, ShownIn, WhatsAppEvent, WhatsAppView,
+    call::bar::{CallBar, CallBarEvent},
+    open_step,
 };
 
 /// WhatsApp as one window has it. It keeps its tabs and pages while it is closed.
@@ -74,6 +81,16 @@ impl WindowWhatsApp {
         let frame = Frame::of(view, cx);
         let call = cx.new(|cx| CallBar::new(frame, cx));
         cx.observe(&call, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&call, |this, _, event, cx| {
+            let (words, action) = match event {
+                CallBarEvent::Failed(words) => (words.as_str(), None),
+                CallBarEvent::MicrophoneOff => {
+                    (MICROPHONE_OFF, Some(ToastAction::MicrophoneSettings))
+                }
+            };
+            this.show_toast(words, ToastTone::Bad, action, cx);
+        })
+        .detach();
         call
     }
 

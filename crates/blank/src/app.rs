@@ -67,6 +67,7 @@ use crate::{
     update::{self, UpdateEvent, UpdatePhase, UpdateState, UpdateStatus},
     upgrade::{UpgradeEvent, UpgradeView},
     voice::{Voice, VoiceEvent},
+    voice_pill::SETTINGS_LABEL,
 };
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1440.0;
@@ -1478,6 +1479,7 @@ impl BlankWindow {
             Some(attention::ToastAction::Undo(_))
             | Some(attention::ToastAction::PutBack { .. }) => Some(attention::UNDO.to_string()),
             Some(attention::ToastAction::Show(_)) => Some(attention::SHOW.to_string()),
+            Some(attention::ToastAction::MicrophoneSettings) => Some(SETTINGS_LABEL.to_string()),
             None => None,
         };
         let undo = match &action {
@@ -1498,6 +1500,9 @@ impl BlankWindow {
             Some(attention::ToastAction::Undo(_))
             | Some(attention::ToastAction::PutBack { .. }) => toast = toast.action(attention::UNDO),
             Some(attention::ToastAction::Show(_)) => toast = toast.action(attention::SHOW),
+            Some(attention::ToastAction::MicrophoneSettings) => {
+                toast = toast.action(SETTINGS_LABEL);
+            }
             None => {}
         }
         if let Some(action) = action {
@@ -1519,6 +1524,7 @@ impl BlankWindow {
                     attention::ToastAction::PutBack { list, look } => {
                         self.put_back_look(&list, look, cx)
                     }
+                    attention::ToastAction::MicrophoneSettings => blank_mic::open_privacy_page(),
                 }
             }
         }

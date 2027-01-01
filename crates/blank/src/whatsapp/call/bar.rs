@@ -4,15 +4,18 @@ use std::{collections::HashSet, time::Duration};
 
 use blank_protocol::whatsapp::{CallNow, Ringing};
 use blank_ui::{Button, ButtonVariant, icons};
-use gpui::{AnyElement, Context, Entity, IntoElement, Render, Subscription, Task, Window, div};
+use gpui::{
+    AnyElement, Context, Entity, EventEmitter, IntoElement, Render, Subscription, Task, Window, div,
+};
 
 use super::row::{Sign, call_row};
 use crate::{
     cloud_file::now_secs,
     whatsapp::{
         Frame, Place,
-        call_sound::{CallSound, Stage},
+        call_sound::{CallSound, Problem, Stage, Trouble},
         parts::{when::running, written_phone},
+        write::send::did_not_work,
     },
 };
 
@@ -21,6 +24,15 @@ const LONGEST_RING: Duration = Duration::from_secs(120);
 
 /// How often the time of a call is looked at.
 const CLOCK: Duration = Duration::from_millis(500);
+
+/// What the row has to tell the person, where the row itself has no place for it.
+#[derive(Clone, PartialEq, Eq)]
+pub enum CallBarEvent {
+    /// Why there is no call, in words.
+    Failed(String),
+    /// Blank may not use the microphone.
+    MicrophoneOff,
+}
 
 /// The call of this window.
 pub struct CallBar {
@@ -31,6 +43,8 @@ pub struct CallBar {
     open_chat: Option<String>,
     /// The calls that no longer ring in this window.
     quiet: HashSet<String>,
+    /// What was told last of the call that came to nothing.
+    told: Option<CallBarEvent>,
     /// Stops the row when it has rung for too long.
     rings: Option<Task<()>>,
     /// Counts the time of the call.
@@ -95,6 +109,8 @@ fn name(person: &str, phone: Option<&str>) -> String {
     }
 }
 
+impl EventEmitter<CallBarEvent> for CallBar {}
+
 impl CallBar {
     pub fn new(frame: Frame, cx: &mut Context<Self>) -> Self {
         let sound = CallSound::shared(cx);
@@ -103,7 +119,10 @@ impl CallBar {
             heard.push(cx.observe(store, |this, _, cx| this.follow(cx)));
         }
         if let Some(sound) = &sound {
-            heard.push(cx.observe(sound, |this, _, cx| this.follow(cx)));
+            heard.push(cx.observe(sound, |this, _, cx| {
+                this.follow(cx);
+                this.tell_trouble(cx);
+            }));
         }
         let mut this = Self {
             frame,
@@ -111,6 +130,7 @@ impl CallBar {
             shown: None,
             open_chat: None,
             quiet: HashSet::new(),
+            told: None,
             rings: None,
             clock: None,
             _heard: heard,
@@ -196,6 +216,31 @@ impl CallBar {
                 ..shown.clone()
             }),
             (None, None) => None,
+        }
+    }
+
+    /// Tells what was wrong with a call, once.
+    fn tell_trouble(&mut self, cx: &mut Context<Self>) {
+        let trouble = self
+            .sound
+            .as_ref()
+            .and_then(|sound| sound.read(cx).trouble());
+        let told = match trouble {
+            Some(Trouble::Refused(reasons)) => {
+                let reasons: Vec<&str> = reasons.iter().map(|one| one.why.as_str()).collect();
+                Some(CallBarEvent::Failed(reasons.join(" ")))
+            }
+            Some(Trouble::Sound(Problem::Refused | Problem::NoMicrophone)) => {
+                Some(CallBarEvent::MicrophoneOff)
+            }
+            Some(Trouble::Sound(Problem::Lost)) => Some(CallBarEvent::Failed(did_not_work().why)),
+            Some(Trouble::Sound(Problem::NoLoudspeaker) | Trouble::Elsewhere) | None => None,
+        };
+        if self.told != told {
+            self.told = told;
+            if let Some(told) = &self.told {
+                cx.emit(told.clone());
+            }
         }
     }
 

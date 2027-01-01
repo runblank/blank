@@ -52,6 +52,8 @@ pub enum ToastAction {
     Show(i64),
     /// Put back this list's columns as they were before an arrangement.
     PutBack { list: String, look: ListLook },
+    /// Open the computer's page where somebody lets Blank use the microphone.
+    MicrophoneSettings,
 }
 
 /// The ids of the rows on Today that ask a person to decide, in order.
