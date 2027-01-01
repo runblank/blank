@@ -12,6 +12,7 @@ pub use sqlx::types::Json as Stored;
 use crate::Database;
 
 mod calls;
+mod campaigns;
 mod chats;
 mod find;
 mod kept;
@@ -20,6 +21,7 @@ mod numbers;
 mod templates;
 
 pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
+pub use campaigns::{WhatsAppCampaign, WhatsAppCampaigns};
 pub use chats::{WhatsAppChat, WhatsAppChatLine, WhatsAppChats};
 pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
 pub use kept::{WhatsAppBy, WhatsAppRow};
