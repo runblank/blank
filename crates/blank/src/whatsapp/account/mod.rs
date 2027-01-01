@@ -1,6 +1,7 @@
 //! The account at Meta: what it allows, how it is paid and how each number stands.
 
 pub mod blue_tick;
+mod new_pin;
 mod people_a_day;
 pub mod pin_and_storage;
 mod problems;

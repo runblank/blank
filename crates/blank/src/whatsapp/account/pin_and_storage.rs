@@ -1,4 +1,4 @@
-//! Where Meta keeps the messages of a number.
+//! A number's PIN, and where Meta keeps its messages.
 
 use blank_protocol::{
     call,
@@ -10,13 +10,13 @@ use blank_whatsapp::{
     storage_country,
 };
 use gpui::{
-    App, Context, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px,
+    App, Context, Div, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px,
 };
 
-use super::{ROOM, named_words};
+use super::{ROOM, named_words, new_pin::NewPinWindow};
 use crate::whatsapp::{
     Frame, PlaceView,
-    parts::{Notice, NoticeSign, ask},
+    parts::{Notice, NoticeSign, When, ask},
     settings::setting_row,
     write::send::run,
 };
@@ -30,6 +30,7 @@ pub struct PinAndStorage {
     number: String,
     /// How the number stands, once the server has said.
     found: Option<NumberFound>,
+    pin: Option<Entity<NewPinWindow>>,
     /// The choice of where messages are kept, made when the window first draws it.
     places: Option<(Entity<PickList>, Subscription)>,
     /// Why Meta didn't change it.
@@ -44,6 +45,7 @@ impl PinAndStorage {
             frame,
             number,
             found: None,
+            pin: None,
             places: None,
             refused: Vec::new(),
             changing: None,
@@ -162,6 +164,18 @@ impl PinAndStorage {
 }
 
 impl PinAndStorage {
+    /// Since when the PIN stands, and the button that changes it.
+    fn pin(&self, found: &NumberFound, cx: &App) -> Div {
+        let words = match found.pin_set_at {
+            Some(at) => format!("Set on {}", When::at(at).full_date()),
+            None => "Meta no longer asks for a PIN for this number.".to_string(),
+        };
+        let change = self.pin.clone().filter(|_| found.pin_set_at.is_some());
+        setting_row(ROOM, cx)
+            .child(named_words("Two-step PIN", Some(words.into()), cx))
+            .children(change)
+    }
+
     /// What happens when Meta keeps messages at the place that is chosen, with the button that
     /// does it.
     fn change_notice(&self, place: &str, cx: &mut Context<Self>) -> Notice {
@@ -187,13 +201,22 @@ impl PlaceView for PinAndStorage {
             self.read(cx);
         }
     }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let pin = self.pin.as_ref();
+        pin.is_some_and(|pin| pin.update(cx, |pin, cx| pin.close(cx)))
+    }
 }
 
 impl Render for PinAndStorage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = div().flex().flex_col();
-        if self.found.is_none() {
+        let Some(found) = self.found.clone() else {
             return page;
+        };
+        if self.pin.is_none() {
+            let (number, frame) = (self.number.clone(), self.frame.clone());
+            self.pin = Some(cx.new(|cx| NewPinWindow::new(number, frame, window, cx)));
         }
         if self.places.is_none() {
             self.make_places(window, cx);
@@ -213,6 +236,6 @@ impl Render for PinAndStorage {
             .gap(px(8.0))
             .mt(px(2.0))
             .children(notices);
-        page.child(kept).child(notices)
+        page.child(self.pin(&found, cx)).child(kept).child(notices)
     }
 }
