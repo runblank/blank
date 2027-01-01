@@ -39,6 +39,24 @@ impl Tab {
             Self::Insights => "Insights",
         }
     }
+
+    /// The place the tab opens when it is clicked.
+    pub fn place(self) -> Place {
+        match self {
+            Self::Chats => Place::Chats { chat: None },
+            Self::Calls => Place::Calls,
+            Self::Templates => Place::Templates,
+            Self::Flows => Place::Flows,
+            Self::Campaigns => Place::Campaigns,
+            Self::Links => Place::Links {
+                part: LinksPart::Links,
+            },
+            Self::Catalog => Place::Catalog,
+            Self::Insights => Place::Insights {
+                part: InsightsPart::Messages,
+            },
+        }
+    }
 }
 
 /// How a place is shown.
@@ -156,4 +174,185 @@ pub enum CampaignStart {
     Copy(String),
     /// The template of this name and language.
     Template(TemplateKey),
+}
+
+/// A place of WhatsApp. It has no `Debug`, so that names and numbers in it are never
+/// printed by accident.
+///
+/// A chat is known by its id, or by a phone number with its country code when there is no
+/// chat yet. A group is known by its id, a product by its code, an order by its number, and
+/// everything else by its name.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Place {
+    // The tabs.
+    Chats {
+        chat: Option<String>,
+    },
+    /// The people a campaign did not reach for one reason, in place of all chats.
+    Missed {
+        campaign: String,
+        why: String,
+    },
+    Calls,
+    Templates,
+    Flows,
+    Campaigns,
+    Links {
+        part: LinksPart,
+    },
+    Catalog,
+    Insights {
+        part: InsightsPart,
+    },
+
+    // The side panels.
+    Template {
+        template: TemplateKey,
+    },
+    /// A template of Meta's ready library, beside the library.
+    ReadyTemplate {
+        name: String,
+    },
+    TemplateGroup {
+        name: String,
+    },
+    Flow {
+        flow: String,
+    },
+    Campaign {
+        campaign: String,
+    },
+    Link {
+        name: String,
+    },
+    Greeting {
+        name: String,
+    },
+    SignUpLink {
+        name: String,
+    },
+    Product {
+        code: String,
+    },
+    GroupInfo {
+        group: String,
+    },
+
+    // The full pages.
+    /// Connecting a number, the first or another one. `again` names a number that was
+    /// disconnected.
+    Connect {
+        again: Option<String>,
+    },
+    /// Taking a number off the phone, so that it is only in Blank.
+    MoveNumber {
+        number: String,
+    },
+    TemplateForm {
+        start: TemplateStart,
+    },
+    TemplateLibrary,
+    /// Making a template from a ready one of the library.
+    UseReady {
+        name: String,
+    },
+    TemplateGroups,
+    TemplateGroupForm {
+        group: Option<String>,
+    },
+    CompareTemplates {
+        first: Option<TemplateKey>,
+        second: Option<TemplateKey>,
+    },
+    TemplateResults {
+        template: TemplateKey,
+    },
+    CampaignForm {
+        start: CampaignStart,
+    },
+    Offers,
+    SignUpForm {
+        link: Option<String>,
+    },
+    LinkForm {
+        link: Option<String>,
+    },
+    GreetingForm {
+        greeting: Option<String>,
+    },
+    FlowForm {
+        flow: Option<String>,
+    },
+    CatalogSetup,
+    BusinessDetails,
+    GroupForm {
+        group: Option<String>,
+    },
+    Profile {
+        number: String,
+    },
+    /// Ready questions, commands and what else a new chat with a number has.
+    NewChats {
+        number: String,
+    },
+    Blocked {
+        number: String,
+    },
+    BlueTick {
+        number: String,
+    },
+    Username {
+        number: String,
+    },
+
+    // The dialogs.
+    NewChat,
+    ChooseTemplate {
+        chat: String,
+    },
+    Say {
+        chat: String,
+        what: Say,
+    },
+    Show {
+        chat: String,
+        what: Show,
+    },
+    SendFlow {
+        chat: String,
+    },
+    AskToCall {
+        chat: String,
+    },
+    AskForPayment {
+        chat: String,
+        /// The order it is for, when it came from the catalog.
+        order: Option<String>,
+    },
+    UpdateOrder {
+        order: String,
+    },
+    SendGroupLink {
+        group: String,
+    },
+    Audience,
+    HighestPrice {
+        template: Option<TemplateKey>,
+    },
+    PriceAgreement,
+    AddPayments,
+
+    // The pages in Settings.
+    Numbers,
+    CallSettings {
+        number: String,
+    },
+    PhoneSystem {
+        number: String,
+    },
+    AccountAtMeta,
+    PinAndStorage {
+        number: String,
+    },
+    Payments,
 }
