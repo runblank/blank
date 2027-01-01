@@ -1,0 +1,53 @@
+//! What an agent asked a person to do, as a row on Today has it: the words of its button, and
+//! the place where the step is done.
+
+use blank_core::PersonsStep;
+use blank_whatsapp::PersonStep;
+use gpui::App;
+
+use super::{Frame, Place, parts::Help};
+
+/// Where the terms for offers are accepted.
+const MANAGER_PAGE: &str = "https://business.facebook.com/wa/manage/home/";
+
+/// What the button of the row says. `None` for a step that isn't known here.
+pub fn step_button(asked: &PersonsStep) -> Option<&'static str> {
+    Some(match PersonStep::named(&asked.step)? {
+        PersonStep::ConnectNumber => "Connect a number",
+        PersonStep::NameNumber => "Rename",
+        PersonStep::MoveNumber => "Use only in Blank",
+        PersonStep::ConnectAgain => "Connect again",
+        PersonStep::DisconnectNumber => "Disconnect",
+        PersonStep::VerifyBusiness => "Verify with Meta",
+        PersonStep::AddCard => "Add a card at Meta",
+        PersonStep::AddMoney => "Add money at Meta",
+        PersonStep::AcceptOfferTerms => "Open WhatsApp Manager",
+        PersonStep::SignPriceAgreement => "Sign",
+        PersonStep::ConnectPayments => "Connect",
+        PersonStep::AskForReview => "Ask Meta for a review",
+        PersonStep::ChangePin => "Change PIN",
+        PersonStep::CallSomebody => "Call",
+        PersonStep::AnswerCustomer => "Open chat",
+    })
+}
+
+/// Opens the place where the step is done. What has no place of its own is done on
+/// WhatsApp's page in Settings.
+pub fn open_step(asked: &PersonsStep, frame: &Frame, cx: &mut App) {
+    let Some(step) = PersonStep::named(&asked.step) else {
+        return;
+    };
+    match (step, asked.about.clone()) {
+        (PersonStep::ConnectNumber, _) => frame.open(Place::Connect { again: None }, cx),
+        (PersonStep::ConnectAgain, Some(number)) => Help::ConnectAgain(number).open(frame, cx),
+        (PersonStep::MoveNumber, Some(number)) => frame.open(Place::MoveNumber { number }, cx),
+        (PersonStep::AddCard, _) => Help::AddCard.open(frame, cx),
+        (PersonStep::AddMoney, _) => Help::AddMoney.open(frame, cx),
+        (PersonStep::AskForReview, _) => Help::Review.open(frame, cx),
+        (PersonStep::AcceptOfferTerms, _) => cx.open_url(MANAGER_PAGE),
+        (PersonStep::CallSomebody | PersonStep::AnswerCustomer, chat) => {
+            frame.open(Place::Chats { chat }, cx);
+        }
+        _ => frame.open(Place::Numbers, cx),
+    }
+}

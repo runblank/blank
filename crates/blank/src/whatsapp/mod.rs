@@ -19,6 +19,7 @@ pub mod offers;
 mod open;
 pub mod parts;
 pub mod payments;
+mod persons_step;
 mod place;
 pub mod settings;
 pub mod template_form;
@@ -30,6 +31,7 @@ pub mod write;
 pub use frame::{Frame, PlaceView};
 pub use in_settings::SettingsPane;
 pub use logo::logo;
+pub use persons_step::{open_step, step_button};
 pub use place::{
     CampaignStart, InsightsPart, Kind, LinksPart, Place, Say, Show, Somebody, Tab, TemplateKey,
     TemplateStart,

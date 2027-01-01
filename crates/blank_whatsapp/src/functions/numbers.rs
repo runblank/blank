@@ -129,6 +129,13 @@ pub enum PersonStep {
     AnswerCustomer,
 }
 
+impl PersonStep {
+    /// The step with this name, such as `add money`.
+    pub fn named(name: &str) -> Option<Self> {
+        serde_json::from_value(name.into()).ok()
+    }
+}
+
 /// The row on Today.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskedPerson {
