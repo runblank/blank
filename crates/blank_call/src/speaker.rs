@@ -26,6 +26,12 @@ const WAIT: Duration = Duration::from_millis(50);
 /// three seconds, longer than a wireless headset takes to change to talking.
 const STALLED_WAITS: u32 = 60;
 
+/// How long to wait before a lost loudspeaker is opened again.
+const REOPEN_WAIT: Duration = Duration::from_millis(200);
+
+/// How many times in a row it doesn't open before that is told.
+const TRIES: u32 = 5;
+
 /// The most blocks that lie ready in case the computer is busy.
 const MOST_SPARE: usize = 5;
 
@@ -36,16 +42,15 @@ pub struct Speaker {
 
 impl Speaker {
     /// Plays what `fill` puts into each block, on the loudspeaker the computer uses at that
-    /// moment.
-    pub fn start(mut fill: impl FnMut(&mut Block) + Send + 'static) -> Self {
+    /// moment. `works` hears when none can be opened, and when one plays again.
+    pub fn start(
+        fill: impl FnMut(&mut Block) + Send + 'static,
+        works: impl FnMut(bool) + Send + 'static,
+    ) -> Self {
         let over = Arc::new(AtomicBool::new(false));
         let closed = over.clone();
         let thread = thread::Builder::new().name("loudspeaker".into());
-        let play = move || match open() {
-            Ok(opened) => opened.play(&mut fill, &closed),
-            Err(error) => tracing::warn!(%error, "the loudspeaker could not be opened"),
-        };
-        if let Err(error) = thread.spawn(play) {
+        if let Err(error) = thread.spawn(move || keep_open(fill, works, &closed)) {
             tracing::warn!(%error, "the loudspeaker could not be started");
         }
         Self { over }
@@ -55,6 +60,32 @@ impl Speaker {
 impl Drop for Speaker {
     fn drop(&mut self) {
         self.over.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Plays until it is over. When a headset is put on or taken off, the loudspeaker is opened
+/// afresh.
+fn keep_open(
+    mut fill: impl FnMut(&mut Block),
+    mut works: impl FnMut(bool),
+    over: &Arc<AtomicBool>,
+) {
+    let mut tries = 0;
+    while !over.load(Ordering::Relaxed) {
+        let played = open().is_ok_and(|opened| {
+            let told = tries > TRIES;
+            opened.play(&mut fill, over, &mut || {
+                if told {
+                    works(true);
+                }
+            })
+        });
+        tries = if played { 0 } else { tries + 1 };
+        if tries == TRIES {
+            works(false);
+            tries += 1;
+        }
+        thread::sleep(REOPEN_WAIT);
     }
 }
 
@@ -151,12 +182,18 @@ impl Queue {
 }
 
 impl Opened {
-    /// Plays what `fill` gives until it is over or the loudspeaker is gone.
-    fn play(self, fill: &mut impl FnMut(&mut Block), over: &AtomicBool) {
+    /// Plays what `fill` gives until it is over or the loudspeaker is gone. Gives whether
+    /// anything was played, and calls `plays` once it is.
+    fn play(
+        self,
+        fill: &mut impl FnMut(&mut Block),
+        over: &AtomicBool,
+        plays: &mut dyn FnMut(),
+    ) -> bool {
         let mut resampler = (self.rate != RATE).then(|| Resampler::new(RATE, self.rate));
         let one = BLOCK * self.rate as usize / RATE as usize;
         let mut block = [0.0; BLOCK];
-        let mut waits = 0;
+        let (mut waits, mut played) = (0, false);
         while !over.load(Ordering::Relaxed) && waits < STALLED_WAITS {
             if self.lost.try_recv().is_ok() {
                 break;
@@ -169,6 +206,10 @@ impl Opened {
                 let waited = self.queue.played.wait_timeout(sound, WAIT);
                 let late = waited.is_ok_and(|(_, waited)| waited.timed_out());
                 waits = if late { waits + 1 } else { 0 };
+                if !late && !played {
+                    played = true;
+                    plays();
+                }
                 continue;
             }
             drop(sound);
@@ -179,5 +220,6 @@ impl Opened {
             };
             lock(&self.queue.sound).extend(ready);
         }
+        played
     }
 }
