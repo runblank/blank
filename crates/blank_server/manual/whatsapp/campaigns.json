@@ -1,0 +1,79 @@
+{
+  "save_campaign": {
+    "does": "Prepares one template for many people and sends nothing. The people come from one of the owner's own lists, with filters. The answer says how many get it, who is left out and why, about what it costs, and how many days it takes. Read that before start_campaign, and say it to the person.",
+    "fields": {
+      "name": "What the owner will call it.",
+      "template": "Name of an active template.",
+      "from": "Name of the number.",
+      "audience": "Who gets it: one list, filters on its columns, and people ticked or unticked by hand.",
+      "audience.list": "Name of a list that has a phone number column.",
+      "audience.filters": "One entry for each column that narrows the list: {\"city\": [\"Pune\", \"Mumbai\"]} keeps these values, {\"last_order\": {\"from\": \"2026-01-01\", \"to\": \"2026-09-30\"}} keeps these days, with from, to or both. Leave it out for everyone.",
+      "audience.only": "Just these people, by name or phone.",
+      "audience.leave_out": "Everyone but these people, by name or phone.",
+      "values": "Where each variable comes from: {\"1\": {\"column\": \"first_name\"}, \"2\": {\"text\": \"15%\"}}. A template whose offer ends also takes {\"ends\": {\"text\": \"2027-01-31 20:00\"}}.",
+      "meta_chooses": "Only for Marketing templates, when the owner asked for it. Meta picks who in the audience gets it and when, within a budget. Needs at least 100 people.",
+      "meta_chooses.looks_for": "Looks for.",
+      "meta_chooses.budget": "In rupees.",
+      "meta_chooses.budget_is": "Budget is.",
+      "meta_chooses.ends": "Day and time. Leave it out only with a budget for each day: then it goes on until it is ended.",
+      "meta_chooses.leave_out_campaign": "An earlier campaign whose people shouldn't get this one."
+    },
+    "form": ["language", "highest_price", "was"],
+    "example": {"name": "New year kitchens", "template": "new_year_kitchen_offer", "from": "Sales", "audience": {"list": "Customers", "filters": {"last_order": {"to": "2026-09-30"}}}, "values": {"1": {"column": "first_name"}, "2": {"text": "15%"}, "3": {"text": "January 31"}}},
+    "gives": "The draft, with the people, who is left out and why, the cost, and the days it takes."
+  },
+  "start_campaign": {
+    "does": "Sends a prepared campaign now, or at a time you give. It reaches many people and costs money. Over the day's limit, the rest goes out on the next days by itself.",
+    "fields": {
+      "campaign": "Its name.",
+      "at": "Day and time, such as 2027-01-02 10:00. Leave it out for now."
+    },
+    "example": {"campaign": "New year kitchens", "at": "2027-01-02 10:00"},
+    "gives": "Sending or scheduled, with the time.",
+    "later": "sent, delivered, read, replied, failed and held, in whatsapp.campaigns and whatsapp.messages"
+  },
+  "change_campaign": {
+    "does": "Duplicates a campaign, or moves a scheduled one back to drafts. A campaign where Meta chooses can also be paused and resumed while it runs. Any other campaign can't be stopped once it goes out. To change a draft or a scheduled one, use save_campaign with the same name.",
+    "fields": {
+      "campaign": "Its name.",
+      "do": "What to do."
+    },
+    "example": {"campaign": "New year kitchens", "do": "move to drafts"},
+    "gives": "How the campaign stands now."
+  },
+  "end_campaign": {
+    "does": "Ends a campaign where Meta chooses while it runs, or cancels one that hasn't started. Nobody else gets the message and it can't be started again. To go on later, pause it with change_campaign.",
+    "fields": {
+      "campaign": "Its name."
+    },
+    "example": {"campaign": "Winter reading list"},
+    "gives": "How many got it."
+  },
+  "send_rest": {
+    "does": "Sends a campaign to the people who should have got it and didn't, in two cases: Meta paused the template halfway and it is active again, or Meta held their message back and 24 hours have passed. People who can't get it, such as numbers that aren't on WhatsApp, stay left out.",
+    "fields": {
+      "campaign": "Its name."
+    },
+    "example": {"campaign": "New year kitchens"},
+    "gives": "How many go out now and how many stay left out.",
+    "later": "as start_campaign"
+  },
+  "set_offers": {
+    "does": "Settings for all offers: which changes Meta may make by itself, whether reads and taps are shared with Meta, and the highest price for one delivery. A highest price lowers the cost and also how many get it.",
+    "fields": {
+      "meta_may": "Each of Meta's own changes on or off: image filtering, headline extraction, tap-target title extraction, text formatting, auto promotion tag, hyperlink formatting.",
+      "share_taps": "Share reads and taps with Meta.",
+      "template": "For a highest price: the template.",
+      "highest_price": "In rupees for one delivery in India, or 0 for Meta's price.",
+      "other_countries": "Highest price by country: {\"Nepal\": 2.5}.",
+      "meta_may.image filtering": "On or off.",
+      "meta_may.headline extraction": "On or off.",
+      "meta_may.tap-target title extraction": "On or off.",
+      "meta_may.text formatting": "On or off.",
+      "meta_may.auto promotion tag": "On or off.",
+      "meta_may.hyperlink formatting": "On or off."
+    },
+    "example": {"template": "new_year_kitchen_offer", "highest_price": 0.75},
+    "gives": "The settings as they stand, and Meta's estimate for that price."
+  }
+}

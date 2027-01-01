@@ -1,0 +1,41 @@
+{
+  "save_flow": {
+    "does": "Makes or changes a flow, a form that opens inside WhatsApp, as a draft. Answers become rows in one of the owner's lists, matched to the person by phone number. Saving a published flow makes it a draft again.",
+    "fields": {
+      "name": "What the owner calls it.",
+      "answers_go_to": "Name of the list.",
+      "screens": "In order.",
+      "screens.title": "Up to 30 characters.",
+      "screens.button": "Like Continue or Send. Up to 35 characters.",
+      "screens.parts": "In order.",
+      "screens.parts.kind": "Kind.",
+      "screens.parts.ask": "The question, the words of a heading or text, or the path of an image.",
+      "screens.parts.options": "For a choice: 2 to 20, all different. A dropdown takes up to 200.",
+      "screens.parts.helper": "Helper text under the question.",
+      "screens.parts.must": "They can't go on without it.",
+      "screens.parts.column": "Column of the list for the answer. A new name adds the column.",
+      "screens.parts.takes": "Only for a short answer: what it may be.",
+      "screens.parts.up_to": "Only for photos and documents: how many they can add."
+    },
+    "form": ["text", "label", "was"],
+    "example": {"name": "Service visit", "answers_go_to": "Jobs", "screens": [{"title": "The problem", "button": "Continue", "parts": [{"kind": "single choice", "ask": "What needs fixing?", "options": ["Tap", "Door or drawer", "Light", "Something else"], "must": true, "column": "Item"}]}, {"title": "Day and place", "button": "Send", "parts": [{"kind": "date picker", "ask": "Which day suits you?", "must": true, "column": "Day"}]}]},
+    "gives": "The draft, a list of mistakes, and the columns it will add."
+  },
+  "publish_flow": {
+    "does": "Publishes a draft so it can be sent. There is no review to wait for. After that send it with send_message, or put it on a template.",
+    "fields": {
+      "name": "The flow's name."
+    },
+    "example": {"name": "Service visit"},
+    "gives": "Published.",
+    "later": "answers, in whatsapp.flow_answers and the list"
+  },
+  "remove_flow": {
+    "does": "Takes a flow away: a draft is deleted, a published one is deprecated, so it can't be sent or opened any more. Answers stay.",
+    "fields": {
+      "name": "The flow's name."
+    },
+    "example": {"name": "Old visit form"},
+    "gives": "What was done."
+  }
+}

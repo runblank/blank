@@ -1,0 +1,49 @@
+{
+  "ask_to_call": {
+    "does": "Asks somebody if the business may call them on WhatsApp. They answer with a tap. Needed before the first call to them. Meta allows one request a day and two a week.",
+    "fields": {
+      "to": "Who gets it: the chat's id, a group's id, or a phone number with its country code for somebody who has no chat yet.",
+      "from": "The name of the number it goes out from. Leave it out to answer on the number the chat is on.",
+      "text": "Why you want to call, in one sentence.",
+      "template": "After 24 hours: a template that carries this question."
+    },
+    "example": {"to": "Ella Moore", "text": "Hi Ella, can we call you about the wardrobe door?"},
+    "gives": "The message's id.",
+    "later": "yes for 7 days, yes for good, or no, in whatsapp.chats.may_call_until"
+  },
+  "set_calls": {
+    "does": "Sets how one number takes calls: on or off, when, who sees the call button, voicemail, and recording. Give only what changes.",
+    "fields": {
+      "number": "Name of a number that is only in Blank.",
+      "on": "Take calls in Blank.",
+      "hours": "By day: {\"monday\": [[\"09:30\",\"13:00\"],[\"14:00\",\"19:00\"]], \"sunday\": []}. Up to two times a day, an empty list means closed.",
+      "special_days": "Days that differ, up to 20 ahead. Adds to the ones that are there.",
+      "special_days.day": "Like 2027-01-14.",
+      "special_days.hours": "As above. Empty means closed.",
+      "button_for": "everyone, nobody, or countries by name.",
+      "voicemail": "If nobody answers.",
+      "voicemail.on": "On.",
+      "voicemail.greeting": "Thank you for calling, Sorry we missed your call, We are currently busy, or the path of a recording under 60 seconds.",
+      "voicemail.language": "Of Meta's greeting.",
+      "voicemail.after_seconds": "After seconds.",
+      "offer_call_back": "Ask callers if you can call them back.",
+      "record": "Record calls.",
+      "record.on": "On.",
+      "record.reason": "Callers hear it first. Up to 250 characters.",
+      "record.language": "Language."
+    },
+    "form": ["only_these_days", "record.keep"],
+    "example": {"number": "Service", "special_days": [{"day": "2027-01-14", "hours": []}]},
+    "gives": "The settings as they stand."
+  },
+  "set_phone_system": {
+    "does": "Sends a number's calls to the company's own phone system instead of Blank, or brings them back.",
+    "fields": {
+      "number": "Name of the number.",
+      "server": "Its address, such as calls.example.com. Leave it out to bring calls back to Blank.",
+      "port": "Usually 5061."
+    },
+    "example": {"number": "Service", "server": "calls.hillside.example", "port": 5061},
+    "gives": "Connected, and the password Meta made, which the person has to enter there."
+  }
+}
