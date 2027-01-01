@@ -23,8 +23,9 @@ use serde_json::{Value, json};
 
 use super::accounts::row;
 use crate::{
-    shared::Shared,
+    shared::{Shared, unix_secs},
     whatsapp::{
+        may,
         meta::{Meta, MetaError},
         news,
         reading::failed,
@@ -77,6 +78,9 @@ pub(in crate::whatsapp) async fn add(
         merchant_code: Some(asked.merchant_code.trim().to_string()),
         purpose_code: Some(asked.purpose_code.trim().to_string()),
     };
+    if let Err(refused) = may::add(db, row(new.clone())).await {
+        return Ok(answer(Err(refused)));
+    }
     let signs_in = match ask(shared, db, ACCOUNT, &new.to_add())
         .await
         .map_err(failed)?
@@ -105,6 +109,11 @@ pub(in crate::whatsapp) async fn connect(
     let row = row.await.map_err(failed)?;
     if row.is_none_or(|row| row.through == BY_UPI) {
         return Ok(answer(Err(vec![no_account()])));
+    }
+    let now = unix_secs() as i64;
+    let keep = move |row: &mut WhatsAppPaymentAccount| row.changed_at = now;
+    if let Err(refused) = may::change(db, &[name], keep).await {
+        return Ok(answer(Err(refused)));
     }
     let with = json!({ "configuration_name": name });
     let signs_in = ask(shared, db, SIGN_IN, &with).await.map_err(failed)?;

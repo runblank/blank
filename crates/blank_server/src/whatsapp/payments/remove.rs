@@ -15,6 +15,7 @@ use serde_json::json;
 use super::{accounts::at_meta, look, set_up::ACCOUNT};
 use crate::whatsapp::{
     functions::{Answer, Came, Step, Work, broke, not_allowed},
+    may,
     meta::{Meta, MetaError},
     news,
 };
@@ -35,6 +36,7 @@ pub(in crate::whatsapp) async fn remove_payment_account(
             false => one_of("account", all.iter().map(|(row, _)| &row.name)),
         }]);
     };
+    may::remove::<WhatsAppPaymentAccount>(&work.db, vec![vec![row.name.clone()]]).await?;
     let removed = RemovedAccount {
         waiting: u64::try_from(*waiting).unwrap_or_default(),
     };
