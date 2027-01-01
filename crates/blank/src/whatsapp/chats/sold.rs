@@ -5,10 +5,11 @@ use std::{collections::HashMap, rc::Rc};
 
 use blank_protocol::whatsapp::ProductLine;
 use blank_theme::ActiveTheme;
+use blank_ui::{Button, icons};
 use blank_whatsapp::{FileRef, Order, OrderItem, Product};
-use gpui::{AnyElement, App, Div, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, App, Div, FontWeight, SharedString, div, prelude::*, px, svg};
 
-use super::{Around, pieces::picture};
+use super::{Around, Pressed, pieces::picture};
 use crate::whatsapp::{
     catalog::rows::{SOLD_OUT, price},
     parts::amount::count,
@@ -29,6 +30,10 @@ pub struct Shop {
     pub business: SharedString,
     /// The ordered products as they are in the catalog now, by their codes.
     pub products: Rc<HashMap<String, ProductLine>>,
+    /// The id and the name of the list orders are saved in.
+    pub orders_go_to: Option<(String, SharedString)>,
+    /// The chat is on a number that can ask for a payment.
+    pub takes_payment: bool,
 }
 
 /// How many products there are.
@@ -164,4 +169,40 @@ fn ordered(item: &OrderItem, around: &Around, cx: &App) -> Div {
             item.quantity,
             price(&item.price)
         )))
+}
+
+/// What can be done with an order: ask for the payment, and see it in the list of orders.
+pub fn order_buttons(around: &Around, cx: &App) -> Option<AnyElement> {
+    let pressed = &around.pressed;
+    let pay = around.shop.takes_payment.then(|| {
+        let pressed = pressed.clone();
+        Button::new("ask-for-payment", "Ask for payment")
+            .plain()
+            .on_click(move |_, window, cx| pressed(Pressed::AskForPayment, window, cx))
+    });
+    let saved = around.shop.orders_go_to.clone().map(|(list, name)| {
+        let pressed = pressed.clone();
+        let sign = svg().data(icons::CHECK).flex_none().size(px(14.0));
+        div()
+            .id("order-saved")
+            .flex()
+            .items_center()
+            .gap(px(9.0))
+            .h(px(28.0))
+            .px(px(12.0))
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .hover(|style| style.bg(cx.theme().colors.fill))
+            .font_weight(FontWeight::MEDIUM)
+            .on_click(move |_, window, cx| {
+                pressed(Pressed::OpenList(list.clone()), window, cx);
+            })
+            .child(sign.text_color(cx.theme().colors.status_ok))
+            .child(format!("Saved in {name}"))
+    });
+    if pay.is_none() && saved.is_none() {
+        return None;
+    }
+    let row = div().flex().gap(px(6.0)).mt(px(8.0)).mb(px(2.0));
+    Some(row.children(pay).children(saved).into_any_element())
 }

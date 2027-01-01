@@ -50,6 +50,10 @@ pub enum ChatEvent {
     Open(FileRef),
     WriteTo(Contact),
     Play(SharedString, FileRef),
+    /// Ask for the payment of the order in this message.
+    AskForPayment(SharedString),
+    /// Show the workspace's list with this id.
+    OpenList(String),
 }
 
 /// What floats at a message.
@@ -297,6 +301,8 @@ impl ChatView {
                 Pressed::Open(file) => ChatEvent::Open(file),
                 Pressed::WriteTo(person) => ChatEvent::WriteTo(person),
                 Pressed::Play(file) => ChatEvent::Play(id.clone(), file),
+                Pressed::AskForPayment => ChatEvent::AskForPayment(id.clone()),
+                Pressed::OpenList(list) => ChatEvent::OpenList(list),
                 Pressed::Tell => {
                     this.update(cx, |this, cx| this.tell(&id, cx)).ok();
                     return;

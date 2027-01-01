@@ -5,12 +5,17 @@ use std::{
     rc::Rc,
 };
 
-use blank_protocol::whatsapp::ProductLine;
+use blank_protocol::{
+    Nothing, call,
+    whatsapp::{CatalogSetup, ProductLine},
+};
 use blank_whatsapp::Content;
 use gpui::{Context, Task};
 
 use super::{ChatMessage, sold::Shop};
-use crate::whatsapp::{Frame, catalog::read_products::read_products, links::one::read_shown_name};
+use crate::whatsapp::{
+    Frame, catalog::read_products::read_products, links::one::read_shown_name, parts::ask,
+};
 
 /// What the messages of the open chat need, read once for each of it.
 pub struct ShopHere {
@@ -23,6 +28,7 @@ pub struct ShopHere {
     shows_catalog: bool,
     reading_name: Option<Task<()>>,
     reading_products: Option<Task<()>>,
+    reading_setup: Option<Task<()>>,
 }
 
 impl ShopHere {
@@ -35,6 +41,7 @@ impl ShopHere {
             shows_catalog: false,
             reading_name: None,
             reading_products: None,
+            reading_setup: None,
         }
     }
 
@@ -47,6 +54,7 @@ impl ShopHere {
         if self.number != number {
             self.number = number.to_string();
             self.shows_catalog = false;
+            self.shop.takes_payment = self.takes_payment(cx);
         }
         let mut codes = BTreeSet::new();
         let mut shows_catalog = false;
@@ -69,6 +77,15 @@ impl ShopHere {
         }
     }
 
+    /// Payments in a chat are only for numbers of India.
+    fn takes_payment(&self, cx: &Context<Self>) -> bool {
+        let store = self.frame.store().map(|store| store.read(cx));
+        let standing = store.and_then(|store| store.whatsapp());
+        let mut numbers = standing.iter().flat_map(|standing| &standing.numbers);
+        let here = numbers.find(|number| number.name == self.number);
+        here.is_some_and(|number| number.phone.starts_with("+91"))
+    }
+
     fn read_name(&mut self, cx: &mut Context<Self>) {
         let (frame, number) = (self.frame.clone(), Some(self.number.clone()));
         self.reading_name = read_shown_name(&frame, number, cx, |this, name, cx| {
@@ -77,7 +94,7 @@ impl ShopHere {
         });
     }
 
-    /// Reads the ordered products, when there are any.
+    /// Reads the ordered products and where orders go, when there is an order here.
     pub fn read_again(&mut self, cx: &mut Context<Self>) {
         if self.codes.is_empty() {
             return;
@@ -89,5 +106,15 @@ impl ShopHere {
             cx.notify();
         };
         self.reading_products = read_products(&frame, codes, cx, came);
+        let came = |this: &mut Self, setup: Option<CatalogSetup>, cx: &mut Context<Self>| {
+            let list = setup.and_then(|setup| setup.orders_go_to);
+            let store = this.frame.store().map(|store| store.read(cx));
+            this.shop.orders_go_to = list.zip(store).and_then(|(list, store)| {
+                let found = store.lists().iter().find(|it| it.id == list);
+                found.map(|found| (list, found.name.clone().into()))
+            });
+            cx.notify();
+        };
+        self.reading_setup = ask::<call::WhatsAppCatalogSetup, _>(&frame, Nothing {}, cx, came);
     }
 }

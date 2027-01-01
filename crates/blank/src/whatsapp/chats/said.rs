@@ -35,6 +35,10 @@ pub enum Pressed {
     Play(FileRef),
     /// Show what was said in this voice message, or hide it again.
     Tell,
+    /// Ask for the payment of this order.
+    AskForPayment,
+    /// Show the workspace's list with this id.
+    OpenList(String),
 }
 
 /// What happens then.
@@ -252,6 +256,7 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
         Content::Order(order) => {
             pieces.push(sold::order(order, around, cx));
             pieces.extend(written(&order.text, cx));
+            pieces.extend(sold::order_buttons(around, cx));
         }
         Content::Deleted => pieces.push(instead("They deleted this message.", cx)),
         Content::Unsupported => pieces.push(instead(CANT_SHOW, cx)),

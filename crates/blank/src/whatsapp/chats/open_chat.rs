@@ -597,6 +597,14 @@ impl OpenChat {
                 self.playing
                     .update(cx, |playing, cx| playing.press(message, file, cx));
             }
+            ChatEvent::AskForPayment(message) => {
+                if let Some(chat) = &self.chat {
+                    let (chat, order) = (chat.id.clone(), Some(message.to_string()));
+                    let place = whatsapp::Place::AskForPayment { chat, order };
+                    self.frame.open(place, cx);
+                }
+            }
+            ChatEvent::OpenList(list) => self.frame.open_list(list, None, cx),
             ChatEvent::WriteTo(person) => {
                 let Some(chat) = &self.chat else { return };
                 cx.emit(OpenChatEvent::WriteTo(Somebody {
