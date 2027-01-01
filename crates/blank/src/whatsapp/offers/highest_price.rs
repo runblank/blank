@@ -1,11 +1,13 @@
-//! The most one delivery of an offer may cost.
+//! The most one delivery of an offer may cost, with what Meta expects at each price.
+
+use std::rc::Rc;
 
 use blank_protocol::{
     call,
     whatsapp::{Prices, PricesOf, TemplateFound, TemplateOf, TemplateState},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, PickList, PickListEvent, SegmentedEvent, TextStyles};
+use blank_ui::{Button, PickChoice, PickList, PickListEvent, SegmentedEvent, TextStyles};
 use blank_whatsapp::{
     HighestPrice as KeptPrice, Refusal, SetOffers, rules::offers::check_prices, stops,
 };
@@ -14,15 +16,27 @@ use gpui::{
     prelude::*, px,
 };
 
-use super::price_fields::{PRICE, PriceFields, kept, metas_price};
+use super::{
+    estimates::{TakePrice, country_name, estimates},
+    price_fields::{PRICE, PriceFields, kept, metas_price},
+};
 use crate::whatsapp::{
     Frame, PlaceView, TemplateKey,
     links::form::{Form, Progress},
     parts::{Dialog, ask},
 };
 
-/// How many days Meta looks back.
-const DAYS: u32 = 7;
+/// The numbers of days Meta can look back for its estimate.
+const DAYS: [(u32, &str); 4] = [
+    (1, "Last day"),
+    (7, "Last 7 days"),
+    (14, "Last 14 days"),
+    (28, "Last 28 days"),
+];
+const FIRST_DAYS: u32 = 7;
+
+/// How wide the estimate is beside the fields.
+const ESTIMATE_WIDTH: f32 = 452.0;
 
 /// The dialog with the highest price of one template.
 pub struct HighestPrice {
@@ -35,6 +49,8 @@ pub struct HighestPrice {
     /// What the fields wait for was read.
     is_read: bool,
     prices: Option<Prices>,
+    /// From how many days Meta's estimate is.
+    days: Option<(Entity<PickList>, Subscription)>,
     fields: Option<PriceFields>,
     heard: Vec<Subscription>,
     progress: Progress,
@@ -51,6 +67,7 @@ impl HighestPrice {
             was: None,
             is_active: false,
             prices: None,
+            days: None,
             fields: None,
             heard: Vec::new(),
             progress: Progress::default(),
@@ -61,7 +78,7 @@ impl HighestPrice {
             ask::<call::WhatsAppTemplate, _>(&this.frame, asked, cx, Self::take_template)
         });
         this.reading = [template, None];
-        this.read_prices(cx);
+        this.read_prices(FIRST_DAYS, cx);
         this
     }
 
@@ -80,12 +97,9 @@ impl HighestPrice {
         cx.notify();
     }
 
-    fn read_prices(&mut self, cx: &mut Context<Self>) {
+    fn read_prices(&mut self, days: u32, cx: &mut Context<Self>) {
         let template = self.template_of();
-        let asked = PricesOf {
-            template,
-            days: DAYS,
-        };
+        let asked = PricesOf { template, days };
         let take = |this: &mut Self, prices: Option<Prices>, cx: &mut Context<Self>| {
             this.prices = prices;
             cx.notify();
@@ -108,6 +122,19 @@ impl HighestPrice {
             window,
             cx,
         ));
+        let days = cx.new(|cx| {
+            let choices = DAYS.map(|(days, words)| PickChoice::new(days.to_string(), words));
+            PickList::new(window, cx)
+                .with_no_none()
+                .with_choices(choices.to_vec())
+                .with_chosen(FIRST_DAYS.to_string())
+        });
+        let picked = cx.subscribe(&days, |this, _, event: &PickListEvent, cx| {
+            if let PickListEvent::Picked(Some(days)) = event {
+                this.read_prices(days.parse().unwrap_or(FIRST_DAYS), cx);
+            }
+        });
+        self.days = Some((days, picked));
         self.hear(cx);
     }
 
@@ -240,6 +267,41 @@ impl HighestPrice {
         body.children(fields.mine(&self.progress.mistakes, add, remove, cx))
     }
 
+    /// What Meta expects at each price.
+    fn estimate(&self, prices: &Prices, fields: &PriceFields, cx: &mut Context<Self>) -> Div {
+        let country = country_name(&prices.country);
+        let days = self.days.as_ref().map(|(days, _)| days.clone());
+        let head = div()
+            .flex()
+            .items_center()
+            .mb(px(10.0))
+            .child(
+                div()
+                    .flex_1()
+                    .text_button()
+                    .child(format!("Meta's estimate for {country}")),
+            )
+            .child(div().flex_none().w(px(132.0)).children(days));
+        let chosen = match fields.is_mine(cx) {
+            true => self.price(cx).map(|price| price.price),
+            false => Some(prices.meta),
+        };
+        let this = cx.weak_entity();
+        let metas = prices.meta;
+        let take: TakePrice = Rc::new(move |price, _, cx| {
+            this.update(cx, |this, cx| {
+                if let Some(fields) = &this.fields {
+                    fields.take((price != metas).then_some(price), cx);
+                    this.check(cx);
+                }
+            })
+            .ok();
+        });
+        div()
+            .child(head)
+            .child(estimates(prices, chosen, &take, cx))
+    }
+
     /// What stands at the bottom: what was refused, or how long a new price takes.
     fn says(&self, cx: &App) -> Div {
         let colors = cx.theme().colors;
@@ -261,9 +323,12 @@ impl Render for HighestPrice {
         if self.fields.is_none() {
             self.make(window, cx);
         }
+        let colors = cx.theme().colors;
         let mut left = div();
+        let mut right = div();
         if let (Some(prices), Some(fields)) = (&self.prices, &self.fields) {
             left = self.own(prices, fields, cx);
+            right = self.estimate(prices, fields, cx);
         }
         let left = left
             .id("price-own")
@@ -275,6 +340,17 @@ impl Render for HighestPrice {
             .pt(px(16.0))
             .px(px(20.0))
             .pb(px(20.0))
+            .overflow_y_scroll();
+        let right = right
+            .id("price-estimate")
+            .flex_none()
+            .w(px(ESTIMATE_WIDTH))
+            .pt(px(14.0))
+            .px(px(20.0))
+            .pb(px(16.0))
+            .border_l_1()
+            .border_color(colors.line)
+            .bg(colors.band)
             .overflow_y_scroll();
         let (by_cross, by_cancel) = (self.frame.clone(), self.frame.clone());
         let cancel = Button::new("price-cancel", "Cancel")
@@ -288,7 +364,7 @@ impl Render for HighestPrice {
             by_cross.close_dialog(cx);
         })
         .size(820.0, 520.0)
-        .child(div().flex().flex_1().min_h_0().child(left))
+        .child(div().flex().flex_1().min_h_0().child(left).child(right))
         .footer(self.says(cx))
         .footer(cancel)
         .footer(save)
