@@ -44,6 +44,7 @@ mod links;
 mod list_columns;
 mod messages;
 mod numbers;
+mod payments;
 mod people;
 pub(crate) mod records;
 mod reported;
