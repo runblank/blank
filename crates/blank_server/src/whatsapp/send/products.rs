@@ -3,8 +3,10 @@
 use std::collections::BTreeMap;
 
 use blank_core::Filter;
-use blank_db::{Database, WhatsAppFind, WhatsAppProduct};
+use blank_db::{Database, WhatsAppFind, WhatsAppMessage, WhatsAppProduct};
 use blank_whatsapp::{Content, FileRef, Money, Product, Refusal, refusals::selling};
+use serde::Deserialize;
+use serde_json::Value;
 
 use crate::whatsapp::functions::{Work, broke};
 
@@ -85,6 +87,45 @@ pub(super) async fn look_up(
         }
     }
     Ok(gone)
+}
+
+/// Takes those products out of a list in a message that can't be bought any more since somebody
+/// wrote it. Gives what is said about them. When none is left, all stay, and Meta says no.
+pub(super) async fn leave_out(
+    db: &Database,
+    message: &mut WhatsAppMessage,
+) -> anyhow::Result<Option<String>> {
+    if message.kind != "products" {
+        return Ok(None);
+    }
+    let content = Value::Object(message.content.0.clone());
+    let Ok(mut content) = Content::deserialize(content) else {
+        return Ok(None);
+    };
+    let (_, all) = products_of(&mut content);
+    let codes = all.iter().map(|product| product.code.clone()).collect();
+    let known = for_sale(db, codes).await?;
+    let Content::Products { sections, .. } = &mut content else {
+        return Ok(None);
+    };
+    let mut said = Vec::new();
+    for section in sections.iter_mut() {
+        section.products.retain(|product| {
+            let stays = known.contains_key(&product.code);
+            if !stays {
+                said.push(selling::product_left_out(&product.name));
+            }
+            stays
+        });
+    }
+    sections.retain(|section| !section.products.is_empty());
+    if sections.is_empty() || said.is_empty() {
+        return Ok(None);
+    }
+    if let Value::Object(content) = serde_json::to_value(content)? {
+        message.content.0 = content;
+    }
+    Ok(Some(said.join(" ")))
 }
 
 /// How many products the catalog shows, and one whose picture stands for it.

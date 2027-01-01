@@ -83,6 +83,11 @@ pub fn product_not_rejected() -> Refusal {
     Refusal::new("Meta hasn't rejected this product.").next("nothing")
 }
 
+/// Stands with a message that went out without a product.
+pub fn product_left_out(product: &str) -> String {
+    format!("{product} was left out because it's no longer in the catalog.")
+}
+
 pub fn product_is_gone(product: &str) -> Refusal {
     Refusal::new(format!("{product} is sold out or not in the catalog.")).next("another product")
 }

@@ -79,7 +79,7 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
         return Ok(Went::Over);
     };
     let by = WhatsAppBy::Blank;
-    let Some(message) = db.whatsapp_row::<WhatsAppMessage>(by, &[id]).await? else {
+    let Some(mut message) = db.whatsapp_row::<WhatsAppMessage>(by, &[id]).await? else {
         return Ok(Went::Over);
     };
     if message.state.as_deref() != Some("sending") {
@@ -98,6 +98,7 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
     let (Some(chat), Some(number)) = (chat, number) else {
         return Ok(Went::Over);
     };
+    let left_out = products::leave_out(&db, &mut message).await?;
     let going = Going {
         message,
         answered,
@@ -149,8 +150,12 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
         }
         _ => None,
     };
+    let sent = left_out.map(|said| (said, going.message.content.clone()));
     let kept = db.change_whatsapp_row::<WhatsAppMessage>(by, &[id], move |row| {
         keep(row, said, why, now);
+        if let Some((why, content)) = sent.filter(|_| row.meta_id.is_some()) {
+            (row.why, row.content) = (Some(why), content);
+        }
     });
     let kept = kept.await?;
     if let Some(row) = kept.filter(|row| row.meta_id.is_some()) {
